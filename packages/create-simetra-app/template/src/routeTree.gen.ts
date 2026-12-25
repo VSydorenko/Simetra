@@ -14,6 +14,7 @@ import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ClientsIndexRouteImport } from './routes/clients/index'
 import { Route as ClientsIdRouteImport } from './routes/clients/$id'
+import { Route as ClientsNewRouteImport } from './routes/clients/new'
 import { Route as CountriesIndexRouteImport } from './routes/countries/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiFilesObjectRouteImport } from './routes/api/files/$object'
@@ -45,6 +46,11 @@ const ClientsIndexRoute = ClientsIndexRouteImport.update({
 const ClientsIdRoute = ClientsIdRouteImport.update({
   id: '/clients/$id',
   path: '/clients/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ClientsNewRoute = ClientsNewRouteImport.update({
+  id: '/clients/new',
+  path: '/clients/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CountriesIndexRoute = CountriesIndexRouteImport.update({
@@ -90,6 +96,7 @@ export interface FileRoutesByFullPath {
   '/accept-invitation': typeof AcceptInvitationRoute
   '/login': typeof LoginRoute
   '/clients/$id': typeof ClientsIdRoute
+  '/clients/new': typeof ClientsNewRoute
   '/clients/': typeof ClientsIndexRoute
   '/countries/': typeof CountriesIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -104,6 +111,7 @@ export interface FileRoutesByTo {
   '/accept-invitation': typeof AcceptInvitationRoute
   '/login': typeof LoginRoute
   '/clients/$id': typeof ClientsIdRoute
+  '/clients/new': typeof ClientsNewRoute
   '/clients': typeof ClientsIndexRoute
   '/countries': typeof CountriesIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -119,6 +127,7 @@ export interface FileRoutesById {
   '/accept-invitation': typeof AcceptInvitationRoute
   '/login': typeof LoginRoute
   '/clients/$id': typeof ClientsIdRoute
+  '/clients/new': typeof ClientsNewRoute
   '/clients/': typeof ClientsIndexRoute
   '/countries/': typeof CountriesIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/accept-invitation'
     | '/login'
     | '/clients/$id'
+    | '/clients/new'
     | '/clients/'
     | '/countries/'
     | '/api/auth/$'
@@ -149,6 +159,7 @@ export interface FileRouteTypes {
     | '/accept-invitation'
     | '/login'
     | '/clients/$id'
+    | '/clients/new'
     | '/clients'
     | '/countries'
     | '/api/auth/$'
@@ -163,6 +174,7 @@ export interface FileRouteTypes {
     | '/accept-invitation'
     | '/login'
     | '/clients/$id'
+    | '/clients/new'
     | '/clients/'
     | '/countries/'
     | '/api/auth/$'
@@ -178,6 +190,7 @@ export interface RootRouteChildren {
   AcceptInvitationRoute: typeof AcceptInvitationRoute
   LoginRoute: typeof LoginRoute
   ClientsIdRoute: typeof ClientsIdRoute
+  ClientsNewRoute: typeof ClientsNewRoute
   ClientsIndexRoute: typeof ClientsIndexRoute
   CountriesIndexRoute: typeof CountriesIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -222,6 +235,13 @@ declare module '@tanstack/react-router' {
       path: '/clients/$id'
       fullPath: '/clients/$id'
       preLoaderRoute: typeof ClientsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/clients/new': {
+      id: '/clients/new'
+      path: '/clients/new'
+      fullPath: '/clients/new'
+      preLoaderRoute: typeof ClientsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/countries/': {
@@ -293,6 +313,7 @@ const rootRouteChildren: RootRouteChildren = {
   AcceptInvitationRoute: AcceptInvitationRoute,
   LoginRoute: LoginRoute,
   ClientsIdRoute: ClientsIdRoute,
+  ClientsNewRoute: ClientsNewRoute,
   ClientsIndexRoute: ClientsIndexRoute,
   CountriesIndexRoute: CountriesIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

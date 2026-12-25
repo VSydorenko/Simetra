@@ -1,4 +1,5 @@
 import {
+  BATCH_MAX,
   CommandFailure,
   FILTER_IN_MAX,
   LIMIT_REASONS,
@@ -21,10 +22,10 @@ import {
   type KnownMarker,
   type KnownVersions,
   type MetadataRef,
-  type Operation,
   type ReadQuery,
   type ReadRows,
   type RegisterReadQuery,
+  type RequestOptions,
   type RightsValue,
   type RunOperationResult,
   type SourceAdapter,
@@ -36,7 +37,8 @@ import {
   frozenValues,
   scopeFieldOf,
 } from "simetra/model"
-import { differentEpochs, effectiveEpoch } from "./epoch"
+import type { CommandPackage } from "./command-package"
+import { effectiveEpoch } from "./epoch"
 import {
   recordOf,
   type Flight,
@@ -65,9 +67,10 @@ export type RegisterPageQuery = Exclude<
 >
 
 /**
- * The refusal of a read the limiter never started: it was queued or asked
- * for after {@link ReadLimiter.close}. The core ignores it — its session is
- * already closed.
+ * The refusal of a read of a closed session: the read was queued in the limiter
+ * or asked for after {@link ReadLimiter.close}, or it was sent and the close
+ * aborted its request ({@link CoreSource.close}). The core ignores it — its
+ * session is already closed.
  */
 export class ReadLimiterClosed extends Error {
   constructor() {
@@ -90,7 +93,8 @@ export interface ReadLimiter {
   /**
    * Closes the limiter (session close, `dispose()`): queued tasks never
    * start and reject with {@link ReadLimiterClosed}, as does every later
-   * `run`; tasks in flight finish normally.
+   * `run`. The limiter does not stop a task in flight: the source aborts its
+   * request itself ({@link CoreSource.close}).
    */
   close(): void
 }
@@ -197,42 +201,17 @@ export interface CoreReadResult {
   items: CoreReadItem[]
 }
 
-/** An operation with the version epoch its `expectedVersion` belongs to. */
+/** A command package with the version epoch its `expectedVersion` belongs to. */
 export interface RunPart {
-  readonly operation: Operation
+  readonly package: CommandPackage
   /** `null` — not known. */
   readonly epoch: string | null
 }
 
-/**
- * The one `versionEpoch` of a `run` request (`docs/architecture/client-write.md`
- * «Дріт, епоха»): the epoch of the versions its operations carry, `undefined`
- * when none is known; an operation without `expectedVersion` (`create`) has
- * none. Versions of different epochs have no common one: the refusal
- * `command.conflict` `version` instead of a pick, so nothing is sent and the
- * key is re-read.
- */
-export function requestEpoch(
-  parts: readonly RunPart[]
-):
-  | { readonly ok: true; readonly epoch: string | undefined }
-  | { readonly ok: false; readonly error: CommandError } {
-  let epoch: string | undefined
-  for (const part of parts) {
-    if (!("expectedVersion" in part.operation) || part.epoch === null) continue
-    if (differentEpochs(epoch, part.epoch))
-      return {
-        ok: false,
-        error: notSent({
-          code: "command.conflict",
-          reason: "version",
-          object: part.operation.object,
-        }),
-      }
-    epoch = part.epoch
-  }
-  return { ok: true, epoch }
-}
+/** Тіло запиту `run`: одна операція або пакет в одній транзакції. */
+type RunBody =
+  | { readonly operation: WireOperation; readonly batch?: never }
+  | { readonly operation?: never; readonly batch: WireOperation[] }
 
 /**
  * What the core sends past the source adapters
@@ -241,20 +220,25 @@ export function requestEpoch(
  * object. Rejects with `CommandFailure` when the whole request is refused.
  */
 export interface ServerPort {
-  /** Sends one `run` request of one operation; resolves with the raw value. */
-  run(request: {
-    operation: WireOperation
-    kernels: Record<string, string>
-    /** The row version epoch of the `expectedVersion` of the request; absent — not known. */
-    versionEpoch?: string
-  }): Promise<unknown>
+  /** Sends one `run` request; resolves with the raw value. */
+  run(
+    request: RunBody & {
+      kernels: Record<string, string>
+      /** The row version epoch of the `expectedVersion` of the request; absent — not known. */
+      versionEpoch?: string
+    },
+    options?: RequestOptions
+  ): Promise<unknown>
   /**
    * Sends one `read` request through the Server Function: the parts of the
    * objects it serves and the parts without an object. The adapter of those
    * objects is the one whose `read` is this very function (see
    * `serverFunctionAdapter`), so their parts and `version` share a request.
    */
-  read(items: readonly WireReadPart[]): Promise<WireReadParts>
+  read(
+    items: readonly WireReadPart[],
+    options?: RequestOptions
+  ): Promise<WireReadParts>
 }
 
 /**
@@ -276,10 +260,30 @@ export type CoreRunResult =
     }
   | { ok: false; error: CommandError }
 
+/** What the core passes to every {@link CoreSource.run}. */
+export interface RunOptions {
+  /** As {@link ReadOptions.sleep}. */
+  readonly sleep: ReadOptions["sleep"]
+  /**
+   * The deadline of the request, counted by `sleep` from its sending
+   * (`limits.runTimeoutMs`): past it the request is aborted and the outcome is
+   * `command.timeout` with `fate: "unknown"`. Without it (a source called
+   * directly by a test) the write waits without a limit.
+   */
+  readonly runTimeoutMs?: number
+}
+
 /** What the core passes to every {@link CoreSource.read}. */
 export interface ReadOptions {
-  /** `Session.sleep`: wakes at once when the session closes. */
-  readonly sleep: (ms: number) => Promise<void>
+  /** `Session.sleep`: wakes at once when the session closes or `signal` aborts. */
+  readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  /**
+   * The deadline of one request, counted by `sleep` from its sending
+   * (`limits.readTimeoutMs`): past it the request is aborted, its live parts
+   * fail with `command.timeout` and its limiter slot is free. Without it (a
+   * source called directly by a test) a request waits without a limit.
+   */
+  readonly readTimeoutMs?: number
   /**
    * Called when a request carrying the `rights` part actually goes out: a
    * read slot was free (the deadline counts from sending, `docs/architecture/client-data.md` «Кеш прав
@@ -418,8 +422,10 @@ export interface CoreSource {
     options: ReadOptions
   ): Promise<CoreReadResult>
   /**
-   * Runs one operation through the server port with the kernel hash of its
-   * object and the version epoch of its `expectedVersion`, outside the read limiter. A value the mapping cannot encode is
+   * Runs a package through the server port in one request with the kernel hash
+   * of its object and the version epoch of its `expectedVersion`, outside the
+   * read limiter. A package longer than `BATCH_MAX` is `command.invalid`
+   * `batch-too-large` and never reaches the port: it is not split. A value the mapping cannot encode is
    * `command.invalid` with its logical `path` and never reaches the port; a
    * name outside the catalog throws a plain `Error`, not a `DataError`
    * (unreachable: the writer has checked the name); the local refusal carries
@@ -427,10 +433,11 @@ export interface CoreSource {
    * missing or `null` included — is `command.internal` with `fate:
    * "applied"`: the server committed; a refused request is its error.
    */
-  run(part: RunPart): Promise<CoreRunResult>
+  run(part: RunPart, options?: RunOptions): Promise<CoreRunResult>
   /**
    * Closes the read limiter of the source (session close): a read still
-   * queued never goes out and rejects with {@link ReadLimiterClosed}.
+   * queued never goes out and rejects with {@link ReadLimiterClosed}, as does
+   * a sent one, whose request is aborted (the session wakes `options.sleep`).
    */
   close(): void
 }
@@ -635,13 +642,53 @@ export function createCoreSource(
   // самі частини каталогу, коли жоден об'єкт не читає Server Function.
   const readVia = (
     adapter: SourceAdapter | null,
-    wires: readonly WireReadPart[]
+    wires: readonly WireReadPart[],
+    options?: RequestOptions
   ): Promise<WireReadParts> =>
     adapter === null || adapter.read === server.read
-      ? server.read(wires)
+      ? server.read(wires, options)
       : adapter.read(
-          wires.filter((wire): wire is WireQueryPart => wire.type === "query")
+          wires.filter((wire): wire is WireQueryPart => wire.type === "query"),
+          options
         )
+
+  let closed = false
+
+  /**
+   * Відповідь запиту або кінець чекання: межа часу чи закриття сесії. Кінець
+   * чекання скасовує запит причиною `late` чи `onClose` і звільняє місце
+   * обмежувача, бо чекає саме його задача. Пізня відповідь нікуди не йде:
+   * змагання вже вирішене. Без `onClose` закриття лише знімає межу, а запит
+   * летить далі.
+   */
+  const answered = async <T>(
+    request: (options?: RequestOptions) => Promise<T>,
+    sleep: ReadOptions["sleep"],
+    timeoutMs: number | undefined,
+    late: CommandError,
+    onClose?: () => Error
+  ): Promise<T> => {
+    if (timeoutMs === undefined) return request()
+    const abort = new AbortController()
+    const done = new AbortController()
+    try {
+      return await Promise.race([
+        request({ signal: abort.signal }),
+        sleep(timeoutMs, done.signal).then(() => {
+          // Сон будить і відповідь (`done`): тоді змагання вже вирішене, і
+          // скасовувати нема чого.
+          if (!done.signal.aborted) {
+            if (closed && onClose === undefined)
+              return new Promise<never>(() => {})
+            abort.abort(closed ? onClose!() : new CommandFailure(late))
+          }
+          throw abort.signal.reason
+        }),
+      ])
+    } finally {
+      done.abort()
+    }
+  }
 
   // Один запит — один слот обмежувача; відмова всього запиту (CommandFailure
   // адаптера: транспорт, `session-changed`) стає відмовою кожної його частини.
@@ -650,8 +697,9 @@ export function createCoreSource(
     queries: readonly CorePart[],
     wires: readonly WireReadPart[],
     origins: readonly (Flight | undefined)[],
-    { onRightsSent, onRead, ownFlight, staleObject }: ReadOptions
+    options: ReadOptions
   ): Promise<CoreReadItem[]> => {
+    const { onRightsSent, onRead, ownFlight, staleObject } = options
     let answer: WireReadParts | undefined
     // Частини, що справді пішли: добираються на старті задачі, не при постановці.
     let live: number[] = []
@@ -678,9 +726,17 @@ export function createCoreSource(
         if (live.some((i) => queries[i]!.type === "rights")) onRightsSent?.()
         return live.length === 0
           ? Promise.resolve(undefined)
-          : readVia(
-              adapter,
-              live.map((i) => wires[i]!)
+          : answered(
+              (requestOptions) =>
+                readVia(
+                  adapter,
+                  live.map((i) => wires[i]!),
+                  requestOptions
+                ),
+              options.sleep,
+              options.readTimeoutMs,
+              { code: "command.timeout" },
+              () => new ReadLimiterClosed()
             )
       })
     } catch (error) {
@@ -777,37 +833,41 @@ export function createCoreSource(
    */
   const decodeRun = (
     entry: CatalogEntry,
-    operation: Operation,
+    operations: CommandPackage,
     value: unknown
   ): CoreRunResult => {
-    const parsed = wireRunResultFor([operation]).safeParse(value)
+    const parsed = wireRunResultFor(operations).safeParse(value)
     if (!parsed.success) return unreadRun()
     const answer = parsed.data
     const mapped = changesFromWire(index, answer.changes)
     if (!mapped.ok) return unreadRun()
     const { epoch } = answer
-    // Елемент рівно один: кількість звірив `wireRunResultFor`.
-    const { previousVersion, writtenVersion } = answer.operations[0]!
-    const ran = (row: ServerRow | null | undefined): CoreRunResult => ({
-      ok: true,
-      operations: [{ row, previousVersion, writtenVersion }],
-      changes: mapped.value,
-      epoch,
-    })
-    // Відповідь понад бюджет: рядок ядро перечитує за ключем.
-    if (answer.rowsOmitted) return ran(undefined)
-    const wire = answer.operations[0]!.row
-    // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
-    // write-back, ні перечитування — читати нема чого.
-    if (wire === null) return ran(null)
-    const id = "id" in operation ? operation.id : undefined
+    // Елементів рівно стільки, скільки операцій: це звірив `wireRunResultFor`.
+    const ran: Extract<CoreRunResult, { ok: true }>["operations"] = []
     try {
-      const row = serverRow(entry, decodeRow(entry, wire), epoch)
-      // Рядок чужого ключа write-back записав би не туди: це дефект сервера.
-      if (id !== undefined && row.key.toLowerCase() !== id.toLowerCase()) {
-        return unreadRun()
+      for (const [at, element] of answer.operations.entries()) {
+        const { previousVersion, writtenVersion } = element
+        // Відповідь понад бюджет: рядок ядро перечитує за ключем. Операція
+        // без рядка, видимого клієнту (спека принципалів §5.2): ні
+        // write-back, ні перечитування — читати нема чого.
+        const wire = answer.rowsOmitted ? undefined : answer.operations[at]!.row
+        const row =
+          wire === undefined || wire === null
+            ? wire
+            : serverRow(entry, decodeRow(entry, wire), epoch)
+        const operation = operations[at]!
+        const id = "id" in operation ? operation.id : undefined
+        // Рядок чужого ключа write-back записав би не туди: це дефект сервера
+        // за будь-якої позиції, тож не пишеться жоден рядок пакета.
+        if (
+          row &&
+          id !== undefined &&
+          row.key.toLowerCase() !== id.toLowerCase()
+        )
+          return unreadRun()
+        ran.push({ row, previousVersion, writtenVersion })
       }
-      return ran(row)
+      return { ok: true, operations: ran, changes: mapped.value, epoch }
     } catch (error) {
       if (error instanceof CommandFailure) return unreadRun(error.error.detail)
       if (error instanceof WireDecodeError) return unreadRun()
@@ -816,35 +876,67 @@ export function createCoreSource(
   }
 
   return {
-    close: () => limiter.close(),
-    async run(part) {
-      const { operation } = part
-      const entry = index.byRef.get(
-        `${operation.object.kind}.${operation.object.name}`
-      )
+    close() {
+      closed = true
+      limiter.close()
+    },
+    async run(part, options) {
+      const operations = part.package
+      const { object } = operations[0]!
+      const entry = index.byRef.get(`${object.kind}.${object.name}`)
       if (entry === undefined) {
         throw new Error("unreachable: run: object outside the catalog")
       }
-      const mapped = operationToWire(index, operation)
-      if (!mapped.ok) {
-        if ("invalid" in mapped)
-          return { ok: false, error: notSent(mapped.invalid) }
-        throw new Error("unreachable: run: name outside the catalog")
+      if (operations.length > BATCH_MAX)
+        return {
+          ok: false,
+          error: notSent({
+            code: "command.invalid",
+            reason: LIMIT_REASONS.batchTooLarge,
+          }),
+        }
+      const wires: WireOperation[] = []
+      for (const operation of operations) {
+        const mapped = operationToWire(index, operation)
+        if (!mapped.ok) {
+          if ("invalid" in mapped)
+            return { ok: false, error: notSent(mapped.invalid) }
+          throw new Error("unreachable: run: name outside the catalog")
+        }
+        wires.push(mapped.value)
       }
-      const versions = requestEpoch([part])
-      if (!versions.ok) return versions
-      // Хеш ядра лише об'єкта операції: за ним сервер звіряє контракт, з
-      // яким клієнт зібрав команду (`client-data.md` «Звірка сумісності й контракт сесії»). Запис не займає слота читання.
-      const answer = await answerOf(() =>
-        server.run({
-          operation: mapped.value,
-          kernels: { [entry.id]: entry.kernelHash },
-          ...(versions.epoch === undefined
-            ? {}
-            : { versionEpoch: versions.epoch }),
-        })
+      // Епоха належить версії викликача: `create` її не несе.
+      const versioned = operations.some(
+        (operation) =>
+          "expectedVersion" in operation &&
+          operation.expectedVersion !== undefined
       )
-      return answer.ok ? decodeRun(entry, operation, answer.value) : answer
+      // Хеш ядра лише об'єкта пакета: за ним сервер звіряє контракт, з
+      // яким клієнт зібрав команду (`client-data.md` «Звірка сумісності й контракт сесії»). Запис не займає слота читання.
+      const request = (requestOptions?: RequestOptions) =>
+        server.run(
+          {
+            ...(wires.length === 1
+              ? { operation: wires[0]! }
+              : { batch: wires }),
+            kernels: { [entry.id]: entry.kernelHash },
+            ...(versioned && part.epoch !== null
+              ? { versionEpoch: part.epoch }
+              : {}),
+          },
+          requestOptions
+        )
+      // Закриття запису не скасовує: він міг ще не дійти до сервера, а людина
+      // вже натиснула «Зберегти».
+      const answer = await answerOf(() =>
+        options === undefined
+          ? request()
+          : answered(request, options.sleep, options.runTimeoutMs, {
+              code: "command.timeout",
+              fate: "unknown",
+            })
+      )
+      return answer.ok ? decodeRun(entry, operations, answer.value) : answer
     },
     async read(requested, options) {
       // Адаптер без `capabilities.include` не віддає `included`: частина йде

@@ -85,7 +85,12 @@ import { textCalls } from "../sql/dependencies"
 import { qualifiedName } from "../sql/identity"
 import type { SqlParser } from "../sql/parse"
 import { pgNamespaceKeys, type VerbatimUnit } from "../sql/units"
-import { PROJECT_FILE, objectKey, type ParsedObject } from "./files"
+import {
+  PROJECT_FILE,
+  objectKey,
+  type ParsedFunctionsFile,
+  type ParsedObject,
+} from "./files"
 import { hasRootForeignKey, rootReferences } from "./scope-root"
 import { registerTargetError, type ResolvedReference } from "./identity"
 import {
@@ -164,7 +169,8 @@ export function checkIntegrity(
   model: ModelStageResult,
   project: Project,
   sqlUnits: readonly VerbatimUnit[],
-  numberings: EffectiveNumberings
+  numberings: EffectiveNumberings,
+  functionsFiles: readonly ParsedFunctionsFile[]
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   const style = project.naming.attributeCase
@@ -280,6 +286,17 @@ export function checkIntegrity(
   diagnostics.push(
     ...checkLanguagesCatalogs(objects, project, model, numberings)
   )
+  diagnostics.push(
+    ...checkClosedCatalogs(
+      objects,
+      references,
+      byId,
+      byKey,
+      model.physical.tables,
+      project,
+      functionsFiles
+    )
+  )
   diagnostics.push(...checkNumbering(objects, references, numberings))
   diagnostics.push(...checkAuthorTracking(objects))
   diagnostics.push(...checkMembership(objects, scopeKinds))
@@ -364,19 +381,10 @@ function checkUsersCatalogs(
   model: ModelStageResult
 ): Diagnostic[] {
   const found: Diagnostic[] = []
-  const first = usersCatalogOf(objects)
   for (const object of objects) {
     const data = object.data as Catalog
     if (data.role !== "users") continue
     const name = object.name
-    if (object !== first) {
-      found.push(
-        diagnostic("users.catalog-duplicate", object.file, "/role", {
-          name,
-          firstFile: first!.file,
-        })
-      )
-    }
     if (data.scope !== undefined && data.scope !== NO_SCOPE) {
       found.push(
         diagnostic("users.scope-not-none", object.file, "/scope", { name })
@@ -427,14 +435,6 @@ function checkLanguagesCatalogs(
     const { name, file } = object
     const def = KIND_REGISTRY[object.kind]
     const data = object.data as Catalog
-    if (object !== first) {
-      found.push(
-        diagnostic("languages.catalog-duplicate", file, "/role", {
-          name,
-          firstFile: first!.file,
-        })
-      )
-    }
     if (
       def.requiredScope?.(object.data) === "none" &&
       data.scope !== undefined &&
@@ -530,9 +530,152 @@ function checkLanguagesCatalogs(
 }
 
 /**
+ * Ролі посилань, яким дозволено назвати довідник із закритим файлом: грант,
+ * його прийняття в самореєстрації й пункт підсистеми лише називають об'єкт.
+ * Перелік дозволеного, а не забороненого: нова роль посилання відмовлена, доки
+ * її тут немає.
+ */
+const CLOSED_CATALOG_REFERENCES: ReadonlySet<ReferenceRole> =
+  new Set<ReferenceRole>([
+    "grant.object",
+    "selfSignUp.accepted",
+    "subsystem.object",
+  ])
+
+/**
+ * Факти ролі довідника: з `oncePerProject` — щонайбільше один на роль, а на
+ * довідник, чию форму задає роль (спека налаштувань інтерфейсу §5.7), посилань
+ * інших метаданих, крім дозволених, немає.
+ * Індекс посилань тримає лише імена об'єктів у файлах об'єктів і проєкту, тож
+ * окремо судяться таблиця за фізичним іменем і перевірка декларації функції.
+ */
+function checkClosedCatalogs(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  byId: ReadonlyMap<string, ParsedObject>,
+  byKey: ReadonlyMap<string, ParsedObject>,
+  tables: readonly PhysicalTable[],
+  project: Project,
+  functionsFiles: readonly ParsedFunctionsFile[]
+): Diagnostic[] {
+  const found: Diagnostic[] = []
+  const roleOf = (object: ParsedObject) =>
+    String((object.data as { role?: string }).role)
+  const firstByRole = new Map<string, ParsedObject>()
+  const ordered = [...objects].sort((a, b) => compareStrings(a.file, b.file))
+  for (const object of ordered) {
+    if (KIND_REGISTRY[object.kind].roleOncePerProject?.(object.data) !== true) {
+      continue
+    }
+    const role = roleOf(object)
+    const first = firstByRole.get(role)
+    if (first === undefined) {
+      firstByRole.set(role, object)
+      continue
+    }
+    found.push(
+      diagnostic("catalog.role-duplicate", object.file, "/role", {
+        name: object.name,
+        role,
+        firstFile: first.file,
+      })
+    )
+  }
+  const refuse = (
+    target: ParsedObject | undefined,
+    reference: string,
+    file: string,
+    pointer: string
+  ) => {
+    if (
+      target === undefined ||
+      KIND_REGISTRY[target.kind].allowedFileKeys?.(target.data) === undefined
+    ) {
+      return
+    }
+    found.push(
+      diagnostic("catalog.role-reference", file, pointer, {
+        name: target.name,
+        role: roleOf(target),
+        reference,
+        pointer,
+      })
+    )
+  }
+  for (const { from, to, role } of references) {
+    if (CLOSED_CATALOG_REFERENCES.has(role)) continue
+    refuse(byId.get(to.id), role, from.file, from.pointer)
+  }
+  // Знімок уже підставив типову схему проєкту й має всі таблиці об'єкта.
+  const owners = new Map(
+    tables.flatMap(({ schema, name, origin }) =>
+      isObjectOrigin(origin)
+        ? [[qualifiedName(schema, name), byId.get(origin.objectId)] as const]
+        : []
+    )
+  )
+  for (const { file, data } of [
+    { file: PROJECT_FILE, data: project as unknown },
+    ...objects,
+  ]) {
+    for (const { pointer, schema, table } of physicalTableNames(data)) {
+      refuse(
+        owners.get(qualifiedName(schema, table)),
+        "external",
+        file,
+        pointer
+      )
+    }
+  }
+  for (const { file, functions } of functionsFiles) {
+    functions.forEach(({ check }, index) => {
+      if (check === undefined) return
+      refuse(
+        byKey.get(objectKey(check.object.kind, check.object.name)),
+        "function.check",
+        file,
+        `/functions/${index}/check/object`
+      )
+    })
+  }
+  return found
+}
+
+/**
+ * Відомі місця, що називають таблицю фізично: зовнішня ціль FK і зовнішній
+ * корінь виду скоупу. Перелік, а не обхід файлу за формою: обхід читає кожне
+ * поле й осліплює ратчет «поле без споживача». Повноту переліку тримає тест
+ * схем (`personal-variants.test.ts`): нове місце червоніє там.
+ */
+function physicalTableNames(
+  data: unknown
+): { pointer: string; schema: string; table: string }[] {
+  type Named = { external?: { schema: string; table: string } }
+  const { foreignKeys = [], scopeKinds = [] } = data as {
+    foreignKeys?: readonly { references: Named }[]
+    scopeKinds?: readonly { root: Named }[]
+  }
+  const places: (readonly [string, Named])[] = [
+    ...foreignKeys.map(
+      ({ references }, i) =>
+        [`/foreignKeys/${i}/references/external`, references] as const
+    ),
+    ...scopeKinds.map(
+      ({ root }, i) => [`/scopeKinds/${i}/root/external`, root] as const
+    ),
+  ]
+  return places.flatMap(([pointer, { external }]) =>
+    external === undefined
+      ? []
+      : [{ pointer, schema: external.schema, table: external.table }]
+  )
+}
+
+/**
  * Авторство посилається на «Користувачі» за роллю, а не за іменем: без
- * довідника з роллю стадія 3 лишає колонки без FK, і помилка — тут. Чи вид
- * приймає `trackAuthor`, каже факт реєстру, а не перелік видів.
+ * довідника з роллю стадія 3 лишає колонки без FK, і помилка — тут. Чи має
+ * об'єкт авторство, кажуть стандартні колонки реєстру: їх дає і `trackAuthor`
+ * файлу, і роль довідника.
  */
 function checkAuthorTracking(objects: readonly ParsedObject[]): Diagnostic[] {
   if (usersCatalogOf(objects) !== undefined) return []
@@ -540,15 +683,28 @@ function checkAuthorTracking(objects: readonly ParsedObject[]): Diagnostic[] {
     .filter(
       (object) =>
         KIND_REGISTRY[object.kind].authorTracking === true &&
-        (object.data as { trackAuthor?: boolean }).trackAuthor === true
+        KIND_REGISTRY[object.kind]
+          .standardColumns(object.data, undefined)
+          .some((column) => column.logicalName === "createdBy")
     )
-    .map((object) =>
-      diagnostic("users.catalog-missing", object.file, "/trackAuthor", {
-        kind: object.kind,
-        name: object.name,
-        feature: "trackAuthor",
-      })
-    )
+    .map((object) => {
+      const { trackAuthor, role } = object.data as {
+        trackAuthor?: boolean
+        role?: string
+      }
+      const own = trackAuthor === true
+      return diagnostic(
+        "users.catalog-missing",
+        object.file,
+        own ? "/trackAuthor" : "/role",
+        {
+          kind: object.kind,
+          name: object.name,
+          feature: own ? "trackAuthor" : `role ${role}`,
+          ...(own || role === undefined ? {} : { role }),
+        }
+      )
+    })
 }
 
 /**
@@ -2372,6 +2528,9 @@ function checkPosting(
         if (!parsed.ok) return undefined
         let valid = true
         walkExpr(parsed.expr, (node) => {
+          if (node.type === "name") {
+            throw new Error("internal: bare name in a movement expression")
+          }
           const code =
             fromDocument && node.type === "field" && node.base === "row"
               ? "posting.row-in-document-source"

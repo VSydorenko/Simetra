@@ -1,0 +1,21 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/roles.schema.json",
+  "id": "bdf04c2c-2ab3-4db2-9e11-39e11ece8799",
+  "kind": "Role",
+  "name": "PersonalVariantOwner",
+  "assignedOn": "everyUser",
+  "grants": [
+    {
+      "grant": {
+        "objects": [
+          {
+            "kind": "Catalog",
+            "name": "PersonalVariants"
+          }
+        ],
+        "actions": ["read", "create", "update", "markDeletion"],
+        "extent": "own"
+      }
+    }
+  ]
+}

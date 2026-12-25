@@ -1,0 +1,9 @@
+{
+  "id": "c0c3eccc-e4d7-4ec0-9e87-0de644197916",
+  "kind": "Role",
+  "name": "OrgAdmin",
+  "assignedOn": {
+    "scopeKind": "org"
+  },
+  "fullAccess": true
+}

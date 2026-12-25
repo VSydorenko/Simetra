@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest"
+import {
+  dateInZone,
+  momentToZonedTime,
+  periodDates,
+  qualifiedDayStartFrom,
+} from "simetra/model"
+import { withRollback } from "./connection"
+
+/**
+ * Початок дня й дата моменту в поясі проєкту. DB, бо правила поясу й переходи
+ * часу розвʼязує лише сам Postgres.
+ *
+ * Київ 2026: вперед — 29 березня о 01:00Z (UTC+2 → +3), назад — 25 жовтня о
+ * 01:00Z (+3 → +2). Очікування — літерали за цими зсувами.
+ */
+const ZONE = "'Europe/Kyiv'"
+
+/** Дата та мить UTC, з якої вона починається за Києвом: переходи й сусіди. */
+const DAY_STARTS = [
+  ["2026-03-29", "2026-03-28T22:00:00.000Z"],
+  ["2026-03-30", "2026-03-29T21:00:00.000Z"],
+  ["2026-10-25", "2026-10-24T21:00:00.000Z"],
+  ["2026-10-26", "2026-10-25T22:00:00.000Z"],
+] as const
+
+/** Мить і її дата за Києвом: секунда до півночі, північ, сама мить переходу. */
+const DATES = [
+  ["2026-03-28T21:59:59Z", "2026-03-28"],
+  ["2026-03-28T22:00:00Z", "2026-03-29"],
+  ["2026-03-29T01:00:00Z", "2026-03-29"],
+  ["2026-03-29T20:59:59Z", "2026-03-29"],
+  ["2026-03-29T21:00:00Z", "2026-03-30"],
+  ["2026-10-24T20:59:59Z", "2026-10-24"],
+  ["2026-10-24T21:00:00Z", "2026-10-25"],
+  ["2026-10-25T01:00:00Z", "2026-10-25"],
+  ["2026-10-25T21:59:59Z", "2026-10-25"],
+  ["2026-10-25T22:00:00Z", "2026-10-26"],
+] as const
+
+/**
+ * Моменти коло місцевої півночі поясів зі зсувом не на цілу годину (Катманду
+ * +5:45, Lord Howe +10:30 взимку): округлений зсув перенесе день. Переходи
+ * Lord Howe (пів години) — також коло півночі того дня.
+ */
+const NEAR_MIDNIGHT = [
+  ["Asia/Kathmandu", "2026-06-01T18:05:00Z"],
+  ["Asia/Kathmandu", "2026-06-01T18:14:59.999999Z"],
+  ["Asia/Kathmandu", "2026-06-01T18:15:00Z"],
+  ["Asia/Kathmandu", "2026-06-01T18:20:00Z"],
+  ["Australia/Lord_Howe", "2026-06-01T13:20:00Z"],
+  ["Australia/Lord_Howe", "2026-06-01T13:40:00Z"],
+  ["Australia/Lord_Howe", "2026-04-04T13:10:00Z"],
+  ["Australia/Lord_Howe", "2026-04-05T13:20:00Z"],
+  ["Australia/Lord_Howe", "2026-10-03T13:40:00Z"],
+  ["Australia/Lord_Howe", "2026-10-04T13:10:00Z"],
+] as const
+
+describe("day expressions in the project time zone", () => {
+  it("start of a day and date of an instant follow the zone across both DST transitions", async () => {
+    await withRollback(async (client) => {
+      // Пояс сесії — не пояс проєкту й не UTC: вираз не сміє на нього спертись.
+      await client.query("SET LOCAL TimeZone = 'America/New_York'")
+
+      for (const [date, start] of DAY_STARTS) {
+        const { rows } = await client.query<{ start: Date }>(
+          `SELECT ${qualifiedDayStartFrom(`'${date}'::date`, ZONE)} AS start`
+        )
+        expect(rows[0]!.start.toISOString(), date).toBe(start)
+      }
+
+      for (const [instant, date] of DATES) {
+        const { rows } = await client.query<{ date: string }>(
+          `SELECT (${dateInZone(`'${instant}'::timestamptz`, ZONE)})::text AS date`
+        )
+        expect(rows[0]!.date, instant).toBe(date)
+      }
+    })
+  })
+
+  // Той самий день бачать обидва: клієнт за функцією T0, база за виразом.
+  it("the day of a moment in T0 is the day the database takes", async () => {
+    await withRollback(async (client) => {
+      await client.query("SET LOCAL TimeZone = 'America/New_York'")
+      const moments = [
+        ...DATES.map(([instant]) => ["Europe/Kyiv", instant] as const),
+        ...NEAR_MIDNIGHT,
+      ]
+      for (const [zone, instant] of moments) {
+        const { rows } = await client.query<{ date: string }>(
+          `SELECT (${dateInZone(`'${instant}'::timestamptz`, `'${zone}'`)})::text AS date`
+        )
+        expect(
+          momentToZonedTime(instant, zone).local.slice(0, 10),
+          `${zone} ${instant}`
+        ).toBe(rows[0]!.date)
+        expect(
+          periodDates({ named: "today" }, zone, instant),
+          `today: ${zone} ${instant}`
+        ).toEqual({ from: rows[0]!.date, to: rows[0]!.date })
+      }
+    })
+  })
+
+  // Чому компілятор приймає лише ім'я регіону чи `UTC`: `EET` для Postgres —
+  // скорочення зі сталим +2, для `Intl` — пояс із літнім часом.
+  it("a legacy zone name gives the database and T0 different days", async () => {
+    await withRollback(async (client) => {
+      const instant = "2026-06-30T21:30:00Z"
+      const { rows } = await client.query<{ date: string }>(
+        `SELECT (${dateInZone(`'${instant}'::timestamptz`, "'EET'")})::text AS date`
+      )
+      expect(rows[0]!.date).toBe("2026-06-30")
+      expect(momentToZonedTime(instant, "EET").local.slice(0, 10)).toBe(
+        "2026-07-01"
+      )
+    })
+  })
+})

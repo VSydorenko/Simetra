@@ -1,35 +1,38 @@
 import {
   STANDARD_ACTIONS,
+  TOPIC_UUID_PATTERN,
+  isPlainObject,
   markDeletionAction,
+  postAction,
+  sectionLineFields,
+  type CatalogEntry,
+  type CatalogEntrySection,
   type MetadataRef,
   type Operation,
   type StandardAction,
 } from "simetra/model"
-import { DataError, ident, what } from "../errors"
+import { DataError, ident, namesOf, what, type What } from "../errors"
 import { isVersionEpoch } from "./epoch"
-import type { Values } from "./types"
+import type { SectionLines, Values } from "./types"
 
 // Приватний для модуля символ бренду: пакет команди може зробити лише
-// `commandPackage` нижче. Виконавець пакета в диспетчері бере лише
-// `CommandPackage`, тож `perform` не має власного шляху до журналу й
-// транспорту (`client-write.md` «Пакет команди», «Правило форми»).
+// `commandPackage` нижче. Джерело ядра бере лише `CommandPackage`, тож шляху до
+// транспорту повз таблицю складу немає (`client-write.md` «Пакет команди»,
+// «Правило форми»).
 declare const packageBrand: unique symbol
 
 /**
- * The operations one user command sends (`docs/architecture/client-write.md` «Пакет команди»): one
- * operation now, an empty package for a local `noop`. Only {@link commandPackage}
- * makes one.
+ * The operations one user command sends in one `run`
+ * (`docs/architecture/client-write.md` «Пакет команди»). Never empty. Only
+ * {@link commandPackage} makes one.
  */
 export type CommandPackage = readonly Operation[] & {
   readonly [packageBrand]: true
 }
 
-/** What runs a {@link CommandPackage}: the one entry to the journal for `perform`. */
-export type PackageExecutor<R> = (pkg: CommandPackage) => R
-
 /** How the table of writer actions handles one word of the vocabulary. */
 export type ActionRow =
-  | { readonly performs: "row" | "new" }
+  | { readonly performs: "row" | "new" | "row-or-new" }
   | {
       readonly refuses: "not-performable" | "delete-pending"
     }
@@ -46,14 +49,15 @@ export const WRITER_ACTIONS = {
   update: { performs: "row" },
   markDeletion: { performs: "row" },
   delete: { refuses: "delete-pending" },
-  post: { refuses: "not-performable" },
-  unpost: { refuses: "not-performable" },
+  post: { performs: "row-or-new" },
+  unpost: { performs: "row" },
   append: { refuses: "not-performable" },
   write: { refuses: "not-performable" },
   publish: { refuses: "not-performable" },
   unpublish: { refuses: "not-performable" },
   acceptInvitation: { refuses: "not-performable" },
   provisionPrincipal: { refuses: "not-performable" },
+  use: { refuses: "not-performable" },
 } as const satisfies Record<StandardAction, ActionRow>
 
 /** An action the writer performs. */
@@ -72,17 +76,21 @@ export type CommandTarget =
       readonly expectedVersion: number
       readonly versionEpoch?: string
     }
-  | { readonly new: true; readonly creatorMember?: Values }
+  | {
+      readonly new: true
+      readonly key?: string
+      readonly creatorMember?: Values
+    }
 
 /** The payload fields the package reads (the rest is ignored). */
 export interface CommandPayload {
   readonly values?: Values
-  readonly tabularSections?: unknown
+  readonly tabularSections?: SectionLines
   readonly mark?: unknown
 }
 
 /**
- * What the caller knows about the target row at the call; read only for
+ * What is known about the target row at the call; read only for
  * `markDeletion`, to decide the local `noop` (`client-write.md` «Пакет команди»).
  */
 export interface TargetFacts {
@@ -104,6 +112,18 @@ export const MARK_COLUMN: string = (() => {
     throw new Error("markDeletionAction has no transition column")
   return column
 })()
+
+/** Колонка й значення, які лишає `post`, — з реєстру видів. */
+const POSTED = (() => {
+  const transition = postAction.transition
+  if (transition?.to === undefined)
+    throw new Error("postAction has no one-way transition")
+  return { column: transition.column, to: transition.to }
+})()
+
+/** Чи стоїть рядок там, де його лишає `post`. */
+const isPosted = (values: Values): boolean =>
+  values[POSTED.column] === POSTED.to
 
 /**
  * Looks an action name up in {@link WRITER_ACTIONS}; throws a `DataError`
@@ -129,17 +149,22 @@ export function performableAction(name: string): PerformableAction {
   )
 }
 
-const isNew = (
-  target: CommandTarget
-): target is Extract<CommandTarget, { new: true }> => "new" in target
-
 const isRow = (value: unknown): boolean =>
   typeof value === "object" &&
   value !== null &&
   !("new" in value) &&
   typeof (value as { key?: unknown }).key === "string"
 
-const markOf = (payload: CommandPayload): boolean => {
+// Проведення нового рядка вимагає ключа: після втраченої відповіді повтор без
+// нього створив би другий проведений документ з другими рухами, а з тим самим
+// ключем сервер відповідає `exists`.
+const isNewRow = (value: unknown, action: PerformableAction): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  "new" in value &&
+  (action !== "post" || (value as { key?: unknown }).key !== undefined)
+
+export const markOf = (payload: CommandPayload): boolean => {
   const mark = payload.mark
   if (typeof mark !== "boolean")
     throw new DataError(
@@ -153,9 +178,11 @@ const markOf = (payload: CommandPayload): boolean => {
  * The checks of one call, made once for the whole call (also for an empty
  * selection): the form of the target (a selection only for a row action, each
  * element a row), the payload (an object or `undefined`), the direction of
- * the mark and the unsupported `tabularSections`. Throws a `DataError` (`data.perform-<case>`).
+ * the mark and the `tabularSections`: only a new row takes them, and their
+ * names and keys are judged here, before the journal. Throws a `DataError`.
  */
 export function checkCall(
+  entry: CatalogEntry,
   action: PerformableAction,
   target: unknown,
   rawPayload?: unknown
@@ -175,48 +202,38 @@ export function checkCall(
   const payload = (rawPayload ?? {}) as CommandPayload
   const wanted = WRITER_ACTIONS[action].performs
   const fits = Array.isArray(target)
-    ? wanted === "row" && target.every(isRow)
-    : wanted === "new"
-      ? typeof target === "object" && target !== null && "new" in target
-      : isRow(target)
+    ? wanted !== "new" && target.every(isRow)
+    : (wanted !== "new" && isRow(target)) ||
+      (wanted !== "row" && isNewRow(target, action))
   if (!fits)
     throw new DataError(
       "data.perform-target-mismatch",
       what`perform of ${ident(action)} does not take this target`
     )
   if (action === "markDeletion") markOf(payload)
-  else refuseTabular(action, payload)
+  // `unpost` значень не бере, тож і рядків ТЧ не відмовляє.
+  else if (action !== "unpost" && payload.tabularSections !== undefined) {
+    if (!isRecord(target) || !("new" in target))
+      throw new DataError(
+        "data.perform-tabular-sections-pending",
+        what`perform of ${ident(action)} on an existing row got tabularSections in the payload`
+      )
+    checkLines(entry, action, payload.tabularSections)
+  }
 }
 
 /**
- * Builds the package of a command, validating the action against its target
- * and payload ({@link checkCall}). Throws a `DataError` (`data.perform-<case>`)
- * for a caller error and `data.version-required` for a bad
- * `expectedVersion` or `versionEpoch`, before the `noop` decision, so the answer does not depend
- * on the row.
+ * The version pair of a row target (`data.version-required`), checked for
+ * every target of a call before the first mutation and before the `noop`
+ * decision, so the answer does not depend on the row.
  */
-export function commandPackage(input: {
-  readonly action: PerformableAction
-  readonly object: MetadataRef
-  readonly target: CommandTarget
-  readonly payload?: CommandPayload
-  readonly facts?: TargetFacts
-}): CommandPackage {
-  const { action, object, target } = input
-  const payload = input.payload ?? {}
-  checkCall(action, target, payload)
-  if (isNew(target))
-    return seal([
-      {
-        action: "create",
-        object,
-        values: payload.values ?? {},
-        ...(target.creatorMember === undefined
-          ? {}
-          : { creatorMember: target.creatorMember }),
-      },
-    ])
-  const { key, expectedVersion } = target
+export function checkVersion(
+  action: PerformableAction,
+  object: MetadataRef,
+  target: CommandTarget
+): void {
+  if ("new" in target) return
+  const { expectedVersion, versionEpoch } = target
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
     throw new DataError(
       "data.version-required",
@@ -224,42 +241,203 @@ export function commandPackage(input: {
     )
   // Тут, а не лише в методі журналу: пізніша ціль вибору не сміє відмовити,
   // коли раніші вже пішли.
-  if (target.versionEpoch !== undefined && !isVersionEpoch(target.versionEpoch))
+  if (versionEpoch !== undefined && !isVersionEpoch(versionEpoch))
     throw new DataError(
       "data.version-required",
       what`${ident(action)} on ${ident(object.kind)}.${ident(object.name)} got a versionEpoch that is not a row version epoch`
     )
-  if (action === "update")
-    return seal([
-      {
-        action: "update",
-        object,
-        id: key,
-        expectedVersion,
-        values: payload.values ?? {},
-      },
-    ])
-  const mark = markOf(payload)
-  const facts = input.facts
-  // Локальний `noop`: рядок підтверджено, позначка вже дорівнює
-  // `mark`, і в ключа немає власної мутації — інакше тихо губився б намір
-  // користувача (запис черги чи спроба ключа ще можуть змінити позначку).
-  if (facts?.confirmed && facts.mark === mark && !facts.ownMutation)
-    return seal([])
-  return seal([
-    { action: "markDeletion", object, id: key, expectedVersion, mark },
-  ])
 }
 
-function refuseTabular(
+/**
+ * Whether a `markDeletion` has nothing to send: the row is confirmed, already
+ * has the mark, and the key has no own mutation — one in the queue or in
+ * flight may still change the mark, and the intent would be lost silently.
+ */
+export const isMarkNoop = (facts: TargetFacts, mark: boolean): boolean =>
+  facts.confirmed && facts.mark === mark && !facts.ownMutation
+
+/** The object has the core of an action that not every object has. */
+export const performsOn = (
+  entry: CatalogEntry,
+  action: PerformableAction
+): boolean =>
+  (action !== "post" && action !== "unpost") ||
+  entry.operationFacts?.[action] !== undefined
+
+/**
+ * Whether the package of the action depends on the row: a save of an object
+ * with reopening posts a posted row again.
+ */
+export const readsRow = (
+  entry: CatalogEntry,
+  action: PerformableAction
+): boolean =>
+  action === "update" && entry.operationFacts?.unpost?.reopen === true
+
+/** One command of the user, as the journal hands it over at the start of an attempt. */
+export interface WriterCommand {
+  readonly action: PerformableAction
+  readonly object: MetadataRef
+  /** The key of the row; `undefined` — the server gives it (a scope kind root). */
+  readonly id: string | undefined
+  /** The version of the target; `undefined` — the command creates the row. */
+  readonly expectedVersion: number | undefined
+  readonly values: Values
+  readonly expectedValues?: Values
+  readonly creatorMember?: Values | undefined
+  /** The lines of a new row; they go in its `create`, one array per section. */
+  readonly tabularSections?: SectionLines | undefined
+  readonly mark?: boolean | undefined
+  /** The confirmed values of the target; required when {@link readsRow}. */
+  readonly row?: Values | undefined
+}
+
+/**
+ * The package of a command: the one table of its operations
+ * (`docs/architecture/client-write.md` «Пакет команди», «Склад»). Only the
+ * first operation over the key carries the version; the next ones inherit it
+ * on the verified chain of the server.
+ */
+export function commandPackage(command: WriterCommand): CommandPackage {
+  const { action, object, expectedVersion, values } = command
+  if (expectedVersion === undefined) {
+    const { id, creatorMember, tabularSections } = command
+    const create: Operation = {
+      action: "create",
+      object,
+      ...(id === undefined ? {} : { id }),
+      values,
+      ...(tabularSections === undefined
+        ? {}
+        : { tabularSections: tabularSections as Record<string, Values[]> }),
+      ...(creatorMember === undefined ? {} : { creatorMember }),
+    }
+    return action === "post"
+      ? seal([create, { action: "post", object, id: need(id) }])
+      : seal([create])
+  }
+  const id = need(command.id)
+  const update: Operation = {
+    action: "update",
+    object,
+    id,
+    expectedVersion,
+    values,
+    ...(command.expectedValues === undefined
+      ? {}
+      : { expectedValues: command.expectedValues }),
+  }
+  switch (action) {
+    case "post":
+      return Object.keys(values).length === 0
+        ? seal([{ action, object, id, expectedVersion }])
+        : seal([update, { action, object, id }])
+    case "update":
+      return command.row !== undefined && isPosted(command.row)
+        ? seal([update, { action: "post", object, id }])
+        : seal([update])
+    case "unpost":
+      return seal([{ action, object, id, expectedVersion }])
+    case "markDeletion":
+      return seal([
+        { action, object, id, expectedVersion, mark: need(command.mark) },
+      ])
+    case "create":
+      throw new Error("unreachable: create over an existing row")
+  }
+}
+
+// Журнал заповнює ці поля для своєї дії; порожнє — дефект, а не помилка
+// викликача.
+const need = <T>(value: T | undefined): T => {
+  if (value === undefined) throw new Error("commandPackage: incomplete command")
+  return value
+}
+
+const ROW_KEY = new RegExp(`^${TOPIC_UUID_PATTERN}$`)
+
+/**
+ * A key the caller may give to a new row or line: a lowercase UUID. The same
+ * UUID in upper case would be another row for the client than the one the
+ * server returns.
+ */
+export const isRowKey = (value: unknown): value is string =>
+  typeof value === "string" && ROW_KEY.test(value)
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/**
+ * The caller errors of the lines of a new row. A line is judged by
+ * `sectionLineFields`, the list the server checks it by: the mapper to the wire
+ * also takes the owner and the line number, which the server refuses.
+ */
+// Текст не несе ні номера рядка, ні ключа, ні чужого імені: помилку показує хост.
+function checkLines(
+  entry: CatalogEntry,
   action: PerformableAction,
-  payload: CommandPayload
+  sections: unknown
 ): void {
-  if (payload.tabularSections !== undefined)
+  const on = what`perform of ${ident(action)} on ${ident(`${entry.kind}.${entry.name}`)}`
+  if (entry.rootCreate === true)
     throw new DataError(
-      "data.perform-tabular-sections-pending",
-      what`perform of ${ident(action)} got tabularSections in the payload`
+      "data.perform-root-tabular-sections",
+      what`${on}, a new scope kind root, got tabularSections in the payload`
     )
+  // Екземпляр класу чи `Map` не має власних полів ТЧ: без цієї відмови
+  // документ створився б мовчки без рядків.
+  if (!isPlainObject(sections))
+    throw new DataError(
+      "data.perform-payload-invalid",
+      what`${on}: tabularSections is not an object of arrays of lines`
+    )
+  for (const [name, lines] of Object.entries(sections)) {
+    const section = entry.tabularSections.find((s) => s.name === name)
+    if (section === undefined)
+      throw new DataError(
+        "data.unknown-section",
+        what`${on}: tabularSections name a section the object does not declare; sections: ${namesOf(entry.tabularSections)}`
+      )
+    const at = what`${on}: tabularSections.${ident(section.name)}`
+    // `Array.from` бачить і дірку масиву, яку `every` обминув би.
+    if (!Array.isArray(lines) || !Array.from(lines).every(isRecord))
+      throw new DataError(
+        "data.perform-payload-invalid",
+        what`${at} is not an array of lines, each a plain object`
+      )
+    const fields = sectionLineFields(section)
+    const taken = new Set(fields.map((f) => f.name))
+    const keys = new Set<string>()
+    for (const line of lines as readonly Values[]) {
+      const problem = keyProblem(section, line, keys)
+      if (problem !== undefined)
+        throw new DataError("data.line-key-invalid", what`${at} has ${problem}`)
+      if (Object.keys(line).some((field) => !taken.has(field)))
+        throw new DataError(
+          "data.unknown-attribute",
+          what`${at} has a line with a field the write does not take; fields: ${namesOf(fields)}`
+        )
+    }
+  }
+}
+
+/** What is wrong with the key of a line; a good key joins `keys` of its section. */
+function keyProblem(
+  section: CatalogEntrySection,
+  line: Values,
+  keys: Set<string>
+): What | undefined {
+  const name = ident(section.keyName)
+  const key = Object.hasOwn(line, section.keyName)
+    ? line[section.keyName]
+    : undefined
+  if (key === undefined || key === null)
+    return what`a line without its key ${name}`
+  if (!isRowKey(key))
+    return what`a line whose key ${name} is not a lowercase UUID`
+  if (keys.has(key)) return what`two lines with one key ${name}`
+  keys.add(key)
+  return undefined
 }
 
 const seal = (operations: Operation[]): CommandPackage =>

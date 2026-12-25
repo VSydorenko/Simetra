@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import {
   afterAll,
   afterEach,
@@ -17,6 +16,7 @@ import {
   refresh,
   RESOURCE,
   startStand,
+  TenantList,
   type Browser,
   type Stand,
 } from "../../../../test/db/agent-oauth-stand"
@@ -33,6 +33,7 @@ let provider: ReturnType<Stand["provider"]>
 let app: ReturnType<Stand["app"]>
 // Гранти з тенантом — у застосунку з видами скоупу (Р-F4-4)
 let tenantApp: ReturnType<Stand["app"]>
+const tenants = new TenantList()
 const hooks: AdapterHooks = {}
 
 const CLIENT = "https://claude.ai/oauth/claude-code-client-metadata"
@@ -47,7 +48,7 @@ beforeAll(async () => {
   )
   provider = stand.provider({ adapter: createPgAdapter(stand.pool, hooks) })
   app = stand.app(provider)
-  tenantApp = stand.app(provider, { requiresTenant: true })
+  tenantApp = stand.app(provider, { tenants: tenants.of })
 }, 180_000)
 afterAll(() => stand?.close(), 60_000)
 afterEach(() => {
@@ -100,9 +101,9 @@ describe("refresh token", () => {
 
   it("two parallel refreshes with one token: exactly one 200, only that grant is revoked", async () => {
     const browser = await stand.browser(app)
-    const raced = await login({ browser, tenant: randomUUID() })
+    const raced = await login({ browser, tenant: tenants.add() })
     // Інший грант того самого клієнта й користувача (інший тенант) живе далі
-    const other = await login({ browser, tenant: randomUUID() })
+    const other = await login({ browser, tenant: tenants.add() })
     const arrived: string[] = []
     let release!: () => void
     const open = new Promise<void>((r) => (release = r))
@@ -150,8 +151,8 @@ describe("refresh token", () => {
 
   it("replay of a used token revokes only its own grant", async () => {
     const browser = await stand.browser(app)
-    const replayed = await login({ browser, tenant: randomUUID() })
-    const other = await login({ browser, tenant: randomUUID() })
+    const replayed = await login({ browser, tenant: tenants.add() })
+    const other = await login({ browser, tenant: tenants.add() })
     expect((await refresh(app, CLIENT, rt(replayed))).status).toBe(200)
     const replay = await refresh(app, CLIENT, rt(replayed))
     expect(replay.body.error).toBe("invalid_grant")
@@ -266,7 +267,7 @@ describe("/token resource checked before the library (Р-F4-7)", () => {
 
 describe("grant tenant pinned into the token", () => {
   it("carries the grant tenant as pin, also after refresh; no tenant — no pin", async () => {
-    const tenant = randomUUID()
+    const tenant = tenants.add()
     const l = await login({ tenant })
     const at = await provider.AccessToken.find(l.tokens.access_token as string)
     expect(at?.extra).toEqual({ pin: tenant })

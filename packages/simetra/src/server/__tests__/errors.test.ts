@@ -85,6 +85,7 @@ const mirror: RuntimeObject = runtimeObjectSchema.parse({
 const catalog: RuntimeCatalog = {
   format: 1,
   sortLanguage: "en-US",
+  timezone: "UTC",
   platformVersion: "0.0.0-test",
   snapshotHash: "hash",
   scopeKinds: false,
@@ -170,7 +171,20 @@ describe("mapDatabaseError", () => {
   ])("command.forbidden keeps the allowed reason %s", (reason) => {
     expect(
       map({ code: "42501", message: "command.forbidden", detail: reason })
-    ).toEqual({ code: "command.forbidden", reason })
+    ).toEqual({ code: "command.forbidden", reason, operation: "update" })
+  })
+
+  it.each([
+    ["a read phase", { kind: "read" as const, object }],
+    ["COMMIT", undefined],
+  ])("command.forbidden of %s names no operation", (_, at) => {
+    expect(
+      mapDatabaseError(
+        db({ code: "42501", message: "command.forbidden", detail: "no-right" }),
+        catalog,
+        at
+      )
+    ).toEqual({ code: "command.forbidden", reason: "no-right" })
   })
 
   // Запобіжник агента стоїть на таблиці B, а міняв агент A: названо B — лише за

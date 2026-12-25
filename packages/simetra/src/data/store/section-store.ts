@@ -42,13 +42,11 @@ export function sectionLinesStale(
 }
 
 /**
- * «ТЧ підтверджено» against the header (`docs/architecture/client-write.md` «Дельта ТЧ»): the
- * header is a confirmed row ({@link rowConfirmed}; `current` —
- * `session.versions.current()`), and the lines are the full subset of an
- * owner-section read, not marked stale by an epoch switch, with
- * `ownerVersion` equal to the header version of the same version epoch. The
- * one rule the proof of «section confirmed before a write» and the start
- * check of a line delta take.
+ * «Повнота ТЧ» against the header (`docs/architecture/client-data.md`
+ * «Сховища, власність рядка й версія»): the header is a confirmed row
+ * ({@link rowConfirmed}; `current` — `session.versions.current()`), and the
+ * lines are the full subset of an owner-section read, not marked stale by an epoch switch, with
+ * `ownerVersion` equal to the header version of the same version epoch.
  */
 export function sectionConfirmed(
   header: RowEntry | undefined,

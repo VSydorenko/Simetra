@@ -14,6 +14,7 @@ import {
   type IncludeStep,
   type Included,
 } from "./include"
+import type { Defects } from "./defects"
 import { differentEpochs } from "./epoch"
 import {
   scopeOf,
@@ -23,11 +24,7 @@ import {
   type RestoredRow,
   type RowEntry,
 } from "./object-store"
-import {
-  sectionConfirmed,
-  type OwnerScope,
-  type SectionEntry,
-} from "./section-store"
+import type { OwnerScope, SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import type { Flight } from "./sync/flight"
 import type { Subset } from "./subsets"
@@ -130,6 +127,8 @@ export interface ReaderContextBase {
   >
   readonly limits: CoreLimits
   readonly strict: boolean
+  /** Deliberate defects of the model test's self-check. */
+  readonly defects: Defects
   readonly log: (entry: CoreLogEntry) => void
   readonly ops: StoreOps
   objectOf(name: ObjectName): ObjectState
@@ -177,10 +176,9 @@ export interface ServiceTarget extends TargetOwner {
 }
 
 /** The part of a subset a reader's `apply` writes. */
-export interface ReaderTarget extends TargetOwner {
+export interface ReaderTarget extends IncludeOwner {
   readonly form: Form
   owned: Set<Key>
-  included: Map<ObjectName, Set<Key>>
   layout: readonly Key[]
   layoutSet: ReadonlySet<Key>
   strategy: "full" | "window" | undefined
@@ -201,16 +199,26 @@ export interface ReaderTarget extends TargetOwner {
    */
   readonly paging: Map<"after" | "before", PageRead>
   /**
-   * Keys an own `create` put first (`client-write.md`, «`create`»): a system re-read takes them as in
-   * place — no `needsRefresh` for their position — until a load composes the
-   * list again by the server order (a `full` load, a new window chain).
+   * `full` and `window` forms: the values each key of the composition was
+   * placed by (`Form.placeFields` only). A key without an entry was placed
+   * while its values were not known, so its place is not proved. Written by
+   * {@link recordPlacement} where a key joins the composition; a key that is
+   * already there and arrives again keeps its entry.
    */
-  placed: ReadonlySet<Key>
+  readonly placement: Map<Key, Values>
   /**
    * Section form only: the owner state a snapshot brought for a header the
    * store does not hold; any accepted read of the section drops it.
    */
   headerState: RowState | undefined
+  /**
+   * Section form only: the store entry of the lines a snapshot brought
+   * confirmed by the server. The view is complete by it only while the store
+   * holds this very entry and no header that disagrees: every write, reset or
+   * epoch switch replaces the entry, and such a header, another version epoch
+   * or the end of the hydration drops the fact for good.
+   */
+  hydratedConfirmed: SectionEntry | undefined
   /**
    * The answer being applied rejected a row and raised the requirement
    * «composition not confirmed»
@@ -219,6 +227,13 @@ export interface ReaderTarget extends TargetOwner {
    * repeats it; two pages rejected at the same epoch both see the fact, not a
    * change of the value.
    */
+  answerRejected: boolean
+}
+
+/** A view that owns the rows of its `include` targets. */
+export interface IncludeOwner extends TargetOwner {
+  included: Map<ObjectName, Set<Key>>
+  /** See {@link ReaderTarget.answerRejected}. */
   answerRejected: boolean
 }
 
@@ -231,11 +246,6 @@ export interface WriteReport {
   sectionRead?: number
   /** The write of a section read carried the header of its owner (row 22). */
   carriedHeader?: true
-  /**
-   * What the section read itself wrote is a confirmed section (`sectionConfirmed`):
-   * the proof of «section confirmed before a write».
-   */
-  sectionConfirmed?: boolean
 }
 
 /** Writes a read result inside one `commit`; `report` collects what step 7 records. */
@@ -310,6 +320,52 @@ export function ownDeclaredKeys(
   s.owned = diffOwn(ops, scope, s.form.object, s.owned, keys)
 }
 
+/**
+ * Records what a key that joins the composition now is placed by: `by` — the
+ * row of the answer that decided the place, the stored row when omitted. A slot
+ * without visible values, or a `by` of another pair than the slot, records
+ * nothing: only values of the pair the user sees are kept.
+ */
+export function recordPlacement(s: ReaderTarget, key: Key, by?: Values) {
+  const { object, placeFields } = s.form
+  const e = object.rows.get(key)
+  const shown = e === undefined ? undefined : visibleRow(e)
+  const values = by ?? shown
+  if (
+    e === undefined ||
+    shown === undefined ||
+    values === undefined ||
+    scopeOf(object.entry, values) !== e.scope
+  ) {
+    s.placement.delete(key)
+    return
+  }
+  // Лише поля місця, а не рядок: решта його значень тут не потрібна.
+  s.placement.set(
+    key,
+    Object.fromEntries(placeFields.map((name) => [name, values[name]]))
+  )
+}
+
+/**
+ * How `row` leaves the place the values `by` decided: `order` — the order tells
+ * them apart, `filter` — the filter took `by` and refuses `row`; `undefined` —
+ * the place is still its own. Compares only: a local filter that disagrees with
+ * the server never judges a row the server has just given.
+ */
+export function placeLeft(
+  { compare, placeFields, test }: Form,
+  by: Values,
+  row: Values
+): "order" | "filter" | undefined {
+  // Тотожні поля — без колації. Не за версією: копія реквізиту носія
+  // змінюється без неї (`object-store.ts::holdsMarked`).
+  if (placeFields.every((name) => Object.is(by[name], row[name])))
+    return undefined
+  if (compare !== undefined && compare(by, row) !== 0) return "order"
+  return test(by) && !test(row) ? "filter" : undefined
+}
+
 function setLayout(s: ReaderTarget, layout: readonly Key[]) {
   s.layout = layout
   s.layoutSet = new Set(layout)
@@ -339,7 +395,7 @@ function missed(
 export function applyIncluded(
   ctx: ReaderContext,
   scope: Scope,
-  s: ReaderTarget,
+  s: IncludeOwner,
   included: Included,
   readEpoch: number,
   keep = false
@@ -655,7 +711,7 @@ export function cancelPages(
  * Raises the view's requirement «composition not confirmed since `since`»
  * (`client-data.md` «Ціль і вимога»): never lowers a newer one.
  */
-export function requireConfirmation(s: ReaderTarget, since: number) {
+export function requireConfirmation(s: TargetOwner, since: number) {
   const stands = requirementOf(s.targetState, "composition-unconfirmed")
   s.targetState = addRequirement(s.targetState, {
     kind: "composition-unconfirmed",
@@ -673,7 +729,7 @@ const sinceOf = (put: PutResult): number | undefined =>
   put.result === "rejected" ? put.since : undefined
 
 /** П15: the answer being applied cut the composition. */
-function requireSince(s: ReaderTarget, since: number | undefined) {
+function requireSince(s: IncludeOwner, since: number | undefined) {
   if (since === undefined) return
   requireConfirmation(s, since)
   s.answerRejected = true
@@ -688,7 +744,7 @@ function requireSince(s: ReaderTarget, since: number | undefined) {
  * tombstone.
  */
 function requireDropped(
-  s: ReaderTarget,
+  s: IncludeOwner,
   o: ObjectState,
   key: Key,
   put: PutResult
@@ -783,8 +839,10 @@ async function readFull(
     s.truncated = false
     s.atEnd = true
     s.window = undefined
-    s.placed = new Set()
     setLayout(s, fullLayout(s, values))
+    s.placement.clear()
+    if (!ctx.defects.has("load-places-without-values"))
+      for (const key of s.layout) recordPlacement(s, key)
   }
 }
 
@@ -892,12 +950,17 @@ function writePage(
     generation: keys.length === 0 ? prev.generation : generation,
   }
   // Читання сторінок старого ланцюжка вже нічого не напишуть: їхні позначки
-  // не мають блокувати читання нового. Новий ланцюжок — серверний порядок:
-  // власні створення вже на своїх місцях.
+  // не мають блокувати читання нового. Новий ланцюжок ставить кожен ключ наново.
   if (replace) {
     cancelPages(s)
-    s.placed = new Set()
+    s.placement.clear()
   }
+  // Ключ, що вже стояв у вікні, сюди не входить: його місце вирішила інша
+  // сторінка. Ключ, який відповідь несе двічі, стоїть за першою появою, тож її
+  // записано останньою.
+  const placed = ctx.defects.has("rearrival-rewrites-place") ? page.rows : fresh
+  for (const row of [...placed].reverse())
+    recordPlacement(s, row.key, row.values)
   if (page.position !== "prepend") s.atEnd = page.end
   s.strategy = "window"
   s.truncated = false
@@ -1203,19 +1266,6 @@ async function readSection(
     // ТЧ, відкинута бар'єром знімка, не рухає `sectionRead`: її змонтований
     // вигляд читає її ще раз, уже після знімка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»).
     if (put === "barred" && report !== undefined) report.sectionRead = undefined
-    // Доказ вимоги «ТЧ підтверджено перед записом» (спека ядра §5.2) — лише з того, що
-    // записало саме це читання, за тим самим предикатом, яким старт дельти
-    // рядка судить сховище (`sectionConfirmed`): доказ, що старт відкинув би,
-    // зняв би вимогу й дав `conflict` без повтору. Розрив каналу
-    // (`disconnect`) шапки не знімає: версію щойно дала відповідь сервера.
-    if (report !== undefined)
-      report.sectionConfirmed =
-        put === "written" &&
-        sectionConfirmed(
-          o.rows.get(spec.owner),
-          o.sections.get(spec.owner, spec.section),
-          ctx.session.versions.current()
-        )
   }
 }
 

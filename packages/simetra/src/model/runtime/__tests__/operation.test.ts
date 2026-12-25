@@ -486,6 +486,48 @@ describe("length limits", () => {
     expect(reasonsOf(batchSchema.safeParse(batch))).toEqual(issues)
   })
 
+  // Правило ланцюга версій агент бере лише звідси: описи інструментів його не
+  // переказують. Одне визначення — бо версію несуть кілька операцій.
+  it("states the version rule once and keeps each operation's own requirement", () => {
+    const schema = z.toJSONSchema(batchSchema, { io: "input" }) as unknown as {
+      $defs: Record<string, { description?: string; type?: string }>
+      items: {
+        oneOf: {
+          properties: { action: { const: string }; expectedVersion?: unknown }
+          required: string[]
+        }[]
+      }
+    }
+    const { description, type } = schema.$defs.ExpectedVersion!
+    expect(type).toBe("integer")
+    expect(
+      JSON.stringify(schema).split(JSON.stringify(description))
+    ).toHaveLength(2)
+    const versioned = schema.items.oneOf.filter(
+      (op) => op.properties.expectedVersion !== undefined
+    )
+    for (const op of versioned)
+      expect(op.properties.expectedVersion).toEqual({
+        $ref: "#/$defs/ExpectedVersion",
+      })
+    expect(
+      Object.fromEntries(
+        versioned.map((op) => [
+          op.properties.action.const,
+          op.required.includes("expectedVersion"),
+        ])
+      )
+    ).toEqual({
+      update: false,
+      markDeletion: false,
+      delete: true,
+      publish: true,
+      unpublish: true,
+      post: false,
+      unpost: false,
+    })
+  })
+
   // MCP `data-command` публікує `batchSchema` як JSON Schema входу: перевірка
   // меж не має підмінити форму елемента на `unknown`.
   it("keeps the input JSON Schema of the batch and its section rows", () => {

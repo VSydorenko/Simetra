@@ -1,4 +1,8 @@
 import {
+  FILTER_OPERATORS,
+  GROUP_BY_MAX,
+  ORDER_BY_MAX,
+  SUM_MAX,
   OPERATOR_REASONS,
   PLATFORM_SCHEMA,
   PROVIDER_IDENTITY_SOURCES,
@@ -15,6 +19,77 @@ import type { PolicyFunctionReason } from "./sql/policy-functions"
 import { outlivesAdvice } from "./sql/builtin-exclusions"
 import { pinnedSettingsClause } from "./sql/head-settings"
 import type { HeadConstruct } from "./sql/query-shape"
+
+/**
+ * Виходи `plan.foreign-function-executable` за параметром групи, у порядку
+ * порад; після тексту йде значення параметра — готові команди чи назви.
+ */
+const FOREIGN_EXECUTE_EXITS: readonly {
+  param: string
+  en: string
+  uk: string
+}[] = [
+  {
+    param: "public",
+    en: "For a right through PUBLIC, first grant it to the role of the program that needs the function, then revoke it",
+    uk: "Право через PUBLIC: спершу дайте його ролі програми, якій функція потрібна, потім відкличте",
+  },
+  {
+    param: "grants",
+    en: "For a right through a grant, revoke that grant. If Postgres answers that dependent privileges exist, the role passed the right on: first grant EXECUTE, as the owner of the function, to every role that got the right from it, also through another role, but not to a role listed above; then run the REVOKE with CASCADE",
+    uk: "Право через грант: відкличте саме його. Якщо Postgres відповідає dependent privileges exist, роль передала право далі: спершу від власника функції дайте EXECUTE кожній ролі, що дістала право від неї, також через іншу роль, крім ролей із переліку вище; потім виконайте REVOKE з CASCADE",
+  },
+  {
+    param: "memberships",
+    en: "For a right through a membership, revoke its INHERIT option, as its grantor or a superuser; the membership itself stays",
+    uk: "Право через членство: зніміть з нього успадкування (INHERIT), від того, хто його дав, або від суперкористувача; саме членство лишається",
+  },
+  {
+    param: "owners",
+    en: "Where the role owns the function, a superuser gives it another owner: not a role listed above, without SUPERUSER and BYPASSRLS; do not make a listed role a member of it. Do not revoke EXECUTE from the owner, or it can no longer replace its function",
+    uk: "Роль володіє функцією: суперкористувач передає її іншому власнику — не ролі з переліку вище, без SUPERUSER і BYPASSRLS; членства в ньому ролям із переліку не давайте. У власника EXECUTE не відкликайте, бо він не зможе замінити свою функцію",
+  },
+  {
+    param: "definers",
+    en: "These functions are SECURITY DEFINER: with a new owner they run with the rights of that owner",
+    uk: "Ці функції — SECURITY DEFINER: з новим власником вони йдуть із його правами",
+  },
+  {
+    param: "superusers",
+    en: "A superuser can execute everything, and REVOKE does not change that. Apply as a role without SUPERUSER and make it the owner of the objects of the folder instead of",
+    uk: "Суперкористувач виконує все, і REVOKE цього не змінює. Застосовуйте роллю без SUPERUSER і зробіть її власником об'єктів теки замість",
+  },
+  {
+    param: "underived",
+    en: "The platform could not tell where the right comes from. Move the functions the compiler accepts into the folder and report it, this is a defect of the platform",
+    uk: "Платформа не вивела, звідки взялося право. Перенесіть у теку функції, які приймає компілятор, і повідомте про це, це вада платформи",
+  },
+  {
+    param: "ranges",
+    en: "Recreate these ranges without SUBTYPE_DIFF and CANONICAL, or with built-in functions there",
+    uk: "Створіть ці діапазони заново без SUBTYPE_DIFF і CANONICAL або зі вбудованими функціями",
+  },
+  {
+    param: "operators",
+    en: "Remove the estimators of these operators, as the owner of the operator or a superuser",
+    uk: "Зніміть в операторів функції оцінки, від власника оператора чи суперкористувача",
+  },
+  {
+    param: "casts",
+    en: "Drop these casts, as the owner of one of the two types or a superuser, without CASCADE: it would drop objects of other programs. A program or an object that uses the cast must first call the function by name; the function stays. Where both types are outside the folder and a conversion through text is enough, create the cast again WITH INOUT in the same transaction. To move the function into the folder is not enough: the platform does not manage casts, so plan refuses one with a type or a function of the folder",
+    uk: "Видаліть ці приведення, від власника одного з двох типів або суперкористувача, без CASCADE: воно видалило б об'єкти інших програм. Програму чи об'єкт, що використовує приведення, спершу переведіть на виклик функції за назвою; сама функція лишається. Де обидва типи поза текою й досить перетворення через текст, створіть приведення знову WITH INOUT у тій самій транзакції. Перенести функцію в теку не досить: приведень платформа не веде, тож plan відмовляє приведенню з типом чи функцією теки",
+  },
+  {
+    param: "manual",
+    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE (for PUBLIC, first grant it to the role of the program that needs the function) or the INHERIT option of the membership, give the function another owner, set RESTRICT and JOIN of the operator to NONE, or drop the cast",
+    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE (для PUBLIC спершу дайте його ролі програми, якій функція потрібна) чи успадкування членства, передайте функцію іншому власнику, поставте RESTRICT і JOIN оператора в NONE або видаліть приведення",
+  },
+]
+
+const foreignExecuteExits = (p: DiagnosticParams, locale: "en" | "uk") =>
+  FOREIGN_EXECUTE_EXITS.filter((exit) => p[exit.param] !== "").map(
+    (exit) => `${exit[locale]}:\n${p[exit.param]}`
+  )
 
 /** Опції `SET` налаштувань сесії, які фіксує корінь голови, — з одного джерела. */
 const PINNED_SETTINGS = pinnedSettingsClause()
@@ -1130,6 +1205,24 @@ function kindTableVerbatimHint(p: Record<string, unknown>): {
   }
 }
 
+/** Що перевищило межу звіту, за ключем місця (`report.limits`). */
+const LIMITED_MEMBERS: Readonly<
+  Record<"en" | "uk", Readonly<Record<string, string>>>
+> = {
+  en: {
+    rows: "groups",
+    measures: "measures",
+    order: "order members",
+    aggregates: "different aggregates",
+  },
+  uk: {
+    rows: "груп",
+    measures: "показників",
+    order: "членів order",
+    aggregates: "різних агрегатів",
+  },
+}
+
 /**
  * Каталог текстів за кодом правила (спека П2 §8.4): англійські обов'язкові,
  * українські стоять поруч в одному записі. Тип `Record<RuleCode, …>` робить
@@ -1377,14 +1470,201 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Для null пишіть { "attribute": "x", "op": "isNull" }, для in — список, для решти операторів — один рядок, число чи логічне.',
     },
   },
+  "condition.operator-unknown": {
+    en: () => "A condition leaf names an operator the platform does not have",
+    uk: () => "Лист умови називає оператор, якого платформа не має",
+    hint: {
+      en: `Write "op" as one of ${FILTER_OPERATORS.join(", ")}.`,
+      uk: `Напишіть "op" одним із: ${FILTER_OPERATORS.join(", ")}.`,
+    },
+  },
   "condition.limits": {
     en: () =>
       "A condition tree exceeds 8 levels or 64 nodes (combinators included)",
     uk: () =>
       "Дерево умови перевищує 8 рівнів або 64 вузли (разом із and/or/not)",
     hint: {
-      en: "Flatten nested and/or/not or drop redundant conditions.",
-      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови.",
+      en: "Flatten nested and/or/not or drop redundant conditions; the filters of a report variant are counted together, as one tree.",
+      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови; відбори варіанта звіту рахуються разом, одним деревом.",
+    },
+  },
+  "report.name-unknown": {
+    en: (p) =>
+      p.declaredIn === undefined
+        ? `${p.owner} has no "${p.name}" in ${p.expected}`
+        : `"${p.name}" is declared in ${p.declaredIn} of ${p.owner}, and this place takes a name from ${p.expected}`,
+    uk: (p) =>
+      p.declaredIn === undefined
+        ? `${p.owner} не має "${p.name}" у ${p.expected}`
+        : `"${p.name}" оголошено в ${p.declaredIn} (${p.owner}), а це місце приймає ім'я з ${p.expected}`,
+    hint: {
+      // Зайняте в іншій колекції ім'я вдруге не оголосити
+      // (`identity.name-duplicate`).
+      en: (p) =>
+        `Every name in a report is a declared one of the right sort: ${p.known === undefined ? "" : `write one of ${p.known}, or `}${p.declaredIn === undefined ? `declare "${p.name}" in ${p.expected} of ${p.owner}` : `declare another name in ${p.expected} of ${p.owner} and write it here`}.`,
+      uk: (p) =>
+        `Кожне ім'я у звіті оголошене й потрібного роду: ${p.known === undefined ? "" : `пишіть одне з ${p.known} або `}${p.declaredIn === undefined ? `оголосіть "${p.name}" у ${p.expected} (${p.owner})` : `оголосіть у ${p.expected} (${p.owner}) інше ім'я й напишіть тут його`}.`,
+    },
+  },
+  "report.field-unknown": {
+    en: (p) =>
+      p.source === undefined
+        ? `The field takes "${p.name}", which is neither a dimension nor the scope carrier of ${p.owner}`
+        : `The field takes nothing from source "${p.source}"`,
+    uk: (p) =>
+      p.source === undefined
+        ? `Поле бере "${p.name}", а це не вимір і не носій скоупу ${p.owner}`
+        : `Поле нічого не бере з джерела "${p.source}"`,
+    hint: {
+      en: (p) =>
+        p.source !== undefined
+          ? `A field takes a dimension or the scope carrier of every source: add "${p.source}": "<dimension>" to from.`
+          : `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
+      uk: (p) =>
+        p.source !== undefined
+          ? `Поле бере вимір або носій скоупу кожного джерела: додайте в from "${p.source}": "<вимір>".`
+          : `Поле бере лише вимір або носій скоупу джерела (його називає вид скоупу): ${p.known === undefined ? "спершу оголосіть вимір у регістрі" : `пишіть у from одне з ${p.known}`}.`,
+    },
+  },
+  "report.source-kind": {
+    en: (p) => `A report cannot read ${p.kind} "${p.name}"`,
+    uk: (p) => `Звіт не читає ${p.kind} "${p.name}"`,
+    hint: {
+      en: 'The source of a report is an accumulation register: set sources[].object to { "kind": "AccumulationRegister", "name": "<register>" }.',
+      uk: 'Джерело звіту — регістр накопичення: задайте в sources[].object { "kind": "AccumulationRegister", "name": "<регістр>" }.',
+    },
+  },
+  "report.source-scope": {
+    en: (p) =>
+      `The report has scope "${p.scope}" and its source ${p.name} has scope "${p.sourceScope}"`,
+    uk: (p) =>
+      `Скоуп звіту "${p.scope}", а скоуп його джерела ${p.name} — "${p.sourceScope}"`,
+    hint: {
+      en: (p) =>
+        `A scoped report reads a source of the same scope kind or an unscoped one: set "scope" of the report to "${p.sourceScope}" or to "none", or name another register.`,
+      uk: (p) =>
+        `Скоуплений звіт читає джерело того самого виду скоупу або нескоуплене: задайте "scope" звіту "${p.sourceScope}" чи "none" або назвіть інший регістр.`,
+    },
+  },
+  "report.field-type": {
+    en: (p) =>
+      `The field takes "${p.name}" of type ${p.type}, which cannot be grouped by`,
+    uk: (p) =>
+      `Поле бере "${p.name}" типу ${p.type}, а за ним групувати не можна`,
+    hint: {
+      en: 'A field is what a report groups and filters by, so its dimension takes "eq": no Bytes, Json, RichText or arrays. Take another dimension or remove the field.',
+      uk: 'За полем звіт групує й відбирає, тож його вимір приймає "eq": без Bytes, Json, RichText і масивів. Візьміть інший вимір або приберіть поле.',
+    },
+  },
+  "report.measure-value": {
+    en: (p) => `Register "${p.name}" has no value "${p.value}"`,
+    uk: (p) => `Регістр "${p.name}" не має значення "${p.value}"`,
+    hint: {
+      en: (p) => `Set "value" to one of ${p.values}.`,
+      uk: (p) => `Задайте "value" одним із: ${p.values}.`,
+    },
+  },
+  "report.name-reserved": {
+    en: (p) =>
+      `A measure cannot be named "${p.name}": it is a word of formulas`,
+    uk: (p) => `Показник не може зватися "${p.name}": це слово формул`,
+    hint: {
+      en: (p) =>
+        `A formula reads ${p.words} as its own words, without regard to case: rename the measure.`,
+      uk: (p) =>
+        `Формула читає ${p.words} як власні слова, без огляду на регістр: перейменуйте показник.`,
+    },
+  },
+  "report.formula-syntax": {
+    en: (p) =>
+      `Invalid formula at offset ${p.offset}: ${p.detail ?? "syntax error"}`,
+    uk: (p) =>
+      `Некоректна формула, зміщення ${p.offset}: ${p.detail ?? "синтаксична помилка"}`,
+    hint: {
+      en: 'A formula is arithmetic over the names of measures of this report: +, -, *, /, parentheses, a unary minus and numbers, for example "(closing - opening) / opening".',
+      uk: 'Формула — арифметика над іменами показників цього звіту: +, -, *, /, дужки, унарний мінус і числа, наприклад "(closing - opening) / opening".',
+    },
+  },
+  "report.formula-operation": {
+    en: (p) =>
+      `The formula has an operation a report does not take, at offset ${p.offset}`,
+    uk: (p) => `У формулі операція, якої звіт не приймає, зміщення ${p.offset}`,
+    hint: {
+      en: "A formula takes +, -, *, /, parentheses, a unary minus, numbers and names of measures; one side of * is a number, and the divisor is not a literal zero. Count anything else in the SQL of the application.",
+      uk: "Формула приймає +, -, *, /, дужки, унарний мінус, числа й імена показників; один бік * — число, а дільник — не літерал нуль. Решту рахуйте в SQL застосунку.",
+    },
+  },
+  "report.formula-cycle": {
+    en: (p) => `Measure "${p.name}" depends on itself`,
+    uk: (p) => `Показник "${p.name}" залежить від себе`,
+    hint: {
+      en: "A formula is computed from measures that are already computed: remove the name that leads back to this measure.",
+      uk: "Формула рахується з уже порахованих показників: приберіть ім'я, яке веде назад до цього показника.",
+    },
+  },
+  "report.formula-scale": {
+    en: () => "A formula with a division has no scale",
+    uk: () => "Формула з діленням не має scale",
+    hint: {
+      en: 'A quotient has no decimal places of its own: add "scale" to the measure, for example "scale": 4.',
+      uk: 'Частка не має власного числа знаків: додайте показнику "scale", наприклад "scale": 4.',
+    },
+  },
+  "report.source-count": {
+    en: () => "A report must have exactly one source",
+    uk: () => "Звіт має мати рівно одне джерело",
+    hint: {
+      en: "Leave one entry in sources; declare a second report for another register.",
+      uk: "Залиште в sources один запис; для іншого регістру оголосіть другий звіт.",
+    },
+  },
+  "report.rows-count": {
+    en: () => "A variant must have exactly one block of rows",
+    uk: () => "Варіант має мати рівно один блок рядків",
+    hint: {
+      en: 'Write rows as [{ "groups": [{ "field": "..." }] }]; an empty groups list gives the total only.',
+      uk: 'Пишіть rows як [{ "groups": [{ "field": "..." }] }]; порожній groups дає лише підсумок.',
+    },
+  },
+  "report.variant-empty": {
+    en: (p) =>
+      p.field === "measures"
+        ? "A variant shows no measures"
+        : "A report has no variants",
+    uk: (p) =>
+      p.field === "measures"
+        ? "Варіант не показує жодного показника"
+        : "Звіт не має жодного варіанта",
+    hint: {
+      en: "A report needs at least one variant with at least one measure: add it to variants[].measures.",
+      uk: "Звіту потрібен щонайменше один варіант зі щонайменше одним показником: додайте його в variants[].measures.",
+    },
+  },
+  "report.path-length": {
+    en: (p) =>
+      `The field takes a path through a dimension of source "${p.field ?? "?"}"`,
+    uk: (p) => `Поле бере з джерела "${p.field ?? "?"}" шлях через вимір`,
+    hint: {
+      en: 'A field names the dimension itself: write "from": { "<source>": "<dimension>" }, not a list.',
+      uk: 'Поле називає сам вимір: пишіть "from": { "<джерело>": "<вимір>" }, а не список.',
+    },
+  },
+  "report.limits": {
+    en: (p) =>
+      `A variant has too many ${LIMITED_MEMBERS.en[String(p.field)] ?? "members"}`,
+    uk: (p) =>
+      `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}`,
+    hint: {
+      en: `A variant takes at most ${GROUP_BY_MAX} groups, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
+      uk: `Варіант приймає щонайбільше груп: ${GROUP_BY_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+    },
+  },
+  "report.duplicate": {
+    en: (p) => `"${p.name ?? "?"}" is repeated in the variant`,
+    uk: (p) => `"${p.name ?? "?"}" повторюється у варіанті`,
+    hint: {
+      en: "Measures, group fields and order members are each listed once: remove the repeated entry.",
+      uk: "Показники, поля груп і члени order називають по одному разу: приберіть повторний запис.",
     },
   },
   "form.nesting": {
@@ -1632,11 +1912,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "project.timezone-unknown": {
-    en: (p) => `Unknown time zone "${p.timezone}"`,
-    uk: (p) => `Невідомий часовий пояс "${p.timezone}"`,
+    en: (p) =>
+      `Time zone "${p.timezone}" is not a known region name "Area/City" or "UTC"`,
+    uk: (p) =>
+      `Часовий пояс "${p.timezone}" — не відоме ім'я регіону "Area/City" і не "UTC"`,
     hint: {
-      en: "Use an IANA time zone name such as UTC or Europe/Kyiv.",
-      uk: "Вкажіть ім'я поясу IANA, наприклад UTC чи Europe/Kyiv.",
+      en: 'The project "timezone" is an IANA region name or "UTC": the database and the client read short names (EET, IST, CST) and offsets differently. Set "timezone" in project.meta.json to a name such as "Europe/Kyiv", or to "UTC".',
+      uk: 'Пояс проєкту "timezone" — ім\'я регіону IANA або "UTC": короткі імена (EET, IST, CST) і зсуви база й клієнт читають по-різному. Вкажіть у "timezone" файлу project.meta.json ім\'я на кшталт "Europe/Kyiv" або "UTC".',
     },
   },
   "file.unknown-path": {
@@ -2920,9 +3202,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) => `${p.kind} "${p.name}" не оголошує свій скоуп`,
     hint: {
       en: (p) =>
-        `Once the project declares a scope kind, every scoped object sets "scope" to a kind name or "none".${p.kind === "CustomTable" ? ' With a kind name a CustomTable that is not the root also needs "scopeColumn": a uuid column that is the single column of a foreign key to the root key of the kind.' : ""}`,
+        p.choice === "readers"
+          ? `Set "scope" to choose who reads the report: a report for the employees of a scope names its kind, even over unscoped data; "none" leaves it to global roles.`
+          : `Once the project declares a scope kind, every scoped object sets "scope" to a kind name or "none".${p.kind === "CustomTable" ? ' With a kind name a CustomTable that is not the root also needs "scopeColumn": a uuid column that is the single column of a foreign key to the root key of the kind.' : ""}`,
       uk: (p) =>
-        `Щойно проєкт оголошує вид скоупу, кожен об'єкт задає "scope" як ім'я виду або "none".${p.kind === "CustomTable" ? ' З іменем виду CustomTable, що не є коренем, потребує ще "scopeColumn": колонки uuid, єдиної в зовнішньому ключі на ключ кореня виду.' : ""}`,
+        p.choice === "readers"
+          ? `Задайте "scope", щоб обрати, хто читає звіт: звіт для працівників скоупу називає його вид, навіть над нескоупленими даними; "none" лишає його глобальним ролям.`
+          : `Щойно проєкт оголошує вид скоупу, кожен об'єкт задає "scope" як ім'я виду або "none".${p.kind === "CustomTable" ? ' З іменем виду CustomTable, що не є коренем, потребує ще "scopeColumn": колонки uuid, єдиної в зовнішньому ключі на ключ кореня виду.' : ""}`,
     },
   },
   "scope.unknown-kind": {
@@ -3310,16 +3596,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
 
   // --- Стадія 4: цілісність ---
-  "users.catalog-duplicate": {
-    en: (p) =>
-      `Catalog "${p.name}" is a second users catalog: "${p.firstFile}" already has role users`,
-    uk: (p) =>
-      `Довідник "${p.name}" — другий довідник користувачів: "${p.firstFile}" уже має роль users`,
-    hint: {
-      en: "A project has one users catalog, the one the platform layer provisions accounts into: remove role from the other one.",
-      uk: "У проєкті один довідник користувачів — той, у який платформний шар провізує облікові записи: приберіть role з іншого.",
-    },
-  },
   "users.scope-not-none": {
     en: (p) => `Users catalog "${p.name}" must have scope "none"`,
     uk: (p) => `Довідник користувачів "${p.name}" мусить мати scope "none"`,
@@ -3352,21 +3628,50 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.kind} "${p.name}" має ${p.feature}, що посилається на довідник користувачів, але жоден довідник не має ролі users`,
     hint: {
-      en: "Add a catalog with role users, or remove the field.",
-      uk: "Додайте довідник із роллю users або приберіть поле.",
+      en: (p) =>
+        `Add a catalog with role users, or remove ${p.role === undefined ? "the field" : "this catalog or its role"}.`,
+      uk: (p) =>
+        `Додайте довідник із роллю users або приберіть ${p.role === undefined ? "поле" : "цей довідник чи його role"}.`,
     },
   },
 
-  "languages.catalog-duplicate": {
+  "catalog.role-duplicate": {
     en: (p) =>
-      `Catalog "${p.name}" is a second languages catalog: "${p.firstFile}" already has role languages`,
+      `Catalog "${p.name}" is a second catalog with role ${p.role}: "${p.firstFile}" already has it`,
     uk: (p) =>
-      `Довідник "${p.name}" — другий довідник мов: "${p.firstFile}" уже має роль languages`,
+      `Довідник "${p.name}" — другий із роллю ${p.role}: її вже має "${p.firstFile}"`,
     hint: {
-      en: "A project has one languages catalog: remove role from the other one.",
-      uk: "У проєкті один довідник мов: приберіть role з іншого.",
+      en: "A project has at most one catalog with this role: the platform works with one. Delete this catalog, or remove its role.",
+      uk: "У проєкті щонайбільше один довідник із цією роллю: платформа працює з одним. Видаліть цей довідник або приберіть його role.",
     },
   },
+  "catalog.role-file-key": {
+    en: (p) =>
+      p.expected !== undefined
+        ? `Catalog "${p.name}" with role ${p.role} must have ${p.key} "${p.expected}"`
+        : `Catalog "${p.name}" with role ${p.role} cannot have "${p.key}"`,
+    uk: (p) =>
+      p.expected !== undefined
+        ? `Довідник "${p.name}" з роллю ${p.role} мусить мати ${p.key} "${p.expected}"`
+        : `Довідник "${p.name}" з роллю ${p.role} не може мати "${p.key}"`,
+    hint: {
+      en: (p) =>
+        `The role itself fixes the columns, the owner and the rights of the rows, so its file allows only the keys ${p.allowed}. ${p.expected !== undefined ? `Set ${p.key} to "${p.expected}"` : `Remove "${p.key}", even with an empty value`}; keep application data in a separate catalog.`,
+      uk: (p) =>
+        `Роль сама задає колонки, власника й права рядків, тож її файл дозволяє лише ключі ${p.allowed}. ${p.expected !== undefined ? `Задайте ${p.key} "${p.expected}"` : `Приберіть "${p.key}", навіть із порожнім значенням`}; дані застосунку тримайте в окремому довіднику.`,
+    },
+  },
+  "catalog.role-reference": {
+    en: (p) =>
+      `${p.pointer} refers to catalog "${p.name}" with role ${p.role} (${p.reference}), which other metadata cannot use`,
+    uk: (p) =>
+      `${p.pointer} посилається на довідник "${p.name}" з роллю ${p.role} (${p.reference}), а іншим метаданим його використовувати не можна`,
+    hint: {
+      en: "Rows of this catalog are visible to their owner only, so only grants of roles and rights sets, selfSignUpAccepted and items of a subsystem may name it. Remove the reference; to link application data, refer to a catalog of the application.",
+      uk: "Рядки цього довідника бачить лише їхній власник, тож називати його можуть лише гранти ролей і наборів прав, selfSignUpAccepted та пункти підсистеми. Приберіть посилання; щоб зв'язати дані застосунку, посилайтеся на довідник застосунку.",
+    },
+  },
+
   "languages.scope-not-none": {
     en: (p) => `Languages catalog "${p.name}" must have scope "none"`,
     uk: (p) => `Довідник мов "${p.name}" мусить мати scope "none"`,
@@ -3636,6 +3941,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "The platform keeps a copy of every rights carrier in each tabular section and of a path carrier in the object row under this name; rename the attribute that takes it.",
       uk: "Платформа тримає копію кожного носія прав у кожній ТЧ, а носія через шлях — і в рядку об'єкта, під цим ім'ям; перейменуйте реквізит, що його займає.",
+    },
+  },
+  "rights.check-not-row": {
+    en: (p) =>
+      `The check of ${p.function} names action "${p.action}" of ${p.kind} "${p.object}", which has no rows to judge`,
+    uk: (p) =>
+      `Перевірка ${p.function} називає дію "${p.action}" об'єкта ${p.kind} "${p.object}", який не має рядків, тож судити нічого`,
+    hint: {
+      en: "The check of an SQL function judges a row of a table; the right to open a report is judged by the server when the report runs. Name in check the object whose rows the function touches and an action of that object, or remove check and make the function SECURITY INVOKER.",
+      uk: "Перевірка SQL-функції судить рядок таблиці; право відкрити звіт судить сервер, коли звіт формують. Назвіть у check об'єкт, рядків якого торкається функція, і дію цього об'єкта, або приберіть check і зробіть функцію SECURITY INVOKER.",
     },
   },
   "rights.carrier-path-adopted": {
@@ -4309,16 +4624,38 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.extent-unsupported": {
     en: (p) =>
-      p.extent === "own"
-        ? `${p.object} has no ownership, so it has no own extent`
-        : `${p.object} has no mapping to access dimension "${p.extent}"`,
+      p.roleExtents !== undefined
+        ? `${p.object} has no extent "${p.extent}": its catalog role fixes the extents to ${p.roleExtents}`
+        : p.extent === "own"
+          ? `${p.object} has no ownership, so it has no own extent`
+          : `${p.object} has no mapping to access dimension "${p.extent}"`,
     uk: (p) =>
-      p.extent === "own"
-        ? `${p.object} не має власності, тож не має обсягу own`
-        : `${p.object} не має мапінгу на вимір доступу "${p.extent}"`,
+      p.roleExtents !== undefined
+        ? `${p.object} не має обсягу "${p.extent}": роль довідника задає обсяги ${p.roleExtents}`
+        : p.extent === "own"
+          ? `${p.object} не має власності, тож не має обсягу own`
+          : `${p.object} не має мапінгу на вимір доступу "${p.extent}"`,
     hint: {
-      en: "Declare ownership or an access mapping on the object, or grant another extent.",
-      uk: "Оголосіть власність чи мапінг access на об'єкті або дайте інший обсяг.",
+      en: (p) =>
+        p.roleExtents !== undefined
+          ? `Set extent of the entry to ${p.roleExtents}.`
+          : "Declare ownership or an access mapping on the object, or grant another extent.",
+      uk: (p) =>
+        p.roleExtents !== undefined
+          ? `Задайте extent запису: ${p.roleExtents}.`
+          : "Оголосіть власність чи мапінг access на об'єкті або дайте інший обсяг.",
+    },
+  },
+  "rights.role-grant-missing": {
+    en: (p) =>
+      `Roles of the everyUser level do not grant ${p.actions} with extent ${p.extent} on ${p.object}, so users cannot work with their own rows`,
+    uk: (p) =>
+      `Ролі рівня everyUser не дають ${p.actions} з обсягом ${p.extent} на ${p.object}, тож користувачі не можуть працювати зі своїми рядками`,
+    hint: {
+      en: (p) =>
+        `A catalog with role ${p.role} needs this grant after deny is applied: the platform gives no rights by itself. Remove a deny of these actions, and add to grants of a Role with assignedOn everyUser: ${p.entry}`,
+      uk: (p) =>
+        `Довідник із роллю ${p.role} потребує цього гранту після застосування deny: платформа сама прав не дає. Приберіть deny на ці дії й додайте в grants ролі (Role) з assignedOn everyUser: ${p.entry}`,
     },
   },
   "rights.requires-missing": {
@@ -5985,8 +6322,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.count} функцій не можна перевірити після кроків (інша процедурна мова, немає EXECUTE для ролі застосування або plpgsql_check їх пропускає): ${p.functions}`,
     hint: {
-      en: "The check does not see these function bodies: review them by hand against the plan's changes.",
-      uk: "Перевірка не бачить тіл цих функцій: перегляньте їх вручну проти змін плану.",
+      en: "The check does not see these function bodies: review them by hand against the plan's changes. Do not grant EXECUTE on a function outside the folder for the sake of this check: plan would refuse it with plan.foreign-function-executable.",
+      uk: "Перевірка не бачить тіл цих функцій: перегляньте їх вручну проти змін плану. Функції поза текою не повертайте EXECUTE заради цієї перевірки: plan відмовить кодом plan.foreign-function-executable.",
     },
   },
   "apply.deferred-constraint-failed": {
@@ -6500,6 +6837,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не сплановано й не записано. Підключіться власним входом мігратора: роллю застосунку з BYPASSRLS, якою не користується жоден сервіс провайдера.",
     },
   },
+  "plan.foreign-function-executable": {
+    en: (p) =>
+      `SQL of the folder can reach ${p.count} object(s) of the database that are not in the folder:\n${p.objects}`,
+    uk: (p) =>
+      `SQL теки дістається об'єктів бази, яких немає в теці (${p.count}):\n${p.objects}`,
+    hint: {
+      en: (p) =>
+        [
+          "No role that runs SQL of the folder, except an external one, may execute a function outside it, and no range, operator or cast may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. A function that the compiler accepts (LANGUAGE sql or plpgsql, only allowed statements in the body) can be moved into the folder. A function nobody needs is removed by its owner, the owner of its schema or a superuser. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
+          ...foreignExecuteExits(p, "en"),
+        ].join("\n"),
+      uk: (p) =>
+        [
+          "Жодна роль, під якою йде SQL теки, крім зовнішньої, не може виконувати функцію поза текою, а діапазон, оператор чи приведення — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. У теку можна перенести функцію, яку приймає компілятор (мова sql або plpgsql, у тілі лише дозволені оператори). Непотрібну функцію видаляє її власник, власник її схеми або суперкористувач. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
+          ...foreignExecuteExits(p, "uk"),
+        ].join("\n"),
+    },
+  },
   "plan.identity-table-missing": {
     en: (p) =>
       p.reason === "privilege"
@@ -6941,6 +7296,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "No plan was written. Turning an existing object into a membership or role-assignments catalog is not supported yet; declare a new catalog instead.",
       uk: "План не записано. Перетворення наявного об'єкта на довідник членства чи призначень ролей ще не підтримується; оголосіть новий довідник.",
+    },
+  },
+  "plan.kind-label-reused": {
+    en: (p) =>
+      `${p.kind} ${p.name} (${p.objectId}) takes the kind label "${p.label}", which belonged to another object, ${p.previousKind} ${p.previousName} (${p.previousId}), in the applied history of the target`,
+    uk: (p) =>
+      `${p.kind} ${p.name} (${p.objectId}) бере мітку виду "${p.label}", яка в історії застосувань цілі належала іншому об'єктові: ${p.previousKind} ${p.previousName} (${p.previousId})`,
+    hint: {
+      en: "No plan was written. A kind label is never reused: grants, role deltas, number counters and `_type` values stay in the data under the label, and the new object would take them over. For a new object set a different `kindLabel` in its file, and if the file is already committed, a new `id` too: the label of a committed object never changes. To bring the previous object back, give the file its former `id`.",
+      uk: "План не записано. Мітку виду не вживають повторно: гранти, дельти ролей, лічильники номерів і значення `_type` лишаються в даних під міткою, і новий об'єкт перейняв би їх. Для нового об'єкта задайте інший `kindLabel` у його файлі, а якщо файл уже закомічено — ще й новий `id`: мітка закоміченого об'єкта не змінюється. Щоб повернути попередній об'єкт, дайте файлу його колишній `id`.",
     },
   },
   "plan.not-null-violation": {

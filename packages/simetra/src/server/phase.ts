@@ -26,14 +26,10 @@ import {
   CommandFailure,
   INTEGER_TEXT,
   PRINCIPAL_KEY_KINDS,
+  REOPEN_WITHOUT_POST,
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
-import {
-  REOPEN_WITHOUT_POST,
-  refOf,
-  withObject,
-  type ErrorPhase,
-} from "./errors"
+import { refOf, withObject, type ErrorPhase } from "./errors"
 import {
   balanceCall,
   decodeBalanceRows,
@@ -1052,12 +1048,11 @@ export async function runPhase(
   if (op.action === "post" || op.action === "unpost") {
     return runPostingPhase(tx, found, op, ov!, ordinal)
   }
-  const lock =
-    op.action === "update" ? object.operations?.update?.lock : undefined
+  const step = lockStepOf(object, op)
   const locked =
-    lock === undefined
+    step === undefined
       ? undefined
-      : await runLockPhases(tx, found, lock, op, ov!)
+      : await runLockPhases(tx, found, step, op, ov!, ordinal)
   const next = ov === undefined ? chain.own(op) : ov.next()
   if (!fullTabularArrays) await checkTabularRows(tx, found, op, next)
   // `create` версії не має, навіть коли ключ уже є в носії пакета.
@@ -1138,20 +1133,55 @@ async function kernelPhase(
   return decoded
 }
 
+/** Крок операції над проведеним рядком: після замка, до її власної фази. */
+type PostedStep = (
+  tx: TransactionHandle,
+  found: Target,
+  op: PreparedOperation,
+  ov: OpVersion,
+  ordinal: number
+) => Promise<void>
+
+/** Крок замка операції: ядро й те, що йде далі, коли рядок проведений. */
+interface LockStep {
+  lock: RuntimeOperationTarget
+  whenPosted: PostedStep
+}
+
 /**
- * Фаза замка й повторного відкриття `update` документа (проведення «Операції й
- * пакет»): замок з контекстом `update`; проведений рядок без `post` далі в
- * пакеті — рання відмова до повторного відкриття, інакше контекст `unpost` і
- * `reopen`. Версію кожної фази дає носій: замок — власну чи ефективну (операція
- * виду `fields` версії не звіряє), повторне відкриття — з результату замка.
- * Повертає версію рядка під замком — «до» операції.
+ * Крок замка операції, якщо він у неї є. Зняття позначки його не має:
+ * проведення воно не чіпає (`docs/architecture/posting.md` «Операції й пакет»).
+ */
+function lockStepOf(
+  { operations }: RuntimeObject,
+  op: PreparedOperation
+): LockStep | undefined {
+  const [lock, whenPosted] =
+    op.action === "update"
+      ? [operations?.update?.lock, reopenPosted]
+      : op.action === "markDeletion" && op.mark
+        ? [operations?.markDeletion?.lock, unpostPosted]
+        : []
+  return lock === undefined || whenPosted === undefined
+    ? undefined
+    : { lock, whenPosted }
+}
+
+/**
+ * Фаза замка документа (проведення «Операції й пакет»): замок з контекстом
+ * операції, а для проведеного рядка — її крок. Проведеність — з відповіді
+ * замка: прочитана до нього, вона могла б уже змінитися. Версію кожної фази дає
+ * носій: замок — власну чи ефективну (операція виду `fields` версії не
+ * звіряє), дальший крок — з результату замка. Повертає версію рядка під
+ * замком — «до» операції.
  */
 async function runLockPhases(
   tx: TransactionHandle,
   found: Target,
-  lock: RuntimeOperationTarget,
+  { lock, whenPosted }: LockStep,
   op: PreparedOperation,
-  ov: OpVersion
+  ov: OpVersion,
+  ordinal: number
 ): Promise<number> {
   const { object } = found
   const first = ov.next()
@@ -1167,7 +1197,29 @@ async function runLockPhases(
   ov.record(lockedVersion)
   const posted = locked.row.posted
   if (typeof posted !== "boolean") coreAnomaly(tx, object)
-  if (!posted) return lockedVersion
+  if (posted) await whenPosted(tx, found, op, ov, ordinal)
+  return lockedVersion
+}
+
+/** Фаза `unpost` як крок іншої операції над тим самим рядком. */
+const unpostOf = (op: PreparedOperation): PreparedOperation => ({
+  action: "unpost",
+  object: op.object,
+  id: op.id,
+  reconciliation: "version",
+  postFollows: false,
+})
+
+/**
+ * Повторне відкриття для `update`: без `post` далі в пакеті — рання відмова,
+ * інакше контекст `unpost` і `reopen` без події, рухи лишаються.
+ */
+async function reopenPosted(
+  tx: TransactionHandle,
+  { object }: Target,
+  op: PreparedOperation,
+  ov: OpVersion
+): Promise<void> {
   if (!op.postFollows) {
     // `object` — явно: відмова без шляху, `withObject` його не додав би.
     tx.abort({
@@ -1178,24 +1230,40 @@ async function runLockPhases(
   }
   const reopen = object.operations?.unpost?.reopen
   if (reopen === undefined) tx.abort(withObject(invalid(), object))
-  const unpost: PreparedOperation = {
-    action: "unpost",
-    object: op.object,
-    id: op.id,
-    reconciliation: "version",
-    postFollows: false,
-  }
   const version = ov.next()
   if (version === undefined) tx.abort(withObject(invalid(), object))
   const reopened = await kernelPhase(
     tx,
     { object, target: reopen },
-    unpost,
+    unpostOf(op),
     version,
     object.signal
   )
   ov.record(reopened.row[object.versionName] as number)
-  return lockedVersion
+}
+
+/**
+ * Скасування проведення для позначки видалення: та сама фаза, що й в операції
+ * `unpost`, — право, рухи, `undoPosting`. Зміну рядка записує лише позначка:
+ * операція одна.
+ */
+async function unpostPosted(
+  tx: TransactionHandle,
+  { object }: Target,
+  op: PreparedOperation,
+  ov: OpVersion,
+  ordinal: number
+): Promise<void> {
+  const target = object.operations?.unpost
+  if (target === undefined) tx.abort(withObject(invalid(), object))
+  await runPostingPhase(
+    tx,
+    { object, target },
+    unpostOf(op),
+    ov,
+    ordinal,
+    "step"
+  )
 }
 
 /**
@@ -1237,13 +1305,16 @@ function balancesOf(
  * Фази `post` і `unpost`: ядро з каталогу (`operations.post`/`unpost`, інакше
  * `targetOf` уже відмовив до бази), версія з носія, потім подія `posting` чи
  * `undoPosting` над копією рядка (ознаку проведеності ставить ядро до події).
+ * `step` — фаза всередині іншої операції: набір змін має один запис на
+ * операцію, і його додає її власна фаза.
  */
 async function runPostingPhase(
   tx: TransactionHandle,
   found: Target,
   op: PreparedOperation,
   ov: OpVersion,
-  ordinal: number
+  ordinal: number,
+  role: "operation" | "step" = "operation"
 ): Promise<PhaseResult> {
   const { object } = found
   const version = ov.next()
@@ -1251,7 +1322,7 @@ async function runPostingPhase(
   const decoded = await kernelPhase(tx, found, op, version, object.signal)
   const written = decoded.row[object.versionName] as number
   ov.record(written)
-  recordChange(tx, object, op, decoded)
+  if (role === "operation") recordChange(tx, object, op, decoded)
   const event = OPERATION_EVENTS[op.action]
   const module = tx.state.objectModules[`${object.kind}.${object.name}`]
   const hook =

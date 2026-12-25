@@ -8,7 +8,9 @@ import {
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
-import { coreInternals } from "../core"
+import { catalogEntryRegister } from "../../../model/runtime/__tests__/entries"
+import { coreInternals, type CoreSession } from "../core"
+import type { ResultSpec } from "../result-view"
 import { createRowViews } from "../snapshot"
 import { DEFAULT_CORE_LIMITS, type ViewSpec } from "../types"
 import {
@@ -28,9 +30,12 @@ import {
   setup,
   taskValues,
   watch,
+  type CoreHarness,
 } from "./core-support"
 
 const RELEASE = DEFAULT_CORE_LIMITS.releaseDelayMs
+/** Без відомої епохи версій ядро не підтверджує жодного рядка (`rowConfirmed`). */
+const EPOCH = "e".repeat(64)
 
 const keys = (...ns: number[]): ViewSpec => ({
   kind: "keys",
@@ -368,6 +373,67 @@ describe("view registry and holds", () => {
     expect(inspect.violations()).toEqual([])
   })
 
+  describe("a listener that opens a view while room is made for another", () => {
+    /** Межу вичерпано: місце дає вигляд, чий рядок показує `first`. */
+    async function crowded() {
+      const h = setup({
+        limits: { viewsMax: 2 },
+        registers: [catalogEntryRegister()],
+      })
+      const { core, fake } = h
+      fake.insert(TASK, taskValues(1, { org: key(9) }))
+      const first = core.view({ kind: "full", object: TASK, include: ["org"] })
+      let nested: (() => void) | undefined
+      first.subscribe(() => {
+        const open = nested
+        nested = undefined
+        open?.()
+      })
+      await settle()
+      fake.insert(ORG, { ref: key(9) })
+      const org = watch(core.view({ kind: "card", object: ORG, key: key(9) }))
+      await settle()
+      org.unsubscribe()
+      return {
+        ...h,
+        whileMaking: (open: () => void) => (nested = open),
+        ran: () => nested === undefined,
+      }
+    }
+    const stock: ResultSpec = {
+      ...{ kind: "result", object: "AccumulationRegister.Stock" },
+      ...{ source: "movements", limit: 5 },
+    }
+
+    it.each([
+      ["an object", (core: CoreSession) => core.view(card(1))],
+      ["a register", (core: CoreSession) => core.result(stock)],
+    ])("gets the same view of %s", async (_name, viewOf) => {
+      const { core, inspect, whileMaking, ran } = await crowded()
+      whileMaking(() => viewOf(core).subscribe(() => {}))
+      viewOf(core).subscribe(() => {})
+      expect(ran()).toBe(true)
+      await settle()
+      const reads = inspect
+        .sync()
+        .filter(({ target }) => target.kind !== "service")
+      expect(reads).toHaveLength(2)
+      expect(inspect.violations()).toEqual([])
+      expect([...coreInternals(core).registry.held()]).toHaveLength(2)
+      expect(inspect.serviceSizes().releaseTimers).toBe(0)
+    })
+
+    it("does not go over the limit with another view", async () => {
+      const { core, inspect, whileMaking, ran } = await crowded()
+      whileMaking(() => core.view(card(2)).subscribe(() => {}))
+      expect(codeOf(() => core.view(card(1)).subscribe(() => {}))).toBe(
+        "data.views-limit"
+      )
+      expect(ran()).toBe(true)
+      expect(inspect.violations()).toEqual([])
+    })
+  })
+
   it("attaches a new handle after memo eviction to the same subset", async () => {
     const { core, fake } = setup({ limits: { viewsMax: 4 } })
     seed(fake, 1, 1)
@@ -588,7 +654,7 @@ describe("section", () => {
   })
 
   it("marks lines stale on a new header version and re-reads a mounted section", async () => {
-    const { core, fake } = setup()
+    const { core, fake } = setup({ epoch: EPOCH })
     seed(fake, 1, 2)
     fake.setLines(TASK, key(1), "lines", lines)
     fake.setLines(TASK, key(2), "lines", lines)
@@ -619,8 +685,69 @@ describe("section", () => {
     expect(fake.log.filter(isSection)).toHaveLength(3)
   })
 
+  // Факт сховища «рядки прочитано повністю» лишається істинним, а рядки вже
+  // старіші за показану шапку: чернетка від них загубила б чужу зміну ТЧ.
+  it.each([
+    {
+      name: "an own update of the header",
+      raise: async (core: CoreHarness["core"], fake: CoreHarness["fake"]) => {
+        const m = core.update(
+          TASK,
+          key(1),
+          { title: "mine" },
+          { expectedVersion: fake.row(TASK, key(1))!.version }
+        )
+        await settle()
+        expect((await m.settled).ok).toBe(true)
+      },
+    },
+    {
+      name: "a known newer version of the header",
+      raise: async (core: CoreHarness["core"], fake: CoreHarness["fake"]) => {
+        const v = fake.edit(TASK, key(1), { title: "theirs" })
+        core.commit((w) => w.markStale(TASK, [key(1)], v), core.token())
+        await settle()
+      },
+    },
+  ])(
+    "complete is false after $name until the lines are re-read",
+    async ({ raise }) => {
+      const { core, fake } = setup({ epoch: EPOCH })
+      seed(fake, 1, 1)
+      fake.setLines(TASK, key(1), "lines", lines)
+      const header = core.view(card(1))
+      watch(header)
+      const mounted = core.view(section(1))
+      watch(mounted)
+      await settle()
+      const before = mounted.getSnapshot().section!
+      expect(before).toMatchObject({ complete: true, ownerState: "synced" })
+
+      fake.hold = () => true
+      await raise(core, fake)
+      const version = fake.row(TASK, key(1))!.version
+      expect(version).toBeGreaterThan(before.ownerVersion!)
+      expect(mounted.getSnapshot().section).toMatchObject({
+        ownerVersion: before.ownerVersion,
+        lines: [{ key: key(901) }],
+        complete: false,
+      })
+
+      fake.hold = undefined
+      fake.deliverAll()
+      header.refresh()
+      mounted.refresh()
+      await settle()
+      expect(mounted.getSnapshot().section).toMatchObject({
+        ownerVersion: version,
+        complete: true,
+      })
+    }
+  )
+
   it("re-reads a mounted section rejected under a horizon-hidden header once the tail resolves it", async () => {
     const { core, fake } = setup({
+      epoch: EPOCH,
       limits: { seenMax: 1, tombstonesMax: 1, horizonBuckets: 1 },
     })
     seed(fake, 1, 3)
@@ -699,7 +826,7 @@ describe("section of a removed owner", () => {
   })
 
   it("restores the owner by its own load: a section mounted over a removed owner reads the header (row 22)", async () => {
-    const { core, fake } = setup({ mode: "manual" })
+    const { core, fake } = setup({ mode: "manual", epoch: EPOCH })
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", lines)
     const cardView = core.view(card(1))

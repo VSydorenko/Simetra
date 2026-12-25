@@ -9,6 +9,7 @@ import type {
   ViewSnapshot,
 } from "../store/types"
 import { useCoreSource } from "./provider"
+import { viewKey } from "./view-key"
 import { useViews } from "./views"
 
 export interface UseRowsInput {
@@ -18,6 +19,11 @@ export interface UseRowsInput {
   orderBy?: OrderBy
   /** Attributes of a single-target `Ref` whose rows come with each row. */
   include?: readonly string[]
+  /**
+   * Reads a window of the object whatever its runtime `residency`: a list that
+   * is searched by the server.
+   */
+  residency?: "window"
 }
 
 /** The result of {@link useRows}: one immutable snapshot and its actions. */
@@ -71,32 +77,31 @@ function toResult(
   }
 }
 
-// `bigint` і його цілий текст — один ключ, як і одна форма вигляду.
-function viewKey(object: string, parts: readonly unknown[]): string {
-  return JSON.stringify([object, ...parts], (_, v: unknown) =>
-    typeof v === "bigint" ? String(v) : v
-  )
-}
-
 /**
- * The rows of an object: `full` or `window` by the runtime `residency`. The
- * result is the same object while the view is unchanged; no Suspense.
+ * The rows of an object: `full` or `window` by the runtime `residency`, a
+ * window when the input asks for one. The result is the same object while the
+ * view is unchanged; no Suspense.
  */
 export function useRows(input: UseRowsInput): UseRowsResult {
   const source = useCoreSource()
-  const { object, where, orderBy, include } = input
+  const { object, where, orderBy, include, residency } = input
   const { snapshots, handles } = useViews(
     source,
     (core) => [
       {
-        kind: core.residencyOf(object),
+        kind: residency ?? core.residencyOf(object),
         object,
         where,
         orderBy,
         include,
       },
     ],
-    viewKey(object, [where ?? null, orderBy ?? null, include ?? null])
+    viewKey(object, [
+      where ?? null,
+      orderBy ?? null,
+      include ?? null,
+      residency ?? null,
+    ])
   )
   const snapshot = snapshots[0]!
   const handle = handles[0]

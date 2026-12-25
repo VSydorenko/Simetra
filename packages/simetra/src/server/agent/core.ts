@@ -1,8 +1,11 @@
 import {
   CommandFailure,
+  KIND_REGISTRY,
+  metadataRefSchema,
   type Batch,
   type CommandResult,
   type RuntimeCatalog,
+  type RuntimeObject,
   type MetadataRef,
   type ServerReadQuery,
   type ReadResult,
@@ -10,14 +13,18 @@ import {
 } from "simetra/model"
 import {
   describeObject,
+  describeRegister,
   summarizeObject,
+  summarizeRegister,
   type AgentObjectDescription,
   type AgentObjectSummary,
+  type AgentRegisterDescription,
+  type AgentRegisterSummary,
 } from "./describe"
 import { toJson } from "./json"
 import { AgentWriteRefused, agentWriteRefusal } from "./write-refusal"
 
-/** A named object is not in the runtime catalog (`catalog.unknown-object`). */
+/** A named object or register is not in the runtime catalog (`catalog.unknown-object`). */
 export class AgentUnknownObject extends Error {
   readonly object: MetadataRef
 
@@ -27,6 +34,49 @@ export class AgentUnknownObject extends Error {
     this.object = object
   }
 }
+
+// Об'єкт, чиї рядки роль закрила для `act`, агентові не існує: жоден його
+// інструмент не відрізняє його від невідомого імені.
+const closedToAgent = (object: RuntimeObject): boolean =>
+  KIND_REGISTRY[object.kind].closedToAct?.(object) === true
+
+const agentObjects = (catalog: RuntimeCatalog): RuntimeObject[] =>
+  catalog.objects.filter((o) => !closedToAgent(o))
+
+/**
+ * Чи називає сирий вхід (запит читання чи операція) закритий агентові
+ * об'єкт. Нерозбірний вхід — ні: його відмовляє рантайм.
+ */
+function namesClosed(catalog: RuntimeCatalog, input: unknown): boolean {
+  try {
+    const ref = metadataRefSchema.safeParse(
+      (input as { object?: unknown } | null | undefined)?.object
+    )
+    return (
+      ref.success &&
+      catalog.objects.some(
+        (o) =>
+          o.kind === ref.data.kind &&
+          o.name === ref.data.name &&
+          closedToAgent(o)
+      )
+    )
+  } catch {
+    return false
+  }
+}
+
+// Та сама відмова, що рантайм дає на невідомий об'єкт читання й пакета
+// (`command.invalid` на `object`): інша видала б, що такий об'єкт є.
+// Операцію пакета рантайм називає її номером: `<n>.object`. Порядок ключів
+// теж його: агент бачить відмову текстом JSON.
+const unknownObjectFailure = (operation?: number): CommandFailure =>
+  new CommandFailure({
+    code: "command.invalid",
+    path: operation === undefined ? "object" : `${operation}.object`,
+    pathKind: "structural",
+    ...(operation === undefined ? {} : { fate: "not_applied" }),
+  })
 
 export interface AgentCorePermissions {
   /**
@@ -56,6 +106,12 @@ export interface AgentCoreOptions {
   permissions?: AgentCorePermissions
 }
 
+/** The whole catalog in short: what `describe` answers without a name. */
+export interface AgentCatalogSummary {
+  objects: AgentObjectSummary[]
+  registers: AgentRegisterSummary[]
+}
+
 /**
  * The core of the agent tool catalog: data in JSON form, with no presentation
  * limits. It calls only the command runtime methods; there is no other path to
@@ -64,12 +120,14 @@ export interface AgentCoreOptions {
  * returned is `command.internal` with `fate: "applied"`.
  */
 export interface AgentCore {
-  /** Without a name: every catalog object; with a name: that object's description. */
-  describe(): { objects: AgentObjectSummary[] }
+  /**
+   * Without a name: every object and register of the catalog; with an object:
+   * its description; with `{ register }`, the key of a register read: the
+   * description of that register.
+   */
+  describe(): AgentCatalogSummary
   describe(object: MetadataRef): AgentObjectDescription
-  describe(
-    object?: MetadataRef
-  ): { objects: AgentObjectSummary[] } | AgentObjectDescription
+  describe(target: { register: MetadataRef }): AgentRegisterDescription
   /** Reads an object or a register source under the user's rights. */
   read(session: SessionClaims, query: ServerReadQuery): Promise<unknown>
   /** Runs a batch of one or more objects; every verb goes through this one point. */
@@ -81,23 +139,37 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
   // Дозволи беруться тут, а не на виклик: шляху запису повз запобіжник на
   // об'єкті каталогу немає.
   const rightsWrite = options.permissions?.rightsWrite === true
-  function describe(): { objects: AgentObjectSummary[] }
+  function describe(): AgentCatalogSummary
   function describe(object: MetadataRef): AgentObjectDescription
+  function describe(target: { register: MetadataRef }): AgentRegisterDescription
   function describe(
-    object?: MetadataRef
-  ): { objects: AgentObjectSummary[] } | AgentObjectDescription {
+    target?: MetadataRef | { register: MetadataRef }
+  ): AgentCatalogSummary | AgentObjectDescription | AgentRegisterDescription {
     const { catalog } = runtime
-    if (object === undefined)
-      return { objects: catalog.objects.map(summarizeObject) }
-    const found = catalog.objects.find(
-      (o) => o.kind === object.kind && o.name === object.name
+    const registers = catalog.registers ?? []
+    if (target === undefined)
+      return {
+        objects: agentObjects(catalog).map(summarizeObject),
+        registers: registers.map(summarizeRegister),
+      }
+    if ("register" in target) {
+      const { register } = target
+      const found = registers.find(
+        (r) => r.kind === register.kind && r.name === register.name
+      )
+      if (found === undefined) throw new AgentUnknownObject(register)
+      return describeRegister(catalog, found)
+    }
+    const found = agentObjects(catalog).find(
+      (o) => o.kind === target.kind && o.name === target.name
     )
-    if (found === undefined) throw new AgentUnknownObject(object)
+    if (found === undefined) throw new AgentUnknownObject(target)
     return describeObject(catalog, found)
   }
   return {
     describe,
     async read(session, query) {
+      if (namesClosed(runtime.catalog, query)) throw unknownObjectFailure()
       const result: ReadResult = await runtime.read(session, query)
       return toJson(result)
     },
@@ -106,6 +178,12 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
         rightsWrite,
       })
       if (refusal !== undefined) throw new AgentWriteRefused(refusal.object)
+      // Після запобіжника: він судить дію раніше за каталог, тож на невідоме
+      // ім'я відповідає сам, і закритий об'єкт мусить дістати те саме.
+      const closed = Array.isArray(batch)
+        ? batch.findIndex((op) => namesClosed(runtime.catalog, op))
+        : -1
+      if (closed !== -1) throw unknownObjectFailure(closed)
       const result: CommandResult = await runtime.run(session, batch)
       // `run` повернув значення: запис стоїть, тож виняток далі — `applied`
       // (спека журналу «Сервер» §5.3), інакше агент повторив би пакет і дав

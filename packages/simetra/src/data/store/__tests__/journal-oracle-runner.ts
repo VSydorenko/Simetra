@@ -18,7 +18,6 @@ import {
   type MutationResult,
   type MutationStatus,
   type RowView,
-  type SectionLine,
   type Values,
   type ViewHandle,
 } from "../types"
@@ -40,7 +39,6 @@ import {
   L1,
   L2,
   LINES,
-  LINE_VALUES,
   OBJECTS,
   VALUES,
   type Field,
@@ -65,7 +63,7 @@ export const EPOCH = "e".repeat(64)
  * The write methods of the model as a caller; `markDeletion` has no
  * field cells (`journal-oracle-mark.ts`).
  */
-export type CallMethod = HeaderMethod | "line" | "markDeletion"
+export type CallMethod = HeaderMethod | "markDeletion"
 type HeaderMethod = "field" | "fields" | "command" | "overwrite" | "repeat"
 
 /**
@@ -77,8 +75,6 @@ export interface ActionSnapshot {
   readonly status: AnyMutationStatus
   /** The row of the key in the view the model reads the key from; `undefined` — none. */
   readonly row: RowView | undefined
-  /** The line of a line call in the section view at that moment. */
-  readonly line: SectionLine | undefined
   readonly step: number
 }
 
@@ -87,19 +83,14 @@ export interface CallRecord {
   readonly seq: number
   readonly method: CallMethod
   readonly key: Key
-  /** The line of an `updateLine`. */
-  readonly line?: Key
-  /** `ownerVersion` of the section view at an `updateLine`: the version its caller saw. */
-  readonly ownerVersion?: number
   /** The fields the call changes: those equal to its base are out (`changedOf`). */
   readonly values: Values
-  /** What the caller of a header `update` gave, before the discard. */
+  /** What the caller of an `update` gave, before the discard. */
   readonly given?: Values
   readonly baseValues: Values | undefined
   /** The mark of a `markDeletion`; `undefined` for the other methods. */
   readonly mark?: boolean
-  /** `expectedVersion` of a header `update`; a line delta has none. */
-  readonly expectedVersion: number | undefined
+  readonly expectedVersion: number
   /** `overwrite`: the snapshot the model took the action from. */
   readonly from?: ActionSnapshot
   /** The step index of the call. */
@@ -157,13 +148,11 @@ export const factOf = (run: HeldRun): RunFact => ({
   delivered: run.lost !== true,
 })
 
-/** What the views showed after a step: the public rows and lines. */
+/** What the views showed after a step: the public rows. */
 export interface Frame {
   readonly step: number
   /** The row of each key in the view the model reads it from. */
   readonly rows: ReadonlyMap<Key, RowView | undefined>
-  /** The lines of the section view of K1. */
-  readonly lines: readonly SectionLine[] | undefined
 }
 
 /** A write of the fake server (НТП (б): the author of the last write of a field). */
@@ -173,14 +162,10 @@ export interface ServerWrite {
   readonly version: number
   /** An own `run` of this journal, or a foreign write the model made on the fake. */
   readonly author: HeldRun | "foreign"
-  /** The header fields it wrote; a line write — `{}`. */
+  /** The header fields it wrote; a foreign line change — `{}`. */
   readonly values: Values
-  /** The section lines it wrote (a line delta or a foreign line change). */
-  readonly lines?: readonly Values[]
-  /** The line cells a foreign line change wrote (НТП (б) for a delta). */
-  readonly cells?: readonly { readonly line: Key; readonly field: string }[]
-  /** An own write: the row and lines of the fake just before it (НТП (б) by value). */
-  readonly prior?: Readonly<{ values: Values; lines: readonly Values[] }>
+  /** An own write: the values of the row on the fake just before it (НТП (б) by value). */
+  readonly prior?: Values
   /** A foreign deletion of the row. */
   readonly removed?: true
   readonly step: number
@@ -243,8 +228,6 @@ export interface JournalFacts {
   readonly statusOf: (call: CallRecord) => AnyMutationStatus | undefined
   /** The row of the key in the view the model reads it from. */
   readonly rowOf: (key: Key) => RowView | undefined
-  /** The line in the section view of K1. */
-  readonly lineOf: (line: Key) => SectionLine | undefined
   /** In the journal by the public status (live, or a refusal with journal actions). */
   readonly inJournal: (call: CallRecord) => boolean
   /** The value the view shows for the field; `undefined` — none shown. */
@@ -290,7 +273,10 @@ export async function createJournalRun(options: JournalRunOptions) {
 
   const server: ServerPort = {
     run(request) {
-      const decoded = operationFromWire(fake.index, request.operation)
+      const decoded = operationFromWire(
+        fake.index,
+        (request.batch ?? [request.operation])[0]!
+      )
       const operation = decoded.ok ? decoded.value : undefined
       const k =
         operation !== undefined && "id" in operation
@@ -373,8 +359,6 @@ export async function createJournalRun(options: JournalRunOptions) {
     const view = k === K1 ? card : k === K2 ? list : card3?.view
     return view?.getSnapshot().rows.find((r) => r.key === k)
   }
-  const lineOf = (line: Key): SectionLine | undefined =>
-    section.getSnapshot().section?.lines.find((l) => l.key === line)
 
   /** The shown value of a field; `undefined` — the view shows none. */
   const shownValue = (k: Key, field: string): unknown => {
@@ -430,7 +414,6 @@ export async function createJournalRun(options: JournalRunOptions) {
     call: c,
     status,
     row: rowOf(c.key),
-    line: c.line === undefined ? undefined : lineOf(c.line),
     step: stepIndex,
   })
   const snapshot = () => {
@@ -439,8 +422,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       if (status === undefined) continue
       const now = snapOf(c, status)
       const last = c.snapshots[c.snapshots.length - 1]
-      const kept = last?.status === status && last.row === now.row
-      if (!kept || last.line !== now.line) c.snapshots.push(now)
+      if (last?.status !== status || last.row !== now.row) c.snapshots.push(now)
     }
   }
 
@@ -497,9 +479,8 @@ export async function createJournalRun(options: JournalRunOptions) {
     if (made.mutation !== undefined) watchSettled(made, made.mutation)
     notify("called", made)
     const status = statusOf(made)
-    // `repeat` повторює запис шапки (В13); дельту рядка й позначку — ні.
+    // `repeat` повторює `update` (В13), позначку — ні.
     if (
-      made.method !== "line" &&
       made.method !== "markDeletion" &&
       status?.error instanceof DataError &&
       status.error.code === "data.journal-full"
@@ -590,31 +571,6 @@ export async function createJournalRun(options: JournalRunOptions) {
       version === "first" ? 1 : shownVersion(k)
     )
 
-  /** `updateLine` with `baseValues` (§5.2 Б1 for the delta: the cells of the call). */
-  const lineUpdate = (line: Key, values: Values) => {
-    const shown = lineOf(line)?.values
-    const stored = fake.linesOf(TASK, K1, "lines").find((l) => l.ref === line)
-    const base = Object.fromEntries(
-      Object.keys(values).map((f) => [
-        f,
-        shown?.[f] === undefined ? (stored?.[f] ?? null) : shown[f],
-      ])
-    )
-    return record(
-      {
-        method: "line",
-        key: K1,
-        line,
-        ownerVersion: section.getSnapshot().section?.ownerVersion,
-        values,
-        baseValues: base,
-        expectedVersion: undefined,
-      },
-      () =>
-        core.updateLine(TASK, K1, "lines", line, values, { baseValues: base })
-    )
-  }
-
   // ── Дії: замикання статусу чи рядка, з якого модель їх узяла ──
 
   /**
@@ -639,13 +595,9 @@ export async function createJournalRun(options: JournalRunOptions) {
    */
   const overwriteOf = (snap: ActionSnapshot) => {
     const c = snap.call
-    // Лише однополева мутація шапки з базою (§5.3): `repeat` може повторити
+    // Лише однополева мутація з базою (§5.3): `repeat` може повторити
     // й виклик з кількома полями чи без бази.
-    if (
-      c.method === "line" ||
-      c.baseValues === undefined ||
-      Object.keys(c.values).length !== 1
-    )
+    if (c.baseValues === undefined || Object.keys(c.values).length !== 1)
       return undefined
     if (snap.status.state !== "conflict") return undefined
     const [name] = Object.keys(c.values)
@@ -731,34 +683,23 @@ export async function createJournalRun(options: JournalRunOptions) {
       version,
       author: "foreign",
       values: {},
-      lines,
-      cells: Object.keys(values).map((field) => ({ line, field })),
       step: stepIndex,
     })
   }
 
   /** A value of the field that differs from `avoid` (a foreign change that conflicts). */
   const otherValue = (name: string, avoid: unknown[]): unknown => {
-    const pool =
-      (VALUES as Record<string, readonly unknown[]>)[name] ??
-      (LINE_VALUES as Record<string, readonly unknown[]>)[name] ??
-      []
+    const pool = (VALUES as Record<string, readonly unknown[]>)[name] ?? []
     return (
       pool.find((v) => avoid.every((a) => !sameValue(a, v))) ??
       `foreign-${name}`
     )
   }
 
-  /** The header fields and section lines a run writes (decoded wire). */
-  const writtenOf = (run: HeldRun) => {
-    const op = run.operation as
-      | {
-          values?: Values
-          tabularSections?: Readonly<Record<string, readonly Values[]>>
-        }
-      | undefined
-    return { values: { ...op?.values }, lines: op?.tabularSections?.lines }
-  }
+  /** The fields a run writes (decoded wire). */
+  const writtenOf = (run: HeldRun): Values => ({
+    ...(run.operation as { values?: Values } | undefined)?.values,
+  })
 
   const answer = async (pick: number, how: AnswerHow) => {
     if (held.length === 0) return
@@ -787,31 +728,20 @@ export async function createJournalRun(options: JournalRunOptions) {
     }
     if (how === "conflict" && k !== undefined) {
       // Чужий запис полів `run` перед ним: CAS фейка відмовляє сам.
-      const { values, lines } = writtenOf(run)
-      if (lines !== undefined) {
-        const line = fake.linesOf(TASK, k, "lines")[0]
-        if (line !== undefined)
-          foreignLine(line.ref as Key, {
-            qty: otherValue("qty", [line.qty]),
-          })
-      } else {
-        const row = fake.row(TASK, k)
-        foreign(
-          k,
-          Object.fromEntries(
-            Object.keys(values).map((f) => [
-              f,
-              otherValue(f, [values[f], row?.values[f]]),
-            ])
-          )
+      const values = writtenOf(run)
+      const row = fake.row(TASK, k)
+      foreign(
+        k,
+        Object.fromEntries(
+          Object.keys(values).map((f) => [
+            f,
+            otherValue(f, [values[f], row?.values[f]]),
+          ])
         )
-      }
+      )
     }
     // Рядок фейка перед записом: НТП (б) судить виклик з базою за значенням.
-    const prior = {
-      values: { ...(k === undefined ? {} : fake.row(TASK, k)?.values) },
-      lines: k === undefined ? [] : fake.linesOf(TASK, k, "lines"),
-    }
+    const prior = { ...(k === undefined ? {} : fake.row(TASK, k)?.values) }
     let value: unknown
     try {
       value = await fake.server.run(run.request)
@@ -821,15 +751,13 @@ export async function createJournalRun(options: JournalRunOptions) {
     }
     run.committed = true
     if (k !== undefined) {
-      const { values, lines } = writtenOf(run)
       run.version = fake.row(TASK, k)!.version
       writes.push({
         key: k,
         version: run.version,
         author: run,
-        values,
+        values: writtenOf(run),
         prior,
-        ...(lines === undefined ? {} : { lines }),
         step: stepIndex,
       })
     }
@@ -926,12 +854,6 @@ export async function createJournalRun(options: JournalRunOptions) {
         markCall(record, core, k, s.mark, shownVersion(k))
         break
       }
-      case "line":
-        lineUpdate(LINES[s.line % LINES.length]!, {
-          [s.field]: s.value,
-          ...("comment" in s ? { comment: s.comment } : {}),
-        })
-        break
       case "repeat":
         if (lastFull !== undefined)
           update(
@@ -939,7 +861,7 @@ export async function createJournalRun(options: JournalRunOptions) {
             lastFull.key,
             lastFull.given ?? lastFull.values,
             lastFull.baseValues,
-            lastFull.expectedVersion ?? shownVersion(lastFull.key)
+            lastFull.expectedVersion
           )
         break
       case "answer":
@@ -1007,7 +929,6 @@ export async function createJournalRun(options: JournalRunOptions) {
     frames.push({
       step: stepIndex,
       rows: new Map(KEYS.map((k) => [k, rowOf(k)])),
-      lines: section.getSnapshot().section?.lines,
     })
     notify("step", s, stepIndex)
     stepIndex++
@@ -1037,7 +958,6 @@ export async function createJournalRun(options: JournalRunOptions) {
     held: () => held.map((h) => h.run),
     statusOf,
     rowOf,
-    lineOf,
     inJournal,
     shownValue,
     step: () => stepIndex,

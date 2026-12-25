@@ -7,6 +7,7 @@ import {
   type RuntimeRegister,
   type RuntimeSection,
 } from "./catalog"
+import type { RuntimeReport } from "./catalog-report"
 import { objectColumns } from "./columns"
 import { sameValue } from "./same-value"
 
@@ -97,6 +98,26 @@ const registers = (
   return undefined
 }
 
+/**
+ * Звіти хоста — у застосованому за `id` з тією самою міткою (на ній гранти),
+ * скоупом і джерелами. Нові звіти допустимі.
+ */
+const reports = (
+  host: readonly RuntimeReport[] | undefined,
+  applied: readonly RuntimeReport[] | undefined
+): Mismatch | undefined => {
+  for (const report of host ?? []) {
+    const match = applied?.find((a) => a.id === report.id)
+    if (
+      match === undefined ||
+      !recordFits(report, match, REPORT_COMPATIBILITY_RULES)
+    ) {
+      return { id: report.id }
+    }
+  }
+  return undefined
+}
+
 /** A rule for every top-level catalog field, typed by that field. */
 // `Required` дає обов'язковий рядок і опційному полю, а тип правила бере поле
 // з `undefined`: відсутність прапорця — теж значення, яке правило судить.
@@ -118,6 +139,7 @@ export const CATALOG_COMPATIBILITY_RULES = {
   snapshotHash: notJudged,
   platformVersion: equal,
   sortLanguage: equal,
+  timezone: equal,
   rightsSnapshot: equal,
   selfSignUp: equal,
   invitations: equal,
@@ -128,6 +150,7 @@ export const CATALOG_COMPATIBILITY_RULES = {
   // Лише назва об'єкта у відмові: у SQL не йде, а відмовляє тригер бази.
   agentGuards: notJudged,
   registers,
+  reports,
   objects,
 } satisfies CatalogRules
 
@@ -169,6 +192,7 @@ export const OBJECT_COMPATIBILITY_RULES = {
   id: "equal",
   name: "equal",
   kind: "equal",
+  role: "equal",
   kindLabel: "equal",
   table: "equal",
   key: "equal",
@@ -195,6 +219,7 @@ export const OBJECT_COMPATIBILITY_RULES = {
   saveMode: "notJudged",
   membership: "equal",
   numbering: "equal",
+  documentBody: "equal",
   title: "notJudged",
   description: "notJudged",
   operations: "equal",
@@ -202,6 +227,27 @@ export const OBJECT_COMPATIBILITY_RULES = {
   tabularSections: "tabularSections",
   constraints: "constraints",
 } as const satisfies Record<keyof RuntimeObject, NestedFieldRule>
+
+/**
+ * The rules of the fields of a runtime report. The database holds only the
+ * grants of a report and its registers (judged in their own section): the
+ * host computes the rest from its own catalog, so a changed formula, field or
+ * variant does not stop an older host (ADR-0159).
+ */
+export const REPORT_COMPATIBILITY_RULES = {
+  id: "equal",
+  name: "equal",
+  kindLabel: "equal",
+  scopeKind: "equal",
+  // Тут і ознака публічного читання: хост із нею не питає права на регістр.
+  sources: "equal",
+  readHash: "notJudged",
+  fields: "notJudged",
+  measures: "notJudged",
+  variants: "notJudged",
+  title: "notJudged",
+  description: "notJudged",
+} as const satisfies Record<keyof RuntimeReport, NestedFieldRule>
 
 /** The rules of the fields of a runtime tabular section. */
 export const SECTION_COMPATIBILITY_RULES = {

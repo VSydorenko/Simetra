@@ -1,8 +1,9 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "a37f5887fa6e0daebc9fea030d196a074f8f5234f34798f30f4ed63b0ff8b010",
+  "snapshotHash": "0ad5b5de3abf0f21639e4ced45bcd0d8945d4ec1e5d2c4f856c94ee50b1a7062",
   "sortLanguage": "en-US",
+  "timezone": "UTC",
   "rightsSnapshot": true,
   "selfSignUp": true,
   "scopeKinds": false,
@@ -32,6 +33,13 @@
       "id": "d5854996-3f68-4e32-828d-da650c176f76",
       "name": "ClientReader",
       "level": "global",
+      "assignable": true,
+      "fullAccess": false
+    },
+    {
+      "id": "bdf04c2c-2ab3-4db2-9e11-39e11ece8799",
+      "name": "PersonalVariantOwner",
+      "level": "everyUser",
       "assignable": true,
       "fullAccess": false
     }
@@ -909,6 +917,7 @@
         "attribute": "description"
       },
       "saveMode": "autosave",
+      "role": "roleAssignments",
       "numbering": {
         "attribute": "code"
       },
@@ -1174,6 +1183,7 @@
         "attribute": "description"
       },
       "saveMode": "autosave",
+      "role": "rightsRoles",
       "numbering": {
         "attribute": "code"
       },
@@ -1457,6 +1467,324 @@
       ]
     },
     {
+      "id": "b1746806-80e0-46ee-b321-d63aff891ec0",
+      "name": "PersonalVariants",
+      "kind": "Catalog",
+      "kindLabel": "personal_variants",
+      "table": {
+        "schema": "app",
+        "name": "personal_variants"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "signal": false,
+      "title": {
+        "en": "Personal variants"
+      },
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          }
+        ],
+        "ownership": [
+          {
+            "carrier": {
+              "attribute": "createdBy"
+            },
+            "owner": {
+              "users": true
+            }
+          }
+        ],
+        "access": [],
+        "readBoundary": [
+          "own"
+        ]
+      },
+      "presentation": {
+        "attribute": "description"
+      },
+      "saveMode": "autosave",
+      "role": "personalVariants",
+      "documentBody": {
+        "attribute": "body"
+      },
+      "attributes": [
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#description",
+          "name": "description",
+          "column": "description",
+          "pgType": "character varying(150)",
+          "castType": "character varying",
+          "type": "String",
+          "required": false,
+          "notNull": true,
+          "maxLength": 150,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#deletionMark",
+          "name": "deletionMark",
+          "column": "deletion_mark",
+          "pgType": "boolean",
+          "castType": "boolean",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#documentKind",
+          "name": "documentKind",
+          "column": "document_kind",
+          "pgType": "text",
+          "castType": "text",
+          "type": "Text",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": false,
+          "maxBytes": 65536
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#target",
+          "name": "target",
+          "column": "target_id",
+          "pgType": "uuid",
+          "castType": "uuid",
+          "type": "UUID",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#sharing",
+          "name": "sharing",
+          "column": "sharing",
+          "pgType": "text",
+          "castType": "text",
+          "type": "Text",
+          "required": false,
+          "notNull": true,
+          "insert": true,
+          "update": false,
+          "maxBytes": 65536,
+          "defaultValue": "personal"
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#body",
+          "name": "body",
+          "column": "body",
+          "pgType": "jsonb",
+          "castType": "jsonb",
+          "type": "Json",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": true,
+          "load": "lazy",
+          "maxBytes": 65536
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#predefinedName",
+          "name": "predefinedName",
+          "column": "predefined_name",
+          "pgType": "text",
+          "castType": "text",
+          "type": "Text",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "maxBytes": 65536
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#createdAt",
+          "name": "createdAt",
+          "column": "created_at",
+          "pgType": "timestamp with time zone",
+          "castType": "timestamp with time zone",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedAt",
+          "name": "updatedAt",
+          "column": "updated_at",
+          "pgType": "timestamp with time zone",
+          "castType": "timestamp with time zone",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#createdBy",
+          "name": "createdBy",
+          "column": "created_by_id",
+          "pgType": "uuid",
+          "castType": "uuid",
+          "type": "UUID",
+          "required": false,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedBy",
+          "name": "updatedBy",
+          "column": "updated_by_id",
+          "pgType": "uuid",
+          "castType": "uuid",
+          "type": "UUID",
+          "required": false,
+          "insert": false,
+          "update": false
+        }
+      ],
+      "tabularSections": [],
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        },
+        "delete": {
+          "right": "delete"
+        }
+      },
+      "kernelHash": "bd5c25c753ecc2275e68c43ed9c06ce4545f5c02f9b04e6610569c56cc2e1525",
+      "operations": {
+        "create": {
+          "function": {
+            "schema": "app",
+            "name": "personal_variants_save"
+          },
+          "context": "create"
+        },
+        "update": {
+          "function": {
+            "schema": "app",
+            "name": "personal_variants_save"
+          },
+          "context": "update"
+        },
+        "markDeletion": {
+          "function": {
+            "schema": "app",
+            "name": "personal_variants_mark_deletion"
+          },
+          "context": "markDeletion"
+        },
+        "delete": {
+          "function": {
+            "schema": "app",
+            "name": "personal_variants_delete"
+          },
+          "context": "delete"
+        }
+      },
+      "constraints": [
+        {
+          "name": "personal_variants_pkey",
+          "kind": "primaryKey",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "personal_variants_predefined_name_idx",
+          "kind": "unique",
+          "columns": [
+            "predefined_name"
+          ]
+        },
+        {
+          "name": "personal_variants_body_check",
+          "kind": "check",
+          "columns": [
+            "body"
+          ]
+        },
+        {
+          "name": "personal_variants_sharing_check",
+          "kind": "check",
+          "columns": [
+            "sharing"
+          ]
+        },
+        {
+          "name": "personal_variants_created_by_id_fkey",
+          "kind": "foreignKey",
+          "columns": [
+            "created_by_id"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "name": "personal_variants_updated_by_id_fkey",
+          "kind": "foreignKey",
+          "columns": [
+            "updated_by_id"
+          ],
+          "references": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
       "id": "1220b990-252c-48c4-88e8-bc46b4f9344d",
       "name": "Users",
       "kind": "Catalog",
@@ -1524,6 +1852,7 @@
         "attribute": "description"
       },
       "saveMode": "autosave",
+      "role": "users",
       "numbering": {
         "attribute": "code"
       },

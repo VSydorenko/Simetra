@@ -96,12 +96,7 @@ export const DATA_ERROR_TEXT = {
   "data.version-required": {
     channel: "caller",
     rule: "A write to an existing row names the version of the row it is based on.",
-    fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target ({ key, expectedVersion }, or in each element of a selection). versionEpoch next to it is the epoch the same row (RowView, useRow) or write result (MutationResult) gave with that version, or absent.",
-  },
-  "data.tabular-incomplete": {
-    channel: "caller",
-    rule: "A line delta needs the full set of lines of its section, or it would delete the lines that are not loaded.",
-    fix: "Hold a view of the section (useRow with the section, or a section view) until it is complete, then write the delta.",
+    fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target of any row action ({ key, expectedVersion }, or in each element of a selection). versionEpoch next to it is the epoch the same row (RowView, useRow) or write result (MutationResult) gave with that version, or absent.",
   },
   "data.full-too-large": {
     channel: "state",
@@ -117,6 +112,11 @@ export const DATA_ERROR_TEXT = {
     channel: "state",
     rule: "The journal of unsettled mutations is bounded.",
     fix: "Free it before you write more: await the settled result of the pending mutations, and resolve the refused ones the user holds (cancel, dismiss, or retry until it settles).",
+  },
+  "data.key-busy": {
+    channel: "state",
+    rule: "A post waits for no earlier mutation of its row: were that one refused, the row would be posted without what the user has just entered.",
+    fix: "Await settled of the earlier mutation of the row, then post again with the version of its result; to save and post at once, give the values to the post itself.",
   },
   "data.mutation-erased": {
     channel: "state",
@@ -136,7 +136,7 @@ export const DATA_ERROR_TEXT = {
   "data.unknown-section": {
     channel: "caller",
     rule: "A tabular section is one of the sections of its object.",
-    fix: "Pass the name of a section the object declares (the section of a form, the section of addLine, updateLine, removeLine).",
+    fix: "Pass the name of a section the object declares: in the ViewSpec of a section view, in tabularSections of useRow, or in tabularSections of the perform payload.",
   },
   "data.view-spec-invalid": {
     channel: "caller",
@@ -145,8 +145,8 @@ export const DATA_ERROR_TEXT = {
   },
   "data.unknown-attribute": {
     channel: "caller",
-    rule: "A field in values is an attribute the object declares.",
-    fix: "Name only the attributes the object declares in the values of update, create, addLine and updateLine.",
+    rule: "A field in values is an attribute the object declares; a line of tabularSections carries only its key and the attributes of its section that the write takes.",
+    fix: "Name only the attributes the object declares in the values of update and create; drop every other field from a line, its number (the place in the array) and its owner included.",
   },
   "data.include-not-ref": {
     channel: "caller",
@@ -155,23 +155,33 @@ export const DATA_ERROR_TEXT = {
   },
   "data.field-not-writable": {
     channel: "caller",
-    rule: "values names only the fields the action writes: not the key, the version, the owner or the number of a line, and not a field without a write grant.",
-    fix: "Drop that field from values of update, create, addLine or updateLine; read the writable fields from useRow (writable) before you build values.",
+    rule: "values names only the fields the action writes: never the key, the version or a field without a write grant.",
+    fix: "Drop that field from values of update or create; read the writable fields from useRow (writable) before you build values.",
   },
   "data.base-values-incomplete": {
     channel: "caller",
     rule: "baseValues covers every field of values: it is the state the user saw before the change.",
-    fix: "Pass in baseValues the value of each field named in values (update, updateLine), or omit baseValues.",
+    fix: "Pass in baseValues the value of each field named in values of update, or omit baseValues.",
   },
   "data.value-not-copyable": {
     channel: "caller",
-    rule: "The data writer keeps a full copy of values, baseValues and creatorMember, taken at the call, so each of their fields is plain data.",
+    rule: "The data writer keeps a full copy of values, baseValues, creatorMember and tabularSections, taken at the call, so each of their fields is plain data.",
     fix: "Pass in the field primitives, arrays and plain objects of them (a Date as its ISO string); at no depth a class instance, a function, a symbol, a cycle, an array with holes or a getter that throws.",
   },
   "data.creator-member-not-taken": {
     channel: "caller",
     rule: "creatorMember is only for a root object with a creator member.",
     fix: "Drop creatorMember from the create options, or create the root object of the scope kind that takes it.",
+  },
+  "data.create-key-invalid": {
+    channel: "caller",
+    rule: "The key of a create is a lowercase UUID, and a scope kind root takes none: the server generates it.",
+    fix: "Take the key once per new row from crypto.randomUUID() and pass the same one with every attempt, or drop key: for a scope kind root always, for another object the writer then generates it.",
+  },
+  "data.create-key-busy": {
+    channel: "caller",
+    rule: "One key has one create at a time: an attempt that has not settled, also a cancelled one, may still write the row.",
+    fix: "Await settled of the earlier mutation of this key, then call create with the same key again.",
   },
   "data.residency-invalid": {
     channel: "caller",
@@ -236,7 +246,7 @@ export const DATA_ERROR_TEXT = {
   "data.perform-unknown-action": {
     channel: "caller",
     rule: "perform takes an action of the standard vocabulary that the data writer performs.",
-    fix: "Pass an action the writer performs: the writer performs only create, update, markDeletion. A custom action has no writer entry yet.",
+    fix: "Pass an action the writer performs: the writer performs only create, update, markDeletion, post, unpost. A custom action has no writer entry yet.",
   },
   "data.perform-delete-pending": {
     channel: "caller",
@@ -245,13 +255,13 @@ export const DATA_ERROR_TEXT = {
   },
   "data.perform-not-performable": {
     channel: "caller",
-    rule: "The data writer performs only the actions of its table; any other standard action is not a command of the writer.",
-    fix: 'Pass an action the writer performs: the writer performs only create, update, markDeletion. Read rows through a view (core.view), not perform("read"); post and unpost have no writer entry yet, so post on the server.',
+    rule: "The data writer performs only the actions of its table, and post and unpost only on an object that has them.",
+    fix: 'Pass an action the writer performs: the writer performs only create, update, markDeletion, post, unpost. Read rows through a view (core.view), not perform("read"); give post and unpost a document with posting.',
   },
   "data.perform-target-mismatch": {
     channel: "caller",
-    rule: "The target of perform fits its action: create takes { new: true }; update and markDeletion take a row or a selection of rows.",
-    fix: 'Pass { new: true } to "create", and { key, expectedVersion } (or an array of such rows) to "update" and "markDeletion".',
+    rule: "The target of perform fits its action: create takes { new: true }; post takes { new: true, key }, a row or a selection of rows; update, markDeletion and unpost take a row or a selection of rows.",
+    fix: 'Pass { new: true } to "create", { new: true, key } with one crypto.randomUUID() per new row to "post", and { key, expectedVersion } (or an array of such rows) to "update", "markDeletion", "post" and "unpost".',
   },
   "data.perform-mark-required": {
     channel: "caller",
@@ -260,13 +270,23 @@ export const DATA_ERROR_TEXT = {
   },
   "data.perform-payload-invalid": {
     channel: "caller",
-    rule: "The payload of perform is an object or undefined.",
-    fix: "Pass payload { values } or { mark }, or omit it; not null, a string or an array.",
+    rule: "The payload of perform is an object or undefined, and tabularSections in it is a plain object of arrays of lines.",
+    fix: "Pass payload { values }, { values, tabularSections: { <section>: [{ <key>, <attribute> }] } } or { mark }, or omit it; not null, a string or an array.",
   },
   "data.perform-tabular-sections-pending": {
     channel: "caller",
-    rule: "perform does not take tabularSections yet.",
-    fix: "Write tabular sections with the line deltas of the writer: addLine, updateLine and removeLine; drop tabularSections from the payload.",
+    rule: "perform takes tabularSections only for a new row: in create, and in post of { new: true, key }.",
+    fix: "Drop tabularSections from the payload of update and of post of an existing row; write its lines on the server, as tabularSections of an update operation of the command runtime (simetra/server).",
+  },
+  "data.perform-root-tabular-sections": {
+    channel: "caller",
+    rule: "A new scope kind root takes no lines: the server creates it from its values and creatorMember only.",
+    fix: "Drop tabularSections from the payload of this create; write the lines after it settles, on the server, as tabularSections of an update operation of the command runtime (simetra/server).",
+  },
+  "data.line-key-invalid": {
+    channel: "caller",
+    rule: "Every line of tabularSections carries its key, a lowercase UUID that no other line of its section has, the same one in every attempt to save the line.",
+    fix: "Take the key once per new line from crypto.randomUUID(), keep it with the line and pass it under the key name of the section.",
   },
 } as const satisfies Readonly<Record<string, ErrorText>>
 

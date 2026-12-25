@@ -4,9 +4,9 @@ import type { RowView } from "simetra/data/react"
 /**
  * The text of a `Ref` to an object: its main presentation attribute, else the
  * key (P4-D spec §5.3). The attribute is the entry's `presentation`, derived
- * from the kind registry's standard columns and `mainPresentation`; an
- * attribute name is never guessed, since a custom `description` is not it.
- * A removed or missing target shows an empty text.
+ * from the kind registry's main attribute; an attribute name is never guessed,
+ * since a custom `description` is not it. A numeric code or number shows its
+ * exact digits. A removed or missing target shows an empty text.
  */
 export function refPresentation(
   row: RowView | null,
@@ -21,5 +21,10 @@ export function refPresentation(
       : row.values[attribute]
   // Колонка може бути порожньою (`''` чи `NULL`): тоді посилання не мало б
   // жодного тексту, тож показується ключ.
-  return typeof value === "string" && value !== "" ? value : row.key
+  if (typeof value === "string" && value !== "") return value
+  // Числовий код чи номер (`Integer` — `number`, `BigInt` — `bigint`): цифри
+  // як є, без локального форматування.
+  if (typeof value === "number" || typeof value === "bigint")
+    return String(value)
+  return row.key
 }

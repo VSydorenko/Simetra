@@ -13,8 +13,8 @@ import {
   type UsersContract,
 } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
-import { ACT_CLAIM_SQL } from "../platform/names"
 import { dollarTag } from "../movement-functions"
+import { ACT_CLAIM_SQL } from "../platform/names"
 import { sqlLiteral } from "../stages/model"
 import { SNAPSHOT_TABLES } from "./actor-snapshot"
 import {

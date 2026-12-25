@@ -185,10 +185,11 @@ export function aliasesOf(value: unknown): string[] {
   ]
 }
 
-const OWN_FIELDS = /^(catalogs|documents)\/.*\.meta\.json$/
+const OWN_FIELDS =
+  /^(catalogs|documents|information-registers)\/.*\.meta\.json$/
 
 /**
- * Той самий проєкт, де шапки й табличні частини мають поле кожного з імен
+ * Той самий проєкт, де шапки, табличні частини й регістри відомостей мають поле кожного з імен
  * `names`: ім'я, яке функція вживає сама, стає іменем колонки застосунку.
  */
 export function withFieldsNamed(

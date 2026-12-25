@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { MutationStatus, RowMutation, RowView } from "simetra/data"
-import { createDraftStore, type DraftFacts } from "../draft"
+import type { DraftFacts } from "../draft"
+import { draftSteps } from "./draft-steps"
 import {
   atRisk,
   exitAnswer,
@@ -13,7 +14,7 @@ import {
 // інтерфейсу §5.3 «Сторож виходу», а не обчислення з коду.
 
 const KEY = "00000000-0000-4000-8000-000000000001"
-const noop = () => {}
+const noop = () => true
 const error = { code: "command.busy" } as const
 
 const OWN = {
@@ -89,27 +90,42 @@ function rowWith(name: RowName, state?: "hidden" | "removed"): RowView {
   } as unknown as RowView
 }
 
-type Edits = "no edits" | "edits" | "edits sent" | "edits after sent"
+type Edits =
+  | "no edits"
+  | "edits"
+  | "edits sent"
+  | "edits after sent"
+  | "lines"
+  | "lines sent"
+  | "lines after sent"
+  | "all lines removed"
 
 function draftWith(edits: Edits) {
-  const store = createDraftStore()
+  const store = draftSteps()
   if (edits === "no edits") return store
-  store.edit({
-    field: "title",
-    value: "mine",
-    version: 5,
-    versionEpoch: undefined,
-    writable: "ok",
-  })
-  if (edits !== "edits") store.sent()
-  if (edits === "edits after sent")
-    store.edit({
-      field: "title",
-      value: "later",
-      version: 5,
-      versionEpoch: undefined,
-      writable: "ok",
-    })
+  const base = { version: 5 }
+  const lines = [{ key: KEY, values: { qty: 1 } }]
+  if (edits === "all lines removed") {
+    const edit = { type: "remove", rowId: KEY } as const
+    store.apply({ type: "lines", section: "lines", edit, lines, base })
+    return store
+  }
+  const inLines = edits.startsWith("lines")
+  const edit = (value: string) =>
+    store.apply(
+      inLines
+        ? {
+            type: "lines",
+            section: "lines",
+            edit: { type: "cell", rowId: KEY, attribute: "qty", value },
+            lines,
+            base,
+          }
+        : { type: "edit", field: "title", value, base }
+    )
+  edit("mine")
+  if (edits !== "edits" && edits !== "lines") store.apply({ type: "sent" })
+  if (edits.endsWith("after sent")) edit("later")
   return store
 }
 
@@ -158,6 +174,18 @@ describe("що буде втрачено", () => {
     // Відмову знято деінде: спроби вже немає, а правки лишилися.
     ["edits sent", "over", "none", "unsaved"],
     ["no edits", "over", "none", "nothing"],
+    // Змінена ТЧ — така сама правка, як поле шапки.
+    ["lines", "none", "none", "unsaved"],
+    ["all lines removed", "none", "none", "unsaved"],
+    ["lines", "none", "pending", "unsaved"],
+    ["lines sent", "queued", "none", "saving"],
+    ["lines sent", "pending", "none", "saving"],
+    ["lines after sent", "pending", "none", "unsaved"],
+    ["lines sent", "succeeded", "none", "saving"],
+    ["lines after sent", "succeeded", "none", "unsaved"],
+    ["lines sent", "failed", "none", "unsaved"],
+    ["lines sent", "unknown", "none", "unsaved"],
+    ["lines sent", "over", "none", "unsaved"],
   ])("%s, власна %s, рядок %s — %s", (edits, own, row, expected) => {
     expect(risk(edits, own, rowWith(row))).toBe(expected)
     // На `hidden` умова та сама: чернетка жива.
@@ -170,6 +198,7 @@ describe("що буде втрачено", () => {
     ["removed", rowWith("failed", "removed"), false],
   ])("%s — втрачати нічого", (_, row, purged) => {
     expect(risk("edits after sent", "failed", row, purged)).toBe("nothing")
+    expect(risk("lines after sent", "failed", row, purged)).toBe("nothing")
   })
 
   it("рядок ще не прочитано — рахується сама чернетка", () => {

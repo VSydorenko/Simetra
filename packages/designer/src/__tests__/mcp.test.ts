@@ -3,7 +3,11 @@ import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/client"
 import type { Diagnostic } from "simetra/compiler"
-import { elementNameSchema, objectNameSchema } from "simetra/model"
+import {
+  ACT_REFUSED_ACTIONS,
+  elementNameSchema,
+  objectNameSchema,
+} from "simetra/model"
 import { afterEach, describe, expect, it } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
 import { LINE, LINE_FILE, markParty, markProject } from "./helpers/mark-project"
@@ -40,7 +44,14 @@ import { expectClean } from "../../../simetra/test/support"
 const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // Гейт розміру описів `tools/list` (спека designer §3.2). Правило бюджету:
 // колишній бюджет + приріст × 1,05; резерв — дубль мапінгу без `$defs`.
-// Останній замір: значення форм читання — у схемі входу `data-read`, джерело
+// Останній замір: вид `Report` у переліках `kind` (кожне місце, де вид називає
+// посилання на об'єкт): 54715 символів; до цього — 54445 (база гілки):
+// 54626 + ceil((54715 − 54445) × 1,05) = 54910.
+// Раніше: правило версії — одне визначення в `$defs` входу
+// `data-command`, перелік дій у його описі — з T0: 54445 символів; до цього —
+// 53925 (дерево без зміни, база гілки):
+// 54080 + ceil((54445 − 53925) × 1,05) = 54626.
+// Раніше: значення форм читання — у схемі входу `data-read`, джерело
 // регістра — одне визначення в `$defs`: 52731 символ; до цього — 54446 (дерево
 // без зміни): 55795 − (54446 − 52731) = 54080.
 // Раніше: форми груп читання (вхід `data-read`: об'єкт і регістр) і
@@ -95,7 +106,7 @@ const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // брати: між замірами каталог міг вирости іншими змінами.
 // Вхід `promote` — 4728 символів із 15120: його визначає
 // структура мапінгу (колонки розгортаються в корені й у кожній ТЧ), а не описи
-const TOOLS_LIST_BUDGET = 54080
+const TOOLS_LIST_BUDGET = 54910
 const clients: Client[] = []
 
 useTmpProjects()
@@ -481,6 +492,24 @@ describe("simetra mcp", TOOL_PIPELINE, () => {
     const fix = tools.find((t) => t.name === "fix")
     expect(fix?.inputSchema.properties).toHaveProperty("dryRun")
     expect(fix?.annotations?.readOnlyHint).toBe(false)
+  })
+
+  // #673: перелік дій і правило версії — з T0, а не рукою в описі.
+  it("data-command names every action it runs and states the version rule once", async () => {
+    const { tools } = await (await connect(await project(), true)).listTools()
+    const tool = tools.find((t) => t.name === "data-command")!
+    expect(tool.description).toContain(
+      "create, update, markDeletion, delete, publish, unpublish, post, unpost."
+    )
+    for (const action of ACT_REFUSED_ACTIONS)
+      expect(tool.description).not.toContain(action)
+    const defs = tool.inputSchema.$defs as
+      Record<string, { description?: string }> | undefined
+    const rule = defs?.ExpectedVersion?.description
+    expect(rule).toBeTruthy()
+    expect(
+      JSON.stringify(tool.inputSchema).split(JSON.stringify(rule))
+    ).toHaveLength(2)
   })
 
   it("promote drops the name descriptions without touching the shared name schemas", async () => {

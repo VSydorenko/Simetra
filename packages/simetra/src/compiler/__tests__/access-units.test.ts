@@ -17,9 +17,10 @@ import {
 } from "../access-units"
 import { sha256Hex } from "../canonical"
 import {
+  tableRights,
   mainTableOf,
   type AccessContract,
-  type RightsContract,
+  type TableRightsContract,
 } from "../contracts"
 import { commandWriteColumns } from "../rights/command-columns"
 import { RIGHTS_FUNCTIONS } from "../rights/functions"
@@ -620,6 +621,7 @@ describe("readBoundaries", () => {
     ["an unscoped table", contract(), true, []],
     ["Users with visible users", contract({ users: true }), true, ["users"]],
     ["Users without visible users", contract({ users: true }), false, []],
+    ["only own extents", contract({ ownOnly: true }), true, ["own"]],
   ])("%s", (_, access, visibleUsers, expected) => {
     expect(readBoundaries(access, visibleUsers)).toEqual(expected)
   })
@@ -1043,7 +1045,7 @@ describe("rights read and users visibility policies", () => {
     const expected = new Map<string, string>()
     for (const access of domain.contracts.access) {
       if (access.rights === undefined || access.publicRead.length > 0) continue
-      const contract = domain.contracts.rights.find(
+      const contract = tableRights(domain.contracts.rights).find(
         (c) => c.objectId === access.rights!.objectId
       )!
       const table = objectTable(
@@ -1351,7 +1353,7 @@ describe("rights write policies", () => {
    */
   function labelOf(
     predicate: RightsPredicate,
-    contract: RightsContract
+    contract: TableRightsContract
   ): string {
     const inner = (extent: RightsPredicate["extent"]): string => {
       if (extent === "own" && contract.ownership.length > 1) {
@@ -1386,7 +1388,7 @@ describe("rights write policies", () => {
     const table = objectTable(
       model.physical.tables.find((t) => t.name === tableName)!
     )
-    const contract = model.contracts.rights.find(
+    const contract = tableRights(model.contracts.rights).find(
       (c) => c.objectId === table.origin.objectId
     )!
     const main = mainTableOf(model.physical, contract.objectId)!
@@ -1453,7 +1455,7 @@ describe("rights write policies", () => {
     const table = objectTable(
       model.physical.tables.find((t) => t.name === tableName)!
     )
-    const contract = model.contracts.rights.find(
+    const contract = tableRights(model.contracts.rights).find(
       (c) => c.objectId === table.origin.objectId
     )!
     const main = mainTableOf(model.physical, contract.objectId)!
@@ -1657,7 +1659,7 @@ describe("rights write policies", () => {
       names.filter((name) => WRITE.test(name) || name.includes("_command_"))
     ).toEqual([])
     // Системні довідники прав відкривають адміністративний запис лише на корені.
-    for (const contract of domain.contracts.rights) {
+    for (const contract of tableRights(domain.contracts.rights)) {
       if (contract.system === undefined) continue
       const writes = [...policiesOf(domain, contract.table.name).keys()].filter(
         (name) => WRITE.test(name)

@@ -17,7 +17,6 @@ import {
 import { K, harness, holdReads, mounted, rowOf } from "./overlay-harness"
 import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
-import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
 import { DISCARD_PAUSE_MS } from "../session"
 import {
@@ -69,6 +68,334 @@ const withJitter = async (jitter: Jitter, replay: () => Promise<unknown>) => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // О2 (сид 405904807, #1444): епоха версій перемкнулась, рядок тримав лише
+  // вигляд без підписника, а видимий вигляд того самого об'єкта — інші ключі.
+  // Суддя рахував його тримачем і чекав читання, якого ядро не винне.
+  it("a row that only a hidden view holds waits for no read", async () => {
+    const steps: Step[] = [
+      { t: "epoch", which: 1 },
+      { t: "preload", v: 6, short: false },
+      { t: "preload", v: 7, short: false },
+      { t: "visible", v: 5, on: false },
+      { t: "answer", pick: 1, how: "missing", at: 1 },
+      { t: "epoch", which: 2 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "time", ms: 5000 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await withJitter(1, () =>
+      modelRun(runModel(steps, true, "full", [], true, true))
+    )
+  })
+
+  // Ж3 (сид 408809974, #1448): повторна відповідь «рядка немає» стерла чергу
+  // `removed` ключа, і стерту відмову тим самим кроком покрила новіша позначка.
+  // У журналі ядра сліду не лишилось, і модель вважала відмову загубленою.
+  it("a refusal erased and covered in one step by a repeated answer «no row»", async () => {
+    const steps: Step[] = [
+      { t: "onMutation", pick: 0, what: "remove" },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+      { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "join", ch: 0, recovered: false },
+      { t: "mark", k: 1, mark: false, base: 0 },
+      { t: "run", pick: 1, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+    ]
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
+  // Ж3 й І-поле (сид 489014929, #1442): рядок зник, і стерту відмову покрила
+  // новіша правка. `run` іншого ключа прийшов у тому самому кроці, і обидва
+  // судді звіряли журнал раніше, ніж датували стирання.
+  it("a refusal erased and covered in the step of a run of another key is not lost", async () => {
+    const steps: Step[] = [
+      { t: "mark", k: 2, mark: false, base: 0 },
+      { t: "sub", v: 1 },
+      { t: "run", pick: 0, how: "conflict", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "write", k: 2, lazy: false, base: 0, based: true, same: false },
+      { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
+      { t: "follow", pick: 0 },
+      { t: "time", ms: 5000 },
+      { t: "access", which: 2 },
+      { t: "move", k: 0 },
+      { t: "page", w: 2, dir: "after" },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ]
+    await withJitter(489014929, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
+  // О2 (сид 618982177, #1437): перше читання вікна збійнуло, власне створення
+  // лягло в нього, і успіх сторінки зробив вигляд готовим без базового
+  // читання: далі його не читав уже ніхто.
+  it("a page does not make ready a window whose first read failed", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const steps: Step[] = [
+      { t: "sub", v: 12 },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "ownFirst", scope: 0 },
+      { t: "page", w: 1, dir: "after" },
+      { t: "sub", v: 15 },
+      ...Array.from({ length: 4 }, () => answer),
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      ...Array.from({ length: 7 }, () => answer),
+      { t: "join", ch: 0, recovered: false },
+    ]
+    await withJitter(618982177, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
+  // О2 (сид 655916405, #1397): епоха версій змінилась, і рядок нової епохи має
+  // меншу версію, ніж чекала вимога старої. Заміна вимоги й відповідь припали
+  // на одне вікно судді, і він порівнював версії різних епох.
+  it("a minimal version of the left version epoch goes with a row of the new one", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const steps: Step[] = [
+      { t: "markStale", k: 0, plus: 1 },
+      { t: "epoch", which: 2 },
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "sub", v: 14 },
+      ...Array.from({ length: 4 }, () => answer),
+      { t: "sortEdit", org: true, k: 0, value: 0 },
+      { t: "revalidate", org: true, visibleOnly: false },
+      ...Array.from({ length: 6 }, () => answer),
+    ]
+    await withJitter(655916405, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
+  // О2 (сид 1758453570, #1424): хвиля приєднання спрацювала, коли вигляд ТЧ був
+  // `purged`. Складу він не мав і вимоги не дістав, а відкрито його вже після.
+  it("a rejoin wave owes nothing to a view purged when it fired", async () => {
+    const steps: Step[] = [
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "sub", v: 3 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "rights", what: "lose", object: 2, scope: 1 },
+      { t: "disconnect", channel: 0, join: true },
+      { t: "rights", what: "lose", object: 0, scope: 1 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "churn", v: 0, scroll: false },
+      { t: "rights", what: "regain", object: 0, scope: 1 },
+      { t: "hideSection", state: "flight", then: "none", evict: false },
+      { t: "answer", pick: 2, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+    ]
+    await withJitter(1758453570, () =>
+      modelRun(
+        runModel(steps, false, "full", [], true, true, true, REVALIDATE_MS)
+      )
+    )
+  })
+
+  // О2 (сид 469694644, #1431): сторінка вікна без рядка власника знімала вимогу
+  // «ціль відстала від шапки» ТЧ, бо вікно тримає ключ власника.
+  it("a page without the header keeps the header requirement of a section", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 11 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "hideSection", state: "held", then: "none", evict: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "page", w: 0, dir: "after" },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+    ]
+    await withJitter(469694644, () =>
+      modelRun(
+        runModel(steps, false, "full", [], true, false, false, REVALIDATE_MS)
+      )
+    )
+  })
+
+  // Ж4 (сид 1208104117, #1427): перечитування ключа стояло в черзі обмежувача за
+  // читаннями прокрутки. Крок спинявся, не відповівши на всі свої читання, і
+  // модель бачила вільний слот, якого черга ще не взяла: ключ здавався вільним.
+  it("a re-read queued behind the reads of a scroll holds the key by the model", async () => {
+    const steps: Step[] = [
+      { t: "race", group: 5, settle: "now" },
+      { t: "hide", org: false, k: 0 },
+      { t: "unsub", v: 0, release: true },
+      { t: "answer", pick: 1, how: "missing", at: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "answer", pick: 2, how: "ok", at: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "update", k: 1, lazy: false, base: 0 },
+      { t: "suspend" },
+      { t: "mark", k: 1, mark: false, base: 0 },
+      { t: "churn", v: 0, scroll: true },
+    ]
+    resetWriteCounters()
+    await withJitter(1208104117, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+    expect(
+      writeCounters.rereads.wait.pending,
+      "no mutation waited for a re-read"
+    ).toBeGreaterThan(0)
+  })
+
+  // Ж4 (сид 1724621578, #1347): межа часу двох записів минула одним ходом.
+  // Перечитування ключа стало в журнал читань раніше, ніж модель почула
+  // осідання, тож вона вважала зайнятий ним ключ вільним.
+  it("the re-read after the deadline of a write holds the key by the model", async () => {
+    const steps: Step[] = [
+      { t: "own", high: false, scope: 0, again: false },
+      { t: "churn", v: 0, scroll: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "time", ms: 5000 },
+      { t: "follow", pick: 0 },
+      { t: "purgeScope", org: false, scope: 0 },
+      { t: "return", minAge: 1000 },
+      { t: "ownFirst", scope: 0 },
+      { t: "sub", v: 0 },
+      { t: "overwrite", pick: 0 },
+    ]
+    resetWriteCounters()
+    await withJitter(1724621578, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "burial",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+    expect(writeCounters.pastDeadline).toBe(2)
+  })
+
+  // Ж4 (сид 1090719234, #1347): межа часу двох записів минула разом, тож
+  // перечитування обох ключів пішли одним запитом. Готова частина одного ключа
+  // ще не відповідь: ядро чекає всього запиту, а модель вважала ключ вільним.
+  it("a re-read sharing its request with another key holds its key until the whole answer", async () => {
+    const steps: Step[] = [
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "update", k: 2, lazy: false, base: 0 },
+      { t: "mark", k: 1, mark: false, base: 0 },
+      { t: "run", pick: 0, how: "forbidden", at: 0 },
+      { t: "preload", v: 0, short: false },
+      { t: "sub", v: 0 },
+      { t: "markViews", v: 0, one: false, needs: false, news: false },
+      { t: "sub", v: 0 },
+      { t: "follow", pick: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "sub", v: 0 },
+      { t: "time", ms: 5000 },
+      { t: "mark", k: 0, mark: false, base: 0 },
+    ]
+    resetWriteCounters()
+    await withJitter(1090719234, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+    expect(writeCounters.pastDeadline).toBe(2)
+  })
+
   // Ж4 (сид 1, прогін 617): позначка
   // stale-client лягла, поки перечитування підтвердження відмови чекало
   // обмежувача читань. Ядро більше не шле читань застарілого об'єкта (ядро
@@ -533,10 +860,10 @@ describe("core model regressions", () => {
   })
   // Сид 1387297005 випадкової властивості запису,
   // мінімізовано: перший власний запис черги (`markDeletion`) отримав
-  // відповідь `run` над рядком без видимих значень (крок 3 сховав його), тож бази суду
-  // поля сортування немає ні в ядра, ні в моделі. Заголовок `a7` — чужа правка, яку принесло читання за ключем
-  // (до #691).
-  it("does not judge the sort field of a queue whose first own write found the row hidden (seed 1387297005)", async () => {
+  // відповідь `run` над рядком без видимих значень (крок 3 сховав його). Показаний
+  // знову, рядок судять за значеннями розміщення, а не за власним записом.
+  // Заголовок `a7` — чужа правка, яку принесло читання за ключем.
+  it("judges a row by its place when the first own write of the queue found it hidden (seed 1387297005)", async () => {
     const steps: Step[] = [
       { t: "rights", what: "lose", object: 1, scope: 0 },
       { t: "revalidate", org: false, visibleOnly: false },
@@ -566,10 +893,9 @@ describe("core model regressions", () => {
       )
     )
   })
-  // Задача 19, рев'ю 1: база — лише з відповіді `run`, не з виклику.
   // `markDeletion` викликано над показаним рядком, але до відповіді його
-  // `run` читання сховало рядок (`missing`): ядро бази не має, модель теж.
-  it("does not judge the sort field when the row was shown at the call but hidden at the run answer", async () => {
+  // `run` читання сховало рядок (`missing`): судять його так само за місцем.
+  it("judges a row by its place when it was shown at the call but hidden at the run answer", async () => {
     const steps: Step[] = [
       { t: "rights", what: "lose", object: 1, scope: 0 },
       { t: "revalidate", org: false, visibleOnly: false },
@@ -638,6 +964,47 @@ describe("core model regressions", () => {
       )
     )
   })
+  // Ключ від викликача (#1246): над неосілою спробою — помилка викликача, після
+  // відмови новий `create` заступає її. `at` 1 — сервер записав, а відповідь
+  // загубилась: повтор дістає `exists`, а рядок один.
+  it.each([
+    ["wrote nothing", 0],
+    ["wrote the row", 1],
+  ])(
+    "creates again with the key of a create whose lost answer %s",
+    async (_, at) => {
+      const again: Step = { t: "own", scope: 0, high: false, again: true }
+      const steps: Step[] = [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "own", scope: 0, high: false },
+        again,
+        { t: "run", pick: 0, how: "unavailable", at },
+        again,
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+      ]
+      resetWriteCounters()
+      await withJitter(1, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            false,
+            { beforeWrite: false }
+          )
+        )
+      )
+      expect(writeCounters).toMatchObject({ createBusy: 1, createdAgain: 1 })
+    }
+  )
+
   // `run` власного `create` летить, об'єкт стає `stale-client`, відповідь `ok` кладе
   // новий рядок першим у живе вікно. Позначка ховає значення всіх рядків
   // об'єкта (ядро даних «Звірка сумісності й контракт сесії»), тож і цей рядок
@@ -1171,44 +1538,11 @@ describe("core model regressions", () => {
     BUDGET_MS
   )
 
-  // Винятки оракула розміщення (спека #792 §5.6, рядки 7, 12/17 і 13): реплеї
-  // прогонів сиду `TIME_BUDGET_SEED`, де старий код їх справді показав.
-  // Спрацювання тут — доказ, що виняток живий на старому коді; рядка 12/17
-  // закріплені сиди профілів не досягають, 7 і 13 дає ще й профіль ширини.
-  // Сам тест бюджету часу оракула розміщення не має
-  // (`judge = false`).
-  it.each([
-    { jitter: true, row: "7", path: "111" },
-    { jitter: true, row: "12/17", path: "150" },
-    { jitter: true, row: "13", path: "297" },
-  ])(
-    "the old code needs the placement exception of row $row (row-placement spec §5.6)",
-    async ({ jitter, row, path }) => {
-      resetPlacementCounters()
-      await withJitter(jitter, () =>
-        fc.assert(property(), {
-          seed: 20261127,
-          path,
-          numRuns: 1,
-          endOnFailure: true,
-          ...interruptWithin(BUDGET_MS),
-        })
-      )
-      expect(
-        placementCounters.exceptions[row] ?? 0,
-        `the exception of row ${row} never fired`
-      ).toBeGreaterThan(0)
-    },
-    BUDGET_MS
-  )
-
   // Пошук `CORE_MODEL_SEED=random`: чужа зміна поля
   // сортування дійшла до `full` 5 сторінкою завантаження вигляду 6, який
   // крок `churn` підписав, відпустив і звільнив у тому самому кроці. Це
-  // читання іншого вигляду (рядок 4 §5.6 спеки #792); реєстр звільненої підмножини вже
-  // не знав, і оракул розміщення не впізнавав доставки.
+  // читання іншого вигляду (рядок 4 §5.6 спеки #792).
   it("judges a read of a view released by `churn` as a read of another view (row 4, seed -1329336161)", async () => {
-    resetPlacementCounters()
     await withJitter(1, () =>
       fc.assert(property(), {
         seed: -1329336161,
@@ -1217,10 +1551,6 @@ describe("core model regressions", () => {
         ...interruptWithin(BUDGET_MS),
       })
     )
-    expect(
-      placementCounters.exceptions["4"] ?? 0,
-      "the exception of row 4 never fired"
-    ).toBeGreaterThan(0)
   })
 
   // #114: вигляд із `needsRefresh` від механізму свіжості стає видимим
@@ -1427,11 +1757,9 @@ describe("core model regressions", () => {
     )
   }, 120_000)
 
-  // #1008: суд поля сортування у випадкових прогонах (`ownLeft`) вимагав
-  // `needsRefresh` там, де ядро власного запису свідомо не судить: правку стерто
-  // до відповіді `run` або рядок сховано в мить суду. Кроки — стиснуті
-  // контрприклади; `judge = false` і джитер 35 — як у випадковій властивості
-  // запису.
+  // #1008: ознаки, якої ядро не винне, модель не вимагає: правку стерто до
+  // відповіді `run` або рядок сховано в мить суду. Кроки — стиснуті
+  // контрприклади; джитер 35 — як у випадковій властивості запису.
   it.each([
     {
       jitter: 35,
@@ -1531,8 +1859,186 @@ describe("core model regressions", () => {
             true,
             true,
             REVALIDATE_MS,
-            false,
+            true,
             { beforeWrite: false }
+          )
+        )
+      )
+    }
+  )
+
+  // Рядок складу зі зміненим полем сортування приходить у вигляд ще раз —
+  // догортанням, читанням за ключем чи власним записом, — а місця не міняє:
+  // ознаку мусить дати кожен шлях запису.
+  it.each([
+    {
+      why: "a scrolled page brings a changed row again, view 15 (#798)",
+      seed: 404881578,
+      profile: "scroll",
+      wide: true,
+      steps: [
+        { t: "race", group: 0, settle: "now" },
+        { t: "sub", v: 15 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 2, title: 1 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+      ],
+    },
+    {
+      why: "a scrolled page brings a changed row again, view 13 (#798)",
+      seed: 1795788320,
+      profile: "burial",
+      wide: true,
+      steps: [
+        { t: "sub", v: 13 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "sortEdit", org: false, k: 1, value: 4 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+    {
+      why: "an own edit under a page in flight, view 11 (#1295)",
+      seed: 2003861963,
+      profile: "full",
+      wide: false,
+      steps: [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "missing", at: 0 },
+        { t: "edit", k: 1, title: 3 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "onMutation", pick: 0, what: "edit" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "delete", k: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "rights", what: "narrow", object: 0, scope: 0 },
+        { t: "purgeScope", org: false, scope: 0 },
+        { t: "answer", pick: 0, how: "missing", at: 0 },
+        { t: "close", reason: "disposed" },
+        { t: "ownFirst", scope: 0 },
+      ],
+    },
+    {
+      why: "a move and a change of the sort field under a page in flight, view 15 (#798)",
+      seed: -1169574428,
+      profile: "scroll",
+      wide: true,
+      steps: [
+        { t: "sub", v: 15 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 0, title: 0 },
+        { t: "revalidate", org: false, visibleOnly: false },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "sortEdit", org: false, k: 3, value: 0 },
+        { t: "follow", pick: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "visible", v: 0, on: false },
+        { t: "purgeKey", org: false, k: 0 },
+        { t: "return", minAge: 1000 },
+        { t: "sub", v: 13 },
+        { t: "write", k: 1, lazy: true, base: 0, based: true, same: false },
+        { t: "move", k: 0 },
+        { t: "answer", pick: 2, how: "missing", at: 0 },
+      ],
+    },
+  ] satisfies {
+    why: string
+    seed: number
+    profile: Profile
+    wide: boolean
+    steps: Step[]
+  }[])(
+    "flags a row whose sort value left the one it was placed by: $why (seed $seed)",
+    async ({ seed, profile, wide, steps }) => {
+      await withJitter(seed, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            profile,
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            { beforeWrite: false, ...(wide ? { wide: {} } : {}) }
+          )
+        )
+      )
+    }
+  )
+
+  // Місце ключа вирішує рядок відповіді, а не рядок сховища, і перша його поява
+  // у відповіді: закріплені сиди профілів цих станів не досягають.
+  it.each([
+    {
+      why: "a page answers with an older row than the stored one",
+      over: false,
+      steps: [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "edit", k: 2, title: 0 },
+        { t: "sub", v: 1 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+      ],
+    },
+    // Цей реплей закріплює читання відповіді оракулом (`answeredRows` бере
+    // першу появу ключа). Правило ядра він не тримає: до подвоєння в
+    // `writePage` модель не доходить; його тримає `row-placement.test.ts`,
+    // «full over the limit: a key the answer carries twice…».
+    {
+      why: "a load over the limit answers a key twice",
+      over: true,
+      steps: [
+        { t: "sub", v: 5 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 0, title: 3 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+  ] satisfies { why: string; over: boolean; steps: Step[] }[])(
+    "judges a key by the answer row that placed it: $why",
+    async ({ over, steps }) => {
+      await withJitter(1, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            {
+              beforeWrite: false,
+              wide: over ? { fullLimit: WIDE_FULL_LIMIT } : {},
+            }
           )
         )
       )

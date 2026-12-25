@@ -2,18 +2,24 @@ import {
   createElement,
   useCallback,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   type KeyboardEvent,
   type ReactElement,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
+import { isUnknownValue } from "simetra/data"
 import type { CatalogEntry, CatalogIndex, Filter, OrderBy } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
-  FieldView,
+  HostFieldView,
   headerColumns,
+  includedTarget,
   isNumeric,
+  isObjectRef,
+  refInclude,
+  useRefsReading,
   type FieldColumn,
 } from "../fields"
 import type { MessageKey } from "simetra/ui/model"
@@ -31,6 +37,7 @@ import {
 } from "../selected-scope"
 import { LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
+import { CreateButton } from "./create-button"
 import { SelectionPanel } from "./selection-panel"
 import { StateCell } from "./state-cell"
 import { VirtualList } from "./virtual-list"
@@ -51,12 +58,6 @@ export interface ListHostProps {
   include?: readonly string[]
 }
 
-const isObjectRef = (column: FieldColumn) =>
-  column.attribute.type === "Ref" &&
-  column.attribute.ref !== undefined &&
-  column.attribute.enumValues === undefined &&
-  column.attribute.pair === undefined
-
 /**
  * The read of a list: the selected scope and the condition of the application
  * together, sort order and `include`. One function for the host and the route loader (P4-D spec §6), so
@@ -64,16 +65,13 @@ const isObjectRef = (column: FieldColumn) =>
  */
 export function listQuery(
   entry: CatalogEntry,
+  catalog: CatalogIndex,
   options: Pick<ListHostProps, "where" | "orderBy" | "include"> & {
     /** The value the application gives to `SelectedScopeProvider`. */
     selectedScope?: SelectedScope
   } = {}
 ): { where?: Filter; orderBy: OrderBy; include?: readonly string[] } {
-  const include =
-    options.include ??
-    headerColumns(entry)
-      .filter(isObjectRef)
-      .map((column) => column.name)
+  const include = options.include ?? refInclude(headerColumns(entry), catalog)
   const scope = selectedScopeFilter(entry, options.selectedScope ?? {})
   const where =
     scope === undefined || options.where === undefined
@@ -117,6 +115,8 @@ export interface ListRowProps {
   index: number
   columns: readonly FieldColumn[]
   catalog: CatalogIndex
+  /** The targets of the view are not read yet: see `useRefsReading`. */
+  refsReading?: boolean
   onOpen(key: string): void
   /** «Remove» of a `removed` row. */
   onRemove(): void
@@ -200,8 +200,13 @@ export function ListRow(props: ListRowProps): ReactElement {
     },
     ...props.columns.map((column) => {
       const ref = column.attribute.ref
+      // Колонка поза `include` цілі не несе, а список сам її не читає: ключ.
+      const target = includedTarget(
+        row.refs?.[column.name],
+        props.refsReading === true
+      )
       const entry =
-        ref !== undefined && isObjectRef(column)
+        ref !== undefined && isObjectRef(column.attribute)
           ? props.catalog.byId.get(ref.object)
           : undefined
       return createElement(
@@ -212,13 +217,14 @@ export function ListRow(props: ListRowProps): ReactElement {
           className: "simetra-list__cell",
           "data-numeric": isNumeric(column.attribute) ? "" : undefined,
         },
-        createElement(FieldView, {
+        createElement(HostFieldView, {
           attribute: column.attribute,
           value: row.values[column.name],
+          unknown: isUnknownValue(row.values, column.name),
           target:
-            entry === undefined
+            entry === undefined || target === undefined
               ? undefined
-              : { row: row.refs?.[column.name] ?? null, entry },
+              : { row: target, entry },
         })
       )
     }),
@@ -267,20 +273,30 @@ export function ListHost(props: ListHostProps): ReactElement {
   const selectedScope = useSelectedScope()
   const query = useMemo(
     () =>
-      listQuery(entry, {
+      listQuery(entry, catalog, {
         where: props.where,
         orderBy: props.orderBy,
         include: props.include,
         selectedScope,
       }),
-    [entry, props.where, props.orderBy, props.include, selectedScope]
+    [entry, catalog, props.where, props.orderBy, props.include, selectedScope]
   )
   const view = useRows({ object, ...query })
+  // Хост той самий для іншої умови чи `include`: це інше читання.
+  const refsReading = useRefsReading(
+    view.status,
+    listKey(object, query) + String(query.include)
+  )
 
   // Колбек сталий, а вигляд читається з посилання: інакше кожен новий знімок
   // перезапускав би ефект діапазону й дочитування.
   const latest = useRef<UseRowsResult>(view)
-  latest.current = view
+  // У фазі коміту: незакомічений кадр не судить прокрутки показаного. Саме
+  // `useLayoutEffect`: діапазон `VirtualList` звітує ефектом, а ефект дитини йде
+  // раніше за ефект хоста, тож мав би вигляд попереднього кадру.
+  useLayoutEffect(() => {
+    latest.current = view
+  })
   const onRange = useMemo(() => edgeLoader(() => latest.current), [])
 
   const openCard = useCallback(
@@ -365,6 +381,7 @@ export function ListHost(props: ListHostProps): ReactElement {
                 index,
                 columns,
                 catalog,
+                refsReading,
                 onOpen: openCard,
                 onRemove: view.refresh,
                 outdated: view.isStale,
@@ -387,6 +404,7 @@ export function ListHost(props: ListHostProps): ReactElement {
     createElement(SelectionPanel, {
       view,
       problemRows: rows.filter(isProblem).length,
+      create: createElement(CreateButton, { object, entry }),
     }),
     createElement(
       "div",

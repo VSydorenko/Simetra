@@ -15,8 +15,8 @@ Adoption is a one-time onboarding: the database already exists, and the
 metadata is derived from it. `introspect` reads the database into metadata;
 `diff` compares the database with the metadata through a throwaway shadow
 database. Neither ever writes to the database. Run the CLI from the project root
-as `pnpm exec simetra …`; every command defaults to `./metadata`. The same tools
-are served by `simetra mcp` with the same input.
+as `pnpm exec simetra …`; every command defaults to `./metadata`. The same tools are served by `simetra mcp` with the same input.
+After a platform upgrade regenerate the catalogs (`pnpm generate` of the template) and apply the schema (`simetra plan`, `simetra apply`): a catalog without the project `timezone` is refused.
 
 ## The connection
 
@@ -46,7 +46,7 @@ are served by `simetra mcp` with the same input.
    `extensions`) are not introspected, and naming the platform's own schema `simetra` is refused. The project file is never rewritten: a `--project-name` or
    `--attribute-case` that differs from it is an error, not a silent override.
 2. **Preview.** Run `introspect` with `--dry-run` (MCP: `dryRun: true`) and read
-   the diagnostics.
+   the diagnostics. For `plan.foreign-function-executable` (a function outside the folder) read `references/functions-outside-folder.md`.
 3. **Unrepresentable objects are reported, not worked around.** When anything
    cannot be represented (an `EXCLUDE` constraint, an owner other than the
    session role, …), `introspect` writes nothing and the diagnostics name the
@@ -484,17 +484,17 @@ export const Route = createFileRoute("/clients/")(entityListRoute(Client))
 
 // src/routes/clients/$id.tsx
 export const Route = createFileRoute("/clients/$id")(entityCardRoute(Client))
+// src/routes/clients/new.tsx
+export const Route = createFileRoute("/clients/new")(entityNewRoute(Client))
 ```
 
-- Both helpers come from `simetra/shell`. The list route preloads the list
+- The helpers come from `simetra/shell`. The list route preloads the list
   view and renders `ListHost`; the card route preloads the card and its
   tabular sections for the `id` path parameter and renders `CardHost`. Both
   set `ssr: true`, so the first paint already carries the user's own rows.
-- `entityListRoute(entity, { where, orderBy, include })`: `where` is constant; one
-  per user takes your own route, the same `where` in `listQuery` and `ListHost`. One scope of many:
-  `{ <kind>: <key> }` in `SelectedScopeProvider` and context `selectedScope`. No protection.
-- Do not add a data-fetching loader, a query or a store by hand: the data
-  runtime of the request is already in the router context, and the route
-  helpers use it.
-- The card edits header attributes only; creating rows and editing tabular
-  sections are not part of these routes.
+- `entityListRoute(entity, { where, orderBy, include })`: `where` is constant; one per user
+  takes your own route: the same `where` in `listQuery(entry, catalogIndex(catalog.objects), …)`
+  and `ListHost`, context `selectedScope` in `listQuery`. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
+- Do not add a data-fetching loader, a query or a store by hand: the route
+  helpers use the data runtime of the request in the router context.
+- `entityNewRoute` makes the list offer "Create"; it needs the card route; the scope is that of `SelectedScopeProvider`. No tabular sections yet: not for a document.

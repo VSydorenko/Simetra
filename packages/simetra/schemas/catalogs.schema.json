@@ -71,13 +71,14 @@
       "minLength": 1
     },
     "role": {
-      "description": "System role of the catalog: users marks the users catalog that the platform layer provisions and references (at most one per project, unscoped); rightsRoles and roleAssignments mark the custom roles and role assignments catalogs of a rights level, the level being the catalog's own scope (at most one per role and level); languages marks the catalog of data languages (unscoped, at most one per project, a code of the form language[-Script][-REGION]).",
+      "description": "System role of the catalog: users marks the users catalog that the platform layer provisions and references (at most one per project, unscoped); rightsRoles and roleAssignments mark the custom roles and role assignments catalogs of a rights level, the level being the catalog's own scope (at most one per role and level); languages marks the catalog of data languages (unscoped, at most one per project, a code of the form language[-Script][-REGION]); personalVariants marks the catalog of personal interface documents (unscoped, no code, rows are visible to their author only; only header keys, kindLabel, role, scope none and standardAttributeOverrides are allowed).",
       "type": "string",
       "enum": [
         "users",
         "rightsRoles",
         "roleAssignments",
-        "languages"
+        "languages",
+        "personalVariants"
       ]
     },
     "numerator": {
@@ -100,7 +101,8 @@
             "Role",
             "Numerator",
             "InterfaceComponent",
-            "Subsystem"
+            "Subsystem",
+            "Report"
           ],
           "description": "Kind of the referenced metadata object."
         },
@@ -205,7 +207,8 @@
               "Role",
               "Numerator",
               "InterfaceComponent",
-              "Subsystem"
+              "Subsystem",
+              "Report"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -678,7 +681,8 @@
                   "Role",
                   "Numerator",
                   "InterfaceComponent",
-                  "Subsystem"
+                  "Subsystem",
+                  "Report"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -717,7 +721,8 @@
                     "Role",
                     "Numerator",
                     "InterfaceComponent",
-                    "Subsystem"
+                    "Subsystem",
+                    "Report"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -1095,7 +1100,8 @@
                         "Role",
                         "Numerator",
                         "InterfaceComponent",
-                        "Subsystem"
+                        "Subsystem",
+                        "Report"
                       ],
                       "description": "Kind of the referenced metadata object."
                     },
@@ -1134,7 +1140,8 @@
                           "Role",
                           "Numerator",
                           "InterfaceComponent",
-                          "Subsystem"
+                          "Subsystem",
+                          "Report"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -1615,7 +1622,8 @@
                               "Role",
                               "Numerator",
                               "InterfaceComponent",
-                              "Subsystem"
+                              "Subsystem",
+                              "Report"
                             ],
                             "description": "Kind of the referenced metadata object."
                           },
@@ -1991,7 +1999,8 @@
                   "publish",
                   "unpublish",
                   "acceptInvitation",
-                  "provisionPrincipal"
+                  "provisionPrincipal",
+                  "use"
                 ]
               },
               "mark": {
@@ -2176,7 +2185,8 @@
                               "Role",
                               "Numerator",
                               "InterfaceComponent",
-                              "Subsystem"
+                              "Subsystem",
+                              "Report"
                             ],
                             "description": "Kind of the referenced metadata object."
                           },
@@ -2508,7 +2518,8 @@
                           "Role",
                           "Numerator",
                           "InterfaceComponent",
-                          "Subsystem"
+                          "Subsystem",
+                          "Report"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -3005,7 +3016,8 @@
                                     "Role",
                                     "Numerator",
                                     "InterfaceComponent",
-                                    "Subsystem"
+                                    "Subsystem",
+                                    "Report"
                                   ],
                                   "description": "Kind of the referenced metadata object."
                                 },

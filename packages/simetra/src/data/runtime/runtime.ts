@@ -12,6 +12,7 @@ import {
   type DataRequest,
   type DataResponse,
   type DataTransport,
+  type RequestOptions,
   type RunResponse,
   type SignalTransport,
   type SourceAdapter,
@@ -441,10 +442,10 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   // `read` закриває рантайм поза `commit`.
   const watchSessionChanged = (adapter: SourceAdapter): SourceAdapter => ({
     capabilities: adapter.capabilities,
-    read(items) {
+    read(items, readOptions) {
       let pending: ReturnType<SourceAdapter["read"]>
       try {
-        pending = adapter.read(items)
+        pending = adapter.read(items, readOptions)
       } catch (error) {
         pending = Promise.reject(error)
       }
@@ -456,7 +457,11 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     },
   })
 
-  const send = async (request: RuntimeRequest): Promise<unknown> => {
+  const send = async (
+    request: RuntimeRequest,
+    options: RequestOptions = {}
+  ): Promise<unknown> => {
+    const { signal } = options
     // Помилка запису несе долю ефекту (`docs/architecture/client-write.md` «Помилки»), читання — ні.
     const write = request.type === "run"
     // Відмова до транспорту: `run` не пішов.
@@ -486,12 +491,20 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       | ReturnType<typeof runResponseSchema.safeParse>
       | ReturnType<typeof dataResponseSchema.safeParse>
     try {
-      const raw = await transport(body)
+      const raw = await (signal === undefined
+        ? transport(body)
+        : transport(body, { signal }))
       parsed = (write ? runResponseSchema : dataResponseSchema).safeParse(raw)
     } catch (error) {
       // Закритий рантайм важить більше за збій: `AbortError` після
       // `dispose()` чи пізня відмова — це «закрито», а не «недоступно».
       if (closedWith !== undefined) throw sent(closedWith, "unknown")
+      // Скасований запит відмовляє причиною скасування, а не «недоступно»:
+      // `AbortError` — наслідок нашої ж межі часу.
+      if (signal?.aborted) {
+        log({ kind: "transport-failed", error: signal.reason })
+        throw signal.reason
+      }
       // Сирий виняток обійшов би таблицю `client-write.md` «Помилки»: для `run` «недоступно» —
       // результат невідомий, і ядро перечитує ключі без повтору. Оригінал
       // іде в журнал, викликач бачить лише код.
@@ -505,6 +518,13 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
         closedWith,
         parsed.success && parsed.data.ok ? "applied" : "unknown"
       )
+    // Пізня відповідь скасованого запиту: її частин уже ніхто не візьме, тож і
+    // хеш з неї не береться — `serverHash` вважав би знімок прав цієї відповіді
+    // прийнятим і не просив би його за новим хешем.
+    if (signal?.aborted) {
+      log({ kind: "transport-failed", error: signal.reason })
+      throw signal.reason
+    }
     // Не-конверт — те саме, що виняток транспорту: до хешу й
     // зміни сесії він не доходить.
     if (!parsed.success) {

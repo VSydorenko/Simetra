@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { ObjectModule, Operation, ServerReadQuery } from "simetra/model"
 import {
   createAgentCore,
+  createAgentToolCatalog,
   fromPgPool,
+  type AgentRegisterDescription,
   type CommandRuntime,
 } from "simetra/server"
 import {
@@ -377,6 +379,32 @@ describe("register read under the user's RLS", () => {
     ).toHaveLength(2)
   })
 
+  // Клієнт прибирає результат регістра за зміною `rightsVersion`: втрата
+  // значення виміру без зміни гранту мусить її змінити, інакше рядок, якого
+  // RLS уже не дає, лишився б на екрані.
+  it("a lost dimension value takes the row away and changes only the values and the version of the rights snapshot", async () => {
+    const r = await regions(1, 0)
+    await posted("2026-04-01T10:00:00+00:00", [[r.shown[0]!, "4"]])
+    const read = async () =>
+      (await rt.read(as("narrow"), page("movements", inRegions(r.shown)))).rows
+    const before = await rt.rightsSnapshot(as("narrow"))
+    expect(await read()).toHaveLength(1)
+    await seedUnderMaintenance(env.owner, async () => {
+      await env.owner.query(
+        "DELETE FROM public.member_region WHERE member_id = $1 AND region_id = $2",
+        [env.users.narrowMember, r.shown[0]]
+      )
+    })
+    const after = await rt.rightsSnapshot(as("narrow"))
+    expect(await read()).toEqual([])
+    expect(after.rightsVersion).not.toBe(before.rightsVersion)
+    const { dimensionValues: had, ...rest } = before.snapshot!
+    const { dimensionValues: has, ...same } = after.snapshot!
+    expect(same).toEqual(rest)
+    expect(JSON.stringify(had)).toContain(r.shown[0])
+    expect(JSON.stringify(has)).not.toContain(r.shown[0])
+  })
+
   it("runtime.read: a reader of another tenant reads zero rows from every source", async () => {
     for (const [label, source] of sources()) {
       expect(
@@ -444,13 +472,111 @@ describe("register read under the user's RLS", () => {
     ).toEqual({ rows: [] })
   })
 
-  it("the agent read: a register form under the user's rights", async () => {
+  // Межі оборотів агент називає сам: `describe` дає `source` і `parameters`
+  // окремо, а запит без межі — відмова, що веде до параметра.
+  it("the agent reads turnovers by describe: source with its parameters gives the sum, without `from` the refusal names it", async () => {
+    const tools = createAgentToolCatalog({ runtime: rt })
+    const call = async (name: string, input: unknown) =>
+      (await tools.call(as("full"), name, input)) as {
+        data?: unknown
+        code?: string
+        path?: string
+      }
+    const { data } = await call("describe", { register: TURNOVER })
+    const { register, fields, sources } = data as AgentRegisterDescription
+    const { source, parameters } = sources.find(
+      (s) =>
+        typeof s.source !== "string" && s.source.virtualTable === "turnovers"
+    )!
+    const resource = fields.find((f) => f.role === "resource")!.name
+    const turnovers = (names: readonly string[]) =>
+      call("read", {
+        query: {
+          register,
+          source: {
+            ...(source as object),
+            ...Object.fromEntries(names.map((name) => [name, null])),
+          },
+          limit: 200,
+        },
+      })
+    const { rows } = await env.owner.query<{ hours: string }>(
+      "SELECT sum(hours)::text AS hours FROM public.task_turnover WHERE org_id = $1 AND active",
+      [env.users.org]
+    )
+    expect(Number(rows[0]!.hours)).toBeGreaterThan(0)
+    const read = (await turnovers(parameters)).data as {
+      rows: Record<string, unknown>[]
+    }
+    expect(read.rows.map((row) => Number(row[resource]))).toEqual([
+      Number(rows[0]!.hours),
+    ])
+    const refused = await turnovers(parameters.filter((p) => p !== "from"))
+    expect(refused).toMatchObject({
+      code: "catalog.invalid-input",
+      path: "query.source.from",
+    })
+  })
+
+  // Мутації: `describe` без регістрів; ключ джерела колонками бази. Назви
+  // запиту — лише з `describe`; ключ опису судить база: умова за ним лишає
+  // рівно той рядок, з якого взято значення.
+  it("the agent read: every source by the names of describe, under the user's rights", async () => {
     const core = createAgentCore({ runtime: rt })
-    const result = (await core.read(
-      as("narrow"),
-      page({ virtualTable: "balance" }, inRegions(all))
-    )) as { rows: Record<string, unknown>[] }
-    expect(unique(sortedRegions(result.rows))).toEqual(shown)
+    const { registers } = core.describe()
+    expect(registers).toContainEqual({ register: HOURS })
+    const {
+      register,
+      fields,
+      sources: described,
+    } = core.describe({
+      register: HOURS,
+    })
+    const dimension = fields.find((f) => f.role === "dimension")!.name
+    expect(described.map((s) => s.source)).toEqual([
+      "movements",
+      { virtualTable: "balance" },
+      { virtualTable: "balanceAndTurnovers" },
+    ])
+    for (const { source, parameters, key } of described) {
+      const read = async (where: object) =>
+        (
+          (await core.read(as("narrow"), {
+            register,
+            source:
+              typeof source === "string"
+                ? source
+                : {
+                    ...source,
+                    // Обов'язкові лише межі періоду; `null` — відкрита.
+                    ...Object.fromEntries(
+                      parameters
+                        .filter((p) => p === "from" || p === "to")
+                        .map((p) => [p, null])
+                    ),
+                  },
+            where,
+            limit: 200,
+          } as Page)) as { rows: Record<string, unknown>[] }
+        ).rows
+      const label = JSON.stringify(source)
+      const rows = await read({ attribute: dimension, op: "in", value: all })
+      expect(unique(rows.map((r) => r[dimension] as string)), label).toEqual(
+        shown
+      )
+      expect(key.length, label).toBeGreaterThan(0)
+      expect(
+        await read({
+          // Порожній вимір ключа судить `isNull`: `eq` з `null` — відмова.
+          and: key.map((attribute) =>
+            rows[0]![attribute] === null
+              ? { attribute, op: "isNull" }
+              : { attribute, op: "eq", value: rows[0]![attribute] }
+          ),
+        }),
+        label
+      ).toEqual([rows[0]])
+    }
   })
 })
 

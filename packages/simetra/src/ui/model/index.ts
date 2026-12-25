@@ -10,6 +10,7 @@ export {
   offersReadRetry,
   type ConsequenceText,
 } from "./outcomes"
+export { draftOwner, type ShowFacts, type ShownRow } from "./basis"
 export {
   atRisk,
   exitAnswer,
@@ -25,15 +26,38 @@ export {
   type Translate,
 } from "./text"
 export {
-  createDraftStore,
-  type CardDraftState,
-  type CardWriteError,
-  type DraftBase,
-  type DraftActions,
-  type DraftEdit,
-  type DraftFacts,
-  type DraftStore,
-  type DraftView,
-  type DraftWrite,
-  type ShownRow,
+  createFormController,
+  type FormAnswer,
+  type FormBase,
+  type FormChange,
+  type FormController,
+  type FormFieldChange,
+  type FormLineChange,
+  type FormReader,
+  type FormSection,
+  type FormStage,
+  type FormState,
+  type FormWriter,
+  type LeftOut,
+  type LinesBlock,
+  type ServerLines,
+} from "./form-controller"
+export type {
+  NewRecordContent,
+  NewRecordPorts,
+  NewRecordTarget,
+  NewRecordWriter,
+} from "./new-record"
+export type {
+  CardDraftState,
+  CardWriteError,
+  DraftBase,
+  DraftLine,
 } from "./draft"
+// Сама `compareLines` лишається внутрішньою: відмінності вже несе стан форми.
+export type {
+  Line,
+  LineChange,
+  LineFieldChange,
+  LinesComparison,
+} from "./lines"

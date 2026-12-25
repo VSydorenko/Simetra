@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest"
 import type { DataRequest, DataResponse } from "../envelope"
 import type {
   DataTransport,
+  RequestOptions,
   SignalError,
   SignalTransport,
   SourceAdapter,
@@ -75,9 +76,15 @@ describe("WireRowsQuery", () => {
 })
 
 describe("DataTransport", () => {
-  it("maps a request to a response", () => {
+  it("maps a request and the optional request options to a response", () => {
     expectTypeOf<DataTransport>().toEqualTypeOf<
-      (request: DataRequest) => Promise<DataResponse>
+      (request: DataRequest, options?: RequestOptions) => Promise<DataResponse>
     >()
+  })
+
+  it("accepts a transport that takes the request alone", () => {
+    expectTypeOf<
+      (request: DataRequest) => Promise<DataResponse>
+    >().toExtend<DataTransport>()
   })
 })

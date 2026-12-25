@@ -1,4 +1,5 @@
 import { appMailTransport, type MailMessage, type MailTransport } from "#mail"
+import { isProduction } from "./config"
 
 /**
  * Транспорт розробки: лист іде в термінал, а не в журнал, бо несе код входу.
@@ -17,5 +18,5 @@ export const devMailTransport: MailTransport = {
 export function mailTransport(): MailTransport | undefined {
   const app = appMailTransport()
   if (app !== undefined) return app
-  return process.env.NODE_ENV === "production" ? undefined : devMailTransport
+  return isProduction() ? undefined : devMailTransport
 }

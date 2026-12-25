@@ -1,8 +1,8 @@
 import {
   CURRENT_USER_FUNCTION_NAME,
   PLATFORM_SCHEMA,
-  quoteIdent,
   SESSION_CLAIMS_SETTING,
+  quoteIdent,
 } from "simetra/model"
 import type { QualifiedName } from "../contracts"
 
@@ -34,9 +34,11 @@ export const CURRENT_PIN_FUNCTION: QualifiedName = {
 export const CURRENT_PIN = `(SELECT ${quoteIdent(CURRENT_PIN_FUNCTION.schema)}.${quoteIdent(CURRENT_PIN_FUNCTION.name)}())`
 
 /**
+/**
  * Сесія з claim `act` — агент від імені користувача (ADR-0055): одна умова для
- * кожного, хто її питає. Приведення `::text` — форма, у якій вираз друкує
- * каталог (`pg_get_expr`): згенерований вираз збігається з витягом деревом, без
+ * ядер, політик, запобіжників і функцій запрошень та ключів. Приведення
+ * `::text` — форма, у якій вираз друкує каталог (`pg_get_expr`): політику
+ * прийнятої таблиці впізнають у живій базі за деревом оператора, без окремого
  * правила нормалізації.
  */
 export const ACT_CLAIM_SQL = `coalesce(nullif(current_setting('${SESSION_CLAIMS_SETTING}'::text, true), ''::text)::jsonb ? 'act'::text, false)`

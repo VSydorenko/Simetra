@@ -443,6 +443,7 @@ describe("posting and register contracts", () => {
       unpost: { schema: "public", name: "sale_unpost" },
       lock: { schema: "public", name: "sale_lock" },
       reopen: { schema: "public", name: "sale_reopen" },
+      markLock: { schema: "public", name: "sale_mark_lock" },
       postMovements: { schema: "public", name: "sale_post_movements" },
       unpostMovements: { schema: "public", name: "sale_unpost_movements" },
     })
@@ -637,7 +638,7 @@ describe("posting and register contracts", () => {
           {
             name: "qty",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "net" },
+            source: { resourceId: expect.any(String), measure: "turnover" },
           },
         ],
       },
@@ -946,8 +947,8 @@ describe("posting and register contracts", () => {
       )
     )
     expect(sourced(sales, "turnovers")).toEqual([
-      ["amount", { resourceId: salesAmountId, measure: "net" }],
-      ["qty", { resourceId: salesQtyId, measure: "net" }],
+      ["amount", { resourceId: salesAmountId, measure: "turnover" }],
+      ["qty", { resourceId: salesQtyId, measure: "turnover" }],
     ])
   })
 
@@ -1047,6 +1048,7 @@ describe("posting and register contracts", () => {
       posting!.unpost.name,
       posting!.lock.name,
       posting!.reopen.name,
+      posting!.markLock.name,
       posting!.postMovements.name,
       posting!.unpostMovements.name,
       posting!.movements[0]!.balanceCheck!.name,

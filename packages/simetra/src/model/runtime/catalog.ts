@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { catalogRoleNameSchema } from "../schemas/catalog"
 import { elementIdSchema } from "../schemas/element-id"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataKindSchema } from "../schemas/metadata-kind"
@@ -13,6 +14,7 @@ import {
   isStandardCommandOperation,
   type StandardCommandOperation,
 } from "./operation"
+import { reportIssues, runtimeReportSchema } from "./catalog-report"
 import { VIRTUAL_TABLE_KINDS, type RegisterReadQuery } from "./read"
 import { sameValue } from "./same-value"
 
@@ -109,10 +111,15 @@ export const catalogEntryAttributeSchema = z.strictObject({
   /**
    * Ціль одноцільового `Ref` на об'єкт: id об'єкта моделі й ім'я FK, за яким
    * читання приєднує ціль (`include`). Перерахування, масив і пара FK не
-   * мають, тож і `ref` теж.
+   * мають, тож і `ref` теж. `crossScope` — свідомо міжскоупове посилання:
+   * вибір цілі не звужує її скоупом рядка; ключ є лише коли істина.
    */
   ref: z
-    .strictObject({ object: z.string(), constraint: z.string() })
+    .strictObject({
+      object: z.string(),
+      constraint: z.string(),
+      crossScope: z.literal(true).optional(),
+    })
     .optional(),
   /** Лише ефективно лінивий реквізит шапки: списочне читання його не віддає. */
   load: z.literal("lazy").optional(),
@@ -329,8 +336,11 @@ export const catalogRightsSchema = z.strictObject({
       carrier: catalogRightsCarrierSchema,
     })
     .optional(),
-  /** The `RESTRICTIVE` read boundaries of the main table. */
-  readBoundary: z.array(z.enum(["tenant", "users"])),
+  /**
+   * The read boundaries of the main table: `tenant` and `users` are its
+   * `RESTRICTIVE` policies, `own` says that every extent of the object is `own`.
+   */
+  readBoundary: z.array(z.enum(["tenant", "users", "own"])),
   /** A scope kind root; `author` — the carrier `create@own` judges. */
   root: z
     .strictObject({ author: catalogRightsCarrierSchema.optional() })
@@ -583,8 +593,13 @@ export const runtimeOperationsSchema = z.strictObject({
     .optional(),
   // `targets` — функція переліку підлеглих рядків, чию позначку ще треба
   // змінити; лише в довідника, що має підлеглі. Без поля позначка не поширюється.
+  // `lock` — ядро фази замка документа з рухами: під ним судять, чи скасовувати
+  // проведення.
   markDeletion: runtimeCommandTargetSchema
-    .extend({ targets: qualifiedNameSchema.optional() })
+    .extend({
+      targets: qualifiedNameSchema.optional(),
+      lock: runtimeCommandTargetSchema.optional(),
+    })
     .optional(),
   delete: runtimeCommandTargetSchema.optional(),
   // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
@@ -658,6 +673,12 @@ export const catalogEntrySchema = z.strictObject({
   /** Заголовок об'єкта з метаданих, усі мови як є. */
   title: localizedStringSchema.optional(),
   kind: metadataKindSchema,
+  /**
+   * The system role of the object. The interface finds an object by it, and
+   * the facts of the role come from the kind registry: identity is never the
+   * object name.
+   */
+  role: catalogRoleNameSchema.optional(),
   kindLabel: z.string(),
   table: qualifiedNameSchema,
   key: z.string(),
@@ -719,8 +740,9 @@ export const catalogEntrySchema = z.strictObject({
   rights: catalogRightsSchema.optional(),
   /**
    * The attribute that represents the object in a `Ref` text (its logical
-   * name): the main presentation, derived from the kind registry's standard
-   * columns; absent when the kind gives none (P4-D spec §5.3).
+   * name): the main attribute of the kind registry (catalog:
+   * `mainPresentation`; document: `number`); absent when the object has none
+   * (reports spec §5.5).
    */
   presentation: z.strictObject({ attribute: z.string() }).optional(),
   /**
@@ -759,6 +781,12 @@ export const runtimeObjectSchema = catalogEntrySchema
      * ефективного нумератора, а клієнтського каталогу поля не має.
      */
     numbering: z.strictObject({ attribute: z.string() }).optional(),
+    /**
+     * The attribute that carries the body of a personal document: the server
+     * judges it by the body schemas on every write. Only in the runtime
+     * catalog; the compiler derives it from the body format fact of the role.
+     */
+    documentBody: z.strictObject({ attribute: z.string() }).optional(),
     description: localizedStringSchema.optional(),
     attributes: z.array(runtimeAttributeSchema),
     tabularSections: z.array(runtimeSectionSchema),
@@ -774,6 +802,17 @@ export const runtimeObjectSchema = catalogEntrySchema
         code: "custom",
         path: ["numbering", "attribute"],
         message: "numbering.attribute is not an attribute of the object",
+      })
+    }
+    // Атрибут, якого немає в записі, означав би тіло без суду на записі.
+    if (
+      object.documentBody !== undefined &&
+      !object.attributes.some((a) => a.name === object.documentBody?.attribute)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["documentBody", "attribute"],
+        message: "documentBody.attribute is not an attribute of the object",
       })
     }
     // Спільна частина несе довідник членства без `operations` (клієнтський
@@ -866,6 +905,8 @@ export const runtimeCatalogSchema = z
     snapshotHash: z.string(),
     /** Мова сортування проєкту: нею створено базу й порівнює рядки клієнт. */
     sortLanguage: z.string(),
+    /** IANA-пояс проєкту: у ньому клієнт вводить і показує момент. */
+    timezone: z.string(),
     /** Проєкт має функції прав: клієнт шле `rights` і підписується на сигнали. */
     rightsSnapshot: z.literal(true).optional(),
     /** Проєкт дозволяє самореєстрацію: host відмовляє старту `open` без нього. */
@@ -898,10 +939,13 @@ export const runtimeCatalogSchema = z
       .optional(),
     /** Серверний розділ: регістри для читання залишку. */
     registers: z.array(runtimeRegisterSchema).optional(),
+    /** Немає в проєкті без звітів. */
+    reports: z.array(runtimeReportSchema).optional(),
     objects: z.array(runtimeObjectSchema),
   })
   .superRefine((catalog, ctx) => {
     registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
+    reportIssues(catalog.reports ?? [], catalog.registers ?? [], ctx)
     // Довідник членства кореня — об'єкт цього каталогу з фактами членства:
     // інакше T3 не мав би, за чим перевірити `creatorMember`.
     catalog.objects.forEach((object, index) => {

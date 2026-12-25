@@ -18,6 +18,17 @@ export type Key = string
 /** Column values of a row, by logical field name. */
 export type Values = Readonly<Record<string, unknown>>
 
+/**
+ * Whether the server sent a value of `field` the loaded client catalog does not
+ * know: a new enumeration label or a new target type of a reference. A field of
+ * a row has three states: no key — not read (`false`); an own key with
+ * `undefined` — unknown (`true`); `null` — empty (`false`). Do not write such a
+ * field and show it as unknown: only a reload of the page brings the catalog
+ * that knows the value.
+ */
+export const isUnknownValue = (values: Values, field: string): boolean =>
+  Object.hasOwn(values, field) && values[field] === undefined
+
 /** A confirmed server row: key and version are taken from its values. */
 export interface ServerRow {
   readonly key: Key
@@ -28,7 +39,13 @@ export interface ServerRow {
    * absent or `null` — the database has none, so versions compare as usual.
    */
   readonly versionEpoch?: string | null
-  /** Read only: frozen at every level (`frozenValues`). */
+  /**
+   * Read only: frozen at every level (`frozenValues`). A field has three
+   * states: no key — not sent (a lazy field, or one outside the read), so the
+   * store keeps what it has; an own key with `undefined` — sent, but the
+   * client catalog does not know the value, so it replaces the old one;
+   * `null` — empty.
+   */
   readonly values: FrozenValues
   /**
    * Set on a row a `known` marker stands for (`docs/architecture/client-data.md`
@@ -52,8 +69,8 @@ export interface KnownSnapshot {
 export interface SectionLine {
   readonly key: Key
   /**
-   * Read only: frozen at every level, as {@link RowView.values}. Change a copy
-   * (`structuredClone(value)`) and pass it to `DataWriter.updateLine`.
+   * Read only: frozen at every level, as {@link RowView.values}, with the same
+   * three states of a field. Change a copy (`structuredClone(value)`).
    */
   readonly values: FrozenValues
 }
@@ -105,26 +122,27 @@ export type MutationResult =
        */
       readonly key: Key | undefined
       /**
-       * One row per operation: the confirmed row, or `undefined` when the
+       * One row per operation of the command (`perform` may send two in one
+       * package): the confirmed row, or `undefined` when the
        * answer carried none that could be shown — over the budget, a key with a
        * tombstone or a mark newer than the attempt, a re-read that failed,
        * or a store slot of the row that is `hidden` or `removed` at the
-       * moment of the settle (the same rule as `RowView`).
+       * moment of the settle (the same rule as `RowView`). After a re-read only
+       * the last element may carry a row.
        */
       readonly rows: readonly (ServerRow | undefined)[]
       /**
        * Per operation, next to `rows`: the version this own write left on its
-       * row — the base of the next save. `rows` may carry a newer row, with a
-       * foreign change the user has not seen, and is not a base. A line delta
-       * gives the version of the owner row. `undefined` — nothing was sent (a
-       * local `noop`), the action leaves no row with a version, or the server
-       * answered in another row version epoch than the session's (also while
-       * no read has given one yet).
+       * row; the last one is the base of the next save. `rows` may carry a newer row, with a
+       * foreign change the user has not seen, and is not a base. `undefined` —
+       * nothing was sent (a local `noop`), the action leaves no row with a
+       * version, or the server answered in another row version epoch than the
+       * session's (also while no read has given one yet).
        */
       readonly writtenVersions: readonly (number | undefined)[]
       /**
-       * The row version epoch of `writtenVersions`, one per result: together
-       * they are the pair the next save passes as `expectedVersion` and
+       * The row version epoch of `writtenVersions`, one per result: with the
+       * last of them it is the pair the next save passes as `expectedVersion` and
        * `versionEpoch`. `undefined` — no written version is known, by the same
        * conditions.
        */
@@ -132,8 +150,8 @@ export type MutationResult =
     }
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the
-   * write state before the transport — `DataError` `data.journal-full`
-   * (`docs/architecture/client-write.md`).
+   * write state before the transport — `DataError` `data.journal-full` or
+   * `data.key-busy` (`docs/architecture/client-write.md`).
    */
   | {
       readonly ok: false
@@ -159,7 +177,12 @@ export type WritePolicy = "await"
  */
 export type RowMutationIn = "live" | "hidden" | "removed"
 
-/** Actions of a refusal state per row variant. */
+/**
+ * Actions of a refusal state per row variant. An action belongs to the
+ * snapshot that gave it: once the mutation is no longer in that state, the
+ * call changes nothing. `cancel` and `dismiss` answer whether they took
+ * effect; `retry` answers with the new mutation or `undefined`.
+ */
 interface RowMutationActions {
   readonly live: {
     readonly pending: object
@@ -171,30 +194,30 @@ interface RowMutationActions {
        */
       readonly retry: (() => Mutation | undefined) | undefined
       /** Drops the mutation: the row shows the confirmed values again. */
-      readonly cancel: () => void
+      readonly cancel: () => boolean
     }
     readonly conflict: {
-      readonly cancel: () => void
+      readonly cancel: () => boolean
       /** «Перезаписати» of a field mutation; `undefined` until #813. */
       readonly overwrite: (() => Mutation | undefined) | undefined
     }
     /** Drops an `unknown` mutation from the row. */
-    readonly unknown: { readonly dismiss: () => void }
+    readonly unknown: { readonly dismiss: () => boolean }
   }
   readonly hidden: {
     readonly pending: object
-    readonly failed: { readonly cancel: () => void }
-    readonly conflict: { readonly cancel: () => void }
-    readonly unknown: { readonly dismiss: () => void }
+    readonly failed: { readonly cancel: () => boolean }
+    readonly conflict: { readonly cancel: () => boolean }
+    readonly unknown: { readonly dismiss: () => boolean }
   }
   readonly removed: {
     readonly pending: {
       /** `undefined` while the mutation waits for the key queue. */
-      readonly cancel: (() => void) | undefined
+      readonly cancel: (() => boolean) | undefined
     }
-    readonly failed: { readonly cancel: () => void }
-    readonly conflict: { readonly cancel: () => void }
-    readonly unknown: { readonly dismiss: () => void }
+    readonly failed: { readonly cancel: () => boolean }
+    readonly conflict: { readonly cancel: () => boolean }
+    readonly unknown: { readonly dismiss: () => boolean }
   }
 }
 
@@ -250,7 +273,7 @@ export type FieldMutation =
       readonly error: CommandError
       readonly resolve: "field"
       readonly retry: (() => Mutation | undefined) | undefined
-      readonly cancel: () => void
+      readonly cancel: () => boolean
     })
   | (FieldMutationBase & {
       readonly state: "failed"
@@ -262,7 +285,7 @@ export type FieldMutation =
       readonly error: CommandError
       readonly resolve: "field"
       readonly server: { readonly value: unknown } | undefined
-      readonly cancel: () => void
+      readonly cancel: () => boolean
       readonly overwrite: (() => Mutation | undefined) | undefined
     })
   | (FieldMutationBase & {
@@ -275,7 +298,7 @@ export type FieldMutation =
       readonly state: "unknown"
       readonly error: CommandError
       readonly resolve: "field"
-      readonly dismiss: () => void
+      readonly dismiss: () => boolean
     })
   | (FieldMutationBase & {
       readonly state: "unknown"
@@ -294,7 +317,7 @@ export type FieldMutation =
  *   actions of its state (as {@link RowMutation}), whether or not the row
  *   shows it;
  * - `refused` — refused before the journal: `DataError`
- *   `data.journal-full`, or the close error of a closed runtime;
+ *   `data.journal-full` or `data.key-busy`, or the close error of a closed runtime;
  * - `dropped` — left the journal without a user action: `DataError`
  *   `data.mutation-erased`, or the close error of the runtime (after
  *   `close()` the close error, even over an older refusal of the server);
@@ -310,7 +333,8 @@ export type ClosedError = CommandError & {
 }
 
 /** The error of a `refused` mutation: a closed set. */
-export type RefusedError = DataError<"data.journal-full"> | ClosedError
+export type RefusedError =
+  DataError<"data.journal-full" | "data.key-busy"> | ClosedError
 
 /** The error of a `dropped` mutation: a closed set. */
 export type DroppedError = DataError<"data.mutation-erased"> | ClosedError
@@ -321,7 +345,7 @@ export type MutationStatus =
       readonly id: string
       readonly state: "pending"
       /** Drops the mutation; only over a `removed` row, else `undefined`. */
-      readonly cancel: (() => void) | undefined
+      readonly cancel: (() => boolean) | undefined
     }
   | {
       readonly id: string
@@ -334,13 +358,13 @@ export type MutationStatus =
        */
       readonly retry: (() => Mutation | undefined) | undefined
       /** Drops the mutation from the journal: the row shows the confirmed values. */
-      readonly cancel: () => void
+      readonly cancel: () => boolean
     }
   | {
       readonly id: string
       readonly state: "conflict"
       readonly error: CommandError
-      readonly cancel: () => void
+      readonly cancel: () => boolean
       /** «Перезаписати» of a field mutation; `undefined` until #813. */
       readonly overwrite: (() => Mutation | undefined) | undefined
     }
@@ -349,21 +373,21 @@ export type MutationStatus =
       readonly state: "unknown"
       readonly error: CommandError
       /** Drops the shown refusal; its cells stay with its successors. */
-      readonly dismiss: () => void
+      readonly dismiss: () => boolean
     }
   | {
       readonly id: string
       readonly state: "refused"
       readonly error: RefusedError
       /** Drops the shown refusal: the status becomes `settled` with the same result. */
-      readonly dismiss: () => void
+      readonly dismiss: () => boolean
     }
   | {
       readonly id: string
       readonly state: "dropped"
       readonly error: DroppedError
       /** Drops the shown refusal: the status becomes `settled` with the same result. */
-      readonly dismiss: () => void
+      readonly dismiss: () => boolean
     }
   | {
       readonly id: string
@@ -396,6 +420,14 @@ interface RowWithValues {
    * The confirmed values. Read only: frozen at every level, so an in-place
    * change (`values.tags.push(x)`) throws a `TypeError`. Change a copy
    * (`structuredClone(value)`) and pass it to `DataWriter.update`.
+   *
+   * A field has three states. No key — not read (a lazy field of a list row).
+   * An own key with `undefined` — the server sent a value the loaded client
+   * catalog does not know (a new enumeration value, a new target type of a
+   * reference): show it as unknown, not as empty, and do not write the field;
+   * reloading the page brings the new catalog. `null` — empty. Ask
+   * {@link isUnknownValue}: `values[field] ?? null` takes an unknown value for
+   * an empty one.
    */
   readonly values: Values
   /** The lazy fields read with an older row version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). */
@@ -495,6 +527,11 @@ export interface ViewSnapshot {
   readonly staleComposition?: true
   readonly section?: {
     readonly ownerVersion: number | undefined
+    /**
+     * The full set of lines, read for the confirmed header version
+     * (`section-store.ts::sectionConfirmed`): `false` while {@link lines} are
+     * older than the header, though all of them were loaded.
+     */
     readonly complete: boolean
     readonly lines: readonly SectionLine[]
     /**
@@ -579,6 +616,11 @@ export interface RowSlotExtra {
   readonly lazyIn?: Readonly<Record<string, string | null>>
   /** The row is known to be outdated (the epochs of the marks stay on the server). */
   readonly stale?: true
+  /**
+   * The fields sent with a value the catalog does not know: JSON drops their
+   * own `undefined`, and a field without a key would read as not sent.
+   */
+  readonly unknown?: readonly string[]
 }
 
 /** The rows of one object in a core snapshot. */
@@ -594,6 +636,8 @@ export interface SectionSnapshot {
   readonly section: string
   /** The values of the lines, in order; a line key is the section's key field. */
   readonly lines: readonly Values[]
+  /** By line key: the fields of `unknown` of {@link RowSlotExtra}, for a line that has them. */
+  readonly unknown?: Readonly<Record<Key, readonly string[]>>
   readonly ownerVersion: number
   readonly epoch: string | null
   readonly complete: boolean
@@ -642,6 +686,13 @@ export interface SubsetSnapshot {
   readonly spec: ViewSpec
   readonly layout?: readonly number[]
   readonly unshown?: readonly number[]
+  /**
+   * `full` and `window` forms: the rows of `layout` that were not in their
+   * place, as runs of the same indices; absent when there are none. No value
+   * of the place goes with them, so the client shows `needsRefresh` until it
+   * loads the list again.
+   */
+  readonly misplaced?: readonly number[]
   readonly window?: WindowSnapshot
   /** `full` and `window` forms: the list reached the end of the order. */
   readonly atEnd?: boolean
@@ -652,6 +703,14 @@ export interface SubsetSnapshot {
    * that is not ready), so `ownerState` is the same on both sides.
    */
   readonly ownerState?: RowState
+  /**
+   * Section views only: the lines were confirmed against the header the store
+   * of the server held (`section-store.ts::sectionConfirmed`), so `complete`
+   * of the view is the same on both sides, also when the snapshot carries no
+   * header or rows of two version epochs. `SectionSnapshot.complete` is another fact: the store
+   * read all the lines, whatever the header.
+   */
+  readonly linesConfirmed?: true
 }
 
 /**
@@ -697,6 +756,23 @@ export interface CoreLimits {
   readonly horizonBuckets: number
   readonly viewsMax: number
   readonly readParallel: number
+  /**
+   * How long a sent read request waits for its answer (default 30 s): past it
+   * the request is aborted, its parts fail with `command.timeout` and its read
+   * slot is free. Keep it above the server read budget
+   * (`readBudgetMs`, 15 s by default): a host that raises that budget
+   * raises this limit too, or the client drops reads the server still runs.
+   */
+  readonly readTimeoutMs: number
+  /**
+   * How long a sent write waits for its answer (default 75 s): past it the
+   * request is aborted and the mutation settles `unknown` (`command.timeout`,
+   * `fate: "unknown"`), because the server may still have run it. Keep it above
+   * the server command budget (`commandBudgetMs`, 60 s by default): a host that
+   * raises that budget raises this limit too, or the client gives up on writes
+   * the server still runs.
+   */
+  readonly runTimeoutMs: number
   readonly keysPerRequest: number
   readonly fullPageSize: number
   /**
@@ -735,6 +811,8 @@ export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   horizonBuckets: 65_536,
   viewsMax: 200,
   readParallel: 4,
+  readTimeoutMs: 30_000,
+  runTimeoutMs: 75_000,
   keysPerRequest: 200,
   fullPageSize: 200,
   windowPage: 100,
@@ -872,17 +950,10 @@ export interface Writer {
    * queue of the journal empties and no refusal is left unresolved, in the
    * `commit` where that happens: a view
    * whose filter refuses the row drops it without a re-read; one that still
-   * accepts it but whose sort field differs from `before` (the values before
-   * the first own write of the queue run) keeps it in place and gets
-   * `needsRefresh`. Foreign and system changes never come here — they go
+   * accepts it keeps it in place. Foreign and system changes never come here — they go
    * through `apply`.
    */
-  judgeOwn(
-    object: ObjectName,
-    key: Key,
-    values: Values,
-    before: Values | undefined
-  ): void
+  judgeOwn(object: ObjectName, key: Key, values: Values): void
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only
    * entry point of rights narrowing. The values return only
@@ -945,7 +1016,6 @@ export type WritableReason =
   | "stale-field"
   | "needs-refresh"
   | "stale-client"
-  | "section-incomplete"
 
 /** Whether a row or a field may be edited now: `"ok"` or the first reason. */
 export type WritableAnswer = "ok" | WritableReason
@@ -966,15 +1036,31 @@ interface PerformRow {
 /** The target of `DataWriter.perform`: one row, a new row, or a selection. */
 export type PerformTarget =
   | PerformRow
-  | { readonly new: true; readonly creatorMember?: Values }
+  | {
+      readonly new: true
+      readonly key?: Key
+      readonly creatorMember?: Values
+    }
   | readonly PerformRow[]
 
+/** The lines a command writes: a section name to its whole array of lines. */
+export type SectionLines = Readonly<Record<string, readonly Values[]>>
+
 /**
- * The payload of `DataWriter.perform`; a field the action does not take is
- * ignored.
+ * The payload of `DataWriter.perform`. `values` or `mark` the action does not
+ * take is ignored; `tabularSections` over an existing row is refused by
+ * `update` and `post` and ignored by `markDeletion` and `unpost`.
  */
 export interface PerformPayload {
   readonly values?: Values
-  readonly tabularSections?: unknown
+  /**
+   * The lines of a new document, taken by `create` and by `post` of a new row:
+   * a section name to its whole array in the shown order. A line carries its
+   * key, a lowercase UUID that no other line of the section has, and the
+   * attributes the write takes, by logical names; it carries neither its
+   * number, which is its place in the array, nor its owner. A section left out
+   * is not written; an empty array means no lines.
+   */
+  readonly tabularSections?: SectionLines
   readonly mark?: boolean
 }

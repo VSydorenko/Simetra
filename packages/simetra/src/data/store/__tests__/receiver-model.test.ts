@@ -259,6 +259,18 @@ let o2Checks = 0
 async function run(steps: readonly Step[]): Promise<void> {
   const transport = createFakeSignalTransport()
   const broken = { on: false }
+  // Скільки читань було в журналі фейка, коли ядро відписалось від каналу: крок
+  // часу довший за межу читання, і наприкінці кроку летить уже повтор (#1430).
+  const readsAtRelease = new Map<string, number>()
+  const subscribe = transport.subscribe.bind(transport)
+  transport.subscribe = (channels, onSignal, onError) => {
+    const off = subscribe(channels, onSignal, onError)
+    return () => {
+      for (const channel of channels)
+        readsAtRelease.set(channel, h.fake.log.length)
+      off()
+    }
+  }
   const h = setup({
     rightsSnapshot: true,
     signals: transport,
@@ -266,15 +278,15 @@ async function run(steps: readonly Step[]): Promise<void> {
     // Збій читання (крок `release` з `broken`): відповідь джерела відхилено.
     adapter: (fake) => ({
       capabilities: fake.adapter.capabilities,
-      read: async (items) => {
-        const result = await fake.adapter.read(items)
+      read: async (items, readOptions) => {
+        const result = await fake.adapter.read(items, readOptions)
         if (broken.on) throw new Error("network")
         return result
       },
     }),
   })
   try {
-    await runOn(steps, transport, h, broken)
+    await runOn(steps, transport, h, broken, readsAtRelease)
     // О1 над прогоном: кожен запит журналу фейка має подію з кодом і ціллю.
     const unpaired = h.reads.finish()
     if (unpaired.length > 0) throw new Error(`O1: ${unpaired.join("; ")}`)
@@ -290,7 +302,8 @@ async function runOn(
   steps: readonly Step[],
   transport: ReturnType<typeof createFakeSignalTransport>,
   h: ReturnType<typeof setup>,
-  broken: { on: boolean }
+  broken: { on: boolean },
+  readsAtRelease: ReadonlyMap<string, number>
 ): Promise<void> {
   // Перелік скоупів задає підписки; права читання лишаються — заміна
   // переліку відпускає канал, не прибираючи рядків.
@@ -490,8 +503,10 @@ async function runOn(
       held[ch] = now
       if (!now) {
         entrySure[ch] = showsChannel(ch)
+        const sent = readsAtRelease.get(channel) ?? 0
         for (const read of h.fake.pending)
-          if (covers(read, ch)) flying.add(read)
+          if (covers(read, ch) && h.fake.log.indexOf(read.log) < sent)
+            flying.add(read)
         continue
       }
       flying.clear()
@@ -1242,6 +1257,19 @@ describe("receiver model: the disconnect mark and the composition against the se
         { t: "refreshTokens" },
         { t: "visible", v: 3, on: false },
         { t: "release", ok: true, at: true },
+      ],
+    ],
+    [
+      "#1430: a read repeated past its time limit, sent after the release of the channel",
+      [
+        { t: "hold" },
+        { t: "refreshTokens" },
+        { t: "unsubAll" },
+        { t: "scopes", ch: 1 },
+        { t: "time", ms: 60_000 },
+        { t: "releaseInFlight", v: 3, org: false, at: false },
+        { t: "edit", k: 2 },
+        { t: "scopes", ch: 1 },
       ],
     ],
   ])("%s", async (_, steps) => {

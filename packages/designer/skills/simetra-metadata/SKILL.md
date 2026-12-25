@@ -324,11 +324,12 @@ shows the derived rights contract, a role's contract and the rows of the
 rights projection. Forms of each field, who reads what, and what carrier copies
 forbid a `beforeWrite` handler: `references/people-and-rights.md` (also the
 system rights catalogs and tenant creation: a scope root whose creator gets a
-`rootCreator` role, with `creatorMember`).
+`rootCreator` role, with `creatorMember`; `references/people-and-rights.md` §
+"Personal documents (`personalVariants`)").
 
-Whether a screen offers an action — `useCan` and its four answers (`allowed`, `denied`,
-`awaiting-snapshot`, `server-decides`):
-`references/people-and-rights.md` § "Rights in the client: `useCan`".
+Whether a screen offers an action — `useCan` and its answers (`allowed`, `denied`, `awaiting-snapshot`,
+`server-decides`): `references/people-and-rights.md` § "Rights in the client: `useCan`".
+Your own form instead of the standard card, with lines: `references/own-form.md`.
 
 ```json simetra:add
 {

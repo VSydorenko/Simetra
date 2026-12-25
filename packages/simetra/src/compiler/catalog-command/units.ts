@@ -19,17 +19,18 @@ import {
   type ChangeSignal,
 } from "simetra/model"
 import type { CompiledScopeKind } from "../compile"
-import type {
-  AccessContract,
-  Contracts,
-  QualifiedName,
-  RightsContract,
+import {
+  tableRights,
+  type AccessContract,
+  type Contracts,
+  type QualifiedName,
+  type TableRightsContract,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql } from "../hierarchy-units"
 import { LOCALS, ifThen, indent, local } from "../plpgsql-text"
 import { CURRENT_USER } from "../membership-functions"
-import { CURRENT_PIN } from "../platform/names"
+import { ACT_CLAIM_SQL, CURRENT_PIN } from "../platform/names"
 import { isSignalObject, tenantBoundary } from "../access-units"
 import { dollarTag } from "../movement-functions"
 import {
@@ -121,16 +122,16 @@ const EXPECTED_VALUES = "$3"
 const MARK = "$3"
 
 /** `DETAIL` — SQL-вираз: літерал ключа чи конкатенація з `v_key`. */
-const invalid = (detail: string) =>
+export const invalid = (detail: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.invalid.errcode}', MESSAGE = '${E.invalid.message}', DETAIL = ${detail};`
-const forbidden = (reason: string) =>
+export const forbidden = (reason: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.forbidden.errcode}', MESSAGE = '${E.forbidden.message}', DETAIL = '${reason}';`
 export const posted = `RAISE EXCEPTION USING ERRCODE = '${E.posted.errcode}', MESSAGE = '${E.posted.message}';`
 export const notPosted = `RAISE EXCEPTION USING ERRCODE = '${E.notPosted.errcode}', MESSAGE = '${E.notPosted.message}';`
 const deletionMarked = `RAISE EXCEPTION USING ERRCODE = '${E.deletionMarked.errcode}', MESSAGE = '${E.deletionMarked.message}';`
 export const noRight = forbidden(E.forbidden.noRight)
 export const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errcode}', MESSAGE = '${E.context.message}', DETAIL = '${E.context.detail}';`
-const conflict = (detail: string, hint?: string) =>
+export const conflict = (detail: string, hint?: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${detail}'` +
   (hint === undefined ? "" : `, HINT = ${hint}`) +
   ";"
@@ -239,7 +240,9 @@ export function buildCatalogCommandUnits(
 ): SqlUnit[] {
   const { contracts, parse } = input
   if (!hasRightsFunctions(contracts)) return []
-  const rightsById = new Map(contracts.rights.map((r) => [r.objectId, r]))
+  const rightsById = new Map(
+    tableRights(contracts.rights).map((r) => [r.objectId, r])
+  )
   const accessByTable = new Map(
     contracts.access.map((a) => [relation(a.table), a])
   )
@@ -745,7 +748,7 @@ function principalKinds(
     "contracts" | "scopeKinds" | "attributeCase"
   >,
   byObject: ReadonlyMap<string, CatalogCommandContract>,
-  rightsById: ReadonlyMap<string, RightsContract>
+  rightsById: ReadonlyMap<string, TableRightsContract>
 ): { member: CatalogCommandContract; facts: PrincipalProvisionKind }[] {
   const { contracts } = input
   return input.scopeKinds.flatMap((kind) => {
@@ -804,7 +807,7 @@ function principalKinds(
  */
 function principalGlobalOf(
   contracts: CatalogCommandInput["contracts"],
-  rightsById: ReadonlyMap<string, RightsContract>
+  rightsById: ReadonlyMap<string, TableRightsContract>
 ): PrincipalProvisionGlobal | undefined {
   const users =
     contracts.users === undefined
@@ -833,7 +836,7 @@ function principalGlobalOf(
  */
 function principalKeyLevels(
   contracts: CatalogCommandInput["contracts"],
-  rightsById: ReadonlyMap<string, RightsContract>
+  rightsById: ReadonlyMap<string, TableRightsContract>
 ): PrincipalKeyInput["levels"] {
   return contracts.rightsCatalogs.map((catalog) => {
     const assignmentsLabel = rightsById.get(
@@ -904,7 +907,7 @@ export function bodyRequires(
 }
 
 interface CoreFacts {
-  rights: RightsContract
+  rights: TableRightsContract
   access: AccessContract | undefined
   attributeCase: AttributeCase
   authorLink: (link: CarrierLink) => boolean
@@ -950,7 +953,7 @@ function textColumns(table: PhysicalTable, row: string): string | undefined {
  * змінної-запису це її ім'я, у псевдоніма таблиці — `<псевдонім>.*`, бо голе
  * ім'я спершу шукається серед колонок.
  */
-const rowJson = (table: PhysicalTable, row: string, whole = row) => {
+export const rowJson = (table: PhysicalTable, row: string, whole = row) => {
   const text = textColumns(table, row)
   const json = rowWithoutSearch(
     `to_jsonb(${whole})`,
@@ -965,16 +968,27 @@ const rowJson = (table: PhysicalTable, row: string, whole = row) => {
  * результату ядра (`v_expected`/`v_current` — `rowJson` бази й «до»), тож
  * рівність є й для типів без `=`, а typmod однаково приводить обидва боки.
  * Правило одне й для `json`: дублі ключів і пробіли, яких не показує жодне
- * читання й жоден результат ядра, — не зміна.
+ * читання й жоден результат ядра, — не зміна. `names` дає викликач: ядро набору
+ * записів бере очікуване з елемента масиву, а не з параметра.
  */
 export function fieldsDiffer(
   table: PhysicalTable,
-  keys: readonly string[]
+  keys: readonly string[],
+  names: {
+    /** Об'єкт, чиї ключі називають поля звірки. */
+    named: string
+    expected: string
+    current: string
+  } = {
+    named: EXPECTED_VALUES,
+    expected: "v_expected",
+    current: "v_current",
+  }
 ): string {
   return keys
     .map(
       (c) =>
-        `(${EXPECTED_VALUES} ? ${sqlLiteral(c)} AND (v_expected -> ${sqlLiteral(c)}) IS DISTINCT FROM (v_current -> ${sqlLiteral(c)}))`
+        `(${names.named} ? ${sqlLiteral(c)} AND (${names.expected} -> ${sqlLiteral(c)}) IS DISTINCT FROM (${names.current} -> ${sqlLiteral(c)}))`
     )
     .join(" OR ")
 }
@@ -1168,6 +1182,12 @@ interface CoreParts {
   ownScopeKind: string | undefined
   authors: string[]
   updatedBy: string | undefined
+  /**
+   * Відмова запиту з `act` на вході ядра закритого об'єкта — перший оператор:
+   * до розбору входу й до замка, тож відповідь не залежить ні від входу, ні
+   * від рядка. Незакритий об'єкт — нічого.
+   */
+  closedToAct: readonly string[]
   /** Контекст фази (спека П4 §6.6): `root` — вираз id рядка функції. */
   context: (action: string, root: string) => string[]
   lock: string
@@ -1239,6 +1259,10 @@ function coreParts(
     ownScopeKind,
     authors: authors.map((a) => a.column),
     updatedBy: authors.find((a) => a.def.logicalName === "updatedBy")?.column,
+    closedToAct:
+      facts.access?.closedToAct === true
+        ? ifThen(ACT_CLAIM_SQL, [noRight])
+        : [],
     context: (action, root) => contextGuard(label, action, root),
     lock: `PERFORM ${hierarchyLockSql(table)};`,
     copyRead,
@@ -1423,6 +1447,7 @@ function saveFunction(
       "v_tabular jsonb;",
     ],
     [
+      ...parts.closedToAct,
       ...saveInputLines(contract),
       ...expectedInputLines(contract),
       `IF ${EXPECTED_VERSION} IS NULL THEN`,
@@ -1464,8 +1489,11 @@ export interface InputSpec {
   table: PhysicalTable
   /** Параметр входу: `p_item` ядра чи `p_member` перевірки членства. */
   param: string
-  /** `DETAIL` відмови форми параметра. */
-  shape: string
+  /**
+   * `DETAIL` відмови форми параметра. `path` — SQL-вираз місця входу, якщо
+   * параметрів одного виду кілька: ним починається й `DETAIL` кожного ключа.
+   */
+  shape: string | { path: string }
   /**
    * Змінна розбору: `v_in` входу чи `v_exp` бази CAS за полями — окрема, щоб
    * база не перезаписала вхід зміни.
@@ -1491,10 +1519,12 @@ export function inputLines(spec: InputSpec): string[] {
     textArray([...new Set([...keys, ...(spec.tabular ? ["tabular"] : [])])])
   const unknown = (keys: readonly string[]) =>
     `SELECT k.k INTO v_key FROM jsonb_object_keys(${p}) AS k(k) WHERE k.k <> ALL (${allowed(keys)}) ORDER BY k.k LIMIT 1;`
-  const { keys } = spec
+  const { keys, shape } = spec
+  const at = (key: string) =>
+    typeof shape === "string" ? key : `${shape.path} || '.' || ${key}`
   return [
     ...ifThen(`jsonb_typeof(${p}) IS DISTINCT FROM 'object'`, [
-      spec.fail(sqlLiteral(spec.shape)),
+      spec.fail(typeof shape === "string" ? sqlLiteral(shape) : shape.path),
     ]),
     ...(spec.guard ?? []),
     ...(isBranched(keys)
@@ -1506,7 +1536,7 @@ export function inputLines(spec: InputSpec): string[] {
           "END IF;",
         ]
       : [unknown(keys)]),
-    ...ifThen("v_key IS NOT NULL", [spec.fail("v_key")]),
+    ...ifThen("v_key IS NOT NULL", [spec.fail(at("v_key"))]),
     "BEGIN",
     ...indent([
       `FOR v_key IN SELECT k.k FROM jsonb_object_keys(${p}) AS k(k)${spec.tabular ? " WHERE k.k <> 'tabular'" : ""} ORDER BY k.k LOOP`,
@@ -1514,13 +1544,13 @@ export function inputLines(spec: InputSpec): string[] {
       "END LOOP;",
     ]),
     "EXCEPTION WHEN data_exception THEN",
-    ...indent([spec.fail("v_key")]),
+    ...indent([spec.fail(at("v_key"))]),
     "END;",
     `${spec.target} := jsonb_populate_record(NULL::${t}, ${p});`,
     ...(spec.key === undefined
       ? []
       : ifThen(`${spec.target}.${q(spec.key)} IS NULL`, [
-          spec.fail(sqlLiteral(spec.key)),
+          spec.fail(at(sqlLiteral(spec.key))),
         ])),
   ]
 }
@@ -1987,7 +2017,10 @@ export function coreFunction(
   fn: QualifiedName,
   args: string,
   declarations: readonly string[],
-  statements: readonly string[]
+  statements: readonly string[],
+  returns: "text" | "void" = "text",
+  /** Власні налаштування ядра поруч із закріпленими, цілим рядком `SET …`. */
+  settings: readonly string[] = []
 ): string {
   const body = [
     `<<${LOCALS}>>`,
@@ -2000,10 +2033,11 @@ export function coreFunction(
   const tag = dollarTag(body)
   return (
     `CREATE OR REPLACE FUNCTION ${relation(fn)}(${args})\n` +
-    `RETURNS text\n` +
+    `RETURNS ${returns}\n` +
     `LANGUAGE plpgsql VOLATILE SECURITY INVOKER\n` +
     `SET search_path = ''\n` +
     `${pinnedSettingsClause()}\n` +
+    settings.map((line) => `${line}\n`).join("") +
     `AS ${tag}\n${body}\n${tag};`
   )
 }
@@ -2192,6 +2226,7 @@ function markDeletionFunction(
     ...(parts.updatedBy === undefined ? [] : [q(parts.updatedBy)]),
   ])
   const statements = [
+    ...parts.closedToAct,
     ...ifThen(`${MARK} IS NULL`, [invalid(sqlLiteral(E.invalid.mark))]),
     ...(target
       ? []
@@ -2209,7 +2244,9 @@ function markDeletionFunction(
     ...parts.lockedOld(root, "NO KEY UPDATE", false, target),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
     // Колонка й значення — з переходу дії `post` (факт реєстру), не з виду:
-    // проведений документ не позначається. Після права, щоб без права стан
+    // проведений документ не позначається. Проведеність перед позначкою
+    // скасовує T3 (фаза замка), тож сюди з проведеним рядком доходять лише
+    // зняття позначки й прямий виклик ядра. Після права, щоб без права стан
     // проведення не розкривався (Рт4); до будь-якого DML.
     ...(postedGuard === undefined
       ? []
@@ -2359,14 +2396,14 @@ function publicationFunction(
 
 /**
  * Ядра оболонки проведення документа (проведення «Ядра проведення»): `post`,
- * `unpost`, `lock` і `reopen` на тих самих частинах, що й решта ядер. Є лише
- * в документа, який проводить рухи (`contract.posting`).
+ * `unpost`, `lock`, `reopen` і `mark_lock` на тих самих частинах, що й решта
+ * ядер. Є лише в документа, який проводить рухи (`contract.posting`).
  */
 function postingKernels(
   contract: CatalogCommandContract,
   parts: CoreParts
 ): { fn: QualifiedName; args: string; sql: string }[] {
-  const { posting } = contract
+  const { posting, actions } = contract
   if (posting === undefined) return []
   const { functions } = posting
   const args = "uuid, bigint"
@@ -2384,8 +2421,27 @@ function postingKernels(
     {
       fn: functions.lock,
       args,
-      sql: lockFunction(contract, functions.lock, parts),
+      sql: lockFunction(
+        contract,
+        functions.lock,
+        { action: actions.update, versionRequired: false },
+        parts
+      ),
     },
+    ...(actions.markDeletion === undefined
+      ? []
+      : [
+          {
+            fn: functions.markLock,
+            args,
+            sql: lockFunction(
+              contract,
+              functions.markLock,
+              { action: actions.markDeletion, versionRequired: true },
+              parts
+            ),
+          },
+        ]),
     {
       fn: functions.reopen,
       args,
@@ -2561,21 +2617,27 @@ function postingStateFunction(
 }
 
 /**
- * `<t>_lock` (проведення «Операції й пакет»): ядро фази замка з контекстом `update` — `FOR NO KEY
- * UPDATE` під RLS, версія (без `p_expected_version` не звіряється: T3 так
- * викликає лише операцію виду `fields`), право `update`; рядок повертає без
- * змін.
+ * `<t>_lock` і `<t>_mark_lock` (проведення «Операції й пакет»): ядро фази замка
+ * з контекстом і правом операції, яку вона починає, — `FOR NO KEY UPDATE` під
+ * RLS, версія, право; рядок повертає без змін. Окрема функція на дію, а не
+ * параметр виклику: чи обов'язкова версія, вирішує генератор, тож викликач
+ * звірки не обійде. Без версії йде лише `update` виду `fields`.
  */
 function lockFunction(
   contract: CatalogCommandContract,
   fn: QualifiedName,
+  { action, versionRequired }: { action: string; versionRequired: boolean },
   parts: CoreParts
 ): string {
   const root = ROOT_ID
-  const action = contract.actions.update
   const statements = [
+    ...(versionRequired
+      ? ifThen(`${EXPECTED_VERSION} IS NULL`, [
+          invalid(sqlLiteral(E.invalid.expectedVersion)),
+        ])
+      : []),
     ...parts.context(action, root),
-    ...parts.lockedOld(root, "NO KEY UPDATE", false, true),
+    ...parts.lockedOld(root, "NO KEY UPDATE", false, !versionRequired),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
     "v_row := v_old;",
     ...resultLines(contract, root, false),
@@ -2589,7 +2651,8 @@ function lockFunction(
 }
 
 /**
- * `<t>_delete` — «Призначення» і довідник членства виду з запрошеннями
+ * `<t>_delete` — «Призначення», довідник членства виду з запрошеннями й
+ * довідник, чия роль дозволяє стирати рядки (факт `erasable`)
  * (спека П4 §6.6): призначення не має посилань на себе, а учасник, що очікує,
  * — лише призначення, які пакет видаляє раніше, тож обидва видаляються
  * фізично. Рядок членства з користувачем відхиляє тригер ефектів (спека
@@ -2611,6 +2674,7 @@ function deleteFunction(
       ? ""
       : `, ${sqlLiteral(scopeColumn)}, v_old.${q(scopeColumn)}`
   const statements = [
+    ...parts.closedToAct,
     // Без версії `lockedOld` дав би `conflict`: вхід без версії — помилка
     // виклику, як у позначці видалення, а не конфлікт.
     ...ifThen(`${EXPECTED_VERSION} IS NULL`, [

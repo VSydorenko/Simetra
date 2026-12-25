@@ -2,6 +2,7 @@ import { objectTable } from "simetra/model"
 import { parsePlPgSQLSync } from "@libpg-query/parser"
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompileResult, CompiledModel } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import { rightsCheck } from "../catalog-command/rights-check"
 import { referenceViolations } from "../catalog-command/units"
 import { executeGrants } from "../sql/execute-grants"
@@ -71,7 +72,7 @@ describe("<root>_create_root", () => {
     const main = objectTable(
       model.physical.tables.find((t) => t.name === "organization")!
     )
-    const rights = model.contracts.rights.find(
+    const rights = tableRights(model.contracts.rights).find(
       (r) => r.objectId === root.objectId
     )!
     const steps = {

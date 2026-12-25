@@ -1,6 +1,5 @@
 import {
   CAST_TYPES,
-  DEFAULT_MAIN_PRESENTATION,
   KIND_REGISTRY,
   PLATFORM_VERSION,
   effectiveMaxBytes,
@@ -41,7 +40,11 @@ import type {
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
 import { referenceResolver } from "./catalog-command/contracts"
-import type { VirtualTableColumn, VirtualTableContract } from "./contracts"
+import {
+  tableRights,
+  type VirtualTableColumn,
+  type VirtualTableContract,
+} from "./contracts"
 import { measureLogicalName } from "./measure-names"
 import type {
   CarrierContract,
@@ -68,9 +71,11 @@ import {
 } from "./rights/principal-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
 import { carrierColumn } from "./rights/predicates"
+import { reportSection } from "./reports/catalog"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
+import { findStandardColumn } from "./standard-column"
 
 /** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
 function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
@@ -138,18 +143,20 @@ function rightsDeclarationsOf(
 }
 
 /**
- * Каталог рантайму (`docs/architecture/metadata-pipeline.md` «Каталог
- * рантайму») — проєкція скомпільованої моделі: лише об'єкти з контрактом ядра
- * команд (`CompiledModel.catalogCommands`), у порядку `model.objects`. Поля —
- * тим самим обходом `entityFields`, що й тип сутності кодогену, тож рядок
- * рантайму й тип `defineObjectModule<Entity>` не розходяться; прапорці
- * `insert`/`update` — з ключів `p_item` контракту, тобто з гранту ролі команд.
+ * Записи всіх регістрів із джерелом читання, і тих, що клієнтського запису не
+ * мають (жоден реєстратор не є записом каталогу): перевірки звіту судять поля
+ * регістра-джерела тим самим описом, що й читання.
  */
-export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
-  const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
+export function registerDescriptions(
+  model: CompiledModel
+): readonly RuntimeRegister[] {
+  return registersOf(model, factsOf(model), () => true).registers ?? []
+}
+
+function factsOf(model: CompiledModel): Facts {
   const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
   const byId = new Map(model.objects.map((o) => [o.id, o]))
-  const facts: Facts = {
+  return {
     model,
     checkColumns: new Map(
       model.checkColumns.map((c) => [checkKey(c.table, c.check), c.columns])
@@ -185,11 +192,29 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
         : table
     },
   }
+}
+
+/**
+ * Каталог рантайму (`docs/architecture/metadata-pipeline.md` «Каталог
+ * рантайму») — проєкція скомпільованої моделі: лише об'єкти з контрактом ядра
+ * команд (`CompiledModel.catalogCommands`), у порядку `model.objects`. Поля —
+ * тим самим обходом `entityFields`, що й тип сутності кодогену, тож рядок
+ * рантайму й тип `defineObjectModule<Entity>` не розходяться; прапорці
+ * `insert`/`update` — з ключів `p_item` контракту, тобто з гранту ролі команд.
+ */
+export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
+  const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
+  const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
+  const facts = factsOf(model)
+  const registers = registersOf(model, facts, (ref) =>
+    contracts.has(byRef.get(refKey(ref))?.id ?? "")
+  )
   return {
     format: 1,
     platformVersion: PLATFORM_VERSION,
     snapshotHash: model.hash,
     sortLanguage: sortLanguageOf(model.project),
+    timezone: model.project.timezone,
     ...(hasRightsFunctions(model.contracts)
       ? { rightsSnapshot: true as const, ...adoptedFactsOf(model) }
       : {}),
@@ -202,9 +227,12 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     scopeKinds: hasPinReader(model.project),
     ...rightsDeclarationsOf(model),
     ...agentGuardsOf(model, facts),
-    ...registersOf(model, facts, (ref) =>
-      contracts.has(byRef.get(refKey(ref))?.id ?? "")
-    ),
+    ...registers,
+    ...reportSection(model, registers.registers ?? [], {
+      shapeOf: readShapeOf,
+      publicReadOf: (objectId, table) =>
+        publicReadOf(model, objectId, table).publicRead,
+    }),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []
@@ -407,7 +435,8 @@ function registersOf(
           {
             ...attribute,
             name:
-              vt.kind === "balanceAndTurnovers" && c.source.measure !== "net"
+              vt.kind === "balanceAndTurnovers" &&
+              c.source.measure !== "turnover"
                 ? measureLogicalName(field.name, c.source.measure, style)
                 : attribute.name,
             column: c.name,
@@ -706,6 +735,7 @@ function runtimeObject(
     facts
   )
   const numbering = numberingOf(table, facts)
+  const documentBody = documentBodyOf(object, table, header, facts)
   // Той самий UUID, що в ядра кореня: клієнт мапить `creatorMember`
   // записом довідника членства без `operations` (В8).
   const creatorMembership = operations.create?.root?.membership
@@ -724,7 +754,7 @@ function runtimeObject(
     ...publicReadOf(facts.model, object.id, table),
     ...storageOf(object),
     ...rightsOf(object.id, header, contract, facts),
-    ...presentationOf(block, fields),
+    ...presentationOf(object, fields),
     saveMode: effectiveSaveMode(
       object.kind,
       object.data as { saveMode?: SaveMode }
@@ -741,6 +771,8 @@ function runtimeObject(
           ),
           scopeColumn: scope.name,
         }),
+    ...present("role", KIND_REGISTRY[object.kind].catalogRole?.(object.data)),
+    ...(documentBody === undefined ? {} : { documentBody }),
     ...(membership === undefined
       ? {}
       : { membership: { userColumn: membership.userColumn } }),
@@ -819,6 +851,37 @@ function runtimeObject(
   }
 }
 
+/**
+ * Реквізит тіла за фактом ролі: ту саму колонку судить тригер версії формату
+ * (`body-format-units.ts`).
+ */
+function documentBodyOf(
+  object: SourceObject,
+  table: PhysicalTable,
+  header: readonly RuntimeAttribute[],
+  facts: Facts
+): RuntimeObject["documentBody"] {
+  const kind = KIND_REGISTRY[object.kind]
+  const fact = kind.bodyFormat?.(object.data)
+  if (fact === undefined) return undefined
+  const def = must(
+    kind
+      .standardColumns(object.data, undefined)
+      .find((d) => d.logicalName === fact.bodyColumn),
+    fact.bodyColumn
+  )
+  const column = must(
+    findStandardColumn(table, def, facts.model.project.naming.attributeCase),
+    fact.bodyColumn
+  )
+  return {
+    attribute: must(
+      header.find((a) => a.column === column.name),
+      column.name
+    ).name,
+  }
+}
+
 /** Контракт нумерації основної таблиці: відмову унікальності номера дає реєстр. */
 function numberingOf(
   table: PhysicalTable,
@@ -844,7 +907,9 @@ function rightsOf(
 ): Pick<RuntimeObject, "rights"> {
   const { model } = facts
   const { contracts, objects } = model
-  const contract = contracts.rights.find((r) => r.objectId === objectId)
+  const contract = tableRights(contracts.rights).find(
+    (r) => r.objectId === objectId
+  )
   if (contract === undefined) return {}
   const main = command.table
   const carrierOf = (carrier: CarrierContract): CatalogRightsCarrier => {
@@ -986,6 +1051,14 @@ function operationsOf(
             ...(functions.markTargets === undefined
               ? {}
               : { targets: functions.markTargets }),
+            ...(contract.posting === undefined
+              ? {}
+              : {
+                  lock: target(
+                    contract.posting.functions.markLock,
+                    actions.markDeletion
+                  ),
+                }),
           },
         }),
     ...(functions.delete === undefined || actions.delete === undefined
@@ -1102,17 +1175,15 @@ function rootCreate(rootId: string, model: CompiledModel): RuntimeRootCreate {
   return creator === undefined ? {} : { membership: creator.membership }
 }
 
-// Основне представлення — з блоку подання (`mainPresentation`, типово
-// `Description`) і стандартних колонок виду, а не з імені реквізиту: власний
-// реквізит `description` у виду без стандартного найменування його не підміняє.
+// Основне представлення — головний реквізит виду серед стандартних колонок, а
+// не реквізит із таким самим іменем: власний реквізит `description` у виду без
+// стандартного найменування його не підміняє.
 function presentationOf(
-  block: PresentationBlock | undefined,
+  object: SourceObject,
   fields: readonly EntityField[]
 ): { presentation?: { attribute: string } } {
-  const logicalName =
-    (block?.mainPresentation ?? DEFAULT_MAIN_PRESENTATION) === "Code"
-      ? "code"
-      : "description"
+  const logicalName = KIND_REGISTRY[object.kind].mainAttribute?.(object.data)
+  if (logicalName === undefined) return {}
   const attribute = fields.find(
     (f) => f.standard?.logicalName === logicalName
   )?.name
@@ -1167,24 +1238,26 @@ function attributes(
         ? facts.enumValues(value.ref)
         : undefined
     // Ефективна лінивість — лише реквізиту шапки: явний `load` чи типове за
-    // типом (`Bytes`, `RichText` — великі значення, Р-B7-10). Стандартні
-    // атрибути (ключ, версія, скоуп) лінивими не бувають.
+    // типом (`Bytes`, `RichText` — великі значення, Р-B7-10). Стандартний
+    // атрибут лінивий лише коли так каже його визначення (тіло особистого
+    // документа).
     const load = field.element?.load
     const lazy =
       keys.header &&
-      field.element !== undefined &&
-      (load === "lazy" ||
-        (load === undefined &&
-          (value?.type === "Bytes" || value?.type === "RichText")))
-    // Межа входу — і стандартному атрибуту: його `Text` теж пише команда, а
-    // явної межі стандартному не задати, тож діє типова за типом (П1).
+      (field.standard?.load === "lazy" ||
+        (field.element !== undefined &&
+          (load === "lazy" ||
+            (load === undefined &&
+              (value?.type === "Bytes" || value?.type === "RichText")))))
+    // Межа входу — і стандартному атрибуту: його `Text` теж пише команда.
+    // Без явної межі визначення діє типова за типом (П1).
     const maxBytes =
       value === undefined
         ? undefined
         : effectiveMaxBytes({
             type: value.type,
             array: value.array,
-            maxBytes: field.element?.maxBytes,
+            maxBytes: field.standard?.maxBytes ?? field.element?.maxBytes,
           })
     // `fill` лишається базі: клієнту йде лише літерал чи `empty`.
     const declared = field.standard?.defaultValue ?? field.element?.defaultValue
@@ -1195,7 +1268,7 @@ function attributes(
       enumValues === undefined &&
       value.array !== true &&
       field.columns.length === 1
-        ? refOf(table, column.name, facts)
+        ? refOf(table, column.name, value.crossScope, facts)
         : undefined
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
@@ -1256,6 +1329,7 @@ function attributes(
 function refOf(
   table: PhysicalTable,
   column: string,
+  crossScope: true | undefined,
   facts: Facts
 ): RuntimeAttribute["ref"] {
   for (const fk of table.foreignKeys) {
@@ -1265,7 +1339,11 @@ function refOf(
     if (fk.references.columns.at(-1) !== target.primaryKey?.columns.at(-1)) {
       continue
     }
-    return { object: target.origin.objectId, constraint: fk.name }
+    return {
+      object: target.origin.objectId,
+      constraint: fk.name,
+      ...present("crossScope", crossScope),
+    }
   }
   return undefined
 }

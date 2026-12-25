@@ -52,6 +52,7 @@ import {
   gaugeRichTextLayer,
   gaugeMaxBytesLayer,
   gaugeRowRule,
+  noteCopyLayer,
   externalScopeKindOnly,
   EVERYONE_ID,
   ORG_ADMIN_ID,
@@ -184,6 +185,7 @@ const objectOf = (name: string): RuntimeObject => {
   expect(found, name).toBeDefined()
   return found!
 }
+const NOTE_FILE = "catalogs/TicketNote/TicketNote.meta.json"
 const attributeOf = (object: string, name: string) => {
   const found = objectOf(object).attributes.find((a) => a.name === name)
   expect(found, `${object}.${name}`).toBeDefined()
@@ -716,6 +718,7 @@ describe("signalObject", () => {
     ["a single uuid key without boundaries", true, [], true],
     ["a key that is not a single uuid column", false, [], false],
     ["the Users boundary", true, ["users"], false],
+    ["the boundary of own rows", true, ["own"], false],
     ["the tenant and the Users boundaries", true, ["tenant", "users"], false],
   ])("%s", (_, keyIsSingleUuid, boundaries, expected) => {
     expect(signalObject(keyIsSingleUuid, boundaries)).toBe(expected)
@@ -858,6 +861,57 @@ describe("buildRuntimeCatalog: ref and parentConstraint", () => {
       object: idOf("Ticket"),
       constraint: fkOf("ticket_checklist", ["org_id", "related_id"]),
     })
+  })
+
+  // Обидва боки — з одного домену: різниця лише в позначці.
+  it("crossScope: true is a mark of the ref; kernelHash stays the same", async () => {
+    const noteOf = async (crossScope: boolean) => {
+      const layer = noteCopyLayer()
+      const file = layer[NOTE_FILE] as { attributes: Record<string, unknown>[] }
+      const attributes = file.attributes.map((attribute) => {
+        const copy = { ...attribute }
+        if (!crossScope) delete copy.crossScope
+        return copy
+      })
+      const { model: m, diagnostics } = await compileRights(
+        policyDomain(writeRoles(), adminRoles(), commandCoreLayer(), {
+          ...layer,
+          [NOTE_FILE]: { ...file, attributes },
+        })
+      )
+      expect(diagnostics).toEqual([])
+      const runtime = buildRuntimeCatalog(m!)
+      const client = buildClientCatalog(runtime, m!)
+      const entries = [runtime.objects, client.objects].map((objects) =>
+        objects.find((o) => o.name === "TicketNote")!
+      )
+      return {
+        kernelHash: entries[0]!.kernelHash,
+        refs: entries.map((entry) =>
+          Object.fromEntries(
+            entry.attributes.flatMap((a) =>
+              a.ref === undefined ? [] : [[a.name, a.ref]]
+            )
+          )
+        ),
+      }
+    }
+    const marked = await noteOf(true)
+    const plain = await noteOf(false)
+    for (const refs of marked.refs) {
+      expect(refs.site).toStrictEqual({
+        object: idOf("Region"),
+        constraint: "ticket_note_site_id_fkey",
+        crossScope: true,
+      })
+      // Позначка — реквізиту, а не об'єкта: сусіднє посилання її не має.
+      expect(refs.ticket).not.toHaveProperty("crossScope")
+    }
+    for (const refs of plain.refs) {
+      expect(refs.site).toMatchObject({ object: idOf("Region") })
+      expect(refs.site).not.toHaveProperty("crossScope")
+    }
+    expect(marked.kernelHash).toBe(plain.kernelHash)
   })
 
   it.each([
@@ -1236,7 +1290,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "b8e9110702df2396620f839780efd32f657e1f46c2904f604a076b1de15743cb"
+      "f695c8d35cedf4cd32fadce8d5ceadb610a525d4a384154b3282f28fbe29775e"
     )
   })
 })
@@ -1651,6 +1705,29 @@ describe("buildRuntimeCatalog: rights snapshot fields", () => {
     }
     expect(languages("uk")).toEqual(["uk", "uk"])
     expect(languages()).toEqual(["en-US", "en-US"])
+  })
+
+  it("carries the time zone of the project into both catalogs", () => {
+    const changed = {
+      ...model,
+      project: { ...model.project, timezone: "Europe/Kyiv" },
+    }
+    const runtime = buildRuntimeCatalog(changed)
+    expect([
+      runtime.timezone,
+      buildClientCatalog(runtime, changed).timezone,
+    ]).toEqual(["Europe/Kyiv", "Europe/Kyiv"])
+    // Каталог, зібраний до появи поля, — явна відмова, а не тихий UTC.
+    for (const [schema, built] of [
+      [runtimeCatalogSchema, runtime],
+      [clientCatalogSchema, buildClientCatalog(runtime, changed)],
+    ] as const) {
+      const old: Record<string, unknown> = { ...built }
+      delete old.timezone
+      expect(
+        schema.safeParse(old).error?.issues.map((issue) => issue.path)
+      ).toEqual([["timezone"]])
+    }
   })
 
   it("rightsSnapshot is set when the project has rights functions", () => {

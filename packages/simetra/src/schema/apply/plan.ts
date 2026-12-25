@@ -118,6 +118,7 @@ import {
   type ImplicitLock,
   type TableLock,
 } from "./locks"
+import { foreignExecute, foreignExecuteDiagnostic } from "./foreign-execute"
 import { checkOwnerAttributes } from "./owner-gate"
 import { checkRoles } from "./platform-roles"
 import {
@@ -173,6 +174,7 @@ import {
   type RenameIntent,
   type TransitionVerdict,
 } from "./promotion"
+import { kindLabelReuse, readLabelHolders } from "./kind-labels"
 import { readSessionSearchPath } from "./settings"
 import { currentDatabaseLocaleRefusal } from "./postgres-cluster"
 import { readServerFacts, serverVersionRefusal } from "./server"
@@ -959,9 +961,13 @@ export async function buildPlan(
         if (identityGate !== undefined)
           return { ok: false as const, unsupported: identityGate }
       }
+      const state = await readApplyState(tx)
       return {
         ok: true as const,
-        state: await readApplyState(tx),
+        state,
+        // Ledger невідомої форми не читається: про неї відмова стану
+        labelHolders:
+          state.status === "applied" ? await readLabelHolders(tx, model) : [],
         identity: {
           server: await readServerFacts(tx),
           ledgerHead: await readLedgerHead(tx),
@@ -980,6 +986,8 @@ export async function buildPlan(
     state.status === "applied" ? state.marker.snapshot : undefined
   )
   if (entries.length > 0) return refused(entries)
+  const reused = kindLabelReuse(model, read.labelHolders)
+  if (reused.length > 0) return refused(reused)
   // Каталог рантайму, який план запише в marker: бік «після» звіту хостів і
   // умова «нічого застосовувати»
   const runtimeCatalog = buildRuntimeCatalog(model)
@@ -996,7 +1004,30 @@ export async function buildPlan(
     state.status === "applied" ? state.marker.scope : undefined
   const scope = planScope(desired.scope, markerScope)
 
-  // 1а. Ролі, яким бажаний SQL дає гранти (платформні й зовнішні), — на цілі
+  // 2а. Власники цілі — до будь-якого витягу: об'єкт ролі, членом якої роль
+  // сесії не є, план не зніме й не змінить, а двигун на такій цілі навіть
+  // витяг не будує. Тож це відмова з порадою ще до гейта. Раніше за перепис, бо
+  // чужий власник об'єкта межі сам стає його суб'єктом, і порада була б не про
+  // ту ваду; запит читає лише каталог, SQL теки не виконує
+  const membership = await checkOwnerMembership(
+    dbs.reader,
+    o.target,
+    scope,
+    "plan.owner-mismatch"
+  )
+  if (membership.refusal !== undefined) return refused([membership.refusal])
+  const targetOwners = membership.owners
+
+  // 2б. Перепис `EXECUTE` (спека `2026-12-25-sql-origin-design.md` §5.1) — до
+  // першого запиту, що обчислює SQL теки чи запису промоції на цілі: відкат не
+  // скасовує дій функції поза транзакцією
+  const reachable = await dbs.reader.transaction(o.target, "rollback", (tx) =>
+    foreignExecute(tx, scope.schemas)
+  )
+  const foreignGate = foreignExecuteDiagnostic(reachable, "error")
+  if (foreignGate !== undefined) return refused([foreignGate])
+
+  // 2в. Ролі, яким бажаний SQL дає гранти (платформні й зовнішні), — на цілі
   // до будь-якої тіні й до гілки промоції (спека designer
   // §3.2): тінь без ролі впала б сирою помилкою гранту, а план промоції будує свої тіні
   const parse = await loadSqlParser()
@@ -1009,19 +1040,7 @@ export async function buildPlan(
   )
   if (roles.refusal !== undefined) return refused(roles.refusal)
 
-  // 2а. Власники цілі — до будь-якого витягу: об'єкт ролі, членом якої роль
-  // сесії не є, план не зніме й не змінить, а двигун на такій цілі навіть
-  // витяг не будує. Тож це відмова з порадою ще до гейта
-  const membership = await checkOwnerMembership(
-    dbs.reader,
-    o.target,
-    scope,
-    "plan.owner-mismatch"
-  )
-  if (membership.refusal !== undefined) return refused([membership.refusal])
-  const targetOwners = membership.owners
-
-  // 2а′. Середовище тіней і копій — функції тригерів провайдера поза межею:
+  // 2г. Середовище тіней і копій — функції тригерів провайдера поза межею:
   // засів двигуна переносить такі тригери, тож без функцій впала б кожна
   // тінь, і в гілці промоції теж
   const seeds = await dbs.reader.transaction(o.target, "rollback", (tx) =>
@@ -1030,7 +1049,7 @@ export async function buildPlan(
   if (!seeds.ok) return refused(seeds.diagnostics)
   o = { ...o, environment: seeds.statements }
 
-  // 2в. Прийняті джерела прав (`docs/architecture/rights-administration.md`
+  // 2ґ. Прийняті джерела прав (`docs/architecture/rights-administration.md`
   // «Розгортання: перевірки плану»): доступ ролі застосування до
   // таблиць-джерел і ключі ролей у їхніх даних — однією читальною транзакцією
   // до витягу й тіні і до розгалуження промоції, тож перевірка діє в обох
@@ -1052,7 +1071,7 @@ export async function buildPlan(
   if (sources.refusal !== undefined) return refused([sources.refusal])
   const rightsOrphans = rightsFacts.orphans
 
-  // 2б. Свідок цілі під межею плану. Чужий тригер з іменем згенерованого на
+  // 2д. Свідок цілі під межею плану. Чужий тригер з іменем згенерованого на
   // таблиці провайдера — до гейта й кроків: дрейф його не бачить (таблиця
   // поза межею застосунку), а крок двигуна замінив би його мовчки (спека
   // промоції §9.2)

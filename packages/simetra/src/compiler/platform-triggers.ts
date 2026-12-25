@@ -7,6 +7,7 @@ import {
 } from "./author-units"
 import type { QualifiedName } from "./contracts"
 import { hierarchyNames } from "./hierarchy-units"
+import { bodyFormatNames } from "./body-format-units"
 import { languageStateNames } from "./language-state-units"
 import {
   NUMBER_ASSIGN_FUNCTION,
@@ -66,6 +67,7 @@ export type PlatformTriggerFamily =
   | "carriers"
   | "hierarchy"
   | "languageState"
+  | "bodyFormat"
   | "effects"
   | "rightsGuards"
   | "rightsSignals"
@@ -121,6 +123,7 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
   const carrierFns = carrierFunctionNames(table)
   const hierarchy = hierarchyNames(table)
   const language = languageStateNames(table)
+  const bodyFormat = bodyFormatNames(table)
   const numbering = numberingNames(table)
   const effects = effectsTriggerNames(table)
   const effectsFn = effectsFunctionName(table)
@@ -193,6 +196,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // кличуть одну функцію таблиці
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.insert),
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.update),
+    // Версія формату тіла: рядковий тригер зі своєю функцією таблиці
+    entry("bodyFormat", "mechanics", bodyFormat.fn, bodyFormat.row),
     // Стан мови (Р-B2-4): рядковий тригер і запобіжник `TRUNCATE` кличуть одну
     // функцію таблиці
     entry("languageState", "mechanics", language.fn, language.row),

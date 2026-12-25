@@ -3,11 +3,9 @@ import {
   operationToWire,
   headerWriteFields,
   isRetryable,
-  sectionLineFields,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
-  type Operation,
   type WriteFate,
   frozenValues,
   scopeFieldOf,
@@ -28,8 +26,19 @@ import {
   isClosedError,
   nextMutationId,
 } from "./closed-mutation"
+import {
+  commandPackage,
+  isRowKey,
+  readsRow,
+  type PerformableAction,
+} from "./command-package"
 import { NO_DEFECTS, type Defects } from "./defects"
-import { heldEpoch, isVersionEpoch, markedSince } from "./epoch"
+import {
+  differentEpochs,
+  heldEpoch,
+  isVersionEpoch,
+  markedSince,
+} from "./epoch"
 import {
   outside,
   outsideStatus,
@@ -45,10 +54,8 @@ import {
   epochProves,
   lazyFieldStale,
   rowConfirmed,
-  visibleRow,
   type RowEntry,
 } from "./object-store"
-import { sectionConfirmed, type SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import { NO_FIELD_MUTATIONS, equalValue, type RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource, WriteLease } from "./source"
@@ -71,6 +78,7 @@ import type {
   MutationStatus,
   ObjectName,
   RowMutation,
+  SectionLines,
   ServerRow,
   Values,
   WritePolicy,
@@ -81,15 +89,6 @@ import type { rereadKey } from "./writer"
 
 type RereadOptions = Parameters<typeof rereadKey>[3]
 
-/**
- * What the requester of «section confirmed before a write» hears (sync kernel
- * spec §5.2): `confirmed` — an own read of the section proved it; `gave-up` —
- * the retry budget ran out or the section can no longer be read (released,
- * purged, owner removed, stale object, discard limit): the write settles
- * `conflict`.
- */
-export type SectionOutcome = "confirmed" | "gave-up"
-
 /** The cells of a mutation checked against one row (`client-write.md` «`update`: база — клітинки й версія»). */
 interface Base {
   readonly diverged: boolean
@@ -99,6 +98,8 @@ interface Base {
   readonly version: number
   /** The version epoch `version` belongs to; `null` — not known. */
   readonly epoch: string | null
+  /** Підтверджені значення рядка, не старішого за версію викликача; `undefined` — такого немає. */
+  readonly row?: Values
 }
 
 /*
@@ -141,8 +142,8 @@ export interface UpdateOptions {
    * nothing is checked before the attempt, and it sends `expectedVersion` as
    * given: behind an own write of the same key still in flight it settles
    * `conflict`, even over other fields. To send it after that write, wait for
-   * its `settled` and take the pair `writtenVersions[0]` and `versionEpoch`
-   * of the result, or give `baseValues` (`client-write.md` «Черга ключа
+   * its `settled` and take the pair of the last element of `writtenVersions`
+   * and `versionEpoch` of the result, or give `baseValues` (`client-write.md` «Черга ключа
    * запису й доказ бази»).
    */
   readonly baseValues?: Values
@@ -165,19 +166,19 @@ export interface MarkDeletionOptions {
   readonly versionEpoch?: string
 }
 
-/** The options of `updateLine` (`docs/architecture/client-write.md` «Дельта ТЧ»). */
-export interface UpdateLineOptions {
-  /**
-   * The value of each field of `values` in the line when the edit began (its
-   * base cell); a field without one is `DataError` `data.base-values-incomplete`. The cells are checked
-   * against the line in the confirmed section before the attempt: a
-   * difference settles `conflict` without a `run`.
-   */
-  readonly baseValues: Values
-}
-
 /** The options of `create` (`docs/architecture/client-write.md`, «`create` кореня виду скоупу»). */
 export interface CreateOptions {
+  /**
+   * The key of the new row, a lowercase UUID the caller took once; the writer
+   * generates one without it. Every attempt to save the same new row passes
+   * the same key: the primary key then gives no second row, whatever became
+   * of the first attempt. A create with the key of a settled refusal, `unknown`
+   * too, takes its place in the journal whatever fields it carries. Throws
+   * `DataError` `data.create-key-busy` while a mutation of the key has not
+   * settled, and `data.create-key-invalid` for another form of a key or for a
+   * scope kind root, which gets its key from the server.
+   */
+  readonly key?: Key
   /**
    * The creator's membership row of a new scope kind root, by the logical
    * names of the membership catalog; only for an entry with
@@ -204,20 +205,27 @@ export interface Overlay {
    * holds the key, once the key queue empties with no refusal left
    * unresolved (while a successor waits or a refusal awaits `cancel`,
    * `dismiss` or `retry`, the row stays): a view whose filter refuses it drops the row without a
-   * re-read, one that still accepts it but whose sort field changed keeps it
-   * in place and gets `needsRefresh`.
+   * re-read, one that still accepts it keeps it in place. A changed sort field
+   * shows in `needsRefresh` of the view as soon as the row shows it.
+   *
+   * `performed` — the call is an `update` of `perform`: over an object with
+   * reopening its package posts a posted row again, so the row is read first
+   * when it is not confirmed (`client-write.md` «Пакет команди»).
    */
   update(
     object: ObjectName,
     key: Key,
     values: Values,
-    options: UpdateOptions
+    options: UpdateOptions,
+    performed?: boolean
   ): Mutation
   /**
-   * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the writer
-   * generates the id (`crypto.randomUUID`) and `values` never carry the key,
-   * except for a scope kind root, whose id T3 generates; the values go as
-   * given, `create` fills none. The confirmed
+   * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the id is
+   * `options.key`, the same for every attempt to save one new row, or one the
+   * writer generates (`crypto.randomUUID`); T3 generates the id of a scope
+   * kind root. `values` never carry the key; they go as given, `create` fills
+   * none. A `create` of a key takes out a settled refusal of its earlier
+   * `create`, whatever fields it carries. The confirmed
    * row of the answer becomes, once and first, part of every live `full` and
    * `window` view of the object whose filter accepts it — unless its pair was
    * purged or denied since the start of the attempt. Throws synchronously
@@ -226,9 +234,19 @@ export interface Overlay {
    * version of the row in `values` or in `creatorMember`, or for an
    * attribute without the insert grant in either,
    * `data.creator-member-not-taken` for `creatorMember` on an entry without
-   * `creatorMembership`.
+   * `creatorMembership`, `data.create-key-invalid` for a key that is not a
+   * lowercase UUID or is given for a scope kind root, `data.create-key-busy`
+   * while a mutation of the key has not settled.
+   *
+   * `tabularSections` — the lines of the row, only from `perform`, whose
+   * `checkCall` has judged them.
    */
-  create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  create(
+    object: ObjectName,
+    values: Values,
+    options?: CreateOptions,
+    tabularSections?: SectionLines
+  ): Mutation
   /**
    * Starts a `markDeletion` with the `await` policy (`docs/architecture/client-write.md`): by id
    * and version, no cells (the version path only); an own write it waited
@@ -249,33 +267,28 @@ export interface Overlay {
     options: MarkDeletionOptions
   ): Mutation
   /**
-   * Starts a line delta of a tabular section (`docs/architecture/client-write.md`
-   * «Дельта ТЧ»). The contract, the synchronous errors included, is the one of
-   * `DataWriter.addLine` (`data/data-writer.ts`).
+   * Starts a `post` of a row, with its new `values` in the same package or
+   * without any (`client-write.md` «Пакет команди»). The caller errors are those
+   * of {@link update}. While another own mutation of the key has not settled the
+   * call settles `refused` with `data.key-busy`, the journal unchanged: after
+   * its refusal the server would post the row without what the user has just
+   * entered. A `retry` of a refused `post` follows the same rule.
    */
-  addLine(
+  post(
     object: ObjectName,
-    owner: Key,
-    section: string,
-    line: Key,
-    values: Values
-  ): Mutation
-  /** {@link addLine}: the changed fields of one line with their bases. */
-  updateLine(
-    object: ObjectName,
-    owner: Key,
-    section: string,
-    line: Key,
+    key: Key,
     values: Values,
-    options: UpdateLineOptions
+    options: MarkDeletionOptions
   ): Mutation
-  /** {@link addLine}: removes one line. */
-  removeLine(
+  /** Creates a row and posts it in one package; otherwise as {@link create}. */
+  postNew(
     object: ObjectName,
-    owner: Key,
-    section: string,
-    line: Key
+    values: Values,
+    options: CreateOptions,
+    tabularSections?: SectionLines
   ): Mutation
+  /** Starts an `unpost`: by id and version, through the key queue. */
+  unpost(object: ObjectName, key: Key, options: MarkDeletionOptions): Mutation
   /** The mutation a row view of the entry shows (`createRowViews`). */
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
   /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
@@ -290,6 +303,11 @@ export interface Overlay {
   queues(): number
   /** The mutations in the journal, each key queue in order (inspection). */
   entries(): JournalInspection[]
+  /**
+   * A reader of the content of every mutation in the journal, bound to the
+   * entry itself: it still answers after the entry has left (inspection).
+   */
+  contents(): (() => MutationContent | undefined)[]
   /**
    * Whether an attempt of the key is in flight or its confirmation re-read
    * has not settled: a new mutation of the key waits in its queue
@@ -339,6 +357,8 @@ interface Attempt {
    * спроби»), never set without it; `null` — not known, nothing is sent.
    */
   epoch: string | null
+  /** Підтверджений рядок, над яким складено пакет ({@link readsRow}). */
+  row: Values | undefined
   /** The one retry of the version path was taken (`client-write.md` «Конфлікт»). */
   rebased: boolean
   token: GenerationToken
@@ -353,35 +373,14 @@ interface Attempt {
   /** What `settled` resolved with: the status reads it synchronously. */
   result: MutationResult | undefined
   /**
-   * A line delta waits for «section confirmed before a write» (sync kernel
-   * spec §5.2): lifts the requirement with the attempt; `undefined` — none
-   * stands for it.
-   */
-  lift: (() => void) | undefined
-  /** The full array of lines the delta sends, built at its start. */
-  lines: readonly Values[] | undefined
-  /**
-   * The delta's `run` committed: the header row of its answer (`undefined` —
-   * none), the epoch of the answer and the stored values before it. The
-   * attempt waits for the re-read of the section before it settles (`client-write.md`
-   * «Спроба й write-back»); the row is written in the `commit` of that settle.
-   */
-  ran:
-    | {
-        readonly row: ServerRow | undefined
-        readonly epoch: Extract<CoreRunResult, { ok: true }>["epoch"]
-        readonly prior: Values | undefined
-      }
-    | undefined
-  /**
-   * The versions around its committed `run`, as the server answered: under
-   * the row lock before it and the one its own phase left, `null` — none;
-   * `undefined` — no `ok` answer.
+   * The versions around its committed `run`, as the server answered: the one
+   * under the row lock before its first operation, and the one each operation
+   * left, `null` — none; `undefined` — no `ok` answer.
    */
   written:
     | {
         readonly before: number | null
-        readonly after: number | null
+        readonly after: readonly (number | null)[]
         readonly epoch: string
       }
     | undefined
@@ -417,17 +416,17 @@ type RefusedState = Exclude<MutationState, "pending">
 
 /**
  * How one attempt settles (`settle` in {@link createOverlay}). `withdrawn` —
- * the section requirement and the lease go, and `settled` resolves with the
- * result the place gives; the journal is not touched: the entry has already
- * left it, or stays in it as it is.
+ * the lease goes, and `settled` resolves with the result the place gives; the
+ * journal is not touched: the entry has already left it, or stays in it as it
+ * is.
  */
 type Outcome =
   | {
       readonly kind: "ok"
       readonly rows: Extract<Settle, { ok: true }>["rows"]
       readonly writtenVersions: Extract<Settle, { ok: true }>["writtenVersions"]
-      /** The own write confirmed its row: it waits to be judged. */
-      readonly confirmed?: ConfirmedWrite | undefined
+      /** The values of the row the own write confirmed: they wait to be judged. */
+      readonly confirmed?: Values | undefined
     }
   | {
       readonly kind: "refused"
@@ -438,12 +437,6 @@ type Outcome =
   | { readonly kind: "closed"; readonly error: ClosedError }
   | { readonly kind: "withdrawn"; readonly result: Settle }
 
-/** The confirmed values of an own write and the stored ones before it. */
-interface ConfirmedWrite {
-  readonly prior: Values | undefined
-  readonly values: Values
-}
-
 /**
  * The own mutation of a row view: its write mode, its actions and the field
  * mutations of the key queue.
@@ -452,12 +445,6 @@ export interface OwnMutation {
   readonly policy: WritePolicy
   readonly view: RowMutation
   readonly fields: Readonly<Record<string, FieldMutation>>
-}
-
-/** The line of a tabular section a delta addresses. */
-interface LineDelta {
-  readonly section: string
-  readonly line: Key
 }
 
 /** How an entry left its key queue; `retry` is no exit: the entry stays. */
@@ -474,6 +461,20 @@ const BY_USER: Readonly<Record<ExitKind, boolean>> = {
   closed: false,
 }
 
+/**
+ * What a mutation writes, kept and erased as one: a header cannot go while its
+ * lines stay.
+ */
+export interface MutationContent {
+  /**
+   * The sent fields: every given one, but an `update` with `baseValues` drops
+   * those equal to their base (`client-write.md` «`update`: база — клітинки й версія»).
+   */
+  readonly values: Values
+  /** The lines of a new row, checked and copied before the journal. */
+  readonly tabularSections?: SectionLines | undefined
+}
+
 /** A mutation in the journal. */
 interface JournalEntry {
   readonly object: ObjectName
@@ -483,21 +484,13 @@ interface JournalEntry {
    * reaches the wire, the store or a re-read (its id comes from the answer).
    */
   readonly key: Key
-  readonly action:
-    | "update"
-    | "create"
-    | "markDeletion"
-    | "addLine"
-    | "updateLine"
-    | "removeLine"
+  readonly action: PerformableAction
+  /** Команда створює рядок: `create` чи `post` нового рядка. */
+  readonly creates: boolean
+  /** Склад пакета залежить від підтвердженого рядка ({@link readsRow}). */
+  readonly overRow: boolean
   /** The mark of a `markDeletion`; `undefined` for the other actions. */
   readonly mark: boolean | undefined
-  /**
-   * The line a delta addresses (`client-write.md` «Дельта ТЧ»); `undefined` for the
-   * header actions. Its `values` are the fields of that line, never of the
-   * header: cells and «Перезаписати» match by (section, line, field).
-   */
-  readonly delta: LineDelta | undefined
   /** A `create` of a scope kind root: no id is sent (P4 spec §6.13). */
   readonly root: boolean
   /** The `creatorMember` of a root `create`. */
@@ -505,11 +498,10 @@ interface JournalEntry {
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
-   * The sent fields: every given one, but an `update` with `baseValues` drops
-   * those equal to their base (`client-write.md` «`update`: база — клітинки й версія»). `undefined` —
-   * erased by a purge or `removed`: no `retry`, no start.
+   * `undefined` — erased by a purge or `removed`: no `retry`, no start; or let
+   * go once the mutation is over ({@link forget} in {@link createOverlay}).
    */
-  values: Values | undefined
+  content: MutationContent | undefined
   /**
    * The version the attempt sends without a checked cell: the caller's; of a
    * mark — moved by the own writes it waited for ({@link moveVersions}).
@@ -545,31 +537,46 @@ interface JournalEntry {
  */
 type EntrySpec = Pick<
   JournalEntry,
-  "object" | "key" | "action" | "root" | "values" | "expectedVersion"
+  | "object"
+  | "key"
+  | "action"
+  | "creates"
+  | "root"
+  | "content"
+  | "expectedVersion"
 > &
   Partial<
     Pick<
       JournalEntry,
-      "mark" | "delta" | "creatorMember" | "based" | "cells" | "callEpoch"
+      "overRow" | "mark" | "creatorMember" | "based" | "cells" | "callEpoch"
     >
   >
 
+/** The content of an action that writes no field. */
+const NO_CONTENT: MutationContent = Object.freeze({
+  values: Object.freeze({}),
+})
+
 /** What a mutation needs to cover a refusal, in the journal or before it. */
-type Covering = Pick<EntrySpec, "action" | "values" | "delta" | "based">
+type Covering = Pick<EntrySpec, "action" | "creates" | "content" | "based">
+
+/** The header fields a mutation carries; an erased one carries none. */
+const headerOf = (entry: Pick<JournalEntry, "content">): Values =>
+  entry.content?.values ?? {}
 
 /** The actions each journal state gives, over all row variants. */
 interface StateActions {
   readonly queued: { readonly cancel?: undefined }
-  readonly pending: { readonly cancel?: () => void }
+  readonly pending: { readonly cancel?: () => boolean }
   readonly failed: {
     readonly retry?: (() => Mutation | undefined) | undefined
-    readonly cancel: () => void
+    readonly cancel: () => boolean
   }
   readonly conflict: {
-    readonly cancel: () => void
+    readonly cancel: () => boolean
     readonly overwrite?: undefined
   }
-  readonly unknown: { readonly dismiss: () => void }
+  readonly unknown: { readonly dismiss: () => boolean }
 }
 
 /**
@@ -618,15 +625,13 @@ interface WriteQueue {
   busy: Attempt | undefined
   /**
    * A confirmed own write of the current run of the queue waits to be judged
-   * by the filter of the views (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): `before` — the stored row values before
-   * the first of them. Judged once, when the queue empties and no refusal
+   * by the filter of the views (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»). Judged once, when the queue empties and no refusal
    * (`failed`, `conflict`, `unknown`) awaits the user. `scope` — the
    * stored scope of the confirmed row, `undefined` — unknown: the purge of a
    * pair erases the judge of its scope.
    */
   judge:
     | {
-        readonly before: Values | undefined
         readonly values: Values
         readonly scope: string | null | undefined
       }
@@ -650,27 +655,6 @@ const BASE_UNREAD: CommandError = Object.freeze(
   notSent({ code: "command.unavailable", reason: LIMIT_REASONS.baseUnread })
 )
 
-/*
- * Відмови дельти рядка ТЧ без `run` (`client-write.md` «Дельта ТЧ»): `conflict` з
- * причиною — передперевірка старту, а не помилка розробника.
- */
-/** The owner is `removed` or its pair purged: no section to change. */
-const OWNER_REMOVED: CommandError = Object.freeze(
-  notSent({ code: "command.conflict", reason: "owner-removed" })
-)
-/** No own read proved the section within the budget, or none can. */
-const SECTION_UNCONFIRMED: CommandError = Object.freeze(
-  notSent({ code: "command.conflict", reason: "section-unconfirmed" })
-)
-/** `updateLine`, `removeLine`: the line is gone (removed in parallel). */
-const LINE_MISSING: CommandError = Object.freeze(
-  notSent({ code: "command.conflict", reason: "line-missing" })
-)
-/** `addLine`: the line is already there; no silent second insert. */
-const LINE_PRESENT: CommandError = Object.freeze(
-  notSent({ code: "command.conflict", reason: "line-present" })
-)
-
 /**
  * The priority of a journal state in the row it shows: a refusal that waits for the user outranks the attempts under way.
  */
@@ -681,14 +665,6 @@ const RANK: Readonly<Record<JournalState, number>> = {
   pending: 0,
   queued: 0,
 }
-
-const sameKey = (a: Key, b: Key) => a.toLowerCase() === b.toLowerCase()
-
-/** The same address of fields: the header, or the same line of one section. */
-const sameLine = (a: LineDelta | undefined, b: LineDelta | undefined) =>
-  a === undefined || b === undefined
-    ? a === b
-    : a.section === b.section && sameKey(a.line, b.line)
 
 /*
  * Стан запису з відмови (`client-write.md` «Помилки»): спершу доля, потім код. Доля не
@@ -771,20 +747,6 @@ export function createOverlay(deps: {
   writerOf(scope: Scope): Writer
   /** Re-reads the key by key (`rereadKey`). */
   reread(object: ObjectName, key: Key, options: RereadOptions): void
-  /**
-   * Sets «section confirmed before a write» on the held section view of the
-   * owner (`CoreInternals.confirmSection`) and returns its lift; `done` may
-   * run before the return, inside the caller's `commit`. No requirement —
-   * `"unheld"`: no held view; `"purged"`: its pair was purged.
-   */
-  confirmSection(
-    object: ObjectName,
-    owner: Key,
-    section: string,
-    done: (outcome: SectionOutcome) => void
-  ): (() => void) | "unheld" | "purged"
-  /** A `section` view of the owner's section is held. */
-  sectionHeld(object: ObjectName, owner: Key, section: string): boolean
   log(entry: CoreLogEntry): void
   /** `CoreLimits.journalMax`: the journal limit, a key queue included (`client-data.md` «Сховища, власність рядка й версія»). */
   journalMax: number
@@ -882,32 +844,57 @@ export function createOverlay(deps: {
     const queue = byKey?.get(key)
     if (queue === undefined || queue.entries.length > 0) return
     if (queue.busy !== undefined) return
-    // Черга лише із судом лишається: інакше суд зник би разом із нею.
+    // Черга тримає свій суд, доки його не виконано чи не знято.
     if (queue.judge !== undefined) return
     byKey!.delete(key)
     if (byKey!.size === 0) journal.delete(object)
   }
   /**
    * «Що покрито» (`client-write.md` «`update`: база — клітинки й версія»): a
-   * refusal is covered by a mutation of the same action and line that carries
-   * all its fields, one with a base only by an edit with a base; an erased one
-   * by any mutation. The caller gives a newer mutation.
+   * refusal is covered by a mutation that writes the same way
+   * ({@link sameWrite}) and carries all its fields, one with a base only by an
+   * edit with a base; an erased one by any mutation. A refused creation is
+   * covered by any creation of its key: the row is one, and its author gives it
+   * whole. The caller gives a newer mutation.
    */
   const covers = (newer: Covering, refused: JournalEntry) =>
     refused.error !== undefined &&
-    (refused.values === undefined ||
+    (refused.content === undefined ||
       // Позначка не має полів: без звірки дії вона порожньо «покривала» б
-      // кожен `update`, і навпаки. Дельта — лише той самий рядок: поля — його.
-      (refused.action === newer.action &&
-        sameLine(refused.delta, newer.delta) &&
+      // кожен `update`, і навпаки.
+      (sameWrite(newer, refused) &&
         // Мутація без бази не доводить, що людина бачила відмовлене значення.
         (!refused.based || newer.based === true) &&
-        Object.keys(refused.values).every((f) =>
-          Object.hasOwn(newer.values ?? {}, f)
-        )))
+        (refused.creates ||
+          Object.keys(refused.content.values).every((f) =>
+            Object.hasOwn(headerOf(newer), f)
+          ))))
+  /**
+   * Чи пишуть обидві мутації рядок однаково: та сама дія або збереження й `post`
+   * з полями — після відмови проведення людина виправляє поля й лише зберігає.
+   * `unknown` проведення збереження не вирішує: воно не каже, чи проведено
+   * документ.
+   */
+  const sameWrite = (newer: Covering, refused: JournalEntry): boolean => {
+    if (newer.creates || refused.creates)
+      return newer.creates && refused.creates
+    if (newer.action === refused.action) return true
+    if (newer.action === "post") return refused.action === "update"
+    return (
+      newer.action === "update" &&
+      refused.action === "post" &&
+      refused.state !== "unknown" &&
+      // Без полів відмова лише про проведення: збереження її не вирішує.
+      Object.keys(headerOf(refused)).length > 0
+    )
+  }
   // Спроби, чий `settled` ще не розв'язано, — і ті, що вже поза журналом
   // (скасовані в польоті), і ті, що чекають черги: закриття розв'язує всі.
   const unsettled = new Set<Attempt>()
+  const unsettledKey = (object: ObjectName, key: Key) =>
+    [...unsettled].some(
+      ({ entry }) => entry?.object === object && entry.key === key
+    )
 
   const touchKey = (object: ObjectName, key: Key) => {
     // Ревізія — лише для ключа зі слотом сховища: рядка без слота не
@@ -936,7 +923,7 @@ export function createOverlay(deps: {
     // Предикат читають вигляди рядка (B2): зміна без `leave`/`changed` мусить
     // дати нову ревізію, інакше вигляд лишився б на старій відповіді.
     if (pending(queue) !== was) touchKey(object, key)
-    // `tidy` у `leave`/`free`/`advance` міг іти, поки суд ще стояв: без
+    // `tidy` у `leave`/`advance` міг іти, поки суд ще стояв: без
     // цього порожня черга лишилась би в журналі назавжди.
     if (judge === undefined) tidy(object, key)
   }
@@ -996,19 +983,18 @@ export function createOverlay(deps: {
    * answer; a scope field left to the column `DEFAULT` is unknown too).
    */
   function startScope(
-    entry: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">
+    entry: Pick<JournalEntry, "object" | "key" | "creates" | "root" | "content">
   ): string | null | undefined {
-    if (entry.action !== "create")
-      return objectOf(entry.object).rows.get(entry.key)?.scope
+    if (!entry.creates) return objectOf(entry.object).rows.get(entry.key)?.scope
     const o = objectOf(entry.object)
     const field = scopeFieldOf(o.entry)
     if (field === undefined) return null
-    const value = entry.values?.[field]
+    const value = headerOf(entry)[field]
     return entry.root || typeof value !== "string" ? undefined : value
   }
 
   function newAttempt(
-    entry: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">
+    entry: Pick<JournalEntry, "object" | "key" | "creates" | "root" | "content">
   ): Attempt {
     let resolve!: (result: MutationResult) => void
     const settled = new Promise<MutationResult>((r) => (resolve = r))
@@ -1021,15 +1007,13 @@ export function createOverlay(deps: {
       live: true,
       version: 0,
       epoch: null,
+      row: undefined,
       rebased: false,
       token: session.childToken(() => attempt.live),
       entry: undefined,
       settled,
       lease: undefined,
       result: undefined,
-      lift: undefined,
-      lines: undefined,
-      ran: undefined,
       written: undefined,
       refusal: undefined,
       outside: outside(id),
@@ -1049,7 +1033,7 @@ export function createOverlay(deps: {
                 writtenVersions: result.writtenVersions,
                 // Епоха без номера — не пара: невідомі вони лише разом.
                 versionEpoch:
-                  result.writtenVersions[0] === undefined
+                  result.writtenVersions.at(-1) === undefined
                     ? undefined
                     : attempt.written?.epoch,
               }
@@ -1088,6 +1072,28 @@ export function createOverlay(deps: {
       error: new DataError("data.journal-full", text),
     })
 
+  /**
+   * `post` за власною мутацією ключа, що ще не осіла: `refused`, без `run` і без
+   * зміни журналу — для нового `post` і для `retry` відмовленого; `undefined` —
+   * такої мутації немає чи дія інша.
+   */
+  // Після відмови попередника версія рядка та сама, і сервер провів би документ
+  // без щойно введеного; після його `ok` версія викликача однаково застаріла.
+  const postBusy = (
+    action: PerformableAction,
+    object: ObjectName,
+    key: Key
+  ): Mutation | undefined =>
+    action === "post" && unsettledKey(object, key)
+      ? settledMutation(nextMutationId(), {
+          ok: false,
+          error: new DataError(
+            "data.key-busy",
+            what`post on ${ident(objectOf(object).name)} was refused: an earlier mutation of the row has not settled`
+          ),
+        })
+      : undefined
+
   /** The erasure error: names the action and object of the entry, never its key. */
   const erasedError = (action: Ident, object: Ident) =>
     new DataError(
@@ -1096,15 +1102,28 @@ export function createOverlay(deps: {
     )
 
   /**
-   * The `writtenVersions` of a committed attempt: `undefined` where the
-   * server gave none or answered in another epoch than the current one —
-   * its version compares with no row of the session.
+   * The `writtenVersions` of a committed attempt, per operation: `undefined`
+   * where the server gave none or answered in another epoch than the current
+   * one — its version compares with no row of the session.
    */
   // Епоху судить мить осідання: перед ним може стояти перечитування.
-  const writtenBy = ({ written }: Attempt): readonly [number | undefined] => [
-    epochProves(written?.epoch, session.versions.current())
-      ? (written?.after ?? undefined)
-      : undefined,
+  const writtenBy = ({ written }: Attempt): readonly (number | undefined)[] => {
+    const proves = epochProves(written?.epoch, session.versions.current())
+    return (written?.after ?? [null]).map((after) =>
+      proves ? (after ?? undefined) : undefined
+    )
+  }
+
+  /**
+   * `rows` закоміченої спроби, з яких відомий лише останній, — по елементу на
+   * операцію: перечитування показує рядок після всього пакета.
+   */
+  const lastRow = (
+    { written }: Attempt,
+    row?: ServerRow
+  ): readonly (ServerRow | undefined)[] => [
+    ...(written?.after ?? [null]).slice(1).map(() => undefined),
+    row,
   ]
 
   /**
@@ -1121,7 +1140,7 @@ export function createOverlay(deps: {
         attempt.written !== undefined
           ? {
               ok: true,
-              rows: [undefined],
+              rows: lastRow(attempt),
               writtenVersions: writtenBy(attempt),
             }
           : {
@@ -1161,7 +1180,7 @@ export function createOverlay(deps: {
    * version it is; else the session's.
    */
   function callEpochOf(
-    action: "update" | "markDeletion",
+    action: PerformableAction,
     o: ObjectState,
     key: Key,
     options: UpdateOptions | MarkDeletionOptions
@@ -1186,14 +1205,16 @@ export function createOverlay(deps: {
    * with the previous one.
    */
   function admitNew(spec: EntrySpec): Mutation {
+    const busy = postBusy(spec.action, spec.object, spec.key)
+    if (busy !== undefined) return busy
     const admitted = judge(spec.object, spec.key, { fresh: spec })
     const refusal = refusedNew(admitted, ident(spec.action), ident(spec.object))
     if (refusal !== undefined) return refusal
     const queued = admitted.answer === "queue"
     const attempt = newAttempt(spec)
     const entry: JournalEntry = {
+      overRow: false,
       mark: undefined,
-      delta: undefined,
       creatorMember: undefined,
       based: false,
       cells: new Map(),
@@ -1319,6 +1340,19 @@ export function createOverlay(deps: {
   }
 
   /**
+   * Lets the content of a mutation that is over go: out of the journal and with
+   * its attempt settled. The attempt lives as long as the `Mutation` the
+   * application holds, and would keep the input of the user after a loss of
+   * access.
+   */
+  // Не в `leave`: скасована в польоті ще дістане відповідь, а після `ok` суд
+  // власного запису відрізняє за вмістом стерту мутацію.
+  function forget(entry: JournalEntry) {
+    if (!inJournal(entry) && !unsettled.has(entry.attempt))
+      entry.content = undefined
+  }
+
+  /**
    * Inside a `commit`: the one rule of the version in the key queue
    * (`client-write.md` «Черга ключа запису й доказ бази»): only a mark moves,
    * it writes no field. An own `ok` write took the row from `before` to
@@ -1330,7 +1364,7 @@ export function createOverlay(deps: {
    * that shows the server a value its author has not seen.
    */
   function moveVersions(entry: JournalEntry, attempt: Attempt) {
-    const [after] = writtenBy(attempt)
+    const after = writtenBy(attempt).at(-1)
     if (after === undefined) return
     let newer = false
     for (const next of queueOf(entry.object, entry.key)?.entries ?? []) {
@@ -1353,7 +1387,7 @@ export function createOverlay(deps: {
    * клітинки й версія»). `answered` — the mutation just called or settled `ok`:
    * only it takes out an `unknown`, whose fate the user has not seen otherwise.
    * A refused edit that wrote nothing hands its bases to the nearest newer
-   * header mutation of its fields, only when that one covers it, has not
+   * mutation of its fields, only when that one covers it, has not
    * started and was made from the refused values: they never reached the server.
    */
   function supersede(object: ObjectName, key: Key, answered?: JournalEntry) {
@@ -1369,37 +1403,33 @@ export function createOverlay(deps: {
         )
       )
         return
-      // Без бази чи стерта клітинок не має, а базу дельти не передають.
+      // Без бази чи стерта клітинок не має.
       const fields = refused.based ? [...refused.cells.keys()] : []
-      const nearest = newer.find(
-        (e) =>
-          e.delta === undefined &&
-          fields.some((f) => Object.hasOwn(e.values ?? {}, f))
+      const nearest = newer.find((e) =>
+        fields.some((f) => Object.hasOwn(headerOf(e), f))
       )
       if (
         nearest?.state === "queued" &&
         fateOf(refused.error!) === "not_applied" &&
         covers(nearest, refused) &&
         fields.every((f) =>
-          equalValue(nearest.cells.get(f), refused.values![f])
+          equalValue(nearest.cells.get(f), headerOf(refused)[f])
         )
       )
         nearest.cells = new Map([...nearest.cells, ...refused.cells])
       leave(refused, "replaced")
+      forget(refused)
     })
   }
 
   /**
    * The one settle of an attempt, inside a `commit` unless `withdrawn`: the
-   * section requirement and the lease go first, then the state of the entry or
-   * its {@link leave}, then `settled`, the judge of the own write and the views
-   * of a refusal that stays. The place releases the key: an erasure also comes
-   * from the settle of a read, where no write may start.
+   * lease goes first, then the state of the entry or its {@link leave}, then
+   * `settled`, the judge of the own write and the views of a refusal that
+   * stays. The place releases the key: an erasure also comes from the settle of
+   * a read, where no write may start.
    */
   function settle(entry: JournalEntry, attempt: Attempt, outcome: Outcome) {
-    // Вимога — до `release` місця: наступник ставить свою на ту саму ТЧ.
-    attempt.lift?.()
-    attempt.lift = undefined
     unlease(attempt)
     switch (outcome.kind) {
       case "ok":
@@ -1416,14 +1446,14 @@ export function createOverlay(deps: {
         // лишається: її тримає спроба (`busy`), доки місце не викличе
         // `release`, — тож суд має куди стати.
         if (outcome.confirmed !== undefined) confirmed(entry, outcome.confirmed)
-        return
+        break
       case "refused":
         entry.state = outcome.state
         entry.error = outcome.error
         attempt.resolve({ ok: false, error: outcome.error })
         changed(entry)
         supersede(entry.object, entry.key)
-        return
+        break
       case "erased":
       case "closed": {
         // Стерта не має значень, тож ні `retry`, ні «Перезаписати»; за
@@ -1435,24 +1465,12 @@ export function createOverlay(deps: {
         recordExit(attempt.outside, { state: "dropped", error })
         leave(entry, outcome.kind)
         attempt.resolve({ ok: false, error })
-        return
+        break
       }
       case "withdrawn":
         attempt.resolve(outcome.result)
     }
-  }
-
-  /**
-   * Inside a `commit`: the attempt no longer holds its key; nothing starts
-   * here. Returns the queue it freed, `undefined` — the attempt did not hold
-   * the key.
-   */
-  function free(entry: JournalEntry, attempt: Attempt): WriteQueue | undefined {
-    const queue = queueOf(entry.object, entry.key)
-    if (queue === undefined || queue.busy !== attempt) return undefined
-    queue.busy = undefined
-    tidy(entry.object, entry.key)
-    return queue
+    forget(entry)
   }
 
   /**
@@ -1461,8 +1479,9 @@ export function createOverlay(deps: {
    * key queue starts in this very `commit` (`client-write.md` «Черга ключа запису й доказ бази»).
    */
   function release(entry: JournalEntry, attempt: Attempt) {
-    const queue = free(entry, attempt)
-    if (queue === undefined) return
+    const queue = queueOf(entry.object, entry.key)
+    if (queue === undefined || queue.busy !== attempt) return
+    queue.busy = undefined
     advance(entry.object, entry.key)
     // Суд власного запису — після старту наступника: `judgeIfDone` бачить
     // зайнятий ключ і чекає кінця черги.
@@ -1493,41 +1512,29 @@ export function createOverlay(deps: {
     setJudge(object, key, queue, undefined)
     if (current === undefined)
       throw new Error("the own write is judged outside the settle commit")
-    current.judgeOwn(object, key, judged.values, judged.before)
+    current.judgeOwn(object, key, judged.values)
   }
 
   /**
    * Inside the settle `commit`: the own write of the key confirmed its row
-   * (the `run` answer or the confirmation re-read); `prior` — the stored
-   * values before it. The first one of the queue run fixes `before`, also
-   * when it is `undefined` (the values were not visible): the judge then
-   * has no baseline for the sort field. An erased mutation sets no judge.
+   * (the `run` answer or the confirmation re-read) with `values`. An erased
+   * mutation sets no judge.
    */
-  function confirmed(entry: JournalEntry, { prior, values }: ConfirmedWrite) {
+  function confirmed(entry: JournalEntry, values: Values) {
     // Стерту мутацію (права, `removed`, `purge`) вже знято з ключа: її пізнє
     // осідання не повертає суд, який стирання зняло.
-    if (entry.values === undefined) return
+    if (entry.content === undefined) return
     const queue = queueOf(entry.object, entry.key)
     // Судиться саме останній підтверджений рядок власного запису, а не рядок
     // сховища: після відмови перечитування могло принести чужий (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»).
-    // База — лише значення перед першим записом черги: невідома база не
-    // підміняється значеннями перед наступником, які вже могло принести
-    // чуже читання за ключем — без бази поле сортування не судиться.
     // Скоуп суду — слота після запису рядка (спека розміщення рядка §5.2): `purge` пари, куди
     // рядок пішов, стирає й суд. Корінь `create` сюди не доходить: `create`
     // осідає без `confirmed`, а ключ його черги лише адреса слота журналу.
     if (queue !== undefined)
       setJudge(entry.object, entry.key, queue, {
-        before: queue.judge === undefined ? prior : queue.judge.before,
         values,
         scope: objectOf(entry.object).rows.get(entry.key)?.scope,
       })
-  }
-
-  /** The stored visible values of the key: the base of the own write's judge. */
-  function storedValues(entry: JournalEntry): Values | undefined {
-    const e = objectOf(entry.object).rows.get(entry.key)
-    return e === undefined ? undefined : visibleRow(e)
   }
 
   /** Releases the lease of the attempt's `run`: its settle is done. */
@@ -1598,36 +1605,19 @@ export function createOverlay(deps: {
 
   /**
    * Inside a `commit`: erases the fields of every mutation of the queue (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»).
-   * A started line delta whose section requirement stands before its `run`
-   * leaves it and settles erased in this very `commit`, as on a cancel (sync
-   * kernel spec §5.2: the requirement lifts with an erased attempt), but only
-   * after it took out the refusals it covers. After its `run` it
-   * settles `ok` with the outcome of the re-read.
    */
   function eraseQueue(object: ObjectName, key: Key, queue: WriteQueue) {
-    let waiting: JournalEntry | undefined
     for (const entry of [...queue.entries]) {
-      if (entry.values === undefined) continue
-      entry.values = undefined
+      if (entry.content === undefined) continue
+      entry.content = undefined
       // Стертої бази не дістає ніхто: права на ці значення вже немає.
       entry.cells = new Map()
-      const { attempt } = entry
-      if (entry.state === "queued") settle(entry, attempt, { kind: "erased" })
-      else if (attempt.ran === undefined && attempt.lift !== undefined) {
-        // Без полів `run` уже не піде: вимога ТЧ лише перечитувала б ТЧ до
-        // бюджету (спека ядра §5.2, «стерта» поряд зі «скасована»).
-        waiting = entry
-      } else changed(entry)
+      if (entry.state === "queued")
+        settle(entry, entry.attempt, { kind: "erased" })
+      else changed(entry)
     }
-    // Після циклу: стерту відмову покриває й сусід іншого поля. До осідання
-    // тієї, що чекає ТЧ: вона стартувала, тож відмову забирає, доки в черзі.
+    // Після циклу: стерту відмову покриває й сусід іншого поля.
     supersede(object, key)
-    if (waiting !== undefined) {
-      settle(waiting, waiting.attempt, { kind: "erased" })
-      // Лише звільнення, без `advance`: стерто всю чергу, тож стартувати нікому,
-      // а стирання йде й у `commit` осідання читання, де старту запису не місце.
-      free(waiting, waiting.attempt)
-    }
     // Ключ стерто (права, `removed`): суд відкладеного запису втрачає сенс —
     // і в черзі без записів, що тримає лише суд.
     setJudge(object, key, queue, undefined)
@@ -1635,7 +1625,8 @@ export function createOverlay(deps: {
 
   /**
    * The cells of the entry against one row (`client-write.md` «`update`: база — клітинки й
-   * версія»): `diverged` — a cell not equal to the row; `checked` — every
+   * версія»): `diverged` — a cell not equal to the row,
+   * or a value of the row the catalog does not know; `checked` — every
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
    * nothing); the version and its epoch are the row's only when every cell is
    * checked, else the mutation's own.
@@ -1653,11 +1644,22 @@ export function createOverlay(deps: {
       version: entry.expectedVersion,
       epoch: entry.callEpoch,
     }
-    if (row === undefined || entry.cells.size === 0) return caller
+    if (row === undefined) return caller
+    // Рядок, старіший за версію викликача, — стан, якого вже немає: пакет за ним
+    // провів би документ, проведення якого тим часом скасовано. Номери різних
+    // епох не порівнянні, тож їх судить сервер: він відмовить за епохою.
+    if (entry.cells.size === 0)
+      return row.version < entry.expectedVersion &&
+        !differentEpochs(row.versionEpoch, entry.callEpoch)
+        ? caller
+        : { ...caller, row: row.values }
     let checked = 0
     for (const [field, cell] of entry.cells) {
       if (!Object.hasOwn(row.values, field) || !fresh(field)) continue
-      if (!equalValue(row.values[field], cell))
+      const value = row.values[field]
+      // Невідоме каталогу (`undefined`) не дорівнює нічому, навіть такій самій
+      // клітинці: за нею може стояти інше чуже значення.
+      if (value === undefined || !equalValue(value, cell))
         return { ...caller, diverged: true }
       checked++
     }
@@ -1667,8 +1669,13 @@ export function createOverlay(deps: {
       checked: true,
       version: row.version,
       epoch: row.versionEpoch ?? null,
+      row: row.values,
     }
   }
+
+  /** Чи бракує спробі підтвердженого рядка для клітинок або для складу пакета. */
+  const unread = (entry: JournalEntry, base: Base): boolean =>
+    !base.checked || (entry.overRow && base.row === undefined)
 
   /**
    * The base of an attempt against the confirmed row of the store
@@ -1714,10 +1721,9 @@ export function createOverlay(deps: {
    * Стани умов допуску запису для спроби ключа; судить їх лише
    * `admitWrite` (спека ядра §5.3 «Допуск запису»). `fresh` — новий запис
    * ключа, а не спроба запису, що вже в журналі; `diverged` —
-   * передперевірка бази на старті спроби; `unconfirmed` — дельта рядка,
-   * чию ТЧ ще не підтверджено (`defer`), тож розбіжності вона ще не
-   * судить; `holder` — спроба, що сама тримає ключ (повтор версійного
-   * шляху, старт дельти), тож ключ для неї не зайнятий.
+   * передперевірка бази на старті спроби; `holder` — спроба, що сама
+   * тримає ключ (повтор версійного шляху, звірка бази з перечитаним
+   * рядком), тож ключ для неї не зайнятий.
    */
   function judge(
     object: ObjectName,
@@ -1725,7 +1731,6 @@ export function createOverlay(deps: {
     attempt: {
       fresh?: Covering
       diverged?: boolean
-      unconfirmed?: boolean
       holder?: Attempt
     }
   ): WriteAnswer {
@@ -1744,48 +1749,11 @@ export function createOverlay(deps: {
       "journal-full": grows && count >= deps.journalMax,
       "key-busy": busy,
       "base-diverged": attempt.diverged ?? false,
-      "section-unconfirmed": attempt.unconfirmed ?? false,
     })
   }
 
   function send(entry: JournalEntry, attempt: Attempt, admitted: WriteAnswer) {
     const o = objectOf(entry.object)
-    const values = entry.values ?? {}
-    // Дріт (ADR-0096): `expectedValues` — клітинки рівно полів `values`
-    // (`baseValues` покривають кожне поле, інакше `update` кидає).
-    const expected = entry.based
-      ? { expectedValues: Object.fromEntries(entry.cells) }
-      : {}
-    // Локальний ключ слота кореня на дріт не йде: id кореня дає T3.
-    const operation = (): Operation =>
-      entry.delta !== undefined
-        ? deltaOperation(entry, attempt)
-        : entry.action === "create"
-          ? {
-              action: "create",
-              object: o.ref,
-              ...(entry.root ? {} : { id: entry.key }),
-              values,
-              ...(entry.creatorMember === undefined
-                ? {}
-                : { creatorMember: entry.creatorMember }),
-            }
-          : entry.action === "markDeletion"
-            ? {
-                action: "markDeletion",
-                object: o.ref,
-                id: entry.key,
-                expectedVersion: attempt.version,
-                mark: entry.mark!,
-              }
-            : {
-                action: "update",
-                object: o.ref,
-                id: entry.key,
-                expectedVersion: attempt.version,
-                values,
-                ...expected,
-              }
     // Позначений об'єкт запису не приймає (ядро даних «Звірка сумісності й
     // контракт сесії»): відмова без транспорту, і без `onStaleClient` —
     // відповіді сервера не було.
@@ -1814,7 +1782,26 @@ export function createOverlay(deps: {
     // не може сказати `not_applied` (`docs/architecture/client-write.md` «Помилки»).
     attempt.sent = true
     attempt.answered = undefined
-    source.run({ operation: operation(), epoch: attempt.epoch }).then(
+    // Склад — тут, за рядком старту спроби, тож власні записи, яких вона
+    // чекала, вже враховано.
+    const command = commandPackage({
+      action: entry.action,
+      object: o.ref,
+      // Локальний ключ слота кореня на дріт не йде: id кореня дає T3.
+      id: entry.root ? undefined : entry.key,
+      expectedVersion: entry.creates ? undefined : attempt.version,
+      values: headerOf(entry),
+      // Дріт (ADR-0096): `expectedValues` — клітинки рівно полів `values`
+      // (`baseValues` покривають кожне поле, інакше `update` кидає).
+      ...(entry.based
+        ? { expectedValues: Object.fromEntries(entry.cells) }
+        : {}),
+      creatorMember: entry.creatorMember,
+      tabularSections: entry.content?.tabularSections,
+      mark: entry.mark,
+      row: attempt.row,
+    })
+    source.run({ package: command, epoch: attempt.epoch }).then(
       (result) => {
         attempt.answered = result.ok ? "applied" : fateOf(result.error)
         onResult(entry, attempt, result)
@@ -1834,41 +1821,28 @@ export function createOverlay(deps: {
     )
   }
 
-  /**
-   * The wire of a line delta (`client-write.md` «Дельта ТЧ»): the full array of
-   * the section built at the start with `expectedVersion` = its
-   * `ownerVersion`; no `expectedValues` — CAS by fields does not cover lines.
-   */
-  function deltaOperation(entry: JournalEntry, attempt: Attempt): Operation {
-    // Порожній масив видалив би всі рядки ТЧ: без масиву старту — дефект.
-    if (attempt.lines === undefined)
-      throw new Error("a line delta is sent only with the array of its start")
-    return {
-      action: "update",
-      object: objectOf(entry.object).ref,
-      id: entry.key,
-      expectedVersion: attempt.version,
-      tabularSections: { [entry.delta!.section]: [...attempt.lines] },
-    }
-  }
-
   function onResult(
     entry: JournalEntry,
     attempt: Attempt,
     result: CoreRunResult,
     local = false
   ) {
-    const row = result.ok ? result.operations[0]!.row : undefined
     // unreachable: `null` дають лише операції без рядка, видимого клієнту
     // (`ROWLESS_OPERATIONS`), а журнал їх не будує.
-    if (row === null)
-      throw new Error("unreachable: the journal runs no rowless operation")
+    const rows = (result.ok ? result.operations : []).map(({ row }) => {
+      if (row === null)
+        throw new Error("unreachable: the journal runs no rowless operation")
+      return row
+    })
+    // У сховище йде лише рядок останньої операції: проміжного стану пакета
+    // вигляд не показує.
+    const row = rows.at(-1)
     // Ключ кореня — з відповіді, на кожному шляху осідання `ok` нижче.
     if (entry.root && result.ok) attempt.key = rootKeyOf(entry, result)
     if (result.ok)
       attempt.written = {
         before: result.operations[0]!.previousVersion,
-        after: result.operations[0]!.writtenVersion,
+        after: result.operations.map(({ writtenVersion }) => writtenVersion),
         epoch: result.epoch,
       }
     else attempt.refusal = result.error
@@ -1882,17 +1856,13 @@ export function createOverlay(deps: {
       fail(entry, attempt, result.error, local)
       return
     }
-    if (entry.delta !== undefined) {
-      ranDelta(entry, attempt, result, row)
-      return
-    }
-    if (entry.action === "create") {
+    if (entry.creates) {
       const ran = commit((writer) => {
         const shown = settleCreate(writer, entry, attempt, result, row)
         // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»).
         settle(entry, attempt, {
           kind: "ok",
-          rows: [shown],
+          rows: shown === undefined ? lastRow(attempt) : rows,
           writtenVersions: writtenBy(attempt),
         })
         release(entry, attempt)
@@ -1901,27 +1871,26 @@ export function createOverlay(deps: {
       return
     }
     const o = objectOf(entry.object)
-    const prior = storedValues(entry)
     // Рядок `run` — без лінивих колонок (`data-read.md` «Конверт і обробник»): змінене ліниве поле він не
     // підтверджує, тож власник отримує його з форми картки до осідання.
-    const lazy = o.lazyFields.some((f) => Object.hasOwn(entry.values ?? {}, f))
+    const lazy = o.lazyFields.some((f) => Object.hasOwn(headerOf(entry), f))
     const owned = () => (o.rows.get(entry.key)?.owners ?? 0) > 0
     let form: "list" | "card" | undefined
     let separate = false
     // Перечитування ключа без власника нічого не пише (`client-write.md` «Спроба й write-back»), тож
     // без значень з відповіді (немає `row` чи інша епоха) він осідає з
-    // `rows: [undefined]` без читання.
-    const unread = () => {
+    // `rows` без рядків без читання.
+    const withoutRow = () => {
       settle(entry, attempt, {
         kind: "ok",
-        rows: [undefined],
+        rows: lastRow(attempt),
         writtenVersions: writtenBy(attempt),
       })
       release(entry, attempt)
     }
     if (row === undefined) {
       if (!owned()) {
-        if (!commit(unread, tokenOf(attempt))) withdraw(entry, attempt)
+        if (!commit(withoutRow, tokenOf(attempt))) withdraw(entry, attempt)
         return
       }
       form = lazy ? "card" : "list"
@@ -1941,12 +1910,11 @@ export function createOverlay(deps: {
         )
         if (skipped.length > 0) {
           if (owned()) form = lazy ? "card" : "list"
-          else unread()
+          else withoutRow()
           return
         }
-        const own = { prior, values: row.values }
         if (defects.has("settle-separate-commit")) {
-          confirmed(entry, own)
+          confirmed(entry, row.values)
           separate = true
           return
         }
@@ -1954,9 +1922,9 @@ export function createOverlay(deps: {
         // ньому ж стартує наступна мутація ключа — з уже записаною базою.
         settle(entry, attempt, {
           kind: "ok",
-          rows: [marked(entry, attempt) ? undefined : row],
+          rows: marked(entry, attempt) ? lastRow(attempt) : rows,
           writtenVersions: writtenBy(attempt),
-          confirmed: own,
+          confirmed: row.values,
         })
         release(entry, attempt)
       }, tokenOf(attempt))
@@ -1968,7 +1936,7 @@ export function createOverlay(deps: {
         commit(() => {
           settle(entry, attempt, {
             kind: "ok",
-            rows: [marked(entry, attempt) ? undefined : row],
+            rows: marked(entry, attempt) ? lastRow(attempt) : rows,
             writtenVersions: writtenBy(attempt),
           })
           release(entry, attempt)
@@ -1977,13 +1945,13 @@ export function createOverlay(deps: {
       }
       if (form === undefined) return
     }
-    // unreachable: сюди доходять лише `update` і `markDeletion`, а `null`
+    // unreachable: сюди доходять лише дії над наявним рядком, а `null`
     // «після» дріт (`wireRunResultFor`) приймає лише для дій
     // `ACTIONS_WITHOUT_WRITTEN_VERSION`.
-    const version = row?.version ?? result.operations[0]!.writtenVersion
+    const version = row?.version ?? result.operations.at(-1)!.writtenVersion
     if (version === null)
       throw new Error("unreachable: the run left no written version")
-    reread(entry, attempt, form, { version, epoch: result.epoch }, prior)
+    reread(entry, attempt, form, { version, epoch: result.epoch })
   }
 
   /**
@@ -1995,8 +1963,7 @@ export function createOverlay(deps: {
     entry: JournalEntry,
     attempt: Attempt,
     form: "list" | "card",
-    unconfirmed: { version: number; epoch: string },
-    prior: Values | undefined
+    unconfirmed: { version: number; epoch: string }
   ) {
     deps.reread(entry.object, entry.key, {
       form,
@@ -2013,11 +1980,11 @@ export function createOverlay(deps: {
             : undefined
         settle(entry, attempt, {
           kind: "ok",
-          rows: [row],
+          rows: lastRow(attempt, row),
           writtenVersions: writtenBy(attempt),
           // Рядок перечитування підтверджує власний запис так само, як рядок
           // `run` (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): суд — по спорожнінні черги.
-          confirmed: row && { prior, values: row.values },
+          confirmed: row?.values,
         })
         release(entry, attempt)
       }),
@@ -2132,7 +2099,7 @@ export function createOverlay(deps: {
    */
   function rebase(entry: JournalEntry, attempt: Attempt, error: CommandError) {
     const lazy = objectOf(entry.object).lazyFields.some((f) =>
-      Object.hasOwn(entry.values ?? {}, f)
+      Object.hasOwn(headerOf(entry), f)
     )
     deps.reread(entry.object, entry.key, {
       form: lazy ? "card" : "list",
@@ -2149,7 +2116,7 @@ export function createOverlay(deps: {
         // Звірка — з рядком відповіді перечитування; без рядка — нічого не
         // звірено.
         const base =
-          entry.values === undefined ? undefined : answered(entry, outcome)
+          entry.content === undefined ? undefined : answered(entry, outcome)
         // Пара, а не номер: після відновлення бази рядок з рівною базою може
         // мати той самий номер в іншій епосі, і чесна правка мусить пройти.
         if (
@@ -2213,14 +2180,17 @@ export function createOverlay(deps: {
     // Ключ створення з id клієнта перечитується, хоч рядка в сховищі й
     // немає (`client-write.md` «Помилки»); ключ слота кореня — лише адреса в журналі: id кореня
     // невідомий, тож перечитувати нічого.
-    const rereads =
-      policy.reread && !entry.root && (owned || entry.action === "create")
+    const rereads = policy.reread && !entry.root && (owned || entry.creates)
     // Позначку `stale-client` наступник черги мусить побачити на своєму
     // старті (відмова без транспорту), тож ключ звільняється після неї.
     const marks = policy.stale && !local
     const { state } = policy
+    // До осідання: заміна відмови в ньому вже відпускає вміст ({@link forget}).
+    const lazy = objectOf(entry.object).lazyFields.some((f) =>
+      Object.hasOwn(headerOf(entry), f)
+    )
     const ran = commit((writer) => {
-      if (entry.action === "create") settleCreate(writer, entry, attempt)
+      if (entry.creates) settleCreate(writer, entry, attempt)
       settle(entry, attempt, { kind: "refused", state, error })
       // Без перечитування підтвердження наступник стартує в цьому ж `commit`.
       if (!rereads && !marks) release(entry, attempt)
@@ -2231,9 +2201,6 @@ export function createOverlay(deps: {
       commit(() => release(entry, attempt), session.token())
     }
     if (rereads) {
-      const lazy = objectOf(entry.object).lazyFields.some((f) =>
-        Object.hasOwn(entry.values ?? {}, f)
-      )
       // Наступник черги стартує в `commit` осідання перечитування чи на
       // його строку `REREAD_TIMEOUT_MS` (`client-write.md` «Черга ключа запису й доказ бази»).
       deps.reread(entry.object, entry.key, {
@@ -2262,13 +2229,9 @@ export function createOverlay(deps: {
     entry.statuses.clear()
     entry.error = undefined
     // Стертий запис не стартує (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): значень для `run` немає.
-    if (entry.values === undefined) {
+    if (entry.content === undefined) {
       // Вона вже не почнеться: виходить `dropped` з `data.mutation-erased`.
       settle(entry, attempt, { kind: "erased" })
-      return
-    }
-    if (entry.delta !== undefined) {
-      beginDelta(entry, attempt)
       return
     }
     const base = baseOf(entry)
@@ -2280,7 +2243,8 @@ export function createOverlay(deps: {
     // застаріла; рядок не підтверджено — немає, прихований, з позначкою епохи
     // чи новішої версії, іншої епохи чи поточна невідома) — спершу
     // перечитування ключа формою картки й звірка з його відповіддю.
-    if (admitted.answer === "start" && entry.based && !base.checked) {
+    // Те саме, коли від рядка залежить склад пакета.
+    if (admitted.answer === "start" && unread(entry, base)) {
       entry.state = "pending"
       queue.busy = attempt
       changed(entry)
@@ -2314,13 +2278,13 @@ export function createOverlay(deps: {
           withdraw(entry, attempt)
           return
         }
-        if (entry.values === undefined) {
+        if (entry.content === undefined) {
           settle(entry, attempt, { kind: "erased" })
           release(entry, attempt)
           return
         }
         const base = answered(entry, outcome)
-        if (!base.diverged && !base.checked) {
+        if (!base.diverged && unread(entry, base)) {
           settle(entry, attempt, {
             kind: "refused",
             state: "failed",
@@ -2338,295 +2302,15 @@ export function createOverlay(deps: {
     })
   }
 
-  /**
-   * Inside a `commit`: the start of a line delta (`client-write.md` «Дельта ТЧ»). The
-   * attempt holds the owner key and stays `pending`; the write admission
-   * defers it while «section confirmed before a write» stands, and only an
-   * own read that proves the section lets the pre-check of the line run
-   * (`deltaConfirmed`). An owner `removed`, or a section that cannot be
-   * confirmed — no held view, its pair purged — settles `conflict` without
-   * a `run`.
-   */
-  function beginDelta(entry: JournalEntry, attempt: Attempt) {
-    const header = objectOf(entry.object).rows.get(entry.key)
-    if (header?.removed !== undefined) {
-      refuseDelta(entry, attempt, OWNER_REMOVED)
-      return
-    }
-    const admitted = judge(entry.object, entry.key, {
-      holder: attempt,
-      unconfirmed: true,
-    })
-    // Закриття осідає спробу саме; позначений об'єкт — відмова без
-    // транспорту, як в `update`: ТЧ для неї не читається.
-    if (admitted.answer === "refuse") return
-    if (admitted.answer !== "defer") {
-      // Масиву немає: відмова з кодом осідає без транспорту (`send`).
-      proceed(
-        entry,
-        attempt,
-        {
-          diverged: false,
-          checked: false,
-          version: entry.expectedVersion,
-          epoch: entry.callEpoch,
-        },
-        admitted
-      )
-      return
-    }
-    entry.state = "pending"
-    queueFor(entry.object, entry.key).busy = attempt
-    changed(entry)
-    waitSection(entry, attempt)
-  }
-
-  /**
-   * Inside a `commit`: sets «section confirmed before a write» for the
-   * attempt — before its pre-check, or after its `run` committed (the
-   * re-read before the settle). The outcome comes in the
-   * flush of the deciding `commit`, or at once inside this one (the gate
-   * refuses the read): the journal is changed only in its own `commit` after
-   * it, never inside `done`.
-   */
-  function waitSection(entry: JournalEntry, attempt: Attempt) {
-    const { section } = entry.delta!
-    // Наслідок уже знято з вимогою: далі спробу осідає лише його `commit`
-    // (і скасування до нього — теж він).
-    let heard = false
-    const lift = deps.confirmSection(
-      entry.object,
-      entry.key,
-      section,
-      (outcome) => {
-        heard = true
-        attempt.lift = undefined
-        outbox.push(() => sectionSettled(entry, attempt, outcome))
-        queueMicrotask(sendQueued)
-      }
-    )
-    if (typeof lift === "function") {
-      if (!heard) attempt.lift = lift
-      return
-    }
-    // Перечитувати нічого: запис уже зафіксовано — осідає одразу.
-    if (attempt.ran !== undefined) {
-      finishDelta(entry, attempt)
-      return
-    }
-    refuseDelta(
-      entry,
-      attempt,
-      lift === "purged" ? OWNER_REMOVED : SECTION_UNCONFIRMED
-    )
-  }
-
-  /** The outcome of the section requirement, in a `commit` of the journal. */
-  function sectionSettled(
-    entry: JournalEntry,
-    attempt: Attempt,
-    outcome: SectionOutcome
-  ) {
-    commit(() => {
-      // Скасовано після наслідку (вимоги вже не було що знімати): осідання
-      // й ключ — тут. Закриття сюди не доходить: токен сесії недійсний.
-      if (!attempt.live) {
-        withdraw(entry, attempt)
-        return
-      }
-      // Повтор після `run`: успіх зафіксовано за будь-якого наслідку; ТЧ,
-      // якої не підтверджено, лишається `stale` (рядки старші за шапку).
-      if (attempt.ran !== undefined) {
-        finishDelta(entry, attempt)
-        return
-      }
-      if (entry.values === undefined) {
-        settle(entry, attempt, { kind: "erased" })
-        release(entry, attempt)
-        return
-      }
-      if (outcome === "gave-up") {
-        refuseDelta(entry, attempt, SECTION_UNCONFIRMED)
-        return
-      }
-      deltaConfirmed(entry, attempt)
-    }, session.token())
-  }
-
-  /**
-   * Inside a `commit`: the section is confirmed — the start pre-check of the
-   * delta. The lines and `expectedVersion` come from one entry of the
-   * section store: the full subset whose `ownerVersion` equals the confirmed
-   * header version, judged again now (a later answer of the deciding
-   * `commit` may have moved the header): not so — `conflict` without a
-   * `run`. Then the line: missing (`updateLine`, `removeLine`), present
-   * (`addLine`), or a cell not equal to it — `conflict` without a `run`;
-   * otherwise the full array with the delta goes with `ownerVersion`.
-   */
-  function deltaConfirmed(entry: JournalEntry, attempt: Attempt) {
-    const o = objectOf(entry.object)
-    const header = o.rows.get(entry.key)
-    if (header?.removed !== undefined) {
-      refuseDelta(entry, attempt, OWNER_REMOVED)
-      return
-    }
-    const subset = o.sections.get(entry.key, entry.delta!.section)
-    if (!sectionConfirmed(header, subset, session.versions.current())) {
-      refuseDelta(entry, attempt, SECTION_UNCONFIRMED)
-      return
-    }
-    const built = applyDelta(entry, subset)
-    attempt.lines = built.lines
-    const admitted = judge(entry.object, entry.key, {
-      diverged: built.error !== undefined,
-      holder: attempt,
-    })
-    proceed(
-      entry,
-      attempt,
-      {
-        diverged: built.error !== undefined,
-        checked: true,
-        version: subset.ownerVersion,
-        // Підтверджений набір епоху має: ТЧ, якої відповідь без епохи
-        // (репліка), пишеться з епохою вже підтвердженої шапки.
-        epoch: subset.versionEpoch,
-      },
-      admitted,
-      built.error
-    )
-  }
-
-  /**
-   * The delta over the full subset: the whole array to send, or the
-   * refusal of the pre-check. A line goes with its key and attributes; its
-   * owner and number are the server's (the array order gives the number).
-   */
-  function applyDelta(
-    entry: JournalEntry,
-    subset: SectionEntry
-  ):
-    | { lines: readonly Values[]; error?: undefined }
-    | {
-        lines: undefined
-        error: CommandError
-      } {
-    const { section, line } = entry.delta!
-    const values = entry.values!
-    const s = objectOf(entry.object).entry.tabularSections.find(
-      (t) => t.name === section
-    )!
-    // На дроті рядок — ключ і реквізити вставки: T3 звіряє рядок ТЧ з ключами
-    // вставки (`tabularSections.insert`), інакше — `stale-client`. Решту
-    // наявного рядка ядро бази зберігає саме: `UPDATE` рядка бере колонку, якої
-    // елемент не несе, з наявного рядка (`CASE WHEN x.e ? c THEN v.c ELSE r.c`,
-    // `compiler/catalog-command/units.ts`); власника й номер дає ядро.
-    const sent = sectionLineFields(s).map((f) => f.name)
-    const wire = (v: Values): Values =>
-      Object.fromEntries(
-        sent.filter((f) => Object.hasOwn(v, f)).map((f) => [f, v[f]])
-      )
-    const at = subset.lines.findIndex((l) => sameKey(l.key, line))
-    const lines = subset.lines.map((l) => wire(l.values))
-    switch (entry.action) {
-      case "addLine":
-        if (at >= 0) return { lines: undefined, error: LINE_PRESENT }
-        return { lines: [...lines, { ...values, [s.keyName]: line }] }
-      case "removeLine":
-        if (at < 0) return { lines: undefined, error: LINE_MISSING }
-        return { lines: lines.filter((_, i) => i !== at) }
-      default: {
-        if (at < 0) return { lines: undefined, error: LINE_MISSING }
-        const current = subset.lines[at]!.values
-        for (const [field, cell] of entry.cells)
-          if (!equalValue(current[field] ?? null, cell ?? null))
-            return { lines: undefined, error: BASE_DIVERGED }
-        return {
-          lines: lines.map((l, i) => (i === at ? { ...l, ...values } : l)),
-        }
-      }
-    }
-  }
-
-  /**
-   * A delta's `run` committed (`client-write.md` «Спроба й write-back»): the attempt settles
-   * only after the section is re-read — the same requirement «section
-   * confirmed», the one path of a section proof — and the header row of its
-   * answer goes through `writeBack` in that settle `commit` (`finishDelta`).
-   * It settles `ok` with whichever outcome (the write is committed); a
-   * section not re-read stays stale, its lines older than the header, and is
-   * no base of the next delta.
-   */
-  function ranDelta(
-    entry: JournalEntry,
-    attempt: Attempt,
-    result: Extract<CoreRunResult, { ok: true }>,
-    row: ServerRow | undefined
-  ) {
-    // Рядок шапки чекає осідання: запис підтвердженого рядка й зняття
-    // мутації — одне сповіщення (`client-write.md` «Спроба й write-back»), тож до нього кадр показує
-    // старий рядок з `pending`, а не рядок `run` з мутацією в журналі.
-    const answer = { row, epoch: result.epoch, prior: storedValues(entry) }
-    const ran = commit(() => {
-      attempt.ran = answer
-      waitSection(entry, attempt)
-    }, tokenOf(attempt))
-    if (!ran) withdraw(entry, attempt)
-  }
-
-  /**
-   * Inside a `commit`: the delta settles `ok`. The header row of its `run`
-   * goes through `writeBack` in this very `commit`, whatever the outcome of
-   * the section re-read (confirmed, budget spent, unreadable): the confirmed
-   * row and the removal of the mutation are one notification (`client-write.md`
-   * «Спроба й write-back»). `settled` carries the confirmed owner row of the store — the row of
-   * its `run` or the newer one the re-read brought; none when `writeBack`
-   * skipped the answer or a mark came since the start.
-   */
-  function finishDelta(entry: JournalEntry, attempt: Attempt) {
-    const ran = attempt.ran!
-    if (current === undefined)
-      throw new Error("a delta settles outside the settle commit")
-    const written =
-      ran.row !== undefined &&
-      current.writeBack(entry.object, [ran.row], ran.epoch, attempt.readEpoch)
-        .length === 0
-    const e = objectOf(entry.object).rows.get(entry.key)
-    const shown =
-      written &&
-      !marked(entry, attempt) &&
-      rowConfirmed(e, session.versions.current())
-    settle(entry, attempt, {
-      kind: "ok",
-      rows: [shown ? e.row : undefined],
-      writtenVersions: writtenBy(attempt),
-      confirmed: written
-        ? { prior: ran.prior, values: ran.row!.values }
-        : undefined,
-    })
-    release(entry, attempt)
-  }
-
-  /** Inside a `commit`: the delta settles `conflict` without a `run`. */
-  function refuseDelta(
-    entry: JournalEntry,
-    attempt: Attempt,
-    error: CommandError
-  ) {
-    settle(entry, attempt, { kind: "refused", state: "conflict", error })
-    release(entry, attempt)
-  }
-
   /** Inside a `commit`: the attempt after its base check — a conflict or its `run`. */
   function proceed(
     entry: JournalEntry,
     attempt: Attempt,
     base: Base,
-    admitted: WriteAnswer,
-    diverged: CommandError = BASE_DIVERGED
+    admitted: WriteAnswer
   ) {
     // Закриття осідає спробу саме; `queue` тут неможливий: ключ вільний чи
-    // тримає його ця спроба; `defer` дельти судить `beginDelta`.
+    // тримає його ця спроба.
     if (admitted.answer === "refuse") return
     if (
       admitted.answer === "refuse-state" &&
@@ -2635,13 +2319,14 @@ export function createOverlay(deps: {
       settle(entry, attempt, {
         kind: "refused",
         state: "conflict",
-        error: diverged,
+        error: BASE_DIVERGED,
       })
       release(entry, attempt)
       return
     }
     attempt.version = base.version
     attempt.epoch = base.epoch
+    attempt.row = entry.overRow ? base.row : undefined
     entry.state = "pending"
     queueFor(entry.object, entry.key).busy = attempt
     changed(entry)
@@ -2652,7 +2337,7 @@ export function createOverlay(deps: {
         e.row = {
           ...e.row,
           versionEpoch: heldEpoch(e.row.versionEpoch),
-          values: frozenValues({ ...e.row.values, ...entry.values }),
+          values: frozenValues({ ...e.row.values, ...headerOf(entry) }),
         }
     }
     dispatch(entry, attempt, admitted)
@@ -2675,7 +2360,7 @@ export function createOverlay(deps: {
         withdraw(entry, attempt)
         return
       }
-      if (entry.values !== undefined) {
+      if (entry.content !== undefined) {
         send(entry, attempt, admitted)
         return
       }
@@ -2711,7 +2396,13 @@ export function createOverlay(deps: {
       return now[name] === undefined ? undefined : act(entry, attempt)
     }
   }
-  const cancelOf = (entry: JournalEntry) => offered(entry, "cancel", cancel)
+  // Відповідь дії — чи вона подіяла: чинність виводить лише `offered`.
+  const effective =
+    (act: () => boolean | undefined): (() => boolean) =>
+    () =>
+      act() === true
+  const cancelOf = (entry: JournalEntry) =>
+    effective(offered(entry, "cancel", cancel))
 
   /**
    * The actions of a journal entry by its state and the row variant: every action of the state is a field, one that
@@ -2732,7 +2423,7 @@ export function createOverlay(deps: {
       if (removed || hidden) return { cancel }
       return {
         retry:
-          entry.values === undefined || !isRetryable(judged(entry.error!))
+          entry.content === undefined || !isRetryable(judged(entry.error!))
             ? undefined
             : offered(entry, "retry", retry),
         cancel,
@@ -2742,7 +2433,9 @@ export function createOverlay(deps: {
       removed || hidden
         ? { cancel: cancelOf(entry) }
         : { cancel: cancelOf(entry), overwrite: undefined },
-    unknown: (entry) => ({ dismiss: offered(entry, "dismiss", dismiss) }),
+    unknown: (entry) => ({
+      dismiss: effective(offered(entry, "dismiss", dismiss)),
+    }),
   }
 
   /** The actions of the entry's row of {@link actionTable} for `state`. */
@@ -2812,7 +2505,7 @@ export function createOverlay(deps: {
     let view = entry.carried.get(field)
     if (view !== undefined) return view
     const { state, attempt } = entry
-    const base = { id: attempt.id, value: entry.values?.[field] }
+    const base = { id: attempt.id, value: headerOf(entry)[field] }
     if (state === "queued" || state === "pending")
       view = Object.freeze({ ...base, state })
     else {
@@ -2820,8 +2513,8 @@ export function createOverlay(deps: {
       const field1 =
         entry.action === "update" &&
         entry.based &&
-        entry.values !== undefined &&
-        Object.keys(entry.values).length === 1
+        entry.content !== undefined &&
+        Object.keys(entry.content.values).length === 1
       const row = buildView(entry, false, false)
       if (!field1) {
         view = Object.freeze(
@@ -2870,15 +2563,16 @@ export function createOverlay(deps: {
   /**
    * `RowView.fields` of a key: every header field in
    * the values of a live entry of the key queue, carried by the newest such
-   * entry. Erased entries and line deltas carry no header field.
+   * entry. Erased entries carry no field.
    */
   function fieldsOf(
     queue: WriteQueue
   ): Readonly<Record<string, FieldMutation>> {
     const owners = new Map<string, JournalEntry>()
     for (const entry of queue.entries) {
-      if (entry.values === undefined || entry.delta !== undefined) continue
-      for (const field of Object.keys(entry.values)) owners.set(field, entry)
+      if (entry.content === undefined) continue
+      for (const field of Object.keys(entry.content.values))
+        owners.set(field, entry)
     }
     if (owners.size === 0) return NO_FIELD_MUTATIONS
     // Без прототипу (як `NO_FIELD_MUTATIONS`): ім'я реквізиту `constructor`
@@ -2892,17 +2586,14 @@ export function createOverlay(deps: {
    * «Скасувати» (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): the mutation leaves the journal; the cells and
    * the versions of the other mutations stay as they are.
    */
-  function cancel(entry: JournalEntry, attempt: Attempt) {
-    commit(() => {
+  function cancel(entry: JournalEntry, attempt: Attempt): boolean {
+    return commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
       leave(entry, "cancelled")
-      // Дельта, що чекає вимоги ТЧ, відповіді не дочекається: осідає й
-      // звільняє ключ скасування. Без вимоги її наслідок уже прозвучав, і
-      // спробу осідає `commit` того наслідку.
-      if (attempt.lift !== undefined) withdraw(entry, attempt)
       // Відмову розв'язано: відкладений суд власного запису (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»).
       if (queue !== undefined) judgeIfDone(entry.object, entry.key, queue)
+      forget(entry)
     }, session.token())
   }
 
@@ -2910,18 +2601,23 @@ export function createOverlay(deps: {
    * «Скасувати показ» of `unknown` (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): the mutation leaves the journal;
    * its `run` may have committed, so its base is handed to nobody.
    */
-  function dismiss(entry: JournalEntry, attempt: Attempt) {
-    commit(() => {
+  function dismiss(entry: JournalEntry, attempt: Attempt): boolean {
+    return commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
       leave(entry, "dismissed")
       if (queue !== undefined) judgeIfDone(entry.object, entry.key, queue)
+      forget(entry)
     }, session.token())
   }
 
   function retry(entry: JournalEntry, attempt: Attempt): Mutation | undefined {
     const admitted = judge(entry.object, entry.key, {})
     if (admitted.answer === "refuse") return undefined
+    // Власна відмова осіла, тож сама себе зайнятою не робить. Запис лишається з
+    // діями: коли та мутація осяде, «Повторити» подіє.
+    const busy = postBusy(entry.action, entry.object, entry.key)
+    if (busy !== undefined) return busy
     const next = newAttempt(entry)
     next.entry = entry
     commit(() => {
@@ -2944,12 +2640,11 @@ export function createOverlay(deps: {
   /**
    * The caller error of a name outside the catalog in `values`. The unknown
    * name is the caller's and is never repeated: `what` lists the attributes
-   * the object (or the section) declares. A name inside `creatorMember` is
-   * judged against the membership object: `membership` names it and lists
-   * its attributes instead.
+   * the object declares. A name inside `creatorMember` is judged against the
+   * membership object: `membership` names it and lists its attributes instead.
    */
   function unknownAttribute(
-    action: "create" | "update" | "addLine" | "updateLine" | "removeLine",
+    action: "create" | "update",
     object: Ident,
     attributes: readonly { readonly name: string }[],
     membership?: CatalogEntry
@@ -2993,262 +2688,232 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A line delta of a tabular section (`client-write.md` «Дельта ТЧ»): a mutation of
-   * the owner key through the one admission shell of the journal. Caller
-   * errors throw before the journal and the transport.
+   * Мутація наявного рядка: `update` або `post`, з полями чи без них. Поля пише
+   * `update` пакета, тож помилки викликача в них — помилки `update`.
    */
-  function lineDelta(
-    action: "addLine" | "updateLine" | "removeLine",
-    objectName: ObjectName,
-    owner: Key,
-    sectionName: string,
-    line: Key,
+  function save(
+    action: "update" | "post",
+    object: ObjectName,
+    key: Key,
     values: Values,
-    baseValues?: Values
+    options: UpdateOptions,
+    performed: boolean
   ): Mutation {
-    const o = objectOf(objectName)
-    const object = o.name
-    const on = ident(object)
-    const s = o.entry.tabularSections.find((t) => t.name === sectionName)
-    if (s === undefined)
-      throw new DataError(
-        "data.unknown-section",
-        what`${ident(action)} on ${on}: the section name is not a section of the object; sections: ${namesOf(o.entry.tabularSections)}`
-      )
-    const section = s.name
-    const sn = ident(section)
-    // Поля, які рядок бере: вставка — з `insert`, зміна — ще й з `update`.
-    const carried = new Set(sectionLineFields(s).map((f) => f.name))
-    const takes = s.attributes.filter(
-      (a) => carried.has(a.name) && (action !== "updateLine" || a.update)
+    const o = objectOf(object)
+    const on = ident(o.name)
+    const expectedVersion = (options as Partial<UpdateOptions> | undefined)
+      ?.expectedVersion
+    if (
+      typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1
     )
-    // Ключ рядка адресує `line`, а власник і номер рядка — серверні.
-    const reserved = [s.keyName, s.parentName, s.lineNumberName].find((f) =>
-      Object.hasOwn(values, f)
-    )
-    if (reserved !== undefined)
       throw new DataError(
-        "data.field-not-writable",
-        what`${ident(action)} on ${on}.${sn}: values name ${ident(reserved)}, the key, the owner or the number of a line; the line takes: ${namesOf(takes)}`
+        "data.version-required",
+        what`${ident(action)} on ${on} has no valid expectedVersion`
       )
-    // Поле, якого T3 не приймає на рядку (не вставки) чи не змінює в наявному
-    // рядку (не зміни), загубилось би мовчки або зробило б об'єкт
-    // несумісним: помилка викликача.
-    const writable = (f: string) => {
-      const a = s.attributes.find((x) => x.name === f)
-      return (
-        a === undefined ||
-        (carried.has(f) && (action !== "updateLine" || a.update))
-      )
-    }
-    const untaken = Object.keys(values).find((f) => !writable(f))
-    if (untaken !== undefined)
-      throw new DataError(
-        "data.field-not-writable",
-        what`${ident(action)} on ${on}.${sn}: values name ${knownField(s.attributes, untaken)}, which the line does not take; the line takes: ${namesOf(takes)}`
-      )
+    const callEpoch = callEpochOf(action, o, key, options)
+    // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
+    // транспорту, а не відмовою `settled`. Значення, що не кодується, —
+    // відмова `command.invalid` з `path` (`client-write.md` «Помилки»), її дає спроба.
     const mapped = operationToWire(index, {
       action: "update",
       object: o.ref,
-      id: owner,
-      expectedVersion: 1,
-      tabularSections: { [section]: [{ ...values, [s.keyName]: line }] },
+      id: key,
+      expectedVersion,
+      values,
     })
     if (!mapped.ok && "unknown" in mapped)
-      throw unknownAttribute(action, on, s.attributes)
-    if (action === "updateLine" && !baseCovers(values, baseValues))
+      throw unknownAttribute("update", on, o.entry.attributes)
+    refuseUnwritable("update", on, o.entry, values)
+    const baseValues = (options as Partial<UpdateOptions>).baseValues
+    const based = baseValues !== undefined
+    // Поле без клітинки не звірити й не покласти в `expectedValues`: така
+    // база — помилка викликача, до журналу й транспорту.
+    if (based && !baseCovers(values, baseValues))
       throw new DataError(
         "data.base-values-incomplete",
-        what`updateLine on ${on}.${sn}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
+        what`update on ${on}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
       )
-    // Неповний масив тихо видалив би незавантажені рядки: без повної
-    // підмножини й без вигляду, що її прочитає, — помилка розробника. Власник
-    // `removed` рядків не має: його дельта — `conflict` на старті.
-    if (
-      o.rows.get(owner)?.removed === undefined &&
-      !deps.sectionHeld(object, owner, section) &&
-      o.sections.get(owner, section)?.complete !== true
+    // Поле, рівне базі, — не правка: воно не йде за будь-якого стану черги,
+    // а попередник чи відмова того самого поля лишається зі своїм
+    // значенням (`client-write.md` «`update`: база — клітинки й версія»).
+    const sent: Values = Object.freeze(
+      based
+        ? Object.fromEntries(
+            Object.entries(values).filter(
+              ([f, value]) => !equalsBase(o, f, value, baseValues[f])
+            )
+          )
+        : { ...values }
     )
-      throw new DataError(
-        "data.tabular-incomplete",
-        what`${ident(action)} on ${on}.${sn} needs the full section, which is neither held nor complete`
-      )
-    const sent = Object.freeze({ ...values })
-    const delta: LineDelta = Object.freeze({ section, line })
+    // Слати нічого: до допуску, тож ні закрите ядро, ні повний журнал не
+    // відмовляють у тому, чого людина не міняла.
+    if (based && Object.keys(sent).length === 0)
+      return settledMutation(nextMutationId(), {
+        ok: true,
+        key,
+        rows: [undefined],
+        writtenVersions: [undefined],
+        versionEpoch: undefined,
+      })
+    // Стан запису — не помилка викликача: та сама форма відмови, що й від
+    // сервера (`settled` з `failed`), без журналу й транспорту.
     return admitNew({
       object,
-      key: owner,
+      key,
       action,
+      creates: false,
+      overRow: performed && readsRow(o.entry, action),
       root: false,
-      values: sent,
-      // Дріт дельти — масив з версією власника, без `expectedValues`, і без
-      // повтору версійного шляху (`docs/architecture/client-write.md` «Конфлікт»):
-      // клітинки є, а `based` — ні.
+      content: Object.freeze({ values: sent }),
+      based,
       cells: cellsOf(sent, baseValues),
-      delta,
-      // Версію дельти дає `ownerVersion` підтвердженої ТЧ на старті.
+      expectedVersion,
+      callEpoch,
+    })
+  }
+
+  /** Мутація, що створює рядок: `create` або `post` нового рядка. */
+  function insert(
+    action: "create" | "post",
+    object: ObjectName,
+    values: Values,
+    options: CreateOptions | undefined,
+    tabularSections: SectionLines | undefined
+  ): Mutation {
+    const o = objectOf(object)
+    const on = ident(o.name)
+    // Ознака кореня з власним ядром створення — з каталогу.
+    const root = o.entry.rootCreate === true
+    const creatorMember = (options as Partial<CreateOptions> | undefined)
+      ?.creatorMember
+    // `creatorMember` поза коренем з творцем — помилка викликача (`client-write.md`, «`create`»).
+    if (creatorMember !== undefined && o.entry.creatorMembership === undefined)
+      throw new DataError(
+        "data.creator-member-not-taken",
+        what`create on ${on}: the object takes no creatorMember`
+      )
+    const given = (options as Partial<CreateOptions> | undefined)?.key
+    // Інший регістр того самого UUID був би для клієнта іншим рядком, ніж
+    // той, що віддасть сервер.
+    if (given !== undefined && (root || !isRowKey(given)))
+      throw new DataError(
+        "data.create-key-invalid",
+        root
+          ? what`create on ${on} got a key, and the object is a scope kind root`
+          : what`create on ${on} got a key that is not a lowercase UUID`
+      )
+    // Без ключа викликача id генерує writer; у кореня — лише ключ слота
+    // журналу, на дріт не йде.
+    const key = given ?? crypto.randomUUID()
+    // Не черга: друга спроба після успіху першої лише дістала б `exists`, а
+    // викликач мав би дві мутації одного рядка.
+    if (given !== undefined && unsettledKey(object, key))
+      throw new DataError(
+        "data.create-key-busy",
+        what`create on ${on} got a key whose earlier mutation has not settled`
+      )
+    const mapped = operationToWire(index, {
+      action: "create",
+      object: o.ref,
+      ...(root ? {} : { id: key }),
+      values,
+      ...(creatorMember === undefined ? {} : { creatorMember }),
+    })
+    // Запис членства творця T3 звіряє з грантом вставки довідника членства
+    // так само, як `values` (`operationFits`): те саме правило.
+    const membership =
+      o.entry.creatorMembership === undefined
+        ? undefined
+        : index.byId.get(o.entry.creatorMembership)
+    if (!mapped.ok && "unknown" in mapped)
+      // Невідоме ім'я всередині `creatorMember` — з довідника членства,
+      // тож текст називає його, а не `values` кореня.
+      throw unknownAttribute(
+        "create",
+        on,
+        o.entry.attributes,
+        mapped.unknown.object === o.entry.creatorMembership
+          ? membership
+          : undefined
+      )
+    refuseUnwritable("create", on, o.entry, values)
+    if (creatorMember !== undefined && membership !== undefined)
+      refuseUnwritable("create", on, membership, creatorMember, "creatorMember")
+    const sent = Object.freeze({ ...values })
+    // У черзі чекає лише створення ключа, який ще перечитують після
+    // `unknown`: відмова осіла, а місце ключа зайняте.
+    return admitNew({
+      object,
+      key,
+      action,
+      creates: true,
+      root,
+      content: Object.freeze({ values: sent, tabularSections }),
+      creatorMember:
+        creatorMember === undefined
+          ? undefined
+          : Object.freeze({ ...creatorMember }),
+      // Версії в рядка ще немає: `create` її не шле.
       expectedVersion: 0,
     })
   }
 
-  return {
-    update(object, key, values, options) {
-      const o = objectOf(object)
-      const on = ident(o.name)
-      const expectedVersion = (options as Partial<UpdateOptions> | undefined)
-        ?.expectedVersion
-      if (
-        typeof expectedVersion !== "number" ||
-        !Number.isSafeInteger(expectedVersion) ||
-        expectedVersion < 1
+  /** `expectedVersion` виклику, який судить лише версія. */
+  function versionOf(
+    action: "markDeletion" | "unpost",
+    on: Ident,
+    options: MarkDeletionOptions
+  ): number {
+    const expectedVersion = (
+      options as Partial<MarkDeletionOptions> | undefined
+    )?.expectedVersion
+    if (
+      typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1
+    )
+      throw new DataError(
+        "data.version-required",
+        what`${ident(action)} on ${on} has no valid expectedVersion`
       )
-        throw new DataError(
-          "data.version-required",
-          what`update on ${on} has no valid expectedVersion`
-        )
-      const callEpoch = callEpochOf("update", o, key, options)
-      // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
-      // транспорту, а не відмовою `settled`. Значення, що не кодується, —
-      // відмова `command.invalid` з `path` (`client-write.md` «Помилки»), її дає спроба.
-      const mapped = operationToWire(index, {
-        action: "update",
-        object: o.ref,
-        id: key,
-        expectedVersion,
-        values,
-      })
-      if (!mapped.ok && "unknown" in mapped)
-        throw unknownAttribute("update", on, o.entry.attributes)
-      refuseUnwritable("update", on, o.entry, values)
-      const baseValues = (options as Partial<UpdateOptions>).baseValues
-      const based = baseValues !== undefined
-      // Поле без клітинки не звірити й не покласти в `expectedValues`: така
-      // база — помилка викликача, до журналу й транспорту.
-      if (based && !baseCovers(values, baseValues))
-        throw new DataError(
-          "data.base-values-incomplete",
-          what`update on ${on}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
-        )
-      // Поле, рівне базі, — не правка: воно не йде за будь-якого стану черги,
-      // а попередник чи відмова того самого поля лишається зі своїм
-      // значенням (`client-write.md` «`update`: база — клітинки й версія»).
-      const sent: Values = Object.freeze(
-        based
-          ? Object.fromEntries(
-              Object.entries(values).filter(
-                ([f, value]) => !equalsBase(o, f, value, baseValues[f])
-              )
-            )
-          : { ...values }
-      )
-      // Слати нічого: до допуску, тож ні закрите ядро, ні повний журнал не
-      // відмовляють у тому, чого людина не міняла.
-      if (based && Object.keys(sent).length === 0)
-        return settledMutation(nextMutationId(), {
-          ok: true,
-          key,
-          rows: [undefined],
-          writtenVersions: [undefined],
-          versionEpoch: undefined,
-        })
-      // Стан запису — не помилка викликача: та сама форма відмови, що й від
-      // сервера (`settled` з `failed`), без журналу й транспорту.
-      return admitNew({
-        object,
-        key,
-        action: "update",
-        root: false,
-        values: sent,
-        based,
-        cells: cellsOf(sent, baseValues),
-        expectedVersion,
-        callEpoch,
-      })
-    },
+    return expectedVersion
+  }
 
-    create(object, values, options) {
+  return {
+    update: (object, key, values, options, performed = false) =>
+      save("update", object, key, values, options, performed),
+
+    create: (object, values, options, tabularSections) =>
+      insert("create", object, values, options, tabularSections),
+
+    post: (object, key, values, options) =>
+      save("post", object, key, values, options, false),
+
+    postNew: (object, values, options, tabularSections) =>
+      insert("post", object, values, options, tabularSections),
+
+    unpost(object, key, options) {
       const o = objectOf(object)
-      const on = ident(o.name)
-      // Ознака кореня з власним ядром створення — з каталогу.
-      const root = o.entry.rootCreate === true
-      const creatorMember = (options as Partial<CreateOptions> | undefined)
-        ?.creatorMember
-      // `creatorMember` поза коренем з творцем — помилка викликача (`client-write.md`, «`create`»).
-      if (
-        creatorMember !== undefined &&
-        o.entry.creatorMembership === undefined
-      )
-        throw new DataError(
-          "data.creator-member-not-taken",
-          what`create on ${on}: the object takes no creatorMember`
-        )
-      // Id генерує writer; у кореня — лише ключ слота журналу, на дріт не йде.
-      const key = crypto.randomUUID()
-      const mapped = operationToWire(index, {
-        action: "create",
-        object: o.ref,
-        ...(root ? {} : { id: key }),
-        values,
-        ...(creatorMember === undefined ? {} : { creatorMember }),
-      })
-      // Запис членства творця T3 звіряє з грантом вставки довідника членства
-      // так само, як `values` (`operationFits`): те саме правило.
-      const membership =
-        o.entry.creatorMembership === undefined
-          ? undefined
-          : index.byId.get(o.entry.creatorMembership)
-      if (!mapped.ok && "unknown" in mapped)
-        // Невідоме ім'я всередині `creatorMember` — з довідника членства,
-        // тож текст називає його, а не `values` кореня.
-        throw unknownAttribute(
-          "create",
-          on,
-          o.entry.attributes,
-          mapped.unknown.object === o.entry.creatorMembership
-            ? membership
-            : undefined
-        )
-      refuseUnwritable("create", on, o.entry, values)
-      if (creatorMember !== undefined && membership !== undefined)
-        refuseUnwritable(
-          "create",
-          on,
-          membership,
-          creatorMember,
-          "creatorMember"
-        )
-      const sent = Object.freeze({ ...values })
-      // Ключ щойно згенерований, тож допуск його в чергу не ставить.
+      const expectedVersion = versionOf("unpost", ident(o.name), options)
       return admitNew({
         object,
         key,
-        action: "create",
-        root,
-        values: sent,
-        creatorMember:
-          creatorMember === undefined
-            ? undefined
-            : Object.freeze({ ...creatorMember }),
-        // Версії в рядка ще немає: `create` її не шле.
-        expectedVersion: 0,
+        action: "unpost",
+        creates: false,
+        root: false,
+        // Полів дія не несе, як і позначка.
+        content: NO_CONTENT,
+        expectedVersion,
+        callEpoch: callEpochOf("unpost", o, key, options),
       })
     },
 
     markDeletion(object, key, mark, options) {
       const o = objectOf(object)
       const on = ident(o.name)
-      const expectedVersion = (
-        options as Partial<MarkDeletionOptions> | undefined
-      )?.expectedVersion
-      if (
-        typeof expectedVersion !== "number" ||
-        !Number.isSafeInteger(expectedVersion) ||
-        expectedVersion < 1
-      )
-        throw new DataError(
-          "data.version-required",
-          what`markDeletion on ${on} has no valid expectedVersion`
-        )
+      const expectedVersion = versionOf("markDeletion", on, options)
       const callEpoch = callEpochOf("markDeletion", o, key, options)
       const mapped = operationToWire(index, {
         action: "markDeletion",
@@ -3260,34 +2925,19 @@ export function createOverlay(deps: {
       // Позначка не несе імен полів: гілка недосяжна, код для неї не потрібен.
       if (!mapped.ok && "unknown" in mapped)
         throw new Error("unreachable: markDeletion carries no field names")
-      // Позначка не несе полів: клітинок і бази немає, лише версія.
-      const sent = Object.freeze({})
       return admitNew({
         object,
         key,
         action: "markDeletion",
+        creates: false,
         root: false,
-        values: sent,
+        // Позначка не несе полів: клітинок і бази немає, лише версія.
+        content: NO_CONTENT,
         mark,
         expectedVersion,
         callEpoch,
       })
     },
-
-    addLine: (object, owner, section, line, values) =>
-      lineDelta("addLine", object, owner, section, line, values),
-    updateLine: (object, owner, section, line, values, options) =>
-      lineDelta(
-        "updateLine",
-        object,
-        owner,
-        section,
-        line,
-        values,
-        (options as Partial<UpdateLineOptions> | undefined)?.baseValues
-      ),
-    removeLine: (object, owner, section, line) =>
-      lineDelta("removeLine", object, owner, section, line, {}),
 
     mutationOf(object, key, e) {
       const entry = shownEntry(object, key)
@@ -3320,7 +2970,7 @@ export function createOverlay(deps: {
         const inPair =
           queue.entries.some(
             (entry) =>
-              entry.values !== undefined &&
+              entry.content !== undefined &&
               !entry.root &&
               (entry.attempt.scope === undefined ||
                 entry.attempt.scope === scope)
@@ -3344,15 +2994,19 @@ export function createOverlay(deps: {
       })
       // Вихід — помилка закриття і для відмови, що чекала в журналі: її
       // `result` лишається давньою відмовою сервера (`dropped`).
-      for (const entry of entriesOf())
+      for (const entry of entriesOf()) {
         recordExit(entry.attempt.outside, {
           state: "dropped",
           error: errorOf(entry.attempt),
         })
+        entry.content = undefined
+      }
       for (const attempt of [...unsettled]) {
         const error = errorOf(attempt)
         recordExit(attempt.outside, { state: "dropped", error })
         attempt.resolve({ ok: false, error })
+        // Скасованої в польоті в журналі вже немає, а вміст вона ще тримала.
+        if (attempt.entry !== undefined) attempt.entry.content = undefined
       }
       journal.clear()
       count = 0
@@ -3368,6 +3022,8 @@ export function createOverlay(deps: {
 
     ownPending: (object, key) => pending(queueOf(object, key)),
 
+    contents: () => [...entriesOf()].map((entry) => () => entry.content),
+
     entries: () =>
       [...entriesOf()].map((entry) => ({
         object: entry.object,
@@ -3375,7 +3031,7 @@ export function createOverlay(deps: {
         id: entry.attempt.id,
         policy: entry.policy,
         state: entry.state,
-        erased: entry.values === undefined,
+        erased: entry.content === undefined,
       })),
   }
 }

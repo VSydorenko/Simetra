@@ -1,0 +1,288 @@
+import {
+  createElement,
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react"
+import { useCan, useRow, useRows, type CanAnswer } from "simetra/data/react"
+import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
+import type { MessageKey } from "simetra/ui/model"
+import { useCatalogIndex } from "../catalog"
+import { useTexts } from "../messages"
+import { Button } from "../primitives/button"
+import { Combobox, ComboboxList, ComboboxStatus } from "../primitives/combobox"
+import type { FieldControl } from "../primitives/field"
+import { refLabel, type HostTarget } from "./ref-label"
+import { refPresentation } from "./ref-presentation"
+import {
+  pickableTarget,
+  refQuery,
+  refRowTest,
+  type RefQuery,
+  type RowScope,
+} from "./ref-search"
+
+/** Пауза в наборі, після якої текст іде в умову запиту. */
+const TYPING_PAUSE_MS = 250
+
+export interface RefFieldProps extends FieldControl {
+  attribute: CatalogEntryAttribute
+  value: unknown
+  onChange(value: string | null): void
+  disabled?: boolean
+  rowScope?: RowScope | null
+  /** Under `"reading"` the field shows no key and reads nothing itself. */
+  target?: HostTarget
+  /** What stands in place of the field when the target cannot be picked. */
+  shown: ReactNode
+}
+
+/** A reference to one object: typing finds the row of the target. */
+export function RefField({ shown, ...props }: RefFieldProps): ReactNode {
+  const entry = pickableTarget(props.attribute, useCatalogIndex())
+  return entry === undefined
+    ? shown
+    : createElement(RefPicker, { ...props, entry })
+}
+
+function RefPicker({
+  entry,
+  attribute,
+  value,
+  onChange,
+  disabled,
+  rowScope,
+  target,
+  ...control
+}: Omit<RefFieldProps, "shown"> & { entry: CatalogEntry }): ReactElement {
+  const { key, label, right } = useRefLabel(
+    entry,
+    attribute,
+    value,
+    rowScope,
+    target
+  )
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState<string | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  // Повтор читання стоїть у переліку, а клавіатура людини — у полі.
+  const retry = useRef<(() => void) | null>(null)
+  return createElement(Combobox, {
+    ...control,
+    inputRef: input,
+    name: attribute.name,
+    "data-field": attribute.name,
+    disabled,
+    value: key,
+    text: typed ?? label,
+    open,
+    onOpenChange: (next) => {
+      setOpen(next)
+      if (!next) setTyped(null)
+    },
+    onType: setTyped,
+    onIdleEnter: () => {
+      retry.current?.()
+      return retry.current !== null
+    },
+    onChoose: (next) => {
+      // Колонка NOT NULL порожнього не вміщає: вибір лишається.
+      if (next === null && attribute.notNull === true) return false
+      onChange(next)
+      return true
+    },
+    // Вигляд цілі є, лише поки перелік відкрито.
+    children: open
+      ? createElement(Matches, {
+          attribute,
+          entry,
+          rowScope,
+          text: typed ?? "",
+          right,
+          input,
+          retry,
+        })
+      : null,
+  })
+}
+
+/**
+ * The text of the chosen row of `entry`: the presentation of its live row, the
+ * key when there is no such row or no right to read it, and an empty text while
+ * the row is being read.
+ */
+export function useRefLabel(
+  entry: CatalogEntry,
+  attribute: CatalogEntryAttribute,
+  value: unknown,
+  rowScope: RowScope | null | undefined,
+  target: HostTarget | undefined
+): { key: string | null; label: string; right: CanAnswer } {
+  const object = `${entry.kind}.${entry.name}`
+  const key = typeof value === "string" && value !== "" ? value : null
+  // Скоуп рядка уточнює право лише там, де ціль ним і звужено.
+  const right = useCan("read", object, {
+    scope:
+      attribute.ref?.crossScope !== true &&
+      rowScope?.kind === entry.scopeKindName
+        ? rowScope?.value
+        : undefined,
+  })
+  const readable = right === "allowed" || right === "server-decides"
+  // Підпис — лише з живого рядка: власної копії поле не тримає, бо вона
+  // пережила б втрату доступу.
+  const given =
+    target !== "reading" && target != null && target.key === key
+      ? target
+      : undefined
+  const card = useRow({
+    object,
+    id: given === undefined && readable && target !== "reading" ? key : null,
+  })
+  // Поки ціль читається, ключа людині не видно.
+  const reading =
+    given === undefined &&
+    (target === "reading" ||
+      right === "awaiting-snapshot" ||
+      (card.status === "loading" && card.row === undefined))
+  const label =
+    key === null
+      ? ""
+      : refLabel(key, reading ? "reading" : (given ?? card.row ?? null), entry)
+  return { key, label, right }
+}
+
+interface MatchesProps {
+  attribute: CatalogEntryAttribute
+  entry: CatalogEntry
+  rowScope: RowScope | null | undefined
+  text: string
+  /** The input of the field: the focus returns there from the list. */
+  input: RefObject<HTMLInputElement | null>
+  /** What `Enter` in the input does while the matches could not be read. */
+  retry: RefObject<(() => void) | null>
+}
+
+function Matches({
+  right,
+  ...props
+}: MatchesProps & { right: CanAnswer }): ReactElement {
+  const said = (key: MessageKey) =>
+    createElement(ComboboxStatus, null, createElement(Said, { said: key }))
+  if (right === "denied") return said("ref.denied")
+  if (right === "awaiting-snapshot") return said("state.loading")
+  const base = refQuery(props.attribute, props.entry, props.rowScope, "")
+  return base.state === "query"
+    ? createElement(Found, { ...props, base })
+    : said("ref.unknownScope")
+}
+
+function Said(props: { said: MessageKey }) {
+  return useTexts().message(props.said)
+}
+
+function Found({
+  attribute,
+  entry,
+  rowScope,
+  text,
+  input,
+  retry,
+  base,
+}: MatchesProps & {
+  base: Extract<RefQuery, { state: "query" }>
+}): ReactElement {
+  /** Текст, який стоїть в умові вигляду; перший вигляд — без тексту. */
+  const [sent, setSent] = useState("")
+  const judged = refQuery(attribute, entry, rowScope, text)
+  const asked = refQuery(attribute, entry, rowScope, sent)
+  const { where, orderBy } = asked.state === "query" ? asked : base
+  // Шукає сервер, хоч яка стратегія довідника: стратегія в поля одна.
+  const result = useRows({
+    object: `${entry.kind}.${entry.name}`,
+    where,
+    orderBy,
+    residency: "window",
+  })
+  // Тексту, якого колонка не вміщає, не шлемо: вигляд лишається чинним.
+  const next = judged.state === "query" ? text : sent
+  useEffect(() => {
+    if (next === sent) return
+    const timer = setTimeout(() => setSent(next), TYPING_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [next, sent])
+
+  // Поки на чинний текст немає відповіді, не пропонується нічого: стрілка з
+  // Enter вибрали б збіг попереднього тексту.
+  const sending = judged.state === "query" && sent !== text
+  // Складу вигляду поле не довіряє: рядок, що вийшов із фільтра, стоїть у
+  // ньому й далі.
+  const offerable = refRowTest(attribute, entry, rowScope)
+  // Місце пункту — місце рядка у вигляді, разом із відсіяними: підсвітка
+  // тримає місце, тож зсув віддав би її й `Enter` іншому рядку.
+  const rows =
+    judged.state === "query" && !sending
+      ? result.rows.flatMap((row, index) =>
+          offerable(row) ? [{ row, index }] : []
+        )
+      : []
+
+  let said: MessageKey | undefined
+  if (result.status === "purged") said = "state.purged"
+  else if (judged.state === "noMatches") said = "ref.noMatches"
+  else if (sending) said = "state.loading"
+  else if (result.status === "error") said = "ref.failed"
+  else if (rows.length > 0) said = undefined
+  else if (result.status !== "ready") said = "state.loading"
+  // Сервер ріже сторінку лише до непорожнього префікса: порожня — це все.
+  else said = "ref.noMatches"
+
+  const failed = said === "ref.failed"
+  const refresh = result.refresh
+  useEffect(() => {
+    if (!failed) return
+    retry.current = refresh
+    return () => {
+      retry.current = null
+    }
+  }, [failed, refresh, retry])
+
+  return createElement(
+    Fragment,
+    null,
+    createElement(
+      ComboboxStatus,
+      null,
+      said === undefined ? null : createElement(Said, { said }),
+      said === "ref.failed"
+        ? createElement(Retry, {
+            retry: () => {
+              // Кнопка зникає разом зі збоєм, і фокус упав би на `body`.
+              input.current?.focus()
+              result.refresh()
+            },
+          })
+        : null
+    ),
+    createElement(ComboboxList, {
+      items: rows.map(({ row, index }) => ({
+        index,
+        value: row.key,
+        label: refPresentation(row, entry),
+      })),
+    })
+  )
+}
+
+function Retry(props: { retry: () => void }) {
+  const { message } = useTexts()
+  return createElement(
+    Button,
+    { onClick: props.retry },
+    message("action.retry")
+  )
+}

@@ -6,7 +6,9 @@ export {
   type ColumnTypeForm,
 } from "./pg-types"
 export {
+  dateInZone,
   periodFrom,
+  qualifiedDayStartFrom,
   qualifiedPeriodFrom,
   truncatedPeriodExpression,
   type PeriodUnit,

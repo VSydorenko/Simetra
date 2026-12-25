@@ -117,7 +117,8 @@ interface Anchors {
   readonly subset: {
     file: string
     iface: string
-    fields: readonly string[]
+    /** Поле `iface`; пара `[інтерфейс, ім'я]` — поле, оголошене в базовому. */
+    fields: readonly (string | readonly [string, string])[]
     seam: string
     /**
      * Помічники шва: їхні виклики — лише в шві чи в них самих. Ім'я — функція
@@ -253,12 +254,13 @@ function analyze(
   )
   for (const s of helperSymbols) protectedKind.set(declOf(s)!, "seam")
   const fieldDecls = new Set(
-    A.subset.fields.flatMap((f) =>
-      named([
-        `${A.subset.iface}.${f}`,
-        memberOf(A.subset.file, A.subset.iface, f),
+    A.subset.fields.flatMap((f) => {
+      const [iface, field] = typeof f === "string" ? [A.subset.iface, f] : f
+      return named([
+        `${iface}.${field}`,
+        memberOf(A.subset.file, iface, field),
       ]).map(declOf)
-    )
+    })
   )
   const passSymbols = new Set(
     named(
@@ -1078,7 +1080,14 @@ const REAL: Anchors = {
     iface: "Subset",
     // Строк, доказ і зняття вимоги — у записі цілі:
     // їх пише лише перехід `settleFlight`, а його кличе лише шов.
-    fields: ["loaded", "status", "error", "needsRefresh", "hasNewRows"],
+    fields: [
+      // Спільні з виглядом результату.
+      ["HeldView", "loaded"],
+      ["HeldView", "status"],
+      ["HeldView", "error"],
+      "needsRefresh",
+      "hasNewRows",
+    ],
     seam: "settleTarget",
     helpers: [[at("sync/target-state.ts"), "settleFlight"]],
   },
@@ -1142,30 +1151,16 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "нове відкриття `purged` дією користувача: помилка до втрати доступу не його",
   "subsets.ts::load field:status":
     "початок завантаження (`loading`/`refreshing`) у `commit` старту, до відповіді",
-  "subsets.ts::attempt field:status":
-    "межа відкинутих після проходу: `command.unavailable` у власному `commit` після області запису",
-  "subsets.ts::attempt field:error":
-    "межа відкинутих після проходу: код `EPOCH_UNAVAILABLE`",
-  "subsets.ts::hook:discarded field:status":
-    "відкинута відповідь за межею: `error` у гачку `discarded` кроку 4",
-  "subsets.ts::hook:discarded field:error":
-    "відкинута відповідь за межею: `EPOCH_UNAVAILABLE` у гачку `discarded`",
-  "writer.ts::hook:discarded field:status":
-    "відкинута відповідь системного перечитування за межею",
-  "writer.ts::hook:discarded field:error":
-    "відкинута відповідь системного перечитування за межею: `EPOCH_UNAVAILABLE`",
-  "writer.ts::revalidateViews field:status":
-    "межа відкинутих після проходу пачки: `error` у власному `commit` після області запису",
-  "writer.ts::revalidateViews field:error":
-    "межа відкинутих після проходу пачки: `EPOCH_UNAVAILABLE`",
+  "subsets.ts::hideResult field:loaded":
+    "втрата права на регістр: рядки прибрано, вигляд знову нічого не прочитав; це подія прав, а не осідання відповіді",
+  "subsets.ts::hideResult field:status":
+    "втрата права на регістр: `loading` до наступного читання",
+  "subsets.ts::hideResult field:error":
+    "втрата права на регістр: помилка належала читанню зі старими правами",
   "writer.ts::markViews field:needsRefresh":
     "`Writer.markViews` — позначка механізму свіжості від приймача й хвилі, не відповідь читання",
   "writer.ts::markViews field:hasNewRows":
     "`Writer.markViews` — банер нових рядків, позначка приймача",
-  "writer.ts::judgeOwnRow field:needsRefresh":
-    "власний підтверджений запис змінив поле сортування: рядок на місці з банером (client-data.md «Стани рядка й правило стабільності»), суд по спорожнінні черги ключа, не відповідь читання",
-  "writer.ts::.write field:needsRefresh ×2":
-    "замикання запису читача (крок 5): банер зміни складу, клітинка `setsBanners` виду польоту",
   "writer.ts::.write field:hasNewRows ×3":
     "замикання запису читача (крок 5): банер нових рядків, клітинка `setsBanners` виду польоту",
   // ---- Запис цілі поза переходом.
@@ -1178,6 +1173,8 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "запис власної мутації (`core.commit`) прибирає рядки без власника сам; це не осідання читання",
   "core.ts::hydrate sweep":
     "гідратація знімка `ssr.ts` — знімок, не відповідь читання",
+  "core.ts::refuse sweep":
+    "відмова каналу прибирає рядки пари й результати регістрів — не відповідь читання",
   "core.ts::replaceRights sweep":
     "заміна знімка прав — не відповідь читання виду",
   "core.ts::staleClient sweep":
@@ -1186,6 +1183,10 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "гідратація: знімок судить власну епоху одним `acceptEpoch`, проходу в нього немає",
   "writer.ts::apply accept":
     "внутрішня брама `Writer.apply`, яку лишає §3 спеки ядра (SK-5 дає єдину форму брами): приймач гейтить двічі",
+  "subsets.ts::failView field:status":
+    "єдине місце, що ставить вигляду помилку: його кличе шов, а поза швом — межа відкинутих (`EPOCH_UNAVAILABLE`)",
+  "subsets.ts::failView field:error":
+    "єдине місце, що ставить вигляду помилку, разом із її власником (`errorOfPage`)",
 }
 
 function realProgram() {

@@ -96,6 +96,12 @@ export interface ModelAttempt {
   purged: boolean
   /** What the model's server answered: `ok` or the refusal code. */
   answer?: "ok" | CommandError["code"]
+  /**
+   * Довжина журналу читань у мить, коли минула межа часу запису: записи
+   * осідають одним ходом, тож перечитування ключа стає в журнал раніше, ніж
+   * модель чує осідання.
+   */
+  expiredFrom?: number
   /** The model clock when the model heard `settled` (Ж4 «поступ»). */
   settledAt?: number
   /** The confirming re-read its refusal sets (`client-write.md` «Черга ключа запису й доказ бази»), as the model sees it. */
@@ -239,11 +245,19 @@ const emptyWriteCounters = () => ({
   /** Fields equal to their base a judged `noop` or `run` left out. */
   discarded: 0,
   secondRuns: 0,
+  /** An own `create` with the key of a settled one that gave no `ok`. */
+  createdAgain: 0,
+  /** The same over an attempt not settled yet: refused as a caller error. */
+  createBusy: 0,
   /** A cell judged equal to a base a refused edit handed over, not the caller's. */
   baseHanded: 0,
   /** A refused edit judged out of the journal since its settle: a newer one covers it. */
   leftOnSettle: 0,
   fieldsRefusals: 0,
+  /** Writes past their deadline; of them the server committed late or refused. */
+  pastDeadline: 0,
+  lateCommitted: 0,
+  lateRefused: 0,
   journalFull: 0,
   localJudged: 0,
   localUnjudged: 0,
@@ -452,6 +466,8 @@ export function createWriteModel(deps: WriteModelDeps) {
       // Осідання — мить передачі. Стирання в тому ж кроці — до нього: стерту
       // відмову покрила саме ця мутація, доки ще стояла в журналі.
       deps.dateErasures()
+      // Разом зі стиранням, якого в журналі ядра вже не видно.
+      syncErasable()
       syncReplaced()
       judgeSettled(attempt, result, at)
       noteReread(attempt, result)
@@ -504,7 +520,6 @@ export function createWriteModel(deps: WriteModelDeps) {
         return c.key
       },
       method: c.action,
-      line: undefined,
       values: c.values,
       base: c.baseValues,
       status: () => statusOf(current(c)),
@@ -589,7 +604,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     const based = attempt.call?.baseValues !== undefined
     if (!setsReread(result.error.code, based, attempt.runs)) return
     attempt.reread = {
-      from: deps.logLength(),
+      from: attempt.expiredFrom ?? deps.logLength(),
       until: deps.now() + REREAD_TIMEOUT_MS,
       owned: deps.rowsOf(attempt.key).length > 0,
       closed: false,
@@ -664,10 +679,11 @@ export function createWriteModel(deps: WriteModelDeps) {
   ): WriteCall => {
     syncErasable()
     if (given.action === "create") {
-      // Власний `create`: ключа ще немає — id дає ядро, модель
-      // бере його з `run`. Скоуп старту — поле скоупу значень (рядка у
-      // сховищі нема), як `startScope` ядра.
-      given = { ...given, key: `${NEW_KEY}${calls.length}` }
+      // Власний `create` без ключа викликача: id дає ядро, модель бере його
+      // з `run`. Скоуп старту — поле скоупу значень (рядка у сховищі нема),
+      // як `startScope` ядра.
+      if (given.key === "")
+        given = { ...given, key: `${NEW_KEY}${calls.length}` }
       attempt.key = given.key
       attempt.scope = attempt.startScope = createScope(given.values)
     }
@@ -716,6 +732,41 @@ export function createWriteModel(deps: WriteModelDeps) {
     calls.push(made)
     bases.calling(edit(made))
     return made
+  }
+
+  /**
+   * The key to create again with: the one of the last own `create`, unless it
+   * settled `ok`; `""` — no such call. While its attempt has not settled, `create` with it is a
+   * caller error that changes nothing (`client-write.md` «`create`»): judged
+   * here, then `undefined`.
+   */
+  const keyAgain = (create: (key: Key) => unknown): Key | undefined => {
+    const last = calls.filter((c) => c.action === "create").at(-1)
+    if (last === undefined || last.key.startsWith(NEW_KEY)) return ""
+    if (current(last).result?.ok === true || deps.closed()) return ""
+    const { key } = last
+    const own = calls.filter((c) => c.key === key).flatMap((c) => c.attempts)
+    if (own.every((a) => a.result !== undefined)) {
+      writeCounters.createdAgain++
+      return key
+    }
+    const was = ids()
+    let thrown: unknown
+    try {
+      create(key)
+    } catch (error) {
+      thrown = error
+    }
+    if (
+      !(thrown instanceof DataError) ||
+      thrown.code !== "data.create-key-busy" ||
+      ids() !== was
+    )
+      deps.violation(
+        `${key}: Ж4: a create over an unsettled attempt of the key is not data.create-key-busy`
+      )
+    writeCounters.createBusy++
+    return undefined
   }
 
   /** The start scope of an own `create`: the scope field of its values (the core's `startScope`). */
@@ -941,7 +992,13 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /** The port received a `run`: it is bound later, in the order of arrival. */
   const arrive = (request: ArrivedRun["request"]): ArrivedRun => {
-    const decoded = operationFromWire(deps.index, request.operation)
+    // `run` приходить посеред кроку: стирання, яке ядро вже зробило, датується
+    // до звірки журналу, інакше стерту відмову модель вважала б загубленою.
+    deps.dateErasures()
+    const decoded = operationFromWire(
+      deps.index,
+      (request.batch ?? [request.operation])[0]!
+    )
     const operation = decoded.ok ? decoded.value : undefined
     const key =
       operation !== undefined && "id" in operation ? operation.id : undefined
@@ -1475,6 +1532,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     )
   }
 
+  /** Ключі, чийого рядка не мала відповідь цього кроку ({@link mayErase}). */
+  const answeredNoRow = new Set<Key>()
+
   /**
    * A repeated answer «no row» for a `removed` slot erases the whole key
    * queue (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»); which answer reached the store — a discarded one too — the
@@ -1497,8 +1557,17 @@ export function createWriteModel(deps: WriteModelDeps) {
           // Стерту відмову покриває новіша: у журналі ядра її вже немає.
           (inCore.has(current(c).id) || erasedNow(c) || refusedInJournal(c))
       )
+      // Стерта відмова могла вийти з журналу разом із новішою, що її покрила:
+      // сліду в журналі ядра тоді немає. Доказ — сама відповідь без рядка ключа
+      // за цей крок, а не зникнення відмови: без відповіді воно лишається вадою.
+      const gone = (c: WriteCall) =>
+        answeredNoRow.has(key) &&
+        refusedInJournal(c) &&
+        !inCore.has(current(c).id) &&
+        calls.some((n) => n.key === key && n.seq > c.seq)
       const hit = episode.filter(
-        (c) => inCore.get(current(c).id)?.erased === true || erasedNow(c)
+        (c) =>
+          inCore.get(current(c).id)?.erased === true || erasedNow(c) || gone(c)
       )
       if (hit.length === 0) continue
       writeCounters.removedErasures++
@@ -1516,12 +1585,14 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /** The slot is no longer `removed`: its episode is over, erasure is strict again. */
   const endErasable = () => {
+    answeredNoRow.clear()
     for (const c of calls)
       if (c.erasable && !deps.removed(c.key)) c.erasable = false
   }
 
   /** The key is `removed` in the store: its queue may be erased again (`erasable`). */
-  const mayErase = (key: Key) => {
+  const mayErase = (key: Key, noRow: boolean) => {
+    if (noRow) answeredNoRow.add(key)
     for (const c of calls) if (c.key === key && withFields(c)) c.erasable = true
   }
 
@@ -1573,10 +1644,7 @@ export function createWriteModel(deps: WriteModelDeps) {
    * An own `update` or `markDeletion` settled `ok`: its row is the last
    * confirmed row of the key (the `run` answer or the confirmation re-read).
    * `undefined` — the model does not see it: a cancelled attempt, a row the
-   * mark of the key hid, a re-read without a row. Line deltas (`client-write.md` «Дельта ТЧ», the
-   * header of their answer) are not modelled here: the write profile makes no
-   * line call yet; the step that adds one records its confirmation too, or
-   * the base of the queue run diverges from the core's `confirmed()`.
+   * mark of the key hid, a re-read without a row.
    */
   const noteOwnConfirm = (
     attempt: ModelAttempt,
@@ -1662,13 +1730,17 @@ export function createWriteModel(deps: WriteModelDeps) {
       ownErased = new Set()
       return taken
     },
+    keyAgain,
     callsOf: (key: Key) => calls.filter((c) => c.key === key),
     /** The number of calls the model recorded. */
     callCount: () => calls.length,
-    /** The keys of own `create` calls the core already gave. */
-    ownKeys: () =>
-      calls
-        .filter((c) => c.action === "create" && !c.key.startsWith(NEW_KEY))
-        .map((c) => c.key),
+    /** The keys of own `create` calls the core already gave, each once. */
+    ownKeys: () => [
+      ...new Set(
+        calls
+          .filter((c) => c.action === "create" && !c.key.startsWith(NEW_KEY))
+          .map((c) => c.key)
+      ),
+    ],
   }
 }

@@ -8,15 +8,17 @@ import type {
 import {
   MARK_COLUMN,
   checkCall,
-  commandPackage,
+  checkVersion,
+  isMarkNoop,
+  markOf,
   performableAction,
-  type CommandPackage,
+  performsOn,
   type CommandPayload,
   type CommandTarget,
-  type PackageExecutor,
+  type PerformableAction,
   type TargetFacts,
 } from "./command-package"
-import { DataError, what } from "../errors"
+import { DataError, ident, what } from "../errors"
 import { nextMutationId } from "./closed-mutation"
 import type { ObjectState } from "./forms"
 import { settledMutation } from "./mutation-status"
@@ -26,27 +28,27 @@ import type { Overlay } from "./overlay"
 export interface PerformContext {
   readonly overlay: Pick<
     Overlay,
-    "update" | "create" | "markDeletion" | "mutationOf" | "keyBusy"
+    | "update"
+    | "create"
+    | "markDeletion"
+    | "post"
+    | "postNew"
+    | "unpost"
+    | "mutationOf"
+    | "keyBusy"
   >
   readonly object: (name: ObjectName) => ObjectState | undefined
   /** The current version epoch of the session. */
   readonly epoch: () => string | null
 }
 
-// Пакет збирає лише `commandPackage`, що завжди заповнює ці поля; тип
-// операції їх не вимагає, тож порожнє — дефект, а не помилка викликача.
-const need = <T>(value: T | undefined): T => {
-  if (value === undefined) throw new Error("perform: incomplete operation")
-  return value
-}
-
 type Row = Extract<CommandTarget, { key: string }>
 
 /**
- * The dispatcher of `DataWriter.perform`: validates the whole call, builds one
- * command package per target, then runs the packages. Only the executor below
- * calls the journal methods, and it takes only a `CommandPackage`
- * (`client-write.md` «Пакет команди», «Правило форми»).
+ * The dispatcher of `DataWriter.perform`: validates the whole call, then hands
+ * the command to the journal, one mutation per target. The journal builds the
+ * package at the start of the attempt, over the row of that moment
+ * (`client-write.md` «Пакет команди»).
  */
 export function createPerform(context: PerformContext) {
   const factsOf = (o: ObjectState, key: string): TargetFacts => {
@@ -62,51 +64,56 @@ export function createPerform(context: PerformContext) {
     }
   }
 
-  // Ціль — у замиканні: порожній пакет локального `noop` не несе ключа, а
-  // `key` результату — ключ цілі.
-  const executorOf =
-    (name: ObjectName, target: CommandTarget): PackageExecutor<Mutation> =>
-    (pkg) => {
-      const op = pkg[0]
-      if (op === undefined)
-        return settledMutation(nextMutationId(), {
-          ok: true,
-          key: "key" in target ? target.key : undefined,
-          rows: [undefined],
-          writtenVersions: [undefined],
-          versionEpoch: undefined,
-        })
-      // Операція T0 епохи не має — вона одна на запит `run`, тож пару номера
-      // дає ціль.
-      const versionEpoch = "key" in target ? target.versionEpoch : undefined
-      switch (op.action) {
-        case "update":
-          return context.overlay.update(name, op.id, need(op.values), {
-            expectedVersion: need(op.expectedVersion),
-            versionEpoch,
-          })
-        case "create":
-          return context.overlay.create(
-            name,
-            need(op.values),
-            op.creatorMember === undefined
-              ? undefined
-              : { creatorMember: op.creatorMember }
-          )
-        case "markDeletion":
-          return context.overlay.markDeletion(name, op.id, need(op.mark), {
-            expectedVersion: need(op.expectedVersion),
-            versionEpoch,
-          })
-        default:
-          throw new Error(`unreachable: perform got operation ${op.action}`)
+  /** Одна ціль уже перевіреного виклику. */
+  const run = (
+    o: ObjectState,
+    action: PerformableAction,
+    target: CommandTarget,
+    payload: CommandPayload
+  ): Mutation => {
+    const { overlay } = context
+    const { name } = o
+    const values = payload.values ?? {}
+    if ("new" in target) {
+      const { key, creatorMember } = target
+      const options = {
+        ...(key === undefined ? {} : { key }),
+        ...(creatorMember === undefined ? {} : { creatorMember }),
       }
+      return action === "post"
+        ? overlay.postNew(name, values, options, payload.tabularSections)
+        : overlay.create(name, values, options, payload.tabularSections)
     }
+    const { key, expectedVersion, versionEpoch } = target
+    const pair = { expectedVersion, versionEpoch }
+    switch (action) {
+      case "update":
+        return overlay.update(name, key, values, pair, true)
+      case "post":
+        return overlay.post(name, key, values, pair)
+      case "unpost":
+        return overlay.unpost(name, key, pair)
+      case "markDeletion": {
+        const mark = markOf(payload)
+        return isMarkNoop(factsOf(o, key), mark)
+          ? settledMutation(nextMutationId(), {
+              ok: true,
+              key,
+              rows: [undefined],
+              writtenVersions: [undefined],
+              versionEpoch: undefined,
+            })
+          : overlay.markDeletion(name, key, mark, pair)
+      }
+      case "create":
+        throw new Error("unreachable: checkCall takes no row for create")
+    }
+  }
 
   function perform(
     object: ObjectName,
     action: string,
-    target: Row | { new: true; creatorMember?: Values },
+    target: Row | { new: true; key?: string; creatorMember?: Values },
     payload?: PerformPayload
   ): Mutation
   function perform(
@@ -128,28 +135,24 @@ export function createPerform(context: PerformContext) {
         what`perform got an object name that is not in the client catalog`
       )
     const performable = performableAction(action)
+    // Дію записувач знає, а ядра в об'єкта немає: довідник не проводиться.
+    if (!performsOn(o.entry, performable))
+      throw new DataError(
+        "data.perform-not-performable",
+        what`perform got the action ${ident(performable)}, which ${ident(o.name)} does not have`
+      )
     // Перевірка виклику — раз, до мапи цілей: порожній вибір теж її проходить.
-    checkCall(performable, target, payload as CommandPayload | undefined)
-    const build = (t: CommandTarget): CommandPackage =>
-      commandPackage({
-        action: performable,
-        object: o.ref,
-        target: t,
-        ...(payload === undefined
-          ? {}
-          : { payload: payload as CommandPayload }),
-        ...("key" in t && performable === "markDeletion"
-          ? { facts: factsOf(o, t.key) }
-          : {}),
-      })
+    checkCall(o.entry, performable, target, payload)
+    const given = (payload ?? {}) as CommandPayload
     if (Array.isArray(target)) {
       // Усі цілі перевіряються до першої мутації (`client-write.md` «Пакет команди»).
       const targets = target as readonly Row[]
-      const packages = targets.map(build)
-      return packages.map((pkg, i) => executorOf(object, targets[i]!)(pkg))
+      for (const one of targets) checkVersion(performable, o.ref, one)
+      return targets.map((one) => run(o, performable, one, given))
     }
     const one = target as CommandTarget
-    return executorOf(object, one)(build(one))
+    checkVersion(performable, o.ref, one)
+    return run(o, performable, one, given)
   }
 
   return perform

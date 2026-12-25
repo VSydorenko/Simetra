@@ -1,5 +1,6 @@
 import { runtimeCatalogSchema } from "simetra/model"
-import type { AgentOauthOptions } from "simetra/shell/agent-oauth"
+import type { Workspace } from "simetra/server"
+import type { AgentOauth, AgentOauthOptions } from "simetra/shell/agent-oauth"
 import type { McpEntryOptions } from "simetra/shell/mcp"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import generatedCatalog from "../generated/runtime-catalog.json"
@@ -22,6 +23,8 @@ const state = vi.hoisted(() => ({
   oauthOptions: [] as AgentOauthOptions[],
   inputHashKeys: [] as Uint8Array[],
   entryOptions: [] as McpEntryOptions[],
+  interactions: [] as Parameters<AgentOauth["interaction"]>[0][],
+  workspaces: vi.fn(),
 }))
 vi.mock("../src/server/runtime", () => ({
   serverHash: "hash",
@@ -41,6 +44,7 @@ vi.mock("../src/server/runtime", () => ({
 const runtimeStub = {
   read: async () => ({ rows: [] }),
   run: async () => ({ operations: [], changes: [], epoch: "e" }),
+  workspaces: state.workspaces,
 }
 // Порт бачить прапорець, який `loadEntry` вивів із каталогу рантайму: ядро
 // пакета справжнє, підмінено лише порт токена
@@ -60,6 +64,10 @@ vi.mock("simetra/shell/agent-oauth", async (importOriginal) => {
           const key = core.inputHashKey()
           state.inputHashKeys.push(key)
           return key
+        },
+        interaction: (o: Parameters<AgentOauth["interaction"]>[0]) => {
+          state.interactions.push(o)
+          return core.interaction(o)
         },
         verifyAgentToken: (port: { requiresTenant: boolean }) => {
           state.requiresTenant.push(port.requiresTenant)
@@ -110,6 +118,8 @@ beforeEach(async () => {
   state.oauthOptions.length = 0
   state.inputHashKeys.length = 0
   state.entryOptions.length = 0
+  state.interactions.length = 0
+  state.workspaces.mockReset()
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -290,5 +300,51 @@ describe("the authorization server of the host", () => {
     await expect(agentOauth()).rejects.toThrow(/SIMETRA_APP_ORIGIN/)
     vi.stubEnv("SIMETRA_APP_ORIGIN", ORIGIN)
     await expect(agentOauth()).resolves.toHaveProperty("fetch")
+  })
+})
+
+describe("agentInteraction", () => {
+  const user = {
+    sub: "00000000-0000-4000-8000-000000000001",
+    is_anonymous: false,
+  }
+  async function tenantsOption() {
+    const { agentInteraction } = await import("../src/server/agent-oauth")
+    expect(await agentInteraction()).toHaveProperty("submitConsent")
+    expect(state.interactions).toHaveLength(1)
+    return state.interactions[0]!.tenants
+  }
+
+  it("passes null for a catalog without scope kinds", async () => {
+    expect(await tenantsOption()).toBeNull()
+    expect(state.workspaces).not.toHaveBeenCalled()
+  })
+
+  it("gives the workspaces of the user: the label is the name of the root, the id without a name or a readable root", async () => {
+    state.scopeKinds = true
+    const id = (n: number) => `00000000-0000-4000-8000-00000000010${n}`
+    const workspace = (n: number, root: Workspace["root"]): Workspace => ({
+      scopeKind: id(9),
+      scope: id(n),
+      member: id(8),
+      root,
+    })
+    state.workspaces.mockResolvedValue([
+      workspace(1, { id: id(1), description: "Acme" }),
+      workspace(2, null),
+      workspace(3, { id: id(3), description: " " }),
+      workspace(4, { id: id(4) }),
+    ])
+    const tenants = await tenantsOption()
+    expect(state.workspaces).not.toHaveBeenCalled()
+    expect(await tenants!(user)).toEqual([
+      { id: id(1), label: "Acme" },
+      { id: id(2), label: id(2) },
+      { id: id(3), label: id(3) },
+      { id: id(4), label: id(4) },
+    ])
+    expect(state.workspaces).toHaveBeenCalledExactlyOnceWith(user, {
+      inProcess: true,
+    })
   })
 })

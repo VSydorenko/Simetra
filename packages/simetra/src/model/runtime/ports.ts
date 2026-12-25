@@ -25,6 +25,20 @@ export type WireQueryPart = Omit<
   "query"
 > & { query: WireRowsQuery }
 
+/** What the runtime passes along with one request. */
+export interface RequestOptions {
+  /**
+   * Aborted when the runtime no longer waits for the answer: the read passed
+   * its deadline (`limits.readTimeoutMs`), the write passed its own
+   * (`limits.runTimeoutMs`) or the runtime closed. A later
+   * answer is dropped whether the signal is honoured or not; a transport that
+   * ignores it leaves the connection open, and over HTTP/1.1 a browser holds
+   * six per origin, so a few hung requests stop every other one. The close of
+   * the runtime does not abort a write: it may not have reached the server yet.
+   */
+  readonly signal?: AbortSignal
+}
+
 /**
  * Reads parts from one source (a server, a local store, a fake): one request,
  * one outcome per part in request order. A failure of the whole request
@@ -32,7 +46,10 @@ export type WireQueryPart = Omit<
  * freezes its values in place, as with {@link DataTransport}.
  */
 export interface SourceAdapter {
-  read(items: readonly WireQueryPart[]): Promise<WireReadParts>
+  read(
+    items: readonly WireQueryPart[],
+    options?: RequestOptions
+  ): Promise<WireReadParts>
   /** `include: false` means the source cannot join related rows. */
   capabilities: { include: boolean }
 }
@@ -85,5 +102,10 @@ export interface SignalTransport {
  * place, without a copy. A transport that answers within its own process (a
  * cache, a test server) gives a fresh object or a copy, not its live state;
  * an object it gives already frozen is frozen at every level.
+ *
+ * Pass `options.signal` to the network call ({@link RequestOptions}).
  */
-export type DataTransport = (request: DataRequest) => Promise<DataResponse>
+export type DataTransport = (
+  request: DataRequest,
+  options?: RequestOptions
+) => Promise<DataResponse>

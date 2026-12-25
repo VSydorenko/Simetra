@@ -823,15 +823,21 @@ const PLACES: readonly Group[] = [
     sites: [
       "core.ts::createCore.core.visible gate.tabHidden",
       "subsets.ts::createRegistry.idleSnapshot staleObjects via RegistryContext.isStale",
+      // Втрата права не вертає застарілий результат у `loading`.
+      "subsets.ts::createRegistry.loseResults staleObjects via RegistryContext.isStale",
       "overlay.ts::createOverlay.judge staleObjects via createOverlay.isStale",
       "overlay.ts::createOverlay.judge token",
       "subsets.ts::createRegistry.view isClosed",
-      "subsets.ts::createRegistry.makeHandle.subscribe isClosed ×2",
+      "subsets.ts::createRegistry.makeHandle.subscribe isClosed",
+      "subsets.ts::createRegistry.makeResultHandle.subscribe isClosed",
+      // Відписка однієї підписки: закрите ядро звільнення не планує.
+      "subsets.ts::createRegistry.hold isClosed",
       "overlay.ts::createOverlay.refusedNew closed",
       // Обгортка публічного знімка закриття для `view` і `subscribe`.
       "subsets.ts::createRegistry.isClosed closed",
       "subsets.ts::createRegistry.closedHandle.getSnapshot closed",
       "subsets.ts::createRegistry.makeHandle.getSnapshot closed",
+      "subsets.ts::createRegistry.makeResultHandle.getSnapshot closed",
     ],
   },
   {
@@ -865,6 +871,8 @@ const PLACES: readonly Group[] = [
     sites: [
       "core.ts::createCore.dropDeferredWhenUnavailable gate.settledPastBound",
       "receiver.ts::createReceiver.halted gate.settledPastBound via StoreSource.settledPastBound",
+      // Відмова прочитати прибраний результат: помилка замість вічного `loading`.
+      "subsets.ts::createRegistry.load gate.settledPastBound via StoreSource.settledPastBound",
       "subsets.ts::createRegistry.load.attempt gate.settledPastBound via StoreSource.settledPastBound",
       "writer.ts::revalidateViews gate.settledPastBound via StoreSource.settledPastBound",
     ],
@@ -899,7 +907,7 @@ const PLACES: readonly Group[] = [
       "core.ts::createCore.fireWave token",
       "core.ts::createCore.fireWave staleObjects",
       "core.ts::createCore.onFlush staleObjects",
-      "receiver.ts::createReceiver.run gate.tabHidden via ReceiverContext.tabHidden",
+      "receiver.ts::createReceiver.run gate.tabHidden via ReceiverContext.tabHidden ×2",
       "receiver.ts::createReceiver.run staleObjects via ReaderContextBase.isStale",
       "subsets.ts::settleTarget gate.tabHidden via settleTarget.tabHidden",
     ],
@@ -918,6 +926,7 @@ const PLACES: readonly Group[] = [
     reason:
       "(i) Токен продовження польоту: параметр читання (сторінки, `include`, повтори), токен покоління вигляду §5.4 спеки ядра, що живе в польоті (`token` польоту); продовження причину й ціль бере з рядка, що його почав (§5.3)",
     sites: [
+      "result-view.ts::readResult token",
       "readers.ts::fetchFull token",
       "readers.ts::fetchFullAgain token",
       "readers.ts::readFull token",
@@ -952,7 +961,10 @@ const PLACES: readonly Group[] = [
       "readers.ts::applyIncluded staleObjects via ReaderContextBase.isStale",
       "subsets.ts::createRegistry.computeSnapshot gate.tabHidden via RegistryContext.tabHidden",
       "subsets.ts::createRegistry.computeSnapshot staleObjects via RegistryContext.isStale",
+      "subsets.ts::createRegistry.resultSnapshotOf staleObjects via RegistryContext.isStale",
+      "subsets.ts::createRegistry.load.attempt.reading.hold staleObjects via RegistryContext.isStale",
       "subsets.ts::createRegistry.computeSnapshot closed",
+      "subsets.ts::createRegistry.resultSnapshotOf closed",
     ],
   },
   {

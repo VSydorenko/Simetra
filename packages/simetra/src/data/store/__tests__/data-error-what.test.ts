@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
-import { commandPackage } from "../command-package"
+import { checkVersion } from "../command-package"
 import { mutationStatus, onMutationStatus } from "../mutation-status"
 import { bound, createCoreSource, createReadLimiter, readOne } from "../source"
 import {
@@ -78,55 +78,11 @@ describe("data.version-required", () => {
   it("perform: the key and the payload are not in the text", () => {
     const object = { kind: "catalog", name: "Item" } as unknown as MetadataRef
     const error = thrown(() =>
-      commandPackage({
-        action: "update",
-        object,
-        target: { key: GUARD_KEY, expectedVersion: 0 },
-        payload: { values: { title: GUARD } },
-      })
+      checkVersion("update", object, { key: GUARD_KEY, expectedVersion: 0 })
     )
     expect(error).toMatchObject({ code: "data.version-required" })
     expect(clean(error)).toContain("update on catalog.Item")
   })
-})
-
-describe("data.tabular-incomplete", () => {
-  it.each([
-    [
-      "addLine",
-      (core: ReturnType<typeof setup>["core"]) =>
-        core.addLine(TASK, K, "lines", GUARD_LINE, { comment: GUARD }),
-    ],
-    [
-      "updateLine",
-      (core: ReturnType<typeof setup>["core"]) =>
-        core.updateLine(
-          TASK,
-          K,
-          "lines",
-          GUARD_LINE,
-          { comment: GUARD },
-          { baseValues: { comment: `${GUARD}-base` } }
-        ),
-    ],
-    [
-      "removeLine",
-      (core: ReturnType<typeof setup>["core"]) =>
-        core.removeLine(TASK, K, "lines", GUARD_LINE),
-    ],
-  ])(
-    "%s: line key, values and baseValues are not in the text",
-    (action, call) => {
-      const { core, fake } = setup()
-      seed(fake, 1, 1)
-      watch(core.view({ kind: "card", object: TASK, key: K }))
-      const error = thrown(() => call(core))
-      expect(error).toMatchObject({ code: "data.tabular-incomplete" })
-      expect(clean(error, `${GUARD}-base`)).toContain(
-        `${action} on ${TASK}.lines`
-      )
-    }
-  )
 })
 
 describe("data.journal-full", () => {

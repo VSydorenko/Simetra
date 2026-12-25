@@ -8,7 +8,8 @@ import {
   mainTableOf,
   type Contracts,
   type QualifiedName,
-  type RightsContract,
+  type TableRightsContract,
+  tableRights,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import type { CreationNode } from "../sql/dependencies"
@@ -66,7 +67,9 @@ const functionNode = (
 export function buildRebindUnits(input: RebindInput): SqlUnit[] {
   const { contracts, physical, module, parse } = input
   if (!hasRightsFunctions(contracts)) return []
-  const rightsById = new Map(contracts.rights.map((c) => [c.objectId, c]))
+  const rightsById = new Map(
+    tableRights(contracts.rights).map((c) => [c.objectId, c])
+  )
   const F = RIGHTS_FUNCTIONS
   const units: SqlUnit[] = []
   for (const [sourceId, ids] of bindingDescendants(input.bindings)) {
@@ -136,9 +139,9 @@ export function buildRebindUnits(input: RebindInput): SqlUnit[] {
 function rebindBody(
   table: ObjectTable,
   carrier: string,
-  descendants: readonly RightsContract[]
+  descendants: readonly TableRightsContract[]
 ): string {
-  const scopeOf = (d: RightsContract) =>
+  const scopeOf = (d: TableRightsContract) =>
     d.scopeKindId === undefined
       ? undefined
       : must(table.columns.find((c) => c.origin.scopeKindId === d.scopeKindId))

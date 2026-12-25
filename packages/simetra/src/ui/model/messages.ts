@@ -12,6 +12,8 @@ export const en = {
   "state.stale": "May be out of date",
   "state.storeAhead":
     "The row has changed since you started editing. Saving will show a conflict.",
+  "state.inputLost":
+    "The last input was not taken: the data changed. Check the field and enter it again.",
   "state.onServer": "On the server now:",
   "state.hidden": "Access changed — values hidden, checking",
   "state.removed": "Row unavailable",
@@ -19,16 +21,40 @@ export const en = {
   "state.refreshing": "Updating…",
   "state.purged": "Access changed — data hidden",
   "state.emptyList": "No records yet",
+  "state.created": "Saved. Reading the record…",
+  "state.createdUnread": "Saved, but the record could not be read",
+  "state.createdUnseen": "The record was created, but it cannot be shown here",
+  "state.chooseScope": "To create a record, first choose",
+  "state.checkingRights": "Checking your rights…",
+  "state.linesLater": "Lines cannot be entered here yet",
+  "state.notTransferable":
+    "This field is written only when the record is created. The entered value will not be transferred.",
+  "state.notWritten": "Not saved. You entered:",
+  "card.new": "new record",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
+  "lines.root": "Save the new record first: it takes no lines before that.",
+  "lines.saving":
+    "The lines are being saved. They can be edited after the saved ones are read.",
+  "lines.existing": "The lines of a saved record cannot be edited here yet.",
+  "lines.transferBlocked":
+    "Your changes cannot be transferred: you have also changed the lines. “Take server version” will replace your lines with the server ones in:",
+  "ref.noMatches": "Nothing found",
+  "ref.failed": "Could not load the matches",
+  "ref.denied": "No right to read the list of choices",
+  "ref.unknownScope":
+    "The scope of this row is not known yet, so no matches are offered",
   "action.open": "Open",
   "action.openList": "To list",
+  "action.create": "Create",
+  "action.reread": "Read again",
+  "action.acknowledge": "Got it",
   "action.save": "Save",
   "action.dismiss": "Dismiss",
   "action.retry": "Retry",
   "action.cancel": "Cancel",
   "action.takeServer": "Take server version",
-  "action.overwrite": "Overwrite",
+  "action.transfer": "Transfer my changes",
   "action.remove": "Remove",
   "action.showNew": "New rows — show",
   "action.refreshList": "The list changed — refresh",
@@ -44,6 +70,11 @@ export const en = {
   "value.no": "No",
   "value.notSelected": "Not selected",
   "value.notInSlice": "Not shown in this slice",
+  "value.dateUnfinished":
+    "The date you entered is not finished, so it was not taken. If the field shows a whole date, that is the previous value. Finish the date or clear the field.",
+  "value.timeNonexistent":
+    "There is no such time: the clock was set forward and skipped it. Enter another time.",
+  "value.unknown": "Unknown to this version, reload the page",
   "app.updateRequired": "An app update is required",
   "app.liveUpdatesLost":
     "Live updates are temporarily unavailable. Changes by others will appear with a delay; you can still save.",
@@ -80,6 +111,8 @@ export const en = {
     "The access key cannot be used or changed this way. Check the key and its owner.",
   "outcome.tooMuchData":
     "There is too much data to show at once. Narrow the filter.",
+  "outcome.keyBusy":
+    "The previous save is still running. Wait for it and try again.",
   "outcome.journalFull":
     "Too many changes are waiting. Finish or cancel them, then try again.",
   "outcome.erased":
@@ -100,6 +133,8 @@ export const uk: Record<MessageKey, string> = {
   "state.stale": "Може бути застарілим",
   "state.storeAhead":
     "Рядок змінився, відколи почалась правка. Збереження покаже конфлікт.",
+  "state.inputLost":
+    "Останнє введене не прийнято: дані змінились. Перевірте поле й введіть ще раз.",
   "state.onServer": "Зараз на сервері:",
   "state.hidden": "Доступ змінився — значення приховано, перевіряємо",
   "state.removed": "Рядок недоступний",
@@ -107,16 +142,40 @@ export const uk: Record<MessageKey, string> = {
   "state.refreshing": "Оновлення…",
   "state.purged": "Доступ змінився — дані приховано",
   "state.emptyList": "Записів ще немає",
+  "state.created": "Збережено. Читаємо запис…",
+  "state.createdUnread": "Збережено, але запис не вдалося прочитати",
+  "state.createdUnseen": "Запис створено, але показати його тут не можна",
+  "state.chooseScope": "Щоб створити запис, спершу виберіть",
+  "state.checkingRights": "Перевіряємо права…",
+  "state.linesLater": "Рядки тут ще не вводяться",
+  "state.notTransferable":
+    "Це поле записують лише під час створення. Введене не перенесеться.",
+  "state.notWritten": "Не записано. Ви ввели:",
+  "card.new": "новий запис",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
+  "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
+  "lines.saving":
+    "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
+  "lines.existing": "Рядки збереженого запису тут ще не можна правити.",
+  "lines.transferBlocked":
+    "Перенести зміни не можна: ви змінили й рядки. «Взяти серверне» замінить ваші рядки серверними в:",
+  "ref.noMatches": "Нічого не знайдено",
+  "ref.failed": "Не вдалося завантажити збіги",
+  "ref.denied": "Немає права читати перелік для вибору",
+  "ref.unknownScope":
+    "Скоуп цього рядка ще невідомий, тому збігів не запропоновано",
   "action.open": "Відкрити",
   "action.openList": "До списку",
+  "action.create": "Створити",
+  "action.reread": "Прочитати ще раз",
+  "action.acknowledge": "Зрозуміло",
   "action.save": "Зберегти",
   "action.dismiss": "Скасувати показ",
   "action.retry": "Повторити",
   "action.cancel": "Скасувати",
   "action.takeServer": "Взяти серверне",
-  "action.overwrite": "Перезаписати",
+  "action.transfer": "Перенести мої зміни",
   "action.remove": "Прибрати",
   "action.showNew": "Є нові рядки — показати",
   "action.refreshList": "Список змінився — оновити",
@@ -131,6 +190,11 @@ export const uk: Record<MessageKey, string> = {
   "value.no": "Ні",
   "value.notSelected": "Не вибрано",
   "value.notInSlice": "Не показується в зрізі",
+  "value.dateUnfinished":
+    "Введену дату не дописано, тож її не прийнято. Якщо в полі повна дата, це попереднє значення. Допишіть дату або очистьте поле.",
+  "value.timeNonexistent":
+    "Такого часу немає: годинник перевели вперед, і він його пропустив. Введіть інший час.",
+  "value.unknown": "Невідоме цій версії, оновіть сторінку",
   "app.updateRequired": "Потрібне оновлення застосунку",
   "app.liveUpdatesLost":
     "Оновлення наживо тимчасово недоступні. Чужі зміни з'являться із затримкою, зберігати можна.",
@@ -165,6 +229,8 @@ export const uk: Record<MessageKey, string> = {
     "Ключ доступу не можна так використати чи змінити. Перевірте ключ і його власника.",
   "outcome.tooMuchData":
     "Даних забагато, щоб показати їх разом. Звузьте фільтр.",
+  "outcome.keyBusy":
+    "Попереднє збереження ще триває. Дочекайтеся його й повторіть.",
   "outcome.journalFull":
     "Забагато змін чекають. Завершіть або скасуйте їх і спробуйте ще раз.",
   "outcome.erased": "Зміну відкинуто до відправлення. Введіть значення знову.",

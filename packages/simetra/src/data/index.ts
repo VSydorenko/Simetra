@@ -21,16 +21,21 @@ export {
 } from "./runtime/runtime"
 export { createRuntimeHolder, type RuntimeHolder } from "./runtime/holder"
 export { MAX_BATCH_MS, RIGHTS_JITTER_MS } from "./store/receiver"
+export {
+  cardReader,
+  type CardActions,
+  type CardInput,
+  type CardReader,
+  type CardSection,
+  type CardSnapshot,
+  type RereadAnswer,
+} from "./card-reader"
 export { matchState } from "./match-state"
 export { rowNewerThanBase } from "./store/epoch"
 export { mutationStatus, onMutationStatus } from "./store/mutation-status"
-export { DEFAULT_CORE_LIMITS } from "./store/types"
+export { DEFAULT_CORE_LIMITS, isUnknownValue } from "./store/types"
 export type { CanAnswer, CanOptions } from "./store/rights"
-export type {
-  CreateOptions,
-  UpdateLineOptions,
-  UpdateOptions,
-} from "./store/overlay"
+export type { CreateOptions, UpdateOptions } from "./store/overlay"
 export type {
   CoreSnapshot,
   FieldMutation,

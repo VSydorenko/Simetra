@@ -7,6 +7,7 @@ import {
   type CoreReadResult,
   type CoreSource,
   type ReadOptions,
+  type RunOptions,
 } from "./source"
 import type { Flight } from "./sync/flight"
 
@@ -21,10 +22,15 @@ export interface Batcher extends Omit<CoreSource, "read"> {
    * `origins` — the flight of each part by slot (the length of `parts`): the
    * parts of one call may come from different rows of the inventory (the
    * `rights` part the core adds to the first request, Додаток Б, S3).
+   *
+   * `apart` — the call shares neither the request nor the wait with the other
+   * calls of the run: a neighbour that hangs every time would otherwise fail
+   * the parts of this call every time.
    */
   read(
     parts: readonly CorePart[],
-    origins?: readonly Flight[]
+    origins?: readonly Flight[],
+    apart?: boolean
   ): Promise<CoreReadResult>
   /** Whether a `version` part waits in the queue, not sent yet. */
   hasQueuedVersion(): boolean
@@ -35,6 +41,7 @@ export interface Batcher extends Omit<CoreSource, "read"> {
 interface Call {
   readonly parts: readonly CorePart[]
   readonly origins: readonly (Flight | undefined)[]
+  readonly apart: boolean
   readonly resolve: (items: CoreReadItem[]) => void
   readonly reject: (error: unknown) => void
 }
@@ -50,7 +57,7 @@ const isMappingRefusal = (error: unknown): boolean =>
  * for in one synchronous run — the views of one `commit`, a `version` part —
  * go to `source` as one call, so the source makes one request per adapter.
  * The window is one microtask and there is no timer: a read of the next tick
- * is the next call.
+ * is the next call. A call marked `apart` goes to `source` on its own.
  *
  * `run` and `close` go past the queue without a delay. `close()` is
  * synchronous: the parts still queued reject with {@link ReadLimiterClosed}
@@ -71,6 +78,10 @@ export function createBatcher(
   options: {
     /** Passed to every `source.read`: the session's sleep. */
     sleep: ReadOptions["sleep"]
+    /** The deadline of one read request, passed to every `source.read`. */
+    readTimeoutMs?: ReadOptions["readTimeoutMs"]
+    /** The deadline of one write request, passed to every `source.run`. */
+    runTimeoutMs?: RunOptions["runTimeoutMs"]
     onRightsSent?: ReadOptions["onRightsSent"]
     onRead?: ReadOptions["onRead"]
     ownFlight?: ReadOptions["ownFlight"]
@@ -107,6 +118,9 @@ export function createBatcher(
             sent.map(({ part }) => part),
             {
               sleep: options.sleep,
+              ...(options.readTimeoutMs === undefined
+                ? {}
+                : { readTimeoutMs: options.readTimeoutMs }),
               onRightsSent: options.onRightsSent,
               onRead: options.onRead,
               ownFlight: options.ownFlight,
@@ -158,7 +172,11 @@ export function createBatcher(
     scheduled = false
     const calls = queue
     queue = []
-    if (calls.length > 0) void run(calls)
+    // Окремі — першими: у черзі обмежувача (FIFO) вони не чекають сусідів того
+    // самого ходу.
+    for (const call of calls) if (call.apart) void run([call])
+    const together = calls.filter((call) => !call.apart)
+    if (together.length > 0) void run(together)
   }
 
   return {
@@ -166,7 +184,13 @@ export function createBatcher(
       queue.some((call) => call.parts.some((part) => part.type === "version")),
     hasQueuedRights: () =>
       queue.some((call) => call.parts.some((part) => part.type === "rights")),
-    run: (part) => source.run(part),
+    run: (part) =>
+      source.run(part, {
+        sleep: options.sleep,
+        ...(options.runTimeoutMs === undefined
+          ? {}
+          : { runTimeoutMs: options.runTimeoutMs }),
+      }),
     close() {
       closed = true
       const waiting = queue
@@ -174,12 +198,13 @@ export function createBatcher(
       for (const call of waiting) call.reject(new ReadLimiterClosed())
       source.close()
     },
-    read(parts, origins = []) {
+    read(parts, origins = [], apart = false) {
       if (closed) return Promise.reject(new ReadLimiterClosed())
       return new Promise((resolve, reject) => {
         queue.push({
           parts,
           origins,
+          apart,
           resolve: (items) => resolve({ items }),
           reject,
         })

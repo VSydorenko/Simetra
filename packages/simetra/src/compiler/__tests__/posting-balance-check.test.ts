@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import {
   BALANCE_CHECK_ISOLATION_ERROR,
   COMMAND_CORE_ERRORS,
@@ -62,7 +63,7 @@ const table = (name: string) =>
   objectTable(model.physical.tables.find((t) => t.name === name)!)
 const rightsIf = (action: string) => {
   const t = table("task_report")
-  const rights = model.contracts.rights.find(
+  const rights = tableRights(model.contracts.rights).find(
     (r) => r.objectId === t.origin.objectId
   )!
   return `(${rightsCheck(rights, action, t, "v_old", "update")}) IS NOT TRUE`
@@ -261,7 +262,9 @@ describe("<doc>_<reg>_balance_check: носій не губиться мовчк
     const hours = movementRegisters(contract, i).find(
       (r) => r.table.name === "task_hours"
     )!
-    const rights = i.rights.find((r) => r.objectId === contract.objectId)!
+    const rights = tableRights(i.rights).find(
+      (r) => r.objectId === contract.objectId
+    )!
     return balanceCheckFunction(
       strip ? { ...contract, scopeColumn: undefined } : contract,
       rights,

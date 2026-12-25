@@ -23,7 +23,7 @@ export async function contextWithCookie(
   browser: Browser,
   app: App,
   cookie: string,
-  options: { javaScriptEnabled?: boolean } = {}
+  options: { javaScriptEnabled?: boolean; timezoneId?: string } = {}
 ): Promise<BrowserContext> {
   const context = await browser.newContext(options)
   await context.addCookies(
@@ -217,7 +217,7 @@ export function expectedHydrationObjects(
 ): string[] {
   const entry = index.byRef.get(objectRef)
   if (entry === undefined) throw new Error(`no ${objectRef} in the catalog`)
-  const targets = (listQuery(entry, { orderBy }).include ?? [])
+  const targets = (listQuery(entry, index, { orderBy }).include ?? [])
     .filter((attribute) => new RegExp(`[{,]${attribute}:"`).test(snapshotHtml))
     .map((attribute) => {
       const target = entry.attributes.find((a) => a.name === attribute)?.ref

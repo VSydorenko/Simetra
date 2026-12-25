@@ -50,6 +50,7 @@ import {
   keyCodeFunctionName,
   totalsFunctionName,
 } from "./totals-names"
+import { bodyFormatNames, bodyFormatTables } from "./body-format-units"
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
@@ -92,6 +93,8 @@ export interface PostingContract {
   unpost: QualifiedName
   lock: QualifiedName
   reopen: QualifiedName
+  /** Замок позначки видалення: проведеність судять під ним, а не до нього. */
+  markLock: QualifiedName
   /**
    * Привілейовані функції рухів: ядро `post` кличе `postMovements`, яка
    * бере попередні замки ключів, видаляє старі рухи й пише нові; `unpost` —
@@ -198,7 +201,7 @@ export interface VirtualTableContract {
 
 /** Міра ресурсу в обчислюваній колонці віртуальної таблиці. */
 export type ResourceMeasure =
-  "opening" | "receipt" | "expense" | "closing" | "net"
+  "opening" | "receipt" | "expense" | "closing" | "turnover"
 
 export interface VirtualTableColumn {
   name: string
@@ -211,7 +214,7 @@ export interface VirtualTableColumn {
   /**
    * Заповнене в обчислюваних колонок ресурсу: `balance` — `closing`,
    * `balanceAndTurnovers` — `opening`/`receipt`/`expense`/`closing`,
-   * `turnovers` — `net`. Колонки носія скоупу й вимірів і кожна колонка
+   * `turnovers` — `turnover`. Колонки носія скоупу й вимірів і кожна колонка
    * `sliceLast` (вона віддає записи, а не міри) джерела не мають:
    * вони збігаються з власними колонками регістра, а `origin.elementId`
    * відображає їх однозначно. П3
@@ -465,6 +468,13 @@ export interface AccessContract {
   /** Контракт прав об'єкта таблиці — основної, ТЧ чи похідної. */
   rights?: { objectId: string }
   /**
+   * Усі обсяги контракту прав — лише `own`: рядок бачить тільки його власник,
+   * тож канал сигналу об'єкта не відтворив би межі читання.
+   */
+  ownOnly?: true
+  /** Рядки закриті для запиту з `act` (факт ролі): політика й ядра. */
+  closedToAct?: true
+  /**
    * Запис ролі команд (`docs/architecture/rights.md` «Політики запису й ядро
    * команди») — лише таблиць об'єкта з ядром команд: фізичні колонки вставки й
    * зміни в порядку таблиці і чи можна видаляти рядки. Немає — роль команд лише
@@ -583,7 +593,12 @@ export function writesByCommandContract(rights: RightsContract): boolean {
 export interface RightsContract {
   objectId: string
   kindLabel: string
-  table: QualifiedName
+  /**
+   * Немає — вид без сховища (звіт): право судить сервер за міткою виду, а
+   * політик, тригерів і сигналів об'єкт не породжує. Кому таблиця потрібна,
+   * бере контракти з `tableRights`.
+   */
+  table?: QualifiedName
   /** Немає — об'єкт без скоупу. */
   scopeKindId?: string
   /**
@@ -631,6 +646,19 @@ export interface RightsContract {
    * і `withAction`, належить лише своєму рівню.
    */
   system?: RightsSystemCatalog
+}
+
+/** Контракт прав об'єкта з таблицею. */
+export type TableRightsContract = RightsContract & { table: QualifiedName }
+
+/**
+ * Контракти об'єктів з таблицею — єдине місце звуження: політики, тригери,
+ * ядра команд і сигнали беруть перелік звідси, а не перевіряють таблицю самі.
+ */
+export function tableRights(
+  rights: readonly RightsContract[]
+): TableRightsContract[] {
+  return rights.filter((c): c is TableRightsContract => c.table !== undefined)
 }
 
 /**
@@ -1040,6 +1068,7 @@ const POSTING_LABELS = {
   unpost: "unpost",
   lock: "lock",
   reopen: "reopen",
+  markLock: "mark_lock",
   postMovements: "post_movements",
   unpostMovements: "unpost_movements",
 } as const
@@ -1061,6 +1090,7 @@ export function postingFunctions(table: PhysicalTable): {
     unpost: derived(table, POSTING_LABELS.unpost),
     lock: derived(table, POSTING_LABELS.lock),
     reopen: derived(table, POSTING_LABELS.reopen),
+    markLock: derived(table, POSTING_LABELS.markLock),
     postMovements: derived(table, POSTING_LABELS.postMovements),
     unpostMovements: derived(table, POSTING_LABELS.unpostMovements),
   }
@@ -1138,6 +1168,7 @@ export function derivedFunctionLabels(
       { label: POSTING_LABELS.unpost, description: "unpost" },
       { label: POSTING_LABELS.lock, description: "lock" },
       { label: POSTING_LABELS.reopen, description: "reopen" },
+      { label: POSTING_LABELS.markLock, description: "mark lock" },
       {
         label: POSTING_LABELS.postMovements,
         description: "post movements",
@@ -1282,6 +1313,17 @@ export function derivedFunctions(
       object,
       languageStateNames(table).fn,
       `language state check of ${table.schema}.${table.name}`
+    )
+  }
+  // Функція версії формату тіла — так само згенерована одиниця з іменем від
+  // таблиці.
+  for (const { table } of bodyFormatTables(physical, objects, attributeCase)) {
+    const object = byId.get(table.origin.objectId)
+    if (object === undefined) continue
+    add(
+      object,
+      bodyFormatNames(table).fn,
+      `body format check of ${table.schema}.${table.name}`
     )
   }
   // Функція тригера підсумків і функція коду ключа (регістри «Таблиці й правила компілятора») —
@@ -2162,7 +2204,7 @@ function registerContract(
     ],
     turnovers: () => [
       ...[...carrier, ...dimensions].map(column),
-      ...resources.map((r) => measured(r, "net")),
+      ...resources.map((r) => measured(r, "turnover")),
     ],
     // Зріз віддає самі записи: ресурс — значення, а не міра. Ключ стоїть
     // першим, як у решти, тож період — після вимірів.

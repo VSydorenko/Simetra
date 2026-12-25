@@ -123,6 +123,23 @@ const ROW_VERSION_SELECTOR = {
     "t5.row-version: a row version is compared by its number. Rule: src/ui never compares row versions itself, a number is comparable only within its version epoch and the data core judges the pair. Fix: in a screen read storeAhead, serverRead or canOverwrite of the draft view (DraftView of simetra/ui/model); in a draft call rowNewerThanBase(row, base) of simetra/data.",
 }
 
+// Дату з часом T5 показує й приймає в поясі проєкту, а методи `Date` місцевого
+// часу й `toLocale*` беруть пояс (і мову) середовища: сервер і браузер
+// намалювали б різне, а введене потрапило б у чужий день. Свідома ціна:
+// відмову дає ім'я, хоч чий це метод. Поза гарантією — `new Date` з місцевого
+// тексту й `Intl` без `timeZone`.
+const LOCAL_DATE_NAMES =
+  "/^(?:[gs]et(?:FullYear|Year|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds)|getTimezoneOffset|to(?:Date|Time)String|toLocale\\w*)$/"
+const LOCAL_DATE_SELECTOR = {
+  selector: [
+    `MemberExpression[property.name=${LOCAL_DATE_NAMES}]`,
+    `MemberExpression[property.value=${LOCAL_DATE_NAMES}]`,
+    `ObjectPattern > Property[key.name=${LOCAL_DATE_NAMES}]`,
+  ].join(", "),
+  message:
+    "t5.local-date: a date is read or printed in the time zone or the language of the environment. Rule: src/ui shows and takes a moment only in the time zone of the project, so the server and any browser give the same text. Fix: momentToZonedTime(moment, zone) and zonedTimeToMoment(local, zone) of simetra/model with the zone of useTimeZone, or show the value with FieldView.",
+}
+
 // `src/ui` виключено з блоків стандартних колонок та ідентичності, тож їхні
 // селектори T5 бере тут одними опціями `no-restricted-syntax`.
 const UI_SYNTAX = [...STANDARD_COLUMN_SELECTORS, ...IDENTITY_SELECTORS]
@@ -131,7 +148,12 @@ const uiSyntaxConfigs = [
     files: UI_FILES,
     ignores: UI_IGNORES,
     rules: {
-      "no-restricted-syntax": ["error", ...UI_SYNTAX, ROW_VERSION_SELECTOR],
+      "no-restricted-syntax": [
+        "error",
+        ...UI_SYNTAX,
+        ROW_VERSION_SELECTOR,
+        LOCAL_DATE_SELECTOR,
+      ],
     },
   },
 ]
@@ -260,6 +282,7 @@ const T5_IMPORTS = [
   "react",
   "@tanstack/react-virtual",
   "@base-ui/react/button",
+  "@base-ui/react/combobox",
   "@base-ui/react/select",
   "lucide-react",
   "simetra/model",
@@ -530,6 +553,25 @@ const noConsoleConfig = {
   },
 }
 
+// Production визначає лише host (ADR-0207, Р-1358-6): збірник підставляє
+// `process.env.NODE_ENV` у застосунку, а не в пакеті, тож рішення ядра за цією
+// змінною розійшлося б із рішенням host-а. Без `object` правило бачить читання
+// з будь-якого об'єкта й деструктуризацію; ключ, зібраний у змінній, — ні.
+const agentOauthProductionConfig = {
+  files: ["src/shell/agent-oauth/**/*.{ts,tsx,mts,cts}"],
+  ignores: PURITY_IGNORES,
+  rules: {
+    "no-restricted-properties": [
+      "error",
+      {
+        property: "NODE_ENV",
+        message:
+          "t6.agent-oauth-production-by-host: this module reads NODE_ENV. Rule (ADR-0207): only the host decides what production is, src/shell/agent-oauth never judges it. Fix: take the decision from the host as an option, like processKeys of agentOauthKeys.",
+      },
+    ],
+  },
+}
+
 export const tierZoneConfigs = [
   noConsoleConfig,
   ...tierConfigs,
@@ -537,6 +579,7 @@ export const tierZoneConfigs = [
   ...uiSyntaxConfigs,
   ...purityConfigs,
   dataErrorConfig,
+  agentOauthProductionConfig,
 ]
 
 // Межа фреймворку для пакета `create-simetra-app` (AGENTS.md): TanStack Start —

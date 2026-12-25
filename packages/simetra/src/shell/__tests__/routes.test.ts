@@ -6,14 +6,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import {
+  OBJECTS,
   ORG,
   S,
   TASK,
   key,
+  seed,
   settle,
+  task as taskEntry,
 } from "../../data/store/__tests__/core-support"
+import { createFakeSource } from "../../data/store/testing/fake-source"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../data/store/testing/test-runtime"
+import {
+  catalogEntry,
+  catalogEntryAttribute,
+} from "../../model/runtime/__tests__/entries"
 import { pressEscape, stubDialog } from "../../ui/__tests__/dialog-stub"
-import { entityCardRoute, entityListRoute } from "../routes"
+import { simetraApp } from "../app"
+import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
 
 const flush = () => act(async () => void (await settle()))
@@ -842,5 +855,276 @@ describe("сторож виходу на справжньому роутері",
     expect(question(o)).toBeNull()
     expect(rollback).not.toHaveBeenCalled()
     rollback.mockRestore()
+  })
+})
+
+describe("entityCardRoute — targets of the references", () => {
+  const many = Array.from(
+    { length: 17 },
+    (_, i) => `r${String(i + 1).padStart(2, "0")}`
+  )
+  it.each<[string, string[], string[]]>([
+    ["one reference", [], ["client"]],
+    ["a target outside the catalog", ["assignee"], ["client"]],
+    ["more references than one read", many, ["client", ...many.slice(0, 15)]],
+  ])(
+    "%s: preloads the include of the host, no second read of the header",
+    async (_, extra, included) => {
+      const clientId = "00000000-0000-4000-8000-000000000301"
+      const client = catalogEntry({
+        id: clientId,
+        name: "Client",
+        kindLabel: "client",
+        table: { schema: "public", name: "client" },
+        tabularSections: [],
+      })
+      const objects = [
+        {
+          ...taskEntry,
+          attributes: [
+            ...taskEntry.attributes,
+            catalogEntryAttribute({
+              id: "00000000-0000-4000-8000-000000000320",
+              name: "client",
+              column: "client_id",
+              type: "Ref",
+              required: false,
+              maxLength: undefined,
+              ref: { object: clientId, constraint: "task_client_id_fkey" },
+            }),
+            ...extra.map((name, i) =>
+              catalogEntryAttribute({
+                id: `00000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`,
+                name,
+                column: `${name}_id`,
+                type: "Ref",
+                required: false,
+                maxLength: undefined,
+                ref: {
+                  object:
+                    name === "assignee"
+                      ? "00000000-0000-4000-8000-000000000399"
+                      : clientId,
+                  constraint: `task_${name}_id_fkey`,
+                },
+              })
+            ),
+          ],
+        },
+        ...OBJECTS.slice(1),
+        client,
+      ]
+      const catalog = testCatalog(objects)
+      const app = simetraApp(catalog)
+      const fake = createFakeSource({ objects })
+      seed(fake, 1, 1)
+      const { runtime } = createTestRuntime({
+        fake,
+        catalog,
+        create: (options) => app.createRuntime(options),
+      })
+      const preload = vi.spyOn(runtime, "preload")
+      const { router, element } = memoryRouter({
+        app,
+        data: createRuntimeHolder(runtime),
+        initial: `/tasks/${key(1)}`,
+        routes: (root) => [
+          route(root, "/tasks/$id", entityCardRoute(app.object(task))),
+        ],
+      })
+      await router.load()
+      await flush()
+      expect(preload.mock.calls[0]![0]).toEqual({
+        kind: "card",
+        object: TASK,
+        key: key(1),
+        include: included,
+      })
+      const loaded = fake.log.length
+      expect(loaded).toBeGreaterThan(0)
+      render(element)
+      await flush()
+      // Хост підписався на той самий вигляд: читань сервера не більшає.
+      expect(fake.log).toHaveLength(loaded)
+    }
+  )
+})
+
+describe("entityNewRoute", () => {
+  /** Список, новий запис і картка над історією вікна. */
+  async function opened(withNew = true, withCard = true) {
+    const { app, fake, runtime, wire, holder } = harness({ create: true })
+    // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
+    const served = fake.server.run.bind(fake.server)
+    fake.server.run = (request) => {
+      const { operation } = request as unknown as {
+        operation: { values: object }
+      }
+      Object.assign(operation, { values: { notes: null, ...operation.values } })
+      return served(request)
+    }
+    const entity = app.object(task)
+    /** Сторінка, що вантажиться, доки тест її не відпустить. */
+    let release = () => {}
+    const other = new Promise<void>((resolve) => (release = resolve))
+    const history = browserHistory("/tasks")
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      selectedScope: { org: S },
+      initial: "/tasks",
+      history,
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(entity)),
+        ...(withNew ? [route(root, "/tasks/new", entityNewRoute(entity))] : []),
+        route(root, "/other", { loader: () => other }),
+        ...(withCard
+          ? [route(root, "/tasks/$id", entityCardRoute(entity))]
+          : []),
+      ],
+    })
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    const button = (name: RegExp) =>
+      [...container.querySelectorAll("button")].find((b) =>
+        name.test(b.textContent ?? "")
+      )
+    const at = () => router.state.location
+    return {
+      fake,
+      runtime,
+      wire,
+      history,
+      router,
+      release: () => release(),
+      container,
+      button,
+      at,
+    }
+  }
+
+  it("an application without the route offers no creation", async () => {
+    const { container } = await opened(false)
+    expect(container.querySelector('[data-action="create"]')).toBeNull()
+  })
+
+  it("a double press opens one history entry; a saved record takes its place, and «Back» returns to the list", async () => {
+    const o = await opened()
+    const start = o.at().state.__TSR_index
+    act(() => {
+      fireEvent.click(o.button(/^Create$/)!)
+      fireEvent.click(o.button(/^Create$/)!)
+    })
+    await flush()
+    expect(o.at().pathname).toBe("/tasks/new")
+    expect(o.at().state.__TSR_index).toBe(start + 1)
+    fireEvent.change(o.container.querySelector('[data-field="title"]')!, {
+      target: { value: "first" },
+    })
+    o.container.querySelector<HTMLElement>('[data-field="title"]')!.focus()
+    act(() => void fireEvent.click(o.button(/^Save$/)!))
+    await flush()
+    await flush()
+    const run = o.wire.calls.find(({ request }) => request.type === "run")!
+    const { id } = (run.request as { operation: { id: string } }).operation
+    expect(o.at().pathname).toBe(`/tasks/${id}`)
+    expect(o.at().state.__TSR_index).toBe(start + 1)
+    expect(
+      o.container.querySelector<HTMLInputElement>('[data-field="title"]')!.value
+    ).toBe("first")
+    // Фокус стояв у полі форми — стоїть у тому самому полі картки.
+    expect(document.activeElement).toBe(
+      o.container.querySelector('[data-field="title"]')
+    )
+    await act(async () => {
+      o.history.back()
+      await new Promise((go) => setTimeout(go, 50))
+    })
+    await flush()
+    expect(o.at().pathname).toBe("/tasks")
+    o.history.destroy()
+  })
+
+  it("a value typed while the saved card loads stays: the form leaves only after the next save", async () => {
+    const o = await opened()
+    act(() => void fireEvent.click(o.button(/^Create$/)!))
+    await flush()
+    const title = () =>
+      o.container.querySelector<HTMLInputElement>('[data-field="title"]')!
+    fireEvent.change(title(), { target: { value: "first" } })
+    // Картка запису їде довго.
+    let arrive = () => {}
+    const preload = o.runtime.preload.bind(o.runtime)
+    const loading = new Promise<void>((resolve) => (arrive = resolve))
+    const held = vi
+      .spyOn(o.runtime, "preload")
+      .mockImplementation(async (spec) => {
+        await loading
+        return preload(spec)
+      })
+    act(() => void fireEvent.click(o.button(/^Save$/)!))
+    await flush()
+    expect(held).toHaveBeenCalled()
+    expect(o.at().pathname).toBe("/tasks/new")
+    fireEvent.change(title(), { target: { value: "second" } })
+    arrive()
+    await flush()
+    await flush()
+    expect(o.at().pathname).toBe("/tasks/new")
+    expect(title().value).toBe("second")
+    act(() => void fireEvent.click(o.button(/^Save$/)!))
+    await flush()
+    await flush()
+    expect(o.at().pathname).toMatch(/^\/tasks\/[0-9a-f-]{36}$/)
+    expect(title().value).toBe("second")
+    o.history.destroy()
+  })
+
+  it.each(["a link", "«Back»"])(
+    "the user leaves by %s while the saved card loads: the late card does not pull them back",
+    async (how) => {
+      const o = await opened()
+      act(() => void fireEvent.click(o.button(/^Create$/)!))
+      await flush()
+      fireEvent.change(o.container.querySelector('[data-field="title"]')!, {
+        target: { value: "first" },
+      })
+      // Повільно їде все: і картка запису, і сторінка, на яку людина пішла.
+      const preload = o.runtime.preload.bind(o.runtime)
+      const waiting: { kind: string; go: () => void }[] = []
+      vi.spyOn(o.runtime, "preload").mockImplementation(async (spec) => {
+        await new Promise<void>((go) => waiting.push({ kind: spec.kind, go }))
+        return preload(spec)
+      })
+      const arrive = async (card: boolean) => {
+        for (const { kind, go } of waiting)
+          if ((kind === "card" || kind === "section") === card) go()
+        await flush()
+        await act(() => new Promise((go) => setTimeout(go, 20)))
+      }
+      act(() => void fireEvent.click(o.button(/^Save$/)!))
+      await flush()
+      expect(waiting.some(({ kind }) => kind === "card")).toBe(true)
+      await act(async () => {
+        if (how === "a link") void o.router.navigate({ to: "/other" } as never)
+        else o.history.back()
+        await new Promise((go) => setTimeout(go, 20))
+      })
+      const target = how === "a link" ? "/other" : "/tasks"
+      expect(o.history.location.pathname).toBe(target)
+      await arrive(true)
+      expect(o.history.location.pathname).toBe(target)
+      o.release()
+      await arrive(false)
+      expect(o.at().pathname).toBe(target)
+      o.history.destroy()
+    }
+  )
+
+  it("a route of a new record without a card route names the missing route at once, not after the save", async () => {
+    vi.spyOn(console, "error").mockReturnValue()
+    const { container } = await opened(true, false)
+    expect(container.textContent).toContain("shell.card-route-missing")
   })
 })

@@ -7,6 +7,7 @@ import {
   catalogRoleSchema,
   registerIssues,
 } from "./catalog"
+import { catalogEntryReportSchema, reportIssues } from "./catalog-report"
 import { interfaceCatalogSchema } from "./interface-catalog"
 
 /**
@@ -19,6 +20,8 @@ export const clientCatalogSchema = z
     snapshotHash: z.string(),
     /** Мова сортування бази: нею рядки порівнює обчислювач фільтра. */
     sortLanguage: z.string(),
+    /** IANA-пояс проєкту: той, у якому сервер рахує день і місяць моменту. */
+    timezone: z.string(),
     /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (`docs/architecture/client-data.md` «Кеш прав клієнта»). */
     rightsSnapshot: z.literal(true).optional(),
     /** Є вид скоупу із запрошеннями: клієнт показує видачу й прийняття. */
@@ -32,6 +35,7 @@ export const clientCatalogSchema = z
     rightsSets: z.array(catalogRightsSetSchema).optional(),
     /** Регістри, що читаються з каталогу: спільна частина запису (без імен функцій). */
     registers: z.array(catalogEntryRegisterSchema).optional(),
+    reports: z.array(catalogEntryReportSchema).optional(),
     objects: z.array(catalogEntrySchema),
     /**
      * The presentation data (forms, commands, subsystems). The compiler writes
@@ -44,6 +48,7 @@ export const clientCatalogSchema = z
     // Клієнт мапить `creatorMember` записом довідника членства з цього ж
     // каталогу: без нього мапінг не мав би, за чим іти.
     registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
+    reportIssues(catalog.reports ?? [], catalog.registers ?? [], ctx)
     const ids = new Set(catalog.objects.map((o) => o.id))
     catalog.objects.forEach((object, index) => {
       // Колонка скоупу без поля: клієнт не мав би, з якого поля читати скоуп

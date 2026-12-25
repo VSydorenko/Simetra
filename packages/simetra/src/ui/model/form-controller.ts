@@ -1,0 +1,793 @@
+import {
+  isUnknownValue,
+  mutationStatus,
+  onMutationStatus,
+  rowNewerThanBase,
+  type CardReader,
+  type Mutation,
+  type MutationStatus,
+  type WritableAnswer,
+} from "simetra/data"
+import type { CatalogEntrySection, CommandError } from "simetra/model"
+import { valueShow } from "./basis"
+import {
+  draftBase,
+  draftValues,
+  draftView,
+  entryOf,
+  freshDraft,
+  hasEdits,
+  mutationState,
+  reduceDraft,
+  type CardWriteError,
+  type Draft,
+  type DraftBase,
+  type DraftEvent,
+  type DraftFacts,
+  type DraftLine,
+  type DraftSection,
+  type DraftView,
+  type LineEdit,
+  type ObjectNames,
+} from "./draft"
+import { atRisk, type ExitRisk } from "./exit"
+import { compareLines, type LinesComparison } from "./lines"
+import { newRecord, type NewRecordPorts } from "./new-record"
+
+/** What a form reads: a `cardReader` of `simetra/data` for the same row. */
+export type FormReader = Pick<CardReader, "getSnapshot" | "subscribe" | "now">
+
+/** The base of a save: pass both on, a number is comparable only within its epoch. */
+export interface FormBase {
+  readonly expectedVersion: number
+  readonly versionEpoch?: string
+}
+
+/**
+ * How a form writes its row: one call is one attempt, and nothing else of the
+ * writer is needed. `update` passes its arguments to `update` of a data writer
+ * as they are, without `baseValues`.
+ */
+export interface FormWriter {
+  update(values: Readonly<Record<string, unknown>>, base: FormBase): Mutation
+}
+
+/**
+ * Why no line of the tabular sections may be edited now, the first reason of
+ * this order: `root` — a new root of a scope takes no lines; `saving` — an
+ * attempt left, and the lines the server has after it are not read yet: the
+ * server may have changed any of them; `existing` — the record is saved
+ * already, and the lines of a saved record cannot be edited yet. The texts are
+ * `lines.<reason>` of the platform messages.
+ */
+export type LinesBlock = "root" | "saving" | "existing"
+
+/**
+ * Whether an input was taken. `"fixed"` — a new record will not take this field
+ * from the form: the scope is chosen when the form opens, an attribute that
+ * only a create may write is closed once the create has left, and in a line
+ * neither its key nor an attribute no write takes can be entered. A
+ * {@link LinesBlock} — the call changes lines, which is not allowed now:
+ * nothing of the call was applied, and every change of it has this answer.
+ */
+export type FormAnswer = WritableAnswer | "fixed" | LinesBlock
+
+/**
+ * What the form edits. `new` — a row that is not on the server, as far as is
+ * known; `checking` — a create left the row there or may have, and the row is
+ * not read yet: nothing can be saved; `existing` — the row is read; `final` —
+ * the form saves nothing any more: the row was created but the user may not see
+ * it, or its key is not known.
+ */
+export type FormStage = "new" | "checking" | "existing" | "final"
+
+/** An entered value «Transfer my changes» could not take along. */
+export interface LeftOut {
+  readonly field: string
+  /** What the user entered. */
+  readonly value: unknown
+  /** The server value at the moment of the consent. */
+  readonly server: unknown
+}
+
+/** One entered value of a header field: it has `field` and never `section`. */
+export interface FormFieldChange {
+  readonly field: string
+  readonly section?: undefined
+  readonly value: unknown
+  /** The codec refusal of the input, if any; the value is then the raw text. */
+  readonly error?: CommandError
+}
+
+/**
+ * One change of the lines of a tabular section: it has `section` and never
+ * `field`, which tells it from a {@link FormFieldChange}. A line is named by
+ * its key.
+ * `add` appends an empty line, and the form gives its key: it is the last line
+ * of the section in the next state.
+ */
+export type FormLineChange = {
+  readonly section: string
+  readonly field?: undefined
+} & (Exclude<LineEdit, { readonly type: "add" }> | { readonly type: "add" })
+
+/** One change of a form: a header field, or the lines of a section. */
+export type FormChange = FormFieldChange | FormLineChange
+
+/** The server side of a section in `conflict`, see {@link FormSection.server}. */
+export type ServerLines =
+  /** Not read in the shown version yet: whether the lines differ is not known. */
+  | { readonly read: false }
+  | {
+      readonly read: true
+      readonly lines: readonly DraftLine[]
+      /**
+       * Every difference, also in an attribute the form does not show: name
+       * the line, the attribute and both values. `serverUnknown` in it is a
+       * value this version of the application does not know, not an empty one:
+       * only a reload of the page shows it.
+       */
+      readonly differences: LinesComparison
+    }
+
+/** One tabular section of a form. */
+export interface FormSection {
+  /** The lines in the shown order: entered, just sent, or of the server. */
+  readonly lines: readonly DraftLine[]
+  /** The draft holds the section: leaving the form would lose its lines. */
+  readonly edited: boolean
+  /** Why the lines cannot be edited now; `undefined` — they can. */
+  readonly blocked: LinesBlock | undefined
+  /** The codec refusals of the input, by line key and attribute. */
+  readonly lineErrors: DraftSection["errors"]
+  /**
+   * The refusal of the server about this section. Show it above the section:
+   * it names no line, because the server may have reordered them.
+   */
+  readonly error: CardWriteError | undefined
+  /**
+   * `conflict`, for a section the draft holds: the server lines beside the
+   * entered {@link lines}. In a document found after a lost answer these are
+   * the sections that differ among those the draft held, also emptied, or an
+   * attempt carried. A section nobody touched has none: its {@link lines} are
+   * the server ones.
+   */
+  readonly server: ServerLines | undefined
+}
+
+/**
+ * What a form shows and offers at one moment: immutable, the same object while
+ * nothing changed. An action belongs to the state that offers it, because it
+ * is a consent to what the user sees: `undefined` — not available now; called
+ * on an older state it answers `false` and changes nothing. Input is the one
+ * exception, see {@link change}.
+ */
+export interface FormState extends Pick<
+  DraftView,
+  | "state"
+  | "unsent"
+  | "base"
+  | "shown"
+  | "values"
+  | "edited"
+  | "fieldErrors"
+  | "error"
+  | "canSave"
+  | "storeAhead"
+  | "serverRead"
+> {
+  readonly stage: FormStage
+  /**
+   * The row is known to exist: a create that said so, or a row that was read.
+   * `false` in `final` — nobody knows whether the create wrote it.
+   */
+  readonly created: boolean
+  /** The key of the row, once the row is known to exist and its key is known. */
+  readonly key: string | undefined
+  /**
+   * The tabular sections by name, for a form that began as a new record; empty
+   * while the values are hidden or purged, and in the form of a row opened as
+   * existing: show the lines of its reader.
+   */
+  readonly sections: Readonly<Record<string, FormSection>>
+  /**
+   * `conflict`: the sections whose entered lines keep {@link transfer} away,
+   * and which {@link cancel}, «Take server version», would drop. Say so before
+   * the user chooses (`lines.transferBlocked` of the platform messages). A
+   * section nobody touched is never among them.
+   */
+  readonly transferBlockedBy: ReadonlySet<string>
+  /**
+   * Records the changes as one transition and answers each by its place:
+   * `"ok"`, or why it was not taken (the others stay, unless a
+   * {@link LinesBlock} refused the whole call). An older state is no
+   * reason: what the user typed is never dropped silently. The base is the row
+   * version of this state, so a newer server row gives `conflict` on save, not
+   * an overwrite. A state that showed no row takes no new field: nobody saw the
+   * value the edit replaces.
+   */
+  change(changes: readonly FormChange[]): readonly FormAnswer[]
+  /**
+   * «Cancel» and «Take server version»: drops every edit and takes the refusal
+   * out of the journal.
+   */
+  readonly cancel: (() => boolean) | undefined
+  /**
+   * «Transfer my changes»: `conflict` only. The shown server row becomes the
+   * base of the edits; nothing is written, {@link FormController.save} does
+   * it. The fields of {@link notTransferable} do not go along: say so before
+   * the user presses it, and show {@link leftOut} after. Not available until the server value of every edited field is read in
+   * this version. Show both values of each field of `edited`: the server one
+   * is in `shown.values`, the entered one in `values`. Never while the draft
+   * holds a section: an update carries no lines, see {@link transferBlockedBy}.
+   */
+  readonly transfer: (() => boolean) | undefined
+  /** Drops the shown refusal of unknown fate, or one outside the journal; the edits stay. */
+  readonly dismiss: (() => boolean) | undefined
+  /**
+   * «Retry» of a mutation of the row this form did not send. A form with edits
+   * has none: a save sends the current values.
+   */
+  readonly retry: (() => boolean) | undefined
+  /**
+   * The edited fields {@link transfer} leaves behind: only a create may write
+   * them, and the row exists already.
+   */
+  readonly notTransferable: ReadonlySet<string>
+  /**
+   * The edited fields whose server value this version of the application does
+   * not know, such as a new label of an enumeration; only while
+   * {@link serverRead}. Say that instead of an empty value: {@link transfer} is
+   * not available, only a reload of the page shows the value.
+   */
+  readonly serverUnknown: ReadonlySet<string>
+  /**
+   * What the last {@link transfer} left behind; kept until the next save, a
+   * cancel or {@link acknowledge}, empty while the row is `hidden`.
+   */
+  readonly leftOut: readonly LeftOut[]
+  /** «Got it»: drops {@link leftOut}. */
+  readonly acknowledge: (() => boolean) | undefined
+  /**
+   * «Read again»: the read after an attempt did not succeed. `checking` — of
+   * the row or its lines; `existing` — of the lines, which stay locked
+   * (`saving`) until they are read. Offer it at any stage that has it.
+   */
+  readonly reread: (() => boolean) | undefined
+}
+
+/**
+ * The form of one existing row without React: it holds the edits, their base
+ * and the own attempt. The row, the rights and the state of the attempt are
+ * facts of the data core; it keeps no copy of them.
+ *
+ * It reads the row while it has a subscriber and needs no disposal: the edits
+ * outlive a gap between subscribers. Another runtime, object or key is another
+ * controller, see `draftOwner`.
+ */
+export interface FormController {
+  getState(): FormState
+  /** Calls `listener` once per transition; returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void
+  /**
+   * Sends every edit made so far as one write; `false` — `canSave` is false
+   * now. An own refusal known as not applied leaves the journal first. The
+   * edits stay until the write succeeds.
+   */
+  save(): boolean
+  /** What leaving the form would lose at the moment of the call. */
+  atRisk(): ExitRisk
+}
+
+/** Why a state without a row takes no input; `"ok"` cannot be its answer. */
+const unseen = (writable: WritableAnswer): WritableAnswer =>
+  writable === "ok" ? "stale-row" : writable
+
+/** The form of an existing row, as the form of a new record goes on with it. */
+export interface ExistingForm extends FormController {
+  /** Takes input of a state that showed the row of version `seen`. */
+  enter(
+    seen: DraftBase | undefined,
+    changes: readonly FormChange[]
+  ): readonly FormAnswer[]
+}
+
+/** What the form of an existing row starts with. */
+export interface FormSeed {
+  readonly draft: Draft
+  /** The edits differ from the row, and no base says who is newer. */
+  readonly clash: boolean
+  /**
+   * The fields no update may write: `change` refuses them, and an edit of one
+   * is only shown as a difference, then dropped.
+   */
+  readonly fixed: ReadonlySet<string>
+  /** The tabular sections of the object. */
+  readonly sections: readonly CatalogEntrySection[]
+  readonly names?: ObjectNames
+  /** The lines the write left are not read yet. */
+  readonly unread: UnreadLines | undefined
+}
+
+/** Lines by section name. */
+export type LinesBySection = Readonly<Record<string, readonly DraftLine[]>>
+
+/** An attempt succeeded, and the lines after it are not read yet. */
+interface UnreadLines {
+  /** What the attempt sent: only shown, no edit any more. */
+  readonly sent: LinesBySection
+  /**
+   * The version the write replaced: only lines of a newer one were read after
+   * it. `undefined` — whatever is complete was read after the attempt.
+   */
+  readonly over?: DraftBase
+}
+
+/** Whether every tabular section is read in the shown version of the row. */
+export const linesRead = (
+  sections: readonly CatalogEntrySection[],
+  { tabularSections }: ReturnType<FormReader["getSnapshot"]>
+): boolean =>
+  // Форма наявного рядка переліку ТЧ не має: судить усе, що дав читач.
+  sections.every(({ name }) => entryOf(tabularSections, name)) &&
+  Object.values(tabularSections).every(({ complete }) => complete)
+
+export const isFieldChanges = (
+  changes: readonly FormChange[]
+): changes is readonly FormFieldChange[] =>
+  changes.every(({ section }) => section === undefined)
+
+/** The form of an existing row; `seed` — the edits it starts with. */
+export function existingForm(
+  ports: {
+    readonly reader: FormReader & Partial<Pick<CardReader, "reread">>
+    readonly writer: FormWriter
+  },
+  seed: FormSeed = {
+    draft: freshDraft(0),
+    clash: false,
+    fixed: new Set(),
+    sections: [],
+    unread: undefined,
+  }
+): ExistingForm {
+  const { reader, writer } = ports
+  const { fixed, sections, names } = seed
+  let { draft, clash, unread } = seed
+  let leftOut: readonly LeftOut[] = []
+  // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
+  let own: Mutation | undefined
+  const listeners = new Set<() => void>()
+
+  const statusNow = () => own && mutationStatus(own)
+  const factsOf = (
+    snapshot: ReturnType<FormReader["getSnapshot"]>,
+    status: MutationStatus | undefined
+  ): DraftFacts => ({
+    row: snapshot.row,
+    purged: snapshot.status === "purged",
+    editable: snapshot.editable,
+    own: status,
+    clash,
+    ...(names === undefined ? {} : { names }),
+  })
+
+  let last:
+    | {
+        readonly draft: Draft
+        readonly clash: boolean
+        readonly leftOut: readonly LeftOut[]
+        readonly unread: UnreadLines | undefined
+        readonly snapshot: ReturnType<FormReader["getSnapshot"]>
+        readonly status: MutationStatus | undefined
+        readonly state: FormState
+      }
+    | undefined
+  function getState(): FormState {
+    const snapshot = reader.getSnapshot()
+    const status = statusNow()
+    if (
+      last === undefined ||
+      last.draft !== draft ||
+      last.clash !== clash ||
+      last.leftOut !== leftOut ||
+      last.unread !== unread ||
+      last.snapshot !== snapshot ||
+      last.status !== status
+    )
+      last = {
+        draft,
+        clash,
+        leftOut,
+        unread,
+        snapshot,
+        status,
+        state: stateOf(snapshot, status),
+      }
+    return last.state
+  }
+
+  // Один перехід — одне сповіщення: дія ядра всередині переходу сповіщає
+  // читача й журнал сама, і проміжного стану слухач бачити не повинен.
+  let depth = 0
+  let heard: FormState | undefined
+  function transition<T>(run: () => T): T {
+    depth++
+    try {
+      return run()
+    } finally {
+      depth--
+      emit()
+    }
+  }
+  function emit() {
+    if (depth > 0 || listeners.size === 0) return
+    const state = getState()
+    if (state === heard) return
+    heard = state
+    for (const listener of [...listeners]) listener()
+  }
+  const apply = (event: DraftEvent) => {
+    draft = reduceDraft(draft, event)
+  }
+  function drop() {
+    apply({ type: "reset" })
+    clash = false
+    leftOut = []
+    hold(undefined)
+  }
+
+  let release: (() => void) | undefined
+  let unwatch: (() => void) | undefined
+  function watch() {
+    unwatch?.()
+    unwatch =
+      own === undefined || release === undefined
+        ? undefined
+        : onMutationStatus(own, emit)
+  }
+  function hold(mutation: Mutation | undefined) {
+    own = mutation
+    watch()
+  }
+  // Значення чернетки належать рядку, якого людина вже не бачить: скидання — до
+  // сповіщення, а не після нього, бо слухач може застати вже знову живий рядок.
+  function dropPurged() {
+    const { state } = valueShow(factsOf(reader.getSnapshot(), undefined))
+    if (state !== "purged") return
+    if (unread !== undefined && Object.keys(unread.sent).length > 0)
+      unread = { ...unread, sent: {} }
+    if (own !== undefined || hasEdits(draft) || leftOut.length > 0) drop()
+  }
+
+  /*
+   * Рядки після власного запису: доки їх не прочитано, правка затерла б мовчки
+   * те, що змінив `beforeWrite`, навіть у ТЧ, якої спроба не несла.
+   */
+  const readAfterWrite = (snapshot: ReturnType<FormReader["getSnapshot"]>) => {
+    const { over } = unread ?? {}
+    const seen = draftBase(snapshot.version, snapshot.versionEpoch)
+    return over === undefined
+      ? true
+      : seen !== undefined && rowNewerThanBase(seen, over)
+  }
+  function lookAtLines() {
+    if (unread === undefined) return
+    const snapshot = reader.getSnapshot()
+    if (
+      valueShow(factsOf(snapshot, undefined)).row !== undefined &&
+      linesRead(sections, snapshot) &&
+      readAfterWrite(snapshot)
+    )
+      unread = undefined
+  }
+  const linesBlock = (): LinesBlock =>
+    unread !== undefined || mutationState(statusNow()) === "saving"
+      ? "saving"
+      : "existing"
+
+  function sectionOf(
+    section: CatalogEntrySection,
+    view: DraftView,
+    snapshot: ReturnType<FormReader["getSnapshot"]>
+  ): FormSection {
+    const { name } = section
+    const held = entryOf(view.sections, name)
+    const server = entryOf(snapshot.tabularSections, name)
+    const complete = server?.complete === true && readAfterWrite(snapshot)
+    const sent = complete ? undefined : entryOf(unread?.sent ?? {}, name)
+    const valuesOf = (lines: readonly DraftLine[]) =>
+      lines.map(({ values }) => values)
+    return {
+      lines: held?.lines ?? sent ?? server?.lines ?? [],
+      edited: held !== undefined,
+      blocked: linesBlock(),
+      lineErrors: held?.errors ?? {},
+      error: entryOf(view.sectionErrors, name),
+      server:
+        held === undefined || view.state !== "conflict"
+          ? undefined
+          : server === undefined || !complete
+            ? { read: false }
+            : {
+                read: true,
+                lines: server.lines,
+                differences: compareLines(
+                  section,
+                  valuesOf(held.lines),
+                  valuesOf(server.lines)
+                ),
+              },
+    }
+  }
+
+  function stateOf(
+    snapshot: ReturnType<FormReader["getSnapshot"]>,
+    status: MutationStatus | undefined
+  ): FormState {
+    const view = draftView(draft, factsOf(snapshot, status))
+    const { actions, shown } = view
+    const seen = draftBase(snapshot.version, snapshot.versionEpoch)
+    // Згода людини — з цим станом: новіший стан дію старого відхиляє.
+    const consent = (run: () => boolean) => () =>
+      getState() === state && transition(run)
+
+    const cancel = () => {
+      // Журнал каже, чи дія ще чинна. Ні — правки лишаються разом із відмовою.
+      if (actions.cancel !== undefined && !actions.cancel()) return false
+      drop()
+      return true
+    }
+    const notTransferable = new Set(
+      [...view.edited].filter((field) => fixed.has(field))
+    )
+    const serverUnknown = new Set(
+      [...view.edited].filter(
+        (field) =>
+          view.serverRead &&
+          shown !== undefined &&
+          isUnknownValue(shown.values, field)
+      )
+    )
+    const heldLines = Object.keys(view.sections)
+    const transfer =
+      view.serverRead &&
+      // Рядків `update` не несе: його успіх прибрав би введені мовчки.
+      heldLines.length === 0 &&
+      serverUnknown.size === 0 &&
+      view.edited.size > 0 &&
+      seen !== undefined &&
+      [...view.edited].every((field) => snapshot.fieldWritable(field) === "ok")
+        ? () => {
+            // Розбіжність без відмови в журналі знімати нічого.
+            if (!clash && actions.cancel?.() !== true) return false
+            clash = false
+            leftOut = [...notTransferable].map((field) => ({
+              field,
+              value: view.values[field],
+              server: shown?.values[field],
+            }))
+            apply({ type: "rebase", base: seen, drop: fixed })
+            hold(undefined)
+            return true
+          }
+        : undefined
+    const { dismiss, retry } = actions
+
+    const state: FormState = Object.freeze({
+      stage: "existing",
+      created: true,
+      key: snapshot.row?.key,
+      state: view.state,
+      unsent: view.unsent,
+      base: view.base,
+      shown,
+      values: view.values,
+      sections:
+        shown === undefined
+          ? {}
+          : Object.fromEntries(
+              sections.map((section) => [
+                section.name,
+                sectionOf(section, view, snapshot),
+              ])
+            ),
+      transferBlockedBy: new Set(view.state === "conflict" ? heldLines : []),
+      edited: view.edited,
+      fieldErrors: view.fieldErrors,
+      ...(view.error === undefined ? {} : { error: view.error }),
+      canSave: view.canSave,
+      storeAhead: view.storeAhead,
+      serverRead: view.serverRead,
+      change: (changes: readonly FormChange[]) =>
+        enter(seen, changes, unseen(snapshot.writable)),
+      cancel: view.canCancel ? consent(cancel) : undefined,
+      transfer: transfer && consent(transfer),
+      dismiss: dismiss && consent(dismiss),
+      retry:
+        view.canRetry && retry !== undefined
+          ? consent(() => retry() !== undefined)
+          : undefined,
+      notTransferable:
+        shown === undefined ? new Set<string>() : notTransferable,
+      serverUnknown,
+      leftOut: shown === undefined ? [] : leftOut,
+      acknowledge:
+        shown === undefined || leftOut.length === 0
+          ? undefined
+          : consent(() => {
+              leftOut = []
+              return true
+            }),
+      reread:
+        reader.reread !== undefined &&
+        unread !== undefined &&
+        view.state !== "purged" &&
+        snapshot.status !== "loading" &&
+        snapshot.status !== "refreshing"
+          ? consent(() => {
+              void reader.reread?.()
+              return true
+            })
+          : undefined,
+    })
+    return state
+  }
+
+  function enter(
+    seen: DraftBase | undefined,
+    changes: readonly FormChange[],
+    unseenAnswer: WritableAnswer = "stale-row"
+  ): readonly FormAnswer[] {
+    if (!isFieldChanges(changes)) return changes.map(linesBlock)
+    return transition(() =>
+      changes.map(({ field, value, error }) => {
+        const now = reader.getSnapshot()
+        const held = Object.hasOwn(draft.fields, field)
+        const { state: show } = valueShow(factsOf(now, undefined))
+        // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
+        // може відповісти `ok`, хоча приймати правку нікуди.
+        if (show !== "shown") return unseen(now.fieldWritable(field))
+        if (fixed.has(field)) return "fixed"
+        if (!held) {
+          const answer = now.fieldWritable(field)
+          if (answer !== "ok") return answer
+          // Стан не показував рядка: значення, яке правка замінює, людина
+          // не бачила, і бази в такої правки немає.
+          if (seen === undefined) return unseenAnswer
+          keepSeen(seen, now)
+        }
+        apply({
+          type: "edit",
+          field,
+          value,
+          ...(error === undefined ? {} : { error }),
+          // Базу розбіжності дає лише згода людини, а не чергова правка.
+          base: clash ? undefined : seen,
+        })
+        return "ok"
+      })
+    )
+  }
+
+  /*
+   * Нове поле, показане старішим станом, над чернеткою з новішою базою: база
+   * мусить стати старшою, інакше чужу зміну цього поля, якої людина не бачила,
+   * збереження мовчки затерло б. Судити базу за рядком сховища не можна: рядок
+   * міг підняти власний запис, відповідь якого ще летить. Рядок лише каже, що
+   * показана пара вже не поточна: між епохами «новіша» не має напряму.
+   */
+  function keepSeen(
+    seen: ReturnType<typeof draftBase>,
+    { row }: ReturnType<FormReader["getSnapshot"]>
+  ) {
+    if (
+      seen !== undefined &&
+      draft.base !== undefined &&
+      row !== undefined &&
+      "version" in row &&
+      rowNewerThanBase(row, seen) &&
+      rowNewerThanBase(draft.base, seen)
+    )
+      apply({ type: "rebase", base: seen })
+  }
+
+  function send() {
+    const { base } = draft
+    if (base === undefined) return
+    leftOut = []
+    const refused = statusNow()
+    hold(undefined)
+    // Покриття ядра знімає лише відмову, усі поля якої несе нова спроба, тож
+    // свою контролер знімає сам. Долю іншої відмови невідомо або вирішено.
+    if (refused?.state === "failed" && refused.error.fate === "not_applied")
+      refused.cancel()
+    const { version: expectedVersion, ...epoch } = base
+    apply({ type: "sent" })
+    const { generation, sent, base: sentBase } = draft
+    const mutation = writer.update(draftValues(draft), {
+      expectedVersion,
+      ...epoch,
+    })
+    hold(mutation)
+    void mutation.settled.then((result) => {
+      // Відмову з її діями показує журнал; успіх — бухгалтерія чернетки.
+      if (!result.ok) {
+        if (own === mutation) transition(() => apply({ type: "refused" }))
+        return
+      }
+      transition(() => {
+        // База — версія й епоха власного запису, а не показаного рядка: той міг
+        // уже нести чужу зміну (#1150, #1176). Базу, яку під час запису
+        // відсунула правка зі старого стану, власний успіх не підіймає.
+        apply({
+          type: "confirmed",
+          generation,
+          sent,
+          base:
+            draft.base === sentBase
+              ? draftBase(result.writtenVersions.at(-1), result.versionEpoch)
+              : undefined,
+        })
+        if (own === mutation) hold(undefined)
+        unread = { sent: unread?.sent ?? {}, over: base }
+        lookAtLines()
+      })
+    })
+  }
+
+  lookAtLines()
+  return {
+    getState,
+    enter,
+    subscribe(listener) {
+      const entry = () => listener()
+      if (listeners.size === 0) {
+        release = reader.subscribe(() => {
+          dropPurged()
+          lookAtLines()
+          emit()
+        })
+        dropPurged()
+        lookAtLines()
+        watch()
+        heard = getState()
+      }
+      listeners.add(entry)
+      return () => {
+        if (!listeners.delete(entry) || listeners.size > 0) return
+        release?.()
+        release = undefined
+        watch()
+      }
+    },
+    save() {
+      if (!getState().canSave) return false
+      transition(send)
+      return true
+    },
+    atRisk() {
+      const own = statusNow()
+      const now = { ...reader.now(), own }
+      const { editable } = reader.getSnapshot()
+      return atRisk({ ...now, draft: draftView(draft, { ...now, editable }) })
+    },
+  }
+}
+
+/** A controller of an existing row with no edits, over its `reader`. */
+export function createFormController(ports: {
+  readonly reader: FormReader
+  readonly writer: FormWriter
+}): FormController
+/** A controller of a new record, see {@link NewRecordPorts}. */
+export function createFormController(ports: NewRecordPorts): FormController
+// Дві сигнатури, а не об'єднання: порти запису різняться кількістю аргументів,
+// і викликач інакше мусив би сам писати їхні типи.
+export function createFormController(
+  ports:
+    | { readonly reader: FormReader; readonly writer: FormWriter }
+    | NewRecordPorts
+): FormController {
+  return "target" in ports ? newRecord(ports) : existingForm(ports)
+}

@@ -31,9 +31,7 @@ export interface EditFacts {
   readonly seq: number
   readonly key: Key
   /** The action of the call: one covers only its own kind. */
-  readonly method: "update" | "create" | "line" | "markDeletion"
-  /** The line of a delta. */
-  readonly line: Key | undefined
+  readonly method: "update" | "create" | "markDeletion"
   /** The fields the call changes: those equal to its base are out ({@link changedOf}). */
   readonly values: Values
   /** `baseValues` of the caller. */
@@ -109,24 +107,25 @@ export const refused = (c: EditFacts) => {
 export const wroteNothing = (c: EditFacts) =>
   refused(c) && c.fate() === "not_applied"
 
-/** The same cell kind, and every field of `older` among the values of `newer`. */
+/** The same action, and every field of `older` among the values of `newer`. */
 export const carriesAll = (
-  newer: Pick<EditFacts, "method" | "line" | "values">,
-  older: Pick<EditFacts, "method" | "line" | "values">
+  newer: Pick<EditFacts, "method" | "values">,
+  older: Pick<EditFacts, "method" | "values">
 ) =>
   newer.method === older.method &&
-  newer.line === older.line &&
   Object.keys(older.values).every((f) => Object.hasOwn(newer.values, f))
 
 /**
- * «Покриття»: a newer call of the key carries every field of `older`; an edit
+ * «Покриття»: a `create` of the key covers an older one whatever they carry;
+ * otherwise a newer call of the key carries every field of `older`; an edit
  * with a base is covered only by an edit with a base (a call without one does
  * not prove what the user saw).
  */
 export const coversEdit = (newer: EditFacts, older: EditFacts) =>
   newer.seq > older.seq &&
   newer.key === older.key &&
-  carriesAll(newer, older) &&
+  ((newer.method === "create" && older.method === "create") ||
+    carriesAll(newer, older)) &&
   (older.base === undefined || newer.base !== undefined)
 
 /**

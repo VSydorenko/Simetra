@@ -31,6 +31,7 @@ import {
   type MembershipSourceContract,
   type UsersContract,
   qualified,
+  tableRights,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import {
@@ -2307,7 +2308,7 @@ function containersCte(
   physical: PhysicalSnapshot,
   style: AttributeCase
 ): string {
-  const containers = rights.filter((c) => c.container === true)
+  const containers = tableRights(rights).filter((c) => c.container === true)
   if (containers.length === 0) return emptySet(CONTAINER_COLUMNS)
   return containers
     .map((contract) => {

@@ -19,6 +19,7 @@ import {
 } from "simetra/model"
 import { compareStrings, toPointer } from "./diagnostics"
 import { isMovementColumn } from "./movement-columns"
+import { recordMoment } from "./record-period"
 import type { SqlParser } from "./sql/parse"
 import { functionIdentity } from "./sql/identity"
 import {
@@ -380,12 +381,9 @@ class Context {
         movement.period !== undefined
           ? expression(movement.period, "period").join(", ")
           : `d.${key(documentTable, headerDefs, "date")}`
-      const unit = truncation(register)
       values.set(
         period.name,
-        unit === undefined
-          ? moment
-          : `date_trunc('${unit}', ${moment}, ${literal(this.project.timezone)})`
+        recordMoment(register, moment, this.project.timezone)
       )
     }
     const movementType = standardColumn("movementType")
@@ -538,6 +536,8 @@ class ExpressionTranslator {
       case "sum":
       case "count":
         return resolve(expr)[0]!
+      case "name":
+        throw new Error("internal: bare name in a movement expression")
       case "number":
         return expr.value
       case "string":
@@ -574,17 +574,6 @@ class ExpressionTranslator {
       }
     }
   }
-}
-
-/**
- * Одиниця обрізання періоду: періодичний регістр відомостей зберігає момент,
- * обрізаний до своєї періодичності (спека §7), решта — момент як є.
- */
-function truncation(register: ParsedObject): string | undefined {
-  const { periodicity } = register.data as { periodicity?: string }
-  return periodicity === undefined || periodicity === "NonPeriodic"
-    ? undefined
-    : periodicity.toLowerCase()
 }
 
 function findAttribute(document: ParsedObject, id: string): Attribute {

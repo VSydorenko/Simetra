@@ -980,6 +980,7 @@ describe("tier zones", () => {
       "react",
       "@tanstack/react-virtual",
       "@base-ui/react/button",
+      "@base-ui/react/combobox",
       "@base-ui/react/select",
       "lucide-react",
       "simetra/model",
@@ -1093,6 +1094,59 @@ describe("tier zones", () => {
     })
   })
 
+  describe("T5 local dates", () => {
+    const local = async (code: string, file: string) =>
+      (await byRule("no-restricted-syntax", code, file)).filter((m) =>
+        m.includes("t5.local-date")
+      )
+    const read = (expression: string) =>
+      `export const f = (at: any) => ${expression}\n`
+
+    it.each([
+      "at.getHours()",
+      "at.getFullYear()",
+      "at.getMonth()",
+      "at.getDate()",
+      "at.getDay()",
+      "at.getMilliseconds()",
+      "at.getTimezoneOffset()",
+      "at.setHours(0, 0)",
+      "at.toLocaleString()",
+      "at.toLocaleDateString('uk')",
+      "at.toLocaleTimeString()",
+      "at.toDateString()",
+      "at.toTimeString()",
+      "at?.getMinutes()",
+      'at["getSeconds"]()',
+      "(({ getHours }) => getHours)(at)",
+    ])("refuses %s", async (expression) => {
+      for (const file of [
+        "src/ui/__fixture.ts",
+        "src/ui/fields/__fixture.tsx",
+        "src/ui/model/__fixture.ts",
+      ]) {
+        const msgs = await local(read(expression), file)
+        expect(msgs, file).toHaveLength(1)
+        for (const part of ["Rule: ", "Fix: ", "momentToZonedTime"])
+          expect(msgs[0]).toContain(part)
+      }
+      expect(
+        await local(read(expression), "src/ui/__tests__/__fixture.ts")
+      ).toEqual([])
+    })
+
+    it.each([
+      "at.getUTCHours()",
+      "at.getTime()",
+      "at.toISOString()",
+      "Date.now() - at",
+      "at.getDataset()",
+      "({ getHours: at })",
+    ])("allows %s", async (expression) => {
+      expect(await local(read(expression), "src/ui/__fixture.ts")).toEqual([])
+    })
+  })
+
   // Вхід `simetra/ui/model` — модулі форми без React: хости беруть його лише
   // пакетним шляхом, а з T4 він не дістає записувача.
   describe("T5 model zone", () => {
@@ -1116,6 +1170,7 @@ describe("tier zones", () => {
       "simetra/data/react",
       "@tanstack/react-virtual",
       "@base-ui/react/button",
+      "@base-ui/react/combobox",
       "@base-ui/react/select",
       "lucide-react",
     ])("refuses %s with the model message", async (spec) => {
@@ -1373,6 +1428,40 @@ describe("tier zones", () => {
       const msgs = await purity(importOf(spec), file)
       expect(msgs, spec).toHaveLength(1)
       expect(msgs[0]).toContain("t6.agent-oauth-zone")
+    })
+
+    // Production визначає лише host (Р-1358-6)
+    const NODE_ENV_READS: Record<string, string> = {
+      "process.env.NODE_ENV": "export const e = process.env.NODE_ENV\n",
+      'process.env["NODE_ENV"]': 'export const e = process.env["NODE_ENV"]\n',
+      "env.NODE_ENV":
+        "export const e = (env: Record<string, string>) => env.NODE_ENV\n",
+      "destructured process.env":
+        "const { NODE_ENV } = process.env\nexport const e = NODE_ENV\n",
+      "destructured parameter":
+        "export const e = ({ NODE_ENV }: Record<string, string>) => NODE_ENV\n",
+      "nested destructuring":
+        "const {\n  env: { NODE_ENV: mode },\n} = process\nexport const e = mode\n",
+    }
+
+    it.each(Object.keys(NODE_ENV_READS))(
+      "the folder refuses to read %s",
+      async (form) => {
+        for (const file of [inside, "src/shell/agent-oauth/a/__fixture.ts"]) {
+          const msgs = await props(NODE_ENV_READS[form]!, file)
+          expect(msgs, file).toHaveLength(1)
+          expect(msgs[0]).toContain("t6.agent-oauth-production-by-host")
+        }
+      }
+    )
+
+    it("tests of the folder and the rest of the shell read NODE_ENV", async () => {
+      for (const file of [
+        "src/shell/agent-oauth/__tests__/__fixture.ts",
+        "src/shell/__fixture.ts",
+      ])
+        for (const code of Object.values(NODE_ENV_READS))
+          expect(await props(code, file), file).toEqual([])
     })
 
     it.each([

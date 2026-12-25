@@ -14,18 +14,23 @@ import {
   type DataStateCode,
 } from "../errors"
 import type { Defects } from "./defects"
+import { differentEpochs } from "./epoch"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
 import { changesObjectOf, lazyFieldStale, visibleRow } from "./object-store"
-import { sectionLinesStale } from "./section-store"
+import { sectionConfirmed, sectionLinesStale } from "./section-store"
 import {
   cancelPages,
   diffOwn,
+  placeLeft,
   readForm,
+  type TargetOwner,
   readGated,
   readWindowMore,
+  recordPlacement,
   requireConfirmation,
   type GatedRead,
+  type IncludeOwner,
   type PageRead,
   type ReaderTarget,
   type ServiceTarget,
@@ -47,6 +52,19 @@ import {
   withRefs,
   type RowViews,
 } from "./snapshot"
+import {
+  RESULT_LOADING,
+  closedResult,
+  nextOffset,
+  readResult,
+  resultFormOf,
+  resultSnapshot,
+  type HeldResult,
+  type ResultForm,
+  type ResultSnapshot,
+  type ResultSpec,
+} from "./result-view"
+import type { RightsLoss, RightsLosses } from "./rights-loss"
 import { ReadLimiterClosed, type StoreSource } from "./source"
 import { isPermit, type Flight, type Permit } from "./sync/flight"
 import {
@@ -65,6 +83,7 @@ import {
   isVisible,
   promisedFrom,
   requirementOf,
+  rightsLost,
   settleFlight,
   slotChanged,
   staleComposition,
@@ -120,6 +139,11 @@ export interface RegistryContext {
   readonly log: (entry: CoreLogEntry) => void
   readonly ops: StoreOps
   readonly rowViews: RowViews
+  /**
+   * Whether the key has an own mutation or an own write still to be judged:
+   * the journal then decides its exit from the filter (`Overlay.ownPending`).
+   */
+  ownPending(object: ObjectName, key: Key): boolean
   objectOf(name: ObjectName): ObjectState
   dirtySections(): ReadonlyMap<ObjectName, ReadonlySet<Key>>
   /** Objects whose stale-client mark changed in the current `commit`. */
@@ -131,6 +155,8 @@ export interface RegistryContext {
   isStale(object: ObjectName): boolean
   /** The purged snapshot once the core closes. */
   closedSnapshot(): ViewSnapshot | undefined
+  /** The losses of the right to a register, which every result obeys. */
+  readonly losses: RightsLosses
   /** Deliberate defects of the model test's self-check. */
   readonly defects: Defects
   /** The monotonic clock in ms (`performance.now()`; a test substitutes it). */
@@ -142,7 +168,7 @@ export interface RegistryContext {
    * read if it holds hydration-only rows (`client-data.md` «SSR-гідратація») or its composition is not
    * confirmed (`unconfirmedSince`, `client-data.md` «Ціль і вимога»).
    */
-  becameVisible(s: Subset): void
+  becameVisible(s: HeldTarget): void
   /** The set of visible views changed: the scheduler re-plans its timer. */
   touchSchedule(): void
   /** A subset was created: the signal receiver re-plans its channels. */
@@ -151,9 +177,11 @@ export interface RegistryContext {
 
 type Timer = ReturnType<typeof setTimeout>
 
-/** A held view form. */
-export interface Subset extends ReaderTarget {
-  readonly form: Form
+/**
+ * What every held view has, whatever it reads: the life of the target. A view
+ * of an object is a {@link Subset}, a result of a register a {@link ResultView}.
+ */
+export interface HeldView extends TargetOwner {
   /**
    * Opaque id of the target, stable for the life of the subset and the same
    * in the `watchReads` events and in `sync()` (diagnostics only; it never
@@ -173,6 +201,48 @@ export interface Subset extends ReaderTarget {
   rereads: number
   status: "loading" | "ready" | "refreshing" | "error"
   error: CommandError | DataError<DataStateCode> | undefined
+  waiters: Array<() => void>
+  /** The record revision the cached `snapshot` was built at. */
+  snapshotRevision: number | undefined
+}
+
+/** A held result of a register: its rows live in the view, not in the store. */
+export interface ResultView extends HeldView, IncludeOwner {
+  readonly result: ResultForm
+  /** The page to read; the shown one is `held.offset`. */
+  offset: number
+  /** The offsets of the pages before it: a page the budget cut is shorter. */
+  back: number[]
+  held: HeldResult | undefined
+  snapshot: ResultSnapshot | undefined
+}
+
+export type HeldTarget = Subset | ResultView
+
+export const isResult = (s: HeldTarget): s is ResultView => "result" in s
+
+const specKeyOf = (s: HeldTarget): string =>
+  isResult(s) ? s.result.specKey : s.form.specKey
+
+/** The name every read of the target carries: its object or its register. */
+export const targetName = (s: HeldTarget): ObjectName =>
+  isResult(s) ? s.result.register : s.form.object.name
+
+/** The result views among the held ones. */
+export const resultViews = (
+  registry: Pick<SubsetRegistry, "held">
+): ResultView[] => [...registry.held()].filter(isResult)
+
+/** The result views of one register. */
+export const resultsOf = (
+  registry: Pick<SubsetRegistry, "held">,
+  register: ObjectName
+): ResultView[] =>
+  resultViews(registry).filter((s) => s.result.register === register)
+
+/** A held view of an object. */
+export interface Subset extends ReaderTarget, HeldView {
+  readonly form: Form
   /**
    * The user's refresh is due (the new-rows banner of a system re-read,
    * `client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»). The snapshot's `needsRefresh`
@@ -182,10 +252,7 @@ export interface Subset extends ReaderTarget {
    */
   needsRefresh: boolean
   hasNewRows: boolean
-  waiters: Array<() => void>
   snapshot: ViewSnapshot | undefined
-  /** The record revision the cached `snapshot` was built at. */
-  snapshotRevision: number | undefined
   refViews: Map<Key, RowView>
   checkQueued: boolean
   /** The queued check comes from a hold without a listener (`preload`). */
@@ -200,6 +267,8 @@ export interface Subset extends ReaderTarget {
    * subset until the first subscription or `endHydration` (`client-data.md` «SSR-гідратація»).
    */
   hydrated: boolean
+  /** The standing `error` is the one of a page: only such one a page success lifts. */
+  errorOfPage: boolean
 }
 
 /** The state of a view taken from a core snapshot (the hydration). */
@@ -208,12 +277,25 @@ export interface AdoptedView {
   readonly layout: readonly Key[]
   /** Owned without being shown (a `full` filter drops them locally). */
   readonly unshown: readonly Key[]
+  /** The keys of `layout` that were not in their place in the donor core. */
+  readonly misplaced: ReadonlySet<Key>
   readonly window: WindowState | undefined
   readonly atEnd: boolean
   readonly truncated: boolean
   readonly ownerState: RowState | undefined
+  readonly linesConfirmed: boolean
   /** The epoch of the hydration: the read epoch of a section it brings. */
   readonly at: number
+}
+
+/** The handle of a result view; memoised by the form, as `ViewHandle`. */
+export interface ResultHandle {
+  getSnapshot(): ResultSnapshot
+  subscribe(listener: () => void): () => void
+  refresh(): void
+  /** Reads the next page; the shown one stays until it comes. */
+  nextPage(): void
+  previousPage(): void
 }
 
 /** The view registry of a core. */
@@ -226,9 +308,29 @@ export interface CoveredTarget {
 export interface SubsetRegistry {
   view(spec: ViewSpec): ViewHandle
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
+  /** The handle of a result view: `view` for a register. */
+  result(spec: ResultSpec): ResultHandle
+  /**
+   * Inside a `commit`: the rows read before the loss leave every view of its
+   * registers, and the views read by their requirement. `spares` — the loss
+   * excepts the answer of one request (the first snapshot).
+   */
+  loseResults(scope: Scope, loss: RightsLoss, spares: boolean): void
+  /** Inside the `commit` that marks a register stale: its rows leave the views. */
+  clearResults(scope: Scope, register: ObjectName): void
+  /** The held views of objects. */
   subsets(): Iterable<Subset>
+  /** Every held view, a result of a register too. */
+  held(): Iterable<HeldTarget>
   /** The current snapshot of a held subset (the cached one while its record revision stands). */
   snapshotOf(s: Subset): ViewSnapshot
+  /** The key of the composition is not in its place: the judge of `needsRefresh`. */
+  misplaced(s: Subset, key: Key): boolean
+  /**
+   * The stored row of the key took another pair: every view that holds the key
+   * forgets what it kept of the old pair, inside the same `commit`.
+   */
+  pairChanged(object: ObjectName, key: Key): void
   /** A released signal channel was forgotten: its cached object id goes too. */
   forgetChannel(channel: string): void
   /** The held subset of a form, if any; throws on a refused form as `view` does. */
@@ -250,12 +352,12 @@ export interface SubsetRegistry {
    * Starts a load (single-flight: merges into one trailing request); `why` is
    * the row of the inventory (Додаток Б) the read comes from.
    */
-  load(s: Subset, why: ReadWhy): void
+  load(s: HeldTarget, why: ReadWhy): void
   /**
    * After a `commit`: moves the revision of the affected subsets and returns
    * the subscribed ones whose snapshot changed.
    */
-  afterCommit(closing: boolean): Subset[]
+  afterCommit(closing: boolean): HeldTarget[]
   /**
    * Вигляди, чию вимогу «ціль відстала від шапки» читання вигляду `by` може
    * зняти як читання іншого польоту (рядок 20): вони тримають ключ шапки, який
@@ -319,7 +421,7 @@ export const viewDueAt = (
  * hidden tab and the discard limit of the session are judged by the gate at
  * the read (sync kernel spec §5.3).
  */
-export function requirementPending(s: Subset): boolean {
+export function requirementPending(s: HeldTarget): boolean {
   return requirementHold(s) === undefined
 }
 
@@ -332,7 +434,7 @@ export function requirementPending(s: Subset): boolean {
  * gate's `tab-hidden`.
  */
 export function requirementHold(
-  s: Subset
+  s: HeldTarget
 ):
   | "absent"
   | "page-in-flight"
@@ -349,7 +451,7 @@ export function requirementHold(
   if (promisedFrom(state, since)) return "promised"
   // Читання зараз зняло б вимогу, а сторінка, що стартувала раніше, принесла б
   // після нього старий рядок, якого читання не бачило.
-  if (s.paging.size > 0) return "page-in-flight"
+  if (!isResult(s) && s.paging.size > 0) return "page-in-flight"
   // Збій і відкинуту відповідь повторює кінець паузи (планувальник), не негайне коло.
   // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
   return inPause(state) ? "paused" : undefined
@@ -385,6 +487,22 @@ export function requireUnreadKeys(
 }
 
 /**
+ * Єдине місце, що ставить вигляду помилку. `by` — чия вона: помилку сторінки
+ * знімає успіх наступної, помилку самого вигляду — ні, і збій сторінки її не
+ * заступає: інакше успіх наступної сторінки зняв би її.
+ */
+export function failView(
+  s: HeldTarget,
+  error: NonNullable<HeldTarget["error"]>,
+  by: "view" | "page"
+) {
+  if (by === "page" && s.status === "error" && !pageError(s)) return
+  s.status = "error"
+  s.error = error
+  if (!isResult(s)) s.errorOfPage = by === "page"
+}
+
+/**
  * Крок 7 проходу осідання (ядро даних «Осідання») — єдиний шов стану
  * цілі-вигляду для завантаження, сторінки й системного перечитування. Другого
  * тіла немає: лічильник збоїв і відновлення `status` колись уже розійшлись у
@@ -402,7 +520,7 @@ export function requireUnreadKeys(
  * Збій читання тут не повторює: його повторює пауза збоїв.
  */
 export function settleTarget(
-  s: Subset | ServiceTarget,
+  s: HeldTarget | ServiceTarget,
   flight: Flight,
   outcome: SettleOutcome,
   failure: { readonly error: unknown } | undefined,
@@ -420,7 +538,7 @@ export function settleTarget(
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
     readonly covered?: readonly CoveredTarget[]
-    /** Мить осідання: строк повтору вимоги запису цілі (спека ядра §5.2). */
+    /** Мить осідання: строк повтору вимоги знімка прав (спека ядра §5.2). */
     readonly settledAt?: number
   }
 ): boolean {
@@ -469,19 +587,14 @@ export function settleTarget(
       : { sectionRead: context.report.sectionRead }),
     // Читання ТЧ несло шапку власника: доказ рядка 22.
     ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
-    // Що записало саме це читання ТЧ: доказ вимоги «ТЧ підтверджено перед
-    // записом» (спека ядра §5.2).
-    ...(context.report?.sectionConfirmed === true
-      ? { sectionConfirmed: true }
-      : {}),
     ...(context.settledAt === undefined
       ? {}
       : { settledAt: context.settledAt }),
   })
   if ("part" in s) {
     // Службова ціль: ознак реєстру (`status`, `error`, банери) у
-    // неї немає, тож осідання — лише перехід запису; збій паузи не рахує
-    // (`failureCounts`).
+    // неї немає, тож осідання — лише перехід запису; збій входить у
+    // лік (`failureCounts`), а паузи з нього службова ціль не бере.
     if (outcome === "applied" || outcome === "failed")
       s.targetState = settleFlight(s.targetState, settle(outcome === "applied"))
     return false
@@ -490,6 +603,10 @@ export function settleTarget(
   // й прокрутки воно не чіпає (ADR-0080). Повтор тим самим польотом — лише
   // поки показувати ще нічого.
   const shown = s.loaded
+  // Сторінка підтверджує лише себе (`own-page`): чужої вимоги шапки вона не
+  // знімає, бо шапки могла не нести, хоч вигляд її ключ і тримає (рядок 20), а
+  // з помилок виправляє лише помилку сторінки.
+  const wholeView = rules.confirms !== "own-page"
   if (outcome === "applied") {
     // `loaded` ставить лише завантаження: системне перечитування його не
     // чіпає (R12 перечитує й ТЧ, що не завантажилась).
@@ -501,19 +618,26 @@ export function settleTarget(
     s.targetState = settleFlight(s.targetState, settle(true))
     // Читання іншого польоту, що покриває ключ шапки, знімає вимогу цілі,
     // яка після нього повна: так `main` не шле зайвого читання (рядок 20).
-    for (const { target, complete } of context.covered ?? [])
-      target.targetState = settleFlight(target.targetState, {
-        ...settle(true),
-        own: false,
-        coversHeader: true,
-        complete,
-      })
-    // Підтверджене завантаженням — весь вигляд готовий; сторінка й системне
-    // читання лише виправляють помилку, яку лишила попередниця.
-    if (rules.confirms === "view-with-composition" || s.status === "error") {
+    if (wholeView)
+      for (const { target, complete } of context.covered ?? [])
+        target.targetState = settleFlight(target.targetState, {
+          ...settle(true),
+          own: false,
+          coversHeader: true,
+          complete,
+        })
+    // Підтверджене завантаженням — весь вигляд готовий; системне читання лише
+    // виправляє помилку, яку лишила попередниця.
+    if (
+      rules.confirms === "view-with-composition" ||
+      (s.status === "error" && (wholeView || pageError(s)))
+    ) {
       s.status = "ready"
       s.error = undefined
+      if (!isResult(s)) s.errorOfPage = false
     }
+    // Банерів і сторінок вікна результат не має: він замінюється цілком.
+    if (isResult(s)) return !shown && requirementPending(s)
     if (rules.liftsBanners) {
       s.needsRefresh = false
       s.hasNewRows = false
@@ -539,8 +663,7 @@ export function settleTarget(
     // Збій застосування — теж збій читання (рядок 27 §5.14 спеки ядра): без
     // паузи вигляд читався б поспіль, доки відповідь не застосовується.
     s.targetState = settleFlight(s.targetState, settle(false))
-    s.status = "error"
-    s.error = errorOf(failure.error)
+    failView(s, errorOf(failure.error), wholeView ? "view" : "page")
   }
   // Відкинуте за епохою вимог не знімає, доказу й строку не рухає: запис лише
   // пам'ятає ревізію шапки на старті спроби (рядок 20), щоб власний `commit`
@@ -552,6 +675,8 @@ export function settleTarget(
     })
   return false
 }
+
+const pageError = (s: HeldTarget): boolean => !isResult(s) && s.errorOfPage
 
 // Дочитування картки чи ТЧ, яке запускає підписка чи `preload` (рядок M3), і
 // дія користувача над завантаженням (рядок M5).
@@ -612,7 +737,9 @@ let pageGenerations = 0
 
 export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   const { session, limits, ops, rowViews } = ctx
-  const subsets = new Map<string, Subset>()
+  const subsets = new Map<string, HeldTarget>()
+  const ownViews = () =>
+    [...subsets.values()].filter((s): s is Subset => !isResult(s))
   let nextTargetId = 0
   // Мемо хендлів з межею: хендл шукає підмножину за ключем форми, тож новий
   // хендл після витіснення під'єднується до тієї самої підмножини.
@@ -644,7 +771,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         undefined)
 
   /** Чому відповідь вигляду чи його сторінки вже нікому писати. */
-  const lostOutcome = (s: Subset): SettleOutcome =>
+  const lostOutcome = (s: HeldTarget): SettleOutcome =>
     !session.token().valid ? "closed" : !s.alive ? "evicted" : "after-purge"
 
   /**
@@ -654,7 +781,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    * оренда) бере з польоту.
    */
   function settleView(
-    s: Subset,
+    s: HeldTarget,
     target: Extract<ReadTarget, { kind: "view" | "page" }>,
     what: string,
     entry: ViewEntry,
@@ -687,8 +814,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       discarded: () => {
         verdict.discarded = !session.versions.unavailable()
         if (!verdict.discarded) {
-          s.status = "error"
-          s.error = EPOCH_UNAVAILABLE
+          failView(s, EPOCH_UNAVAILABLE, "view")
         }
       },
       apply: extra.apply,
@@ -699,8 +825,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         const again = settleTarget(s, f, outcome, failure, {
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
-          ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
-          settledAt: ctx.now(),
+          ...(outcome === "applied" && !isResult(s)
+            ? { covered: coveredBy(s) }
+            : {}),
         })
         if (outcome === "applied") verdict.again = again
       },
@@ -723,29 +850,42 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     })
   }
 
-  function resolveWaiters(s: Subset) {
+  function resolveWaiters(s: HeldTarget) {
     for (const resolve of s.waiters.splice(0)) resolve()
   }
 
   // Число підписників — вхід ефективної видимості запису: одна точка на
   // кожну зміну `listeners`.
-  function subscribersChanged(s: Subset) {
+  function subscribersChanged(s: HeldTarget) {
     s.targetState = changeVisibility(s.targetState, {
       subscribers: s.listeners.size,
     })
   }
 
-  function load(s: Subset, why: ReadWhy) {
-    if (!s.alive || s.purged) return
+  function load(s: HeldTarget, why: ReadWhy) {
+    if (!s.alive || (!isResult(s) && s.purged)) return
     const target = {
       kind: "view",
-      object: s.form.object.name,
+      object: targetName(s),
       id: s.targetId,
     } as const
     // Рішення читати — шлюзу (спека ядра §5.3): закрита сесія відмовляє тут, до черги
     // `trailing` і до будь-якого запису стану.
     const admitted = admitView(why, target)
-    if (!isPermit(admitted)) return
+    if (!isPermit(admitted)) {
+      // Прибраний результат за межею відкинутих не прочитає вже ніхто до нової
+      // сесії: без помилки він лишився б у `loading` назавжди.
+      if (isResult(s) && !s.loaded && ctx.source.settledPastBound())
+        session.commit(
+          () => {
+            failView(s, EPOCH_UNAVAILABLE, "view")
+            s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+          },
+          session.token(),
+          `view ${specKeyOf(s)}`
+        )
+      return
+    }
     // Політ стоїть: запит зливається в чергу (рядок M6), черга пам'ятає
     // перший виклик, що її поставив.
     if (s.targetState.flight !== undefined) {
@@ -759,12 +899,25 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     }
     const gen = s.targetState.gen
     // Токен покоління: недійсний після звільнення й нового запиту (`client-data.md` «Сесія й рантайм», «Токени й надгробки»).
-    const token = session.childToken(() => s.alive && s.targetState.gen === gen)
-    const what = `view ${s.form.specKey}`
-    const header = headerKey(s)
+    // Читання регістра, старше за втрату права на нього, нічого не пише: його
+    // токен недійсний, хоч би де воно стояло — у польоті, у паузі повтору чи
+    // з відповіддю, що чекає свого `commit`.
+    const sent: { start?: number; request?: number | undefined } = {}
+    const lost = () =>
+      isResult(s) &&
+      sent.start !== undefined &&
+      ctx.losses.lost(s.result.register, sent.start, sent.request)
+    const token = session.childToken(
+      () => s.alive && s.targetState.gen === gen && !lost()
+    )
+    const what = `view ${specKeyOf(s)}`
+    const header = isResult(s) ? undefined : headerKey(s)
     session.commit(
       () => {
-        s.status = hasData(s) || s.loaded ? "refreshing" : "loading"
+        const shown = isResult(s)
+          ? s.held !== undefined
+          : hasData(s) || s.loaded
+        s.status = shown ? "refreshing" : "loading"
         s.targetState = derivedInputChanged(s.targetState, "registry-flag")
       },
       token,
@@ -799,8 +952,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         retry: true,
         ...(header === undefined
           ? {}
-          : { headerRevision: rowViews.revision(s.form.object.name, header) }),
+          : { headerRevision: rowViews.revision(targetName(s), header) }),
       })
+      sent.start = readEpoch
+      delete sent.request
       const verdict = { again: false, discarded: false }
       const settleLoad = (entry: ViewEntry) => {
         try {
@@ -818,10 +973,39 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           // Остання спроба осіла: політ лишається до свого `finally`, але
           // рядків не принесе (#465); прохід синхронний, тож `purge` не
           // втискається між областю запису й цим скиданням.
-          s.targetState = slotChanged(s.targetState, { kind: "answered" })
+          if (s.targetState.flight === gen)
+            s.targetState = slotChanged(s.targetState, { kind: "answered" })
         }
       }
-      return readForm(ctx, s, readEpoch, token, flight).then(
+      const reading: Promise<GatedRead> = isResult(s)
+        ? readResult(
+            ctx,
+            s.result,
+            { start: readEpoch, offset: s.offset },
+            token,
+            {
+              answered(request) {
+                sent.request = request
+              },
+              hold(held) {
+                // Регістр застарів, поки летіли цілі: його рядків уже не
+                // показують, а втрата права такий вигляд минає.
+                if (ctx.isStale(s.result.register)) return false
+                // Поки летіло, людина перейшла на іншу сторінку: цю вже не
+                // просять, а бажану прочитає хвіст чи ця вимога.
+                if (held.offset !== s.offset) {
+                  requireConfirmation(s, session.epochs.next())
+                  return false
+                }
+                s.held = held
+                return true
+              },
+              owner: s,
+            },
+            flight
+          )
+        : readForm(ctx, s, readEpoch, token, flight)
+      return reading.then(
         (read) => {
           settleLoad({ flight, number, read, verdict, report: {} })
           // Вимога стала, поки летіло читання (M7): повтор тієї самої дії.
@@ -833,8 +1017,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           if (ctx.source.settledPastBound()) {
             session.commit(
               () => {
-                s.status = "error"
-                s.error = EPOCH_UNAVAILABLE
+                failView(s, EPOCH_UNAVAILABLE, "view")
                 s.targetState = derivedInputChanged(
                   s.targetState,
                   "registry-flag"
@@ -859,6 +1042,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             ? new Promise<void>(() => {})
             : session.sleep(pause)
           return slept.then(() => {
+            // Втрата права звільнила місце: пауза вже не ця.
+            if (s.targetState.flight !== gen) return
             // Мутація самотесту: кінець паузи губить наступника, поставленого в ній.
             s.targetState = slotChanged(s.targetState, {
               kind: "pause-ended",
@@ -870,6 +1055,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           })
         },
         (error: unknown) => {
+          // Збій рядків не приніс: втрачати за правом нічого, і вигляд показує
+          // помилку, а не читає ще раз.
+          delete sent.start
           settleLoad({
             flight,
             number,
@@ -883,6 +1071,19 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     // Відмову читання обробляє `attempt`, тож ланцюг не відхиляється.
     void attempt(admitted).finally(() => {
       if (s.targetState.flight !== gen) return
+      // Відповідь утратила право, поки летіла: показувати нічого, і читає
+      // вигляд вимога з теперішньої епохи, а не цей ланцюг.
+      if (isResult(s) && s.alive && lost()) {
+        session.commit(
+          (scope) => dropResult(scope, s, session.epochs.now()),
+          session.token(),
+          what
+        )
+        ctx.touchSchedule()
+        s.settled = true
+        resolveWaiters(s)
+        return ctx.becameVisible(s)
+      }
       // Кінець ланцюга: місце вільне; черга й відкладена перевірка — забрані
       // (наступне завантаження — лише живої цілі), їх запускає код нижче.
       const queued = s.targetState.trailing
@@ -904,7 +1105,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       // `preload` без слухачів (`hide` власника в польоті першого
       // завантаження ТЧ), тож слухачі тут не умова: інакше ТЧ лишається
       // порожньою й `ready` до монтування.
-      if (rechecked !== undefined) {
+      if (rechecked !== undefined && !isResult(s)) {
         if (
           s.alive &&
           (s.listeners.size > 0 || !ctx.defects.has("recheck-needs-listeners"))
@@ -934,12 +1135,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     // Вікно без рядків, що не дійшло до кінця (фільтр нічого не знайшов у
     // першому читанні, чи сторінки спорожнив purge), іде далі від початку
     // порядку: сторінка читає серверний фільтр.
-    // Лише завершене й не перезапущене читання: до першого завантаження
-    // (чи після його відмови) це було б другим читанням того самого.
+    // Лише не перезапущене читання: інакше це було б другим читанням того самого.
     if (keys.length === 0)
-      return direction === "after" &&
-        s.loaded &&
-        s.targetState.flight === undefined
+      return direction === "after" && s.targetState.flight === undefined
         ? { cursor: undefined }
         : undefined
     if (direction === "after") keys.reverse()
@@ -964,7 +1162,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    */
   function loadMore(s: Subset, direction: "after" | "before") {
     const w = s.window
-    if (w === undefined || !s.alive || s.purged) return
+    // Сторінка продовжує завантажене вікно. До базового завантаження (летить чи
+    // збійнуло) вікно тримає хіба власні створені рядки: сторінка від них
+    // показала б частину списку як весь.
+    if (w === undefined || !s.alive || s.purged || !s.loaded) return
     const target = {
       kind: "page",
       object: s.form.object.name,
@@ -1296,7 +1497,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   /** Див. `SubsetRegistry.covered`. */
   function coveredBy(by: Subset): CoveredTarget[] {
     const found: CoveredTarget[] = []
-    for (const t of subsets.values()) {
+    for (const t of ownViews()) {
       if (t === by || !t.alive || t.purged || t.form.object !== by.form.object)
         continue
       const header = headerKey(t)
@@ -1357,7 +1558,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
   // ------------------------------------------------------------ утримання
 
-  function cancelTimers(s: Subset) {
+  function cancelTimers(s: HeldTarget) {
     if (s.releaseTimer !== undefined) clearTimeout(s.releaseTimer)
     s.releaseTimer = undefined
     for (const timer of s.preloadTimers) clearTimeout(timer)
@@ -1365,7 +1566,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   const otherSection = (s: Subset, owner: Key) =>
-    [...subsets.values()].some(
+    ownViews().some(
       (x) =>
         x !== s &&
         x.form.spec.kind === "section" &&
@@ -1373,9 +1574,22 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         x.form.spec.owner === owner
     )
 
-  function release(s: Subset) {
+  function release(s: HeldTarget) {
     if (!s.alive) return
     cancelTimers(s)
+    if (isResult(s)) {
+      session.commit(
+        (scope) => {
+          s.alive = false
+          subsets.delete(s.result.specKey)
+          // Функція відписки ще тримає вигляд, а втрату права він уже не чує.
+          clearHeld(scope, s)
+        },
+        session.token(),
+        "release"
+      )
+      return resolveWaiters(s)
+    }
     const o = s.form.object
     session.commit(
       (scope) => {
@@ -1388,6 +1602,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         }
         s.owned = new Set()
         s.included = new Map()
+        // Функція відписки ще тримає вигляд, а пізніший `purge` його вже не бачить.
+        s.placement.clear()
         const spec = s.form.spec
         // Останній вигляд ТЧ власника забирає його рядки ТЧ (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»).
         if (spec.kind === "section" && !otherSection(s, spec.owner))
@@ -1399,11 +1615,13 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     resolveWaiters(s)
   }
 
-  function idle(s: Subset) {
-    return s.listeners.size === 0 && s.preloads === 0 && !s.hydrated
+  function idle(s: HeldTarget) {
+    return (
+      s.listeners.size === 0 && s.preloads === 0 && (isResult(s) || !s.hydrated)
+    )
   }
 
-  function scheduleRelease(s: Subset) {
+  function scheduleRelease(s: HeldTarget) {
     if (s.releaseTimer !== undefined) clearTimeout(s.releaseTimer)
     s.releaseTimer = setTimeout(() => {
       s.releaseTimer = undefined
@@ -1417,7 +1635,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    * старшу відповідь відкидають надгробки й покоління завантаження.
    */
   function userLoad(form: Form) {
-    const s = subsets.get(form.specKey)
+    const s = heldOf(form)
     if (s === undefined || !s.alive) return
     if (s.purged) {
       session.commit(
@@ -1436,75 +1654,109 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     load(s, USER_LOAD)
   }
 
+  /** The held view of an object by its form. */
+  const heldOf = (form: Form): Subset | undefined => {
+    const s = subsets.get(form.specKey)
+    return s === undefined || isResult(s) ? undefined : s
+  }
+
+  /**
+   * Єдине місце, що кладе вигляд у реєстр: межа утриманих форм — одна на всі
+   * види (П16). Звільнення місця сповіщає слухачів, а слухач міг відкрити
+   * вигляд, тож після кожного звільнення форму й місце питаємо знову. Другий
+   * вигляд цієї форми заступив би першого в реєстрі, а той лишився б з
+   * підписниками, але без жодного сповіщення.
+   */
+  function register<S extends HeldTarget>(
+    form: Form | ResultForm,
+    held: () => S | undefined,
+    create: () => S
+  ): S {
+    let opened = held()
+    while (opened === undefined && subsets.size >= limits.viewsMax) {
+      const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
+      if (spare === undefined)
+        throw new DataError(
+          "data.views-limit",
+          what`A form of ${ident("object" in form ? form.object.name : form.register)} needs a new subset, but ${count(limits.viewsMax)} forms are held`
+        )
+      release(spare)
+      opened = held()
+    }
+    if (opened !== undefined) return opened
+    const s = create()
+    subsets.set(form.specKey, s)
+    ctx.touchSubscriptions()
+    return s
+  }
+
+  const newHeld = (): HeldView => ({
+    targetId: nextTargetId++,
+    listeners: new Set(),
+    preloads: 0,
+    preloadTimers: new Set(),
+    releaseTimer: undefined,
+    alive: true,
+    targetState: createTargetState(),
+    settled: false,
+    loaded: false,
+    rereads: 0,
+    status: "loading",
+    error: undefined,
+    waiters: [],
+    snapshotRevision: undefined,
+  })
+
   /**
    * The subset of a form, created on its first hold. A new held form over
    * `viewsMax` first releases a hold without a subscription (preload,
    * release delay), oldest first, then refuses synchronously (П16).
    */
   function acquire(form: Form): Subset {
-    const found = subsets.get(form.specKey)
+    const found = heldOf(form)
     // `purged` без підписників нікому нічого не показує й сам не прочитає:
     // нове утримання — нове відкриття, а не чекання `releaseDelayMs` чи строку
     // `preload`.
     if (found !== undefined && !(found.purged && found.listeners.size === 0))
       return found
     if (found !== undefined) release(found)
-    if (subsets.size >= limits.viewsMax) {
-      const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
-      if (spare === undefined)
-        throw new DataError(
-          "data.views-limit",
-          what`A form of ${ident(form.object.name)} needs a new subset, but ${count(limits.viewsMax)} forms are held`
-        )
-      release(spare)
-    }
-    const s: Subset = {
+    return register<Subset>(
       form,
-      targetId: nextTargetId++,
-      listeners: new Set(),
-      preloads: 0,
-      preloadTimers: new Set(),
-      releaseTimer: undefined,
-      alive: true,
-      targetState: createTargetState(),
-      settled: false,
-      loaded: false,
-      rereads: 0,
-      owned: new Set(),
-      included: new Map(),
-      layout: form.spec.kind === "card" ? [form.spec.key] : [],
-      layoutSet: new Set(form.spec.kind === "card" ? [form.spec.key] : []),
-      status: "loading",
-      error: undefined,
-      needsRefresh: false,
-      hasNewRows: false,
-      strategy:
-        form.spec.kind === "full"
-          ? "full"
-          : form.spec.kind === "window"
-            ? "window"
-            : undefined,
-      truncated: false,
-      atEnd: form.spec.kind === "full",
-      window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
-      paging: new Map(),
-      placed: new Set(),
-      waiters: [],
-      snapshotRevision: undefined,
-      // Знімок без утримання — той самий LOADING: перша підписка не дає
-      // зайвого кадру з рівним знімком.
-      snapshot: form.spec.kind === "card" ? undefined : LOADING,
-      refViews: new Map(),
-      checkQueued: false,
-      checkHeld: false,
-      purged: false,
-      hydrated: false,
-      headerState: undefined,
-      answerRejected: false,
-    }
-    subsets.set(form.specKey, s)
-    ctx.touchSubscriptions()
-    return s
+      () => heldOf(form),
+      () => ({
+        ...newHeld(),
+        form,
+        owned: new Set(),
+        included: new Map(),
+        layout: form.spec.kind === "card" ? [form.spec.key] : [],
+        layoutSet: new Set(form.spec.kind === "card" ? [form.spec.key] : []),
+        needsRefresh: false,
+        hasNewRows: false,
+        strategy:
+          form.spec.kind === "full"
+            ? "full"
+            : form.spec.kind === "window"
+              ? "window"
+              : undefined,
+        truncated: false,
+        atEnd: form.spec.kind === "full",
+        window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
+        paging: new Map(),
+        placement: new Map(),
+        // Знімок без утримання — той самий LOADING: перша підписка не дає
+        // зайвого кадру з рівним знімком.
+        snapshot: form.spec.kind === "card" ? undefined : LOADING,
+        refViews: new Map(),
+        checkQueued: false,
+        checkHeld: false,
+        purged: false,
+        hydrated: false,
+        errorOfPage: false,
+        headerState: undefined,
+        hydratedConfirmed: undefined,
+        answerRejected: false,
+      })
+    )
   }
 
   // ------------------------------------------------------------ знімки
@@ -1537,6 +1789,34 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     return false
   }
 
+  /**
+   * The key of a `full` or `window` composition is not in its place
+   * (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»):
+   * the values it was placed by are unknown, the order tells them from the
+   * visible ones, or the filter took them and refuses the visible ones while
+   * no own mutation decides that exit ({@link placeLeft}).
+   */
+  function misplaced(s: Subset, key: Key): boolean {
+    const { compare, object } = s.form
+    if (compare === undefined) return false
+    const e = object.rows.get(key)
+    const shown = e === undefined ? undefined : visibleRow(e)
+    if (shown === undefined) return false
+    const by = s.placement.get(key)
+    if (by === undefined) return !ctx.defects.has("unknown-place-in-place")
+    const left = placeLeft(s.form, by, shown)
+    return (
+      left === "order" ||
+      (left === "filter" && !ctx.ownPending(object.name, key))
+    )
+  }
+
+  /** The row of a key `s` holds changed its pair: the values of the old one go. */
+  function rowChangedPair(s: Subset, key: Key) {
+    if (ctx.defects.has("pair-change-keeps-place")) return
+    s.placement.delete(key)
+  }
+
   function computeSnapshot(s: Subset): ViewSnapshot {
     const closed = ctx.closedSnapshot()
     if (closed !== undefined) return closed
@@ -1556,7 +1836,17 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         o.rows.get(spec.owner)?.stale.hidden !== undefined
       section = {
         ownerVersion: hidden ? undefined : entry?.ownerVersion,
-        complete: hidden ? false : (entry?.complete ?? false),
+        // Факт сховища «рядки прочитано повністю» лишається істинним і тоді,
+        // коли шапка вже новіша за них: вигляд судить їх проти шапки. Суд
+        // сервера діє над тими самими рядками, доки його не погасить
+        // `fadeHydratedConfirmed`.
+        complete:
+          (entry !== undefined && entry === s.hydratedConfirmed) ||
+          sectionConfirmed(
+            o.rows.get(spec.owner),
+            entry,
+            ctx.session.versions.current()
+          ),
         lines: hidden ? NO_LINES : (entry?.lines ?? NO_LINES),
         // Без шапки в сховищі стан власника невідомий. `RowState` не має
         // `hidden`: схована шапка — застарілий власник, як і до варіанта
@@ -1613,7 +1903,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       // «Ціль і вимога»): до того знімок це показує. Це вивід із вимоги, не збережена
       // ознака: її знімає те саме читання, що знімає вимогу.
       needsRefresh:
-        s.needsRefresh || derivedNeedsRefresh(s.targetState, ctx.tabHidden()),
+        s.needsRefresh ||
+        s.layout.some((key) => misplaced(s, key)) ||
+        derivedNeedsRefresh(s.targetState, ctx.tabHidden()),
       ...(ctx.isStale(o.name) ? { isStale: true } : {}),
       ...(staleComposition(s.targetState, (read) => channelUnproven(s, read))
         ? { staleComposition: true }
@@ -1633,7 +1925,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   // Кеш знімка тримає ревізію запису, з якою його побудовано.
-  const snapshotFresh = (s: Subset) =>
+  const snapshotFresh = (s: HeldTarget) =>
     s.snapshotRevision === s.targetState.revision
 
   function snapshotOf(s: Subset): ViewSnapshot {
@@ -1661,6 +1953,36 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     }
     // Цілі `include`: зміна будь-якого рядка цільового об'єкта.
     return s.form.include.some((step) => (rows.get(step.target)?.size ?? 0) > 0)
+  }
+
+  /**
+   * Суд сервера над рядками ТЧ гасне назавжди, щойно шапка в сховищі йому
+   * суперечить чи стала відомою інша епоха версій, ніж у рядків: перша епоха
+   * сесії записів сховища не чіпає, тож за записом цього не видно. Поки
+   * поточної епохи немає, шапку звірено за її власною. Строк суду —
+   * кінець гідратації (`endHydration`): він потрібен лише першому кадру, а
+   * пізнішої версії шапки, якої сховище не тримає (власний запис, сигнал),
+   * вигляд ТЧ не побачив би.
+   */
+  function fadeHydratedConfirmed(s: Subset) {
+    const lines = s.hydratedConfirmed
+    const { spec, object } = s.form
+    if (lines === undefined || spec.kind !== "section") return
+    const current = ctx.session.versions.current()
+    const header = object.rows.get(spec.owner)
+    if (
+      !differentEpochs(lines.versionEpoch, current) &&
+      (header === undefined ||
+        sectionConfirmed(header, lines, current ?? header.versionEpoch))
+    )
+      return
+    dropHydratedConfirmed(s)
+  }
+
+  function dropHydratedConfirmed(s: Subset) {
+    if (s.hydratedConfirmed === undefined) return
+    s.hydratedConfirmed = undefined
+    s.targetState = derivedInputChanged(s.targetState, "affected")
   }
 
   function queueCheck(s: Subset, held: boolean, why: ReadWhy) {
@@ -1717,10 +2039,186 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     setVisibleRange() {},
   })
 
+  /** Одна підписка на вигляд будь-якого виду; `open` — його перше читання. */
+  function hold<S extends HeldTarget>(
+    s: S,
+    listener: () => void,
+    open: (s: S) => void
+  ): () => void {
+    const entry = { fn: listener }
+    s.listeners.add(entry)
+    // Знімок показує непідтверджений склад залежно від видимості: ревізію
+    // рухає перехід видимості, лише коли ефективна видимість змінилась.
+    subscribersChanged(s)
+    if (s.releaseTimer !== undefined) clearTimeout(s.releaseTimer)
+    s.releaseTimer = undefined
+    // Перша підписка знімає утримання `preload` і знімка гідратації.
+    s.preloads = 0
+    for (const timer of s.preloadTimers) clearTimeout(timer)
+    s.preloadTimers.clear()
+    open(s)
+    ctx.becameVisible(s)
+    ctx.touchSchedule()
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      s.listeners.delete(entry)
+      subscribersChanged(s)
+      ctx.touchSchedule()
+      if (s.alive && idle(s) && !isClosed()) scheduleRelease(s)
+    }
+  }
+
+  // ------------------------------------------------------------ результати
+
+  const heldResult = (form: ResultForm): ResultView | undefined => {
+    const s = subsets.get(form.specKey)
+    return s !== undefined && isResult(s) ? s : undefined
+  }
+
+  function acquireResult(form: ResultForm): ResultView {
+    return register(
+      form,
+      () => heldResult(form),
+      () => ({
+        ...newHeld(),
+        result: form,
+        offset: 0,
+        back: [],
+        included: new Map(),
+        answerRejected: false,
+        held: undefined,
+        snapshot: RESULT_LOADING,
+      })
+    )
+  }
+
+  // Один знімок закриття на ядро: React вимагає сталого знімка.
+  let closedView: ResultSnapshot | undefined
+  const closedOf = (reason: ResultSnapshot["reason"]) =>
+    (closedView ??= closedResult(reason))
+
+  function resultSnapshotOf(s: ResultView): ResultSnapshot {
+    const closed = ctx.closedSnapshot()
+    if (closed !== undefined) return closedOf(closed.reason)
+    if (!snapshotFresh(s) || s.snapshot === undefined) {
+      s.snapshot = resultSnapshot(
+        s,
+        ctx.isStale(s.result.register),
+        (name, key) => viewOf(ctx.objectOf(name), key),
+        s.snapshot
+      )
+      s.snapshotRevision = s.targetState.revision
+    }
+    return s.snapshot
+  }
+
+  // Рядки, яких людина більше не бачить, зникають разом із доказом читання.
+  function hideResult(scope: Scope, s: ResultView) {
+    clearHeld(scope, s)
+    s.offset = 0
+    s.back = []
+    s.loaded = false
+    s.status = "loading"
+    s.error = undefined
+    s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+  }
+
+  function dropResult(scope: Scope, s: ResultView, since: number) {
+    s.targetState = rightsLost(s.targetState, since)
+    hideResult(scope, s)
+  }
+
+  /** Рядки йдуть з вигляду разом з цілями, які він тримав. */
+  function clearHeld(scope: Scope, s: ResultView) {
+    s.held = undefined
+    // Невидимому вигляду знімка ніхто не перебудує, а старий тримав би рядки.
+    s.snapshot = undefined
+    for (const [name, keys] of s.included)
+      for (const key of keys) ops.disown(scope, ctx.objectOf(name), key)
+    s.included = new Map()
+  }
+
+  // Перехід, що летить чи збійнув: бажана сторінка — не показана. Незавершений
+  // перехід завжди один.
+  const turning = (s: ResultView): "next" | "previous" | undefined =>
+    s.held === undefined || s.offset === s.held.offset
+      ? undefined
+      : s.offset > s.held.offset
+        ? "next"
+        : "previous"
+
+  /** Бажаною знову стає показана сторінка. */
+  function cancelTurn(s: ResultView) {
+    const turn = turning(s)
+    if (turn === undefined) return
+    if (turn === "next") s.back.pop()
+    else s.back.push(s.offset)
+    s.offset = s.held!.offset
+  }
+
+  // Дія людини: інша сторінка — те саме завантаження з іншим місцем. Показана
+  // лишається, доки не прийде нова. Та сама дія повторює збійний перехід,
+  // протилежна — скасовує незавершений.
+  function turnPage(s: ResultView, to: "next" | "previous") {
+    const { held } = s
+    if (!s.alive || held === undefined) return
+    const turn = turning(s)
+    if (turn === to && s.targetState.flight !== undefined) return
+    if (turn !== undefined && turn !== to) cancelTurn(s)
+    else if (turn === undefined) {
+      if (to === "next") {
+        if (!resultSnapshotOf(s).hasNext) return
+        s.back.push(held.offset)
+        s.offset = nextOffset(held)
+      } else {
+        const before = s.back.pop()
+        if (before === undefined) return
+        s.offset = before
+      }
+    }
+    load(s, USER_LOAD)
+  }
+
+  const resultHandles = new Map<string, ResultHandle>()
+  function makeResultHandle(form: ResultForm): ResultHandle {
+    return {
+      getSnapshot() {
+        const closed = ctx.closedSnapshot()
+        if (closed !== undefined) return closedOf(closed.reason)
+        const s = heldResult(form)
+        return s === undefined ? RESULT_LOADING : resultSnapshotOf(s)
+      },
+      subscribe(listener) {
+        if (isClosed()) return () => {}
+        return hold(acquireResult(form), listener, (s) => {
+          if (s.targetState.gen === 0 && !s.settled)
+            load(s, { reason: "mount", site: "M1" })
+        })
+      },
+      refresh() {
+        const s = heldResult(form)
+        if (s === undefined || !s.alive) return
+        // Людина оновлює те, що бачить, а не сторінку, яка не прийшла.
+        if (s.targetState.flight === undefined) cancelTurn(s)
+        load(s, USER_LOAD)
+      },
+      nextPage() {
+        const s = heldResult(form)
+        if (s !== undefined) turnPage(s, "next")
+      },
+      previousPage() {
+        const s = heldResult(form)
+        if (s !== undefined) turnPage(s, "previous")
+      },
+    }
+  }
+
   function makeHandle(form: Form): ViewHandle {
     const idleCache: { snapshot?: ViewSnapshot } = {}
     idleCaches.set(form.specKey, idleCache)
-    const live = () => subsets.get(form.specKey)
+    const live = () => heldOf(form)
     return {
       getSnapshot() {
         const closed = ctx.closedSnapshot()
@@ -1730,31 +2228,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       },
       subscribe(listener) {
         if (isClosed()) return () => {}
-        const s = acquire(form)
-        const entry = { fn: listener }
-        s.listeners.add(entry)
-        // Знімок показує непідтверджений склад залежно від видимості: ревізію
-        // рухає перехід видимості, лише коли ефективна видимість змінилась.
-        subscribersChanged(s)
-        if (s.releaseTimer !== undefined) clearTimeout(s.releaseTimer)
-        s.releaseTimer = undefined
-        // Перша підписка знімає утримання `preload` і знімка гідратації.
-        s.preloads = 0
-        s.hydrated = false
-        for (const timer of s.preloadTimers) clearTimeout(timer)
-        s.preloadTimers.clear()
-        start(s, true)
-        ctx.becameVisible(s)
-        ctx.touchSchedule()
-        let done = false
-        return () => {
-          if (done) return
-          done = true
-          s.listeners.delete(entry)
-          subscribersChanged(s)
-          ctx.touchSchedule()
-          if (s.alive && idle(s) && !isClosed()) scheduleRelease(s)
-        }
+        return hold(acquire(form), listener, (s) => {
+          s.hydrated = false
+          start(s, true)
+        })
       },
       // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й
       // контракт сесії»): `load` питає шлюз (M5), і вигляд лишається `isStale`.
@@ -1823,9 +2300,63 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       return new Promise((resolve) => s.waiters.push(resolve))
     },
 
-    subsets: () => subsets.values(),
+    result(spec) {
+      const form = resultFormOf(ctx, spec)
+      const found = resultHandles.get(form.specKey)
+      const handle = found ?? makeResultHandle(form)
+      // Мемо з межею, як у хендлів виглядів: найдавніший виходить першим.
+      resultHandles.delete(form.specKey)
+      resultHandles.set(form.specKey, handle)
+      const oldest = resultHandles.keys().next()
+      if (resultHandles.size > limits.viewsMax && !oldest.done)
+        resultHandles.delete(oldest.value)
+      return handle
+    },
+
+    clearResults(scope, register) {
+      for (const s of subsets.values()) {
+        if (!isResult(s) || s.result.register !== register) continue
+        clearHeld(scope, s)
+        s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+      }
+    },
+
+    loseResults(scope, { registers, since }, spares) {
+      for (const s of subsets.values()) {
+        if (!isResult(s)) continue
+        const { register } = s.result
+        if (registers !== "all" && !registers.has(register)) continue
+        // Застарілий регістр рядків уже не показує й не читається: `loading`
+        // тут не скінчився б до перезавантаження.
+        if (ctx.isStale(register)) continue
+        if (!spares) {
+          dropResult(scope, s, since)
+          resolveWaiters(s)
+          continue
+        }
+        // Перший знімок щадить відповідь власного запиту.
+        const { held, targetState } = s
+        if (
+          held !== undefined &&
+          !ctx.losses.lost(register, held.start, held.request)
+        )
+          continue
+        // Чий запит у польоті, видно лише з його відповіді: політ лишається, і
+        // суд — тоді. Пауза збою чи відкинутої відповіді нікого не чекає.
+        const answering =
+          targetState.flight !== undefined && targetState.retryAt === undefined
+        if (!answering) {
+          dropResult(scope, s, since)
+          resolveWaiters(s)
+        } else if (held !== undefined) hideResult(scope, s)
+      }
+    },
+
+    subsets: () => ownViews(),
+    held: () => subsets.values(),
     snapshotOf,
-    find: (spec) => subsets.get(formOf(ctx, spec).specKey),
+    misplaced,
+    find: (spec) => heldOf(formOf(ctx, spec)),
     formOf: (spec) => formOf(ctx, spec),
     load,
 
@@ -1844,6 +2375,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.layout = state.layout.filter((key) => s.owned.has(key))
         s.layoutSet = new Set(s.layout)
       }
+      if (spec.kind === "full" || spec.kind === "window")
+        // Ключ, що вже в донора був не на місці, стає без значень: рядок
+        // знімка несе видимі значення, а не ті, за якими ключ поставлено.
+        for (const key of s.layout)
+          if (!state.misplaced.has(key)) recordPlacement(s, key)
       if (form.include.length > 0) {
         const wanted = includeKeys(
           form.include,
@@ -1875,6 +2411,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           readStart: state.at,
         })
         s.headerState = state.ownerState
+        s.hydratedConfirmed = state.linesConfirmed
+          ? o.sections.get(spec.owner, spec.section)
+          : undefined
       }
       s.loaded = true
       s.settled = true
@@ -1887,7 +2426,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     },
 
     endHydration() {
-      for (const s of subsets.values()) {
+      for (const s of ownViews()) {
+        // І для підписаного вигляду, який `hydrated` уже скинув.
+        dropHydratedConfirmed(s)
         if (!s.hydrated) continue
         s.hydrated = false
         if (idle(s)) scheduleRelease(s)
@@ -1905,12 +2446,26 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     },
 
     afterCommit(closing) {
-      const notify: Subset[] = []
+      const notify: HeldTarget[] = []
       for (const s of subsets.values()) {
+        if (isResult(s)) {
+          const rows = rowViews.dirty()
+          const affected = s.result.include.some(
+            (step) => (rows.get(step.target)?.size ?? 0) > 0
+          )
+          if (!closing && snapshotFresh(s) && !affected) continue
+          if (snapshotFresh(s))
+            s.targetState = derivedInputChanged(s.targetState, "affected")
+          if (s.listeners.size === 0) continue
+          const before = s.snapshot
+          if (resultSnapshotOf(s) !== before) notify.push(s)
+          continue
+        }
         // Вимогу шапки ставить `commit`, а не перевірка, що біжить пізніше:
         // `sync()` бачить її одразу, і в цілі без слухачів теж (рядок 17).
         placeBehindHeader(s)
         placeOwnerHeader(s)
+        fadeHydratedConfirmed(s)
         if (!closing && snapshotFresh(s) && !affected(s)) continue
         // Уже застарілий кеш ревізії не потребує: повторний рух нічого не
         // змінив би.
@@ -1925,6 +2480,12 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         queueCheck(s, false, CHECK_AFTER_COMMIT)
       }
       return notify
+    },
+
+    pairChanged(object, key) {
+      for (const s of ownViews())
+        if (s.form.object.name === object && s.owned.has(key))
+          rowChangedPair(s, key)
     },
 
     forgetChannel(channel) {
@@ -1942,11 +2503,16 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         cancelTimers(s)
         resolveWaiters(s)
         s.snapshot = undefined
+        if (isResult(s)) {
+          s.held = undefined
+          continue
+        }
         s.refViews.clear()
         s.owned = new Set()
         s.included = new Map()
         s.layout = []
         s.layoutSet = new Set()
+        s.placement.clear()
         s.window = undefined
         cancelPages(s)
       }
@@ -1954,6 +2520,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       idleCaches.clear()
       subsets.clear()
       handles.clear()
+      resultHandles.clear()
     },
   }
 }

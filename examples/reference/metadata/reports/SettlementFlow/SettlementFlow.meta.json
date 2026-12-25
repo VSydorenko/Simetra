@@ -1,0 +1,108 @@
+{
+  "$schema": "../../../../../node_modules/simetra/schemas/reports.schema.json",
+  "id": "bc9a0487-beef-4702-8abc-a62586bf1b20",
+  "kind": "Report",
+  "name": "SettlementFlow",
+  "kindLabel": "settlement_flow",
+  "scope": "org",
+  "title": {
+    "uk": "Рух розрахунків з виконавцями"
+  },
+  "sources": [
+    {
+      "id": "c3acbf8b-bd03-4bc4-b100-aaf918a1bd40",
+      "name": "settlements",
+      "object": {
+        "kind": "AccumulationRegister",
+        "name": "PerformerSettlements"
+      }
+    }
+  ],
+  "fields": [
+    {
+      "id": "9fa31eb8-1f87-4a24-981f-bb1b454c6de4",
+      "name": "performer",
+      "from": {
+        "settlements": "performer"
+      }
+    },
+    {
+      "id": "b8766d10-f27d-43e7-ace5-962b02658c33",
+      "name": "currency",
+      "from": {
+        "settlements": "currency"
+      }
+    }
+  ],
+  "measures": [
+    {
+      "id": "c44a4125-ffd6-4829-978a-0d470e82d33c",
+      "name": "opening",
+      "title": {
+        "uk": "На початок"
+      },
+      "source": "settlements",
+      "resource": "amount",
+      "value": "opening",
+      "onlyBy": [
+        "currency"
+      ]
+    },
+    {
+      "id": "cef09361-7df7-43a6-b80b-3f92847e2d8d",
+      "name": "closing",
+      "title": {
+        "uk": "На кінець"
+      },
+      "source": "settlements",
+      "resource": "amount",
+      "value": "closing",
+      "onlyBy": [
+        "currency"
+      ]
+    },
+    {
+      "id": "19cf8d84-2ca6-4c01-9d82-3a0c79578188",
+      "name": "change",
+      "title": {
+        "uk": "Зміна"
+      },
+      "formula": "closing - opening"
+    }
+  ],
+  "variants": [
+    {
+      "id": "137c8535-b41b-4061-8c78-4d53f32cd65e",
+      "name": "main",
+      "title": {
+        "uk": "За виконавцями"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "rows": [
+        {
+          "groups": [
+            {
+              "field": "currency"
+            },
+            {
+              "field": "performer"
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "opening",
+        "closing",
+        "change"
+      ],
+      "order": [
+        {
+          "by": "closing",
+          "direction": "desc"
+        }
+      ]
+    }
+  ]
+}

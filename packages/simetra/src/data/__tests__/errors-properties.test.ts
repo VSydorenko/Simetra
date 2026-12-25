@@ -10,10 +10,6 @@ import {
   type ClientCatalog,
 } from "simetra/model"
 import {
-  catalogEntryAttribute,
-  catalogEntrySection,
-} from "../../model/runtime/__tests__/entries"
-import {
   DATA_ERROR_TEXT,
   DataError,
   ident,
@@ -28,7 +24,7 @@ import { createDataRuntime } from "../runtime/runtime"
 import { writerOf } from "../data-writer"
 import { failureOf } from "../store/attempts"
 import { createBatcher } from "../store/batcher"
-import { coreInternals, createCore } from "../store/core"
+import { createCore } from "../store/core"
 import { mutationStatus, onMutationStatus } from "../store/mutation-status"
 import { type CoreSource } from "../store/source"
 import { errorOf } from "../store/subsets"
@@ -38,6 +34,7 @@ import {
   OBJECTS,
   ROOT_OBJECTS,
   ORG,
+  POSTING_OBJECTS,
   isCard,
   mutationOf,
   taskValues,
@@ -51,7 +48,6 @@ import {
   watch,
 } from "../store/__tests__/core-support"
 import {
-  EPOCH,
   K,
   cardOf,
   harness,
@@ -139,7 +135,6 @@ describe("the shape of the text of every code", () => {
 const GUARD = {
   text: "SENTINEL-5e17",
   key: "5e17e117-5e17-4e17-8e17-5e17e1175e17",
-  line: "5e17e118-5e17-4e17-8e17-5e17e1185e17",
 }
 // Усі шматки сторожів.
 const FRAGMENTS = ["5e17"]
@@ -151,7 +146,6 @@ type Channel =
   | "payload"
   | "operand"
   | "rowKey"
-  | "lineKey"
   | "name"
   | "snapshot"
   | "option"
@@ -166,10 +160,6 @@ class Probe {
   key(channel: Channel): string {
     this.used.add(channel)
     return GUARD.key
-  }
-  line(channel: Channel): string {
-    this.used.add(channel)
-    return GUARD.line
   }
 }
 
@@ -206,35 +196,8 @@ const settledError = async (m: Mutation): Promise<unknown> => {
 const coreOf = (objects: readonly CatalogEntry[] = OBJECTS) =>
   setup({ objects })
 
-/** Ядро з утриманим повним виглядом ТЧ: дельта рядка допустима. */
-const heldCard = (objects: readonly CatalogEntry[] = OBJECTS) => {
-  const h = coreOf(objects)
-  seed(h.fake, 1, 1)
-  watch(h.core.view({ kind: "card", object: TASK, key: key(1) }))
-  return h
-}
-
-const section = task.tabularSections[0]!
-
 const scoped = (changes: Partial<CatalogEntry>): readonly CatalogEntry[] =>
   OBJECTS.map((o) => (o.name === "Task" ? { ...o, ...changes } : o))
-
-// Реквізит рядка ТЧ, якого рядок не бере (як `stamp` скоупленого об'єкта).
-const withStamp = scoped({
-  tabularSections: [
-    catalogEntrySection({
-      attributes: [
-        ...section.attributes,
-        catalogEntryAttribute({
-          name: "stamp",
-          column: "stamp",
-          insert: false,
-          update: false,
-        }),
-      ],
-    }),
-  ],
-})
 
 // `title` не змінюється, `notes` не вставляється: кожен грант окремо.
 const grants = scoped({
@@ -310,6 +273,14 @@ const performOn =
   () =>
     freshCore().perform(object, action, target as never, payload as never)
 
+/** Створення рядка з ключем-сторожем і рядками ТЧ. */
+const createWith = (p: Probe, tabularSections: unknown) =>
+  performOn(
+    "create",
+    { new: true, key: p.key("rowKey") },
+    { tabularSections }
+  )()
+
 /** Ядро-обв'язка журналу з рядком, чий ключ — сторож. */
 async function mountedAt(h: Harness, k: string) {
   h.fake.insert(TASK, taskValues(1, { ref: k }))
@@ -333,14 +304,6 @@ async function staleLazy(k: string) {
   list.refresh()
   await settle()
   return { h, list, current: shown(rowOf(list)).version }
-}
-
-/** Таймер планувальника і відповіді фейка — кілька кругів. */
-const pump = async (rounds = 4) => {
-  for (let i = 0; i < rounds; i++) {
-    await vi.advanceTimersByTimeAsync(0)
-    await settle()
-  }
 }
 
 const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
@@ -405,35 +368,6 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           { values: {} }
         ),
     },
-  ],
-  "data.tabular-incomplete": [
-    ...(["addLine", "updateLine", "removeLine"] as const).map(
-      (action): Scenario => ({
-        site: "store/overlay.ts",
-        channels:
-          action === "updateLine"
-            ? ["lineKey", "values", "baseValues"]
-            : action === "addLine"
-              ? ["lineKey", "values"]
-              : ["lineKey"],
-        delivery: "thrown",
-        run: (p) => {
-          const { core, fake } = coreOf()
-          seed(fake, 1, 1)
-          // Власник без утриманого вигляду ТЧ: дельта його не бачить повним.
-          const owner = key(1)
-          const line = p.line("lineKey")
-          if (action === "removeLine")
-            return core.removeLine(TASK, owner, "lines", line)
-          const values = { comment: p.text("values") }
-          if (action === "addLine")
-            return core.addLine(TASK, owner, "lines", line, values)
-          return core.updateLine(TASK, owner, "lines", line, values, {
-            baseValues: { comment: p.text("baseValues") },
-          })
-        },
-      })
-    ),
   ],
   "data.full-too-large": [
     {
@@ -536,45 +470,6 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           h.port.release()
           await settle()
         }
-      },
-    },
-    // Дельта рядка чекає ТЧ до `run`, власник зник: `cancelled`.
-    {
-      site: "store/overlay.ts",
-      channels: ["rowKey", "lineKey"],
-      delivery: "settled",
-      run: async (p) => {
-        const h = setup({ epoch: EPOCH })
-        const k = p.key("rowKey")
-        h.fake.insert(TASK, taskValues(1, { ref: k }))
-        h.fake.setLines(TASK, k, "lines", [
-          { ref: p.line("lineKey"), qty: 1, comment: "a" },
-        ])
-        watch(
-          h.core.view({
-            kind: "section",
-            object: TASK,
-            owner: k,
-            section: "lines",
-          })
-        )
-        watch(h.core.view({ kind: "card", object: TASK, key: k }))
-        await pump()
-        h.fake.hold = () => true
-        const m = h.core.removeLine(TASK, k, "lines", GUARD.line)
-        await pump()
-        h.core.commit(
-          (w) =>
-            w.apply(
-              TASK,
-              { rows: [], absent: [k] },
-              coreInternals(h.core).epochs.next(),
-              EPOCH
-            ),
-          h.core.token()
-        )
-        await pump()
-        return settledError(m)
       },
     },
     // Скасовано до читання підтвердження бази (`confirm`, до відправки).
@@ -683,6 +578,16 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   ),
   "data.unknown-object": [
     {
+      site: "store/result-view.ts",
+      channels: ["name"],
+      delivery: "thrown",
+      run: (p) =>
+        freshCore().result({
+          ...{ kind: "result", object: p.text("name") },
+          ...{ source: "movements", limit: 1 },
+        }),
+    },
+    {
       site: "store/core.ts",
       channels: ["name", "rowKey", "values"],
       delivery: "thrown",
@@ -736,19 +641,13 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         }),
     },
     {
-      site: "store/overlay.ts",
-      channels: ["name", "rowKey", "lineKey", "values"],
+      site: "store/command-package.ts",
+      channels: ["name", "rowKey", "payload"],
       delivery: "thrown",
       run: (p) =>
-        freshCore().addLine(
-          TASK,
-          p.key("rowKey"),
-          p.text("name"),
-          p.line("lineKey"),
-          {
-            comment: p.text("values"),
-          }
-        ),
+        createWith(p, {
+          [p.text("name")]: [{ ref: p.key("rowKey"), qty: p.text("payload") }],
+        }),
     },
   ],
   "data.view-spec-invalid": [
@@ -785,12 +684,14 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         freshCore().create(TASK, { [p.text("name")]: p.text("values") }),
     },
     {
-      site: "store/overlay.ts",
-      channels: ["name", "values", "rowKey", "lineKey"],
+      site: "store/command-package.ts",
+      channels: ["name", "rowKey", "payload"],
       delivery: "thrown",
       run: (p) =>
-        freshCore().addLine(TASK, p.key("rowKey"), "lines", p.line("lineKey"), {
-          [p.text("name")]: p.text("values"),
+        createWith(p, {
+          lines: [
+            { ref: p.key("rowKey"), [p.text("name")]: p.text("payload") },
+          ],
         }),
     },
   ],
@@ -853,30 +754,6 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           { creatorMember: { user: p.key("creatorMember") } }
         ),
     },
-    {
-      site: "store/overlay.ts",
-      channels: ["values", "lineKey", "rowKey"],
-      delivery: "thrown",
-      run: (p) =>
-        heldCard().core.addLine(TASK, key(1), "lines", p.line("lineKey"), {
-          [section.keyName]: p.line("values" as Channel),
-          comment: p.text("values"),
-          owner: p.key("rowKey"),
-        }),
-    },
-    {
-      site: "store/overlay.ts",
-      channels: ["values", "lineKey"],
-      delivery: "thrown",
-      run: (p) =>
-        heldCard(withStamp).core.addLine(
-          TASK,
-          key(1),
-          "lines",
-          p.line("lineKey"),
-          { stamp: p.text("values") }
-        ),
-    },
   ],
   "data.base-values-incomplete": [
     {
@@ -889,20 +766,6 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           p.key("rowKey"),
           { title: p.text("values") },
           { expectedVersion: 1, baseValues: { notes: p.text("baseValues") } }
-        ),
-    },
-    {
-      site: "store/overlay.ts",
-      channels: ["values", "baseValues", "lineKey"],
-      delivery: "thrown",
-      run: (p) =>
-        heldCard().core.updateLine(
-          TASK,
-          key(1),
-          "lines",
-          p.line("lineKey"),
-          { comment: p.text("values") },
-          { baseValues: { qty: p.text("baseValues") } }
         ),
     },
   ],
@@ -935,15 +798,20 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
     {
       site: "data-writer.ts",
-      channels: ["values", "lineKey", "rowKey"],
+      channels: ["rowKey", "payload"],
       delivery: "thrown",
       run: (p) =>
-        writerOf(runtimeWith()).addLine(
+        writerOf(runtimeWith()).perform(
           TASK,
-          p.key("rowKey"),
-          "lines",
-          p.line("lineKey"),
-          { comment: new Set([p.text("values")]) }
+          "create",
+          { new: true, key: p.key("rowKey") },
+          {
+            tabularSections: {
+              lines: [
+                { ref: p.key("rowKey"), qty: new Set([p.text("payload")]) },
+              ],
+            },
+          }
         ),
     },
   ],
@@ -958,6 +826,27 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           {},
           { creatorMember: { user: p.key("creatorMember") } }
         ),
+    },
+  ],
+  "data.create-key-invalid": [
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey"],
+      delivery: "thrown",
+      run: (p) => freshCore().create(TASK, {}, { key: p.text("rowKey") }),
+    },
+  ],
+  "data.create-key-busy": [
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey"],
+      delivery: "thrown",
+      run: (p) => {
+        const core = freshCore()
+        const key = p.key("rowKey")
+        void core.create(TASK, {}, { key })
+        return core.create(TASK, {}, { key })
+      },
     },
   ],
   "data.residency-invalid": [
@@ -987,14 +876,19 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       delivery: "thrown",
       run: (p) => runtimeWith({ limits: { [p.text("name")]: 0 } }),
     },
-    ...(["fullPageSize", "windowPage", "keysPerRequest"] as const).map(
-      (name): Scenario => ({
-        site: "store/core.ts",
-        channels: "none",
-        delivery: "thrown",
-        run: () => runtimeWith({ limits: { [name]: 10 ** 9 } }),
-      })
-    ),
+    ...(
+      [
+        ["fullPageSize", 10 ** 9],
+        ["windowPage", 10 ** 9],
+        ["keysPerRequest", 10 ** 9],
+        ["readTimeoutMs", 2 ** 31],
+      ] as const
+    ).map(([name, over]): Scenario => ({
+      site: "store/core.ts",
+      channels: "none",
+      delivery: "thrown",
+      run: () => runtimeWith({ limits: { [name]: over } }),
+    })),
   ],
   "data.limit-order": [
     {
@@ -1306,6 +1200,36 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       run: (p) =>
         performOn("read", { key: p.key("rowKey"), expectedVersion: 1 })(),
     },
+    {
+      site: "store/perform.ts",
+      channels: ["rowKey"],
+      delivery: "thrown",
+      run: (p) =>
+        performOn("post", { key: p.key("rowKey"), expectedVersion: 1 })(),
+    },
+  ],
+  "data.key-busy": [
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey", "values"],
+      delivery: "settled",
+      run: async (p) => {
+        const h = harness({}, { objects: POSTING_OBJECTS })
+        await mounted(h)
+        h.port.hold = true
+        const key = p.key("rowKey")
+        const row = { key, expectedVersion: 1 }
+        h.core.update(TASK, key, { title: "a" }, { expectedVersion: 1 })
+        const values = { title: p.text("values") }
+        const refused = h.core.perform(TASK, "post", row, { values })
+        try {
+          return await settledError(refused)
+        } finally {
+          h.port.release()
+          await settle()
+        }
+      },
+    },
   ],
   "data.perform-target-mismatch": [
     {
@@ -1342,6 +1266,56 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         performOn("update", { key: p.key("rowKey"), expectedVersion: 1 }, [
           p.text("payload"),
         ])(),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => createWith(p, [p.text("payload")]),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => createWith(p, { lines: [p.text("payload")] }),
+    },
+  ],
+  "data.perform-root-tabular-sections": [
+    {
+      site: "store/command-package.ts",
+      channels: ["payload"],
+      delivery: "thrown",
+      run: (p) =>
+        coreOf(ROOT_OBJECTS).core.perform(
+          ORG,
+          "create",
+          { new: true },
+          { tabularSections: { lines: [{ comment: p.text("payload") }] } }
+        ),
+    },
+  ],
+  // Випадки: ключа немає, не UUID малими літерами, повтор у ТЧ.
+  "data.line-key-invalid": [
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => createWith(p, { lines: [{ comment: p.text("payload") }] }),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => createWith(p, { lines: [{ ref: p.text("payload") }] }),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey"],
+      delivery: "thrown",
+      run: (p) => {
+        const line = { ref: p.key("rowKey") }
+        return createWith(p, { lines: [line, line] })
+      },
     },
   ],
   "data.perform-tabular-sections-pending": [
@@ -1510,10 +1484,10 @@ describe("every site that builds a code has a scenario", () => {
   it("the scan sees the sites it must see", () => {
     // Контроль: сканер мовчить не через зламаний регекс.
     expect(sites.get("store/overlay.ts")?.get("data.field-not-writable")).toBe(
-      3
+      1
     )
-    expect(sites.get("store/core.ts")?.get("data.limit-invalid")).toBe(4)
-    expect(sites.get("store/overlay.ts")?.get("data.unknown-attribute")).toBe(3)
+    expect(sites.get("store/core.ts")?.get("data.limit-invalid")).toBe(5)
+    expect(sites.get("store/overlay.ts")?.get("data.unknown-attribute")).toBe(2)
     expect(sites.get("store/overlay.ts")?.get("data.mutation-erased")).toBe(2)
     expect(calls.get("erasedError")).toBe(2)
     expect(calls.get("bad")).toBeGreaterThan(30)

@@ -260,13 +260,14 @@ test.describe("scenario 5: save conflicts with another session's change", () => 
 })
 
 // Сценарій 6. Редактор картки кличе той самий кодек T0, що й сервер, тож з UI
-// не ввести значення, яке відкидає лише сервер: `Ref` у шапці не редагується, а
-// `code`/`description` кодек відсікає ще до запиту. Тому в запиті збереження
-// `page.route` підміняє `country` на неіснуючий UUID, а відмову дає справжнє
-// зовнішнє обмеження бази. Що підміна справді подіяла, доводить відповідь у
-// журналі: `command.invalid` з `path: "country_id"` — колонка проводу поля `country` (позитивний контроль).
+// не ввести значення, яке відкидає лише сервер: `Ref` вибирають із наявних
+// рядків, а `code`/`description` кодек відсікає ще до запиту. Тому в запиті
+// збереження `page.route` підміняє `country` на неіснуючий UUID, а відмову дає
+// справжнє зовнішнє обмеження бази. Що підміна справді подіяла, доводить
+// відповідь у журналі: `command.invalid` з `path: "country_id"` — колонка
+// проводу поля `country` (позитивний контроль).
 test.describe("scenario 6: server refusal command.invalid with a path", () => {
-  test("edits stay, the refusal of a field without an editor stands in the region, no extra requests", async ({
+  test("edits stay, the refusal stands at its field, no extra requests", async ({
     app,
     browser,
   }) => {
@@ -287,13 +288,14 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
       await expect
         .poll(async () => (await cardFrames(page)).at(-1)?.draft)
         .toBe("failed")
-      const refused = page.locator("[data-status=security] [data-save-error]")
+      const refused = page.locator(
+        "[data-field-slot=country] [data-field-error]"
+      )
       await expect(refused).toHaveAttribute(
-        "data-save-error",
+        "data-field-error",
         "command.invalid"
       )
       await expect(refused).toBeVisible()
-      await expect(refused).toContainText("Country: ")
       await page.waitForTimeout(500)
 
       // Позитивний контроль: підміна дійшла, сервер відмовив саме за `country`
@@ -312,13 +314,16 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
         path: "country_id",
       })
 
-      // Правки лишаються в кожному кадрі після кліку. `country` редактора не
-      // має, тож відмову каже наполегливий регіон, один раз і з назвою поля
+      // Правки лишаються в кожному кадрі після кліку. `country` має редактор,
+      // тож відмова стоїть біля нього, один раз, а смуга її не повторює
       const frames = await framesSince(page, before)
-      for (const frame of frames)
-        expect(frame).toMatchObject({ value: EDIT, fieldError: null })
-      expect(frames.at(-1)?.draft).toBe("failed")
+      for (const frame of frames) expect(frame).toMatchObject({ value: EDIT })
+      expect(frames.at(-1)).toMatchObject({
+        draft: "failed",
+        fieldError: "command.invalid",
+      })
       await expect(refused).toHaveCount(1)
+      await expect(page.locator("[data-save-error]")).toHaveCount(0)
       await expect(editor(page, "description")).toHaveValue(EDIT)
       const [row] = await app.query<{ description: string }>(
         "SELECT description FROM app.client WHERE id = $1",
@@ -331,6 +336,157 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
         OLD,
         id,
       ])
+    }
+  })
+})
+
+// Вибір посилання (спека моделі інтерфейсу §5.10, UI-10а): клавіатура й миша,
+// широке й вузьке вікно. `Country` — спільні рядки засіву, читає їх кожен.
+test.describe("reference field of the card", () => {
+  const ROW = "B-only 1"
+
+  const countryOf = async (app: App, id: string) => {
+    const [row] = await app.query<{ description: string | null }>(
+      "SELECT c.description FROM app.client k LEFT JOIN app.country c ON c.id = k.country_id WHERE k.id = $1",
+      [id]
+    )
+    return row?.description ?? null
+  }
+
+  /** «Зберегти», запис у базі й те саме значення після перезавантаження. */
+  async function saveAndReload(
+    app: App,
+    page: Page,
+    id: string,
+    country: string
+  ) {
+    await page.getByRole("button", { name: SAVE }).click()
+    await expect.poll(() => countryOf(app, id)).toBe(country)
+    await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    await expect(editor(page, "country")).toHaveValue(country)
+  }
+
+  /** Набір і перелік збігів; перелік не ширший за вікно. */
+  async function typeCountry(page: Page, text: string) {
+    await editor(page, "country").fill(text)
+    const option = page.getByRole("option", { name: text, exact: true })
+    await expect(option).toBeVisible()
+    const box = await page.getByRole("listbox").boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+    return option
+  }
+
+  for (const [name, viewport] of [
+    ["a wide window", { width: 1280, height: 720 }],
+    ["a phone", { width: 390, height: 844 }],
+  ] as const)
+    test(`keyboard, then mouse, in ${name}`, async ({ app, browser }) => {
+      const { id } = await rowOfB(app, ROW)
+      const [before] = await app.query<{ country_id: string | null }>(
+        "SELECT country_id FROM app.client WHERE id = $1",
+        [id]
+      )
+      const { context, page } = await openCard(app, browser, id, ROW)
+      try {
+        await page.setViewportSize(viewport)
+        await typeCountry(page, "Country 249")
+        await page.keyboard.press("ArrowDown")
+        await page.keyboard.press("Enter")
+        await expect(editor(page, "country")).toHaveValue("Country 249")
+        await saveAndReload(app, page, id, "Country 249")
+
+        const option = await typeCountry(page, "Country 248")
+        await option.click()
+        await expect(editor(page, "country")).toHaveValue("Country 248")
+        await saveAndReload(app, page, id, "Country 248")
+      } finally {
+        await context.close()
+        await app.query("UPDATE app.client SET country_id = $1 WHERE id = $2", [
+          before?.country_id ?? null,
+          id,
+        ])
+      }
+    })
+})
+
+test.describe("a new record", () => {
+  /** Скільки рядків з цією назвою в базі: другий рядок — дубль. */
+  const countOf = async (app: App, name: string) => {
+    const [row] = await app.query<{ n: string }>(
+      "SELECT count(*) AS n FROM app.client WHERE description = $1",
+      [name]
+    )
+    return Number(row!.n)
+  }
+
+  /** Список, «Створити», порожня форма. */
+  async function openNew(
+    app: App,
+    browser: import("@playwright/test").Browser
+  ) {
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    const page = await context.newPage()
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.getByRole("button", { name: /^(Create|Створити)$/ }).click()
+    await expect(page).toHaveURL(`${app.origin}/clients/new`)
+    await expect(editor(page, "description")).toHaveValue("")
+    return { context, page }
+  }
+
+  test("create a client, land on its card, see it in the list after Back", async ({
+    app,
+    browser,
+  }) => {
+    const NAME = "B-new created"
+    const { context, page } = await openNew(app, browser)
+    try {
+      await editor(page, "description").fill(NAME)
+      await page.getByRole("button", { name: SAVE }).click()
+      await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
+      await expect(editor(page, "description")).toHaveValue(NAME)
+      expect(await countOf(app, NAME)).toBe(1)
+      await page.goBack()
+      await expect(page).toHaveURL(/\/clients\/?$/)
+      await expect(page.getByText(NAME)).toBeVisible()
+    } finally {
+      await context.close()
+      await app.query("DELETE FROM app.client WHERE description = $1", [NAME])
+    }
+  })
+
+  test("the answer is lost after the write: one record, and its card opens", async ({
+    app,
+    browser,
+  }) => {
+    const NAME = "B-new lost answer"
+    const { context, page } = await openNew(app, browser)
+    let lost = 0
+    try {
+      await page.route(
+        `**/_serverFn/${app.functionId("dataFn")}`,
+        async (route) => {
+          const body = route.request().postData()
+          if (lost > 0 || body === null || !body.includes(NAME))
+            return route.continue()
+          lost++
+          // Сервер виконав запис, а відповідь до сторінки не дійшла
+          await route.fetch()
+          await route.abort("connectionreset")
+        }
+      )
+      await editor(page, "description").fill(NAME)
+      await page.getByRole("button", { name: SAVE }).click()
+      await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
+      await expect(editor(page, "description")).toHaveValue(NAME)
+      expect(lost).toBe(1)
+      expect(await countOf(app, NAME)).toBe(1)
+    } finally {
+      await context.close()
+      await app.query("DELETE FROM app.client WHERE description = $1", [NAME])
     }
   })
 })

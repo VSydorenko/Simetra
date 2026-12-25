@@ -1,6 +1,6 @@
 // Portions copied from munin-mcp (https://github.com/VSydorenko/munin-mcp, gateway/src/oauth/login.ts, gateway/src/oauth/grants.ts)
 // Copyright 2026 Volodymyr Sydorenko
-// Licensed under Apache-2.0. Modified: the pairing login is replaced by the Better Auth session bridge; functions over Request instead of screens; a CSRF token bound to the interaction; the tenant of the grant and re-authorisation of the (client, user, tenant) triple; grants are listed and revoked from agent_grants for the session user only; no pair state machine; moved from the host template into the simetra package: the pool is a structural type and the public types live in contract.ts; revoking a grant checks the request origin first.
+// Licensed under Apache-2.0. Modified: the pairing login is replaced by the Better Auth session bridge; functions over Request instead of screens; a CSRF token bound to the interaction and the user; the tenant of the grant and re-authorisation of the (client, user, tenant) triple; grants are listed and revoked from agent_grants for the session user only; no pair state machine; moved from the host template into the simetra package: the pool is a structural type and the public types live in contract.ts; revoking a grant checks the request origin first.
 // API взаємодії сервера авторизації агентів для екранів F5 (спека П4-F
 // §5.4, Р-F4-12). Сервер авторизації передає той, хто монтує сторінку.
 /// <reference path="./oidc-provider.d.ts" />
@@ -17,11 +17,20 @@ import type {
   AgentInteractionView,
   AgentOauthOptions,
   AgentOauthPool,
+  AgentTenant,
   InteractionOutcome,
 } from "./contract"
 import { agentConnectUid } from "./paths"
 import { pinnedToOrigin } from "./request-guard"
 import { GRANT_TTL_SECONDS, insertAgentGrant, revokeGrant } from "./store"
+
+/** Перевірена сесія людини. */
+type SessionUser = NonNullable<
+  Awaited<ReturnType<AgentOauthOptions["verifySession"]>>
+>
+
+/** Функція host-а, що дає тенанти людини. */
+export type TenantsOf = (user: SessionUser) => Promise<readonly AgentTenant[]>
 
 export interface AgentInteractionOptions {
   provider: Provider
@@ -33,8 +42,8 @@ export interface AgentInteractionOptions {
   cookieKeys: readonly string[]
   /** Сесія Better Auth за заголовками запиту. */
   verifySession: AgentOauthOptions["verifySession"]
-  /** Застосунок має види скоупу (Р-F4-4): тоді грант без тенанта неможливий. */
-  requiresTenant: boolean
+  /** Тенанти людини; `null` — застосунок без видів скоупу (Р-1309-1). */
+  tenants: TenantsOf | null
 }
 
 function refusal(
@@ -62,22 +71,56 @@ const refused = <T>(
 const hostOf = (url: unknown): string =>
   typeof url === "string" ? (URL.parse(url)?.host ?? "") : ""
 
-/** Токен CSRF — HMAC ключем cookie від `uid` і `jti` взаємодії (Р-F4-12). */
-function csrfToken(key: string, interaction: InteractionModel): string {
+/**
+ * Список host-а — межа довіри: з нього береться закріплення гранту, тож
+ * хибна форма — виняток до будь-якого запису. Далі йдуть лише перевірені копії
+ * полів контракту.
+ */
+export function checkedTenants(value: unknown): AgentTenant[] {
+  // Розгортання робить пропуск у списку `undefined`
+  const list = Array.isArray(value) ? [...value].map(tenantCopy) : [undefined]
+  if (!list.every((tenant) => tenant !== undefined))
+    throw new Error(
+      "the tenants function of AgentOauth.interaction did not return a list of { id, label }: id must be the UUID of the scope and label a string. Return an array of such objects, empty for a user without a tenant. (agent-oauth.tenant-list-invalid)"
+    )
+  return list
+}
+
+/** Копія полів, прочитаних один раз, тож перевірене значення і є результатом. */
+function tenantCopy(value: unknown): AgentTenant | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const { id, label } = value as Record<string, unknown>
+  return typeof id === "string" &&
+    UUID_TEXT.test(id) &&
+    typeof label === "string"
+    ? { id, label }
+    : undefined
+}
+
+/**
+ * Токен CSRF — HMAC ключем cookie від `uid` і `jti` взаємодії та `sub` людини:
+ * показ згоди діє лише для тієї самої людини (Р-1309-2).
+ */
+function csrfToken(
+  key: string,
+  interaction: InteractionModel,
+  sub: string
+): string {
   return createHmac("sha256", key)
-    .update(`${interaction.uid}.${interaction.jti}`)
+    .update(`${interaction.uid}.${interaction.jti}.${sub}`)
     .digest("base64url")
 }
 
 function csrfValid(
   keys: readonly string[],
   interaction: InteractionModel,
+  sub: string,
   presented: unknown
 ): boolean {
   if (typeof presented !== "string") return false
   const given = Buffer.from(presented)
   return keys.some((key) => {
-    const expected = Buffer.from(csrfToken(key, interaction))
+    const expected = Buffer.from(csrfToken(key, interaction, sub))
     return given.length === expected.length && timingSafeEqual(given, expected)
   })
 }
@@ -187,12 +230,32 @@ export function createAgentInteraction(
     if (pending !== undefined) await revokeGrant(pool, pending)
   }
 
+  /** Людина сесії запиту; без сесії, з анонімною чи без `sub` — `undefined`. */
+  async function sessionUser(
+    request: Request
+  ): Promise<SessionUser | undefined> {
+    const claims = await o.verifySession(request.headers)
+    // Host без типів може не дати `sub`: без нього людини немає
+    return claims === null ||
+      claims.is_anonymous ||
+      typeof claims.sub !== "string"
+      ? undefined
+      : claims
+  }
+
+  /** Свіжий список host-а: показ і згода кличуть його кожне само (Р-1309-2). */
+  async function tenantsOf(user: SessionUser): Promise<AgentTenant[] | null> {
+    return o.tenants === null ? null : checkedTenants(await o.tenants(user))
+  }
+
   /** Дані для екрана згоди. */
   async function interactionDetails(
     request: Request
   ): Promise<InteractionOutcome<AgentInteractionView>> {
     let view: AgentInteractionView | undefined
     const response = await withInteraction(request, async (interaction) => {
+      const user = await sessionUser(request)
+      if (user === undefined) return refusal(401, "sign_in_required")
       const clientId = String(interaction.params.client_id ?? "")
       const client = await provider.Client.find(clientId)
       if (client === undefined) return refusal(400, "invalid_client")
@@ -210,8 +273,8 @@ export function createAgentInteraction(
             : { clientUri: client.clientUri }),
           ...(client.logoUri === undefined ? {} : { logoUri: client.logoUri }),
         },
-        requiresTenant: o.requiresTenant,
-        csrf: csrfToken(o.cookieKeys[0]!, interaction),
+        tenants: await tenantsOf(user),
+        csrf: csrfToken(o.cookieKeys[0]!, interaction, user.sub),
       }
       return new Response(null, { status: 204 })
     })
@@ -230,25 +293,29 @@ export function createAgentInteraction(
     input: { tenant?: string | null; csrf: string }
   ): Promise<Response> {
     return withInteraction(request, async (interaction, req, res) => {
-      if (!csrfValid(o.cookieKeys, interaction, input.csrf))
+      const user = await sessionUser(request)
+      if (user === undefined) return refusal(401, "sign_in_required")
+      if (!csrfValid(o.cookieKeys, interaction, user.sub, input.csrf))
         return refusal(403, "invalid_csrf")
-      const claims = await o.verifySession(request.headers)
-      if (claims === null || claims.is_anonymous)
-        return refusal(401, "sign_in_required")
-      const tenant = input.tenant ?? null
-      if (tenant === null && o.requiresTenant)
-        return refusal(400, "tenant_required")
-      if (tenant !== null && !o.requiresTenant)
-        return refusal(400, "tenant_not_allowed")
-      if (tenant !== null && !UUID_TEXT.test(tenant))
-        return refusal(400, "invalid_tenant")
       const clientId = interaction.params.client_id
       const resource = interaction.params.resource
       if (typeof clientId !== "string" || typeof resource !== "string")
         return refusal(400, "invalid_request")
+      const tenants = await tenantsOf(user)
+      const asked = input.tenant ?? null
+      // Закріплення — `id` зі списку host-а, а не значення запиту
+      let tenant: string | null = null
+      if (tenants === null) {
+        if (asked !== null) return refusal(400, "tenant_not_allowed")
+      } else {
+        if (asked === null) return refusal(400, "tenant_required")
+        const member = tenants.find(({ id }) => id === asked)
+        if (member === undefined) return refusal(403, "tenant_not_member")
+        tenant = member.id
+      }
 
       await dropPendingGrant(interaction)
-      const accountId = claims.sub
+      const accountId = user.sub
       const grant = new provider.Grant({ accountId, clientId })
       grant.addOIDCScope("offline_access")
       grant.addResourceScope(resource, "mcp")
@@ -284,7 +351,9 @@ export function createAgentInteraction(
     input: { csrf: string }
   ): Promise<Response> {
     return withInteraction(request, async (interaction, req, res) => {
-      if (!csrfValid(o.cookieKeys, interaction, input.csrf))
+      const user = await sessionUser(request)
+      if (user === undefined) return refusal(401, "sign_in_required")
+      if (!csrfValid(o.cookieKeys, interaction, user.sub, input.csrf))
         return refusal(403, "invalid_csrf")
       await dropPendingGrant(interaction)
       const returnTo = await provider.interactionResult(
@@ -300,11 +369,6 @@ export function createAgentInteraction(
     })
   }
 
-  async function sessionUser(request: Request): Promise<string | undefined> {
-    const claims = await o.verifySession(request.headers)
-    return claims === null || claims.is_anonymous ? undefined : claims.sub
-  }
-
   /**
    * Підключення користувача сесії: не відкликані, не прострочені й з `Grant`,
    * що ще є в сховищі. Строки — годинник JS, як в адаптера (Р-F4-11).
@@ -312,8 +376,8 @@ export function createAgentInteraction(
   async function listAgentGrants(
     request: Request
   ): Promise<InteractionOutcome<AgentGrantView[]>> {
-    const userId = await sessionUser(request)
-    if (userId === undefined) return refused(401, "sign_in_required")
+    const user = await sessionUser(request)
+    if (user === undefined) return refused(401, "sign_in_required")
     const { rows } = await pool.query(
       `SELECT g.grant_id, g.client_id, g.tenant, g.last_used_at, g.created_at, g.expires_at
        FROM agent_oauth.agent_grants g
@@ -323,7 +387,7 @@ export function createAgentInteraction(
            WHERE m.model = 'Grant' AND m.grant_id = g.grant_id
              AND (m.expires_at IS NULL OR m.expires_at > $2))
        ORDER BY g.created_at DESC, g.grant_id`,
-      [userId, new Date()]
+      [user.sub, new Date()]
     )
     type Row = {
       grant_id: string
@@ -361,11 +425,11 @@ export function createAgentInteraction(
         "request_origin_refused",
         "the request does not come from the application origin; a grant is revoked only by a same-origin request: pass the request of the browser with its Origin and Sec-Fetch-Site headers"
       )
-    const userId = await sessionUser(request)
-    if (userId === undefined) return refused(401, "sign_in_required")
+    const user = await sessionUser(request)
+    if (user === undefined) return refused(401, "sign_in_required")
     const { rowCount } = await pool.query(
       "SELECT 1 FROM agent_oauth.agent_grants WHERE grant_id = $1 AND user_id = $2 AND revoked_at IS NULL",
-      [grantId, userId]
+      [grantId, user.sub]
     )
     if (rowCount !== 1) return refused(404, "grant_not_found")
     await revokeGrant(pool, grantId)

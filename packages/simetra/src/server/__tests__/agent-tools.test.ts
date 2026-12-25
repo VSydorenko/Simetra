@@ -1,10 +1,12 @@
 import {
+  ACT_REFUSED_ACTIONS,
   CommandFailure,
   COMMAND_ERROR_CODES,
   RETRYABLE_CODES,
   type Batch,
   type CommandResult,
   type ReadQuery,
+  type RuntimeCatalog,
   type SessionClaims,
   type WriteFate,
 } from "simetra/model"
@@ -30,6 +32,7 @@ import { expectWriteFate, WRITE_TOOLS } from "./agent-write-fate-support"
 import { fullSink, recordsOf } from "./diagnostics-support"
 import {
   CLIENT,
+  ORGANIZATION,
   RIGHTS,
   ROLE_ASSIGNMENT,
   TICKET,
@@ -37,7 +40,8 @@ import {
   session,
   setup,
 } from "./harness"
-import { ID, catalog } from "./fixtures"
+import { ID, catalog, rootCatalog } from "./fixtures"
+import { RATES, STOCK, recordsCatalog } from "./register-fixtures"
 
 const claims = session as SessionClaims
 
@@ -69,8 +73,15 @@ const claims = session as SessionClaims
 // регістр, та їх опис): до — 41521 (дерево без зміни, база гілки), після —
 // 45452 символи → бюджет 47 725 (45452 × 1,05). Значення форм читання — у схемі
 // входу, джерело регістра — одне визначення в `$defs`: до — 45452, після —
-// 43659 символів → бюджет 47 725 − 1793 = 45 932.
-const AGENT_TOOLS_BUDGET = 45_932
+// 43659 символів → бюджет 47 725 − 1793 = 45 932. Правило версії (одне
+// визначення в `$defs` входів `write` і `remove`), дії проведення й мішаний
+// пакет `remove` в описах (#673, #1245): до — 44662 (база гілки), після —
+// 45764 символи → бюджет 48 053 (45764 × 1,05). Регістри в `describe` (ключ
+// входу `register` і опис відповіді, #1155) і перелік операцій, що передають
+// версію: до — 45764, після — 46910 символів → бюджет 49 256 (46910 × 1,05).
+// Опис `remove` без прикладу з двох операцій (#1409): -38 символи → бюджет
+// 49 256 − 38 = 49218.
+const AGENT_TOOLS_BUDGET = 49_218
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -90,6 +101,11 @@ const mark = (object: typeof CLIENT) =>
   }) as const
 const del = (object: typeof CLIENT) =>
   ({ action: "delete", object, id: ID, expectedVersion: 1 }) as const
+const unpost = (object: typeof CLIENT) =>
+  ({ action: "unpost", object, id: ID, expectedVersion: 1 }) as const
+/** Позначка без власної версії: її дає попередня операція пакета. */
+const markNext = (object: typeof CLIENT) =>
+  ({ action: "markDeletion", object, id: ID, mark: true }) as const
 const createOp = {
   action: "create",
   object: CLIENT,
@@ -109,12 +125,13 @@ function fake(
     read?: (query: ReadQuery) => unknown
     maxResultChars?: number
     rightsWrite?: boolean
+    catalog?: RuntimeCatalog
   } = {}
 ): Fake {
   const runs: Batch[] = []
   const reads: ReadQuery[] = []
   const runtime = {
-    catalog,
+    catalog: options.catalog ?? catalog,
     async run(_: SessionClaims, batch: Batch) {
       runs.push(batch)
       const out = options.run?.(batch) ?? {
@@ -196,6 +213,41 @@ describe("descriptors", () => {
     })
   })
 
+  // Р-F3-14; #673: перелік дій виводиться з T0, тож дія без рядка в описі
+  // неможлива, а відмовленої агентові дії опис не пропонує.
+  it("описи write і remove називають рівно дії, які агент виконує", () => {
+    const textOf = (name: string) =>
+      tools.find((t) => t.name === name)!.description
+    expect(textOf("write")).toContain(
+      "{ action: 'create' | 'update' | 'publish' | 'unpublish' | 'post' | 'unpost', object, ... }"
+    )
+    expect(textOf("remove")).toContain("{ action: 'markDeletion' | 'delete', ")
+    for (const name of ["write", "remove"])
+      for (const action of ACT_REFUSED_ACTIONS)
+        expect(textOf(name)).not.toContain(action)
+  })
+
+  // Позначка проведеного — одна операція (#1409): опис не вчить додавати `unpost`.
+  it("remove називає скасування проведення й право на нього, без пакета з двох операцій", () => {
+    const { description } = tools.find((t) => t.name === "remove")!
+    expect(description).toContain("needs the right to unpost")
+    expect(description).toContain("does not post it again")
+    expect(description).toContain("sent whole in one call")
+    expect(description).not.toContain("action: 'unpost'")
+  })
+
+  it("правило версії — одне визначення в схемі входу write і remove", () => {
+    for (const name of ["write", "remove"]) {
+      const schema = z.toJSONSchema(tools.find((t) => t.name === name)!.input)
+      const rule = schema.$defs?.ExpectedVersion?.description
+      expect(rule).toBeTruthy()
+      expect(
+        JSON.stringify(schema).split(JSON.stringify(rule)),
+        name
+      ).toHaveLength(2)
+    }
+  })
+
   // Р-F3-14
   it("вкладаються в бюджет розміру описів", () => {
     const listing = tools.map((t) => ({
@@ -224,17 +276,30 @@ describe("input narrowing (І-F3-5)", () => {
     ],
     [
       "write",
+      "remove-дія не остання",
+      [mark(CLIENT), update(CLIENT)],
+      "operations.0.action",
+    ],
+    [
+      "write",
       "два об'єкти",
       [update(CLIENT), update(TICKET)],
       "operations.1.object",
     ],
-    ["remove", "write-дія", [mark(CLIENT), createOp], "operations.1.action"],
+    // #1245: інструмент обирає найсильніша дія пакета, тож `remove` без
+    // жодної дії видалення — не його пакет.
+    [
+      "remove",
+      "лише write-дії",
+      [update(CLIENT), createOp],
+      "operations.0.action",
+    ],
     // Публікація нічого не видаляє: вона — дієслово запису (Р-D1-11).
     [
       "remove",
-      "publish",
-      [mark(CLIENT), { ...del(CLIENT), action: "publish" }],
-      "operations.1.action",
+      "лише publish",
+      [{ ...del(CLIENT), action: "publish" }],
+      "operations.0.action",
     ],
     [
       "remove",
@@ -255,6 +320,29 @@ describe("input narrowing (І-F3-5)", () => {
       expect(f.runs).toEqual([])
     }
   )
+
+  // Текст веде до наступного кроку: без нього агент розбив би пакет на два
+  // виклики й лишив би документ непроведеним без позначки.
+  it("відмова називає інструмент для всього пакета", async () => {
+    const f = fake()
+    const strong = failed(
+      await f.tools.call(claims, "write", {
+        operations: [update(CLIENT), mark(CLIENT)],
+      })
+    )
+    expect(strong.message).toContain("whole batch to the remove tool")
+    const weak = failed(
+      await f.tools.call(claims, "remove", { operations: [update(CLIENT)] })
+    )
+    expect(weak.message).toContain("whole batch to the write tool")
+  })
+
+  it("remove виконує [unpost, markDeletion] одним пакетом у тому самому порядку (#1245)", async () => {
+    const f = fake()
+    const operations = [unpost(CLIENT), markNext(CLIENT)]
+    ok(await f.tools.call(claims, "remove", { operations }))
+    expect(f.runs).toEqual([operations])
+  })
 
   it("write пропускає publish і unpublish", async () => {
     const f = fake()
@@ -316,10 +404,25 @@ describe("rights guard through every verb (І-F3-1)", () => {
     ["remove", [mark(RIGHTS)]],
     ["remove", [del(ROLE_ASSIGNMENT)]],
     ["remove", [mark(ROLE_ASSIGNMENT)]],
-  ] as [string, Batch][])(
+    // Мішаний пакет `remove`: дія запису прав не перша, а перша сама
+    // дозволена (#1245).
+    [
+      "remove",
+      [mark(CLIENT), { action: "issueInvitation", object: CLIENT, id: ID }],
+    ],
+    [
+      "remove",
+      [
+        mark(ORGANIZATION),
+        { action: "create", object: ORGANIZATION, values: { code: "A" } },
+      ],
+      rootCatalog,
+    ],
+    ["remove", [mark(RIGHTS), update(RIGHTS)]],
+  ] as [string, Batch, RuntimeCatalog?][])(
     "%s без дозволу: відмова до run",
-    async (tool, batch) => {
-      const f = fake()
+    async (tool, batch, over) => {
+      const f = fake({ catalog: over })
       const r = failed(await f.tools.call(claims, tool, { operations: batch }))
       expect(r.code).toBe("catalog.rights-write-refused")
       expect(r.outcome).toBe("ask_user")
@@ -362,8 +465,8 @@ describe("describe tool", () => {
     expect(r.outcome).toBe("fix_input")
   })
 
-  it("перелік понад межу — сторінки за continuation.offset, кожен об'єкт рівно раз", async () => {
-    const f = fake({ maxResultChars: 400 })
+  it("перелік понад межу — сторінки за continuation.offset, кожен об'єкт і регістр рівно раз", async () => {
+    const f = fake({ maxResultChars: 400, catalog: recordsCatalog })
     const seen: string[] = []
     let offset: number | undefined
     let pages = 0
@@ -376,10 +479,16 @@ describe("describe tool", () => {
         )
       )
       expect(JSON.stringify(r).length).toBeLessThanOrEqual(400)
-      const page = (r.data as { objects: { object: { name: string } }[] })
-        .objects
+      const { objects, registers } = r.data as {
+        objects: { object: { name: string } }[]
+        registers: { register: { name: string } }[]
+      }
+      const page = [
+        ...objects.map((o) => o.object.name),
+        ...registers.map((x) => x.register.name),
+      ]
       expect(page.length).toBeGreaterThan(0)
-      seen.push(...page.map((o) => o.object.name))
+      seen.push(...page)
       if (r.truncated) {
         expect(r.hint).toContain("offset")
         expect(r.continuation).toEqual({ offset: seen.length })
@@ -391,21 +500,57 @@ describe("describe tool", () => {
       pages++
     } while (offset !== undefined)
     expect(pages).toBeGreaterThan(1)
-    expect(seen).toEqual(catalog.objects.map((o) => o.name))
+    expect(seen).toEqual([
+      ...recordsCatalog.objects.map((o) => o.name),
+      "Stock",
+      "Rates",
+      "Banner",
+    ])
   })
 
-  it("offset разом з object — invalid-input", async () => {
-    const f = fake()
-    const r = failed(
-      await f.tools.call(claims, "describe", { object: CLIENT, offset: 1 })
-    )
+  it.each([
+    ["object і offset", { object: CLIENT, offset: 1 }, "offset"],
+    ["register і offset", { register: STOCK, offset: 1 }, "offset"],
+    ["object і register", { object: CLIENT, register: STOCK }, "register"],
+  ])("%s разом — invalid-input", async (_, input, path) => {
+    const f = fake({ catalog: recordsCatalog })
+    const r = failed(await f.tools.call(claims, "describe", input))
     expect(r.code).toBe("catalog.invalid-input")
-    expect(r.path).toBe("offset")
+    expect(r.path).toBe(path)
+  })
+
+  it("register описує регістр; невідомий — catalog.unknown-object", async () => {
+    const one = ok(
+      await fake({ catalog: recordsCatalog }).tools.call(claims, "describe", {
+        register: STOCK,
+      })
+    )
+    expect(one.data).toMatchObject({ register: STOCK })
+    const r = failed(
+      await fake().tools.call(claims, "describe", { register: STOCK })
+    )
+    expect(r.code).toBe("catalog.unknown-object")
+    expect(r.outcome).toBe("fix_input")
+  })
+
+  it("offset за об'єктами продовжує перелік регістрів", async () => {
+    const r = ok(
+      await fake({ catalog: recordsCatalog }).tools.call(claims, "describe", {
+        offset: recordsCatalog.objects.length + 1,
+      })
+    )
+    expect(r.data).toEqual({
+      objects: [],
+      registers: [
+        { register: RATES },
+        { register: { kind: "InformationRegister", name: "Banner" } },
+      ],
+    })
   })
 
   it("offset поза переліком — порожня сторінка без помилки", async () => {
     const r = ok(await fake().tools.call(claims, "describe", { offset: 999 }))
-    expect((r.data as { objects: unknown[] }).objects).toEqual([])
+    expect(r.data).toEqual({ objects: [], registers: [] })
     expect(r.truncated).toBeUndefined()
   })
 })

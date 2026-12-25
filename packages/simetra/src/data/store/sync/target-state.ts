@@ -26,22 +26,12 @@ export type StoredRequirementKind = Extract<
   | "target-behind-header"
   | "owner-header"
   | "rights-unconfirmed"
-  | "section-unconfirmed"
 >
 
 interface RequirementBase {
   readonly kind: StoredRequirementKind
   /** Епоха сесії в мить постановки; доказ має стартувати не раніше неї. */
   readonly since: number
-  /**
-   * Власний строк вимоги запису (спека ядра §5.2): мить, коли її читання
-   * настає. Ставлять його лише вимоги запису; `undefined` — бюджет повторів
-   * вичерпано: вимогу знімка далі читає наступна службова точка, а запитувач
-   * вимоги ТЧ здається (`conflict`) і знімає її.
-   */
-  readonly due?: number | undefined
-  /** Номер спроби вимоги запису: 0 — перша, далі повтори до бюджету. */
-  readonly attempt?: number
 }
 
 /** Склад вигляду не підтверджено з `since` (спека ядра §5.2). */
@@ -91,6 +81,13 @@ export interface OwnerHeaderRequirement extends RequirementBase {
  */
 export interface RightsRequirement extends RequirementBase {
   readonly kind: "rights-unconfirmed"
+  /**
+   * Власний строк вимоги (спека ядра §5.2): мить, коли її читання настає;
+   * `undefined` — бюджет повторів вичерпано: вимогу далі читає наступна
+   * службова точка.
+   */
+  readonly due?: number | undefined
+  /** Номер спроби: 0 — перша, далі повтори до бюджету. */
   readonly attempt: number
   /**
    * Сигнал каналу користувача (спека ядра §5.2): старт польоту `rights`, що виконує
@@ -99,24 +96,11 @@ export interface RightsRequirement extends RequirementBase {
   readonly refreshTokens?: true
 }
 
-/**
- * ТЧ власника підтверджено перед записом (спека ядра §5.2): її
- * ставить старт спроби дельти рядка ТЧ на вигляд ТЧ власника. `due` — мить
- * читання (перше — одразу, `attempt` 0), далі відступ і бюджет «мінімальної
- * версії»; без строку — бюджет вичерпано, запитувач здається. Вимогу знімає
- * доказ або сама спроба ({@link liftWithAttempt}).
- */
-export interface SectionRequirement extends RequirementBase {
-  readonly kind: "section-unconfirmed"
-  readonly attempt: number
-}
-
 export type Requirement =
   | CompositionRequirement
   | BehindHeaderRequirement
   | OwnerHeaderRequirement
   | RightsRequirement
-  | SectionRequirement
 
 /** Запис цілі. Поля `readonly`: змінює їх лише перехід цього файлу. */
 export interface TargetState {
@@ -308,8 +292,8 @@ export interface FlightStart {
   /**
    * Лише службова частина: мить справжньої відправки спроби (монотонний
    * годинник). Строк службової цілі рахується від неї за будь-якого наслідку
-   * (спека ядра §5.7 «від миті відправки»; збій до SK-4 теж чекає строку — рядок 6
-   * §5.14), тож його пише спроба, а не осідання.
+   * (спека ядра §5.7 «від миті відправки»; збій теж чекає строку, без паузи, —
+   * рядок 6 §5.14), тож його пише спроба, а не осідання.
    */
   readonly sentAt?: number
   /**
@@ -427,15 +411,9 @@ export interface SettleInput {
   readonly complete?: boolean
   /**
    * Монотонний годинник у мить осідання: від нього строк повтору вимоги
-   * запису (спека ядра §5.2).
+   * знімка прав (спека ядра §5.2).
    */
   readonly settledAt?: number
-  /**
-   * Рядки, які записало саме це читання ТЧ, — підтверджена ТЧ
-   * (`section-store.ts::sectionConfirmed`, той самий предикат, що й старт
-   * дельти рядка): доказ вимоги «ТЧ підтверджено перед записом».
-   */
-  readonly sectionConfirmed?: true
 }
 
 /** Старт, який доказ підтверджує; `undefined` — доказ старту не дає. */
@@ -490,13 +468,6 @@ function lifts(requirement: Requirement, input: SettleInput): boolean {
       )
     case "rights-unconfirmed":
       return input.own && input.flight === "service"
-    case "section-unconfirmed":
-      // Перенесення немає: доводить лише те, що записало саме це читання.
-      return (
-        input.own &&
-        (input.flight === "load" || input.flight === "reread") &&
-        input.sectionConfirmed === true
-      )
   }
 }
 
@@ -531,47 +502,27 @@ function withTried(requirement: Requirement, input: SettleInput): Requirement {
 }
 
 /**
- * Чи осідання — спроба читання вимоги запису, що її не зняла: знімка —
- * збій власної службової частини; ТЧ — власне читання ТЧ, що впало, відкинуте
- * за епохою чи застосоване без доказу (`evicted`, `after-purge` і `closed`
- * читання не дали).
- */
-function triedBy(requirement: Requirement, input: SettleInput): boolean {
-  if (!input.own) return false
-  switch (requirement.kind) {
-    case "rights-unconfirmed":
-      return input.flight === "service" && input.outcome === "failed"
-    case "section-unconfirmed":
-      return (
-        (input.flight === "load" || input.flight === "reread") &&
-        (input.outcome === "failed" ||
-          input.outcome === "discarded-by-epoch" ||
-          input.outcome === "applied")
-      )
-    default:
-      return false
-  }
-}
-
-/**
- * Власна спроба читання вимоги запису, що її не зняла (спека ядра §5.2): повтор з
- * відступом і бюджетом вимоги «мінімальна версія» — `attempt` зростає, `due`
- * відступає від миті осідання; за бюджетом строку немає (знімок — до
- * наступної службової точки, ТЧ — запитувач здається). Спроба, що стартувала
- * раніше `since`, — не спроба цієї вимоги: її осідання бюджету не рахує.
+ * Збій власної службової частини, що вимоги знімка не зняв (спека ядра §5.2):
+ * повтор з відступом і бюджетом вимоги «мінімальна версія» — `attempt`
+ * зростає, `due` відступає від миті осідання; за бюджетом строку немає (до
+ * наступної службової точки). Спроба, що стартувала раніше `since`, — не
+ * спроба цієї вимоги: її осідання бюджету не рахує.
  */
 function withRetry(requirement: Requirement, input: SettleInput): Requirement {
   if (
-    (requirement.kind !== "rights-unconfirmed" &&
-      requirement.kind !== "section-unconfirmed") ||
-    !triedBy(requirement, input) ||
+    requirement.kind !== "rights-unconfirmed" ||
+    !input.own ||
+    input.flight !== "service" ||
+    input.outcome !== "failed" ||
     input.epoch === undefined ||
     input.epoch < requirement.since
   )
     return requirement
   if (!retryLeft(requirement.attempt)) return { ...requirement, due: undefined }
   if (input.settledAt === undefined)
-    throw new Error("a retry of a write requirement is planned at its settle")
+    throw new Error(
+      "a retry of the rights requirement is planned at its settle"
+    )
   return {
     ...requirement,
     attempt: requirement.attempt + 1,
@@ -767,6 +718,33 @@ function changedSlot(state: TargetState, change: SlotChange): TargetState {
 }
 
 // ---------------------------------------------------------------------------
+// Перехід «втрата права»
+// ---------------------------------------------------------------------------
+
+/**
+ * Право на прочитане втрачено (`rights-loss.ts`): ціль стоїть, як до першого
+ * читання, і має вимогу з епохи втрати. На відміну від `supersede`, місце
+ * польоту звільняється одразу й черги немає: невидимий вигляд читає лише
+ * вимога, коли його відкриють. Лік збоїв скидається: пауза належала читанню зі
+ * старими правами.
+ */
+export function rightsLost(state: TargetState, since: number): TargetState {
+  return withRevision(state, {
+    ...changedSlot(state, { kind: "freed", alive: true }),
+    gen: state.gen + 1,
+    answerPending: false,
+    okReadEpoch: undefined,
+    refreshedAt: undefined,
+    failures: 0,
+    failedAt: undefined,
+    requirements: [
+      ...state.requirements.filter((r) => r.kind !== "composition-unconfirmed"),
+      { kind: "composition-unconfirmed", since },
+    ],
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Лише самотест (дефекти `defects.ts`)
 // ---------------------------------------------------------------------------
 
@@ -824,23 +802,20 @@ export function addRequirement(
       // Нова постановка — повний бюджет нової, а строк — раніший із двох:
       // під потоком сигналів прав строк нової вимоги відсував би читання
       // знімка (спека ядра §5.2, злиття вимоги). Осідання кореня має `due = now`, тож бере його.
-      const dues = [stands.due, requirement.due].filter(
+      const placed = requirement as RightsRequirement
+      const dues = [stands.due, placed.due].filter(
         (due): due is number => due !== undefined
       )
       // Позначка поновлення токенів не губиться злиттям: її знімає лише старт
       // польоту, що її виконує.
       const refresh =
-        stands.refreshTokens === true ||
-        (requirement as RightsRequirement).refreshTokens === true
+        stands.refreshTokens === true || placed.refreshTokens === true
       merged = {
-        ...requirement,
+        ...placed,
         since,
         due: dues.length === 0 ? undefined : Math.min(...dues),
         ...(refresh ? { refreshTokens: true as const } : {}),
       }
-    } else if (stands.kind === "section-unconfirmed") {
-      // Нова постановка — нова спроба запису: її строк і бюджет.
-      merged = { ...requirement, since }
     }
   }
   return withRevision(state, {
@@ -849,22 +824,6 @@ export function addRequirement(
       ...state.requirements.filter((r) => r.kind !== requirement.kind),
       merged,
     ],
-  })
-}
-
-/**
- * Вимога «ТЧ підтверджено перед записом» знімається разом зі спробою, що її
- * поставила (спека ядра §5.2): спроба осіла, скасована, стерта, сесію закрито, бюджет
- * вичерпано. Це не зняття доказом: запитувач більше не чекає підтвердження.
- * Без вимоги — той самий запис.
- */
-export function liftWithAttempt(state: TargetState): TargetState {
-  if (requirementOf(state, "section-unconfirmed") === undefined) return state
-  return withRevision(state, {
-    ...state,
-    requirements: state.requirements.filter(
-      (r) => r.kind !== "section-unconfirmed"
-    ),
   })
 }
 

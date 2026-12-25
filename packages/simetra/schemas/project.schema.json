@@ -65,7 +65,7 @@
     },
     "timezone": {
       "default": "UTC",
-      "description": "IANA time zone in which the platform determines day, month, quarter and year.",
+      "description": "IANA time zone in which the platform determines day, month, quarter and year: a region name \"Area/City\" (for example \"Europe/Kyiv\") or \"UTC\".",
       "type": "string",
       "minLength": 1
     },
@@ -146,7 +146,8 @@
                       "Role",
                       "Numerator",
                       "InterfaceComponent",
-                      "Subsystem"
+                      "Subsystem",
+                      "Report"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },
@@ -201,7 +202,8 @@
                       "Role",
                       "Numerator",
                       "InterfaceComponent",
-                      "Subsystem"
+                      "Subsystem",
+                      "Report"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },
@@ -237,7 +239,8 @@
                       "Role",
                       "Numerator",
                       "InterfaceComponent",
-                      "Subsystem"
+                      "Subsystem",
+                      "Report"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },
@@ -406,7 +409,8 @@
                           "Role",
                           "Numerator",
                           "InterfaceComponent",
-                          "Subsystem"
+                          "Subsystem",
+                          "Report"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -554,7 +558,8 @@
                   "Role",
                   "Numerator",
                   "InterfaceComponent",
-                  "Subsystem"
+                  "Subsystem",
+                  "Report"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -598,7 +603,8 @@
                               "Role",
                               "Numerator",
                               "InterfaceComponent",
-                              "Subsystem"
+                              "Subsystem",
+                              "Report"
                             ],
                             "description": "Kind of the referenced metadata object."
                           },
@@ -723,7 +729,8 @@
                   "Role",
                   "Numerator",
                   "InterfaceComponent",
-                  "Subsystem"
+                  "Subsystem",
+                  "Report"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -896,7 +903,8 @@
                           "Role",
                           "Numerator",
                           "InterfaceComponent",
-                          "Subsystem"
+                          "Subsystem",
+                          "Report"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -941,7 +949,8 @@
                   "Role",
                   "Numerator",
                   "InterfaceComponent",
-                  "Subsystem"
+                  "Subsystem",
+                  "Report"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -1000,7 +1009,8 @@
                               "Role",
                               "Numerator",
                               "InterfaceComponent",
-                              "Subsystem"
+                              "Subsystem",
+                              "Report"
                             ],
                             "description": "Kind of the referenced metadata object."
                           },

@@ -2,6 +2,7 @@ import {
   frozenValues,
   plainCopy,
   rightsValueSchema,
+  type CatalogEntryAttribute,
   type FrozenValues,
   type RightsSnapshot,
 } from "simetra/model"
@@ -18,7 +19,7 @@ import {
   type RowEntry,
 } from "./object-store"
 import type { StoreOps } from "./readers"
-import type { SectionEntry } from "./section-store"
+import { sectionConfirmed, type SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import type { AdoptedView, Subset, SubsetRegistry } from "./subsets"
 import {
@@ -27,20 +28,22 @@ import {
   type WindowLower,
   type WindowState,
 } from "./window"
-import type {
-  CoreLimits,
-  CoreSnapshot,
-  CursorSnapshot,
-  Key,
-  LowerSnapshot,
-  ObjectName,
-  ObjectSnapshot,
-  RowSlot,
-  RowSlotExtra,
-  SectionLine,
-  SectionSnapshot,
-  SubsetSnapshot,
-  WindowSnapshot,
+import {
+  isUnknownValue,
+  type CoreLimits,
+  type CoreSnapshot,
+  type CursorSnapshot,
+  type Key,
+  type LowerSnapshot,
+  type ObjectName,
+  type ObjectSnapshot,
+  type RowSlot,
+  type RowSlotExtra,
+  type SectionLine,
+  type SectionSnapshot,
+  type SubsetSnapshot,
+  type Values,
+  type WindowSnapshot,
 } from "./types"
 
 /*
@@ -52,7 +55,7 @@ import type {
 
 /** What the snapshot and the hydration need from the core. */
 export interface SsrContext {
-  readonly session: Pick<Session, "epochs" | "acceptEpoch">
+  readonly session: Pick<Session, "epochs" | "acceptEpoch" | "versions">
   readonly objects: ReadonlyMap<ObjectName, ObjectState>
   readonly registry: SubsetRegistry
   readonly ops: StoreOps
@@ -141,6 +144,10 @@ function windowSnapshot(w: WindowState): WindowSnapshot {
   }
 }
 
+// Поля з невідомим каталогу значенням: JSON губить власний `undefined`.
+const unknownFields = (values: Values): string[] =>
+  Object.keys(values).filter((name) => isUnknownValue(values, name))
+
 function slotOf(
   o: ObjectState,
   key: Key,
@@ -175,6 +182,7 @@ function slotOf(
     const own = e.lazyEpochs.get(field) ?? null
     if (own !== e.versionEpoch) lazyIn[field] = own
   }
+  const unknown = unknownFields(values)
   const extra: RowSlotExtra = {
     ...(e.versionEpoch === epoch ? {} : { epoch: e.versionEpoch }),
     ...(e.lazyVersions.size === 0 ? {} : { lazy }),
@@ -183,6 +191,7 @@ function slotOf(
     // належать серверній сесії; рядок іде з однією
     // ознакою «відомо, що є новіше»; розрив каналу її не ставить.
     ...(rowOutdated(e) ? { stale: true as const } : {}),
+    ...(unknown.length === 0 ? {} : { unknown }),
   }
   return Object.keys(extra).length === 0 ? [values] : [values, extra]
 }
@@ -214,7 +223,12 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
     })
 
   const subsets: SubsetSnapshot[] = []
-  const headers: { at: number; o: ObjectState; owner: Key }[] = []
+  const headers: {
+    at: number
+    o: ObjectState
+    owner: Key
+    section: string
+  }[] = []
   const sections: Record<ObjectName, SectionSnapshot[]> = {}
   for (const s of ready) {
     const { spec } = s.form
@@ -228,10 +242,17 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
       if (entry !== undefined && shown) {
         const list = sections[o.name] ?? []
         sections[o.name] = list
+        const unknown = entry.lines.flatMap((line) => {
+          const fields = unknownFields(line.values)
+          return fields.length === 0 ? [] : [[line.key, fields] as const]
+        })
         list.push({
           owner: spec.owner,
           section: spec.section,
           lines: entry.lines.map((line) => line.values),
+          ...(unknown.length === 0
+            ? {}
+            : { unknown: Object.fromEntries(unknown) }),
           ownerVersion: entry.ownerVersion,
           epoch: entry.versionEpoch,
           complete: entry.complete,
@@ -239,7 +260,12 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
           ...(entry.staleEpoch === true ? { stale: true as const } : {}),
         })
       }
-      headers.push({ at: subsets.length, o, owner: spec.owner })
+      headers.push({
+        at: subsets.length,
+        o,
+        owner: spec.owner,
+        section: spec.section,
+      })
       subsets.push({ spec })
       continue
     }
@@ -250,6 +276,12 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
     const unshown = indicesOf(
       o,
       [...s.owned].filter((key) => !shownKeys.has(key))
+    )
+    // Лише індекси: значення місця — від рядка, якого користувач уже не бачить,
+    // і в HTML їм не місце.
+    const misplaced = indicesOf(
+      o,
+      layoutKeys.filter((key) => ctx.registry.misplaced(s, key))
     )
     // Цілі `include` — не окремий перелік: їх дають значення показаних
     // рядків, так само як `refs` вигляду, тож у знімок йдуть ті цілі, які
@@ -269,6 +301,7 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
       spec,
       ...(layout.length === 0 ? {} : { layout: runsOf(layout) }),
       ...(unshown.length === 0 ? {} : { unshown: runsOf(unshown) }),
+      ...(misplaced.length === 0 ? {} : { misplaced: runsOf(misplaced) }),
       ...(s.window === undefined ? {} : { window: windowSnapshot(s.window) }),
       ...(spec.kind === "full" || spec.kind === "window"
         ? { atEnd: s.atEnd }
@@ -278,18 +311,31 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
   }
 
   // Шапка, яку тримає не готовий вигляд, у знімок не йде: вигляд ТЧ несе
-  // лише її стан, без значень, щоб `ownerState` збігався з серверним.
-  for (const { at, o, owner } of headers) {
+  // лише її стан, без значень, щоб `ownerState` збігався з серверним. Суд
+  // рядків проти шапки вигляд несе завжди: сам клієнт його не повторить — без
+  // шапки чи поточної епохи версій, якої мішаний знімок не дає.
+  for (const { at, o, owner, section } of headers) {
     const e = o.rows.get(owner)
-    if (e === undefined || placed.get(o.name)?.has(owner) === true) continue
+    if (e === undefined) continue
     subsets[at] = {
       ...subsets[at]!,
-      ownerState:
-        e.removed !== undefined
-          ? "removed"
-          : hidesValues(e) || rowOutdated(e)
-            ? "stale"
-            : "synced",
+      ...(placed.get(o.name)?.has(owner) === true
+        ? {}
+        : {
+            ownerState:
+              e.removed !== undefined
+                ? ("removed" as const)
+                : hidesValues(e) || rowOutdated(e)
+                  ? ("stale" as const)
+                  : ("synced" as const),
+          }),
+      ...(sectionConfirmed(
+        e,
+        o.sections.get(owner, section),
+        ctx.session.versions.current()
+      )
+        ? { linesConfirmed: true as const }
+        : {}),
     }
   }
 
@@ -378,11 +424,34 @@ export interface ParsedSnapshot {
 
 /**
  * The values of a snapshot row as the store keeps them. The snapshot belongs
- * to the application, so the store freezes a copy; `undefined` — no full copy.
+ * to the application, so the store freezes a copy; `undefined` — no full copy,
+ * or `unknown` is not a list of `attributes` without a value. Its fields get
+ * back the own `undefined` the serialization dropped.
  */
-function ownValues(values: Record<string, unknown>): FrozenValues | undefined {
-  const copy = plainCopy(values)
-  return copy && frozenValues(copy.value as Record<string, unknown>)
+function ownValues(
+  attributes: readonly CatalogEntryAttribute[],
+  values: Record<string, unknown>,
+  unknown: unknown = []
+): FrozenValues | undefined {
+  const copy = plainCopy(values)?.value as Record<string, unknown> | undefined
+  if (copy === undefined || !Array.isArray(unknown)) return undefined
+  for (const name of unknown as unknown[]) {
+    const attribute = attributes.find((a) => a.name === name)
+    // Перелік не сміє стерти прислане: ключ, версію чи значення. Лише власне
+    // поле: реквізит може зватись `constructor`.
+    if (
+      attribute === undefined ||
+      (Object.hasOwn(copy, attribute.name) &&
+        copy[attribute.name] !== undefined)
+    )
+      return undefined
+  }
+  return frozenValues({
+    ...copy,
+    ...Object.fromEntries(
+      (unknown as string[]).map((name) => [name, undefined])
+    ),
+  })
 }
 
 function parseSlot(
@@ -398,7 +467,7 @@ function parseSlot(
     const version = values[versionName]
     if (typeof key !== "string" || typeof version !== "number")
       return bad(what`a row without its key or version`)
-    const frozen = ownValues(values)
+    const frozen = ownValues(o.entry.attributes, values, extra.unknown)
     if (frozen === undefined) return bad(what`a row slot`)
     const own = extra.epoch === undefined ? epoch : extra.epoch
     if (!isEpoch(own)) return bad(what`a row epoch`)
@@ -581,6 +650,10 @@ export function parseSnapshot(
       layout.length + unshown.length
     )
       return bad(what`a row twice in a view`)
+    const misplaced = new Set(
+      parseRuns(sub.misplaced, keys, what`misplaced list`)
+    )
+    const shown = new Set(layout)
     if (spec.kind === "section" && (layout.length > 0 || unshown.length > 0))
       return bad(what`rows in a section view`)
     if (spec.kind === "card" && (unshown.length > 0 || layout.length > 1))
@@ -588,6 +661,11 @@ export function parseSnapshot(
     if (spec.kind === "card" && layout.length === 1 && layout[0] !== spec.key)
       return bad(what`a card of another key`)
     const listed = spec.kind === "full" || spec.kind === "window"
+    if (
+      sub.misplaced !== undefined &&
+      (!listed || [...misplaced].some((key) => !shown.has(key)))
+    )
+      return bad(what`misplaced list`)
     if (sub.window !== undefined && !listed)
       return bad(what`a window of a view`)
     if (spec.kind === "window" && sub.window === undefined)
@@ -607,12 +685,19 @@ export function parseSnapshot(
       (spec.kind !== "section" || !ownerStates.includes(sub.ownerState))
     )
       return bad(what`an owner state`)
+    if (
+      sub.linesConfirmed !== undefined &&
+      (spec.kind !== "section" || sub.linesConfirmed !== true)
+    )
+      return bad(what`a confirmation of lines`)
     parsedSubsets.push({
       form,
       state: {
         ownerState: sub.ownerState,
+        linesConfirmed: sub.linesConfirmed === true,
         layout,
         unshown,
+        misplaced,
         window:
           sub.window === undefined
             ? undefined
@@ -643,6 +728,8 @@ export function parseSnapshot(
       )
         return bad(what`a section`)
       const owner = raw.owner
+      const unknown = raw.unknown ?? {}
+      if (!isRecord(unknown)) return bad(what`a section`)
       // Рядки ТЧ без вигляду, що їх тримає, лишились би в сховищі назавжди.
       const held = [...forms.values()].some(
         ({ form: { spec } }) =>
@@ -656,7 +743,11 @@ export function parseSnapshot(
         const key = isRecord(values) ? values[section.keyName] : undefined
         if (!isRecord(values) || typeof key !== "string")
           return bad(what`a section line`)
-        const frozen = ownValues(values)
+        const frozen = ownValues(
+          section.attributes,
+          values,
+          Object.hasOwn(unknown, key) ? unknown[key] : undefined
+        )
         if (frozen === undefined) return bad(what`a section line`)
         return Object.freeze({ key, values: frozen })
       })
@@ -695,11 +786,13 @@ export function applySnapshot(
   // не має `known` (умова `client-data.md` «Швидкодія», «`known`» — рядок прочитано за поточної епохи) і
   // повертає повні рядки. Лише коли епоха одна: знімок з рядками різних
   // епох (SSR зробив кілька читань, епоха змінилась між ними) не вгадує, яка
-  // поточна, — тоді `known` не буде, а перша відповідь сервера скаже.
+  // поточна, — тоді `known` не буде, а перша відповідь сервера скаже. Рядки ТЧ
+  // рахуються теж: шапку новішої епохи знімок може не нести.
   const epochs = new Set(
-    parsed.rows.flatMap(([, row]) =>
-      row.versionEpoch === null ? [] : [row.versionEpoch]
-    )
+    [
+      ...parsed.rows.map(([, row]) => row.versionEpoch),
+      ...parsed.sections.map(({ entry }) => entry.versionEpoch),
+    ].flatMap((epoch) => epoch ?? [])
   )
   if (epochs.size === 1) ctx.session.acceptEpoch([...epochs][0]!, at)
   for (const { object, owner, section, entry } of parsed.sections)

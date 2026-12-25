@@ -28,8 +28,6 @@ import { heardRun } from "./write-fate-judge"
  * так само, як `core-model.ts` (`invoke`, `actOn`, `answerRun`, перевірка
  * кроку). `deps`, що читають сховище чи діагностику ядра (`stored`,
  * `removed`, `mutations`, `keyReads`), — вхід Ж1–Ж4, як у `core-model.ts`.
- * Лише шапка: дельту рядка `WriteAction` не знає (ця властивість її не
- * генерує, а виклик дельти тут — порушення).
  */
 
 /** What `rereadOf` reads from a journal run: Ж4 and the step В7 share it. */
@@ -139,10 +137,6 @@ export function journalWriteModel(
 
     return {
       call: (c) => {
-        if (c.method === "line") {
-          flag(`call ${c.seq}: a line delta in the header-only property`)
-          return
-        }
         const attempt = writes.begin(c.key)
         attemptOf.set(c, attempt)
         made.set(
@@ -170,7 +164,8 @@ export function journalWriteModel(
         // Запис ключа, чий слот уже `removed`, ядро стирає одразу: модель
         // мітить його, як виклики ключа на перевірці (`mayErase`), поки він
         // ще неосілий.
-        if (taskRows().get(c.key)?.removed !== undefined) writes.mayErase(c.key)
+        if (taskRows().get(c.key)?.removed !== undefined)
+          writes.mayErase(c.key, false)
       },
       act: (snap, what, source) => {
         const c = made.get(snap.call)

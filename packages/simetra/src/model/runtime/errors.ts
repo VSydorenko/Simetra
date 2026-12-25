@@ -93,6 +93,15 @@ export const LIMIT_REASONS = {
 } as const
 
 /**
+ * The `reason` of `command.invalid` when an `update` of a posted document has no
+ * `post` of the same document later in its batch
+ * (`docs/architecture/posting.md` «Операції й пакет»): send `[update, post]`.
+ */
+// Одна стала для трьох: рання відмова T3, мапінг `23503` відкладеного FK
+// реєстратора й фейк сервера T4.
+export const REOPEN_WITHOUT_POST = "reopen-without-post"
+
+/**
  * `reason` values a `command.invalid` carries for a value its attribute's
  * type refuses beyond the type itself (multilingual data spec §5.7). The place
  * inside the value stays out of the error: the client gets it from the T0
@@ -221,6 +230,11 @@ interface CommandErrorFields {
   code: CommandErrorCode
   reason?: string
   object?: MetadataRef
+  /**
+   * The operation of the phase that refused, not of the command: marking a
+   * posted document runs an `unpost` phase first. A refused right of a write
+   * and `ctx.reject` of a hook carry it.
+   */
   operation?: ObjectOperation
   detail?: string
   currentVersion?: number

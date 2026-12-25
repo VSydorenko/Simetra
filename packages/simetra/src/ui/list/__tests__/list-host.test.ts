@@ -2,7 +2,15 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { Profiler, createElement, type ReactNode } from "react"
+import {
+  Profiler,
+  Suspense,
+  createElement,
+  startTransition,
+  use,
+  useState,
+  type ReactNode,
+} from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog } from "simetra/model"
 import {
@@ -24,9 +32,11 @@ import {
   taskValues,
 } from "../../../data/store/__tests__/core-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
-import { writerOf } from "simetra/data"
+import { cardReader, writerOf } from "simetra/data"
 import { DataRuntimeProvider, type RowView } from "simetra/data/react"
 import {
+  catalogEntryAttribute,
+  catalogEntry,
   ORGANIZATION_ID,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
@@ -37,6 +47,12 @@ import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
 import { stubDialog } from "../../__tests__/dialog-stub"
+import {
+  CLIENT,
+  CLIENT_ID,
+  client,
+  reference,
+} from "../../__tests__/ref-targets"
 import { installStyles } from "../../__tests__/stylesheet"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader, type ListHostProps } from "../list-host"
@@ -140,6 +156,7 @@ function navigation() {
   const adapter = {
     openCard: vi.fn<(object: string, key: string) => void>(),
     openList: vi.fn(),
+    newCard: () => undefined,
     useExitGuard: () => {},
   }
   return adapter satisfies NavigationAdapter
@@ -660,6 +677,55 @@ describe("ListHost", () => {
     vi.unstubAllGlobals()
   })
 
+  // #1437: власний рядок лягає й у список, що не завантажився. Край такого
+  // списку видно одразу, а сторінка від нього показала б частину як усе.
+  it("перше читання збійнуло: помилка лишається поряд із власним рядком, список сторінок не просить, «Повторити» читає з початку", async () => {
+    const { fake, runtime, catalog } = makeRuntime()
+    fake.epoch = "e".repeat(64)
+    seed(fake, 1, 6)
+    // Прочитаний рядок поруч: ядро вже знає епоху версій бази.
+    const off = cardReader(runtime, { object: TASK, id: key(6) }).subscribe(
+      () => {}
+    )
+    await flush()
+    fake.hold = () => true
+    const { container } = mount(createRuntimeHolder(runtime), catalog)
+    await flush()
+    act(() => fake.take().fail("command.unavailable"))
+    await flush()
+    fake.hold = undefined
+    const reads = fake.log.length
+    await act(async () => {
+      await writerOf(runtime).create(
+        TASK,
+        { org: S, title: "own" },
+        {
+          key: key(500),
+        }
+      ).settled
+    })
+    await flush()
+    expect(rowOf(container, 500)).not.toBeNull()
+    // Список коротший за область: браузер сам тримає прокрутку на нулі й
+    // показує край, а jsdom чекає події.
+    const area = container.querySelector<HTMLElement>("[data-scroll]")!
+    for (let i = 0; i < 3; i++) {
+      area.scrollTop = 0
+      fireEvent.scroll(area)
+      await flush()
+    }
+    const failed = () => container.querySelector("[data-error]")
+    expect(failed()?.getAttribute("data-error")).toBe("command.unavailable")
+    expect(fake.log).toHaveLength(reads)
+
+    fireEvent.click(button(panel(container), text("action.retry"))!)
+    await flush()
+    expect(failed()).toBeNull()
+    for (const n of [1, 2, 3, 4, 5, 6, 500])
+      expect(rowOf(container, n), String(n)).not.toBeNull()
+    off()
+  })
+
   it.each([
     ["несумісний клієнт", { code: "command.unavailable" }, true],
     [
@@ -811,6 +877,79 @@ describe("ListHost", () => {
     expect(pages()).toBeGreaterThan(filled)
     expect(slotOf(view.container, filled * 5 + 1)).not.toBeNull()
   })
+
+  it("діапазон нової сторінки судить її ж вигляд: заповнений вид сторінки не просить", async () => {
+    // Видно 15 рядків. Друга сторінка з 10 заповнює вид і в тому самому кадрі
+    // рухає діапазон; суд над попереднім виглядом (10 рядків) узяв би третю.
+    const { fake, runtime, catalog } = makeRuntime({ windowPage: 10 })
+    seed(fake, 1, 60)
+    const view = mount(createRuntimeHolder(runtime), catalog)
+    await flush()
+    expect(slotOf(view.container, 15)).not.toBeNull()
+    const further = readsOf(fake, TASK).filter(
+      ({ query }) =>
+        query !== undefined && "limit" in query && query.where !== undefined
+    )
+    expect(further).toHaveLength(1)
+  })
+
+  it("прокрутка показаного списку дочитує його, поки кадр іншого списку не закомічено", async () => {
+    const { fake, runtime, catalog } = makeRuntime({ windowPage: 5 })
+    seed(fake, 1, 60)
+    const never = new Promise<void>(() => {})
+    let attempts = 0
+    const Blocked = () => {
+      attempts++
+      use(never)
+      return null
+    }
+    let next = () => {}
+    // Перехід на іншу умову малює хост і зависає на сусіді: кадр не комітиться.
+    const Screen = () => {
+      const [other, setOther] = useState(false)
+      next = () => startTransition(() => setOther(true))
+      return createElement(
+        Suspense,
+        null,
+        createElement(ListHost, {
+          object: TASK,
+          ...(other
+            ? { where: { attribute: "org", op: "eq" as const, value: S } }
+            : {}),
+        }),
+        other ? createElement(Blocked) : null
+      )
+    }
+    const view = render(
+      createElement(
+        CatalogProvider,
+        { catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder: createRuntimeHolder(runtime) },
+            createElement(Screen)
+          )
+        )
+      )
+    )
+    await flush()
+    const pages = () => readsOf(fake, TASK).filter((r) => isPage(r)).length
+    act(() => next())
+    await flush()
+    expect(attempts).toBeGreaterThan(0)
+    expect(slotOf(view.container, 1)).not.toBeNull()
+    const filled = pages()
+    const scroller = view.container.querySelector<HTMLElement>("[data-scroll]")!
+    act(() => {
+      scroller.scrollTop = filled * 5 * ROW_HEIGHT - LIST_HEIGHT + ROW_HEIGHT
+      fireEvent.scroll(scroller)
+    })
+    await flush()
+    expect(pages()).toBeGreaterThan(filled)
+  })
 })
 
 describe("ListRow — стани мутації", () => {
@@ -906,6 +1045,34 @@ describe("ListRow — стани мутації", () => {
     expect(row.querySelector('[data-field="owner"]')?.textContent).toBe(
       "secret-ref"
     )
+  })
+
+  it("посилання на ціль із числовим номером показує номер, а не ключ", () => {
+    const numbered = {
+      ...target,
+      attributes: [
+        {
+          ...task.attributes[1]!,
+          name: "number",
+          column: "number",
+          type: "BigInt" as const,
+        },
+      ],
+      presentation: { attribute: "number" },
+    }
+    const row = render(
+      createElement(ListRow, {
+        row: synced({
+          refs: { owner: { ...refs.owner, values: { number: 42n } } },
+        }),
+        index: 0,
+        columns,
+        catalog: catalogIndex([withOwner, numbered]),
+        onOpen: vi.fn(),
+        onRemove: vi.fn(),
+      })
+    ).container
+    expect(row.querySelector('[data-field="owner"]')?.textContent).toBe("42")
   })
 
   it.each(["pending", "conflict"] as const)(
@@ -1035,5 +1202,249 @@ describe("edgeLoader", () => {
     expect(view.loadBefore).toHaveBeenCalledOnce()
     expect(view.loadAfter).not.toHaveBeenCalled()
     expect(view.setVisibleRange).toHaveBeenCalled()
+  })
+})
+
+describe("межі include списку", () => {
+  const CLIENT = "Catalog.Client"
+  const clientId = "00000000-0000-4000-8000-000000000301"
+  const client = catalogEntry({
+    id: clientId,
+    name: "Client",
+    kindLabel: "client",
+    table: { schema: "public", name: "client" },
+    presentation: { attribute: "title" },
+    tabularSections: [],
+  })
+  const reference = (name: string, id: string, object = clientId) =>
+    catalogEntryAttribute({
+      id,
+      name,
+      column: `${name}_id`,
+      type: "Ref",
+      required: false,
+      maxLength: undefined,
+      ref: { object, constraint: `task_${name}_id_fkey` },
+    })
+  const many = Array.from(
+    { length: 17 },
+    (_, i) => `r${String(i + 1).padStart(2, "0")}`
+  )
+
+  it("17 посилань і ціль поза каталогом: список читається, решта — ключ, вигляду цілей немає", async () => {
+    const entry = {
+      ...task,
+      attributes: [
+        ...task.attributes,
+        reference(
+          "assignee",
+          "00000000-0000-4000-8000-000000000320",
+          "00000000-0000-4000-8000-000000000399"
+        ),
+        ...many.map((name, i) =>
+          reference(
+            name,
+            `00000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`
+          )
+        ),
+      ],
+    }
+    const objects = [entry, ...OBJECTS.slice(1), client]
+    const harness = makeRuntime({ objects })
+    harness.fake.insert(CLIENT, {
+      ref: key(9),
+      org: S,
+      title: "Alpha",
+      notes: "",
+    })
+    // Ціль сімнадцятої колонки не приносить ніхто інший, тож будь-який вигляд
+    // цілі мусив би її прочитати: читання рахують вигляди без доступу до ядра.
+    harness.fake.insert(CLIENT, {
+      ref: key(7),
+      org: S,
+      title: "Beta",
+      notes: "",
+    })
+    seed(harness.fake, 1, 1)
+    harness.fake.edit(TASK, key(1), {
+      assignee: key(8),
+      ...Object.fromEntries(many.map((name) => [name, key(9)])),
+      r17: key(7),
+    })
+    const view = mount(
+      createRuntimeHolder(harness.runtime),
+      harness.catalog,
+      navigation()
+    )
+    await flush()
+    const columns = headerColumns(entry).map((c) => c.name)
+    const cells = rowOf(view.container, 1).querySelectorAll('[role="gridcell"]')
+    const cell = (name: string) => cells[columns.indexOf(name)]!.textContent
+    expect(cell("r01")).toBe("Alpha")
+    expect(cell("r16")).toBe("Alpha")
+    expect(cell("r17")).toBe(key(7))
+    expect(cell("assignee")).toBe(key(8))
+    // Список цілей сам не читає.
+    expect(harness.events.viewRequests(CLIENT)).toHaveLength(0)
+  })
+})
+
+describe("колонка-посилання без рядка цілі", () => {
+  const withClient = {
+    ...task,
+    rights: catalogRights(),
+    attributes: [...task.attributes, reference("client", CLIENT_ID)],
+  }
+  const objects = [withClient, ...OBJECTS.slice(1), client()]
+
+  const cell = (c: HTMLElement, n: number) =>
+    rowOf(c, n)?.querySelector('[data-field="client"]')?.textContent
+
+  // `seen` — тексти комірки `watched` у кожному закоміченому кадрі.
+  function opened(value: string, watched = 1) {
+    const harness = makeRuntime({ objects })
+    const { fake, runtime, catalog } = harness
+    fake.epoch = "e".repeat(64)
+    fake.insert(CLIENT, { ref: key(11), org: S, title: "Alpha" })
+    fake.insert(TASK, taskValues(1, { client: value }))
+    const holder = createRuntimeHolder(runtime)
+    const seen: (string | undefined)[] = []
+    const list = (where?: ListHostProps["where"]) =>
+      createElement(
+        CatalogProvider,
+        { catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder },
+            createElement(
+              Profiler,
+              {
+                id: "list",
+                onRender: () => seen.push(cell(document.body, watched)),
+              },
+              createElement(ListHost, { object: TASK, where })
+            )
+          )
+        )
+      )
+    return { ...harness, seen, list }
+  }
+
+  // Власний рядок лягає у список, чиє читання ще в дорозі, раніше за ціль.
+  async function createOwn(o: ReturnType<typeof opened>, target = key(11)) {
+    await act(async () => {
+      void writerOf(o.runtime).create(
+        TASK,
+        { org: S, title: "own", client: target },
+        { key: key(500) }
+      )
+    })
+    await flush()
+  }
+  const viewState = (c: HTMLElement) =>
+    c.querySelector('[data-region="list"]')!.getAttribute("data-view-state")
+
+  it("ціль ще читається — ключа немає в жодному кадрі", async () => {
+    const o = opened(key(11), 500)
+    // Прочитаний рядок поруч: ядро вже знає епоху версій бази.
+    const off = cardReader(o.runtime, { object: TASK, id: key(1) }).subscribe(
+      () => {}
+    )
+    await flush()
+    o.fake.hold = (read) => read.query !== undefined
+    const { container } = render(o.list())
+    await flush()
+    await createOwn(o)
+    // Стан досягнуто: рядок показано, а цілі ще немає.
+    expect(viewState(container)).toBe("refreshing")
+    expect(cell(container, 500)).toBe("")
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(cell(container, 500)).toBe("Alpha")
+    expect(o.seen).not.toContain(key(11))
+    off()
+  })
+
+  it("інша умова над тим самим хостом — нове перше читання", async () => {
+    const o = opened(key(11), 500)
+    o.fake.insert(CLIENT, { ref: key(12), org: S, title: "Beta" })
+    const { container, rerender } = render(o.list())
+    await flush()
+    expect(cell(container, 1)).toBe("Alpha")
+    // Цілі власного рядка попередній список не читав.
+    o.fake.hold = (read) => read.query !== undefined
+    rerender(o.list({ attribute: "title", op: "eq", value: "own" }))
+    await flush()
+    await createOwn(o, key(12))
+    expect(viewState(container)).toBe("refreshing")
+    expect(cell(container, 500)).toBe("")
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(cell(container, 500)).toBe("Beta")
+    expect(o.seen).not.toContain(key(12))
+  })
+
+  it("рядка цілі немає — ключ, і перечитування списку його не гасить", async () => {
+    const o = opened(key(19))
+    const { container } = render(o.list())
+    await flush()
+    expect(cell(container, 1)).toBe(key(19))
+    await act(() => o.events.refreshNeeded(TASK, key(1)))
+    const before = o.seen.length
+    o.fake.hold = () => true
+    fireEvent.click(button(panel(container), text("action.refreshList"))!)
+    expect(viewState(container)).toBe("refreshing")
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    const frames = o.seen.slice(before)
+    expect(frames.length).toBeGreaterThan(0)
+    expect(new Set(frames)).toEqual(new Set([key(19)]))
+  })
+
+  it("ціль видалено — ключ", async () => {
+    const o = opened(key(11))
+    const { container } = render(o.list())
+    await flush()
+    expect(cell(container, 1)).toBe("Alpha")
+    await act(async () => {
+      await o.events.rowRemoved(CLIENT, key(11))
+      await o.events.refreshNeeded(TASK, key(1))
+    })
+    fireEvent.click(button(panel(container), text("action.refreshList"))!)
+    await flush()
+    expect(cell(container, 1)).toBe(key(11))
+  })
+
+  it("ціль схована — ключ", () => {
+    const row = {
+      key: key(1),
+      version: 1,
+      values: { client: key(11) },
+      state: "synced",
+      stale: false,
+      staleFields: [],
+      fields: {},
+      refs: { client: { key: key(11), state: "hidden", values: {} } },
+    } as unknown as RowView
+    const { catalog } = makeRuntime({ objects })
+    const { container } = render(
+      createElement(ListRow, {
+        row,
+        index: 0,
+        columns: headerColumns(withClient),
+        catalog: catalogIndex(catalog.objects),
+        onOpen: () => {},
+        onRemove: () => {},
+      })
+    )
+    expect(container.querySelector('[data-field="client"]')!.textContent).toBe(
+      key(11)
+    )
   })
 })

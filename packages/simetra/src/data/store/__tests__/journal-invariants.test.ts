@@ -1,6 +1,13 @@
-import { readPartToWire, type WriteFate } from "simetra/model"
+import {
+  catalogIndex,
+  readPartToWire,
+  type CommandError,
+  type WriteFate,
+} from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { DataError, what } from "../../errors"
+import { trackedMutation } from "../mutation-status"
+import type { JournalInspection } from "../overlay"
 import { createFakeSource } from "../testing/fake-source"
 import {
   type Key,
@@ -17,8 +24,9 @@ import {
   type Tri,
   type Unknown,
 } from "./journal-facts"
-import { OBJECTS, key, type AnyMutationStatus } from "./core-support"
+import { OBJECTS, TASK, key, type AnyMutationStatus } from "./core-support"
 import type { ExpectedBase } from "./journal-base"
+import { createWriteModel } from "./journal-model"
 import {
   confirmedCells,
   judgeAction,
@@ -49,14 +57,12 @@ import {
  */
 
 const K = "k1"
-const L = "l1"
 
 interface Made {
   seq: number
   values: Values
   base?: Values
   method?: JudgedCall["method"]
-  line?: string
   seen?: number
   step?: number
   before?: [JudgedCall, JudgedState, boolean][]
@@ -81,7 +87,6 @@ const call = (m: Made): JudgedCall => ({
   seq: m.seq,
   key: K,
   method: m.method ?? "update",
-  line: m.line,
   values: m.values,
   base: m.base,
   seen: m.seen,
@@ -151,7 +156,7 @@ const row = (values: Values): RowView => ({
   staleFields: [],
   fields: {},
 })
-const noop = () => {}
+const noop = () => true
 
 describe("journal judges: the path of each exception (field-refusal spec §5.13)", () => {
   // Очікувана база — викликача чи передана: клітинка попередника й запис
@@ -186,7 +191,6 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
               version: 5,
               own,
               fields: ["title"],
-              cells: [],
               prior: () => prior,
             },
           ],
@@ -227,8 +231,8 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
         before: [[p, "pending", true]],
       })
       const writes: JudgedWrite[] = [
-        { key: K, version: 2, own: undefined, fields: ["title"], cells: [] },
-        { key: K, version: 3, own, fields: ["title"], cells: [] },
+        { key: K, version: 2, own: undefined, fields: ["title"] },
+        { key: K, version: 3, own, fields: ["title"] },
       ]
       expect(failed((v) => judgeWrite(writes, 1, v))).toBeUndefined()
     })
@@ -417,7 +421,7 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
       expect(by({})).toEqual([])
       expect(by({ base: undefined })).toHaveLength(1)
       expect(by({ values: { notes: "c" } })).toHaveLength(1)
-      expect(by({ method: "line", line: L })).toHaveLength(1)
+      expect(by({ method: "markDeletion" })).toHaveLength(1)
     })
   })
 
@@ -648,7 +652,7 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
         runs,
       })
     const over = (one: JudgedCall, shown: RowView | undefined) =>
-      judged((v) => judgeNoRun([one], (x) => confirmedCells(x, shown), v)).map(
+      judged((v) => judgeNoRun([one], () => confirmedCells(shown), v)).map(
         (j) => j.pass
       )
     const a = row({ title: "a" })
@@ -1062,5 +1066,98 @@ describe("journal judges on an unknown fact: not judged, counted, never excused"
     expect(unknownOverBound(over, ["І-поле"])).toEqual([
       "таблиця дій: 1 refusals only unknown over 0 judged demanding",
     ])
+  })
+})
+
+/*
+ * Ж3 над відмовою, що вийшла з журналу разом із новішою мутацією: стертою її
+ * робить лише відповідь без рядка ключа. Ядро тут — стани, які воно показує.
+ */
+describe("Ж3: a refusal gone from the journal of a removed key", () => {
+  const K = key(1)
+  const REFUSED: CommandError = {
+    code: "command.unavailable",
+    fate: "not_applied",
+  }
+
+  const judged = (noRow: boolean) => {
+    const violations: string[] = []
+    let gone = false
+    const model = createWriteModel({
+      stored: () => undefined,
+      epoch: () => null,
+      logLength: () => 0,
+      closed: () => false,
+      serverRow: () => undefined,
+      violation: (message) => violations.push(message),
+      write: true,
+      index: catalogIndex(OBJECTS),
+      now: () => 0,
+      journalMax: 10,
+      rowsOf: () => [],
+      mutations: () => [
+        ...(gone ? [] : [entry("m1", "failed")]),
+        // Відповідь без рядка стирає всю чергу ключа, не лише відмову.
+        { ...entry("m2", "pending"), erased: gone && noRow },
+      ],
+      journalSize: () => (gone ? 2 : 3),
+      keyReads: () => [],
+      limiterFree: () => true,
+      removed: () => true,
+      staleClient: () => false,
+      dateErasures: () => {},
+    })
+    const entry = (id: string, state: JournalInspection["state"]) => ({
+      ...{ object: TASK, key: K, id, state },
+      ...{ policy: "await" as const, erased: false },
+    })
+    const made = (
+      id: string,
+      action: "update" | "markDeletion",
+      status: () => MutationStatus
+    ) => {
+      const attempt = model.begin(K)
+      const call = model.call(attempt, {
+        ...{ key: K, action, expectedVersion: 1 },
+        values: action === "update" ? { title: "b" } : {},
+        baseValues: action === "update" ? { title: "a" } : undefined,
+      })
+      const mutation = trackedMutation(id, new Promise(() => {}), {
+        status,
+        subscribe: () => () => {},
+      })
+      model.track(attempt, mutation)
+      model.started(call)
+      return attempt
+    }
+    const cancel = () => true
+    const first = made("m1", "update", () =>
+      gone
+        ? { id: "m1", state: "settled", result: { ok: false, error: REFUSED } }
+        : {
+            id: "m1",
+            state: "failed",
+            error: REFUSED,
+            retry: undefined,
+            cancel,
+          }
+    )
+    first.result = { ok: false, error: REFUSED }
+    made("m2", "markDeletion", () => ({ id: "m2", state: "pending", cancel }))
+    model.mayErase(K, false)
+    model.judgeJournal((message) => violations.push(message))
+    expect(violations).toEqual([])
+    gone = true
+    model.mayErase(K, noRow)
+    model.judgeJournal((message) => violations.push(message))
+    return violations
+  }
+
+  it("is erased by an answer that has no row of the key", () => {
+    expect(judged(true)).toEqual([])
+  })
+
+  it("is lost without such an answer", () => {
+    expect(judged(false)).toContainEqual(expect.stringMatching(/m1: Ж3/))
   })
 })

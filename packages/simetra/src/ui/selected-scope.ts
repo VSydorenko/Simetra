@@ -25,7 +25,9 @@ const SelectedScopeContext = createContext<SelectedScope>(NOTHING_SELECTED)
  * shown and decides no access: that is held by the policies of the server. The
  * application chooses, keeps and restores the value; give a route loader the
  * same one (`SimetraRouterContext.selectedScope`, or `listQuery` in a route of
- * your own). Needs `CatalogProvider`. Throws `TypeError`
+ * your own). A stored value may name a kind the catalog no longer has: the
+ * application removes it before it gives the value, or the provider throws on
+ * every route. Needs `CatalogProvider`. Throws `TypeError`
  * `ui.scope-kind-unknown` for a kind no object of the catalog belongs to.
  */
 export function SelectedScopeProvider(props: {
@@ -63,6 +65,18 @@ export function useSelectedScope(): SelectedScope {
 }
 
 /**
+ * The one form of the condition «the scope carrier of `entry` equals `value`»,
+ * for the selected scope and the scope of an edited row; `undefined` — the
+ * catalog has no carrier.
+ */
+export function scopeKeyCondition(entry: CatalogEntry, value: string) {
+  const field = scopeFieldOf(entry)
+  return field === undefined
+    ? undefined
+    : ({ attribute: field, op: "eq", value } as const)
+}
+
+/**
  * The condition of the selected scope on the rows of `entry`; `undefined` when
  * it narrows nothing: an object without a scope, a kind that is not selected,
  * or the root of the kind, the list a scope is chosen from.
@@ -74,7 +88,40 @@ export function selectedScopeFilter(
   const kind = entry.scopeKindName
   // `hasOwn`: `constructor` — допустиме ім'я виду, а не його значення.
   if (kind === undefined || !Object.hasOwn(selected, kind)) return undefined
-  const field = scopeFieldOf(entry)
-  if (field === undefined || field === entry.keyName) return undefined
-  return { attribute: field, op: "eq", value: selected[kind]! }
+  if (scopeFieldOf(entry) === entry.keyName) return undefined
+  return scopeKeyCondition(entry, selected[kind]!)
+}
+
+/** Where a new record of an object goes. */
+export interface NewRecordScope {
+  /** The selected scope; `undefined` — not selected, or the object has none. */
+  readonly scope: string | undefined
+  /** The object to choose a row of first, when a scope is needed but none is selected. */
+  readonly missing: CatalogEntry | undefined
+}
+
+/**
+ * The scope a new record of `entry` would get now. A scope kind root and an
+ * object without a scope need none.
+ */
+export function useNewRecordScope(entry: CatalogEntry): NewRecordScope {
+  const selected = useSelectedScope()
+  const { byRef } = useCatalogIndex()
+  return useMemo(() => {
+    const { scopeKindId, scopeKindName: kind } = entry
+    if (scopeKindId === undefined || scopeFieldOf(entry) === entry.keyName)
+      return { scope: undefined, missing: undefined }
+    // Власний ключ: `constructor` — допустиме ім'я виду.
+    const scope =
+      kind !== undefined && Object.hasOwn(selected, kind)
+        ? selected[kind]
+        : undefined
+    if (scope !== undefined) return { scope, missing: undefined }
+    const root = [...byRef.values()].find(
+      (one) =>
+        one.scopeKindId === scopeKindId && scopeFieldOf(one) === one.keyName
+    )
+    // Кореня немає в каталозі клієнта: називаємо сам об'єкт, а не мовчимо.
+    return { scope: undefined, missing: root ?? entry }
+  }, [entry, selected, byRef])
 }

@@ -1,6 +1,7 @@
 import {
   COMMAND_CORE_ERRORS,
   NUMBERING_ERRORS,
+  REOPEN_WITHOUT_POST,
   STORAGE_ERRORS,
   STORAGE_REASONS,
   type CommandError,
@@ -84,13 +85,6 @@ export function withObject(
   if (error.path === undefined && error.attributes === undefined) return error
   return { ...error, object: refOf(object) }
 }
-
-/**
- * Причина `23503` відкладеного FK реєстратора й ранньої відмови T3
- * (`docs/architecture/posting.md` «Операції й пакет», «Ядра проведення»): одне
- * джерело для мапінгу і фази повторного відкриття.
- */
-export const REOPEN_WITHOUT_POST = "reopen-without-post"
 
 const E = COMMAND_CORE_ERRORS
 const FORBIDDEN_REASONS = valuesOf(E.forbidden)
@@ -206,6 +200,16 @@ function invalidOf(
     return path === undefined
       ? { code: "command.invalid", path: MEMBER, pathKind: "structural" }
       : { code: "command.invalid", path, pathKind: "creatorMember" }
+  }
+  // Версію формату тіла судить тригер ролі: лише він бачить збережений рядок.
+  if (detail === E.invalid.formatOlder && object.documentBody !== undefined) {
+    return {
+      code: "command.invalid",
+      path: object.documentBody.attribute,
+      pathKind: "attribute",
+      reason: detail,
+      detail: "format",
+    }
   }
   const [main, ...sections] = tablesOf(object)
   const column = pathOf(main, detail)
@@ -353,7 +357,15 @@ export function mapDatabaseError(
           }
         }
         return detail !== undefined && FORBIDDEN_REASONS.includes(detail)
-          ? { code: "command.forbidden", reason: detail }
+          ? {
+              code: "command.forbidden",
+              reason: detail,
+              // Дія фази, а не команди: одна операція може пройти фази різних
+              // прав (позначка проведеного — ще й `unpost`).
+              ...(phase?.kind === "write"
+                ? { operation: phase.operation }
+                : {}),
+            }
           : INTERNAL
       }
       return rlsOf(catalog, phase, error.table)

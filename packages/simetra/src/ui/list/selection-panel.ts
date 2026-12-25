@@ -1,4 +1,4 @@
-import { createElement, type ReactElement } from "react"
+import { createElement, Fragment, type ReactElement } from "react"
 import type { UseRowsResult } from "simetra/data/react"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -25,6 +25,8 @@ export function SelectionPanel(props: {
   view: SelectionPanelView
   /** Number of rows whose change is not saved: `failed` and `conflict`. */
   problemRows: number
+  /** The action that adds a row. */
+  create?: ReactElement
 }): ReactElement {
   const { view, problemRows } = props
   const { message } = useTexts()
@@ -49,13 +51,18 @@ export function SelectionPanel(props: {
               null,
               `${message("state.problemRows")}: ${problemRows}`
             ),
-      actions: view.hasNewRows
-        ? createElement(
-            Button,
-            { onClick: view.showNew },
-            message("action.showNew")
-          )
-        : null,
+      actions: createElement(
+        Fragment,
+        null,
+        view.hasNewRows
+          ? createElement(
+              Button,
+              { onClick: view.showNew },
+              message("action.showNew")
+            )
+          : null,
+        props.create ?? null
+      ),
     })
   )
 }
