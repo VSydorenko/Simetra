@@ -355,7 +355,7 @@ describe("NewCardHost — у чернетці лише рядки ТЧ", () => {
     const { edited, sections } = o.form().getState()
     expect(edited.size).toBe(0)
     const { key: line } = sections.lines!.lines[0]!
-    expect(o.leaves()).toBe("stay")
+    act(() => expect(o.leaves()).toBe("stay"))
     await o.select({ org: T })
     expect(o.shownScope()).toBe(S)
     await save(o)
