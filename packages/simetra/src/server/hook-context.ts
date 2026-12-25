@@ -36,6 +36,12 @@ export interface Frame {
    * запустив хук цілі, зокрема `ctx.run`: за нею черга зводить відмову.
    */
   readonly target?: MarkTarget
+  /**
+   * Ключі документів, чия подія `posting` триває вище в ланцюгу подій. Набір
+   * живе в кадрі, бо його успадковує все, що запустила подія, зокрема через
+   * інший документ; носій версій і глибина такого ланцюга не бачать.
+   */
+  readonly posting?: ReadonlySet<string>
 }
 
 /** Фаза цілі позначки в журналі: UUID об'єкта цілі й номер фази. */
@@ -90,6 +96,21 @@ export function inTarget<T>(
 export function currentTarget(tx: Frame["tx"]): MarkTarget | undefined {
   const frame = frames.getStore()
   return frame?.tx === tx ? frame.target : undefined
+}
+
+/** Runs `work` as the `posting` event of the document `key` ({@link Frame.posting}). */
+export function inPosting<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const frame = frames.getStore()
+  if (frame === undefined)
+    throw new Error("internal: posting outside a command")
+  const posting = new Set(frame.posting).add(key)
+  return frames.run({ ...frame, posting }, work)
+}
+
+/** Whether the caller runs inside the `posting` event of the document `key` of `tx`. */
+export function isPosting(tx: Frame["tx"], key: string): boolean {
+  const frame = frames.getStore()
+  return frame?.tx === tx && frame.posting?.has(key) === true
 }
 
 /** Runs `work` outside any command (`afterCommit` actions). */

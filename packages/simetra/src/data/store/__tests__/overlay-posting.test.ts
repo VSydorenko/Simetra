@@ -92,8 +92,8 @@ describe("post in the journal: one command, one run", () => {
       { title: "next" },
       { expectedVersion: result.writtenVersions[1]!, versionEpoch: EPOCH }
     )
-    // Над проведеним метод `update` відмовляє сервер, а не версія.
-    expect(await codeOf(next)).toBe("command.invalid")
+    // Версія чинна: проведений документ сервер проводить знову сам.
+    expect(await codeOf(next)).toBe("ok")
   })
 
   it("the views never show the state between the operations", async () => {
