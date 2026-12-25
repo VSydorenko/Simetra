@@ -50,6 +50,9 @@ function withoutCore(reason: CloseReason | undefined): ResultHandle {
 /**
  * One page of a register: an answer that is replaced whole, never edited. A
  * change of `query`, `include` or `limit` is another view, from its first page.
+ * The place of the page belongs to the held view, not to the hook: two hooks
+ * with an equal input turn one page, and the same input mounted again before the
+ * view is released opens the page it was left on.
  * The result is the same object while the view is unchanged; no Suspense. A
  * refused input is thrown while rendering, as in `useRows`.
  */
