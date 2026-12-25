@@ -94,6 +94,34 @@ describe("O1: events against the journal of the fake source", () => {
     expect(problems[0]).toContain("request 0 part 0")
   })
 
+  it("a register part belongs only to a view of its register", () => {
+    const STOCK = "AccumulationRegister.Stock"
+    const judge = (at: StampedEvent) =>
+      readJournalViolations([at], {
+        requests: [1],
+        requestParts: [
+          [
+            {
+              ...{ type: "query", query: undefined },
+              register: {
+                register: { kind: "AccumulationRegister", name: "Stock" },
+                ...{ source: "movements", limit: 1 },
+              },
+            },
+          ],
+        ],
+        index,
+      })
+    expect(judge(event("M1", STOCK, 0))).toEqual([])
+    expect(judge(event("M1", "AccumulationRegister.Hours", 0))).toHaveLength(1)
+    expect(
+      judge({
+        ...event("M1", STOCK, 0),
+        target: { kind: "keys", object: STOCK },
+      })
+    ).toHaveLength(1)
+  })
+
   describe("keyed parts of another object (include of a flight)", () => {
     const keyedOrg: FakePart = {
       type: "query",

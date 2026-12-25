@@ -237,7 +237,6 @@ const PLACES: readonly (readonly [string, string, string, number])[] = [
   ["subsets.ts", "placeOwnerHeader", "epoch", 2],
   ["core.ts", "barrierOf", "appliedEpoch", 1],
   ["core.ts", "noteAnswered", "appliedEpoch", 2],
-  ["core.ts", "hydrateRights", "appliedEpoch", 1],
   ["core.ts", "replaceRights", "appliedEpoch", 3],
   ["core.ts", "putSection", "appliedEpoch", 1],
   ["core.ts", "promised", "epoch", 3],

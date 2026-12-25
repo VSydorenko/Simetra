@@ -121,16 +121,16 @@ const EXPECTED_VALUES = "$3"
 const MARK = "$3"
 
 /** `DETAIL` — SQL-вираз: літерал ключа чи конкатенація з `v_key`. */
-const invalid = (detail: string) =>
+export const invalid = (detail: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.invalid.errcode}', MESSAGE = '${E.invalid.message}', DETAIL = ${detail};`
-const forbidden = (reason: string) =>
+export const forbidden = (reason: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.forbidden.errcode}', MESSAGE = '${E.forbidden.message}', DETAIL = '${reason}';`
 export const posted = `RAISE EXCEPTION USING ERRCODE = '${E.posted.errcode}', MESSAGE = '${E.posted.message}';`
 export const notPosted = `RAISE EXCEPTION USING ERRCODE = '${E.notPosted.errcode}', MESSAGE = '${E.notPosted.message}';`
 const deletionMarked = `RAISE EXCEPTION USING ERRCODE = '${E.deletionMarked.errcode}', MESSAGE = '${E.deletionMarked.message}';`
 export const noRight = forbidden(E.forbidden.noRight)
 export const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errcode}', MESSAGE = '${E.context.message}', DETAIL = '${E.context.detail}';`
-const conflict = (detail: string, hint?: string) =>
+export const conflict = (detail: string, hint?: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${detail}'` +
   (hint === undefined ? "" : `, HINT = ${hint}`) +
   ";"
@@ -950,7 +950,7 @@ function textColumns(table: PhysicalTable, row: string): string | undefined {
  * змінної-запису це її ім'я, у псевдоніма таблиці — `<псевдонім>.*`, бо голе
  * ім'я спершу шукається серед колонок.
  */
-const rowJson = (table: PhysicalTable, row: string, whole = row) => {
+export const rowJson = (table: PhysicalTable, row: string, whole = row) => {
   const text = textColumns(table, row)
   const json = rowWithoutSearch(
     `to_jsonb(${whole})`,
@@ -965,16 +965,27 @@ const rowJson = (table: PhysicalTable, row: string, whole = row) => {
  * результату ядра (`v_expected`/`v_current` — `rowJson` бази й «до»), тож
  * рівність є й для типів без `=`, а typmod однаково приводить обидва боки.
  * Правило одне й для `json`: дублі ключів і пробіли, яких не показує жодне
- * читання й жоден результат ядра, — не зміна.
+ * читання й жоден результат ядра, — не зміна. `names` дає викликач: ядро набору
+ * записів бере очікуване з елемента масиву, а не з параметра.
  */
 export function fieldsDiffer(
   table: PhysicalTable,
-  keys: readonly string[]
+  keys: readonly string[],
+  names: {
+    /** Об'єкт, чиї ключі називають поля звірки. */
+    named: string
+    expected: string
+    current: string
+  } = {
+    named: EXPECTED_VALUES,
+    expected: "v_expected",
+    current: "v_current",
+  }
 ): string {
   return keys
     .map(
       (c) =>
-        `(${EXPECTED_VALUES} ? ${sqlLiteral(c)} AND (v_expected -> ${sqlLiteral(c)}) IS DISTINCT FROM (v_current -> ${sqlLiteral(c)}))`
+        `(${names.named} ? ${sqlLiteral(c)} AND (${names.expected} -> ${sqlLiteral(c)}) IS DISTINCT FROM (${names.current} -> ${sqlLiteral(c)}))`
     )
     .join(" OR ")
 }
@@ -1475,8 +1486,11 @@ export interface InputSpec {
   table: PhysicalTable
   /** Параметр входу: `p_item` ядра чи `p_member` перевірки членства. */
   param: string
-  /** `DETAIL` відмови форми параметра. */
-  shape: string
+  /**
+   * `DETAIL` відмови форми параметра. `path` — SQL-вираз місця входу, якщо
+   * параметрів одного виду кілька: ним починається й `DETAIL` кожного ключа.
+   */
+  shape: string | { path: string }
   /**
    * Змінна розбору: `v_in` входу чи `v_exp` бази CAS за полями — окрема, щоб
    * база не перезаписала вхід зміни.
@@ -1502,10 +1516,12 @@ export function inputLines(spec: InputSpec): string[] {
     textArray([...new Set([...keys, ...(spec.tabular ? ["tabular"] : [])])])
   const unknown = (keys: readonly string[]) =>
     `SELECT k.k INTO v_key FROM jsonb_object_keys(${p}) AS k(k) WHERE k.k <> ALL (${allowed(keys)}) ORDER BY k.k LIMIT 1;`
-  const { keys } = spec
+  const { keys, shape } = spec
+  const at = (key: string) =>
+    typeof shape === "string" ? key : `${shape.path} || '.' || ${key}`
   return [
     ...ifThen(`jsonb_typeof(${p}) IS DISTINCT FROM 'object'`, [
-      spec.fail(sqlLiteral(spec.shape)),
+      spec.fail(typeof shape === "string" ? sqlLiteral(shape) : shape.path),
     ]),
     ...(spec.guard ?? []),
     ...(isBranched(keys)
@@ -1517,7 +1533,7 @@ export function inputLines(spec: InputSpec): string[] {
           "END IF;",
         ]
       : [unknown(keys)]),
-    ...ifThen("v_key IS NOT NULL", [spec.fail("v_key")]),
+    ...ifThen("v_key IS NOT NULL", [spec.fail(at("v_key"))]),
     "BEGIN",
     ...indent([
       `FOR v_key IN SELECT k.k FROM jsonb_object_keys(${p}) AS k(k)${spec.tabular ? " WHERE k.k <> 'tabular'" : ""} ORDER BY k.k LOOP`,
@@ -1525,13 +1541,13 @@ export function inputLines(spec: InputSpec): string[] {
       "END LOOP;",
     ]),
     "EXCEPTION WHEN data_exception THEN",
-    ...indent([spec.fail("v_key")]),
+    ...indent([spec.fail(at("v_key"))]),
     "END;",
     `${spec.target} := jsonb_populate_record(NULL::${t}, ${p});`,
     ...(spec.key === undefined
       ? []
       : ifThen(`${spec.target}.${q(spec.key)} IS NULL`, [
-          spec.fail(sqlLiteral(spec.key)),
+          spec.fail(at(sqlLiteral(spec.key))),
         ])),
   ]
 }
@@ -1998,7 +2014,10 @@ export function coreFunction(
   fn: QualifiedName,
   args: string,
   declarations: readonly string[],
-  statements: readonly string[]
+  statements: readonly string[],
+  returns: "text" | "void" = "text",
+  /** Власні налаштування ядра поруч із закріпленими, цілим рядком `SET …`. */
+  settings: readonly string[] = []
 ): string {
   const body = [
     `<<${LOCALS}>>`,
@@ -2011,10 +2030,11 @@ export function coreFunction(
   const tag = dollarTag(body)
   return (
     `CREATE OR REPLACE FUNCTION ${relation(fn)}(${args})\n` +
-    `RETURNS text\n` +
+    `RETURNS ${returns}\n` +
     `LANGUAGE plpgsql VOLATILE SECURITY INVOKER\n` +
     `SET search_path = ''\n` +
     `${pinnedSettingsClause()}\n` +
+    settings.map((line) => `${line}\n`).join("") +
     `AS ${tag}\n${body}\n${tag};`
   )
 }
