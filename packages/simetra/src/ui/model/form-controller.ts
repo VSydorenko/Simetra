@@ -88,22 +88,26 @@ export interface LeftOut {
   readonly server: unknown
 }
 
-/** One entered value of a header field. */
+/** One entered value of a header field: it has `field` and never `section`. */
 export interface FormFieldChange {
   readonly field: string
+  readonly section?: undefined
   readonly value: unknown
   /** The codec refusal of the input, if any; the value is then the raw text. */
   readonly error?: CommandError
 }
 
 /**
- * One change of the lines of a tabular section; a line is named by its key.
+ * One change of the lines of a tabular section: it has `section` and never
+ * `field`, which tells it from a {@link FormFieldChange}. A line is named by
+ * its key.
  * `add` appends an empty line, and the form gives its key: it is the last line
  * of the section in the next state.
  */
-export type FormLineChange = { readonly section: string } & (
-  Exclude<LineEdit, { readonly type: "add" }> | { readonly type: "add" }
-)
+export type FormLineChange = {
+  readonly section: string
+  readonly field?: undefined
+} & (Exclude<LineEdit, { readonly type: "add" }> | { readonly type: "add" })
 
 /** One change of a form: a header field, or the lines of a section. */
 export type FormChange = FormFieldChange | FormLineChange
@@ -318,7 +322,7 @@ export const linesRead = (
 export const isFieldChanges = (
   changes: readonly FormChange[]
 ): changes is readonly FormFieldChange[] =>
-  !changes.some((change) => "section" in change)
+  changes.every(({ section }) => section === undefined)
 
 /** The form of an existing row; `seed` — the edits it starts with. */
 export function existingForm(

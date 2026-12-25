@@ -335,6 +335,25 @@ describe("наявний документ", () => {
 })
 
 describe("правка рядків", () => {
+  it("зміна — або поля, або рядка: і те, і те не проходить типом", () => {
+    const { form } = opened()
+    const { change } = form.getState()
+    // @ts-expect-error -- `section` поруч із `field`
+    const both = () => change([{ field: "a", value: 1, section: "lines" }])
+    const line = () =>
+      // @ts-expect-error -- `field` поруч із `section`
+      change([{ section: "lines", type: "add", field: "a" }])
+    expect([both, line]).toHaveLength(2)
+    expect(
+      change([{ field: "title", value: "t", section: undefined }])
+    ).toEqual(["ok"])
+    // Порожнє `section` — поле, і доки летить збереження, теж.
+    form.save()
+    expect(
+      change([{ field: "title", value: "u", section: undefined }])
+    ).toEqual(["ok"])
+  })
+
   it("ключ, реквізит поза записом і рядок, якого немає, — кожне зі своєю відповіддю", () => {
     const o = opened()
     const id = add(o.form, 1)

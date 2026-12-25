@@ -592,7 +592,11 @@ export function newRecord(ports: NewRecordPorts): FormController {
 
   /** A line of a section the form does not have would be lost unseen. */
   function checkSections(changes: readonly FormChange[]) {
-    if (changes.every((c) => !("section" in c) || sectionNames.has(c.section)))
+    if (
+      changes.every(
+        (c) => c.section === undefined || sectionNames.has(c.section)
+      )
+    )
       return
     throw new TypeError(
       `FormState.change: a change names a tabular section "${entry.kind}.${entry.name}" does not declare. ` +
@@ -615,7 +619,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
           phase.reader.getSnapshot().row?.state === "hidden"
         )
           return "hidden"
-        if ("section" in one) return changeLines(one)
+        if (one.section !== undefined) return changeLines(one)
         const { field, value, error } = one
         if (
           field === carrier ||
