@@ -111,6 +111,10 @@ import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
 import { buildMovementFunctionUnits, buildPostingUnits } from "./posting-units"
+import {
+  buildRegisterWriteUnits,
+  registerWriteContracts,
+} from "./register-write-units"
 import { buildTotalsUnits } from "./totals-units"
 import { buildVirtualTableUnits } from "./virtual-table-units"
 import { buildMechanicsUnits } from "./mechanics-units"
@@ -1156,11 +1160,21 @@ export async function runStages(
         plpgsql,
       })
     : []
+  const registerWrites = rightsFunctions
+    ? registerWriteContracts({
+        access,
+        registers: registerUnitsInput.registers,
+        rights,
+        physical,
+        objects: stage1.objects,
+        attributeCase: stage1.project.naming.attributeCase,
+      })
+    : []
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією самою
   // умовою, що ядро: сигнали шле лише воно (реалтайм «Ядро команди»). Першими:
-  // ядро кличе `simetra.signal`, а функції рухів — `simetra.signal_invalidate`
-  // (регістри «Сигнал»), і ребро `requires` бере її одиницю: збудовані
-  // після них, вони лишили б функції рухів без ребра.
+  // ядро об'єкта кличе `simetra.signal`, а ядро запису регістра й функції
+  // рухів — `simetra.signal_invalidate` (регістри «Сигнал»), і ребро `requires`
+  // бере її одиницю: збудовані після них, вони лишили б функції рухів без ребра.
   const signalUnits = buildSignalUnits({
     contracts: {
       access,
@@ -1171,6 +1185,7 @@ export async function runStages(
       membership,
       membershipSources: sources.membershipSources,
     },
+    registerWrites,
     physical,
     module,
     units: baseUnits,
@@ -1290,6 +1305,16 @@ export async function runStages(
         ? {}
         : { principals: stage1.project.principals }),
       pinReader: hasPinReader(stage1.project),
+      units: [...baseUnits, ...signalUnits],
+      parse,
+      plpgsql,
+    }),
+    ...buildRegisterWriteUnits({
+      writes: registerWrites,
+      rights,
+      timezone: stage1.project.timezone,
+      module,
+      physical,
       units: [...baseUnits, ...signalUnits],
       parse,
       plpgsql,

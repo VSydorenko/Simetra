@@ -3,6 +3,7 @@ import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   PUBLIC_READ_PURPOSES,
+  ZERO_UUID,
   deletionMarkColumn,
   isObjectTable,
   makeObjectName,
@@ -66,6 +67,7 @@ import {
   renderConditions,
 } from "./rights/public-read"
 import { sha256HexSync } from "./sha256"
+import { SIGNAL_FUNCTIONS } from "./signal/names"
 import type { SqlParser } from "./sql/parse"
 import { grantRole } from "./sql/execute-grants"
 import { generatedUnit, type SqlUnit } from "./sql/units"
@@ -678,7 +680,8 @@ export function isSignalObject(
  * registry names the table a source of reading (`records` or `movements`) and
  * the table has an access contract. An information register subordinate to a
  * recorder names no source. The one entry for the channel oracle, the runtime
- * catalog and the signal of the movement functions.
+ * catalog and the signals of the movement functions and of the record set
+ * kernel (`registerInvalidate`).
  */
 export function registerChannelAccess(
   access: readonly AccessContract[],
@@ -692,6 +695,24 @@ export function registerChannelAccess(
       a.table.schema === register.movements.schema &&
       a.table.name === register.movements.name
   )
+}
+
+/**
+ * Виклик `signal_invalidate` каналу регістра (регістри «Сигнал»): адреса — за
+ * тим самим контрактом доступу, що й гілка оракула, тож виклик не розійдеться з
+ * каналом. Нескоуплений регістр шле на два нулі; `scopeValue` — SQL значення
+ * скоупу, його питають лише у скоупленого.
+ */
+export function registerInvalidate(
+  registerId: string,
+  scope: AccessContract["scope"],
+  scopeValue: (scope: NonNullable<AccessContract["scope"]>) => string
+): string {
+  const address =
+    scope === undefined
+      ? [uuidLiteral(ZERO_UUID), uuidLiteral(ZERO_UUID)]
+      : [uuidLiteral(scope.scopeKindId), scopeValue(scope)]
+  return `PERFORM ${qualified(SIGNAL_FUNCTIONS.invalidate)}(${[uuidLiteral(registerId), ...address].join(", ")});`
 }
 
 /** Контракти, з яких генератор будує політики прав і межі «Користувачів». */

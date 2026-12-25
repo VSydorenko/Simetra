@@ -61,7 +61,9 @@ outbox десятковим рядком, за яким приймач деду�
 
 Генератор ядра (`packages/simetra/src/compiler/catalog-command/units.ts`)
 додає `simetra.signal(...)` у кожну фазу сигнального об'єкта; функції
-сигналу — `packages/simetra/src/compiler/signal/units.ts`. Сигнал
+сигналу — `packages/simetra/src/compiler/signal/units.ts`. Ядро запису
+незалежного регістра відомостей шле `simetra.signal_invalidate`
+([Регістри](registers.md) «Сигнал»). Сигнал
 транзакційний: `ROLLBACK` сигналу не дає, а відмова вставки в outbox валить
 команду, а не губить сигнал мовчки.
 
@@ -129,6 +131,8 @@ Centrifugo (рушій у пам'яті).
 Підписка на канал змін вимагає межі тенанта й права `read` об'єкта в скоупі;
 об'єкт з `publicRead` відкритий будь-якому дійсному користувачу, а
 нескоуплений вимагає лише права `read`, без межі тенанта.
+Відправка в канал регістра з ядром запису — лише `invalidate` і лише в контексті
+команди цього самого регістра; каналу решти регістрів відмовлено.
 
 `EXECUTE` на `signal_topic_allowed` мають лише роль користувача API й
 `simetra_command`, на `signal_payload_allowed` — лише `simetra_command`;

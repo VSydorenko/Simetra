@@ -117,7 +117,8 @@ interface Anchors {
   readonly subset: {
     file: string
     iface: string
-    fields: readonly string[]
+    /** Поле `iface`; пара `[інтерфейс, ім'я]` — поле, оголошене в базовому. */
+    fields: readonly (string | readonly [string, string])[]
     seam: string
     /**
      * Помічники шва: їхні виклики — лише в шві чи в них самих. Ім'я — функція
@@ -253,12 +254,13 @@ function analyze(
   )
   for (const s of helperSymbols) protectedKind.set(declOf(s)!, "seam")
   const fieldDecls = new Set(
-    A.subset.fields.flatMap((f) =>
-      named([
-        `${A.subset.iface}.${f}`,
-        memberOf(A.subset.file, A.subset.iface, f),
+    A.subset.fields.flatMap((f) => {
+      const [iface, field] = typeof f === "string" ? [A.subset.iface, f] : f
+      return named([
+        `${iface}.${field}`,
+        memberOf(A.subset.file, iface, field),
       ]).map(declOf)
-    )
+    })
   )
   const passSymbols = new Set(
     named(
@@ -1078,7 +1080,14 @@ const REAL: Anchors = {
     iface: "Subset",
     // Строк, доказ і зняття вимоги — у записі цілі:
     // їх пише лише перехід `settleFlight`, а його кличе лише шов.
-    fields: ["loaded", "status", "error", "needsRefresh", "hasNewRows"],
+    fields: [
+      // Спільні з виглядом результату.
+      ["HeldView", "loaded"],
+      ["HeldView", "status"],
+      ["HeldView", "error"],
+      "needsRefresh",
+      "hasNewRows",
+    ],
     seam: "settleTarget",
     helpers: [[at("sync/target-state.ts"), "settleFlight"]],
   },
@@ -1142,6 +1151,12 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "нове відкриття `purged` дією користувача: помилка до втрати доступу не його",
   "subsets.ts::load field:status":
     "початок завантаження (`loading`/`refreshing`) у `commit` старту, до відповіді",
+  "subsets.ts::hideResult field:loaded":
+    "втрата права на регістр: рядки прибрано, вигляд знову нічого не прочитав; це подія прав, а не осідання відповіді",
+  "subsets.ts::hideResult field:status":
+    "втрата права на регістр: `loading` до наступного читання",
+  "subsets.ts::hideResult field:error":
+    "втрата права на регістр: помилка належала читанню зі старими правами",
   "writer.ts::markViews field:needsRefresh":
     "`Writer.markViews` — позначка механізму свіжості від приймача й хвилі, не відповідь читання",
   "writer.ts::markViews field:hasNewRows":

@@ -57,10 +57,13 @@ beforeAll(async () => {
 })
 
 /** Контракти ядра скомпільованої моделі — з тих самих контрактів, що й гранти. */
-function contractsOf(model: CompiledModel): CatalogCommandContract[] {
+function contractsOf(
+  model: CompiledModel,
+  rights = model.contracts.rights
+): CatalogCommandContract[] {
   return catalogCommandContracts({
     access: model.contracts.access,
-    rights: model.contracts.rights,
+    rights,
     physical: model.physical,
     objects: model.objects,
     attributeCase: model.project.naming.attributeCase,
@@ -753,6 +756,26 @@ it.each([
       .filter((d) => d.severity === "error")
       .map((d) => [d.code, d.file, d.params?.name])
   ).toEqual(files.map((file) => ["physical.function-duplicate", file, name]))
+})
+
+// Контракт відсіює ще й відсутність дії `update`, тож форму ядра доводить лише
+// регістр, якому цю дію дали: інакше другий фільтр ховав би зняття першого.
+it("the object kernel contract takes the object form only", async () => {
+  const model = await compiled(
+    compileRights(policyDomain(writeRoles(), periodicRegister()))
+  )
+  const update = model.contracts.rights
+    .flatMap((r) => r.actions)
+    .find((a) => a.action === "update")!
+  const rights = model.contracts.rights.map((r) =>
+    r.kindLabel === "subject_price"
+      ? { ...r, actions: [...r.actions, update] }
+      : r
+  )
+  const objects = (from?: typeof rights) =>
+    contractsOf(model, from).map((c) => c.kindLabel)
+  expect(objects()).toContain("task")
+  expect(objects(rights)).toEqual(objects())
 })
 
 // Ребра тіла — ідентичності за правилом `identity.ts` (спека П2 §3): функція й

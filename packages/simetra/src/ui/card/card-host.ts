@@ -24,6 +24,8 @@ import type {
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   FieldView,
+  includedTarget,
+  useRefsReading,
   HostFieldEditor,
   RefView,
   cardFields,
@@ -119,10 +121,10 @@ function Field(props: {
   /** Takes the input of the field, or says on the card that it was not taken. */
   onInput(field: string, value: unknown, error?: CommandError): void
   rowScope: RowScope | null | undefined
-  /** The card was read at least once: a target it lacks now is not on the way. */
-  wasRead: boolean
+  /** The targets of the card are not read yet: see `useRefsReading`. */
+  refsReading: boolean
 }): ReactElement {
-  const { object, column, shown, card, draft, onInput, rowScope, wasRead } =
+  const { object, column, shown, card, draft, onInput, rowScope, refsReading } =
     props
   const { attribute, name } = column
   const { title } = useTexts()
@@ -133,16 +135,7 @@ function Field(props: {
   const error = editable ? draft.fieldErrors[name] : undefined
   const long = isLongText(attribute)
   // Ціль читається разом із рядком; щойно вибраний ключ поле читає саме.
-  // Перше читання картки несе рядок раніше за цілі, тож `null` під ним — ще не
-  // «немає». Пізніші перечитування його не гасять: ключ відсутньої цілі
-  // блимав би на кожному збереженні.
-  const known = shown.refs?.[name]
-  const target =
-    known === null &&
-    !wasRead &&
-    (card.status === "loading" || card.status === "refreshing")
-      ? "reading"
-      : known
+  const target = includedTarget(shown.refs?.[name], refsReading)
   // Найменша висота слота однакова для контрола, показу й скелетона: зміна
   // редагованості чи дочитування не рухає сусідів. Довге значення в показі
   // переноситься: інакше картку лише для читання не прочитати до кінця.
@@ -666,8 +659,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const row = card.row
   const shown = draft.shown
   const rowScope = rowScopeOf(entry, id, draft.values)
-  const [wasRead, setWasRead] = useState(false)
-  if (!wasRead && card.status === "ready") setWasRead(true)
+  const refsReading = useRefsReading(card.status)
   // Відмову вводу людина мусить побачити: поле на той час уже показує інше.
   const [inputLost, setInputLost] = useState(false)
   const onInput = (field: string, value: unknown, error?: CommandError) => {
@@ -783,7 +775,7 @@ function CardBody(props: CardHostProps): ReactElement {
               draft,
               onInput,
               rowScope,
-              wasRead,
+              refsReading,
             })
           )
         ),

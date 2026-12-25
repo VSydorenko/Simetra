@@ -18,8 +18,11 @@ import {
   INVITATIONS,
   adminRoles,
   commandCoreLayer,
+  periodicRegister,
   policyDomain,
   rootCreationDomain,
+  singletonRegisters,
+  writableRegister,
   writeRoles,
 } from "./fixtures/rights"
 
@@ -119,6 +122,16 @@ describe("generated functions do not depend on field names", () => {
       "principals",
       () => policyDomain(writeRoles(), adminRoles(), principalsLayer()),
     ],
+    [
+      "record set kernels",
+      () =>
+        policyDomain(
+          writeRoles(),
+          writableRegister(),
+          periodicRegister(),
+          singletonRegisters()
+        ),
+    ],
   ]
   const seen = new Set<string>()
 
@@ -183,6 +196,7 @@ describe("generated functions do not depend on field names", () => {
           "simetra.org_id_root_creator",
           "public.ticket_save",
           "public.ticket_mark_targets",
+          "public.subject_price_write",
           "public.task_report_post_movements",
           "public.task_hours_simetra_totals",
         ].map((name) => `function:${name}`)

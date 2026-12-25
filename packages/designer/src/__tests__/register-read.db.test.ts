@@ -379,6 +379,32 @@ describe("register read under the user's RLS", () => {
     ).toHaveLength(2)
   })
 
+  // Клієнт прибирає результат регістра за зміною `rightsVersion`: втрата
+  // значення виміру без зміни гранту мусить її змінити, інакше рядок, якого
+  // RLS уже не дає, лишився б на екрані.
+  it("a lost dimension value takes the row away and changes only the values and the version of the rights snapshot", async () => {
+    const r = await regions(1, 0)
+    await posted("2026-04-01T10:00:00+00:00", [[r.shown[0]!, "4"]])
+    const read = async () =>
+      (await rt.read(as("narrow"), page("movements", inRegions(r.shown)))).rows
+    const before = await rt.rightsSnapshot(as("narrow"))
+    expect(await read()).toHaveLength(1)
+    await seedUnderMaintenance(env.owner, async () => {
+      await env.owner.query(
+        "DELETE FROM public.member_region WHERE member_id = $1 AND region_id = $2",
+        [env.users.narrowMember, r.shown[0]]
+      )
+    })
+    const after = await rt.rightsSnapshot(as("narrow"))
+    expect(await read()).toEqual([])
+    expect(after.rightsVersion).not.toBe(before.rightsVersion)
+    const { dimensionValues: had, ...rest } = before.snapshot!
+    const { dimensionValues: has, ...same } = after.snapshot!
+    expect(same).toEqual(rest)
+    expect(JSON.stringify(had)).toContain(r.shown[0])
+    expect(JSON.stringify(has)).not.toContain(r.shown[0])
+  })
+
   it("runtime.read: a reader of another tenant reads zero rows from every source", async () => {
     for (const [label, source] of sources()) {
       expect(

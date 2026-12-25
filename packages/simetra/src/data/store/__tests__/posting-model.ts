@@ -1,4 +1,8 @@
-import { CommandFailure, type CommandError } from "simetra/model"
+import {
+  CommandFailure,
+  operationFromWire,
+  type CommandError,
+} from "simetra/model"
 import fc from "fast-check"
 import { vi } from "vitest"
 import { mutationStatus } from "../mutation-status"
@@ -138,6 +142,8 @@ export const emptyPostingCounters = () => ({
   "a mark moved by a package": 0,
   "post over an unsettled mutation": 0,
   "retry of a post over an unsettled mutation": 0,
+  "a create with lines": 0,
+  "a repeat of a create with lines": 0,
   "a refusal covered by another action": 0,
 })
 export const postingCounters = emptyPostingCounters()
@@ -154,6 +160,8 @@ interface Call {
   readonly action: Action | "create"
   readonly creates: boolean
   readonly values: Values
+  /** Рядки нового документа; `undefined` — виклик їх не несе. */
+  readonly lines: readonly Values[] | undefined
   readonly mark: boolean
   /** Версія, яку шле виклик; позначку рухають власні записи, яких вона чекала. */
   sends: number
@@ -177,6 +185,18 @@ interface Seen {
   readonly posted: boolean
 }
 
+/**
+ * Рядки `n`-го створення: жодного, один чи два. За номером, а не кроком: нове
+ * поле кроку зсунуло б закріплене насіння.
+ */
+const linesFor = (n: number): readonly Values[] | undefined =>
+  n % 3 === 0
+    ? undefined
+    : Array.from({ length: n % 3 }, (_, i) => ({
+        ref: key(1000 + 10 * n + i),
+        qty: n + i,
+      }))
+
 const current = (call: Call) => call.attempts.at(-1)!
 const stateOf = (call: Call) => mutationStatus(current(call).mutation).state
 const REFUSED = ["failed", "conflict", "unknown"]
@@ -192,6 +212,8 @@ export async function runPosting(steps: readonly PostingStep[]) {
   const read = new Map<Key, Seen[]>()
   const violations: string[] = []
   const flag = (message: string) => violations.push(message)
+  /** Ключі, чиє створення з рядками вже йшло на дріт. */
+  const sentLines = new Set<Key>()
   let made = 0
   let holding = false
 
@@ -271,6 +293,29 @@ export async function runPosting(steps: readonly PostingStep[]) {
     )
   }
 
+  /** Кожна спроба створення шле рядки виклику, з тими самими ключами. */
+  const judgeLines = (call: Call, request: Request) => {
+    const wires = request.batch ?? [request.operation]
+    const sent = wires.map((wire) => {
+      const decoded = operationFromWire(h.fake.index, wire)
+      if (!decoded.ok) throw new Error("the model: a wire does not decode")
+      const { value } = decoded
+      return "tabularSections" in value
+        ? value.tabularSections?.lines
+        : undefined
+    })
+    const want = wires.map((_, i) => (i === 0 ? call.lines : undefined))
+    if (JSON.stringify(sent) !== JSON.stringify(want))
+      flag(
+        `call ${call.seq}: sent lines ${JSON.stringify(sent)}, not ${JSON.stringify(want)}`
+      )
+    if (call.lines === undefined) return
+    postingCounters["a create with lines"]++
+    if (sentLines.has(call.key))
+      postingCounters["a repeat of a create with lines"]++
+    sentLines.add(call.key)
+  }
+
   const bind = () => {
     for (const run of arrived.splice(0)) bindOne(run)
   }
@@ -313,6 +358,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
     const want = expected(call, over)
     if (JSON.stringify(got) !== JSON.stringify(want))
       flag(`${at}: sent ${JSON.stringify(got)}, not ${JSON.stringify(want)}`)
+    judgeLines(call, run.request)
     count(call, wires.length, over)
     held.push({ ...run, call, attempt })
   }
@@ -380,12 +426,13 @@ export async function runPosting(steps: readonly PostingStep[]) {
     creates: boolean,
     values: Values,
     expectedVersion: number,
-    mark: boolean
+    mark: boolean,
+    lines?: readonly Values[]
   ) => {
     const older = unsettledOf(id)
     const before = h.inspect.serviceSizes().journal
     const record: Call = {
-      ...{ seq: ++made, key: id, action, creates, values, mark },
+      ...{ seq: ++made, key: id, action, creates, values, lines, mark },
       sends: expectedVersion,
       posted: seen.get(id)?.posted,
       attempts: [],
@@ -395,7 +442,10 @@ export async function runPosting(steps: readonly PostingStep[]) {
       ? { new: true as const, key: id }
       : { key: id, expectedVersion }
     // `run` міг би піти синхронно: виклик уже мусить бути у переліку.
-    const mutation = h.core.perform(TASK, action, target, { values, mark })
+    const mutation = h.core.perform(TASK, action, target, {
+      ...{ values, mark },
+      ...(lines === undefined ? {} : { tabularSections: { lines } }),
+    })
     if (mutationStatus(mutation).state === "settled") return
     const busy = action === "post" && older.length > 0
     if (judgeBusy(`call ${record.seq} post`, busy, mutation, before)) {
@@ -513,6 +563,16 @@ export async function runPosting(steps: readonly PostingStep[]) {
       if (!inJournal && saved.some((c) => c.action !== older.action))
         postingCounters["a refusal covered by another action"]++
     }
+    // Документ стоїть з кожним своїм рядком рівно раз, а без нього рядків немає.
+    for (const { seq, key: id, creates, lines } of calls) {
+      if (!creates) continue
+      const want = h.fake.row(TASK, id) === undefined ? [] : (lines ?? [])
+      const got = h.fake.linesOf(TASK, id, "lines")
+      if (JSON.stringify(got) !== JSON.stringify(want))
+        flag(
+          `call ${seq}: the server has lines ${JSON.stringify(got)}, not ${JSON.stringify(want)}`
+        )
+    }
     cards.forEach((card, i) => {
       const row = rowOf(card)
       if (!("fields" in row)) return
@@ -557,7 +617,10 @@ export async function runPosting(steps: readonly PostingStep[]) {
         // Ключ із неосілою спробою — синхронна помилка викликача, не мутація.
         if (unsettledOf(id).length > 0) break
         const values = { org: S, title: `n${made}`, notes: "new" }
-        call(s.posts ? "post" : "create", id, true, values, 0, false)
+        // Повтор того самого документа несе ті самі рядки.
+        const lines =
+          s.again && last !== undefined ? last.lines : linesFor(made)
+        call(s.posts ? "post" : "create", id, true, values, 0, false, lines)
         break
       }
       case "answer":
