@@ -254,6 +254,19 @@ describe("clearing the default variant", () => {
     expect(marked(o, 1)).toEqual([false])
   })
 
+  it("a call whose runtime was replaced before the list was read is refused", async () => {
+    const o = await withDefaults([1, chosen("a")])
+    o.fake.hold = isPage
+    const pending = o.choose((c) => c.clear())
+    await held(o)
+    await o.swap()
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { code: "command.unavailable" },
+    })
+    expect(marked(o, 1)).toEqual([false])
+  })
+
   it("a call whose target was changed before the list was read is refused", async () => {
     const o = await withDefaults([1, chosen("a")])
     o.fake.hold = isPage

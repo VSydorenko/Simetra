@@ -228,6 +228,16 @@ export async function mount(options: Options = {}) {
       await act(async () => host.aim!(next))
       await flush()
     },
+    /** Інша людина на тому самому екрані: рантайм над порожньою базою. */
+    swap: async () => {
+      const other = createTestRuntime({
+        fake: createFakeSource({ objects, epoch: EPOCH }),
+        catalog,
+      })
+      cleanups.push(() => other.runtime.dispose())
+      await act(async () => holder.replace(other.runtime))
+      await flush()
+    },
     open: async (n: number | null) => {
       await act(async () => host.open!(n === null ? null : key(n)))
       await flush()

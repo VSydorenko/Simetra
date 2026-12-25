@@ -3,7 +3,6 @@ import {
   useContext,
   useLayoutEffect,
   useMemo,
-  useState,
   type ReactElement,
   type ReactNode,
 } from "react"
@@ -130,7 +129,9 @@ function Chosen({
   const opened = useSettingsDocument({ kind: DEFAULT_KIND, id })
   const current = shownDefault(view, id === null ? undefined : opened)
 
-  const [reader] = useState(listReader)
+  const { open } = useCardReaders()
+  // Новий рантайм — інша людина: перелік, на який чекала дія, їй не належить.
+  const reader = useMemo(() => listReader(), [open])
   // Ефект розмітки: між кадром і звичайним ефектом дія взяла б за нове читання
   // кадр, старіший за неї.
   useLayoutEffect(() => reader.show(view), [reader, view])
@@ -139,7 +140,6 @@ function Chosen({
   const schemas = useContext(BodySchemasContext)
   // Об'єкт є, тож дії є.
   const actions = useSettingsDocumentActions()!
-  const { open } = useCardReaders()
   const choice = useMemo(
     () =>
       defaultVariantActions({
