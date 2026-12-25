@@ -334,8 +334,11 @@ export const catalogRightsSchema = z.strictObject({
       carrier: catalogRightsCarrierSchema,
     })
     .optional(),
-  /** The `RESTRICTIVE` read boundaries of the main table. */
-  readBoundary: z.array(z.enum(["tenant", "users"])),
+  /**
+   * The read boundaries of the main table: `tenant` and `users` are its
+   * `RESTRICTIVE` policies, `own` says that every extent of the object is `own`.
+   */
+  readBoundary: z.array(z.enum(["tenant", "users", "own"])),
   /** A scope kind root; `author` — the carrier `create@own` judges. */
   root: z
     .strictObject({ author: catalogRightsCarrierSchema.optional() })

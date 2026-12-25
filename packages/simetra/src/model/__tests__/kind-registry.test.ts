@@ -1428,6 +1428,11 @@ describe("catalog role personalVariants", () => {
     expect(def.roleOwnership!(variants)).toEqual(["createdBy"])
     expect(def.roleExtents!(variants)).toEqual(["own"])
     expect(def.closedToAct!(variants)).toBe(true)
+    expect(def.erasable!(variants)).toBe(true)
+    expect(def.bodyFormat!(variants)).toEqual({
+      bodyColumn: "body",
+      formatKey: "format",
+    })
     expect(def.roleOncePerProject!(variants)).toBe(true)
     expect(def.roleEveryUserGrant!(variants)).toEqual({
       actions: ["read", "create", "update", "markDeletion"],
@@ -1452,10 +1457,12 @@ describe("catalog role personalVariants", () => {
       def.roleExtents,
       def.allowedFileKeys,
       def.roleEveryUserGrant,
+      def.bodyFormat,
     ]) {
       expect(fact!(plain)).toBeUndefined()
     }
     expect(def.closedToAct!(plain)).toBe(false)
+    expect(def.erasable!(plain)).toBe(false)
     expect(def.roleOncePerProject!(plain)).toBe(false)
   })
 

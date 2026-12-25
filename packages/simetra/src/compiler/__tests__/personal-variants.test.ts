@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile } from "simetra/compiler"
+import { compile, type CompiledModel } from "simetra/compiler"
 import { z } from "zod"
 import {
   KIND_REGISTRY,
@@ -8,6 +8,7 @@ import {
   projectSchema,
   sqlFunctionsFileSchema,
 } from "simetra/model"
+import { isSignalObject } from "../access-units"
 import { expandedProjection } from "../rights/functions"
 import {
   COMMENT_FILE,
@@ -19,6 +20,7 @@ import {
   SET_FILE,
   SUPPORT_ID,
   TASK_FILE,
+  TASK_ID,
   compileRights,
   deny,
   grant,
@@ -32,26 +34,18 @@ import {
   withRoles,
   type Layer,
 } from "./fixtures/rights"
+import {
+  VARIANTS,
+  VARIANTS_FILE as FILE,
+  VARIANTS_ID,
+  personalVariants as variants,
+} from "./fixtures/personal-variants"
 import { metaFiles, project, uuid } from "./helpers"
 
-const FILE = "catalogs/PersonalVariants/PersonalVariants.meta.json"
-const VARIANTS_ID = uuid(6500)
-const VARIANTS = { kind: "Catalog", name: "PersonalVariants" }
 const EVERYONE_FILE = ROLE_FILE("Everyone")
 
 /** Чотири дії, яких вимагає спека §5.7; літерали, а не факт реєстру. */
 const REQUIRED = ["read", "create", "update", "markDeletion"]
-
-/** Довідник ролі `personalVariants` у найменшій чинній формі. */
-const variants = (overrides: Record<string, unknown> = {}) => ({
-  id: VARIANTS_ID,
-  physicalName: "personal_variants",
-  kindLabel: "personal_variants",
-  role: "personalVariants",
-  scope: "none",
-  ...VARIANTS,
-  ...overrides,
-})
 
 const own = (...actions: string[]) => grant([VARIANTS], actions, "own")
 
@@ -605,8 +599,9 @@ describe("personalVariants role: references", () => {
 
   /**
    * Опис схем: де метадані називають таблицю фізично (`schema` і `table`
-   * поруч) і де файл поза індексом посилань називає об'єкт. Нове місце
-   * червоніє тут, доки його не внесено до суду й до переліку.
+   * поруч). Нове місце цієї форми червоніє тут, доки його не внесено до суду
+   * й до переліку. Файл, що називає об'єкт поза індексом посилань іншою
+   * формою, тест не бачить.
    */
   it("knows every place of the schemas that names a table physically", () => {
     const places = new Set<string>()
@@ -751,5 +746,65 @@ describe("personalVariants role: everyUser grant", () => {
     expect(errors(await compileVariants(everyone(own("read"), entry)))).toEqual(
       []
     )
+  })
+})
+
+describe("personalVariants role: generated SQL", () => {
+  const policiesOf = (model: CompiledModel) =>
+    model.sqlUnits
+      .filter((u) => u.identity.endsWith("_act_closed"))
+      .map((u) => u.sql)
+
+  it("closes the table for act with one restrictive policy of every command, and no other table", async () => {
+    const result = await compileVariants()
+    expect(errors(result)).toEqual([])
+    const condition =
+      "(SELECT NOT coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ? 'act', false))"
+    expect(policiesOf(result.model!)).toEqual([
+      `CREATE POLICY personal_variants_act_closed ON public.personal_variants AS RESTRICTIVE FOR ALL TO simetra_command, simetra_user USING (${condition}) WITH CHECK (${condition});`,
+    ])
+  })
+
+  it.each(["camelCase", "snake_case"])(
+    "judges only a changed body in the format trigger (%s)",
+    async (attributeCase) => {
+      const { model } = await compileVariants({
+        [PROJECT_FILE]: { naming: { attributeCase } },
+      })
+      const sql = (identity: string) =>
+        model!.sqlUnits.find((u) => u.identity === identity)?.sql
+      expect(
+        sql("trigger:public.personal_variants.personal_variants_simetra_format")
+      ).toBe(
+        "CREATE TRIGGER personal_variants_simetra_format BEFORE UPDATE ON public.personal_variants FOR EACH ROW EXECUTE FUNCTION public.personal_variants_simetra_format();"
+      )
+      expect(
+        sql("function:public.personal_variants_simetra_format()")
+      ).toContain(
+        [
+          "BEGIN",
+          "  IF NEW.body IS DISTINCT FROM OLD.body AND ((NEW.body -> 'format') >= (OLD.body -> 'format')) IS NOT TRUE THEN",
+          "    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'command.invalid', DETAIL = 'format-older';",
+          "  END IF;",
+          "  RETURN NEW;",
+          "END",
+        ].join("\n")
+      )
+    }
+  )
+
+  it("is not a signal object, unlike an object with own beside other extents", async () => {
+    const result = await compileVariants({
+      [TASK_FILE]: { trackAuthor: true, ownership: ["createdBy"] },
+    })
+    expect(errors(result)).toEqual([])
+    const { model } = result
+    const task = model!.contracts.rights.find((c) => c.objectId === TASK_ID)!
+    // Передумова: `own` в об'єкта є, але не єдиний.
+    expect(
+      new Set(task.actions.flatMap((a) => a.extents.map((e) => e.form)))
+    ).toEqual(new Set(["any", "own"]))
+    expect(isSignalObject(model!, TASK_ID)).toBe(true)
+    expect(isSignalObject(model!, VARIANTS_ID)).toBe(false)
   })
 })

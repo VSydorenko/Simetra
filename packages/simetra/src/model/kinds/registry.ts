@@ -91,6 +91,7 @@ export {
   type ReferenceRole,
   type RegisterKeySpec,
   type RightsSystemCatalog,
+  type RoleBodyFormat,
   type RoleLanguageState,
   type StandardColumnDef,
   type StandardTabularSectionDef,

@@ -108,6 +108,7 @@ import { buildSignalUnits } from "./signal/units"
 import { buildStorageUnits } from "./platform/storage"
 import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
+import { buildBodyFormatUnits } from "./body-format-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
 import { buildMovementFunctionUnits, buildPostingUnits } from "./posting-units"
@@ -952,6 +953,13 @@ export async function runStages(
       parse
     ),
     ...buildLanguageStateUnits(
+      physical,
+      stage1.objects,
+      stage1.project.naming.attributeCase,
+      module,
+      parse
+    ),
+    ...buildBodyFormatUnits(
       physical,
       stage1.objects,
       stage1.project.naming.attributeCase,

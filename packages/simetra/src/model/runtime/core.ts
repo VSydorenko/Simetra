@@ -27,6 +27,8 @@ export const COMMAND_CORE_ERRORS = {
     creatorMember: "creatorMember",
     // Тригер стану мови (Р-B2-4): незмінні колонки, переходи стану, видалення.
     languageState: "language-state",
+    // Тригер формату тіла (#1405): `format` нижчий за збережений чи його немає.
+    formatOlder: "format-older",
     // Перелік цілей позначки: їх більше, ніж лишилося фаз транзакції.
     subordinatesTooMany: "subordinates-too-many",
   },

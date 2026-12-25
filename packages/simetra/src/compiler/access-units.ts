@@ -63,6 +63,7 @@ import {
   publicReadConditions,
   renderConditions,
 } from "./rights/public-read"
+import { ACT_CLAIM_SQL } from "./platform/names"
 import { sha256HexSync } from "./sha256"
 import type { SqlParser } from "./sql/parse"
 import { grantRole } from "./sql/execute-grants"
@@ -108,6 +109,9 @@ export function accessContracts(
     scopeKinds.flatMap((k) => ("objectId" in k.root ? [k.root.objectId] : []))
   )
   const withRights = new Set(rights.map((r) => r.objectId))
+  const ownOnly = new Set(
+    rights.filter(hasOnlyOwnExtents).map((r) => r.objectId)
+  )
   const invitationMemberships = new Set(
     scopeKinds.flatMap((k) =>
       k.invitations === undefined ? [] : [k.invitations.membership]
@@ -165,10 +169,11 @@ export function accessContracts(
               : [],
             // Запис видаляє ядро набору записів, а рядок об'єкта — лише з
             // «Призначень ролей» і довідника членства виду з запрошеннями
-            // (скасування запрошення, спека запрошень §4); інший рядок шапки
-            // видалення не має.
+            // (скасування запрошення, спека запрошень §4) і там, де це каже
+            // факт ролі; інший рядок шапки видалення не має.
             deletable:
               recordSet !== undefined ||
+              kind.erasable?.(object.data) === true ||
               kind.rightsSystem?.(object.data) === "roleAssignments" ||
               invitationMemberships.has(objectId),
           })
@@ -189,6 +194,10 @@ export function accessContracts(
           // службова таблиця без RLS (спека системної схеми).
           users: isUsersTable,
           ...(withRights.has(objectId) ? { rights: { objectId } } : {}),
+          ...(ownOnly.has(objectId) ? { ownOnly: true as const } : {}),
+          ...(kind.closedToAct?.(object.data) === true
+            ? { closedToAct: true as const }
+            : {}),
           ...(command === undefined ? {} : { command }),
           ...(publishedRead === undefined
             ? {}
@@ -214,6 +223,16 @@ export function accessContracts(
         compareStrings(a.table.schema, b.table.schema) ||
         compareStrings(a.table.name, b.table.name)
     )
+}
+
+/**
+ * Чи всі обсяги контракту — `own`. Судять обсяги, а не роль довідника: об'єкт,
+ * що має `own` поруч з іншим обсягом, лишається сигнальним. Контракт без
+ * обсягів межі не дає.
+ */
+function hasOnlyOwnExtents(rights: RightsContract): boolean {
+  const extents = rights.actions.flatMap((a) => a.extents)
+  return extents.length > 0 && extents.every((e) => e.form === "own")
 }
 
 /**
@@ -366,6 +385,13 @@ function must<T>(value: T | undefined): T {
   return value
 }
 
+/**
+ * Умова політики `<t>_act_closed` — «запит без `act`». Некорельований
+ * підзапит: claims читаються раз на запит (InitPlan), а не на кожен рядок. Одне
+ * місце для політики й рядка пояснення прав.
+ */
+export const ACT_CLOSED_USING = `(SELECT NOT ${ACT_CLAIM_SQL})`
+
 /** Найдовша мітка політики прав у байтах: решта імені — таблиці. */
 const RIGHTS_LABEL_BYTES = 40
 /** Довгу мітку замінює її початок цієї довжини, `_` і 8 hex-знаків хешу. */
@@ -388,6 +414,7 @@ export function accessPolicyNames(table: { name: string }): {
   scopeDelete: string
   publicRead: string
   publishedRead: string
+  actClosed: string
   commandInsert: string
   commandUpdate: string
   commandDelete: string
@@ -402,6 +429,7 @@ export function accessPolicyNames(table: { name: string }): {
     scopeDelete: name("scope_delete"),
     publicRead: name("public_read"),
     publishedRead: name("published_read"),
+    actClosed: name("act_closed"),
     commandInsert: name("command_insert"),
     commandUpdate: name("command_update"),
     commandDelete: name("command_delete"),
@@ -585,13 +613,15 @@ export function tableGrants(
   ]
 }
 
-/** A `RESTRICTIVE` read boundary of a table: the tenant one or the Users one. */
-export type ReadBoundary = "tenant" | "users"
+/** A read boundary of a table: the tenant one, the Users one or own rows only. */
+export type ReadBoundary = "tenant" | "users" | "own"
 
 /**
- * The `RESTRICTIVE` read boundaries of a table (`docs/architecture/rights.md`
- * «Політики читання»): `tenant` for a scoped table whose `publicRead` does not
- * open every row, `users` for a Users table when users visibility is generated.
+ * The read boundaries of a table (`docs/architecture/rights.md` «Політики
+ * читання»): `tenant` for a scoped table whose `publicRead` does not open every
+ * row, `users` for a Users table when users visibility is generated, `own` for
+ * an object whose only extent is `own`. The first two are `RESTRICTIVE`
+ * policies; `own` needs none, because no wider extent exists to restrict.
  */
 export function readBoundaries(
   contract: AccessContract,
@@ -607,6 +637,7 @@ export function readBoundaries(
     boundaries.push("tenant")
   }
   if (visibleUsers && contract.users) boundaries.push("users")
+  if (contract.ownOnly === true) boundaries.push("own")
   return boundaries
 }
 
@@ -619,8 +650,8 @@ export function signalObject(
   keyIsSingleUuid: boolean,
   boundaries: readonly ReadBoundary[]
 ): boolean {
-  // Межу тенанта канал сигналу відтворює скоупом; межу «Користувачів» — ні:
-  // сигнал розкрив би id рядка, якого отримувач не бачить.
+  // Межу тенанта канал сигналу відтворює скоупом; межу «Користувачів» і межу
+  // «лише власні» — ні: сигнал розкрив би id рядка, якого отримувач не бачить.
   return keyIsSingleUuid && boundaries.every((b) => b === "tenant")
 }
 
@@ -710,7 +741,8 @@ export type AccessPolicyContracts = Pick<
  *
  * Політики (`docs/architecture/rights.md` «Політики читання»): межа тенанта —
  * `RESTRICTIVE` на читання й кожну команду запису; межа «Користувачів» —
- * `RESTRICTIVE` на читання; права читання — `PERMISSIVE` по одній на предикат
+ * `RESTRICTIVE` на читання; закритість для запиту з `act` — одна
+ * `RESTRICTIVE` на всі команди; права читання — `PERMISSIVE` по одній на предикат
  * будівника умов (`rightsPredicates`), лише там, де є функції прав: без них
  * таблицю не відкриває жодна політика прав (fail-closed). Межі й права — для
  * ролі запиту користувача й ролі команд, ніколи для `anon`. Нескоуплена таблиця
@@ -785,6 +817,16 @@ export function buildAccessUnits(
               tableOf(physical, table),
               must(contracts.users).keyColumn
             ),
+          })
+        )
+      }
+      if (contract.closedToAct === true) {
+        // Одна політика на всі команди: читання й запис закриває та сама
+        // умова, хай які права має людина, від імені якої йде запит.
+        policies.push(
+          policy(names.actClosed, table, "RESTRICTIVE", "ALL", bounded, {
+            using: ACT_CLOSED_USING,
+            check: ACT_CLOSED_USING,
           })
         )
       }
@@ -1098,7 +1140,7 @@ function tableOf(physical: PhysicalSnapshot, name: QualifiedName) {
   )
 }
 
-type Command = "SELECT" | "INSERT" | "UPDATE" | "DELETE"
+type Command = "ALL" | "SELECT" | "INSERT" | "UPDATE" | "DELETE"
 interface Clauses {
   using?: string
   check?: string

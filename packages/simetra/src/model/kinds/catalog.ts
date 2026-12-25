@@ -38,6 +38,7 @@ import {
   type RoleCodeForm,
   type RoleEveryUserGrant,
   type RoleFixedColumns,
+  type RoleBodyFormat,
   type RoleLanguageState,
   type RolePredefinedSeed,
   type RolePublishedRead,
@@ -593,6 +594,10 @@ interface CatalogRoleDefinition {
   extents?: readonly RightsExtentForm[]
   /** Рядки закриті для запиту з `act`. */
   closedToAct?: true
+  /** Рядок стирає дія `delete`, а не лише позначка. */
+  erasable?: true
+  /** Версія формату тіла не знижується. */
+  bodyFormat?: RoleBodyFormat
   /** Довідник із цією роллю в проєкті щонайбільше один. */
   oncePerProject?: true
   /**
@@ -681,6 +686,8 @@ const CATALOG_ROLES: Record<
     ownership: ["createdBy"],
     extents: ["own"],
     closedToAct: true,
+    erasable: true,
+    bodyFormat: { bodyColumn: "body", formatKey: "format" },
     oncePerProject: true,
     // `delete` не вимагаємо: стерти свій рядок остаточно — вибір застосунку.
     everyUserGrant: {
@@ -798,6 +805,8 @@ export const catalogKind: KindDefinition = {
   roleOwnership: (obj) => roleOf(obj).ownership,
   roleExtents: (obj) => roleOf(obj).extents,
   closedToAct: (obj) => roleOf(obj).closedToAct === true,
+  erasable: (obj) => roleOf(obj).erasable === true,
+  bodyFormat: (obj) => roleOf(obj).bodyFormat,
   roleOncePerProject: (obj) => roleOf(obj).oncePerProject === true,
   roleEveryUserGrant: (obj) => roleOf(obj).everyUserGrant,
   allowedFileKeys: (obj) => roleOf(obj).fileKeys,

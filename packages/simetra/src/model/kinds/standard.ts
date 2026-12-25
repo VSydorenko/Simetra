@@ -501,6 +501,15 @@ export interface RoleLanguageState {
 }
 
 /**
+ * Тіло JSON з версією формату, яка не знижується: логічне ім'я колонки й ключ
+ * версії в тілі. Нижчу версію відмовляє тригер.
+ */
+export interface RoleBodyFormat {
+  bodyColumn: string
+  formatKey: string
+}
+
+/**
  * Стандартна таблична частина, яку дає вид (дельта «Ролей»): її колонки йдуть
  * після стандартних колонок рядка ТЧ, а таблиця — `<таблиця об'єкта>_<суфікс>`,
  * id — `<objectId>#<logicalName>`, бо у файлі її немає.
@@ -774,6 +783,13 @@ export interface KindDefinition {
   roleExtents?(obj: unknown): readonly RightsExtentForm[] | undefined
   /** Рядки закриті для запиту з `act`: агент їх не читає й не пише. */
   closedToAct?(obj: unknown): boolean
+  /**
+   * Рядки роль дозволяє стирати дією `delete`: без факту команда їх лише
+   * позначає.
+   */
+  erasable?(obj: unknown): boolean
+  /** Версія формату тіла, яку тримає тригер. */
+  bodyFormat?(obj: unknown): RoleBodyFormat | undefined
   /** The project may have at most one catalog with this role. */
   roleOncePerProject?(obj: unknown): boolean
   /**
