@@ -76,15 +76,7 @@ import type { Key, ObjectName, ServerRow, Values } from "../types"
  * захист від пізніх відповідей тримає ядро, а не транспорт (звіт спайку §2).
  */
 
-/** A `run` request as the fake serves it: one operation or a batch, as T3 takes. */
-export type FakeRunRequest = Omit<
-  Parameters<ServerPort["run"]>[0],
-  "operation"
-> &
-  (
-    | { readonly operation: WireOperation }
-    | { readonly batch: readonly WireOperation[] }
-  )
+type RunRequest = Parameters<ServerPort["run"]>[0]
 
 /** An object as the fake takes it: a reference or `"<kind>.<name>"`. */
 export type FakeObject = MetadataRef | ObjectName
@@ -204,7 +196,7 @@ export interface FakeSource {
    * rules of the server; its movements are not modelled.
    */
   readonly server: Omit<ServerPort, "run"> & {
-    run(request: FakeRunRequest): Promise<unknown>
+    run(request: RunRequest): Promise<unknown>
   }
   /**
    * The posting hook of the application refuses every `post` and `unpost`
@@ -922,7 +914,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
    * Запис, як його виконав би сервер: операції пакета по черзі, одним тактом
    * успіху чи відмови.
    */
-  const runWrite = (request: FakeRunRequest) => {
+  const runWrite = (request: RunRequest) => {
     // Конверт — справжньою схемою T0: зайве поле чи не-епоха дістали б
     // відмову й від сервера.
     const envelope = dataRequestSchema.shape.request.safeParse({
@@ -930,7 +922,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       ...request,
     })
     if (!envelope.success) throw new CommandFailure({ code: "command.invalid" })
-    const wires = "batch" in request ? request.batch : [request.operation]
+    const wires =
+      request.batch === undefined ? [request.operation] : request.batch
     const ops = wires.map((wire) => decodeRun(request, wire))
     judgeChain(ops)
     // Версія, яку лишила остання операція над ключем (носій версій T3).
@@ -1002,7 +995,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   }
 
   /** Операція дроту після перевірок, які сервер робить до бази. */
-  const decodeRun = (request: FakeRunRequest, wire: WireOperation) => {
+  const decodeRun = (request: RunRequest, wire: WireOperation) => {
     const decoded = operationFromWire(index, wire)
     if (!decoded.ok) {
       throw new CommandFailure(
@@ -1158,7 +1151,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   }
 
   /** `run` as the server ends it: a refusal rolls back, {@link FakeSource.afterWrite} — after the commit. */
-  const serveRun = (request: FakeRunRequest) => {
+  const serveRun = (request: RunRequest) => {
     let value: ReturnType<typeof runWrite>
     rollback = []
     try {
@@ -1441,7 +1434,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     server: {
       // Запис і відповідь — мікрозадачею: викликач, як і з транспортом,
       // не бачить результату синхронно.
-      run: (request: FakeRunRequest) =>
+      run: (request: RunRequest) =>
         Promise.resolve().then(() => serveRun(request)),
       read: adapter.read,
     },

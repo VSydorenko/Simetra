@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
-import { commandPackage } from "../command-package"
+import { checkVersion } from "../command-package"
 import { mutationStatus, onMutationStatus } from "../mutation-status"
 import { bound, createCoreSource, createReadLimiter, readOne } from "../source"
 import {
@@ -78,12 +78,7 @@ describe("data.version-required", () => {
   it("perform: the key and the payload are not in the text", () => {
     const object = { kind: "catalog", name: "Item" } as unknown as MetadataRef
     const error = thrown(() =>
-      commandPackage({
-        action: "update",
-        object,
-        target: { key: GUARD_KEY, expectedVersion: 0 },
-        payload: { values: { title: GUARD } },
-      })
+      checkVersion("update", object, { key: GUARD_KEY, expectedVersion: 0 })
     )
     expect(error).toMatchObject({ code: "data.version-required" })
     expect(clean(error)).toContain("update on catalog.Item")

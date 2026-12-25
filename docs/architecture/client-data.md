@@ -29,7 +29,7 @@ T4 стоїть на власному ядрі даних: воно тримає
 [квитанції](../superpowers/specs/2026-12-20-run-receipts-design.md) (#111);
 оракул, мережеві бюджети й CI —
 [якість клієнта](../superpowers/specs/2026-12-20-client-quality-design.md)
-(#210); пакет команди й контракт регістра в T4 —
+(#210); контракт регістра в T4 —
 [пакет команди](../superpowers/specs/2026-12-20-client-command-batch-design.md)
 (#581).
 
@@ -661,10 +661,10 @@ scope })` з причиною `access-changed`: сторінки, `include`, Т�
   коли старий вичерпано. Поза гідратацією й без підписника —
   `server-decides`.
 
-Відоме обмеження: пакет команди, який доповнює дію іншою (будується в #581,
-[пакет команди](../superpowers/specs/2026-12-20-client-command-batch-design.md)),
-судитиметься за правом своєї дії. Право `unpost`, потрібне пакетам
-`[unpost, markDeletion]` і `[update, post]` над проведеним документом, грубий
+Відоме обмеження: пакет команди, який доповнює дію іншою
+([запис даних клієнта](client-write.md) «Пакет команди»), судиться за правом
+своєї дії. Права `unpost`, потрібного пакету
+`[update, post]` над проведеним документом, грубий
 `can` не бачить; бар'єр — база, точне — рядковий обчислювач #589 з `row` без
 зміни T5.
 
@@ -1101,7 +1101,7 @@ union `RowView` (`store/types.ts`) з уже застосованим пріор
 `onMutationStatus(mutation, listener)` з `simetra/data`
 (`store/mutation-status.ts`); `useMutation` — обгортка React над ними. Члени:
 `queued`, `pending`, `failed`, `conflict`, `unknown` — з журналу ядра;
-`refused` — відмова до журналу (`data.journal-full` чи закритий рантайм);
+`refused` — відмова до журналу (`data.journal-full`, `data.key-busy` чи закритий рантайм);
 `dropped` — вихід з журналу без дії користувача (`data.mutation-erased` чи
 закриття рантайму під час спроби; після `close()` `error` — помилка
 закриття); `settled` — термінальний з `result`. Тип `error` у `refused` і

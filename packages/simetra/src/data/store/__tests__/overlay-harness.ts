@@ -1,4 +1,8 @@
-import { CommandFailure, type CommandError } from "simetra/model"
+import {
+  CommandFailure,
+  type CatalogEntry,
+  type CommandError,
+} from "simetra/model"
 import { vi } from "vitest"
 import { createCore, inspectCore, type CoreSession } from "../core"
 import {
@@ -54,6 +58,7 @@ export function harness(
     readonly beforeWrite?: readonly string[]
     /** `null` — a database without a version epoch; default {@link EPOCH}. */
     readonly epoch?: string | null
+    readonly objects?: readonly CatalogEntry[]
   } = {},
   // Відповідь `run` після декодування — лише для гілок, яких сервер не дає.
   decoded?: (result: CoreRunResult) => CoreRunResult
