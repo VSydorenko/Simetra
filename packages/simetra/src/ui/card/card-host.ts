@@ -263,7 +263,7 @@ function Field(props: {
           "span",
           {
             "data-hint": "not-transferable",
-            className: "simetra-card__hint",
+            className: "simetra-card__server",
           },
           createElement(Text, { messageKey: "state.notTransferable" })
         )

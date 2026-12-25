@@ -418,8 +418,8 @@ Server Function з результатом дає лише **e2e-збірка**
 
 ## 6. Маршрути й навігація (T6)
 
-- **Інтерфейс навігації** — T5: `NavigationAdapter { openCard(object, key),
-  openList(object), useExitGuard(guard) }`, провайдер — T5. Реалізація на
+- **Інтерфейс навігації** — T5: `NavigationAdapter { openCard(object, key, { replace? }),
+  openList(object), newCard(object), useExitGuard(guard) }`, провайдер — T5. Реалізація на
   TanStack Router — T6 (`routerNavigation(router)`). Контракт
   `useExitGuard` — [модель інтерфейсу](2026-11-26-ui-model-design.md) §5.3.
 - **Маршрути з одного рядка:**
@@ -427,6 +427,7 @@ Server Function з результатом дає лише **e2e-збірка**
   ```text
   createFileRoute('/clients/')(entityListRoute(Client))
   createFileRoute('/clients/$id')(entityCardRoute(Client))
+  createFileRoute('/clients/new')(entityNewRoute(Client))
   ```
 
   `entityListRoute(object, options?: { where?, orderBy?, include? })` дає опції
@@ -449,6 +450,11 @@ Server Function з результатом дає лише **e2e-збірка**
 - **`openCard`** шукає в дереві маршрутів роутера маршрут зі `staticData.simetraCard`
   об'єкта і переходить на його `fullPath` з `{ id }`; маршруту немає —
   `Error`. Шлях задає застосунок; T6 шляху не вигадує.
+- **`entityNewRoute(object)`** — `NewCardHost` і `staticData.simetraNew`;
+  завантажувача немає, бо читати нічого. `newCard(object)` повертає перехід або
+  `undefined`, коли застосунок такого маршруту не має: тоді «Створити» не
+  показано. Збережений запис відкриває маршрут картки на місці форми
+  (`openCard` з `replace`), тож «Назад» веде до списку.
 - `useExitGuard` — `history.block` роутера.
 
 ## 7. Межа T5 / T6 / застосунок

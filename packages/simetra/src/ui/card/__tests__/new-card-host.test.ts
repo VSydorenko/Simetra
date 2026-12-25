@@ -4,7 +4,7 @@ import { createElement, StrictMode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { CatalogEntry, CommandError } from "simetra/model"
+import type { CatalogEntry, CommandError, RightsSnapshot } from "simetra/model"
 import { en, type MessageKey } from "simetra/ui/model"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
@@ -19,13 +19,19 @@ import {
   settle,
   task,
 } from "../../../data/store/__tests__/core-support"
-import { T } from "../../../data/store/__tests__/rights-support"
+import {
+  T,
+  grant,
+  readRow,
+  snapshotOf,
+} from "../../../data/store/__tests__/rights-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
 import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { CommandFailure } from "../../../model/runtime"
+import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type ExitGuard } from "../../navigation"
@@ -37,6 +43,12 @@ import { NewCardHost } from "../new-card-host"
 // контролера; тут — що бачить людина, у який скоуп іде запис і коли міняється
 // адреса. Оракул запису — `run` на дроті й рядок сервера.
 
+const CREATE_RIGHTS = catalogRights({
+  actions: [
+    { action: "read", extents: [{ form: "any" }] },
+    { action: "create", extents: [{ form: "any" }] },
+  ],
+})
 const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
 
 stubDialog()
@@ -55,15 +67,22 @@ async function opened(
     scope?: SelectedScope
     object?: string
     strict?: boolean
+    /** Знімок прав людини; без нього прав не судимо. */
+    rights?: RightsSnapshot
   } = {}
 ) {
-  const objects = OBJECTS.map((o) =>
-    o === task
+  const { rights } = options
+  const objects = OBJECTS.map((plain) => ({
+    ...plain,
+    ...(rights === undefined ? {} : { rights: CREATE_RIGHTS }),
+  })).map((o) =>
+    o.id === task.id
       ? { ...o, ...options.entry }
       : { ...o, rootCreate: true as const }
   )
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   seed(fake, 1, 1)
+  if (rights !== undefined) grant(fake, rights)
   const served = fake.server.run.bind(fake.server)
   // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
   const run: typeof served = (request) => {
@@ -165,6 +184,10 @@ async function opened(
         await run(request)
         throw new CommandFailure(LOST)
       }),
+    rightsChanged: async () => {
+      made.runtime.resume()
+      await settle()
+    },
     runs: () =>
       made.wire.calls.flatMap(({ request }) =>
         request.type === "run"
@@ -382,6 +405,16 @@ describe("NewCardHost — склад і скоуп", () => {
     expect(o.slots()).toContain("notes")
   })
 
+  it("об'єкт із табличною частиною: на її місці сказано, що рядки ще не вводяться", async () => {
+    const o = await opened()
+    expect(task.tabularSections.length).toBeGreaterThan(0)
+    expect(
+      [...o.c.querySelectorAll('[data-section-state="new"]')].map(
+        (place) => place.textContent
+      )
+    ).toEqual(task.tabularSections.map(() => en["state.linesLater"]))
+  })
+
   it("скоуп не вибрано: форми немає, сказано, що вибрати; вибір відкриває її", async () => {
     const o = await opened({ scope: {} })
     expect(o.c.querySelector('[data-hint="scope-missing"]')!.textContent).toBe(
@@ -415,6 +448,48 @@ describe("NewCardHost — склад і скоуп", () => {
     act(() => o.holder.replace(undefined, "signed-out"))
     await flush()
     expect(o.c.innerHTML).not.toContain("secret")
+    expect(o.c.querySelector('[data-reason="signed-out"]')).not.toBeNull()
     expect(o.input("title")).toBeNull()
+  })
+})
+
+describe("NewCardHost — права", () => {
+  it("до вибраного скоупу людина не належить: форми немає, є відмова й шлях до списку", async () => {
+    const o = await opened({
+      rights: snapshotOf([readRow(T, { action: "create" })], [T]),
+    })
+    expect(o.input("title")).toBeNull()
+    expect(o.c.querySelector('[data-hint="create-denied"]')).not.toBeNull()
+    click(o, "action.openList")
+    expect(o.openList).toHaveBeenCalledWith(TASK)
+  })
+
+  it("створювати можна, а читати ні: «створено», без значень і без помилки", async () => {
+    const o = await opened({
+      rights: snapshotOf([readRow(S, { action: "create" })]),
+    })
+    type(o, "title", "first")
+    await save(o)
+    const { id } = o.runs()[0]!
+    expect(o.fake.row(TASK, id)).toBeDefined()
+    expect(o.stage()).toBe("final")
+    expect(o.status()).toBe(en["state.createdUnseen"])
+    expect(o.c.innerHTML).not.toContain("first")
+    expect(o.c.querySelector("[data-save-error]")).toBeNull()
+    expect(o.openCard).not.toHaveBeenCalled()
+    expect(o.leaves()).toBe("leave")
+    expect(o.button("action.save")).toBeUndefined()
+    expect(o.button("action.openList")).toBeDefined()
+  })
+
+  it("право забрали, доки людина вводила: введене лишається на екрані", async () => {
+    const o = await opened({
+      rights: snapshotOf([readRow(S), readRow(S, { action: "create" })]),
+    })
+    type(o, "title", "mine")
+    grant(o.fake, snapshotOf([readRow(S)]))
+    await act(() => o.rightsChanged())
+    await flush()
+    expect(o.input("title")!.value).toBe("mine")
   })
 })

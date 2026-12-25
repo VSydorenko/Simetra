@@ -26,7 +26,7 @@ import {
 } from "../../model/runtime/__tests__/entries"
 import { pressEscape, stubDialog } from "../../ui/__tests__/dialog-stub"
 import { simetraApp } from "../app"
-import { entityCardRoute, entityListRoute } from "../routes"
+import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
 
 const flush = () => act(async () => void (await settle()))
@@ -948,4 +948,80 @@ describe("entityCardRoute — targets of the references", () => {
       expect(fake.log).toHaveLength(loaded)
     }
   )
+})
+
+describe("entityNewRoute", () => {
+  /** Список, новий запис і картка над історією вікна. */
+  async function opened(withNew = true) {
+    const { app, fake, runtime, wire, holder } = harness({ create: true })
+    // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
+    const served = fake.server.run.bind(fake.server)
+    fake.server.run = (request) => {
+      const { operation } = request as unknown as {
+        operation: { values: object }
+      }
+      Object.assign(operation, { values: { notes: null, ...operation.values } })
+      return served(request)
+    }
+    const entity = app.object(task)
+    const history = browserHistory("/tasks")
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      selectedScope: { org: S },
+      initial: "/tasks",
+      history,
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(entity)),
+        ...(withNew ? [route(root, "/tasks/new", entityNewRoute(entity))] : []),
+        route(root, "/tasks/$id", entityCardRoute(entity)),
+      ],
+    })
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    const button = (name: RegExp) =>
+      [...container.querySelectorAll("button")].find((b) =>
+        name.test(b.textContent ?? "")
+      )
+    const at = () => router.state.location
+    return { fake, runtime, wire, history, container, button, at }
+  }
+
+  it("an application without the route offers no creation", async () => {
+    const { container } = await opened(false)
+    expect(container.querySelector('[data-action="create"]')).toBeNull()
+  })
+
+  it("a double press opens one history entry; a saved record takes its place, and «Back» returns to the list", async () => {
+    const o = await opened()
+    const start = o.at().state.__TSR_index
+    act(() => {
+      fireEvent.click(o.button(/^Create$/)!)
+      fireEvent.click(o.button(/^Create$/)!)
+    })
+    await flush()
+    expect(o.at().pathname).toBe("/tasks/new")
+    expect(o.at().state.__TSR_index).toBe(start + 1)
+    fireEvent.change(o.container.querySelector('[data-field="title"]')!, {
+      target: { value: "first" },
+    })
+    act(() => void fireEvent.click(o.button(/^Save$/)!))
+    await flush()
+    await flush()
+    const run = o.wire.calls.find(({ request }) => request.type === "run")!
+    const { id } = (run.request as { operation: { id: string } }).operation
+    expect(o.at().pathname).toBe(`/tasks/${id}`)
+    expect(o.at().state.__TSR_index).toBe(start + 1)
+    expect(
+      o.container.querySelector<HTMLInputElement>('[data-field="title"]')!.value
+    ).toBe("first")
+    await act(async () => {
+      o.history.back()
+      await new Promise((go) => setTimeout(go, 50))
+    })
+    await flush()
+    expect(o.at().pathname).toBe("/tasks")
+    o.history.destroy()
+  })
 })

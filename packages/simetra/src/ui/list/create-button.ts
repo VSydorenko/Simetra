@@ -1,4 +1,4 @@
-import { createElement, Fragment, useRef, type ReactElement } from "react"
+import { createElement, Fragment, type ReactElement } from "react"
 import { useCan } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
 import { useTexts } from "../messages"
@@ -20,8 +20,6 @@ export function CreateButton(props: {
   const create = useNavigation().newCard(object)
   const { scope, missing } = useNewRecordScope(entry)
   const can = useCan("create", object, { scope: scope ?? null })
-  // Подвійний натиск — один перехід: другий додав би зайвий запис історії.
-  const going = useRef(false)
   if (create === undefined || entry.operationFacts?.create === undefined)
     return null
   // Доки скоупу немає, право питати нема про що.
@@ -34,13 +32,7 @@ export function CreateButton(props: {
       {
         "data-action": "create",
         disabled: missing !== undefined || can === "awaiting-snapshot",
-        onClick: () => {
-          if (going.current) return
-          going.current = true
-          // Перехід, якого сторож не пустив, лишає список на місці.
-          setTimeout(() => (going.current = false), 500)
-          create()
-        },
+        onClick: create,
       },
       message("action.create")
     ),

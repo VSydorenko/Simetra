@@ -484,17 +484,18 @@ export const Route = createFileRoute("/clients/")(entityListRoute(Client))
 
 // src/routes/clients/$id.tsx
 export const Route = createFileRoute("/clients/$id")(entityCardRoute(Client))
+// src/routes/clients/new.tsx
+export const Route = createFileRoute("/clients/new")(entityNewRoute(Client))
 ```
 
-- Both helpers come from `simetra/shell`. The list route preloads the list
+- The helpers come from `simetra/shell`. The list route preloads the list
   view and renders `ListHost`; the card route preloads the card and its
   tabular sections for the `id` path parameter and renders `CardHost`. Both
   set `ssr: true`, so the first paint already carries the user's own rows.
 - `entityListRoute(entity, { where, orderBy, include })`: `where` is constant; one per user
   takes your own route: the same `where` in `listQuery(entry, catalogIndex(catalog.objects), …)`
   and `ListHost`, context `selectedScope` in `listQuery`. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
-- Do not add a data-fetching loader, a query or a store by hand: the data
-  runtime of the request is already in the router context, and the route
-  helpers use it.
-- The card edits header attributes only; creating rows and editing tabular
-  sections are not part of these routes.
+- Do not add a data-fetching loader, a query or a store by hand: the route
+  helpers use the data runtime of the request in the router context.
+- `entityNewRoute` makes the list offer "Create"; it needs the card route, and the record goes into the scope of `SelectedScopeProvider`.
+  Tabular sections are not edited in these screens: give no such route to a document.

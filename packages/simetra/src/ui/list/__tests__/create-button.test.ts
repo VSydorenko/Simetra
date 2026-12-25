@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import { createElement } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { DataRuntime } from "simetra/data"
+import { DataRuntimeProvider } from "simetra/data/react"
+import type { CatalogEntry } from "simetra/model"
+import { en } from "simetra/ui/model"
+import { createRuntimeHolder } from "../../../data/runtime/holder"
+import {
+  OBJECTS,
+  ORG,
+  S,
+  TASK,
+  org,
+  seed,
+  settle,
+  task,
+} from "../../../data/store/__tests__/core-support"
+import {
+  T,
+  grant,
+  readRow,
+  snapshotOf,
+} from "../../../data/store/__tests__/rights-support"
+import { createFakeSource } from "../../../data/store/testing/fake-source"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
+import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import { CatalogProvider } from "../../catalog"
+import { MessagesProvider } from "../../messages"
+import { NavigationProvider } from "../../navigation"
+import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
+import { ListHost } from "../list-host"
+
+// «Створити» списку: коли його видно, коли воно вимкнене й чому. Право людини —
+// справжній знімок прав, а не підставлена відповідь `useCan`.
+
+const runtimes: DataRuntime[] = []
+afterEach(() => {
+  cleanup()
+  for (const runtime of runtimes.splice(0)) runtime.dispose()
+})
+const flush = () => act(async () => void (await settle()))
+
+const create = { create: { right: "create" as const } }
+const rights = catalogRights({
+  actions: [
+    { action: "read", extents: [{ form: "any" }] },
+    { action: "create", extents: [{ form: "any" }] },
+  ],
+})
+
+async function opened(
+  options: {
+    object?: string
+    scope?: SelectedScope
+    rows?: number
+    route?: boolean
+    entry?: Partial<CatalogEntry>
+    /** Скоупи, у яких людина має право створювати; без них прав не судимо. */
+    mayCreate?: string[]
+    /** Скоупи, до яких людина належить. */
+    member?: string[]
+  } = {}
+) {
+  const { object = TASK, rows = 1, route = true, mayCreate } = options
+  const objects = OBJECTS.map((o) => ({
+    ...o,
+    operationFacts: create,
+    ...(o === org ? { rootCreate: true as const } : {}),
+    ...(mayCreate === undefined ? {} : { rights }),
+    ...(o === task ? options.entry : {}),
+  }))
+  const fake = createFakeSource({ objects })
+  if (rows > 0) seed(fake, 1, rows)
+  if (mayCreate !== undefined)
+    grant(
+      fake,
+      snapshotOf(
+        [
+          readRow(S),
+          readRow(T),
+          ...mayCreate.map((scope) => readRow(scope, { action: "create" })),
+        ],
+        options.member ?? [S, T]
+      )
+    )
+  const catalog = testCatalog(objects)
+  const { runtime } = createTestRuntime({ fake, catalog })
+  runtimes.push(runtime)
+  const open = vi.fn()
+  const { container } = render(
+    createElement(
+      MessagesProvider,
+      { locale: "en" },
+      createElement(
+        CatalogProvider,
+        { catalog },
+        createElement(
+          SelectedScopeProvider,
+          { value: options.scope ?? { org: S } },
+          createElement(
+            NavigationProvider,
+            {
+              adapter: {
+                openCard: vi.fn(),
+                openList: vi.fn(),
+                newCard: () => (route ? open : undefined),
+                useExitGuard: () => {},
+              },
+            },
+            createElement(
+              DataRuntimeProvider,
+              { holder: createRuntimeHolder(runtime) },
+              createElement(ListHost, { object })
+            )
+          )
+        )
+      )
+    )
+  )
+  await flush()
+  const button = container.querySelector<HTMLElement>('[data-action="create"]')
+  return {
+    button,
+    open,
+    disabled: button?.getAttribute("aria-disabled") === "true",
+    reason:
+      container.querySelector('[data-hint="scope-missing"]')?.textContent ??
+      null,
+    press: () => act(() => void fireEvent.click(button!)),
+  }
+}
+
+describe("«Створити» у списку", () => {
+  it.each([0, 1])(
+    "рядків %i: кнопка є й веде до нового запису",
+    async (rows) => {
+      const o = await opened({ rows })
+      expect(o.disabled).toBe(false)
+      o.press()
+      expect(o.open).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each<[string, Parameters<typeof opened>[0]]>([
+    ["маршруту нового запису немає", { route: false }],
+    ["створювати об'єкт нічим", { entry: { operationFacts: undefined } }],
+    ["права створювати немає ніде", { mayCreate: [] }],
+    [
+      "вибрано скоуп, до якого людина не належить",
+      { mayCreate: [T], member: [T] },
+    ],
+  ])("%s: кнопки немає", async (_, options) => {
+    const o = await opened(options)
+    expect(o.button).toBeNull()
+  })
+
+  it("право є саме в скоупі, який дістане рядок: кнопка діє", async () => {
+    const o = await opened({ mayCreate: [S] })
+    expect(o.button).not.toBeNull()
+    expect(o.disabled).toBe(false)
+  })
+
+  it("скоуп не вибрано: вимкнена, причина каже, що вибрати; натиск нікуди не веде", async () => {
+    const o = await opened({ scope: {} })
+    expect(o.disabled).toBe(true)
+    expect(o.reason).toBe(`${en["state.chooseScope"]}: ${org.name}`)
+    o.press()
+    expect(o.open).not.toHaveBeenCalled()
+  })
+
+  it("корінь скоупу вибраного значення не потребує", async () => {
+    const o = await opened({ object: ORG, scope: {} })
+    expect(o.disabled).toBe(false)
+    expect(o.reason).toBeNull()
+  })
+})
