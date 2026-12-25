@@ -114,7 +114,7 @@ export type FormLineChange = {
 /** One change of a form: a header field, or the lines of a section. */
 export type FormChange = FormFieldChange | FormLineChange
 
-/** The server side of a section in `conflict`. */
+/** The server side of a section in `conflict`, see {@link FormSection.server}. */
 export type ServerLines =
   /** Not read in the shown version yet: whether the lines differ is not known. */
   | { readonly read: false }
@@ -147,7 +147,10 @@ export interface FormSection {
   readonly error: CardWriteError | undefined
   /**
    * `conflict`, for a section the draft holds: the server lines beside the
-   * entered {@link lines}.
+   * entered {@link lines}. In a document found after a lost answer these are
+   * the sections that differ among those the draft held, also emptied, or an
+   * attempt carried. A section nobody touched has none: its {@link lines} are
+   * the server ones.
    */
   readonly server: ServerLines | undefined
 }
@@ -190,7 +193,8 @@ export interface FormState extends Pick<
   /**
    * `conflict`: the sections whose entered lines keep {@link transfer} away,
    * and which {@link cancel}, «Take server version», would drop. Say so before
-   * the user chooses (`lines.transferBlocked` of the platform messages).
+   * the user chooses (`lines.transferBlocked` of the platform messages). A
+   * section nobody touched is never among them.
    */
   readonly transferBlockedBy: ReadonlySet<string>
   /**

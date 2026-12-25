@@ -180,6 +180,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
   let attempts = 0
   /** The fields any attempt carried. */
   const everSent = new Set<string>()
+  /** The sections any attempt carried lines of. */
+  const everSentSections = new Set<string>()
   /** The version the own create left; the base of the edits made after it. */
   let created: DraftBase | undefined
   const listeners = new Set<() => void>()
@@ -449,10 +451,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
         base: undefined,
       })
     }
-    // Кожна ТЧ, і порожня: видалений рядок чи рядок хука інакше не видно.
+    // ТЧ чернетки, і спорожнена, та послана раніше, хоч її вже й скасовано:
+    // інакше прибрані рядки мовчки повернулись би. Решти людина не торкалась,
+    // тож рядок хука в ній — не її різниця.
     for (const section of sections) {
       const { name } = section
-      const { lines = [], errors = {} } = entryOf(draft.sections, name) ?? {}
+      const held = entryOf(draft.sections, name)
+      if (held === undefined && !everSentSections.has(name)) continue
+      const { lines = [], errors = {} } = held ?? {}
       const { equal } = compareLines(
         section,
         lines.map(({ values }) => values),
@@ -500,6 +506,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     })
     attempts++
     for (const field of Object.keys(values)) everSent.add(field)
+    for (const [name] of carried) everSentSections.add(name)
     judged = false
     hold(mutation)
     void mutation.settled.then((result) => {

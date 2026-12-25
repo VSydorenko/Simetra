@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
-import { en, uk } from "simetra/ui/model"
+import { en, uk, type FormController } from "simetra/ui/model"
 import {
   OBJECTS,
   S,
@@ -28,9 +28,19 @@ import { SelectedScopeProvider } from "../../selected-scope"
 import { stubDialog } from "../../__tests__/dialog-stub"
 import { NewCardHost } from "../new-card-host"
 
-// Картка нового запису в `conflict`. Рядків з екрана ще не ввести, тож ТЧ
-// різниться рядком, який додав `beforeWrite`: чернетка тоді тримає її порожньою,
-// і «Перенести» втратило б цю різницю так само, як і введені рядки.
+// Картка нового запису в `conflict`. Хук справжній: тест лише бере його
+// контролер, бо полів для рядків ТЧ на екрані ще немає.
+let form: FormController | undefined
+vi.mock("../use-new-card-form", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../use-new-card-form")>()
+  return {
+    useNewCardForm: (input: Parameters<typeof real.useNewCardForm>[0]) => {
+      const made = real.useNewCardForm(input)
+      form = made.form
+      return made
+    },
+  }
+})
 
 stubDialog()
 
@@ -58,8 +68,8 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
   made.runtime.preload({ kind: "card", object: TASK, key: key(1) })
   await settle()
   const server = documentServer(made, TASK)
-  if (change === "lines")
-    server.hook((lines) => [...lines, { id: key(77), qty: 7 }])
+  // `beforeWrite` додав рядок у ТЧ, якої людина в другому випадку не торкалась.
+  server.hook((lines) => [...lines, { id: key(77), qty: 7 }])
   const { container } = render(
     createElement(
       MessagesProvider,
@@ -113,7 +123,12 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
   fake.hold = isCard
   act(() => void fireEvent.click(button({ en, uk }[locale]["action.save"])))
   await flush()
-  type("second")
+  if (change === "header") type("second")
+  else
+    act(() => {
+      const { change: enter } = form!.getState()
+      expect(enter([{ section: "lines", type: "add" }])).toEqual(["ok"])
+    })
   fake.hold = undefined
   while (fake.pending.length > 0) {
     act(() => fake.deliverAll())
@@ -128,7 +143,7 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
   }
 }
 
-describe("стандартна картка: чому змін не перенести", () => {
+describe("стандартна картка: чому введених рядків не перенести", () => {
   it.each([
     ["en", en, "Goods"],
     ["uk", uk, "Товари"],
@@ -150,7 +165,7 @@ describe("стандартна картка: чому змін не перене
     }
   )
 
-  it("різниться лише шапка: причини немає, перенести можна", async () => {
+  it("змінено лише шапку, а рядок додав сервер: причини немає, перенести можна", async () => {
     const { button, reason } = await conflicted("en", "header")
     expect(reason()).toBeNull()
     expect(button(en["action.transfer"]).ariaDisabled).not.toBe("true")

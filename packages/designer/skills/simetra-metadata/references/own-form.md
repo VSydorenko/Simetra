@@ -146,6 +146,10 @@ The state tells what is offered: an action that is `undefined` is not available.
   (`enteredOnly`, `serverOnly`, `changed`, `reordered`). A difference with
   `serverUnknown` is an unknown value, not an empty one.
 
+  Only a section your form put lines in counts, also when they were removed or
+  cancelled later. A section nobody touched has no `server`: it shows the server
+  lines, such as one `beforeWrite` added, and does not stop `transfer`.
+
 While the entered lines differ, `transfer` is not available and `cancel`, "Take
 server version", drops them. Say so before the user presses it:
 
@@ -161,6 +165,11 @@ if (names.length > 0)
 
 ## Known limits
 
+- A new line holds no default values of its attributes: the database fills them.
+  When a document found after a lost answer is compared with the form, its lines
+  can show a false difference although they are saved
+  (https://github.com/VSydorenko/Simetra/issues/476). Put the values in with
+  `change` when you add the line.
 - The lines of a saved record cannot be edited in a form yet
   (https://github.com/VSydorenko/Simetra/issues/1385).
 - Entered lines cannot be transferred over the server ones yet

@@ -21,8 +21,9 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
+import { CommandFailure } from "../../../model/runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
-import { documentServer } from "./document-server"
+import { LOST, documentServer } from "./document-server"
 
 // Новий запис над справжнім ядром; порти — лише з публічного входу
 // `simetra/data`, як у чужому екрані. Оракул — `run` на дроті й рядки сервера.
@@ -651,6 +652,113 @@ describe("рядки ТЧ нового запису", () => {
     await o.save()
     expect(o.runs()[1]).not.toHaveProperty("tabularSections")
     expect(o.lines()).toMatchObject([{ ref: id, qty: 1 }])
+  })
+
+  /** Відповідь на перше збереження втрачено; `then` — доки рядок читається. */
+  async function lost(o: Awaited<ReturnType<typeof opened>>, then: () => void) {
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await o.save()
+    expect(o.form.getState().stage).toBe("checking")
+    then()
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) {
+      o.fake.deliverAll()
+      await settle()
+    }
+    expect(o.runs()).toHaveLength(1)
+  }
+
+  it("ТЧ, якої людина не торкалась: рядок хука видно, перенести шапку можна, на сервері він цілий", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    o.hook((lines) => [...lines, HOOKED])
+    await lost(o, () => type(o.form, "title", "second"))
+    expect(o.form.getState()).toMatchObject({
+      state: "conflict",
+      edited: new Set(["title"]),
+      transferBlockedBy: new Set(),
+    })
+    expect(linesOf(o.form)).toMatchObject({ edited: false, server: undefined })
+    expect(shownLines(o.form)).toEqual([[HOOKED.id, 7]])
+    expect(o.form.getState().transfer?.()).toBe(true)
+    await o.save()
+    expect(o.rows()).toMatchObject([{ values: { title: "second" } }])
+    expect(o.lines()).toMatchObject([{ ref: HOOKED.id, qty: 7 }])
+    expect(shownLines(o.form)).toEqual([[HOOKED.id, 7]])
+  })
+
+  it("рядок хука в незайманій ТЧ сам конфлікту не дає", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    o.hook((lines) => [...lines, HOOKED])
+    // Чернетка нова, тож рядок судять, а значення ті самі.
+    await lost(o, () => type(o.form, "title", "first"))
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+      unsent: false,
+      transferBlockedBy: new Set(),
+    })
+    expect(shownLines(o.form)).toEqual([[HOOKED.id, 7]])
+  })
+
+  it.each(["підставлена кодом застосунку", "введена й спорожнена"])(
+    "ТЧ %s: рядок сервера — різниця",
+    async (name) => {
+      const o = await opened()
+      const id = add(o.form, 1)
+      const emptied = name === "введена й спорожнена"
+      if (emptied)
+        o.form
+          .getState()
+          .change([{ section: "lines", type: "remove", rowId: id }])
+      type(o.form, "title", "first")
+      o.hook((lines) => [...lines, HOOKED])
+      await lost(o, () => type(o.form, "title", "first"))
+      expect(o.form.getState()).toMatchObject({
+        state: "conflict",
+        edited: new Set(),
+        transfer: undefined,
+        transferBlockedBy: new Set(["lines"]),
+      })
+      expect(shownLines(o.form)).toEqual(emptied ? [] : [[id, 1]])
+      expect(linesOf(o.form).server).toMatchObject({
+        read: true,
+        differences: { enteredOnly: [], serverOnly: [{ ref: HOOKED.id }] },
+      })
+    }
+  )
+
+  it("рядки послано й скасовано, а перший запис таки став: вони в різниці", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    const id = add(o.form, 1)
+    let late = async () => {}
+    const { run } = o.fake.server
+    vi.spyOn(o.fake.server, "run").mockImplementationOnce(async (request) => {
+      late = async () => void (await run(request))
+      throw new CommandFailure(LOST)
+    })
+    await o.save()
+    expect(o.form.getState().stage).toBe("new")
+    expect(o.form.getState().cancel?.()).toBe(true)
+    expect(linesOf(o.form)).toMatchObject({ lines: [], edited: false })
+    await late()
+    type(o.form, "title", "first")
+    await o.save()
+    expect(o.runs()).toHaveLength(2)
+    expect(o.runs()[1]).not.toHaveProperty("tabularSections")
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "conflict",
+      edited: new Set(),
+      transferBlockedBy: new Set(["lines"]),
+    })
+    expect(linesOf(o.form)).toMatchObject({
+      lines: [],
+      server: { read: true, differences: { serverOnly: [{ ref: id }] } },
+    })
   })
 
   it("новий корінь скоупу рядків не приймає й створюється без них", async () => {
