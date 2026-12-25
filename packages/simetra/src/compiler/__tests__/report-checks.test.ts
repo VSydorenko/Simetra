@@ -275,46 +275,53 @@ describe("report checks", () => {
   })
 
   // Складники формул рахуються в межу різних агрегатів, хоч показників у
-  // варіанті один.
+  // варіанті один; `ordered` — скільки з них названо лише в `order`.
   it.each([
-    [SUM_MAX, []],
-    [SUM_MAX + 1, [at("report.limits", "/variants/0/measures")]],
-  ])("a variant over %i different aggregates", async (count, expected) => {
-    const values = ["opening", "receipt", "expense", "closing"]
-    const names = Array.from({ length: count }, (_, i) => `a${i}`)
-    expect(
-      await refusals(
-        (r) => {
-          r.measures = [
-            ...names.map((name, i) => ({
-              id: uuid(701_000 + i),
-              name,
-              source: "stock",
-              resource: `r${Math.floor(i / values.length)}`,
-              value: values[i % values.length],
-            })),
-            {
-              id: uuid(702_000),
-              name: "total",
-              formula: names.join(" + "),
-            },
-          ]
-          r.variants[0]!.measures = ["total"]
-          r.variants[0]!.order = []
-        },
-        (register) => {
-          for (let i = 0; i < 5; i++) {
-            register.resources.push({
-              id: uuid(703_000 + i),
-              name: `r${i}`,
-              physicalName: `r${i}`,
-              type: "Integer",
-            })
+    [SUM_MAX, 0, []],
+    [SUM_MAX + 1, 0, [at("report.limits", "/variants/0/measures")]],
+    [SUM_MAX, 1, []],
+    [SUM_MAX + 1, 1, [at("report.limits", "/variants/0/measures")]],
+  ])(
+    "a variant over %i different aggregates, %i of them only in order",
+    async (count, ordered, expected) => {
+      const values = ["opening", "receipt", "expense", "closing"]
+      const names = Array.from({ length: count }, (_, i) => `a${i}`)
+      expect(
+        await refusals(
+          (r) => {
+            r.measures = [
+              ...names.map((name, i) => ({
+                id: uuid(701_000 + i),
+                name,
+                source: "stock",
+                resource: `r${Math.floor(i / values.length)}`,
+                value: values[i % values.length],
+              })),
+              {
+                id: uuid(702_000),
+                name: "total",
+                formula: names.slice(ordered).join(" + "),
+              },
+            ]
+            r.variants[0]!.measures = ["total"]
+            r.variants[0]!.order = names
+              .slice(0, ordered)
+              .map((by) => ({ by, direction: "asc" }))
+          },
+          (register) => {
+            for (let i = 0; i < 5; i++) {
+              register.resources.push({
+                id: uuid(703_000 + i),
+                name: `r${i}`,
+                physicalName: `r${i}`,
+                type: "Integer",
+              })
+            }
           }
-        }
-      )
-    ).toEqual(expected)
-  })
+        )
+      ).toEqual(expected)
+    }
+  )
 
   it("a constant side of a product and a scaled division pass", async () => {
     expect(

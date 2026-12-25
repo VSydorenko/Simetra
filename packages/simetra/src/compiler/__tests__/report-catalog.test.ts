@@ -16,6 +16,7 @@ import {
 } from "simetra/model"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { stockReportFiles } from "./fixtures/stock-report"
+import { uuid } from "./helpers"
 
 // Розділ `reports` каталогу (спека звітів §5.4) і `readHash` (§5.5). Звіт
 // повної фікстури: каталог регістрів буває лише з функціями прав.
@@ -183,10 +184,38 @@ describe("reports section of the runtime catalog", () => {
       },
     })
     expect(titled.fields[0]!.title).toEqual({ en: "Goods" })
-    // Власна назва поля сильніша за назву носія.
-    expect(titled.fields[1]!.title).toEqual(report.fields[1]!.title)
     // Ресурс фікстури має назву, а показник без власної її не бере.
     expect(titled.measures[0]).not.toHaveProperty("title")
+  })
+
+  it("keeps the own title of a field over the title of its dimension", async () => {
+    const titled = await reportOf({
+      report: (r) => {
+        r.fields[0]!.title = { en: "Article" }
+      },
+      stock: (s) => {
+        s.dimensions[0]!.title = { en: "Goods" }
+      },
+    })
+    expect(titled.fields[0]!.title).toEqual({ en: "Article" })
+  })
+
+  it("takes the scope from the report, not from its register", async () => {
+    const open = await reportOf({
+      report: (r) => {
+        r.scope = "none"
+      },
+    })
+    expect(open).not.toHaveProperty("scopeKind")
+    // Регістр лишився скоупленим: інакше обидва джерела скоупу збіглися б.
+    expect(open.sources[0]!.scopeColumn).toBe("org_id")
+  })
+
+  it("carries the description of the report", () => {
+    expect(report.description).toEqual({
+      uk: "StockFlow (uk)",
+      en: "StockFlow (en)",
+    })
   })
 
   it("keeps SQL names, the public flag and descriptions out of the client catalog", () => {
@@ -264,6 +293,23 @@ describe("readHash of a report", () => {
       {
         report: (r) => {
           r.fields[0]!.from = { stock: "placeSku" }
+        },
+      },
+    ],
+    [
+      "the scope of the report",
+      {
+        report: (r) => {
+          r.scope = "none"
+        },
+      },
+    ],
+    [
+      // Ті самі колонки й типи: хеш мусить бачити сам регістр.
+      "the source register",
+      {
+        stock: (s) => {
+          s.id = uuid(1)
         },
       },
     ],
