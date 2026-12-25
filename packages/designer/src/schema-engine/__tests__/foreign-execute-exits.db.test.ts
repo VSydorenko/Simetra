@@ -207,7 +207,7 @@ const EXITS: Exit[] = [
     words: `ALTER TABLE app.notes OWNER TO ${SESSION_OWNER}`,
   },
   {
-    name: "a function nobody needs: the owner of the database drops it",
+    name: "a function nobody needs: the owner of its schema drops it",
     because: "PUBLIC",
     setup: `${closed()} ${grant("PUBLIC")} ALTER SCHEMA ${OPS} OWNER TO ${SESSION_OWNER};`,
     as: SESSION_OWNER,

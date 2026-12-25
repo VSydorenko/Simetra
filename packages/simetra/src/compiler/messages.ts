@@ -6564,12 +6564,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: (p) =>
         [
-          "No role that runs SQL of the folder may execute a function outside it, and no range or operator may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. Any function can be moved into the folder. The owner of the database removes a function nobody needs. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
+          "No role that runs SQL of the folder may execute a function outside it, and no range or operator may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. Any function can be moved into the folder. A function nobody needs is removed by its owner, the owner of its schema or a superuser. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
           ...foreignExecuteExits(p, "en"),
         ].join("\n"),
       uk: (p) =>
         [
-          "Жодна роль, під якою йде SQL теки, не може виконувати функцію поза текою, а діапазон чи оператор — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. Будь-яку функцію можна перенести в теку. Непотрібну функцію видаляє власник бази. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
+          "Жодна роль, під якою йде SQL теки, не може виконувати функцію поза текою, а діапазон чи оператор — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. Будь-яку функцію можна перенести в теку. Непотрібну функцію видаляє її власник, власник її схеми або суперкористувач. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
           ...foreignExecuteExits(p, "uk"),
         ].join("\n"),
     },
