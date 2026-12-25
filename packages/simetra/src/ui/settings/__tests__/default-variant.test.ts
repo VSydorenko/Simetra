@@ -237,6 +237,20 @@ describe("setting the default variant", () => {
 })
 
 describe("clearing the default variant", () => {
+  // Порожній перелік після виходу — не «знімати нічого».
+  it("a call whose session ended before the list was read is refused", async () => {
+    const o = await withDefaults([1, chosen("a")])
+    o.fake.hold = isPage
+    const pending = o.choose((c) => c.clear())
+    await held(o)
+    await act(async () => o.holder.replace(undefined, "signed-out"))
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { code: "command.unavailable" },
+    })
+    expect(marked(o, 1)).toEqual([false])
+  })
+
   it("marks every document, the one in force last", async () => {
     const o = await withDefaults(
       [1, { ...chosen("in force"), updatedAt: at(50) }],
