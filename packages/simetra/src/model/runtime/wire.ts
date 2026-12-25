@@ -233,8 +233,8 @@ function decodeInteger(value: unknown, column: string): number {
   return number
 }
 
-/** Позначка «поле відсутнє» (В9): невідома мітка нового значення сервера. */
-const ABSENT = Symbol("absent")
+/** Позначка «прислано, але каталог значення не знає»: новіша мітка сервера. */
+const UNKNOWN = Symbol("unknown")
 
 function decodeScalar(
   attribute: CatalogEntryAttribute,
@@ -262,7 +262,7 @@ function decodeScalar(
       if (typeof value !== "string") return fail()
       if (attribute.enumValues !== undefined) {
         return (
-          attribute.enumValues.find((v) => v.label === value)?.name ?? ABSENT
+          attribute.enumValues.find((v) => v.label === value)?.name ?? UNKNOWN
         )
       }
       return value
@@ -286,7 +286,7 @@ function decodeValue(attribute: CatalogEntryAttribute, raw: WireRow): unknown {
     if (typeof label !== "string") throw new WireDecodeError(typeColumn)
     if (typeof value !== "string") throw new WireDecodeError(attribute.column)
     const target = targets.find((t) => t.label === label)
-    if (target === undefined) return ABSENT
+    if (target === undefined) return UNKNOWN
     return { type: `${target.object.kind}.${target.object.name}`, id: value }
   }
   if (value === null) return null
@@ -295,8 +295,8 @@ function decodeValue(attribute: CatalogEntryAttribute, raw: WireRow): unknown {
     const items = value.map((item: unknown) =>
       item === null ? null : decodeScalar(attribute, item, attribute.column)
     )
-    // Масив з невідомою міткою не відтворити частково: поле відсутнє.
-    return items.includes(ABSENT) ? ABSENT : items
+    // Масив з невідомою міткою не відтворити частково: невідоме все поле.
+    return items.includes(UNKNOWN) ? UNKNOWN : items
   }
   return decodeScalar(attribute, value, attribute.column)
 }
@@ -314,18 +314,22 @@ function decodeInto(
     // Відсутній ключ — відсутнє поле, не `null`: ядро лишає старе значення.
     if (!present) continue
     const value = decodeValue(attribute, raw)
-    if (value !== ABSENT) out.set(attribute.name, value)
+    if (value !== UNKNOWN) out.set(attribute.name, value)
     else if (strict) {
       throw new WireDecodeError(attribute.pair?.typeColumn ?? attribute.column)
     }
+    // Не пропуск: без ключа ядро лишило б старе значення під новою версією
+    // рядка, і збереження мовчки затерло б чуже.
+    else out.set(attribute.name, undefined)
   }
 }
 
 /**
  * Decodes wire values of `attributes` into logical names. Physical keys
- * outside `attributes` are ignored, a missing column yields a missing field,
- * and an unknown enumeration label or pair target yields a missing field too
- * (with `strict` it throws). Throws {@link WireDecodeError} for a value of the
+ * outside `attributes` are ignored. A field has three states: no key — the
+ * column was not sent; an own key with `undefined` — it was sent, but its
+ * enumeration label or pair target is not in `attributes` (with `strict` this
+ * throws); `null` — empty. Throws {@link WireDecodeError} for a value of the
  * wrong form.
  */
 export function decodeValues(
@@ -368,8 +372,10 @@ function decodeLine(
  * logical name and a pair `{ type: "<Kind>.<Name>", id }`; `Numeric`, `Date`,
  * `Bytes`, `Json` and `Raw` stay as they are. A card's `tabularSections` are
  * keyed by logical name instead of section id. Unknown keys and sections are
- * ignored so an older client survives a model extension; so is an unknown
- * enumeration label or pair target, unless `options.strict` is set.
+ * ignored so an older client survives a model extension. A sent value whose
+ * enumeration label or pair target the entry does not know becomes an own key
+ * with `undefined`, never a missing key (not sent) and never `null` (empty);
+ * with `options.strict` it throws.
  *
  * Throws {@link WireDecodeError} with the physical column for a value of the
  * wrong form, and with `strict` also for an unknown label or target.
@@ -380,7 +386,7 @@ export function decodeRow(
   options: { strict?: boolean } = {}
 ): LogicalRow {
   // Сервер читає рядок своєї ж бази: невідома мітка там — дефект моделі, а
-  // не новіша модель, тож мовчки губити поле не можна (В9 — лише клієнт).
+  // не новіша модель, тож позначити її невідомою не можна (В9 — лише клієнт).
   const strict = options.strict === true
   if (!isPlainObject(raw)) throw new WireDecodeError(entry.key)
   const out = new Map<string, unknown>()

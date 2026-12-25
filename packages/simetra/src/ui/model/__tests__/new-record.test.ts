@@ -5,7 +5,8 @@ import type {
   RereadAnswer,
   RowView,
 } from "simetra/data"
-import type { CatalogEntry, CommandError } from "simetra/model"
+import { isUnknownValue } from "simetra/data"
+import { decodeRow, type CatalogEntry, type CommandError } from "simetra/model"
 import {
   createFormController,
   type FormController,
@@ -664,18 +665,30 @@ describe("знайдений рядок: різниця, якої вже не з
     expect(p.form.getState().leftOut).toEqual([])
   })
 
-  it("значення, якого рядок не несе, — невідоме: конфлікт, перенести не можна", async () => {
-    const o = opened()
+  it("значення, якого каталог не знає, — невідоме: конфлікт, перенести не можна", async () => {
+    const entry = catalogEntry()
+    const o = opened(entry)
+    // Мітка й тип пари новіші за каталог: рядок — від справжнього декодера.
+    const values = decodeRow(entry, {
+      title: "A",
+      org_id: SCOPE,
+      status: "archived",
+      subject_type: "site",
+      subject_id: SCOPE,
+    })
     await twice(
       o,
-      () => type(o.form, "notes", null),
-      snapshot(live(1, { title: "A", org: SCOPE }))
+      () => type(o.form, "subject", null),
+      snapshot(live(1, values), {
+        fieldWritable: (field) =>
+          isUnknownValue(values, field) ? "stale-client" : "ok",
+      })
     )
-    // Обох полів декодер не віддав: і введене «порожньо» — не те саме.
+    // Введене «порожньо» — теж не те саме, що невідоме.
     expect(o.form.getState()).toMatchObject({
       state: "conflict",
-      edited: new Set(["status", "notes"]),
-      serverUnknown: new Set(["status", "notes"]),
+      edited: new Set(["status", "subject"]),
+      serverUnknown: new Set(["status", "subject"]),
       transfer: undefined,
     })
     expect(o.form.getState().cancel?.()).toBe(true)

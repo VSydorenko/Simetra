@@ -21,6 +21,7 @@ import type {
   CatalogIndex,
   CommandError,
 } from "simetra/model"
+import { isUnknownValue } from "simetra/data"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   FieldView,
@@ -213,7 +214,15 @@ function Field(props: {
                   onChange: (next, codec) => onInput(name, next, codec),
                 })
               )
-          : box(createElement(RefView, { attribute, value, rowScope, target })),
+          : box(
+              createElement(RefView, {
+                attribute,
+                value,
+                unknown: isUnknownValue(draft.values, name),
+                rowScope,
+                target,
+              })
+            ),
     }),
     shown?.staleFields.includes(name) === true
       ? createElement(
@@ -236,26 +245,20 @@ function Field(props: {
           " ",
           // Ліниве поле приходить пізніше за шапку: до того сховище тримає
           // старе значення або нічого, а підпис обіцяє поточне.
-          draft.serverUnknown.has(name)
-            ? createElement(
+          shown.staleFields.includes(name) || !Object.hasOwn(shown.values, name)
+            ? createElement(Skeleton, { lines: 1 })
+            : createElement(
                 "span",
-                { "data-server": name, "data-server-unknown": "" },
-                createElement(Text, { messageKey: "value.unknown" })
+                { "data-server": name },
+                createElement(RefView, {
+                  attribute,
+                  value: shown.values[name],
+                  unknown: isUnknownValue(shown.values, name),
+                  rowScope,
+                  // Рядок цілі з іншим ключем поле відкидає саме.
+                  target,
+                })
               )
-            : shown.staleFields.includes(name) ||
-                !Object.hasOwn(shown.values, name)
-              ? createElement(Skeleton, { lines: 1 })
-              : createElement(
-                  "span",
-                  { "data-server": name },
-                  createElement(RefView, {
-                    attribute,
-                    value: shown.values[name],
-                    rowScope,
-                    // Рядок цілі з іншим ключем поле відкидає саме.
-                    target,
-                  })
-                )
         )
       : null,
     // До дії: чого «Перенести мої зміни» не візьме.
@@ -414,6 +417,7 @@ function Section(props: {
                   createElement(FieldView, {
                     attribute: c.attribute,
                     value: line.values[c.name],
+                    unknown: isUnknownValue(line.values, c.name),
                   })
                 )
               )
