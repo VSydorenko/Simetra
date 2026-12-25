@@ -208,6 +208,8 @@ export interface Subset extends ReaderTarget {
    * subset until the first subscription or `endHydration` (`client-data.md` «SSR-гідратація»).
    */
   hydrated: boolean
+  /** The standing `error` is the one of a page: only such one a page success lifts. */
+  errorOfPage: boolean
 }
 
 /** The state of a view taken from a core snapshot (the hydration). */
@@ -403,6 +405,22 @@ export function requireUnreadKeys(
 }
 
 /**
+ * Єдине місце, що ставить вигляду помилку. `by` — чия вона: помилку сторінки
+ * знімає успіх наступної, помилку самого вигляду — ні, і збій сторінки її не
+ * заступає: інакше успіх наступної сторінки зняв би її.
+ */
+export function failView(
+  s: Subset,
+  error: NonNullable<Subset["error"]>,
+  by: "view" | "page"
+) {
+  if (by === "page" && s.status === "error" && !s.errorOfPage) return
+  s.status = "error"
+  s.error = error
+  s.errorOfPage = by === "page"
+}
+
+/**
  * Крок 7 проходу осідання (ядро даних «Осідання») — єдиний шов стану
  * цілі-вигляду для завантаження, сторінки й системного перечитування. Другого
  * тіла немає: лічильник збоїв і відновлення `status` колись уже розійшлись у
@@ -503,6 +521,10 @@ export function settleTarget(
   // й прокрутки воно не чіпає (ADR-0080). Повтор тим самим польотом — лише
   // поки показувати ще нічого.
   const shown = s.loaded
+  // Сторінка підтверджує лише себе (`own-page`): чужої вимоги шапки вона не
+  // знімає, бо шапки могла не нести, хоч вигляд її ключ і тримає (рядок 20), а
+  // з помилок виправляє лише помилку сторінки.
+  const wholeView = rules.confirms !== "own-page"
   if (outcome === "applied") {
     // `loaded` ставить лише завантаження: системне перечитування його не
     // чіпає (R12 перечитує й ТЧ, що не завантажилась).
@@ -514,18 +536,23 @@ export function settleTarget(
     s.targetState = settleFlight(s.targetState, settle(true))
     // Читання іншого польоту, що покриває ключ шапки, знімає вимогу цілі,
     // яка після нього повна: так `main` не шле зайвого читання (рядок 20).
-    for (const { target, complete } of context.covered ?? [])
-      target.targetState = settleFlight(target.targetState, {
-        ...settle(true),
-        own: false,
-        coversHeader: true,
-        complete,
-      })
-    // Підтверджене завантаженням — весь вигляд готовий; сторінка й системне
-    // читання лише виправляють помилку, яку лишила попередниця.
-    if (rules.confirms === "view-with-composition" || s.status === "error") {
+    if (wholeView)
+      for (const { target, complete } of context.covered ?? [])
+        target.targetState = settleFlight(target.targetState, {
+          ...settle(true),
+          own: false,
+          coversHeader: true,
+          complete,
+        })
+    // Підтверджене завантаженням — весь вигляд готовий; системне читання лише
+    // виправляє помилку, яку лишила попередниця.
+    if (
+      rules.confirms === "view-with-composition" ||
+      (s.status === "error" && (wholeView || s.errorOfPage))
+    ) {
       s.status = "ready"
       s.error = undefined
+      s.errorOfPage = false
     }
     if (rules.liftsBanners) {
       s.needsRefresh = false
@@ -552,8 +579,7 @@ export function settleTarget(
     // Збій застосування — теж збій читання (рядок 27 §5.14 спеки ядра): без
     // паузи вигляд читався б поспіль, доки відповідь не застосовується.
     s.targetState = settleFlight(s.targetState, settle(false))
-    s.status = "error"
-    s.error = errorOf(failure.error)
+    failView(s, errorOf(failure.error), wholeView ? "view" : "page")
   }
   // Відкинуте за епохою вимог не знімає, доказу й строку не рухає: запис лише
   // пам'ятає ревізію шапки на старті спроби (рядок 20), щоб власний `commit`
@@ -700,8 +726,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       discarded: () => {
         verdict.discarded = !session.versions.unavailable()
         if (!verdict.discarded) {
-          s.status = "error"
-          s.error = EPOCH_UNAVAILABLE
+          failView(s, EPOCH_UNAVAILABLE, "view")
         }
       },
       apply: extra.apply,
@@ -712,11 +737,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         const again = settleTarget(s, f, outcome, failure, {
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
-          // Сторінка підтверджує лише себе: ключ шапки вигляд тримає, та її
-          // відповідь шапки могла не нести (спека ядра §5.2).
-          ...(outcome === "applied" && f.kind !== "page"
-            ? { covered: coveredBy(s) }
-            : {}),
+          ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
         })
         if (outcome === "applied") verdict.again = again
       },
@@ -849,8 +870,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           if (ctx.source.settledPastBound()) {
             session.commit(
               () => {
-                s.status = "error"
-                s.error = EPOCH_UNAVAILABLE
+                failView(s, EPOCH_UNAVAILABLE, "view")
                 s.targetState = derivedInputChanged(
                   s.targetState,
                   "registry-flag"
@@ -950,12 +970,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     // Вікно без рядків, що не дійшло до кінця (фільтр нічого не знайшов у
     // першому читанні, чи сторінки спорожнив purge), іде далі від початку
     // порядку: сторінка читає серверний фільтр.
-    // Лише завершене й не перезапущене читання: до першого завантаження
-    // (чи після його відмови) це було б другим читанням того самого.
+    // Лише не перезапущене читання: інакше це було б другим читанням того самого.
     if (keys.length === 0)
-      return direction === "after" &&
-        s.loaded &&
-        s.targetState.flight === undefined
+      return direction === "after" && s.targetState.flight === undefined
         ? { cursor: undefined }
         : undefined
     if (direction === "after") keys.reverse()
@@ -980,7 +997,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    */
   function loadMore(s: Subset, direction: "after" | "before") {
     const w = s.window
-    if (w === undefined || !s.alive || s.purged) return
+    // Сторінка продовжує завантажене вікно. До базового завантаження (летить чи
+    // збійнуло) вікно тримає хіба власні створені рядки: сторінка від них
+    // показала б частину списку як весь.
+    if (w === undefined || !s.alive || s.purged || !s.loaded) return
     const target = {
       kind: "page",
       object: s.form.object.name,
@@ -1517,6 +1537,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       checkHeld: false,
       purged: false,
       hydrated: false,
+      errorOfPage: false,
       headerState: undefined,
       hydratedConfirmed: undefined,
       answerRejected: false,

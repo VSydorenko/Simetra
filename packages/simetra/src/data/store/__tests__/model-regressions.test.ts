@@ -68,6 +68,195 @@ const withJitter = async (jitter: Jitter, replay: () => Promise<unknown>) => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // О2 (сид 405904807, #1444): епоха версій перемкнулась, рядок тримав лише
+  // вигляд без підписника, а видимий вигляд того самого об'єкта — інші ключі.
+  // Суддя рахував його тримачем і чекав читання, якого ядро не винне.
+  it("a row that only a hidden view holds waits for no read", async () => {
+    const steps: Step[] = [
+      { t: "epoch", which: 1 },
+      { t: "preload", v: 6, short: false },
+      { t: "preload", v: 7, short: false },
+      { t: "visible", v: 5, on: false },
+      { t: "answer", pick: 1, how: "missing", at: 1 },
+      { t: "epoch", which: 2 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "time", ms: 5000 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await withJitter(1, () =>
+      modelRun(runModel(steps, true, "full", [], true, true))
+    )
+  })
+
+  // Ж3 (сид 408809974, #1448): повторна відповідь «рядка немає» стерла чергу
+  // `removed` ключа, і стерту відмову тим самим кроком покрила новіша позначка.
+  // У журналі ядра сліду не лишилось, і модель вважала відмову загубленою.
+  it("a refusal erased and covered in one step by a repeated answer «no row»", async () => {
+    const steps: Step[] = [
+      { t: "onMutation", pick: 0, what: "remove" },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+      { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "join", ch: 0, recovered: false },
+      { t: "mark", k: 1, mark: false, base: 0 },
+      { t: "run", pick: 1, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+    ]
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
+  // Ж3 й І-поле (сид 489014929, #1442): рядок зник, і стерту відмову покрила
+  // новіша правка. `run` іншого ключа прийшов у тому самому кроці, і обидва
+  // судді звіряли журнал раніше, ніж датували стирання.
+  it("a refusal erased and covered in the step of a run of another key is not lost", async () => {
+    const steps: Step[] = [
+      { t: "mark", k: 2, mark: false, base: 0 },
+      { t: "sub", v: 1 },
+      { t: "run", pick: 0, how: "conflict", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "write", k: 2, lazy: false, base: 0, based: true, same: false },
+      { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
+      { t: "follow", pick: 0 },
+      { t: "time", ms: 5000 },
+      { t: "access", which: 2 },
+      { t: "move", k: 0 },
+      { t: "page", w: 2, dir: "after" },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ]
+    await withJitter(489014929, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
+  // О2 (сид 618982177, #1437): перше читання вікна збійнуло, власне створення
+  // лягло в нього, і успіх сторінки зробив вигляд готовим без базового
+  // читання: далі його не читав уже ніхто.
+  it("a page does not make ready a window whose first read failed", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const steps: Step[] = [
+      { t: "sub", v: 12 },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "ownFirst", scope: 0 },
+      { t: "page", w: 1, dir: "after" },
+      { t: "sub", v: 15 },
+      ...Array.from({ length: 4 }, () => answer),
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      ...Array.from({ length: 7 }, () => answer),
+      { t: "join", ch: 0, recovered: false },
+    ]
+    await withJitter(618982177, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
+  // О2 (сид 655916405, #1397): епоха версій змінилась, і рядок нової епохи має
+  // меншу версію, ніж чекала вимога старої. Заміна вимоги й відповідь припали
+  // на одне вікно судді, і він порівнював версії різних епох.
+  it("a minimal version of the left version epoch goes with a row of the new one", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const steps: Step[] = [
+      { t: "markStale", k: 0, plus: 1 },
+      { t: "epoch", which: 2 },
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "sub", v: 14 },
+      ...Array.from({ length: 4 }, () => answer),
+      { t: "sortEdit", org: true, k: 0, value: 0 },
+      { t: "revalidate", org: true, visibleOnly: false },
+      ...Array.from({ length: 6 }, () => answer),
+    ]
+    await withJitter(655916405, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
+  // О2 (сид 1758453570, #1424): хвиля приєднання спрацювала, коли вигляд ТЧ був
+  // `purged`. Складу він не мав і вимоги не дістав, а відкрито його вже після.
+  it("a rejoin wave owes nothing to a view purged when it fired", async () => {
+    const steps: Step[] = [
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "sub", v: 3 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "rights", what: "lose", object: 2, scope: 1 },
+      { t: "disconnect", channel: 0, join: true },
+      { t: "rights", what: "lose", object: 0, scope: 1 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "churn", v: 0, scroll: false },
+      { t: "rights", what: "regain", object: 0, scope: 1 },
+      { t: "hideSection", state: "flight", then: "none", evict: false },
+      { t: "answer", pick: 2, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+    ]
+    await withJitter(1758453570, () =>
+      modelRun(
+        runModel(steps, false, "full", [], true, true, true, REVALIDATE_MS)
+      )
+    )
+  })
+
   // О2 (сид 469694644, #1431): сторінка вікна без рядка власника знімала вимогу
   // «ціль відстала від шапки» ТЧ, бо вікно тримає ключ власника.
   it("a page without the header keeps the header requirement of a section", async () => {

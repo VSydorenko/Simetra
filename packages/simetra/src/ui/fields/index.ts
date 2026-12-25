@@ -1,7 +1,15 @@
-export { cardFields, headerColumns, type FieldColumn } from "./columns"
+export {
+  cardFields,
+  headerColumns,
+  isObjectRef,
+  refInclude,
+  type FieldColumn,
+} from "./columns"
 export {
   FieldEditor,
   FieldView,
+  HostFieldEditor,
+  RefView,
   isEditableType,
   isLongText,
   isNumeric,
@@ -10,3 +18,4 @@ export {
   type FieldViewProps,
 } from "./field"
 export { refPresentation } from "./ref-presentation"
+export { rowScopeOf, type RowScope } from "./ref-search"

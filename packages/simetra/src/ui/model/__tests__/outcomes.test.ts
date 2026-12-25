@@ -16,6 +16,7 @@ describe("таблиця наслідків", () => {
     ["command.model-mismatch", "outcome.serverFault"],
     ["principal.invalid-key", "outcome.accessKey"],
     ["data.journal-full", "outcome.journalFull"],
+    ["data.key-busy", "outcome.keyBusy"],
     // Помилка викликача — один рядок на категорію.
     ["data.unknown-object", "outcome.appFault"],
     ["data.version-required", "outcome.appFault"],

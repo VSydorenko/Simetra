@@ -6,7 +6,7 @@ Spec: [модель інтерфейсу](../superpowers/specs/2026-11-26-ui-mod
 
 ## Context
 
-Хостів сторінки кілька (картка, список, діалог, пікер) плюс рамка застосунку. Правило «хост володіє механізмами» дало б власника на кожен хост. Уже в тонкому зрізі те саме правило написано кілька разів: показ значень прихованого рядка — у трьох місцях (`packages/simetra/src/ui/card/`); «чи можна повторити» має два правила, що розходяться на застарілому рядку (`packages/simetra/src/data/store/overlay.ts` і `packages/simetra/src/ui/card/use-card-draft.ts`); перезавантаження після закриття вигляду — у двох хостах T5 (`packages/simetra/src/ui/card/card-host.ts`, `packages/simetra/src/ui/list/selection-panel.ts`).
+Хостів сторінки кілька (картка, список, діалог, пікер) плюс рамка застосунку. Правило «хост володіє механізмами» дало б власника на кожен хост. Уже в тонкому зрізі те саме правило написано кілька разів: показ значень прихованого рядка — у трьох місцях (`packages/simetra/src/ui/card/`); «чи можна повторити» має два правила, що розходяться на застарілому рядку (`packages/simetra/src/data/store/overlay.ts` і `packages/simetra/src/ui/model/draft.ts`); перезавантаження після закриття вигляду — у двох хостах T5 (`packages/simetra/src/ui/card/card-host.ts`, `packages/simetra/src/ui/list/selection-panel.ts`).
 
 ## Decision
 

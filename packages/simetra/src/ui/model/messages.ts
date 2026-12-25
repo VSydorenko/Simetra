@@ -12,6 +12,8 @@ export const en = {
   "state.stale": "May be out of date",
   "state.storeAhead":
     "The row has changed since you started editing. Saving will show a conflict.",
+  "state.inputLost":
+    "The last input was not taken: the data changed. Check the field and enter it again.",
   "state.onServer": "On the server now:",
   "state.hidden": "Access changed — values hidden, checking",
   "state.removed": "Row unavailable",
@@ -23,7 +25,7 @@ export const en = {
   "state.copied": "Copied",
   "ref.noMatches": "Nothing found",
   "ref.failed": "Could not load the matches",
-  "ref.denied": "No right to read the values of this field",
+  "ref.denied": "No right to read the list of choices",
   "ref.unknownScope":
     "The scope of this row is not known yet, so no matches are offered",
   "action.open": "Open",
@@ -33,7 +35,7 @@ export const en = {
   "action.retry": "Retry",
   "action.cancel": "Cancel",
   "action.takeServer": "Take server version",
-  "action.overwrite": "Overwrite",
+  "action.transfer": "Transfer my changes",
   "action.remove": "Remove",
   "action.showNew": "New rows — show",
   "action.refreshList": "The list changed — refresh",
@@ -85,6 +87,8 @@ export const en = {
     "The access key cannot be used or changed this way. Check the key and its owner.",
   "outcome.tooMuchData":
     "There is too much data to show at once. Narrow the filter.",
+  "outcome.keyBusy":
+    "The previous save is still running. Wait for it and try again.",
   "outcome.journalFull":
     "Too many changes are waiting. Finish or cancel them, then try again.",
   "outcome.erased":
@@ -105,6 +109,8 @@ export const uk: Record<MessageKey, string> = {
   "state.stale": "Може бути застарілим",
   "state.storeAhead":
     "Рядок змінився, відколи почалась правка. Збереження покаже конфлікт.",
+  "state.inputLost":
+    "Останнє введене не прийнято: дані змінились. Перевірте поле й введіть ще раз.",
   "state.onServer": "Зараз на сервері:",
   "state.hidden": "Доступ змінився — значення приховано, перевіряємо",
   "state.removed": "Рядок недоступний",
@@ -126,7 +132,7 @@ export const uk: Record<MessageKey, string> = {
   "action.retry": "Повторити",
   "action.cancel": "Скасувати",
   "action.takeServer": "Взяти серверне",
-  "action.overwrite": "Перезаписати",
+  "action.transfer": "Перенести мої зміни",
   "action.remove": "Прибрати",
   "action.showNew": "Є нові рядки — показати",
   "action.refreshList": "Список змінився — оновити",
@@ -175,6 +181,8 @@ export const uk: Record<MessageKey, string> = {
     "Ключ доступу не можна так використати чи змінити. Перевірте ключ і його власника.",
   "outcome.tooMuchData":
     "Даних забагато, щоб показати їх разом. Звузьте фільтр.",
+  "outcome.keyBusy":
+    "Попереднє збереження ще триває. Дочекайтеся його й повторіть.",
   "outcome.journalFull":
     "Забагато змін чекають. Завершіть або скасуйте їх і спробуйте ще раз.",
   "outcome.erased": "Зміну відкинуто до відправлення. Введіть значення знову.",

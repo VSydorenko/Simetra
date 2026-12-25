@@ -31,6 +31,13 @@ import {
   type RowScope,
 } from "./ref-search"
 
+/**
+ * The target of the value as its host knows it: {@link RefFieldProps.target},
+ * or `"reading"` — the host's own read of it is still on the way, so the field
+ * shows no key and reads nothing itself.
+ */
+export type HostTarget = RowView | null | "reading"
+
 /** Пауза в наборі, після якої текст іде в умову запиту. */
 const TYPING_PAUSE_MS = 250
 
@@ -40,7 +47,7 @@ export interface RefFieldProps extends FieldControl {
   onChange(value: string | null): void
   disabled?: boolean
   rowScope?: RowScope | null
-  target?: RowView | null
+  target?: HostTarget
   /** What stands in place of the field when the target cannot be picked. */
   shown: ReactNode
 }
@@ -63,32 +70,18 @@ function RefPicker({
   target,
   ...control
 }: Omit<RefFieldProps, "shown"> & { entry: CatalogEntry }): ReactElement {
-  const object = `${entry.kind}.${entry.name}`
-  const key = typeof value === "string" && value !== "" ? value : null
-  // Скоуп рядка уточнює право лише там, де ціль ним і звужено.
-  const right = useCan("read", object, {
-    scope:
-      attribute.ref?.crossScope !== true &&
-      rowScope?.kind === entry.scopeKindName
-        ? rowScope?.value
-        : undefined,
-  })
-  const readable = right === "allowed" || right === "server-decides"
-  // Підпис — лише з живого рядка: власної копії поле не тримає, бо вона
-  // пережила б втрату доступу.
-  const given = target != null && target.key === key ? target : undefined
-  const card = useRow({
-    object,
-    id: given === undefined && readable ? key : null,
-  })
-  const label =
-    key === null
-      ? ""
-      : // Видаленого рядка представлення не має, а порожнім поле не буває.
-        refPresentation(given ?? card.row ?? null, entry) || key
+  const { key, label, right } = useRefLabel(
+    entry,
+    attribute,
+    value,
+    rowScope,
+    target
+  )
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  // Повтор читання стоїть у переліку, а клавіатура людини — у полі.
+  const retry = useRef<(() => void) | null>(null)
   return createElement(Combobox, {
     ...control,
     inputRef: input,
@@ -103,6 +96,10 @@ function RefPicker({
       if (!next) setTyped(null)
     },
     onType: setTyped,
+    onIdleEnter: () => {
+      retry.current?.()
+      return retry.current !== null
+    },
     onChoose: (next) => {
       // Колонка NOT NULL порожнього не вміщає: вибір лишається.
       if (next === null && attribute.notNull === true) return false
@@ -118,9 +115,57 @@ function RefPicker({
           text: typed ?? "",
           right,
           input,
+          retry,
         })
       : null,
   })
+}
+
+/**
+ * The text of the chosen row of `entry`: the presentation of its live row, the
+ * key when there is no such row or no right to read it, and an empty text while
+ * the row is being read.
+ */
+export function useRefLabel(
+  entry: CatalogEntry,
+  attribute: CatalogEntryAttribute,
+  value: unknown,
+  rowScope: RowScope | null | undefined,
+  target: HostTarget | undefined
+): { key: string | null; label: string; right: CanAnswer } {
+  const object = `${entry.kind}.${entry.name}`
+  const key = typeof value === "string" && value !== "" ? value : null
+  // Скоуп рядка уточнює право лише там, де ціль ним і звужено.
+  const right = useCan("read", object, {
+    scope:
+      attribute.ref?.crossScope !== true &&
+      rowScope?.kind === entry.scopeKindName
+        ? rowScope?.value
+        : undefined,
+  })
+  const readable = right === "allowed" || right === "server-decides"
+  // Підпис — лише з живого рядка: власної копії поле не тримає, бо вона
+  // пережила б втрату доступу.
+  const given =
+    target !== "reading" && target != null && target.key === key
+      ? target
+      : undefined
+  const card = useRow({
+    object,
+    id: given === undefined && readable && target !== "reading" ? key : null,
+  })
+  // Поки ціль читається, ключа людині не видно.
+  const reading =
+    given === undefined &&
+    (target === "reading" ||
+      right === "awaiting-snapshot" ||
+      (card.status === "loading" && card.row === undefined))
+  const label =
+    key === null || reading
+      ? ""
+      : // Видаленого рядка представлення не має, а порожнім поле не буває.
+        refPresentation(given ?? card.row ?? null, entry) || key
+  return { key, label, right }
 }
 
 interface MatchesProps {
@@ -130,6 +175,8 @@ interface MatchesProps {
   text: string
   /** The input of the field: the focus returns there from the list. */
   input: RefObject<HTMLInputElement | null>
+  /** What `Enter` in the input does while the matches could not be read. */
+  retry: RefObject<(() => void) | null>
 }
 
 function Matches({
@@ -156,6 +203,7 @@ function Found({
   rowScope,
   text,
   input,
+  retry,
   base,
 }: MatchesProps & {
   base: Extract<RefQuery, { state: "query" }>
@@ -204,6 +252,16 @@ function Found({
   else if (result.status !== "ready") said = "state.loading"
   // Сервер ріже сторінку лише до непорожнього префікса: порожня — це все.
   else said = "ref.noMatches"
+
+  const failed = said === "ref.failed"
+  const refresh = result.refresh
+  useEffect(() => {
+    if (!failed) return
+    retry.current = refresh
+    return () => {
+      retry.current = null
+    }
+  }, [failed, refresh, retry])
 
   return createElement(
     Fragment,

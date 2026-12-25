@@ -2,7 +2,11 @@
 import { cleanup, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { CatalogEntry, ClientCatalog } from "simetra/model"
+import {
+  catalogIndex,
+  type CatalogEntry,
+  type ClientCatalog,
+} from "simetra/model"
 import { S, org, task } from "../../data/store/__tests__/core-support"
 import { testCatalog } from "../../data/store/testing/test-runtime"
 import { CatalogProvider } from "../catalog"
@@ -14,6 +18,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// Умову `include` ці випадки не судять.
+const none = catalogIndex([])
+
 describe("listQuery і вибраний скоуп", () => {
   // Ім'я виду навмисно не дорівнює імені поля: поле дає носій, а не вид.
   const scoped: CatalogEntry = { ...task, scopeKindName: "tenant" }
@@ -22,8 +29,10 @@ describe("listQuery і вибраний скоуп", () => {
 
   it("умова стоїть на носії скоупу й діє разом із where застосунку", () => {
     const selectedScope = { tenant: S }
-    expect(listQuery(scoped, { selectedScope }).where).toEqual(byScope)
-    expect(listQuery(scoped, { selectedScope, where: byTitle }).where).toEqual({
+    expect(listQuery(scoped, none, { selectedScope }).where).toEqual(byScope)
+    expect(
+      listQuery(scoped, none, { selectedScope, where: byTitle }).where
+    ).toEqual({
       and: [byScope, byTitle],
     })
   })
@@ -47,10 +56,12 @@ describe("listQuery і вибраний скоуп", () => {
     ],
     ["корінь скоупу", { ...org, scopeKindName: "tenant" }, { tenant: S }],
   ])("не звужує: %s", (_, entry, selectedScope) => {
-    expect(listQuery(entry, { selectedScope })).not.toHaveProperty("where")
-    expect(listQuery(entry, { selectedScope, where: byTitle }).where).toEqual(
-      byTitle
+    expect(listQuery(entry, none, { selectedScope })).not.toHaveProperty(
+      "where"
     )
+    expect(
+      listQuery(entry, none, { selectedScope, where: byTitle }).where
+    ).toEqual(byTitle)
   })
 })
 

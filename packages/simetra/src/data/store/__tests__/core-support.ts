@@ -68,6 +68,30 @@ export const org: CatalogEntry = catalogEntry({
 })
 export const OBJECTS = [task, org]
 
+const stateFlag = (name: string, column: string): CatalogEntryAttribute => ({
+  ...{ name, column, type: "Boolean" as const },
+  ...{ required: false, insert: false, update: false },
+})
+/**
+ * Завдання з проведенням і повторним відкриттям. Журнал читає факти каталогу,
+ * а не вид, тож вид лишається той самий, що в інших тестах.
+ */
+export const postedTask: CatalogEntry = catalogEntry({
+  attributes: [
+    ...task.attributes,
+    stateFlag("posted", "posted"),
+    stateFlag("deletionMark", "deletion_mark"),
+  ],
+  operationFacts: {
+    create: { right: "create" },
+    update: { right: "update" },
+    markDeletion: { right: "markDeletion" },
+    post: { right: "post" },
+    unpost: { right: "unpost", reopen: true },
+  },
+})
+export const POSTING_OBJECTS = [postedTask, org]
+
 /**
  * A nullable `Integer` sort field: of the task fields only the required `title`
  * sorts otherwise, so a view that needs `NULL` in its order takes this one.
