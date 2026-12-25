@@ -292,7 +292,7 @@ describe("the plan of a user over an adopted table", () => {
         await env.owner.query(statement)
       await env.owner.query("ANALYZE public.bench")
       const bounded = await explain()
-      await env.owner.query("DROP POLICY bench_agent ON public.bench")
+      await env.owner.query("DROP POLICY bench_act_closed ON public.bench")
       return { bounded, free: await explain() }
     } finally {
       await env.owner.query("ROLLBACK")

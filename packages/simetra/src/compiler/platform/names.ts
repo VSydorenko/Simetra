@@ -34,7 +34,6 @@ export const CURRENT_PIN_FUNCTION: QualifiedName = {
 export const CURRENT_PIN = `(SELECT ${quoteIdent(CURRENT_PIN_FUNCTION.schema)}.${quoteIdent(CURRENT_PIN_FUNCTION.name)}())`
 
 /**
-/**
  * Сесія з claim `act` — агент від імені користувача (ADR-0055): одна умова для
  * ядер, політик, запобіжників і функцій запрошень та ключів. Приведення
  * `::text` — форма, у якій вираз друкує каталог (`pg_get_expr`): політику

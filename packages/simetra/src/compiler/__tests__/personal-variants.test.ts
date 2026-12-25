@@ -775,7 +775,7 @@ describe("personalVariants role: generated SQL", () => {
     const result = await compileVariants()
     expect(errors(result)).toEqual([])
     const condition =
-      "(SELECT NOT coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ? 'act', false))"
+      "(SELECT NOT coalesce(nullif(current_setting('request.jwt.claims'::text, true), ''::text)::jsonb ? 'act'::text, false))"
     expect(policiesOf(result.model!)).toEqual([
       `CREATE POLICY personal_variants_act_closed ON public.personal_variants AS RESTRICTIVE FOR ALL TO simetra_command, simetra_user USING (${condition}) WITH CHECK (${condition});`,
     ])

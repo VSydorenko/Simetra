@@ -513,6 +513,7 @@ const refusal = (object: ObjectRef) => ({
 const SUBORDINATE = {
   code: "command.forbidden",
   reason: "subordinate",
+  operation: "markDeletion",
   fate: "not_applied",
 }
 
@@ -636,7 +637,7 @@ describe.each(["anonymous", "command", "user"] as const)(
       expect(await as(VAULT_SQL.insert)).toEqual({
         code: "42501",
         message:
-          'new row violates row-level security policy "vault_agent" for table "vault"',
+          'new row violates row-level security policy "vault_act_closed" for table "vault"',
       })
       expect(await as(VAULT_SQL.update)).toBe(0)
       expect(await as(VAULT_SQL.delete)).toBe(0)

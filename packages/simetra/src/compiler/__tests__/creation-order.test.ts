@@ -368,7 +368,7 @@ describe("creation order", () => {
     expect(list).toEqual([
       "defaultPrivileges:simetra_owner:public:table:grant:simetra_anon:select",
       "table:public.codes",
-      "policy:public.codes.codes_agent",
+      "policy:public.codes.codes_act_closed",
       "sequence:public.a_seq",
       "view:public.v",
     ])

@@ -8,11 +8,10 @@ import {
   quoteIdent,
   type PhysicalTable,
 } from "simetra/model"
-import { policy } from "./access-units"
+import { actClosedPolicy } from "./access-units"
 import { qualified } from "./contracts"
 import { compareStrings, diagnostic, type Diagnostic } from "./diagnostics"
 import type { RenderedUnit } from "./mechanics-units"
-import { ACT_CLAIM_SQL } from "./platform/names"
 import {
   PUBLIC,
   WRITE_PRIVILEGES,
@@ -28,8 +27,10 @@ import { generatedUnit, type SqlUnit, type VerbatimUnit } from "./sql/units"
 import type { ParsedObject } from "./stages/files"
 
 /**
- * Ролі, через які сесія дістає таблицю: запиту (користувач і гість — сесія може
- * нести `act` разом з ознакою гостя) і команд.
+ * Ролі, через які сесія дістає таблицю: запиту (користувач і гість) і команд.
+ * Гість тут є, а в політиці закритого виду його немає: гранти виду пише
+ * платформа й гостеві їх не дає, а гранти прийнятої таблиці пише застосунок.
+ * Сесія ж може нести `act` разом з ознакою гостя.
  */
 const SESSION_ROLES: readonly string[] = [
   PROVIDER_API_ROLES.anonymous,
@@ -56,17 +57,7 @@ export function adoptedLayer(
   return [
     {
       ...generatedUnit(
-        // Без `WITH CHECK`: Postgres бере `USING` і для нового рядка. Підзапит
-        // не посилається на рядок, тож умова рахується раз на запит, а не
-        // викликом на кожен рядок
-        policy(
-          makeObjectName(table.name, undefined, "agent"),
-          table,
-          "RESTRICTIVE",
-          "ALL",
-          SESSION_ROLES,
-          { using: `(SELECT NOT ${ACT_CLAIM_SQL})` }
-        ),
+        actClosedPolicy(table, SESSION_ROLES),
         table.schema,
         parse
       ),

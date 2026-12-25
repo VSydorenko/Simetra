@@ -377,8 +377,10 @@ const ROW_LITERALS: RightsCondition[] = [
 
 describe("adopted tables: the boundary of an agent session", () => {
   // Літерал, а не `ACT_CLAIM_SQL`: зміна умови мусить бути видима
-  const boundary = (table: string, name = `${table}_agent`) =>
-    `CREATE POLICY ${name} ON public.${table} AS RESTRICTIVE FOR ALL TO simetra_anon, simetra_command, simetra_user USING ((SELECT NOT coalesce(nullif(current_setting('request.jwt.claims'::text, true), ''::text)::jsonb ? 'act'::text, false)));`
+  const CONDITION =
+    "((SELECT NOT coalesce(nullif(current_setting('request.jwt.claims'::text, true), ''::text)::jsonb ? 'act'::text, false)))"
+  const boundary = (table: string, name = `${table}_act_closed`) =>
+    `CREATE POLICY ${name} ON public.${table} AS RESTRICTIVE FOR ALL TO simetra_anon, simetra_command, simetra_user USING ${CONDITION} WITH CHECK ${CONDITION};`
   const policiesOf = (model: CompiledModel) =>
     model.sqlUnits.filter((u) => u.class === "policy" && u.schema === "public")
   const table = (name: string, rowLevelSecurity: string, rest = {}) => ({
@@ -417,6 +419,33 @@ describe("adopted tables: the boundary of an agent session", () => {
     )
   })
 
+  it.each([
+    ["the text of the boundary", boundary("legacy")],
+    [
+      "another text",
+      "CREATE POLICY legacy_act_closed ON public.legacy FOR SELECT TO simetra_user USING (true);",
+    ],
+  ])("the author's policy of the same name is refused: %s", async (_, sql) => {
+    const { diagnostics } = await compile(
+      await acceptDebt(
+        metaFiles({
+          "project.meta.json": project(),
+          ...table("Legacy", "enabled"),
+          "sql/public/access.sql": sql,
+        })
+      )
+    )
+    expect(
+      diagnostics.map((d) => [d.code, d.file, d.params?.identity])
+    ).toEqual([
+      [
+        "sql.unit-duplicate",
+        "sql/public/access.sql",
+        "policy:public.legacy.legacy_act_closed",
+      ],
+    ])
+  })
+
   it("a long table name is cut, not the label", async () => {
     const name = "l".repeat(63)
     const model = await compiled({
@@ -424,7 +453,7 @@ describe("adopted tables: the boundary of an agent session", () => {
       ...table("Legacy", "enabled", { physicalName: name }),
     })
     expect(policiesOf(model).map((u) => u.sql)).toEqual([
-      boundary(name, `${"l".repeat(57)}_agent`),
+      boundary(name, `${"l".repeat(52)}_act_closed`),
     ])
   })
 })
