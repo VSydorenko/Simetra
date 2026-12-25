@@ -28,7 +28,8 @@ export function CatalogProvider(props: {
   children?: ReactNode
 }) {
   const index = useMemo(
-    () => catalogIndex(props.catalog.objects),
+    // Регістри — для тексту браку: відмова називає регістр і його виміри.
+    () => catalogIndex(props.catalog.objects, props.catalog.registers),
     [props.catalog]
   )
   return createElement(
