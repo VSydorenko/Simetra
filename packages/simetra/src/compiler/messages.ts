@@ -1,4 +1,7 @@
 import {
+  GROUP_BY_MAX,
+  ORDER_BY_MAX,
+  SUM_MAX,
   OPERATOR_REASONS,
   PLATFORM_SCHEMA,
   PROVIDER_IDENTITY_SOURCES,
@@ -1385,6 +1388,63 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Flatten nested and/or/not or drop redundant conditions.",
       uk: "Сплющіть вкладені and/or/not або приберіть зайві умови.",
+    },
+  },
+  "report.source-count": {
+    en: () => "A report must have exactly one source",
+    uk: () => "Звіт має мати рівно одне джерело",
+    hint: {
+      en: "Leave one entry in sources; declare a second report for another register.",
+      uk: "Залиште в sources один запис; для іншого регістру оголосіть другий звіт.",
+    },
+  },
+  "report.rows-count": {
+    en: () => "A variant must have exactly one block of rows",
+    uk: () => "Варіант має мати рівно один блок рядків",
+    hint: {
+      en: 'Write rows as [{ "groups": [{ "field": "..." }] }]; an empty groups list gives the total only.',
+      uk: 'Пишіть rows як [{ "groups": [{ "field": "..." }] }]; порожній groups дає лише підсумок.',
+    },
+  },
+  "report.variant-empty": {
+    en: (p) =>
+      p.field === "measures"
+        ? "A variant shows no measures"
+        : "A report has no variants",
+    uk: (p) =>
+      p.field === "measures"
+        ? "Варіант не показує жодного показника"
+        : "Звіт не має жодного варіанта",
+    hint: {
+      en: "A report needs at least one variant with at least one measure: add it to variants[].measures.",
+      uk: "Звіту потрібен щонайменше один варіант зі щонайменше одним показником: додайте його в variants[].measures.",
+    },
+  },
+  "report.path-length": {
+    en: (p) =>
+      `The field takes a path through a dimension of source "${p.field ?? "?"}"`,
+    uk: (p) => `Поле бере з джерела "${p.field ?? "?"}" шлях через вимір`,
+    hint: {
+      en: 'A field names the dimension itself: write "from": { "<source>": "<dimension>" }, not a list.',
+      uk: 'Поле називає сам вимір: пишіть "from": { "<джерело>": "<вимір>" }, а не список.',
+    },
+  },
+  "report.limits": {
+    en: (p) =>
+      `A variant has too many ${p.field === "rows" ? "groups" : (p.field ?? "members")}`,
+    uk: (p) =>
+      `Варіант перевищує межу: ${p.field === "rows" ? "groups" : (p.field ?? "?")}`,
+    hint: {
+      en: `A variant takes at most ${GROUP_BY_MAX} groups, ${SUM_MAX} measures and ${ORDER_BY_MAX} order members: remove the extra ones.`,
+      uk: `Варіант приймає щонайбільше груп: ${GROUP_BY_MAX}, показників: ${SUM_MAX}, членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+    },
+  },
+  "report.duplicate": {
+    en: (p) => `"${p.name ?? "?"}" is repeated in the variant`,
+    uk: (p) => `"${p.name ?? "?"}" повторюється у варіанті`,
+    hint: {
+      en: "Measures, group fields and order members are each listed once: remove the repeated entry.",
+      uk: "Показники, поля груп і члени order називають по одному разу: приберіть повторний запис.",
     },
   },
   "form.nesting": {

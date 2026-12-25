@@ -291,6 +291,21 @@ describe("TWO_WAY_ACTIONS", () => {
       handler: { name: "h" },
     },
     { columns: [{ name: "title", type: "Text" }] },
+    {
+      sources: [
+        { name: "stock", object: { kind: "AccumulationRegister", name: "S" } },
+      ],
+      fields: [],
+      measures: [],
+      variants: [
+        {
+          name: "main",
+          period: { named: "today" },
+          rows: [{ groups: [] }],
+          measures: ["qty"],
+        },
+      ],
+    },
   ]
   const publicReads = [undefined, ...CONDITIONAL_PUBLIC_READS]
   const samples = Object.values(KIND_REGISTRY).flatMap((def) => {

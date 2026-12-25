@@ -47,6 +47,7 @@ describe("METADATA_KINDS", () => {
       "Numerator",
       "InterfaceComponent",
       "Subsystem",
+      "Report",
     ])
     expect(metadataKindSchema.options).toEqual([...METADATA_KINDS])
   })

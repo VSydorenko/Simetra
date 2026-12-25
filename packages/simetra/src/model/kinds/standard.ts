@@ -113,6 +113,8 @@ export interface StandardColumnDef {
  */
 export type ReferenceRole =
   | "attribute.ref"
+  /** Об'єкт джерела звіту (`sources[].object`). */
+  | "report.source"
   | "attribute.allowedType"
   /** `defaultValue` одиночного `Ref` на перерахування — ім'я значення. */
   | "attribute.enumDefault"

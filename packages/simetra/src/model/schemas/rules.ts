@@ -59,6 +59,12 @@ export const SCHEMA_RULES = [
   "interfaceCommand.mark",
   "interfaceCommand.standard-id",
   "interface.name-duplicate",
+  "report.source-count",
+  "report.rows-count",
+  "report.variant-empty",
+  "report.path-length",
+  "report.limits",
+  "report.duplicate",
 ] as const
 
 export type SchemaRule = (typeof SCHEMA_RULES)[number]
