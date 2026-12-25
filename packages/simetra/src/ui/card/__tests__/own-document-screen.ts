@@ -320,13 +320,18 @@ export function OwnDocumentScreen(props: OwnDocumentProps) {
   const held = entry.tabularSections.filter(({ name }) =>
     state.transferBlockedBy.has(name)
   )
+  // Та сама відмова вже стоїть біля поля чи над ТЧ: двічі її не кажемо.
+  const { error } = state
+  const placed =
+    Object.values(state.fieldErrors).some((at) => at === error) ||
+    Object.values(state.sections).some((section) => section.error === error)
   const conflict = state.state === "conflict"
   return createElement(
     "form",
     { "data-stage": state.stage, "data-state": state.state },
-    state.error === undefined
+    error === undefined || placed
       ? null
-      : createElement("p", { "data-error": "" }, refusal(state.error)),
+      : createElement("p", { "data-error": "" }, refusal(error)),
     lost === undefined
       ? null
       : createElement("p", { "data-lost": lost }, text("state.inputLost")),

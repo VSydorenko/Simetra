@@ -377,7 +377,10 @@ describe("власний екран: проблеми рядків", () => {
     expect(o.text('[data-section="lines"] [data-section-error]')).toBe(
       en["outcome.invalid"]
     )
-    expect(o.find("[data-cell-error], [data-field-error]")).toBeNull()
+    // І лише там: загальна відмова стану — та сама, двічі її не сказано.
+    expect(
+      o.find("[data-cell-error], [data-field-error], [data-error]")
+    ).toBeNull()
     // Введене ціле, і його знову можна правити.
     expect(o.shown()).toEqual([[id, "1"]])
     expect(o.locked()).toBe(false)

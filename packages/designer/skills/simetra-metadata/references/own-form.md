@@ -104,6 +104,9 @@ and does not save until it is corrected.
 | `error` | the refusal of the server, above the section: it names no line |
 | `server` | in `conflict`: the server lines beside the entered ones |
 
+The refusal of a section or of a field is the same object as `state.error`: show
+`state.error` on its own only when neither a section nor `state.fieldErrors` has it.
+
 | `blocked` | Meaning |
 | --- | --- |
 | `"root"` | a new root of a scope takes no lines: save it first |
