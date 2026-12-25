@@ -36,6 +36,7 @@ import {
   refInclude,
   refPresentation,
   rowScopeOf,
+  shownValue,
   type FieldColumn,
   type RowScope,
 } from "../fields"
@@ -130,7 +131,7 @@ function Field(props: {
   const { title } = useTexts()
   const unread = isUnread(column, draft)
   const editable = hasEditor(column, card, draft, useCatalogIndex())
-  const value = draft.values[name]
+  const value = shownValue(draft.values, name)
   // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
   const error = editable ? draft.fieldErrors[name] : undefined
   const long = isLongText(attribute)
@@ -339,7 +340,7 @@ function Section(props: {
                   cell(c),
                   createElement(FieldView, {
                     attribute: c.attribute,
-                    value: line.values[c.name],
+                    value: shownValue(line.values, c.name),
                   })
                 )
               )

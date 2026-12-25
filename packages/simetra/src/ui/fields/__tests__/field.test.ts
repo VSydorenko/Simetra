@@ -82,6 +82,19 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     expect(shown(attr(overrides), value)).toBe(expected)
   })
 
+  // Одна гілка для кожного типу й незалежно від обов'язковості: порожнє місце
+  // сказало б, що значення немає (#1467).
+  it.each<[string, Partial<CatalogEntryAttribute>]>([
+    ["перерахування", { type: "Ref", enumValues: ENUM, required: false }],
+    ["обов'язкове", { type: "Ref", enumValues: ENUM, required: true }],
+    ["масив", { type: "Ref", enumValues: ENUM, array: true }],
+    ["пара", { type: "Ref", pair: PAIR }],
+  ])("невідоме каталогу значення названо: %s", (_, overrides) => {
+    expect(shown(attr(overrides), undefined)).toBe(
+      "Unknown to this version, reload the page"
+    )
+  })
+
   it("Ref на об'єкт показує представлення цілі", () => {
     const row: RowView = {
       key: "k",

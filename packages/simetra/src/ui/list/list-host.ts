@@ -18,6 +18,7 @@ import {
   isNumeric,
   isObjectRef,
   refInclude,
+  shownValue,
   useRefsReading,
   type FieldColumn,
 } from "../fields"
@@ -217,7 +218,7 @@ export function ListRow(props: ListRowProps): ReactElement {
         },
         createElement(HostFieldView, {
           attribute: column.attribute,
-          value: row.values[column.name],
+          value: shownValue(row.values, column.name),
           target:
             entry === undefined || target === undefined
               ? undefined
