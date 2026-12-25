@@ -718,16 +718,15 @@ export const catalogKind: KindDefinition = {
   saveMode: "autosave",
   presentation: true,
   identifiedElements: presentationIdentifiedElements,
-  search: {
-    defaultFields(obj) {
-      // Поле представлення — реквізит, який вказує `mainPresentation`; якщо
-      // його вимкнено нульовою довжиною, колонки немає і поле відпадає.
-      const name =
-        (obj as Catalog).mainPresentation === "Code" ? "code" : "description"
-      return standardColumns(obj, undefined).some((c) => c.logicalName === name)
-        ? [name]
-        : []
-    },
+  search: true,
+  mainAttribute(obj) {
+    // Реквізит, який вказує `mainPresentation`; якщо його вимкнено нульовою
+    // довжиною чи без нумерації, колонки немає.
+    const name =
+      (obj as Catalog).mainPresentation === "Code" ? "code" : "description"
+    return standardColumns(obj, undefined).some((c) => c.logicalName === name)
+      ? name
+      : undefined
   },
   writePattern: "optimistic",
   conditionalPublicRead: true,

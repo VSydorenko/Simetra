@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { coreInternals } from "../core"
 import type { ViewSpec } from "../types"
-import { TASK, key, seed, settle, setup, watch } from "./core-support"
+import {
+  TASK,
+  isSection,
+  key,
+  keysIn,
+  seed,
+  settle,
+  setup,
+  watch,
+} from "./core-support"
 
 /*
  * Рядок 22 §5.14 спеки ядра: ТЧ — тримачка шапки власника. Читання ТЧ несе
@@ -155,5 +164,57 @@ describe("ROW 22: the section holds the header of its owner", () => {
     await settle()
     expect(rowOf(h)).toBeUndefined()
     expect(handle.getSnapshot().section?.lines ?? []).toEqual([])
+  })
+})
+
+/*
+ * Рядок 20 §5.14 спеки ядра: вимогу «ціль відстала від шапки» знімає й читання
+ * іншого польоту, але лише те, що покриває ключ шапки (§5.2). Вікно ключ
+ * тримає, а його наступна сторінка шапки не несе.
+ */
+describe("the header requirement of a section and a read of the window holding its owner", () => {
+  /** Вікно показує власника; ТЧ без підписника чекає читання після `hide`. */
+  async function behindHeader() {
+    const h = setup({ limits: { windowPage: 2 } })
+    seed(h.fake, 1, 4)
+    h.fake.setLines(TASK, key(1), "lines", lines)
+    const list = h.core.view({
+      kind: "window",
+      object: TASK,
+      orderBy: [{ attribute: "title", direction: "asc" }],
+    })
+    watch(list)
+    await h.core.preload(section, { ttlMs: 600_000 })
+    await settle()
+    h.core.commit((w) => w.hide(TASK, [key(1)]), h.core.token())
+    await settle()
+    expect(keysIn(list.getSnapshot())).toEqual([key(1), key(2)])
+    expect(kinds(h)).toEqual(["target-behind-header"])
+    return { h, list }
+  }
+
+  it("ROW 20: a page without the header keeps the requirement; a subscription reads the section once and lifts it", async () => {
+    const { h, list } = await behindHeader()
+    list.loadAfter()
+    await settle()
+    expect(keysIn(list.getSnapshot())).toEqual([1, 2, 3, 4].map(key))
+    expect(kinds(h)).toEqual(["target-behind-header"])
+
+    const before = h.fake.log.filter(isSection).length
+    watch(h.core.view(section))
+    await settle()
+    expect(kinds(h)).toEqual([])
+    // Далі до інтервалу перечитування читань ТЧ немає: вимога не ходить колом.
+    await vi.advanceTimersByTimeAsync(5_000)
+    await settle()
+    expect(h.fake.log.filter(isSection)).toHaveLength(before + 1)
+    expect(h.core.view(section).getSnapshot().section?.lines).toHaveLength(1)
+  })
+
+  it("ROW 20: a re-read of the whole window carries the header and lifts it", async () => {
+    const { h, list } = await behindHeader()
+    list.refresh()
+    await settle()
+    expect(kinds(h)).toEqual([])
   })
 })
