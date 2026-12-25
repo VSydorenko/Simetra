@@ -10,6 +10,7 @@ import {
   type Filter,
 } from "simetra/model"
 import type { CompiledModel } from "simetra/compiler"
+import { tableRights } from "../../src/compiler/contracts"
 import { renderDesiredState } from "simetra/schema"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { uuid } from "../../src/compiler/__tests__/helpers"
@@ -410,7 +411,7 @@ describe("translation-table indexes under RLS policy forms (ADR-0112)", () => {
       // власника (§5.3): той самий предикат, що в політиці запису «решти»
       // H2, без умови кореня команди.
       policies: async () => {
-        const rights = model.contracts.rights.find(
+        const rights = tableRights(model.contracts.rights).find(
           (c) => c.objectId === NOTICE_ID
         )!
         const main = objectTable(

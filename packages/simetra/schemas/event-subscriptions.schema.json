@@ -81,7 +81,8 @@
                   "Role",
                   "Numerator",
                   "InterfaceComponent",
-                  "Subsystem"
+                  "Subsystem",
+                  "Report"
                 ],
                 "description": "Kind of the referenced metadata object."
               },

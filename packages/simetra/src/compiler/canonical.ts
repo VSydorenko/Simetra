@@ -1,4 +1,5 @@
 import {
+  KIND_REGISTRY,
   METADATA_KINDS,
   parseExpression,
   type Expr,
@@ -152,8 +153,66 @@ function serializeObject(value: Record<string, unknown>): string {
 
 const METADATA_KIND_SET: ReadonlySet<string> = new Set(METADATA_KINDS)
 
+/**
+ * Ролі, де рядок файлу — логічне ім'я елемента, яке знімок зводить до id:
+ * колонки прийнятої таблиці й імена звіту. Імена у формулі зводить її дерево.
+ */
+const ELEMENT_NAME_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
+  ...COLUMN_NAME_ROLES,
+  "report.dimension",
+  "report.measureSource",
+  "report.resource",
+  "report.onlyBy",
+  "report.group",
+  "report.filter",
+  "report.variantMeasure",
+  "report.order",
+])
+/** Те саме для ключа об'єкта. */
+const ELEMENT_KEY_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
+  "report.fieldSource",
+])
+
 /** Індекс посилань одного файлу: pointer → посилання з нього. */
-type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
+export type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
+
+/** Індекс посилань моделі: файл → його посилання за місцем. */
+export function referencesByFile(
+  model: Pick<CompiledModel, "references">
+): ReadonlyMap<string, FileReferences> {
+  const byFile = new Map<string, Map<string, ResolvedReference[]>>()
+  for (const reference of model.references) {
+    let byPointer = byFile.get(reference.from.file)
+    if (byPointer === undefined) {
+      byPointer = new Map()
+      byFile.set(reference.from.file, byPointer)
+    }
+    const list = byPointer.get(reference.from.pointer) ?? []
+    list.push(reference)
+    byPointer.set(reference.from.pointer, list)
+  }
+  return byFile
+}
+
+/**
+ * Id цілі за місцем і роллю; `undefined` — ім'я не розв'язалось. Токен
+ * потрібен лише виразу: в одному місці там кілька посилань тієї самої ролі.
+ */
+export function targetAt(
+  refs: FileReferences,
+  pointer: string,
+  role: ReferenceRole,
+  span?: Span
+): string | undefined {
+  return refs
+    .get(pointer)
+    ?.find(
+      (r) =>
+        r.role === role &&
+        (span === undefined ||
+          (r.span?.start === span.start && r.span.end === span.end))
+    )?.to.id
+}
 
 /**
  * Знімок моделі для хешу (спека П2 §8.3): усе, що визначає БД і контракти
@@ -167,17 +226,7 @@ type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
  * цілі й так у знімку з її власним об'єктом.
  */
 export function canonicalSnapshot(model: Omit<CompiledModel, "hash">): unknown {
-  const refsByFile = new Map<string, Map<string, ResolvedReference[]>>()
-  for (const reference of model.references) {
-    let byPointer = refsByFile.get(reference.from.file)
-    if (byPointer === undefined) {
-      byPointer = new Map()
-      refsByFile.set(reference.from.file, byPointer)
-    }
-    const list = byPointer.get(reference.from.pointer) ?? []
-    list.push(reference)
-    byPointer.set(reference.from.pointer, list)
-  }
+  const refsByFile = referencesByFile(model)
   const kindById = new Map(model.objects.map((o) => [o.id, o.kind]))
   const titleById = new Map(
     model.project.scopeKinds.map((kind) => [kind.id, kind.title])
@@ -299,7 +348,8 @@ interface MovementSource {
 
 /**
  * Копія `data`: MetadataRef → `{ kind, id }` за індексом посилань, ім'я
- * колонки в ключах, індексах і FK прийнятої таблиці — id елемента; рухи
+ * колонки в ключах, індексах і FK прийнятої таблиці та імена звіту — id
+ * елемента; формули — деревом з id; рухи
  * конструктора — з id замість імен (див. `canonicalMovement`). Без перевірки
  * виду: поле `posting` так само читає стадія ідентичності.
  */
@@ -308,6 +358,9 @@ function canonicalData(
   refs: FileReferences,
   kind: MetadataKind
 ): unknown {
+  const formulas = new Map(
+    (KIND_REGISTRY[kind].formulas?.(data) ?? []).map((f) => [f.pointer, f])
+  )
   const walk = (
     value: unknown,
     path: readonly (string | number)[],
@@ -319,10 +372,20 @@ function canonicalData(
       )
     }
     if (typeof value === "string") {
-      const column = refs
-        .get(toPointer(path))
-        ?.find((r) => COLUMN_NAME_ROLES.has(r.role))
-      return column === undefined ? value : column.to.id
+      const at = toPointer(path)
+      const formula = formulas.get(at)
+      if (formula !== undefined) {
+        const parsed = parseExpression(value, formula.forms)
+        // Відмову на формулі, що не розбирається, дають перевірки звіту, а
+        // знімок лише не падає раніше за них.
+        return parsed.ok
+          ? canonicalExpr(parsed.expr, (role, token) =>
+              requiredTargetAt(refs, at, role, token)
+            )
+          : value
+      }
+      const element = refs.get(at)?.find((r) => ELEMENT_NAME_ROLES.has(r.role))
+      return element === undefined ? value : element.to.id
     }
     if (typeof value !== "object" || value === null) return value
     const pointer = toPointer(path)
@@ -351,7 +414,9 @@ function canonicalData(
         // `$schema` — шлях до JSON Schema для редактора, не модель.
         .filter(([key]) => path.length > 0 || key !== "$schema")
         .map(([key, child]) => [
-          key,
+          refs
+            .get(toPointer([...path, key]))
+            ?.find((r) => ELEMENT_KEY_ROLES.has(r.role))?.to.id ?? key,
           walk(child, [...path, key], stepRefPositions(positions, key)),
         ])
     )
@@ -375,6 +440,16 @@ function canonicalData(
   }
 }
 
+/** Те саме для знімка: модель без помилок має кожну ціль. */
+function requiredTargetAt(
+  refs: FileReferences,
+  pointer: string,
+  role: ReferenceRole,
+  span?: Span
+): string {
+  return must(targetAt(refs, pointer, role, span), `${role} at ${pointer}`)
+}
+
 /**
  * Рух конструктора з id замість імен: ТЧ-джерело — `tabularSectionId`, ключі
  * `fields` — id полів регістра, вирази — AST, де поле, ТЧ і агрегат несуть id
@@ -391,17 +466,7 @@ function canonicalMovement(
   const at = (...path: (string | number)[]) =>
     toPointer(["posting", "movements", index, ...path])
   const target = (pointer: string, role: ReferenceRole, span?: Span) =>
-    must(
-      refs
-        .get(pointer)
-        ?.find(
-          (r) =>
-            r.role === role &&
-            r.span?.start === span?.start &&
-            r.span?.end === span?.end
-        )?.to.id,
-      `${role} at ${pointer}`
-    )
+    requiredTargetAt(refs, pointer, role, span)
   const expression = (text: string, pointer: string) => {
     const parsed = parseExpression(text)
     // Модель існує лише без помилок, тож вираз уже розібрано стадією 1.
@@ -452,7 +517,7 @@ function canonicalMovement(
 /** Запис індексу — за роллю й токеном імені, як його поклала стадія 2. */
 type Resolve = (role: ReferenceRole, token: Span) => string
 
-function canonicalExpr(expr: Expr, resolve: Resolve): unknown {
+export function canonicalExpr(expr: Expr, resolve: Resolve): unknown {
   switch (expr.type) {
     case "field":
       return {
@@ -486,6 +551,11 @@ function canonicalExpr(expr: Expr, resolve: Resolve): unknown {
         op: expr.op,
         left: canonicalExpr(expr.left, resolve),
         right: canonicalExpr(expr.right, resolve),
+      }
+    case "name":
+      return {
+        type: "name",
+        elementId: resolve("report.formulaMeasure", expr.nameSpan),
       }
     default:
       // Літерали: усе, крім позицій.

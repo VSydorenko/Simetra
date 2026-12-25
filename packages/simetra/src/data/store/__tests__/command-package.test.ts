@@ -340,7 +340,7 @@ describe("command package: DataErrors", () => {
     expect(code(() => performableAction(ident("delete")))).toBe(
       "data.perform-delete-pending"
     )
-    for (const a of ["read", "write", "publish"])
+    for (const a of ["read", "write", "publish", "use"])
       expect(code(() => performableAction(ident(a)))).toBe(
         "data.perform-not-performable"
       )

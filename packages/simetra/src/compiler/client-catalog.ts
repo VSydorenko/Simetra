@@ -3,12 +3,14 @@ import {
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
+  type CatalogEntryReport,
   type CatalogEntrySection,
   type ClientCatalog,
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
   type RuntimeRegister,
+  type RuntimeReport,
   type RuntimeSection,
 } from "simetra/model"
 import type { CompiledModel } from "./compile"
@@ -114,6 +116,57 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   ...present("rights", r.rights),
 })
 
+// Звіт без колонок SQL, віртуальної таблиці, ознаки публічного читання й
+// описів.
+const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
+  id: r.id,
+  name: r.name,
+  ...present("title", r.title),
+  kindLabel: r.kindLabel,
+  ...present("scopeKind", r.scopeKind),
+  readHash: r.readHash,
+  sources: r.sources.map((s) => ({
+    id: s.id,
+    name: s.name,
+    register: s.register,
+  })),
+  fields: r.fields.map((f) => ({
+    id: f.id,
+    name: f.name,
+    ...present("title", f.title),
+    from: f.from.map((x) => ({ source: x.source, attribute: x.attribute })),
+  })),
+  measures: r.measures.map((m) =>
+    "formula" in m
+      ? {
+          id: m.id,
+          name: m.name,
+          ...present("title", m.title),
+          formula: m.formula,
+          ...present("scale", m.scale),
+        }
+      : {
+          id: m.id,
+          name: m.name,
+          ...present("title", m.title),
+          source: m.source,
+          resource: m.resource,
+          value: m.value,
+          ...present("onlyBy", m.onlyBy),
+        }
+  ),
+  variants: r.variants.map((v) => ({
+    id: v.id,
+    name: v.name,
+    ...present("title", v.title),
+    period: v.period,
+    rows: v.rows,
+    measures: v.measures,
+    ...present("filters", v.filters),
+    ...present("order", v.order),
+  })),
+})
+
 /**
  * The client catalog: each entry of the runtime catalog projected onto the
  * shared part, in the runtime order, and the `interface` section of the model
@@ -138,6 +191,7 @@ export function buildClientCatalog(
     ...present("roles", runtime.roles),
     ...present("rightsSets", runtime.rightsSets),
     ...present("registers", runtime.registers?.map(registerOf)),
+    ...present("reports", runtime.reports?.map(reportOf)),
     objects,
     ...present("interface", interfaceSection(model, runtime.objects)),
   } satisfies ClientCatalog)

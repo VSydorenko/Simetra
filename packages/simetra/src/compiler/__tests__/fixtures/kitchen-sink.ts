@@ -1259,6 +1259,104 @@ export function kitchenSink(): Map<string, string> {
     numerator: ref("Numerator", "Orders"),
   }
 
+  // Звіт із кожним необов'язковим полем і обома гілками показника й періоду.
+  // Описів джерела схема не приймає; `id` беруться останніми, щоб не зсунути
+  // решту фікстури.
+  const caption = (name: string) => ({
+    title: text(name),
+    description: text(name),
+  })
+  const stockFlow = {
+    ...schemaHint("Report"),
+    id: id(),
+    kind: "Report",
+    name: "StockFlow",
+    kindLabel: "stock_flow",
+    scope: "org",
+    ...caption("StockFlow"),
+    sources: [
+      {
+        id: id(),
+        name: "stock",
+        object: ref("AccumulationRegister", "Stock"),
+      },
+    ],
+    fields: [
+      // Без назви: її дає вимір.
+      { id: id(), name: "item", from: { stock: "item" } },
+      {
+        id: id(),
+        name: "company",
+        ...caption("company"),
+        from: { stock: "org" },
+      },
+    ],
+    measures: [
+      {
+        id: id(),
+        name: "opening",
+        source: "stock",
+        resource: "qty",
+        value: "opening",
+      },
+      {
+        id: id(),
+        name: "closing",
+        ...caption("closing"),
+        source: "stock",
+        resource: "qty",
+        value: "closing",
+        onlyBy: ["item"],
+      },
+      {
+        id: id(),
+        name: "growth",
+        ...caption("growth"),
+        formula: "(closing - opening) / -opening * 100",
+        scale: 2,
+      },
+    ],
+    variants: [
+      {
+        id: id(),
+        name: "main",
+        ...caption("main"),
+        period: { named: "thisMonth" },
+        rows: [{ groups: [{ field: "company" }, { field: "item" }] }],
+        measures: ["opening", "closing", "growth"],
+        // Відбір кожної форми на верхньому рівні: ратчет читає шлях даних, а
+        // вкладений вузол дав би інший шлях.
+        filters: [
+          {
+            where: {
+              attribute: "company",
+              op: "eq",
+              value: "00000000-0000-4000-8000-000000000001",
+            },
+          },
+          { where: { and: [{ attribute: "item", op: "isNull" }] } },
+          {
+            where: {
+              or: [
+                { attribute: "item", op: "isNull" },
+                { attribute: "company", op: "isNull" },
+              ],
+            },
+          },
+          { where: { not: { attribute: "company", op: "isNull" } } },
+        ],
+        order: [{ by: "closing", direction: "desc" }],
+      },
+      {
+        id: id(),
+        name: "range",
+        period: { from: "2026-01-01", to: null },
+        rows: [{ groups: [] }],
+        measures: ["opening"],
+      },
+    ],
+  }
+
   const entries: Record<string, unknown> = {
     "project.meta.json": project,
     "catalogs/Organization/Organization.meta.json": organization,
@@ -1275,6 +1373,7 @@ export function kitchenSink(): Map<string, string> {
     "enumerations/Color/Color.meta.json": color,
     "information-registers/Prices/Prices.meta.json": prices,
     "accumulation-registers/Stock/Stock.meta.json": stock,
+    "reports/StockFlow/StockFlow.meta.json": stockFlow,
     "pg-enums/Mood/Mood.meta.json": mood,
     "custom-tables/Ledger/Ledger.meta.json": ledger,
     "custom-tables/LedgerTag/LedgerTag.meta.json": ledgerTag,

@@ -653,7 +653,9 @@ function checkCarrierCopies(
   carriers: CarrierContext,
   bindings: ModelStageResult["bindings"]
 ): Diagnostic[] {
-  if (KIND_REGISTRY[object.kind].registerKeys !== undefined) return []
+  const def = KIND_REGISTRY[object.kind]
+  // Вид без сховища (звіт) носіїв не має, тож і копій.
+  if (def.registerKeys !== undefined || def.materializes === "none") return []
   const objectId = must(object.id)
   const main = must(mainTableOf(carriers.physical, objectId))
   const owner = { schema: main.schema, name: main.name }

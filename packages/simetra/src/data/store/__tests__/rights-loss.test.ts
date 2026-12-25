@@ -296,6 +296,9 @@ describe("a replaced rights snapshot", () => {
     await settle()
     const stale = { status: "ready", isStale: true, rows: [] }
     expect(handle.getSnapshot()).toMatchObject(stale)
+    // Втрата права такий вигляд минає, тож рядків у ньому вже не мусить бути.
+    expect(views(h)).toHaveLength(1)
+    expect(heldRows(h)).toEqual([])
     const before = reads(h)
     await loseRows(core, fake)
     expect(handle.getSnapshot()).toMatchObject(stale)

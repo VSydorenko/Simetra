@@ -17,8 +17,9 @@ import {
   type Contracts,
   type MembershipContract,
   type RightsAction,
-  type RightsContract,
+  type TableRightsContract,
   type UsersContract,
+  tableRights,
 } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
 import { CURRENT_USER_FUNCTION } from "../platform/names"
@@ -97,7 +98,9 @@ export function buildEffectsUnits(
   parse: SqlParser
 ): SqlUnit[] {
   if (!hasRightsFunctions(contracts)) return []
-  const rightsById = new Map(contracts.rights.map((c) => [c.objectId, c]))
+  const rightsById = new Map(
+    tableRights(contracts.rights).map((c) => [c.objectId, c])
+  )
   const current: CreationNode = {
     type: "unit",
     identity: functionIdentity(
@@ -467,7 +470,7 @@ function updateChecks(
 
 /** `ELSIF`-ланцюг за дією контексту; невідома дія — відмова. */
 function actionChain(
-  rights: RightsContract,
+  rights: TableRightsContract,
   table: PhysicalTable,
   branch: (action: RightsAction) => string[]
 ): string[] {
@@ -553,7 +556,7 @@ function immutableChecks(table: PhysicalTable, columns: readonly string[]) {
  * A змінювала б колонки переходів B. Кореневий — DML і шапка дії контексту.
  */
 function mainBody(
-  rights: RightsContract,
+  rights: TableRightsContract,
   table: PhysicalTable,
   key: string,
   attributeCase: AttributeCase,
@@ -721,7 +724,7 @@ function sectionCheck(
  * живого документа під дією без `tabularSections` не видаляється.
  */
 function sectionBody(
-  rights: RightsContract,
+  rights: TableRightsContract,
   table: PhysicalTable,
   main: PhysicalTable,
   key: string,

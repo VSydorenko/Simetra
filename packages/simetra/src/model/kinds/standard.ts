@@ -12,6 +12,7 @@ import {
 import type { SubscriptionEvent } from "../schemas/event-subscription"
 import { toSnakeCase, type AttributeCase } from "../schemas/identity"
 import type { LocalizedString } from "../schemas/localized-string"
+import type { ExprForm, Span } from "../posting"
 import type { MetadataKind } from "../schemas/metadata-kind"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { parsePublicRead, type PublicRead } from "../schemas/public-read"
@@ -124,6 +125,28 @@ export interface StandardColumnDef {
  */
 export type ReferenceRole =
   | "attribute.ref"
+  /** Об'єкт джерела звіту (`sources[].object`). */
+  | "report.source"
+  /** Джерело звіту в ключі `fields[].from`. */
+  | "report.fieldSource"
+  /** Вимір чи носій скоупу регістра у значенні `fields[].from`. */
+  | "report.dimension"
+  /** Джерело звіту в `source` показника. */
+  | "report.measureSource"
+  /** Ресурс регістра в `resource` показника. */
+  | "report.resource"
+  /** Поле звіту в `onlyBy` показника. */
+  | "report.onlyBy"
+  /** Показник звіту у формулі похідного. */
+  | "report.formulaMeasure"
+  /** Поле звіту в групі варіанта. */
+  | "report.group"
+  /** Поле звіту в листі відбору варіанта. */
+  | "report.filter"
+  /** Показник звіту в `measures` варіанта. */
+  | "report.variantMeasure"
+  /** Поле чи показник звіту в `order` варіанта. */
+  | "report.order"
   | "attribute.allowedType"
   /** `defaultValue` одиночного `Ref` на перерахування — ім'я значення. */
   | "attribute.enumDefault"
@@ -314,7 +337,34 @@ export interface FoundElementReference {
    * таблицю — #906.
    */
   model?: true
+  /**
+   * Ім'я називає елемент однієї з колекцій власника; таблиця власникові не
+   * потрібна (сам звіт її не має). Колекції, якої у виду немає, ім'я не
+   * судить: непридатний вид цілі звітує правило, що володіє посиланням на неї.
+   */
+  among?: {
+    collections: readonly string[]
+    /** Дозволено й носій скоупу власника; його логічне ім'я — ім'я виду скоупу. */
+    scopeCarrier?: true
+    /** Код діагностики невідомого імені. */
+    unknown: "report.name-unknown" | "report.field-unknown"
+  }
+  /**
+   * Токен імені в тексті за `pointer`; немає — ім'ям є весь рядок (чи ключ).
+   * Значення під ключем-посиланням несе проміжок завжди: pointer у них один,
+   * і без нього каскад не відрізнив би значення від ключа.
+   */
+  span?: Span
   role: ReferenceRole
+}
+
+/** Формула над іменами в рядку файлу. */
+export interface FoundFormula {
+  /** JSON Pointer (RFC 6901) на рядок формули. */
+  pointer: string
+  text: string
+  /** Форми, які дозволяє споживач розбору. */
+  forms: ReadonlySet<ExprForm>
 }
 
 /**
@@ -740,6 +790,17 @@ export interface KindDefinition {
    * володіє полем.
    */
   elementReferences?(obj: unknown): FoundElementReference[]
+  /**
+   * Формули файлу: канонічна форма бере їх деревом з `id` замість імен, а не
+   * текстом. Імена всередині — `elementReferences` з проміжком.
+   */
+  formulas?(obj: unknown): FoundFormula[]
+  /**
+   * The object is a report over register sources: it has no table, the report
+   * checks of the compiler judge its declaration, and its `scope` chooses who
+   * reads it rather than where its rows live.
+   */
+  report?: true
   /**
    * Посилання на іменовані елементи проєкту за логічним іменем (`access`):
    * стадія 2 резолвить їх у id елемента, тож перейменування виміру бачить

@@ -140,6 +140,25 @@ describe("actions(obj)", () => {
     }
   })
 
+  // Спека звітів §6: право на звіт не дає даних, тож ребра `read` немає.
+  it("gives a report the use action alone, without DML and without read", () => {
+    const actions = KIND_REGISTRY.Report.actions({})
+    expect(actions.map((a) => [a.name, actionRequires(a)])).toEqual([
+      ["use", []],
+    ])
+    expect(actions[0]!.effects).toEqual({
+      dml: [],
+      header: [],
+      tabularSections: false,
+    })
+    for (const def of Object.values(KIND_REGISTRY))
+      if (def.kind !== "Report")
+        expect(
+          def.actions({}).map((a) => a.name),
+          def.kind
+        ).not.toContain("use")
+  })
+
   it("rejects a requirement cycle in the closure", () => {
     expect(() =>
       closeRequires([
@@ -291,6 +310,21 @@ describe("TWO_WAY_ACTIONS", () => {
       handler: { name: "h" },
     },
     { columns: [{ name: "title", type: "Text" }] },
+    {
+      sources: [
+        { name: "stock", object: { kind: "AccumulationRegister", name: "S" } },
+      ],
+      fields: [],
+      measures: [],
+      variants: [
+        {
+          name: "main",
+          period: { named: "today" },
+          rows: [{ groups: [] }],
+          measures: ["qty"],
+        },
+      ],
+    },
   ]
   const publicReads = [undefined, ...CONDITIONAL_PUBLIC_READS]
   const samples = Object.values(KIND_REGISTRY).flatMap((def) => {

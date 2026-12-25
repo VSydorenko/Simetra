@@ -33,7 +33,8 @@ export interface IncludeStep {
  * thrown before any request.
  */
 export function includeSteps(
-  entry: CatalogEntry,
+  // Регістр дає сюди колонки свого джерела.
+  entry: Pick<CatalogEntry, "kind" | "name" | "attributes">,
   index: CatalogIndex,
   include: readonly string[] | undefined
 ): readonly IncludeStep[] {

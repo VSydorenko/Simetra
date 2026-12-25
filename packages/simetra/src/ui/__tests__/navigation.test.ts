@@ -25,6 +25,7 @@ describe("навігація", () => {
     const adapter: NavigationAdapter = {
       openCard: () => {},
       openList: () => {},
+      newCard: () => undefined,
       useExitGuard: () => {},
     }
     let got: NavigationAdapter | undefined

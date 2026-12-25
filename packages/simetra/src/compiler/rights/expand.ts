@@ -143,7 +143,11 @@ function levelActions(
   switch (level.level) {
     case "scope":
       if (contract.scopeKindId === level.scopeKindId) return all
-      return contract.scopeKindId === undefined ? new Set(["read"]) : undefined
+      // Лише дії, які об'єкт має: звіт не має `read`, тож селектор
+      // `withAction: "read"` його не бере.
+      return contract.scopeKindId === undefined
+        ? new Set([...all].filter((action) => action === "read"))
+        : undefined
     case "global":
     case "everyUser":
       return contract.scopeKindId === undefined ? all : undefined

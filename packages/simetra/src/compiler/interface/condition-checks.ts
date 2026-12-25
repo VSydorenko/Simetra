@@ -12,11 +12,12 @@ import {
   type CommandError,
   type FieldDescriptor,
   type FieldInfo,
+  type Filter,
+  type FilterCondition,
   type FilterCollator,
   type ListDeclaration,
   type Presentation,
   type RuntimeObject,
-  type VisibleWhen,
 } from "simetra/model"
 import type { SourceObject } from "../compile"
 import { diagnostic, type Diagnostic } from "../diagnostics"
@@ -65,59 +66,62 @@ function valueForm(field: FieldDescriptor): Record<string, string> {
   return attribute?.pair === undefined ? {} : { form: "pair" }
 }
 
-function conditionProblems(
+/** Відмови листів дерева тим самим суддею, що й читання. */
+export function conditionProblems(
   object: SourceObject,
   fields: FieldInfo,
   collator: FilterCollator,
-  tree: VisibleWhen,
+  tree: Filter,
   pointer: string
 ): Diagnostic[] {
   // Кожен лист судиться як власна умова: форму й межі дерева вже перевірила
   // схема, тож видно кожен хибний лист, а не лише перший.
-  return conditionLeaves(tree, pointer).flatMap(({ leaf, pointer: at }) => {
-    // Обчислювач розбирає лист суворою схемою, тож дістає лише поля контракту.
-    const { attribute, op, value } = leaf
-    const refusal = refusalOf(() =>
-      compileFilter({ attribute, op, value }, fields, collator)
-    )
-    if (refusal === undefined) return []
-    const field = fieldOf(fields, leaf.attribute)
-    const params = {
-      kind: object.kind,
-      object: object.name,
-      attribute: leaf.attribute,
-      type: typeOf(field),
+  return conditionLeaves<FilterCondition>(tree, pointer).flatMap(
+    ({ leaf, pointer: at }) => {
+      // Обчислювач розбирає лист суворою схемою, тож дістає лише поля контракту.
+      const { attribute, op, value } = leaf
+      const refusal = refusalOf(() =>
+        compileFilter({ attribute, op, value }, fields, collator)
+      )
+      if (refusal === undefined) return []
+      const field = fieldOf(fields, leaf.attribute)
+      const params = {
+        kind: object.kind,
+        object: object.name,
+        attribute: leaf.attribute,
+        type: typeOf(field),
+      }
+      // `where.value.0` → `…/value/0`.
+      const path = refusal.path!.split(".").slice(1)
+      const found = `${at}/${path.join("/")}`
+      switch (path[0]) {
+        case "attribute":
+          if (refusal.reason !== "lazy") break
+          return [
+            diagnostic("interface.condition-lazy", object.file, found, params),
+          ]
+        case "op":
+          return [
+            diagnostic("interface.condition-operator", object.file, found, {
+              ...params,
+              op: leaf.op,
+              reason: refusal.reason!,
+              operators: FILTER_OPERATORS.filter((op) =>
+                filterOperatorAllowed(field.attribute ?? field, op)
+              ).join(", "),
+            }),
+          ]
+        case "value":
+          return [
+            diagnostic("interface.condition-value", object.file, found, {
+              ...params,
+              ...valueForm(field),
+            }),
+          ]
+      }
+      throw new Error(`internal: unexpected refusal at ${refusal.path}`)
     }
-    // `where.value.0` → `…/value/0`.
-    const path = refusal.path!.split(".").slice(1)
-    const found = `${at}/${path.join("/")}`
-    switch (path[0]) {
-      case "attribute":
-        if (refusal.reason !== "lazy") break
-        return [
-          diagnostic("interface.condition-lazy", object.file, found, params),
-        ]
-      case "op":
-        return [
-          diagnostic("interface.condition-operator", object.file, found, {
-            ...params,
-            op: leaf.op,
-            reason: refusal.reason!,
-            operators: FILTER_OPERATORS.filter((op) =>
-              filterOperatorAllowed(field.attribute ?? field, op)
-            ).join(", "),
-          }),
-        ]
-      case "value":
-        return [
-          diagnostic("interface.condition-value", object.file, found, {
-            ...params,
-            ...valueForm(field),
-          }),
-        ]
-    }
-    throw new Error(`internal: unexpected refusal at ${refusal.path}`)
-  })
+  )
 }
 
 // Порядок судиться списком цілком: місце ключа й кількість реквізитів — теж

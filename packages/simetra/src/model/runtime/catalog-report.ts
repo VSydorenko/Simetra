@@ -1,0 +1,201 @@
+import { z } from "zod"
+import { localizedStringSchema } from "../schemas/localized-string"
+import { jsonScalarSchema } from "../schemas/value-type"
+import {
+  FILTER_OPERATORS,
+  VIRTUAL_TABLE_KINDS,
+  conditionTreeSchema,
+} from "./read"
+import { reportBodyShape } from "./report"
+
+// Розділ `reports` каталогу (спека звітів §5.4): розв'язане оголошення, де
+// кожне посилання — `id`. Двигун звіту рахує лише з нього й розділу
+// `registers`; сирого файлу звіту він не бачить.
+
+/** The tree of a derived measure: arithmetic over measures named by `id`. */
+export type CatalogReportFormula =
+  | { type: "number"; value: string }
+  | { type: "name"; elementId: string }
+  | { type: "unary"; op: "-"; operand: CatalogReportFormula }
+  | {
+      type: "binary"
+      op: "+" | "-" | "*" | "/"
+      left: CatalogReportFormula
+      right: CatalogReportFormula
+    }
+
+const formulaSchema: z.ZodType<CatalogReportFormula> = z.lazy(() =>
+  z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("number"), value: z.string() }),
+    z.strictObject({ type: z.literal("name"), elementId: z.guid() }),
+    z.strictObject({
+      type: z.literal("unary"),
+      op: z.literal("-"),
+      operand: formulaSchema,
+    }),
+    z.strictObject({
+      type: z.literal("binary"),
+      op: z.enum(["+", "-", "*", "/"]),
+      left: formulaSchema,
+      right: formulaSchema,
+    }),
+  ])
+)
+
+const elementShape = {
+  id: z.guid(),
+  name: z.string(),
+  title: localizedStringSchema.optional(),
+}
+
+const sourceShape = {
+  id: z.guid(),
+  name: z.string(),
+  /** The `id` of an entry of the `registers` section. */
+  register: z.guid(),
+}
+
+const fromShape = {
+  source: z.guid(),
+  /** Logical name of the column of the source the field takes. */
+  attribute: z.string(),
+}
+
+const aggregateShape = {
+  ...elementShape,
+  source: z.guid(),
+  resource: z.guid(),
+  value: z.string(),
+  onlyBy: z.array(z.guid()).optional(),
+}
+
+const derivedShape = {
+  ...elementShape,
+  formula: formulaSchema,
+  scale: z.int().nonnegative().optional(),
+}
+
+// Значення листа відбору: скаляр, пара поліморфного поля чи перелік для `in`.
+const filterScalarSchema = z.union([
+  jsonScalarSchema,
+  z.strictObject({ type: z.string(), id: z.string() }),
+])
+
+// Відбори каталогу — своя закрита схема: каталог бачить браузер, тож значення
+// тут не `unknown`, а межі дерева вже перевірила компіляція.
+const filtersSchema = z.array(
+  z.strictObject({
+    where: conditionTreeSchema(
+      z.strictObject({
+        attribute: z.guid(),
+        op: z.enum(FILTER_OPERATORS),
+        value: z
+          .union([filterScalarSchema, z.array(filterScalarSchema)])
+          .optional(),
+      })
+    ),
+  })
+)
+
+const body = reportBodyShape(z.guid())
+
+const variantShape = {
+  ...elementShape,
+  period: body.period,
+  rows: body.rows,
+  measures: body.measures,
+  filters: filtersSchema.optional(),
+  order: body.order,
+}
+
+const reportShape = {
+  id: z.guid(),
+  name: z.string(),
+  title: localizedStringSchema.optional(),
+  /** Мітка виду: на ній тримаються гранти дії `use`. */
+  kindLabel: z.string(),
+  scopeKind: z.guid().optional(),
+  /** Hash of the shape of the result; names and titles are not in it. */
+  readHash: z.string(),
+}
+
+/** A report of the shared part of the catalog: no SQL names. */
+export const catalogEntryReportSchema = z.strictObject({
+  ...reportShape,
+  sources: z.array(z.strictObject(sourceShape)),
+  fields: z.array(
+    z.strictObject({
+      ...elementShape,
+      from: z.array(z.strictObject(fromShape)),
+    })
+  ),
+  measures: z.array(
+    z.union([z.strictObject(aggregateShape), z.strictObject(derivedShape)])
+  ),
+  /** In the declared order: the first one is the default. */
+  variants: z.array(z.strictObject(variantShape)),
+})
+
+const description = localizedStringSchema.optional()
+
+/**
+ * A report of the server catalog: the shared part plus what only the engine
+ * needs — SQL columns, the virtual table of a source and whether its register
+ * is read publicly — and the descriptions.
+ */
+export const runtimeReportSchema = catalogEntryReportSchema.extend({
+  description,
+  sources: z.array(
+    z.strictObject({
+      ...sourceShape,
+      virtualTable: z.enum(VIRTUAL_TABLE_KINDS),
+      /** Column of the virtual table that carries the scope. */
+      scopeColumn: z.string().optional(),
+      /** Public read of the register opens the source to any signed-in user. */
+      publicRead: z.literal(true).optional(),
+    })
+  ),
+  fields: z.array(
+    z.strictObject({
+      ...elementShape,
+      description,
+      from: z.array(z.strictObject({ ...fromShape, column: z.string() })),
+    })
+  ),
+  measures: z.array(
+    z.union([
+      z.strictObject({
+        ...aggregateShape,
+        description,
+        /** Column of the function of the virtual table. */
+        column: z.string(),
+      }),
+      z.strictObject({ ...derivedShape, description }),
+    ])
+  ),
+  variants: z.array(z.strictObject({ ...variantShape, description })),
+})
+
+export type CatalogEntryReport = z.infer<typeof catalogEntryReportSchema>
+export type RuntimeReport = z.infer<typeof runtimeReportSchema>
+
+/**
+ * Кожне джерело звіту називає запис розділу `registers` того самого каталогу:
+ * з нього двигун бере функцію й колонки.
+ */
+export function reportIssues(
+  reports: readonly { sources: readonly { register: string }[] }[],
+  registers: readonly { id: string }[],
+  ctx: z.RefinementCtx
+): void {
+  reports.forEach((report, r) => {
+    report.sources.forEach((source, s) => {
+      if (registers.some((register) => register.id === source.register)) return
+      ctx.addIssue({
+        code: "custom",
+        path: ["reports", r, "sources", s, "register"],
+        message: "register is not an entry of the registers section",
+      })
+    })
+  })
+}

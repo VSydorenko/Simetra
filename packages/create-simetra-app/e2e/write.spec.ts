@@ -412,6 +412,85 @@ test.describe("reference field of the card", () => {
     })
 })
 
+test.describe("a new record", () => {
+  /** Скільки рядків з цією назвою в базі: другий рядок — дубль. */
+  const countOf = async (app: App, name: string) => {
+    const [row] = await app.query<{ n: string }>(
+      "SELECT count(*) AS n FROM app.client WHERE description = $1",
+      [name]
+    )
+    return Number(row!.n)
+  }
+
+  /** Список, «Створити», порожня форма. */
+  async function openNew(
+    app: App,
+    browser: import("@playwright/test").Browser
+  ) {
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    const page = await context.newPage()
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.getByRole("button", { name: /^(Create|Створити)$/ }).click()
+    await expect(page).toHaveURL(`${app.origin}/clients/new`)
+    await expect(editor(page, "description")).toHaveValue("")
+    return { context, page }
+  }
+
+  test("create a client, land on its card, see it in the list after Back", async ({
+    app,
+    browser,
+  }) => {
+    const NAME = "B-new created"
+    const { context, page } = await openNew(app, browser)
+    try {
+      await editor(page, "description").fill(NAME)
+      await page.getByRole("button", { name: SAVE }).click()
+      await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
+      await expect(editor(page, "description")).toHaveValue(NAME)
+      expect(await countOf(app, NAME)).toBe(1)
+      await page.goBack()
+      await expect(page).toHaveURL(/\/clients\/?$/)
+      await expect(page.getByText(NAME)).toBeVisible()
+    } finally {
+      await context.close()
+      await app.query("DELETE FROM app.client WHERE description = $1", [NAME])
+    }
+  })
+
+  test("the answer is lost after the write: one record, and its card opens", async ({
+    app,
+    browser,
+  }) => {
+    const NAME = "B-new lost answer"
+    const { context, page } = await openNew(app, browser)
+    let lost = 0
+    try {
+      await page.route(
+        `**/_serverFn/${app.functionId("dataFn")}`,
+        async (route) => {
+          const body = route.request().postData()
+          if (lost > 0 || body === null || !body.includes(NAME))
+            return route.continue()
+          lost++
+          // Сервер виконав запис, а відповідь до сторінки не дійшла
+          await route.fetch()
+          await route.abort("connectionreset")
+        }
+      )
+      await editor(page, "description").fill(NAME)
+      await page.getByRole("button", { name: SAVE }).click()
+      await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
+      await expect(editor(page, "description")).toHaveValue(NAME)
+      expect(lost).toBe(1)
+      expect(await countOf(app, NAME)).toBe(1)
+    } finally {
+      await context.close()
+      await app.query("DELETE FROM app.client WHERE description = $1", [NAME])
+    }
+  })
+})
+
 // Сторож виходу (спека моделі інтерфейсу §5.3). Порядок `popstate`, відкоту
 // зупиненого «Назад» і відповіді сервера доводить лише справжній браузер.
 test.describe("exit guard of the card", () => {

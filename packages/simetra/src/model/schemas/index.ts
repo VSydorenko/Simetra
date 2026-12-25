@@ -250,6 +250,23 @@ export {
   type Subsystem,
   type SubsystemItem,
 } from "./subsystem"
+export {
+  REPORT_FORMULA_FORMS,
+  reportAggregateMeasureSchema,
+  reportDerivedMeasureSchema,
+  reportFieldSchema,
+  reportMeasureSchema,
+  reportSchema,
+  reportSourceSchema,
+  reportVariantSchema,
+  type Report,
+  type ReportAggregateMeasure,
+  type ReportDerivedMeasure,
+  type ReportField,
+  type ReportMeasure,
+  type ReportSource,
+  type ReportVariant,
+} from "./report"
 
 // Debt ratchet of verbatim SQL
 export { SQL_DEBT_FILE, sqlDebtSchema, type SqlDebt } from "./sql-debt"

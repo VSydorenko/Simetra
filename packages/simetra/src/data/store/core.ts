@@ -131,6 +131,7 @@ import {
   type SubsetRegistry,
   isResult,
   resultViews,
+  resultsOf,
   targetName,
   type HeldTarget,
   type ResultHandle,
@@ -1631,7 +1632,7 @@ export function createCore(options: {
       session.commit(
         (scope) => {
           try {
-            if (results) registry.loseResults(loss, prev === undefined)
+            if (results) registry.loseResults(scope, loss, prev === undefined)
             const writer = createWriter(writerContext, scope)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
@@ -1658,11 +1659,7 @@ export function createCore(options: {
     // Завантаження тримачів у польоті перезапускаються (П12): їхня відповідь
     // рахує рядки старих прав.
     if (loads.length > 0) invalidateLoads(loads, at)
-    if (loss !== undefined) {
-      losses.notify(loss)
-      // Видимі читають зараз; решту — коли їх відкриють чи покажуть вкладку.
-      for (const s of resultViews(registry)) readRequirement(s)
-    }
+    if (loss !== undefined) tellLoss(loss)
     if (prev === undefined) {
       firstRights = {
         appliedEpoch: next.appliedEpoch,
@@ -1681,6 +1678,39 @@ export function createCore(options: {
     // `buryNarrowed` (`PairBarrier.exempts`).
     for (const o of reopened)
       session.epochs.buryObject(o.name, prev.appliedEpoch)
+  }
+
+  // Після `commit`, що прибрав рядки: споживачі чують втрату, видимі результати
+  // читають зараз, решта — коли їх відкриють чи покажуть вкладку.
+  function tellLoss(loss: RightsLoss) {
+    losses.notify(loss)
+    for (const s of resultViews(registry)) readRequirement(s)
+  }
+
+  // Відмова каналу, який клієнт тримав: право на ці регістри зникло ще до
+  // нового знімка. `fn` — решта відмови, тим самим `commit`.
+  function refuse(
+    registers: ReadonlySet<ObjectName>,
+    fn: (writer: Writer) => void
+  ) {
+    const loss: RightsLoss | undefined =
+      registers.size === 0
+        ? undefined
+        : { registers, since: session.epochs.next() }
+    if (loss !== undefined) losses.record(loss)
+    const written = session.commit(
+      (scope) => {
+        try {
+          if (loss !== undefined) registry.loseResults(scope, loss, false)
+          fn(createWriter(writerContext, scope))
+        } finally {
+          ops.sweep(scope)
+        }
+      },
+      session.token(),
+      "rights"
+    )
+    if (written && loss !== undefined) tellLoss(loss)
   }
 
   // Скоупи виду об'єкта з цих знімків.
@@ -2187,6 +2217,15 @@ export function createCore(options: {
         requirement: "value-hidden",
         site: "R10",
       }).catch((error: unknown) => log({ kind: "listener-failed", error }))
+    // Результат, що тримає сховану ціль, системного перечитування не має: йому
+    // — та сама вимога, а невидимий прочитає, коли його відкриють.
+    for (const s of resultViews(registry)) {
+      const held = [...hiddenNow].some(([name, keys]) =>
+        [...keys].some((key) => s.included.get(name)?.has(key) === true)
+      )
+      // Читає такт, замовлений цим `commit`.
+      if (held) requireConfirmation(s, session.epochs.now())
+    }
     const notify = registry.afterCommit(closing)
     // Ревізії й кеш `RowView` — лише для рядків, що є в сховищі.
     rowViews.settle(
@@ -2323,6 +2362,7 @@ export function createCore(options: {
     core.requestVersion()
     core.requestRights()
     const marked: ObjectName[] = []
+    const results = new Set<ObjectName>()
     let reads = 0
     let readViews = 0
     for (const object of fired.objects) {
@@ -2332,6 +2372,15 @@ export function createCore(options: {
       // хвилі в `markStale` не можна: `sync()` до спрацювання показує вимогу
       // приєднання, як на `main`.
       if (staleObjects.has(object)) continue
+      if (index.registerByRef.has(object)) {
+        results.add(object)
+        const shown = resultsOf(registry, object).filter((s) =>
+          isVisible(s.targetState)
+        )
+        if (shown.length > 0) reads++
+        readViews += shown.length
+        continue
+      }
       const views = activeViews(writerContext, object)
       marked.push(object)
       if (views.some((v) => v.visible)) {
@@ -2357,6 +2406,20 @@ export function createCore(options: {
         for (const object of marked)
           w.markViews(object, { unconfirmedSince: since })
       }, token)
+    if (results.size > 0) requireResults(results, since)
+  }
+
+  // Подія стосується всього регістра: кожному його вигляду — вимога, а коли
+  // читати, вирішує її строк (`docs/architecture/realtime.md` «Обробка пачки об'єкта»).
+  function requireResults(registers: ReadonlySet<ObjectName>, since: number) {
+    session.commit(
+      () => {
+        for (const s of resultViews(registry))
+          if (registers.has(s.result.register)) requireConfirmation(s, since)
+      },
+      session.token(),
+      "results"
+    )
   }
 
   // Рантайм чи ядро закривається, коли транспорт відмовив назавжди (`final`).
@@ -2800,6 +2863,8 @@ export function createCore(options: {
         )
         notifyRights()
       },
+      requireResults,
+      refuse,
       requestVersion: () => core.requestVersion(),
       connectionRefused,
       liveUpdatesChanged: notifyLiveUpdates,
@@ -2840,6 +2905,7 @@ export function createCore(options: {
     // Частини, що вже стоять у черзі збирача й обмежувача, не підуть: їх
     // відмовляє той самий предикат шлюзу на скиданні й на старті задачі.
     // Власник із рядками ТЧ може не мати шапки в сховищі (`disown`).
+    if (index.registerByRef.has(name)) registry.clearResults(scope, name)
     const o = objects.get(name)
     if (o !== undefined)
       createWriter(writerContext, scope).hide(name, [
@@ -3966,6 +4032,10 @@ export function createCore(options: {
           for (const key of keys) hold(objectOf(name), key, by)
         }
       }
+      for (const s of resultViews(registry))
+        for (const [name, keys] of s.included)
+          for (const key of keys)
+            hold(objectOf(name), key, `view ${s.result.specKey}`)
       if (held > limits.viewsMax)
         out.push(`views: ${held} > ${limits.viewsMax}`)
       for (const o of objects.values()) {

@@ -6,6 +6,7 @@ import {
   type PhysicalTable,
 } from "simetra/model"
 import { compile, type CompiledModel } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import { accessContracts } from "../access-units"
 import {
   carrierBackfillStatements,
@@ -80,7 +81,7 @@ describe("conditional publicRead in the compiled model (Р-D1-8)", () => {
 
   it("puts published into the transitions, the publish actions and the header of the access contract", async () => {
     const model = await compiledRegion()
-    const rights = model.contracts.rights.find(
+    const rights = tableRights(model.contracts.rights).find(
       (c) => c.table.name === "region"
     )!
     expect(rights.transitions).toContainEqual({
@@ -132,8 +133,8 @@ describe("conditional publicRead in the compiled model (Р-D1-8)", () => {
     )!
     expect(access.published).toBeUndefined()
     // Без умови позначка не має пов'язаної колонки (Р-D1-10).
-    const markDeletion = result
-      .model!.contracts.rights.find((c) => c.table.name === "region")!
+    const markDeletion = tableRights(result.model!.contracts.rights)
+      .find((c) => c.table.name === "region")!
       .actions.find((a) => a.name === "markDeletion")!
     expect(markDeletion.effects.header).toEqual(["deletion_mark"])
     expect(markDeletion.coupled).toBeUndefined()
