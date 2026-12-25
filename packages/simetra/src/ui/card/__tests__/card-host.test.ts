@@ -1605,8 +1605,9 @@ describe("картка — закриття, сховування, несумі�
       o.wire.replies.push(
         failedWrite({
           code: "command.invalid",
-          path: "title",
-          pathKind: "attribute",
+          // Не про поле: правка поля такої відмови з показу не знімає.
+          path: "values",
+          pathKind: "structural",
           fate: "not_applied",
         })
       )

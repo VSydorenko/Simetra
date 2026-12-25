@@ -89,7 +89,7 @@ export interface Attempt {
     state: "failed" | "conflict" | "unknown",
     error: CommandError
   ): Promise<void>
-  succeed(version?: number): Promise<void>
+  succeed(version?: number, versionEpoch?: string): Promise<void>
 }
 
 export function fakeWriter() {
@@ -154,12 +154,13 @@ export function fakeWriter() {
           settle({ ok: false, error } as MutationResult)
           await settled
         },
-        async succeed(version) {
+        async succeed(version, versionEpoch) {
           const result = {
             ok: true,
             key: KEY,
             rows: [],
             writtenVersions: version === undefined ? [] : [version],
+            ...(versionEpoch === undefined ? {} : { versionEpoch }),
           } as unknown as MutationResult
           put({ id, state: "settled", result } as MutationStatus)
           settle(result)

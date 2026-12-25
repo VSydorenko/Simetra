@@ -3,11 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { writerOf, type DataWriter } from "simetra/data"
-import {
-  DataRuntimeProvider,
-  useRow,
-  useRows,
-} from "simetra/data/react"
+import { DataRuntimeProvider, useRow, useRows } from "simetra/data/react"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"

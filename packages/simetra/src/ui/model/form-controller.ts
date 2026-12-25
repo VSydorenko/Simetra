@@ -268,7 +268,9 @@ export function createFormController(ports: {
             const now = reader.getSnapshot()
             const held = Object.hasOwn(draft.fields, field)
             const { state: show } = valueShow(factsOf(now, undefined))
-            if (show !== "shown") return now.fieldWritable(field)
+            // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
+            // може відповісти `ok`, хоча приймати правку нікуди.
+            if (show !== "shown") return unseen(now.fieldWritable(field))
             if (!held) {
               const answer = now.fieldWritable(field)
               if (answer !== "ok") return answer
@@ -299,10 +301,11 @@ export function createFormController(ports: {
   }
 
   /*
-   * Нове поле, показане старішим станом, над чернеткою, чия база вже поточна:
-   * база мусить стати старою, інакше чужу зміну цього поля, якої людина не
-   * бачила, збереження мовчки затерло б. Коли база чернетки сама стара, конфлікт
-   * дасть вона.
+   * Нове поле, показане старішим станом, над чернеткою з новішою базою: база
+   * мусить стати старшою, інакше чужу зміну цього поля, якої людина не бачила,
+   * збереження мовчки затерло б. Судити базу за рядком сховища не можна: рядок
+   * міг підняти власний запис, відповідь якого ще летить. Рядок лише каже, що
+   * показана пара вже не поточна: між епохами «новіша» не має напряму.
    */
   function keepSeen(
     seen: ReturnType<typeof draftBase>,
@@ -314,7 +317,7 @@ export function createFormController(ports: {
       row !== undefined &&
       "version" in row &&
       rowNewerThanBase(row, seen) &&
-      !rowNewerThanBase(row, draft.base)
+      rowNewerThanBase(draft.base, seen)
     )
       apply({ type: "rebase", base: seen })
   }

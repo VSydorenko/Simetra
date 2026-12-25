@@ -232,7 +232,10 @@ export interface DraftView {
    * with a `path` from the server.
    */
   readonly fieldErrors: Readonly<Record<string, CommandError>>
-  /** The refusal of the last save, when it has one. */
+  /**
+   * The refusal of the last save, when it has one; none once the field it is
+   * about was edited after that save.
+   */
   readonly error?: CardWriteError
   /** «Save» is allowed now. */
   readonly canSave: boolean
@@ -318,12 +321,16 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     if (error !== undefined) codecErrors[name] = error
   // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
   // Правка після спроби знімає проблему поля з показу: сервер судив не її.
+  const field =
+    failure?.code === "command.invalid" && failure.pathKind === "attribute"
+      ? failure.path
+      : undefined
+  const corrected =
+    field !== undefined && (draft.fields[field]?.revision ?? 0) > draft.sent
   const serverErrors =
-    failure?.code === "command.invalid" &&
-    failure.pathKind === "attribute" &&
-    (draft.fields[failure.path]?.revision ?? 0) <= draft.sent
-      ? { [failure.path]: failure }
-      : {}
+    field === undefined || failure?.code !== "command.invalid" || corrected
+      ? {}
+      : { [field]: failure }
 
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
@@ -362,7 +369,9 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
       shown === undefined ? {} : { ...shown.values, ...draftValues(draft) },
     edited,
     fieldErrors: shown === undefined ? {} : { ...serverErrors, ...codecErrors },
-    ...(shown === undefined || failure === undefined ? {} : { error: failure }),
+    ...(shown === undefined || failure === undefined || corrected
+      ? {}
+      : { error: failure }),
     canSave,
     // У `saving` версію міг підняти власний запис; `conflict` каже це сам.
     storeAhead: newer && state !== "conflict" && state !== "saving",

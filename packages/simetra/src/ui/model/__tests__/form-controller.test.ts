@@ -62,6 +62,10 @@ async function conflicted() {
   return o
 }
 
+/** Рядок версії `version` в епосі версій `versionEpoch`. */
+const inEpoch = (version: number, versionEpoch: string) =>
+  snapshot({ ...live(version), versionEpoch } as RowView, { versionEpoch })
+
 describe("введення", () => {
   it("кілька змін — один перехід і одне сповіщення; відповідь — на кожну", () => {
     const { reader, form, heard } = opened()
@@ -122,6 +126,28 @@ describe("введення", () => {
     })
   })
 
+  it("власний запис уже показано, а відповідь ще летить: нове поле зі стану v1 відсуває базу", async () => {
+    const { reader, writer, form } = opened()
+    const seen = form.getState()
+    reader.show(snapshot(live(2)))
+    type(form, "title", "a")
+    form.save()
+    reader.show(snapshot(live(3)))
+    expect(seen.change([{ field: "notes", value: "b" }])).toEqual(["ok"])
+    await writer.attempts[0]!.succeed(3)
+    form.save()
+    expect(writer.attempts[1]!.base).toEqual({ expectedVersion: 1 })
+  })
+
+  it("чернетка старої епохи, нове поле з поточного стану: база лишається старою", () => {
+    const { reader, form } = opened()
+    reader.show(inEpoch(5, "e"))
+    type(form, "title", "a")
+    reader.show(inEpoch(5, "f"))
+    type(form, "notes", "b")
+    expect(form.getState().base).toEqual({ version: 5, versionEpoch: "e" })
+  })
+
   it("нове поле зі стану v1 над чернеткою з базою v2: база стає v1", () => {
     const { reader, form } = opened()
     const seen = form.getState()
@@ -159,6 +185,13 @@ describe("введення", () => {
 })
 
 describe("введення зі стану без рядка", () => {
+  it("закрита форма правки не приймає й тоді, коли ядро про поле каже ok", () => {
+    const { reader, form } = opened()
+    const seen = form.getState()
+    reader.show({ ...PURGED, fieldWritable: () => "ok" })
+    expect(seen.change([{ field: "title", value: "b" }])).toEqual(["stale-row"])
+  })
+
   it("рядок повернувся, а стан ще той: відмова значенням, чернетка порожня", () => {
     const { reader, form } = opened()
     reader.show(snapshot(HIDDEN))
@@ -189,6 +222,20 @@ describe("збереження", () => {
       base: { version: 2 },
     })
     expect(writer.attempts).toHaveLength(1)
+  })
+
+  it("база після успіху — епоха результату, а не показаного рядка чужої епохи", async () => {
+    const { reader, writer, form } = opened()
+    reader.show(inEpoch(1, "e"))
+    type(form, "title", "a")
+    form.save()
+    type(form, "title", "b")
+    reader.show(inEpoch(2, "f"))
+    await writer.attempts[0]!.succeed(2, "e")
+    expect(form.getState()).toMatchObject({
+      base: { version: 2, versionEpoch: "e" },
+      storeAhead: true,
+    })
   })
 
   it("успіх без версії запису (нічого не змінено) бази не рухає", async () => {
@@ -276,8 +323,10 @@ describe("проблема поля", () => {
     expect(form.getState().fieldErrors).toEqual({ title: problem })
     type(form, "notes", "c")
     expect(form.getState().fieldErrors).toEqual({ title: problem })
+    expect(form.getState().error).toEqual(problem)
     type(form, "title", "good")
     expect(form.getState().fieldErrors).toEqual({})
+    expect(form.getState().error).toBeUndefined()
     form.save()
     await writer.attempts[1]!.refuse("failed", problem)
     expect(form.getState().fieldErrors).toEqual({ title: problem })
