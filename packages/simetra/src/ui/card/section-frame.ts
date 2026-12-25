@@ -1,4 +1,11 @@
-import { createElement, type ReactElement, type ReactNode } from "react"
+import {
+  createElement,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from "react"
 import { useTargets, type RowView } from "simetra/data/react"
 import type { CatalogEntrySection } from "simetra/model"
 import { useCatalogIndex } from "../catalog"
@@ -21,19 +28,23 @@ export function SectionBox(props: {
   section: CatalogEntrySection
   /** The id of the heading: it names the table. */
   headingId: string
+  /** Gets the element of the section. */
+  place?: Ref<HTMLDivElement>
+  onFocus?(event: FocusEvent): void
+  onKeyDown?(event: KeyboardEvent): void
   children?: ReactNode
 }): ReactElement {
-  const { object, section, headingId, children } = props
+  const { object, section, headingId, place, onFocus, onKeyDown } = props
   const { title } = useTexts()
   return createElement(
     "div",
-    { className: "simetra-card__section" },
+    { ref: place, className: "simetra-card__section", onFocus, onKeyDown },
     createElement(
       "h2",
       { id: headingId, className: "simetra-card__section-title" },
       title(`catalog.${object}.${section.name}`, section.title, section.name)
     ),
-    children
+    props.children
   )
 }
 
@@ -55,20 +66,23 @@ export function SectionTable(props: {
   columns: readonly FieldColumn[]
   /** The lines are entered: a cell before and a cell after the columns. */
   entry?: boolean
+  /** Every column is reached through the controls: the frame is no stop of Tab. */
+  controls?: boolean
   /** The rows of the body. */
   children?: ReactNode
 }): ReactElement {
-  const { object, section, headingId, columns, entry, children } = props
+  const { object, section, headingId, columns, entry, controls } = props
   const { title } = useTexts()
   // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
   // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
-  // видимі колонки.
+  // видимі колонки. Контрол же прокручує рамку до себе сам, і зупинка на ній
+  // була б зайвою; фокус рамка приймає й тоді.
   return createElement(
     "div",
     {
       role: "region",
       "aria-labelledby": headingId,
-      tabIndex: 0,
+      tabIndex: controls === true ? -1 : 0,
       className: "simetra-card__table-box",
     },
     createElement(
@@ -106,7 +120,7 @@ export function SectionTable(props: {
           entry === true ? createElement("td") : null
         )
       ),
-      createElement("tbody", null, children)
+      createElement("tbody", null, props.children)
     )
   )
 }

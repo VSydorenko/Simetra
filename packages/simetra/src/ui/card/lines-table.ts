@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  type KeyboardEvent,
   type ReactElement,
 } from "react"
 import { isUnknownValue } from "simetra/data"
@@ -34,6 +35,7 @@ import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
+import { useReturnFocus } from "../return-focus"
 import {
   SectionBox,
   SectionTable,
@@ -42,6 +44,58 @@ import {
   useLineTargets,
 } from "./section-frame"
 import { ValueBox } from "./value-box"
+
+/** A control of the table by the line and its marker, never by its place. */
+interface Spot {
+  /** The key of the line; none — the control stands under the table. */
+  readonly rowId?: string | undefined
+  /** `field` — the editor of a column, `do` — a button. */
+  readonly by: "field" | "do"
+  readonly name: string
+}
+
+const ADD: Spot = { by: "do", name: "addLine" }
+
+const rowKeyOf = (element: Element) =>
+  element.closest<HTMLElement>("[data-line-key]")?.dataset.lineKey
+
+function spotOf(element: Element): Spot | undefined {
+  const marked = element.closest<HTMLElement>("[data-field], [data-do]")
+  if (marked === null) return undefined
+  const { field, do: act } = marked.dataset
+  const rowId = rowKeyOf(marked)
+  return field === undefined
+    ? { rowId, by: "do", name: act! }
+    : { rowId, by: "field", name: field }
+}
+
+const elementAt = (section: Element | null, { rowId, by, name }: Spot) =>
+  [...(section?.querySelectorAll<HTMLElement>(`[data-${by}]`) ?? [])].find(
+    (one) => one.dataset[by] === name && rowKeyOf(one) === rowId
+  )
+
+/**
+ * Whether `Enter` belongs to the table: it was pressed in a one-line input of
+ * a cell, and the input has no use of its own for it.
+ */
+// Перелік дозволеного: кнопка, перемикач, багаторядковий текст і пункт списку
+// в порталі, чиї події React веде сюди ж, вживають Enter самі.
+function isFreeEnter(event: KeyboardEvent): boolean {
+  const { key, target, nativeEvent } = event
+  return (
+    key === "Enter" &&
+    !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) &&
+    // Затиснута клавіша додавала б рядок за рядком.
+    !event.repeat &&
+    // Enter, що завершує набір IME, Safari шле вже після нього, з кодом 229.
+    !nativeEvent.isComposing &&
+    event.keyCode !== 229 &&
+    !nativeEvent.defaultPrevented &&
+    (target as Element).matches(
+      'input[data-field]:not([type="checkbox"], [aria-expanded="true"])'
+    )
+  )
+}
 
 /** What a row of the table asks for; the same object in every frame. */
 interface LineActs {
@@ -204,8 +258,11 @@ export function LinesTable(props: {
   shown: FormSection
   /** The scope of the record: it narrows the targets of the references. */
   rowScope: RowScope | null | undefined
-  /** `change` of the state on the screen; the caller tells what was not taken. */
-  change(changes: readonly FormChange[]): void
+  /**
+   * `change` of the state on the screen: whether it was taken. The caller tells
+   * what was not.
+   */
+  change(changes: readonly FormChange[]): boolean
 }): ReactElement {
   const { object, section, shown, change } = props
   const { lines, blocked, lineErrors, error } = shown
@@ -237,32 +294,113 @@ export function LinesTable(props: {
   useLayoutEffect(() => {
     now.current = { change, lines, name: section.name }
   })
-  const acts = useMemo<LineActs>(() => {
+
+  const place = useRef<HTMLDivElement>(null)
+  /** Куди стане фокус після дії над рядками; `added` — у новий рядок. */
+  const next = useRef<Spot | "added">(undefined)
+  /** Де стояв фокус, коли контрол зник; фокус тим часом на рамці таблиці. */
+  const left = useRef<Spot>(undefined)
+  const frame = () =>
+    place.current?.querySelector<HTMLElement>('[role="region"]')
+  // Перед `useReturnFocus`: фокус іде одразу на місце, а не через рамку.
+  useLayoutEffect(() => {
+    const goal = next.current
+    next.current = undefined
+    if (blocked !== undefined) return
+    const back = left.current
+    left.current = undefined
+    if (goal !== undefined) {
+      const first = columns.find(({ name }) => editable.has(name))
+      const spot =
+        goal !== "added"
+          ? goal
+          : {
+              rowId: lines.at(-1)?.key,
+              ...(first === undefined
+                ? { by: "do" as const, name: "removeLine" }
+                : { by: "field" as const, name: first.name }),
+            }
+      elementAt(place.current, spot)?.focus()
+      // Хто за час збереження пішов деінде, там і лишається.
+    } else if (back !== undefined && document.activeElement === frame())
+      elementAt(place.current, back)?.focus()
+  })
+  const onFocus = useReturnFocus((focused) => {
+    const spot = spotOf(focused)
+    return () => {
+      left.current = spot
+      return [frame()]
+    }
+  })
+
+  const acts = useMemo<LineActs & { add(): void }>(() => {
     const edit = (one: LineEditOf) =>
       now.current.change([{ section: now.current.name, ...one }])
+    const done = (spot: Spot | "added") => {
+      next.current = spot
+    }
     return {
-      enter: (rowId, attribute, value, refused) =>
+      add() {
+        if (edit({ type: "add" })) done("added")
+      },
+      enter(rowId, attribute, value, refused) {
         edit({
           type: "cell",
           rowId,
           attribute,
           value,
           ...(refused === undefined ? {} : { error: refused }),
-        }),
+        })
+      },
       move(rowId, by) {
         const rowIds = now.current.lines.map(({ key }) => key)
         const from = rowIds.indexOf(rowId)
         rowIds.splice(from, 1)
         rowIds.splice(from + by, 0, rowId)
-        edit({ type: "order", rowIds })
+        if (edit({ type: "order", rowIds }))
+          done({
+            rowId,
+            by: "do",
+            name: by === -1 ? "lineUp" : "lineDown",
+          })
       },
-      remove: (rowId) => edit({ type: "remove", rowId }),
+      remove(rowId) {
+        const { lines: before } = now.current
+        const at = before.findIndex(({ key }) => key === rowId)
+        const neighbour = before[at + 1] ?? before[at - 1]
+        // Диктор тисне кнопку, не переносячи фокуса: він може стояти в полі.
+        const focused = document.activeElement
+        const from = focused === null ? undefined : spotOf(focused)
+        if (edit({ type: "remove", rowId }))
+          done(
+            neighbour === undefined
+              ? ADD
+              : {
+                  ...(from?.rowId === rowId
+                    ? from
+                    : { by: "do", name: "removeLine" }),
+                  rowId: neighbour.key,
+                }
+          )
+      },
     }
   }, [])
 
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (
+      blocked !== undefined ||
+      !isFreeEnter(event) ||
+      rowKeyOf(event.target as Element) !== lines.at(-1)?.key
+    )
+      return
+    // Рядок додано: форма навколо картки цим Enter не відправляється.
+    event.preventDefault()
+    acts.add()
+  }
+
   return createElement(
     SectionBox,
-    { object, section, headingId },
+    { object, section, headingId, place, onFocus, onKeyDown },
     createElement(NoticeBand, {
       tone: error === undefined ? undefined : stateTone("failed"),
       code: error?.code,
@@ -292,7 +430,11 @@ export function LinesTable(props: {
     ),
     createElement(
       SectionTable,
-      { object, section, headingId, columns, entry: true },
+      {
+        ...{ object, section, headingId, columns, entry: true },
+        controls:
+          blocked === undefined && lines.length > 0 && editable.size > 0,
+      },
       lines.map((line, index) =>
         createElement(Line, {
           key: line.key,
@@ -326,10 +468,7 @@ export function LinesTable(props: {
           { className: "simetra-card__section-actions" },
           createElement(
             Button,
-            {
-              "data-do": "addLine",
-              onClick: () => change([{ section: section.name, type: "add" }]),
-            },
+            { "data-do": ADD.name, onClick: acts.add },
             createElement(Plus, { size: "1em", "aria-hidden": true }),
             message("action.addLine")
           )

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, fireEvent } from "@testing-library/react"
+import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement, type ComponentProps } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CatalogEntryAttribute } from "simetra/model"
 import { en, type FormController } from "simetra/ui/model"
-import { S, key, task } from "../../../data/store/__tests__/core-support"
+import { S, TASK, key, task } from "../../../data/store/__tests__/core-support"
 import {
   T,
   readRow,
@@ -23,6 +23,7 @@ import {
   client,
   reference,
 } from "../../__tests__/ref-targets"
+import { takeFocus } from "../focus-handover"
 import {
   CREATE_RIGHTS,
   click,
@@ -580,4 +581,361 @@ describe("таблиця рядків — швидкодія", () => {
     type(o, "title", "header")
     expect(drawn).toEqual([])
   }, 60_000)
+})
+
+/** Де стоїть фокус: `<рядок>.<колонка чи дія>` або назва місця поза рядком. */
+const focused = () => {
+  const at = document.activeElement as HTMLElement
+  if (at === document.body) return "body"
+  if (at.getAttribute("role") === "region") return "table"
+  if (at.dataset.region === "card") return "card"
+  const row = at.closest("tr")
+  const name = at.dataset.field ?? at.dataset.do ?? at.textContent
+  return row === null
+    ? name
+    : `${[...row.parentElement!.children].indexOf(row)}.${name}`
+}
+const focus = (element: HTMLElement, where: string) => {
+  act(() => element.focus())
+  expect(focused()).toBe(where)
+}
+const active = () => document.activeElement as HTMLElement
+/** Зупинки Tab у порядку DOM: jsdom фокуса клавішею не рухає. */
+const stops = (root: ParentNode = document) =>
+  [
+    ...root.querySelectorAll<HTMLElement>(
+      "input, textarea, button, [tabindex]"
+    ),
+  ].filter((one) => one.tabIndex >= 0 && one.closest("[aria-hidden]") === null)
+/** Tab, доки фокус не стане на `where`. */
+const tabTo = (where: string) => {
+  const all = stops()
+  const from = all.indexOf(active())
+  for (const one of [...all.slice(from + 1), ...all.slice(0, from + 1)]) {
+    act(() => one.focus())
+    if (focused() === where) return
+  }
+  throw new Error(`Tab не доходить до ${where}`)
+}
+/** Enter там, де фокус; кнопку він натискає, як у браузері. */
+const pressEnter = (init: KeyboardEventInit = {}) =>
+  act(async () => {
+    const at = active()
+    const free = fireEvent.keyDown(at, { key: "Enter", ...init })
+    if (free && at.tagName === "BUTTON") fireEvent.click(at, { detail: 0 })
+  })
+
+describe("таблиця рядків — клавіатура", () => {
+  it("весь шлях без миші: шапка, три рядки, перестановка, видалення, збереження", async () => {
+    const o = await open()
+    const write = (value: string) =>
+      act(() => void fireEvent.change(active(), { target: { value } }))
+    tabTo("title")
+    write("first")
+    tabTo("addLine")
+    await pressEnter()
+    expect(focused()).toBe("0.qty")
+    write("1")
+    await pressEnter()
+    expect(focused()).toBe("1.qty")
+    write("2")
+    tabTo("1.price")
+    write("2.50")
+    await pressEnter()
+    expect(focused()).toBe("2.qty")
+    write("3")
+    tabTo("0.lineDown")
+    await pressEnter()
+    expect(focused()).toBe("1.lineDown")
+    expect(o.shown("qty")).toEqual(["2", "1", "3"])
+    tabTo("2.removeLine")
+    await pressEnter()
+    expect(focused()).toBe("1.removeLine")
+    tabTo(en["action.save"])
+    await pressEnter()
+    await flush()
+    expect(o.server.rows()).toMatchObject([{ values: { title: "first" } }])
+    expect(o.server.lines()).toMatchObject([
+      { qty: 2, price: "2.50" },
+      { qty: 1 },
+    ])
+  })
+
+  it("Tab: клітинки рядка, його дії, наступний рядок, «Додати»; сама рамка — зупинка, лише доки контролів у ній немає", async () => {
+    const o = await open()
+    const section = o.c.querySelector(".simetra-card__section")!
+    const order = () =>
+      stops(section).map((one) => {
+        act(() => one.focus())
+        return focused()
+      })
+    expect(order()).toEqual(["table", "addLine"])
+    o.add("1")
+    o.add("2")
+    const parts = [
+      ...["qty", "client", "due", "price", "unit", "comment"],
+      ...["lineUp", "lineDown", "removeLine"],
+    ]
+    expect(order()).toEqual([
+      ...parts.map((part) => `0.${part}`),
+      ...parts.map((part) => `1.${part}`),
+      "addLine",
+    ])
+    o.wire.hold = true
+    click(o, "action.save")
+    expect(order()).toEqual(["table"])
+  })
+
+  const EXTRA = [
+    plain("done", { type: "Boolean" }),
+    plain("note", { type: "Text" }),
+  ]
+  const wide = () =>
+    open({
+      entry: {
+        tabularSections: [
+          catalogEntrySection({ attributes: [...ATTRIBUTES, ...EXTRA] }),
+        ],
+      },
+    })
+
+  it.each<[string, string, KeyboardEventInit]>([
+    ["не останній рядок", "0.qty", {}],
+    ["Shift", "1.qty", { shiftKey: true }],
+    ["Ctrl", "1.qty", { ctrlKey: true }],
+    ["Alt", "1.qty", { altKey: true }],
+    ["Meta", "1.qty", { metaKey: true }],
+    ["набір IME", "1.comment", { isComposing: true }],
+    ["кінець набору IME у Safari", "1.comment", { keyCode: 229 }],
+    ["затиснута клавіша", "1.qty", { repeat: true }],
+    ["багаторядковий текст", "1.note", {}],
+    ["перемикач", "1.done", {}],
+    ["кнопка переліку", "1.unit", {}],
+    ["кнопка дії", "1.lineDown", {}],
+  ])("Enter рядка не додає: %s", async (_, where, init) => {
+    const o = await wide()
+    o.add("1")
+    o.add("2")
+    tabTo(where)
+    await pressEnter(init)
+    expect(o.rows()).toHaveLength(2)
+    // Той самий екран на звичайний Enter рядок додає.
+    focus(o.at(1, "qty"), "1.qty")
+    await pressEnter()
+    expect(o.rows()).toHaveLength(3)
+  })
+
+  it("Enter, який поле вжило саме, рядка не додає; решта — додає й форми навколо не шле", async () => {
+    const o = await open()
+    o.add("1")
+    focus(o.at(0, "qty"), "0.qty")
+    active().addEventListener("keydown", (event) => event.preventDefault(), {
+      once: true,
+    })
+    await pressEnter()
+    expect(o.rows()).toHaveLength(1)
+    let free = true
+    act(() => void (free = fireEvent.keyDown(active(), { key: "Enter" })))
+    expect(o.rows()).toHaveLength(2)
+    expect(free).toBe(false)
+  })
+
+  it("Enter у відкритому переліку посилання рядка не додає, у закритому — додає", async () => {
+    const o = await open()
+    o.add("1")
+    focus(o.at(0, "client"), "0.client")
+    await act(
+      async () =>
+        void fireEvent.input(active(), {
+          target: { value: "Al" },
+          inputType: "insertText",
+        })
+    )
+    expect(active().getAttribute("aria-expanded")).toBe("true")
+    // Нічого не підсвічено: Enter поле не вживає, і подія доходить до таблиці.
+    await pressEnter()
+    expect(o.rows()).toHaveLength(1)
+    await act(async () => void fireEvent.keyDown(active(), { key: "Escape" }))
+    await o.pick(o.at(0, "client"), "Alpha")
+    expect(o.rows()).toHaveLength(1)
+    expect(o.shown("client")).toEqual(["Alpha"])
+    expect(focused()).toBe("0.client")
+    expect(active().getAttribute("aria-expanded")).toBe("false")
+    await pressEnter()
+    expect(focused()).toBe("1.qty")
+  })
+
+  it("Enter у відкритому переліку перерахування вибирає, а не додає", async () => {
+    const o = await open()
+    o.add("1")
+    await o.pickUnit(0, "box")
+    expect(o.rows()).toHaveLength(1)
+    expect(o.rows()[0]!.textContent).toContain("box")
+  })
+
+  it("недописана дата: Enter додає рядок, а поле тримає недописане й свою відмову", async () => {
+    const o = await open()
+    o.add("1")
+    const due = o.at(0, "due")
+    // jsdom не знає недописаного: `badInput` ставить тест.
+    Object.defineProperty(due, "validity", { value: { badInput: true } })
+    focus(due, "0.due")
+    await pressEnter()
+    expect(focused()).toBe("1.qty")
+    expect(o.at(0, "due")).toBe(due)
+    expect(due.getAttribute("aria-invalid")).toBe("true")
+    expect(o.enabled("action.save")).toBe(false)
+  })
+})
+
+describe("таблиця рядків — фокус після дії", () => {
+  // `press` фокуса на кнопку не ставить: так мишею тисне WebKit.
+  it("доданий рядок: його перше поле з редактором", async () => {
+    const o = await open({
+      entry: {
+        tabularSections: [
+          catalogEntrySection({
+            attributes: [...ATTRIBUTES].sort(
+              (a, b) => Number(a.insert) - Number(b.insert)
+            ),
+          }),
+        ],
+      },
+    })
+    expect(focused()).toBe("body")
+    o.press("addLine")
+    // Першою стоїть колонка, яку рахує сервер.
+    expect(o.rows()[0]!.querySelector("[data-field]")).toBe(o.at(0, "total"))
+    expect(focused()).toBe("0.qty")
+    o.press("addLine")
+    expect(focused()).toBe("1.qty")
+  })
+
+  it("жодної колонки з редактором: фокус на дії доданого рядка", async () => {
+    const o = await open({
+      entry: {
+        tabularSections: [
+          catalogEntrySection({
+            attributes: [plain("total", { type: "Integer", insert: false })],
+          }),
+        ],
+      },
+    })
+    o.press("addLine")
+    expect(focused()).toBe("0.removeLine")
+  })
+
+  it("видалений рядок: те саме місце наступного, інакше попереднього, інакше «Додати»", async () => {
+    const o = await open()
+    for (const qty of ["1", "2", "3", "4"]) o.add(qty)
+    o.press("removeLine", 1)
+    expect(o.shown("qty")).toEqual(["1", "3", "4"])
+    expect(focused()).toBe("1.removeLine")
+    // Диктор тисне кнопку, а фокус лишається в полі того самого рядка.
+    focus(o.at(1, "price"), "1.price")
+    o.press("removeLine", 1)
+    expect(o.shown("qty")).toEqual(["1", "4"])
+    expect(focused()).toBe("1.price")
+    o.press("removeLine", 1)
+    expect(focused()).toBe("0.price")
+    // Поле іншого рядка місця видаленого не каже.
+    o.add("5")
+    focus(o.at(0, "price"), "0.price")
+    o.press("removeLine", 1)
+    expect(focused()).toBe("0.removeLine")
+    o.press("removeLine", 0)
+    expect(o.rows()).toEqual([])
+    expect(focused()).toBe("addLine")
+  })
+
+  it("пересунутий рядок: та сама його кнопка, і на краю теж; край натиску не бере", async () => {
+    const o = await open()
+    for (const qty of ["1", "2", "3"]) o.add(qty)
+    focus(o.at(0, "price"), "0.price")
+    o.press("lineDown", 0)
+    expect(focused()).toBe("1.lineDown")
+    o.press("lineDown", 1)
+    expect(o.shown("qty")).toEqual(["2", "3", "1"])
+    expect(focused()).toBe("2.lineDown")
+    const edge = active()
+    expect(edge.getAttribute("aria-disabled")).toBe("true")
+    expect(edge.hasAttribute("disabled")).toBe(false)
+    await pressEnter()
+    expect(o.shown("qty")).toEqual(["2", "3", "1"])
+    expect(focused()).toBe("2.lineDown")
+    focus(o.at(0, "price"), "0.price")
+    o.press("lineUp", 2)
+    expect(o.shown("qty")).toEqual(["2", "1", "3"])
+    expect(focused()).toBe("1.lineUp")
+  })
+})
+
+describe("таблиця рядків — фокус під час збереження", () => {
+  /** Зберігає, доки фокус у клітинці: так пише сполучення клавіш. */
+  const saving = async (part: string) => {
+    const o = await open()
+    o.add("1")
+    o.add("2")
+    tabTo(part)
+    o.wire.hold = true
+    click(o, "action.save")
+    expect(o.editors()).toBe(0)
+    expect(focused()).toBe("table")
+    return o
+  }
+  const answer = async (o: Opened) => {
+    act(() => o.wire.release())
+    await flush()
+  }
+  const refuse = (o: Opened) =>
+    o.server.refuse({ code: "command.rejected", fate: "not_applied" })
+
+  it.each(["1.price", "0.unit", "1.removeLine", "addLine"])(
+    "%s: на час збереження — таблиця, після відмови — назад",
+    async (part) => {
+      const o = await saving(part)
+      refuse(o)
+      await answer(o)
+      expect(o.stage()).toBe("new")
+      expect(focused()).toBe(part)
+      // Повернено раз: далі фокус веде людина.
+      const frame = o.c.querySelector<HTMLElement>('[role="region"]')!
+      focus(frame, "table")
+      type(o, "title", "later")
+      expect(focused()).toBe("table")
+    }
+  )
+
+  it("людина пішла в шапку: після відмови фокус лишається там", async () => {
+    const o = await saving("1.price")
+    focus(o.input("title")!, "title")
+    refuse(o)
+    await answer(o)
+    expect(o.stage()).toBe("new")
+    expect(o.editors()).toBeGreaterThan(0)
+    expect(focused()).toBe("title")
+  })
+
+  it("збережено: фокус на таблиці, а картка запису забирає його на себе", async () => {
+    const o = await saving("1.price")
+    await answer(o)
+    expect(focused()).toBe("table")
+    const [object, id, how] = o.openCard.mock.lastCall as [
+      string,
+      string,
+      { still(): boolean },
+    ]
+    expect(object).toBe(TASK)
+    expect(how.still()).toBe(true)
+    cleanup()
+    expect(focused()).toBe("body")
+    const card = document.createElement("div")
+    card.tabIndex = -1
+    card.innerHTML =
+      '<div data-field-slot="title"><input data-field="title" /></div>'
+    document.body.append(card)
+    takeFocus(TASK, id, card)
+    expect(active()).toBe(card)
+    card.remove()
+  })
 })

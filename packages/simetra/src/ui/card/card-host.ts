@@ -823,8 +823,11 @@ export function CardScreen(props: {
   const refsReading = useRefsReading(card.status)
   // Відмову вводу людина мусить побачити: поле на той час уже показує інше.
   const [inputLost, setInputLost] = useState(false)
-  const change = (changes: readonly FormChange[]) =>
-    setInputLost(draft.change(changes).some((answer) => answer !== "ok"))
+  const change = (changes: readonly FormChange[]) => {
+    const taken = draft.change(changes).every((answer) => answer === "ok")
+    setInputLost(!taken)
+    return taken
+  }
   const onInput = (field: string, value: unknown, error?: CommandError) =>
     change([{ field, value, ...(error === undefined ? {} : { error }) }])
   const { error, fieldErrors } = draft
