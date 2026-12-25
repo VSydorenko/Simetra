@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import {
   COMMAND_SETTING,
   type BalanceRow,
   type CommandContext,
+  type CommandResult,
   type MetadataRef,
   type ObjectModule,
   type Operation,
@@ -69,7 +70,7 @@ type Modules = Record<string, ObjectModule<object>>
 const rt = (modules: Modules = {}, database?: CommandDatabase) =>
   runtime(env, database ?? fromPgPool(env.direct), { objectModules: modules })
 const report = () => objectOf(env, REPORT)
-const as = (name: "w" | "c" | "m" | "u") => sessionOf(env.users[name]!)
+const as = (name: "w" | "c" | "m" | "u" | "p") => sessionOf(env.users[name]!)
 const versionOf = (row: Record<string, unknown>) =>
   row[report().versionName] as number
 const lineKey = () =>
@@ -234,6 +235,68 @@ const sumOf = async (table: string, region: string) =>
       [region]
     )
   ).rows[0]!.s
+
+/**
+ * Команда від імені `c`, що чекає на рядок `d`, поки інша сесія його проводить:
+ * проведення комітиться лише тоді, коли команда вже стоїть на замку. `command`
+ * дістає версію, яку залишить проведення.
+ */
+async function whilePosting(
+  d: Doc,
+  modules: Modules,
+  command: (version: number) => Operation
+): Promise<CommandResult> {
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let reached: (version: number) => void
+  const uncommitted = new Promise<number>((resolve) => {
+    reached = resolve
+  })
+  const posting = (
+    await rt({
+      "Document.TaskReport": {
+        posting: async ({ row }) => {
+          reached(versionOf(row as Record<string, unknown>))
+          await gate
+        },
+      },
+    })
+  ).run(as("c"), op("post", d, d.version))
+  let waiting: Promise<CommandResult> | undefined
+  try {
+    const version = await Promise.race([
+      uncommitted,
+      posting.then(() => Promise.reject(new Error("posting never ran"))),
+    ])
+    expect((await stateOf(d.id)).header).toMatchObject({ posted: false })
+    let pid = 0
+    const inner = fromPgPool(env.direct)
+    const commands = await rt(modules, {
+      async connect() {
+        const client = await inner.connect()
+        const { rows } = await client.query(
+          "SELECT pg_backend_pid() AS pid",
+          []
+        )
+        pid = Number(rows[0]!.pid)
+        return client
+      },
+    })
+    waiting = commands.run(as("c"), command(version))
+    waiting.catch(() => {})
+    await withObserver(async (observer) => {
+      while (pid === 0) await new Promise((next) => setImmediate(next))
+      await waitForLock(observer, pid)
+    })
+  } finally {
+    release()
+    await Promise.allSettled([posting, waiting])
+  }
+  await posting
+  return (await waiting)!
+}
 
 /** Прихід 10 і продаж 8 на одному ключі `x`: залишок 2. */
 async function receiptAndSale() {
@@ -662,6 +725,477 @@ describe("unpost with markDeletion and the guard of a posted document (К3-12, �
   })
 })
 
+// Зміна проведеного документа перепроводить його сама
+// (`docs/architecture/posting.md` «Операції й пакет»). DB, бо рухи, підсумки,
+// версії, права й проведеність під замком судить база.
+describe("update of a posted document posts it again itself (#1449)", () => {
+  /** Тексти звіту в регістрі `ReportNote` — без лічильника, який додає запит. */
+  const notesOf = async (id: string) =>
+    (
+      await env.owner.query<{ note: string }>(
+        "SELECT split_part(note, ':', 1) AS note FROM public.report_note WHERE recorder_id = $1",
+        [id]
+      )
+    ).rows.map((r) => r.note)
+  // `ReportNote` тримає один запис на тенант: звіт з текстом, лишений
+  // проведеним, відмовив би проведенню наступного кейсу
+  afterEach(async () => {
+    const { rows } = await env.owner.query<{ id: string }>(
+      "SELECT recorder_id AS id FROM public.report_note"
+    )
+    for (const { id } of rows)
+      await (
+        await rt()
+      ).run(as("c"), op("unpost", { id }, await storedVersion(id)))
+  })
+  /** Проведений звіт на 5 годин над власним `Region`; зміна робить їх 7. */
+  async function given() {
+    const x = await region()
+    const d = await posted([line("5", x)])
+    const snapshot = async () => ({
+      ...(await stateOf(d.id)),
+      totals: await sumOf("task_hours_totals", x),
+      notes: await notesOf(d.id),
+      version: await storedVersion(d.id),
+    })
+    const before = await snapshot()
+    expect(before).toMatchObject({
+      header: { posted: true },
+      movements: [{ region_id: x, hours: "5.00" }],
+      totals: "5.00",
+      notes: [],
+    })
+    const lines = (spent: string) => [{ ...d.lines[0]!, spent }]
+    return { x, d, before, snapshot, lines }
+  }
+  const textOp = (
+    d: Pick<Doc, "id">,
+    text: string,
+    rest: Record<string, unknown> = {}
+  ) =>
+    ({
+      action: "update",
+      object: REPORT,
+      id: d.id,
+      values: { text },
+      ...rest,
+    }) as Operation
+  const seven = (x: string) => ({
+    header: { posted: true, deletion_mark: false },
+    lines: [{ spent: "7.0000" }],
+    movements: [{ region_id: x, hours: "7.00" }],
+    totals: "7.00",
+  })
+
+  it("by version: new movements and totals, posting once, one result and one change; the next save takes the version of the answer", async () => {
+    const { x, d, snapshot, lines } = await given()
+    const { calls, modules } = spy()
+    const commands = await rt(modules)
+    const done = await commands.run(as("c"), updateOp(d, lines("7"), d.version))
+    const after = await snapshot()
+    expect(after).toMatchObject(seven(x))
+    expect(calls).toEqual({ posting: 1, undoPosting: 0 })
+    expect(done.operations).toHaveLength(1)
+    const { row, previousVersion, writtenVersion } = done.operations[0]!
+    expect(previousVersion).toBe(d.version)
+    expect(writtenVersion).toBe(after.version)
+    expect(row).toMatchObject({
+      posted: true,
+      [report().versionName]: after.version,
+    })
+    expect(done.changes).toMatchObject([
+      { id: d.id, version: after.version, operation: "update" },
+    ])
+    expect(done.changes).toHaveLength(1)
+
+    const next = await commands.run(
+      as("c"),
+      updateOp(d, lines("9"), writtenVersion!)
+    )
+    expect(next.operations[0]!.previousVersion).toBe(writtenVersion)
+    expect(await snapshot()).toMatchObject({
+      header: { posted: true },
+      movements: [{ hours: "9.00" }],
+      totals: "9.00",
+      version: next.operations[0]!.writtenVersion,
+    })
+    expect(calls).toEqual({ posting: 2, undoPosting: 0 })
+  })
+
+  it("by fields: the posting takes the version of the save, not the client's stale one", async () => {
+    const { d, snapshot } = await given()
+    const commands = await rt()
+    await commands.run(
+      as("c"),
+      textOp(d, "theirs", { expectedVersion: d.version })
+    )
+    const foreign = await storedVersion(d.id)
+    expect(foreign).not.toBe(d.version)
+    const { calls, modules } = spy()
+    const done = await (
+      await rt(modules)
+    ).run(
+      as("c"),
+      textOp(d, "mine", {
+        expectedVersion: d.version,
+        expectedValues: { text: "theirs" },
+      })
+    )
+    const after = await snapshot()
+    expect(after).toMatchObject({
+      header: { posted: true },
+      notes: ["mine"],
+      totals: "5.00",
+    })
+    expect(calls).toEqual({ posting: 1, undoPosting: 0 })
+    expect(done.operations).toMatchObject([
+      { previousVersion: foreign, writtenVersion: after.version },
+    ])
+    expect(done.changes).toMatchObject([
+      { operation: "update", version: after.version },
+    ])
+  })
+
+  it("[update, update]: posted once, after the last one, from both changes", async () => {
+    const { x, d, snapshot, lines } = await given()
+    const { calls, modules } = spy()
+    const done = await (
+      await rt(modules)
+    ).run(as("c"), [updateOp(d, lines("7"), d.version), textOp(d, "second")])
+    expect(await snapshot()).toMatchObject({ ...seven(x), notes: ["second"] })
+    expect(calls).toEqual({ posting: 1, undoPosting: 0 })
+    expect(done.operations.map((o) => o.row!.posted)).toEqual([false, true])
+    expect(done.changes.map((c) => [c.operation, c.version])).toEqual(
+      done.operations.map((o) => ["update", o.writtenVersion])
+    )
+  })
+
+  // Клієнт читав чернетку: за полями застаріла версія проходить, тож
+  // проведеність видно лише з рядка під замком.
+  it("posted is judged under the lock: a document posted while the update waits for the row is posted again", async () => {
+    const x = await region()
+    const d = await draft([line("5", x)])
+    const { calls, modules } = spy()
+    const done = await whilePosting(d, modules, () =>
+      textOp(d, "waited", {
+        expectedVersion: d.version,
+        expectedValues: { text: null },
+      })
+    )
+    expect(calls).toEqual({ posting: 1, undoPosting: 0 })
+    expect(await stateOf(d.id)).toMatchObject({
+      header: { posted: true },
+      movements: [{ region_id: x, hours: "5.00" }],
+    })
+    expect(await notesOf(d.id)).toEqual(["waited"])
+    expect(done.operations[0]!.writtenVersion).toBe(await storedVersion(d.id))
+  })
+
+  /** Користувач прочитав чернетку (`read`), а інша сесія її вже провела. */
+  async function postedSince() {
+    const x = await region()
+    const read = await draft([line("5", x)])
+    await (await rt()).run(as("w"), op("post", read, read.version))
+    const snapshot = async () => ({
+      ...(await stateOf(read.id)),
+      totals: await sumOf("task_hours_totals", x),
+      notes: await notesOf(read.id),
+      version: await storedVersion(read.id),
+    })
+    const before = await snapshot()
+    expect(before).toMatchObject({
+      header: { posted: true },
+      movements: [{ region_id: x, hours: "5.00" }],
+    })
+    expect(before.version).not.toBe(read.version)
+    return { read, before, snapshot }
+  }
+
+  it("posted since the client read the draft, by version: a conflict, nothing changes", async () => {
+    const { read, before, snapshot } = await postedSince()
+    const { calls, modules } = spy()
+    expect(
+      await commandRefusal(
+        (await rt(modules)).run(
+          as("c"),
+          updateOp(read, [{ ...read.lines[0]!, spent: "7" }], read.version)
+        )
+      )
+    ).toMatchObject({
+      code: "command.conflict",
+      reason: "version",
+      currentVersion: before.version,
+      fate: "not_applied",
+    })
+    expect(calls).toEqual({ posting: 0, undoPosting: 0 })
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it("posted since the client read the draft, by fields: an untouched field is saved and posted again; a changed one is a conflict and the reopening rolls back", async () => {
+    const { read, before, snapshot } = await postedSince()
+    const { calls, modules } = spy()
+    const commands = await rt(modules)
+    const byFields = (text: string) =>
+      textOp(read, text, {
+        expectedVersion: read.version,
+        expectedValues: { text: null },
+      })
+    const done = await commands.run(as("c"), byFields("first"))
+    const saved = await snapshot()
+    expect(saved).toMatchObject({
+      header: { posted: true },
+      movements: before.movements,
+      totals: "5.00",
+      notes: ["first"],
+    })
+    expect(done.operations).toMatchObject([
+      { previousVersion: before.version, writtenVersion: saved.version },
+    ])
+    expect(calls).toEqual({ posting: 1, undoPosting: 0 })
+
+    const rec = recordingDatabase(fromPgPool(env.direct))
+    expect(
+      await commandRefusal(
+        (await rt(modules, rec.database)).run(as("c"), byFields("second"))
+      )
+    ).toMatchObject({
+      code: "command.conflict",
+      reason: "fields",
+      fate: "not_applied",
+    })
+    // Відмовляє `save`, уже після відкриття: стан нижче — справа відкату
+    const reopen = report().operations!.unpost!.reopen!.function.name
+    expect(rec.statements.some((s) => s.text.includes(`"${reopen}"(`))).toBe(
+      true
+    )
+    expect(calls).toEqual({ posting: 1, undoPosting: 0 })
+    expect(await snapshot()).toEqual(saved)
+  })
+
+  it.each<[string, (d: Doc) => Operation[], (d: Doc) => Operation[], object]>([
+    [
+      "unpost",
+      (d) => [op("unpost", d)],
+      () => [],
+      { posted: false, deletion_mark: false },
+    ],
+    [
+      "markDeletion",
+      (d) => [markOp(d)],
+      (d) => [markOp(d)],
+      { posted: false, deletion_mark: true },
+    ],
+  ])(
+    "[update, %s] is refused with nothing changed; the advised batch passes",
+    async (_, later, advised, header) => {
+      const { d, before, snapshot, lines } = await given()
+      const { calls, modules } = spy()
+      const commands = await rt(modules)
+      expect(
+        await commandRefusal(
+          commands.run(as("c"), [
+            updateOp(d, lines("7"), d.version),
+            ...later(d),
+          ])
+        )
+      ).toEqual({
+        fate: "not_applied",
+        code: "command.invalid",
+        reason: "reopen-without-post",
+        object: REPORT,
+      })
+      expect(await snapshot()).toEqual(before)
+      expect(calls).toEqual({ posting: 0, undoPosting: 0 })
+
+      await commands.run(as("c"), [
+        op("unpost", d, d.version),
+        updateOp(d, lines("7")),
+        ...advised(d),
+      ])
+      expect(await snapshot()).toMatchObject({
+        header,
+        lines: [{ spent: "7.0000" }],
+        movements: [],
+        totals: "0",
+      })
+      expect(calls).toEqual({ posting: 0, undoPosting: 1 })
+    }
+  )
+
+  it("a draft: [update, unpost] is not-posted, [update, markDeletion] marks, nothing is posted", async () => {
+    const { calls, modules } = spy()
+    const commands = await rt(modules)
+    const d = await draft([line("1", null)])
+    const changed = [{ ...d.lines[0]!, spent: "2" }]
+    expect(
+      await commandRefusal(
+        commands.run(as("c"), [
+          updateOp(d, changed, d.version),
+          op("unpost", d),
+        ])
+      )
+    ).toMatchObject({ code: "command.invalid", reason: "not-posted" })
+    await commands.run(as("c"), [updateOp(d, changed, d.version), markOp(d)])
+    expect(await stateOf(d.id)).toMatchObject({
+      header: { posted: false, deletion_mark: true },
+      lines: [{ spent: "2.0000" }],
+      movements: [],
+    })
+    expect(calls).toEqual({ posting: 0, undoPosting: 0 })
+  })
+
+  it.each([
+    ["update", "m"],
+    ["unpost", "w"],
+  ] as const)(
+    "a user without the right %s is forbidden, nothing changes",
+    async (operation, user) => {
+      const { d, before, snapshot, lines } = await given()
+      const { calls, modules } = spy()
+      const commands = await rt(modules)
+      expect(
+        await commandRefusal(
+          commands.run(as(user), updateOp(d, lines("7"), d.version))
+        )
+      ).toEqual({
+        code: "command.forbidden",
+        reason: "no-right",
+        operation,
+        fate: "not_applied",
+      })
+      expect(calls).toEqual({ posting: 0, undoPosting: 0 })
+      expect(await snapshot()).toEqual(before)
+    }
+  )
+
+  // `unpost` без `post` роль не дає, тож права розходяться на рядку: зміна
+  // віддає звіт чужій задачі, і проводити його `p` вже не сміє.
+  it("a user without the right post on the changed row is forbidden, nothing changes", async () => {
+    const task = async (assignee: string | null) => {
+      const id = randomUUID()
+      await env.owner.query(
+        "INSERT INTO public.task (id, org_id, date, assignee_id) VALUES ($1, $2, now(), $3)",
+        [id, env.users.org, assignee]
+      )
+      return id
+    }
+    const { d, snapshot, lines } = await given()
+    const commands = await rt()
+    const own = await commands.run(as("c"), {
+      ...textOp(d, "own", { expectedVersion: d.version }),
+      values: { task: await task(env.users.pMember!) },
+    } as Operation)
+    // Контроль: свій звіт `p` змінює й перепроводить
+    const { writtenVersion } = (
+      await commands.run(
+        as("p"),
+        updateOp(d, lines("6"), own.operations[0]!.writtenVersion!)
+      )
+    ).operations[0]!
+    const before = await snapshot()
+    expect(before).toMatchObject({ header: { posted: true }, totals: "6.00" })
+    const { calls, modules } = spy()
+    expect(
+      await commandRefusal(
+        (await rt(modules)).run(as("p"), {
+          ...textOp(d, "", { expectedVersion: writtenVersion }),
+          values: { task: null },
+        } as Operation)
+      )
+    ).toEqual({
+      code: "command.forbidden",
+      reason: "no-right",
+      operation: "post",
+      fate: "not_applied",
+    })
+    expect(calls).toEqual({ posting: 0, undoPosting: 0 })
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it("a rejection in posting saves nothing, keeps its reason and names post", async () => {
+    const { d, before, snapshot, lines } = await given()
+    const commands = await rt({
+      "Document.TaskReport": {
+        posting: ({ ctx }) => ctx.reject("period-closed"),
+      },
+    })
+    expect(
+      await commandRefusal(
+        commands.run(as("c"), updateOp(d, lines("7"), d.version))
+      )
+    ).toEqual({
+      code: "command.rejected",
+      reason: "period-closed",
+      operation: "post",
+      fate: "not_applied",
+    })
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it("ctx.run: an update of another posted document posts it again", async () => {
+    const { x, d, snapshot, lines } = await given()
+    const outer = await draft([line("1", null)])
+    const events: string[] = []
+    const done = await (
+      await rt({
+        "Document.TaskReport": {
+          onWrite: async ({ ctx }) => {
+            if (ctx.id === outer.id)
+              await ctx.run(updateOp(d, lines("7"), d.version) as never)
+          },
+          posting: ({ ctx }) => {
+            events.push(ctx.id)
+          },
+        },
+      })
+    ).run(as("c"), textOp(outer, "outer", { expectedVersion: outer.version }))
+    expect(events).toEqual([d.id])
+    const after = await snapshot()
+    expect(after).toMatchObject(seven(x))
+    expect(done.changes.map((c) => [c.id, c.operation, c.version])).toEqual([
+      [outer.id, "update", await storedVersion(outer.id)],
+      [d.id, "update", after.version],
+    ])
+  })
+
+  it("ctx.run: an update of the document being posted is refused through a second document too", async () => {
+    const { d: second, before, snapshot } = await given()
+    const first = await draft([line("1", null)])
+    const events: string[] = []
+    let firstVersion = 0
+    const rec = recordingDatabase(fromPgPool(env.direct))
+    const commands = await rt(
+      {
+        "Document.TaskReport": {
+          posting: async ({ ctx, row }) => {
+            events.push(ctx.id)
+            // Версія, яку залишило ядро `post`: без заборони замок її
+            // прийняв би, а не відмовив конфліктом
+            if (ctx.id === first.id)
+              firstVersion = versionOf(row as Record<string, unknown>)
+            const [next, expectedVersion] =
+              ctx.id === first.id
+                ? [second, second.version]
+                : [first, firstVersion]
+            await ctx.run(textOp(next, "nested", { expectedVersion }) as never)
+          },
+        },
+      },
+      rec.database
+    )
+    expect(
+      await commandRefusal(
+        commands.run(as("c"), op("post", first, first.version))
+      )
+    ).toEqual(IN_PROGRESS)
+    expect(events).toEqual([first.id, second.id])
+    expect(locksOf(rec.statements, second.id)).toBe(1)
+    expect(locksOf(rec.statements, first.id)).toBe(0)
+    expect(await snapshot()).toEqual(before)
+    expect(await storedVersion(first.id)).toBe(first.version)
+  })
+})
+
 // Правило 1С: позначка проведеного сама скасовує проведення
 // (`docs/architecture/posting.md` «Операції й пакет»). DB, бо рухи, підсумки,
 // права й проведеність під замком судить база.
@@ -857,57 +1391,8 @@ describe("markDeletion of a posted document unposts it itself (#1409)", () => {
   it("posted is judged under the lock: a document posted while the mark waits for the row is unposted", async () => {
     const x = await region()
     const d = await draft([line("5", x)])
-    let release = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let reached: (version: number) => void
-    const uncommitted = new Promise<number>((resolve) => {
-      reached = resolve
-    })
-    const posting = (
-      await rt({
-        "Document.TaskReport": {
-          posting: async ({ row }) => {
-            reached(versionOf(row as Record<string, unknown>))
-            await gate
-          },
-        },
-      })
-    ).run(as("c"), op("post", d, d.version))
     const { calls, modules } = spy()
-    let waiting: Promise<unknown> | undefined
-    try {
-      const version = await Promise.race([
-        uncommitted,
-        posting.then(() => Promise.reject(new Error("posting never ran"))),
-      ])
-      expect((await stateOf(d.id)).header).toMatchObject({ posted: false })
-      let pid = 0
-      const inner = fromPgPool(env.direct)
-      const commands = await rt(modules, {
-        async connect() {
-          const client = await inner.connect()
-          const { rows } = await client.query(
-            "SELECT pg_backend_pid() AS pid",
-            []
-          )
-          pid = Number(rows[0]!.pid)
-          return client
-        },
-      })
-      waiting = commands.run(as("c"), markOp(d, version))
-      waiting.catch(() => {})
-      await withObserver(async (observer) => {
-        while (pid === 0) await new Promise((next) => setImmediate(next))
-        await waitForLock(observer, pid)
-      })
-    } finally {
-      release()
-      await Promise.allSettled([posting, waiting])
-    }
-    await posting
-    await waiting
+    await whilePosting(d, modules, (version) => markOp(d, version))
     expect(calls.undoPosting).toBe(1)
     expect({
       ...(await stateOf(d.id)),
