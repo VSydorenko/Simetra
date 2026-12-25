@@ -192,6 +192,33 @@ test("a cleared month of a saved date writes nothing and erases nothing", async 
   }
 })
 
+test("a date cleared in every part is saved as empty by one click", async ({
+  app,
+  browser,
+}) => {
+  const id = await rowOfB(app, "B-only 1", "2026-12-31T21:30:00Z")
+  const context = await contextOfB(app, browser)
+  try {
+    const page = await open(context, app, card(id))
+    await due(page).focus()
+    // Місяць, день, рік, година, хвилини, AM/PM
+    await page.keyboard.press("Backspace")
+    for (let part = 1; part < 6; part += 1) {
+      await page.keyboard.press("Tab")
+      await page.keyboard.press("Backspace")
+    }
+    expect(await badInput(page)).toBe(false)
+    // Фокус із поля не виводили
+    await expect(due(page)).toBeFocused()
+    await expect(refusal(page)).toHaveCount(0)
+    await expect(save(page)).not.toHaveAttribute("aria-disabled", "true")
+    await save(page).click()
+    await expect.poll(async () => (await stored(app, id)).due).toBeNull()
+  } finally {
+    await context.close()
+  }
+})
+
 test("a partly typed empty date is refused, not saved as empty", async ({
   app,
   browser,

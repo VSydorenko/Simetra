@@ -111,7 +111,7 @@ interface Memory {
 
 export type DateInputProps = Omit<
   ComponentProps<typeof TextInput>,
-  "type" | "value" | "onChange" | "onBlur" | "onKeyDown" | "step"
+  "type" | "value" | "onChange" | "onBlur" | "onKeyDown" | "onKeyUp" | "step"
 > & {
   value: unknown
   /** `reason` — the refusal; `value` is then what the draft keeps. */
@@ -174,11 +174,10 @@ export function DateInput({
     if (answer.reason === undefined) onChange(answer.value)
     else onChange(answer.value, answer.reason)
   }
-  // Поле, у якому дати ще не було, події зміни не дає, доки дату не дописано
-  // чи не прибрано всю.
+  // Доки `value` лишається `""`, браузер події зміни не дає: ні коли порожнє
+  // поле дописують частково, ні коли стирають останню частину недописаного.
   const settle = ({ value: next, validity }: HTMLInputElement) => {
-    if (next !== "") return
-    if (validity.badInput ? !unfinished || !refused : unfinished)
+    if (next === "" && validity.badInput !== unfinished)
       give(next, validity.badInput)
   }
   return createElement(TextInput, {
@@ -201,6 +200,12 @@ export function DateInput({
         event.key === "Enter"
       )
         settle(event.currentTarget)
+    },
+    // Стерту всю дату видно одразу, доки фокус у полі: інакше відмова тримала б
+    // «Зберегти» вимкненим. Лише для недописаного, бо інакше відмову давала б
+    // уже перша цифра.
+    onKeyUp: (event: KeyboardEvent<HTMLInputElement>) => {
+      if (unfinished) settle(event.currentTarget)
     },
   })
 }

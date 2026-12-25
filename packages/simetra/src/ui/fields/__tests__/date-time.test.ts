@@ -263,17 +263,18 @@ describe.each<[string, CatalogEntryAttribute, string, string, string]>([
     o.partial(true)
     // Доки людина набирає, відмови немає.
     fireEvent.keyDown(o.input(), { key: "1" })
+    fireEvent.keyUp(o.input(), { key: "1" })
     expect(o.given).toEqual([])
     leave(o.input())
     expect(o.given).toEqual([[null, UNFINISHED]])
   })
 
-  it("стерли все — null без відмови", () => {
+  it("стерли все — null без відмови, доки фокус іще в полі", () => {
     const o = mounted(attribute, saved)
     o.clearPart()
     // Далі браузер події зміни не дає: значення вже було `""`.
     o.partial(false)
-    fireEvent.blur(o.input())
+    fireEvent.keyUp(o.input(), { key: "Backspace" })
     expect(o.given).toEqual([[saved, UNFINISHED], [null]])
   })
 
