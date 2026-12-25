@@ -719,9 +719,8 @@
 
   .simetra-sort__glyph {
     flex: none;
+    display: inline-flex;
     width: 1em;
-    height: 1em;
-    line-height: 1;
   }
 
   /* Число стоїть праворуч, тож місце стрілки — ліворуч від назви */
