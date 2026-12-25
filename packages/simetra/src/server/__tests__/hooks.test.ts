@@ -1132,6 +1132,61 @@ describe("hook failures", () => {
     expect(log).not.toHaveBeenCalled()
   })
 
+  // Зовнішня дія — `update`, вкладена — `create`: відмова називає фазу, що
+  // відмовила, а не команду.
+  it.each<[string, Modules, Override, object]>([
+    [
+      "a hook",
+      {
+        "Catalog.RightsRole": { beforeWrite: ({ ctx }) => ctx.reject("busy") },
+      },
+      rightsCore,
+      { code: "command.rejected", reason: "busy" },
+    ],
+    [
+      "the kernel",
+      {},
+      (text) =>
+        text.includes("rights_role_save")
+          ? {
+              error: {
+                code: "42501",
+                message: "command.forbidden",
+                detail: "no-right",
+              },
+            }
+          : undefined,
+      { code: "command.forbidden", reason: "no-right" },
+    ],
+  ])(
+    "a refusal of %s inside ctx.run names the operation of the inner phase",
+    async (_, inner, override, refusal) => {
+      const { runtime } = await withModules(
+        {
+          ...inner,
+          "Catalog.Client": {
+            async beforeWrite({ ctx, draft }) {
+              await ctx.run(rights())
+              return draft
+            },
+          },
+        },
+        override
+      )
+      expect(
+        await failureOf(
+          runtime.run(session, {
+            action: "update",
+            object: CLIENT,
+            id: ID,
+            values: { code: "B" },
+            expectedVersion: 1,
+          })
+        )
+      ).toEqual({ ...refusal, operation: "create", fate: "not_applied" })
+    }
+  )
+
   it("releases once and keeps the code when the sink throws", async () => {
     const { db, runtime } = await setup(rightsCore, {
       diagnostics: () => {

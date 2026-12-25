@@ -764,7 +764,12 @@ describe("markDeletion of a posted document unposts it itself (#1409)", () => {
     })
     expect(
       await commandRefusal(commands.run(as("c"), markOp(d, d.version)))
-    ).toMatchObject({ code: "command.rejected", reason: "period-closed" })
+    ).toEqual({
+      code: "command.rejected",
+      reason: "period-closed",
+      operation: "unpost",
+      fate: "not_applied",
+    })
     expect(await snapshot()).toEqual(before)
   })
 

@@ -171,6 +171,19 @@ describe("mapDatabaseError", () => {
     ).toEqual({ code: "command.forbidden", reason })
   })
 
+  it.each([
+    ["a read phase", { kind: "read" as const, object }],
+    ["COMMIT", undefined],
+  ])("command.forbidden of %s names no operation", (_, at) => {
+    expect(
+      mapDatabaseError(
+        db({ code: "42501", message: "command.forbidden", detail: "no-right" }),
+        catalog,
+        at
+      )
+    ).toEqual({ code: "command.forbidden", reason: "no-right" })
+  })
+
   it("a write refused by RLS is command.forbidden rls with the phase", () => {
     expect(
       map({ code: "42501", message: "new row violates row-level security" })

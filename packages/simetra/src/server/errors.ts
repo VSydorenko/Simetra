@@ -327,7 +327,11 @@ export function mapDatabaseError(
           ? {
               code: "command.forbidden",
               reason: detail,
-              ...postingOperationOf(phase),
+              // Дія фази, а не команди: одна операція може пройти фази різних
+              // прав (позначка проведеного — ще й `unpost`).
+              ...(phase?.kind === "write"
+                ? { operation: phase.operation }
+                : {}),
             }
           : INTERNAL
       }
@@ -578,20 +582,6 @@ export function logsDatabaseError(
     mapped.fate === "unknown" ||
     error.code === undefined
   )
-}
-
-/**
- * Дія відмови в праві над документом з рухами: одна операція проходить там
- * фази різних прав (позначка чи `update` проведеного — ще й `unpost`), тож без
- * неї не видно, якого права бракує. В інших об'єктів право одне — за операцією.
- */
-function postingOperationOf(
-  phase: ErrorPhase | undefined
-): Pick<CommandError, "operation"> {
-  return phase?.kind === "write" &&
-    phase.object.operations?.unpost !== undefined
-    ? { operation: phase.operation }
-    : {}
 }
 
 /**
