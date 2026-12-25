@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
-import { mainTableOf } from "../contracts"
+import { tableRights, mainTableOf } from "../contracts"
 import { subjectUpdatesRow } from "../rights/explain-units"
 import { scopeAdministerRights } from "../rights/functions"
 import {
@@ -52,7 +52,7 @@ const inFunction = (statements: string) =>
 /** «Користувач має `update` на рядку `v_member`» для таблиці `table`. */
 function updatesRow(table: string): string {
   const access = domain.contracts.access.find((a) => a.table.name === table)!
-  const rights = domain.contracts.rights.find(
+  const rights = tableRights(domain.contracts.rights).find(
     (c) => c.objectId === access.rights!.objectId
   )!
   const main = mainTableOf(domain.physical, access.objectId)!

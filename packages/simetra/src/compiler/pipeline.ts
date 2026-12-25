@@ -45,6 +45,7 @@ import {
 } from "./function-execute"
 import { buildPresentation } from "./presentation"
 import { interfaceDiagnostics } from "./interface/checks"
+import { reportDiagnostics } from "./reports/checks"
 import { rowBudgetDiagnostics } from "./row-budget"
 import { buildRuntimeCatalog } from "./runtime-catalog"
 import {
@@ -1589,6 +1590,7 @@ export async function runStages(
   const budget = [
     ...rowBudgetDiagnostics(runtime, objects),
     ...interfaceDiagnostics(compiled, runtime),
+    ...reportDiagnostics(compiled, runtime.sortLanguage),
   ]
   if (blocks(budget)) {
     return {

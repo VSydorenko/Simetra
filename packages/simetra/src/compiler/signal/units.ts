@@ -21,6 +21,7 @@ import {
   qualified,
   type AccessContract,
   type Contracts,
+  tableRights,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { CURRENT_USER } from "../membership-functions"
@@ -195,7 +196,9 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
 function signalFacts(input: SignalInput): SignalFacts[] {
   const { contracts, physical } = input
   const model = { physical, contracts }
-  const rightsById = new Map(contracts.rights.map((r) => [r.objectId, r]))
+  const rightsById = new Map(
+    tableRights(contracts.rights).map((r) => [r.objectId, r])
+  )
   // Вид, межа тенанта й безрядкове право `read` — однаково для об'єкта й
   // регістра: той самий контракт доступу основної таблиці й контракт прав.
   const channel = (

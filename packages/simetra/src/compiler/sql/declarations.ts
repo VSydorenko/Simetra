@@ -384,11 +384,11 @@ export function hasUuidInParameter(unit: VerbatimUnit, name: string): boolean {
 }
 
 /** Контракт прав об'єкта, який називає `check`; одна пошукова функція для судді й `guardOf`. */
-export function checkedContract(
+export function checkedContract<C extends RightsContract>(
   check: NonNullable<SqlFunctionDeclaration["check"]>,
   objects: readonly ParsedObject[],
-  rights: readonly RightsContract[]
-): RightsContract | undefined {
+  rights: readonly C[]
+): C | undefined {
   const object = objects.find(
     (o) => o.kind === check.object.kind && o.name === check.object.name
   )
@@ -463,6 +463,20 @@ export function checkDeclaredChecks(
   rowKeyed: ReadonlySet<string>
 ): Diagnostic[] {
   return declared.flatMap((entry) => {
+    const { check } = entry.declaration
+    const contract = check && checkedContract(check, objects, rights)
+    // Об'єкт без таблиці (спека звітів §6): жодна його дія рядка не судить,
+    // тож судити решту форми нічого.
+    if (check !== undefined && contract && contract.table === undefined) {
+      return [
+        diagnostic("rights.check-not-row", entry.file, entry.pointer, {
+          function: `${entry.key.schema}.${entry.key.name}`,
+          action: check.action,
+          object: check.object.name,
+          kind: check.object.kind,
+        }),
+      ]
+    }
     const reason = checkFormReason(
       entry,
       units,

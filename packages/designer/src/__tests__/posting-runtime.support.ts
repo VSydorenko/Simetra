@@ -230,11 +230,11 @@ export async function postingRuntimeFiles(
 /**
  * Ціль моделі рантайму проведення: `heldTarget` з дозволеною діагностикою
  * `rights.scope-kind-unread` (вид `crew` фікстури проведення) і акторами
- * тенанта; тенант — `users.org`.
+ * тенанта; тенант — `users.org`. `layers` — доповнення одного файлу тестів.
  */
-export const heldPostingTarget = () =>
+export const heldPostingTarget = (...layers: Layer[]) =>
   heldTarget(
-    postingRuntimeFiles,
+    () => postingRuntimeFiles(...layers),
     async (owner) => {
       const w = await seedRuntimeActor(owner, [
         REPORT_WRITER_ID,

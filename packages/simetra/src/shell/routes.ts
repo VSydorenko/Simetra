@@ -1,7 +1,13 @@
 import { useParams } from "@tanstack/react-router"
 import { createElement, type ReactElement } from "react"
 import type { Filter, OrderBy } from "simetra/model"
-import { CardHost, ListHost, cardQuery, listQuery } from "simetra/ui"
+import {
+  CardHost,
+  ListHost,
+  NewCardHost,
+  cardQuery,
+  listQuery,
+} from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
 
@@ -15,6 +21,8 @@ declare module "@tanstack/react-router" {
      * sets {@link simetraObject}.
      */
     simetraCard?: string
+    /** Set on the route of a new record of an object: its UUID. */
+    simetraNew?: string
     /** The logical name of the object of a simetra route. */
     simetraObject?: string
   }
@@ -122,5 +130,23 @@ export function entityCardRoute(entity: EntityDescriptor) {
     ssr: true as const,
     // `simetraObject` обов'язковий: за ним `openCard` знаходить маршрут.
     staticData: { simetraCard: entity.id, simetraObject: object },
+  }
+}
+
+/**
+ * The route options of a new record of an object: the `NewCardHost` component
+ * and the `staticData` by which the list finds the route and offers to create.
+ * An application without this route offers no creation of the object. Needs the
+ * card route of the object: a saved record opens there. Use it as
+ * `createFileRoute("/clients/new")(entityNewRoute(Client))`. Tabular sections
+ * are not entered here yet, so give no such route to a document.
+ */
+export function entityNewRoute(entity: EntityDescriptor) {
+  entryOf(entity)
+  const object = entity.ref
+  return {
+    component: (): ReactElement => createElement(NewCardHost, { object }),
+    ssr: true as const,
+    staticData: { simetraNew: entity.id, simetraObject: object },
   }
 }

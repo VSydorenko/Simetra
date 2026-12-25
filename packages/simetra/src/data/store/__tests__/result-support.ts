@@ -1,6 +1,8 @@
 import { expect } from "vitest"
 import type { CatalogEntry, RightsRow, RightsSnapshot } from "simetra/model"
 import {
+  OBJECT_ID,
+  catalogEntryAttribute,
   catalogEntryRegister,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
@@ -18,6 +20,20 @@ import { T, grant, readRow, snapshotOf } from "./rights-support"
 export const STOCK = "AccumulationRegister.Stock"
 const REGISTER = catalogEntryRegister()
 export const stock = REGISTER
+
+/** Той самий регістр, чиї рухи ще називають задачу. */
+export const named = catalogEntryRegister({
+  movements: {
+    ...REGISTER.movements!,
+    columns: [
+      ...REGISTER.movements!.columns,
+      catalogEntryAttribute({
+        ...{ name: "task", column: "task_id", type: "Ref", required: false },
+        ref: { object: OBJECT_ID, constraint: "stock_task_id_fkey" },
+      }),
+    ],
+  },
+})
 
 export const recorder = (n: number) => ({
   type: "Document.Doc",
@@ -66,7 +82,7 @@ export function watchResult(handle: ResultHandle) {
   return { seen, unsubscribe }
 }
 
-export const hours = (snapshot: ResultSnapshot) =>
+export const hours = (snapshot: Pick<ResultSnapshot, "rows">) =>
   snapshot.rows.map((row) => row.values.hours)
 
 /** Інший знімок сервера: рядок регістра зник, права об'єктів не змінились. */

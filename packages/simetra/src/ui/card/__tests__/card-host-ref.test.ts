@@ -120,7 +120,12 @@ async function opened(options: Options = {}) {
   })
   cleanups.push(() => runtime.dispose())
   const holder = createRuntimeHolder(runtime)
-  const adapter = { openCard() {}, openList() {}, useExitGuard() {} }
+  const adapter = {
+    openCard() {},
+    openList() {},
+    newCard: () => undefined,
+    useExitGuard() {},
+  }
   // Текст картки й набране в полях кожного закоміченого кадру; прихований
   // input поля несе ключ для форми, людині його не видно.
   const frames: string[] = []

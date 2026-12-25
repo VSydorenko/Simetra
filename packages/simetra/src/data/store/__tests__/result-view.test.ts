@@ -13,6 +13,7 @@ import {
   movement,
   movements,
   recorder,
+  stock,
   watchResult,
 } from "./result-support"
 
@@ -70,6 +71,44 @@ describe("an answer replaces the result whole", () => {
       hours: "11",
     })
     expect(reads(h)).toBe(2)
+  })
+
+  it("a virtual table: a wide measure is a bigint, a Numeric one a string, the key is the grouping", async () => {
+    const [org, sum] = stock.virtualTables[0]!.columns
+    const pieces: typeof sum = {
+      ...sum!,
+      ...{ name: "pieces", column: "pieces", type: "BigInt" },
+    }
+    const h = harness({
+      registers: [
+        {
+          ...stock,
+          virtualTables: [
+            { ...stock.virtualTables[0]!, columns: [org!, sum!, pieces] },
+          ],
+        },
+      ],
+    })
+    const big = 9_007_199_254_740_993n
+    const write = (pieces: bigint) =>
+      h.fake.setRegisterRows(STOCK, "balance", [
+        { org: S, hours: "1.50", pieces },
+      ])
+    write(big)
+    const handle = h.core.result(
+      movements({ source: { virtualTable: "balance" } })
+    )
+    watchResult(handle)
+    await settle()
+    expect(handle.getSnapshot().error).toBeUndefined()
+    const [row] = handle.getSnapshot().rows
+    expect(row!.values).toEqual({ org: S, hours: "1.50", pieces: big })
+    write(big + 1n)
+    handle.refresh()
+    await settle()
+    const [again] = handle.getSnapshot().rows
+    expect(again!.values.pieces).toBe(big + 1n)
+    expect(again!.key).toBe(row!.key)
   })
 
   it("rows whose key holds a value the catalog does not know keep different keys", async () => {
@@ -249,6 +288,15 @@ describe("a stale register", () => {
 })
 
 describe("a closed core", () => {
+  it("tells the subscriber that the rows are gone", async () => {
+    const { core, seen } = await opened()
+    seen.length = 0
+    core.close("connection-refused")
+    expect(seen).toMatchObject([
+      { status: "purged", reason: "connection-refused", rows: [] },
+    ])
+  })
+
   it("writes no answer into the view", async () => {
     const { core, fake, handle } = await opened()
     const [view] = resultViews(coreInternals(core).registry)
@@ -265,6 +313,8 @@ describe("a closed core", () => {
       status: "purged",
       reason: "signed-out",
       rows: [],
+      ...{ offset: 0, hasNext: false, hasPrevious: false },
+      atOffsetLimit: false,
     })
   })
 })

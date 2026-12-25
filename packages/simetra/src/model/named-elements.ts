@@ -18,9 +18,17 @@ export function namedCollections(
     const array = unwrap(field)
     if (array.def.type !== "array") continue
     const element = unwrap((array as z.ZodArray<z.ZodType>).element)
-    if (element.def.type !== "object") continue
-    const keys = (element as z.ZodObject).shape
-    if (Object.hasOwn(keys, "id") && Object.hasOwn(keys, "name")) {
+    // Елемент кількох форм (показник звіту) іменований, лише коли така кожна.
+    const forms =
+      element.def.type === "union"
+        ? (element as z.ZodUnion<z.ZodType[]>).options.map(unwrap)
+        : [element]
+    const named = forms.every((form) => {
+      if (form.def.type !== "object") return false
+      const keys = (form as z.ZodObject).shape
+      return Object.hasOwn(keys, "id") && Object.hasOwn(keys, "name")
+    })
+    if (named) {
       result.set(key, element)
     }
   }

@@ -9,10 +9,15 @@ import type pg from "pg"
 import type { SessionClaims } from "simetra/model"
 import type { CommandRuntime } from "simetra/server"
 import config from "../../template/simetra.config.ts"
-import { runSimetra } from "../../template/scripts/run-process.mjs"
 import { createDevUser } from "../../template/scripts/dev-user.mjs"
 import { seed } from "../../template/scripts/seed.mjs"
-import { insertOwnClients, withClient, type AppDsns } from "./app-database.mts"
+import {
+  TEMPLATE,
+  insertOwnClients,
+  simetraOf,
+  withClient,
+  type AppDsns,
+} from "./app-database.mts"
 
 /**
  * Версія складу засіву: входить у мітку готовності бази demo, тож зміна складу
@@ -159,13 +164,15 @@ export async function revokeRole(
 /**
  * Справжні порти над базою застосунку. `runtime` — рантайм ролі рантайму
  * (пул закриває викликач); користувачів створює `createDevUser`, ідентифікатор
- * читає суперкористувач.
+ * читає суперкористувач. `root` — застосунок, чиї метадані застосовано до
+ * бази: типово сам шаблон.
  */
 export function databasePorts(o: {
   dsns: AppDsns
   origin: string
   secret: string
   runtime: CommandRuntime
+  root?: string
 }): SeedPorts {
   const { dsns } = o
   const ownerUrl = dsns.SIMETRA_OWNER_DATABASE_URL
@@ -191,6 +198,7 @@ export function databasePorts(o: {
       return { id, email, password: created.password }
     },
     async firstGlobalAssignment(user, role) {
+      const runSimetra = await simetraOf(o.root ?? TEMPLATE)
       await runSimetra(
         [
           "rights-maintenance",

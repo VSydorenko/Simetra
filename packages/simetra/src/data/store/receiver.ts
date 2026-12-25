@@ -24,7 +24,14 @@ import type {
   ServerRow,
   Writer,
 } from "./types"
-import { required, requireUnreadKeys, type Subset } from "./subsets"
+import {
+  required,
+  requireUnreadKeys,
+  resultViews,
+  resultsOf,
+  type Subset,
+} from "./subsets"
+import { isVisible as targetVisible } from "./sync/target-state"
 import { isPermit, type Flight } from "./sync/flight"
 import { retryLeft, retryPause } from "./sync/retry-budget"
 import { settleAfter, type SettleEntry } from "./sync/settle-pass"
@@ -101,6 +108,17 @@ export interface ReceiverContext {
    * `refreshTokens` marks a signal of the user channel.
    */
   requireRights(placed: { jitter: boolean; refreshTokens: boolean }): void
+  /**
+   * Every view of these registers has the requirement «the composition is not
+   * confirmed since `since`»: a register has no keys to read by.
+   */
+  requireResults(registers: ReadonlySet<ObjectName>, since: number): void
+  /**
+   * The server refused a channel that was held: the right to these registers
+   * is lost. `fn` writes the rest of the refusal in the same `commit`, so a
+   * view hears of it once.
+   */
+  refuse(registers: ReadonlySet<ObjectName>, fn: (writer: Writer) => void): void
   /**
    * The core's `requestVersion` (a refusal without a channel,
    * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»).
@@ -402,6 +420,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     }
   }
   const entries = [...ctx.index.byId.values()].filter((e) => e.signal)
+  const registers = [...ctx.index.targetById.values()].filter(
+    (t) => t.section === "registers"
+  )
   const held = new Map<string, Held>()
   // Канал, відхилений `auth`, не повторюється до наступної заміни знімка.
   const refused = new Set<string>()
@@ -512,12 +533,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     ]
     for (const channel of rights)
       if (canSubscribe(snapshot, channel, ctx.index)) channels.add(channel)
-    const withViews = new Set<CatalogEntry>()
-    for (const s of writer.registry.subsets())
-      if (s.alive && !s.purged) withViews.add(s.form.object.entry)
-    for (const entry of entries) {
-      if (!withViews.has(entry)) continue
-      const kind = entry.scopeKindId
+    const addChanges = (
+      id: string,
+      kind: string | undefined,
+      more: Iterable<string> = []
+    ) => {
       const scopes = new Set<string>(
         kind === undefined
           ? [ZERO_UUID]
@@ -525,19 +545,44 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
               .filter((s) => s.scopeKind === kind)
               .map((s) => s.scope)
       )
-      if (kind !== undefined && entry.publicRead !== undefined)
-        for (const scope of scopesOfRows(entry)) scopes.add(scope)
+      for (const scope of more) scopes.add(scope)
       for (const scope of scopes) {
         const channel = channelTopic({
           kind: "changes",
           scopeKindId: kind ?? ZERO_UUID,
           scope,
-          object: entry.id,
+          object: id,
         })
         if (canSubscribe(snapshot, channel, ctx.index)) channels.add(channel)
       }
     }
+    const withViews = new Set<CatalogEntry>()
+    for (const s of writer.registry.subsets())
+      if (s.alive && !s.purged) withViews.add(s.form.object.entry)
+    for (const entry of entries)
+      if (withViews.has(entry))
+        addChanges(
+          entry.id,
+          entry.scopeKindId,
+          entry.scopeKindId !== undefined && entry.publicRead !== undefined
+            ? scopesOfRows(entry)
+            : []
+        )
+    // Регістр: скоупів рядків немає — рядок результату скоупу не несе.
+    const read = new Set(
+      resultViews(writer.registry).map((s) => s.result.register)
+    )
+    for (const { id, name, scopeKind } of registers)
+      if (read.has(name)) addChanges(id, scopeKind)
     return channels
+  }
+
+  /** Регістр каналу змін; `undefined` — канал об'єкта чи прав. */
+  const registerOf = (channel: string): ObjectName | undefined => {
+    const parsed = parseTopic(channel)
+    if (parsed?.kind !== "changes") return undefined
+    const target = ctx.index.targetById.get(parsed.object)
+    return target?.section === "registers" ? target.name : undefined
   }
 
   // Об'єкт і скоуп пари каналу змін; `null` — нескоуплений об'єкт (`ZERO_UUID`).
@@ -575,13 +620,18 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const scoped =
       topic.kind === "rights" &&
       !(topic.scopeKindId === ZERO_UUID && topic.scope === ZERO_UUID)
-    ctx.commit((w) => {
+    // Глобальний канал чи користувача регістрів сам не прибирає: рядки судить
+    // знімок, який читається одразу.
+    const lost = scoped
+      ? registers.filter((t) => t.scopeKind === topic.scopeKindId)
+      : []
+    ctx.refuse(new Set(lost.map((t) => t.name)), (w) => {
       if (scoped)
         for (const entry of ctx.index.byId.values())
           if (entry.scopeKindId === topic.scopeKindId)
             w.purge(`${entry.kind}.${entry.name}`, { scope: topic.scope })
       w.releaseChannel(channel)
-    }, token)
+    })
     if (!scoped) ctx.requestVersion()
     ctx.requireRights({ jitter: false, refreshTokens: false })
     guarded(() => slot.off?.())
@@ -620,10 +670,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // з ними як свіжими. Відписка — після `purge`: її виняток не лишає рядків.
     const channel = error.channel
     const pair = pairOf(channel)
-    ctx.commit((w) => {
+    const register = registerOf(channel)
+    ctx.refuse(new Set(register === undefined ? [] : [register]), (w) => {
       if (pair !== undefined) w.purge(pair.object, { scope: pair.scope })
       w.releaseChannel(channel)
-    }, token)
+    })
     guarded(() => slot.off?.())
   }
 
@@ -645,10 +696,10 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       if (!recovered) ctx.requireRights({ jitter: true, refreshTokens: false })
       return
     }
-    const pair = pairOf(channel)
-    if (pair === undefined) return
+    const name = pairOf(channel)?.object ?? registerOf(channel)
+    if (name === undefined) return
     session.epochs.join(channel)
-    ctx.joinWave(pair.object)
+    ctx.joinWave(name)
   }
   const offSubscribed = guarded(() =>
     transport.onSubscribed(({ channel, recovered }) => {
@@ -749,10 +800,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // Топік чужого формату запиту не дає.
     if (channel?.kind !== "changes") return
     const entry = ctx.index.byId.get(channel.object)
-    if (entry === undefined) return
-    const object: ObjectName = `${entry.kind}.${entry.name}`
+    const object: ObjectName | undefined =
+      entry === undefined ? registerOf(topic) : `${entry.kind}.${entry.name}`
+    if (object === undefined) return
     // Пара сигналу — скоуп каналу; нескоуплений об'єкт скоупу не має.
-    const scope = entry.scopeColumn === undefined ? null : channel.scope
+    const scope = entry?.scopeColumn === undefined ? null : channel.scope
     // Нерозібране — `invalidate` об'єкта топіка: сумісність уперед (реалтайм
     // «Формат сигналу»).
     const invalidate = () =>
@@ -765,6 +817,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       : receivedInvalidateSchema.safeParse(payload)
     if (!parsed.success) return invalidate()
     if (isDuplicate(parsed.data.id)) return
+    // Регістр ключа не має: кожне повідомлення — про весь регістр.
+    if (entry === undefined) return invalidate()
     // Об'єкт повідомлення — не об'єкт топіка: довіряємо топіку (його
     // авторизував сервер), а не тілу, і читаємо весь об'єкт топіка.
     if (parsed.data.object.toLowerCase() !== channel.object) return invalidate()
@@ -1055,6 +1109,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       }, token)
     }
     const unconfirmed: ObjectName[] = []
+    const results = new Set<ObjectName>()
     const keyed: {
       object: ObjectName
       stale: boolean
@@ -1079,6 +1134,17 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       // читання, а позначки виглядів, сплеск і діагностику (рішення
       // архітекторки 25.11).
       const stale = writer.isStale(object)
+      if (ctx.index.registerByRef.has(object)) {
+        const visible = resultsOf(writer.registry, object).filter((s) =>
+          targetVisible(s.targetState)
+        )
+        if (!stale) results.add(object)
+        if (!stale && !ctx.tabHidden() && visible.length > 0) {
+          burst.objects++
+          burst.views += visible.length
+        }
+        continue
+      }
       const o = writer.objectOf(object)
       const views = activeViews(writer, object)
       const plan = classify(o, signals, views.length > 0)
@@ -1118,6 +1184,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // пачки йдуть одним запитом. Коли читати вигляд, вирішує строк вимоги, і
     // пачка цього читання не чекає.
     requireViews(unconfirmed)
+    if (results.size > 0) ctx.requireResults(results, since)
     // Сигнал, чиє читання не почалось (прихована вкладка, зокрема коли її
     // сховав слухач `commit` вище), лишає виглядам об'єкта вимогу. Судить
     // відмова шлюзу, а не друга перевірка вкладки.

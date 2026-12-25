@@ -54,6 +54,8 @@ import {
   viewDueAt,
   type Subset,
   type SubsetRegistry,
+  resultViews,
+  type HeldTarget,
   type ResultView,
 } from "./subsets"
 import {
@@ -62,6 +64,7 @@ import {
   inFlight as targetInFlight,
   isVisible as targetVisible,
   slotChanged,
+  rightsLost,
   startFlight,
 } from "./sync/target-state"
 import {
@@ -189,6 +192,15 @@ function releaseTargets(ctx: WriterContext, scope: Scope, s: Subset) {
   }
 }
 
+// Завантаження, чия відповідь ще може принести рядки. Політ, чия остання
+// спроба вже осіла, лишається до свого `finally`, але рядків не принесе:
+// перезапуск був би системним читанням, що змінює склад (#465). Пауза повтору
+// відкинутого — ще той самий політ.
+const mayBringRows = (ctx: WriterContext, { targetState: state }: HeldTarget) =>
+  state.flight !== undefined &&
+  (state.answerPending || state.retryAt !== undefined) &&
+  !ctx.defects.has("purge-keeps-flights")
+
 /**
  * Drops purged keys from every subset (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»): ownership, composition and
  * `include` targets (also those only the purged rows referred to); a card or
@@ -204,6 +216,19 @@ function forget(
   dropped: ReadonlySet<Key>,
   purged: ReadonlySet<Key>
 ) {
+  // Результат тримає лише цілі `include`: показані рядки лишаються без назви.
+  for (const s of resultViews(ctx.registry)) {
+    if (!s.result.include.some((step) => step.target === o.name)) continue
+    const included = s.included.get(o.name)
+    if (included !== undefined)
+      s.included.set(o.name, without(included, dropped))
+    // Те саме правило, що й нижче для об'єктів: доказ «рядка немає» з
+    // відповіді, старшої за прибирання, не чинний. Наступне читання — за
+    // вимогою, а не з черги: невидимий результат чекає, доки його відкриють.
+    if (mayBringRows(ctx, s))
+      s.targetState = rightsLost(s.targetState, ctx.session.epochs.now())
+    s.targetState = derivedInputChanged(s.targetState, "affected")
+  }
   for (const s of ctx.registry.subsets()) {
     const spec = s.form.spec
     const own = s.form.object === o
@@ -238,15 +263,7 @@ function forget(
     // `purge` у сховищі не було: їхню відповідь відкинуто, наступну
     // сторінку читає дія користувача чи край списку.
     if ((own || target) && s.window !== undefined) cancelPages(s)
-    // Політ, чия остання спроба вже осіла, лишається до свого `finally`, але
-    // рядків не принесе: перезапуск був би системним читанням, що змінює склад
-    // (#465). Пауза повтору відкинутого — ще той самий політ.
-    if (
-      (own || target) &&
-      s.targetState.flight !== undefined &&
-      (s.targetState.answerPending || s.targetState.retryAt !== undefined) &&
-      !ctx.defects.has("purge-keeps-flights")
-    ) {
+    if ((own || target) && mayBringRows(ctx, s)) {
       // Наступне завантаження після purge — `mount` (спека ядра §5.3).
       s.targetState = startFlight(s.targetState, {
         kind: "load",
