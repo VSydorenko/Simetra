@@ -28,7 +28,11 @@ const row = { key: "k1", expectedVersion: 3 }
 const over = { object, id: "k1", expectedVersion: 3 }
 const values = { title: "x" }
 const document = catalogEntry()
-const line = { ref: "l1", qty: 1 }
+/** Ключ рядка ТЧ: UUID малими літерами, літера в ньому є завжди. */
+const lineKey = (n: number) =>
+  `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`
+const line = { ref: lineKey(1), qty: 1 }
+const other = { ref: lineKey(2), qty: 2 }
 
 /*
  * Склад — таблиця спеки пакета §5.2, рядок за рядком. Версію викликача несе
@@ -185,28 +189,55 @@ describe("command package: DataErrors", () => {
   it.each<[string, unknown, string | undefined]>([
     ["no section", {}, undefined],
     ["an empty array", { lines: [] }, undefined],
-    ["a line of its key alone", { lines: [{ ref: "l1" }] }, undefined],
+    ["a line of its key alone", { lines: [{ ref: lineKey(1) }] }, undefined],
     ["null", null, "data.perform-payload-invalid"],
     ["an array of sections", [], "data.perform-payload-invalid"],
     ["one line, no array", { lines: line }, "data.perform-payload-invalid"],
     ["a null line", { lines: [line, null] }, "data.perform-payload-invalid"],
     // eslint-disable-next-line no-sparse-arrays
-    ["a hole", { lines: [line, , line] }, "data.perform-payload-invalid"],
+    ["a hole", { lines: [line, , other] }, "data.perform-payload-invalid"],
     ["an unknown section", { other: [] }, "data.unknown-section"],
     [
       "a line without its key",
       { lines: [line, { qty: 1 }] },
-      "data.line-key-required",
+      "data.line-key-invalid",
     ],
     [
       "a key of another name",
-      { lines: [{ id: "l1" }] },
-      "data.line-key-required",
+      { lines: [{ id: lineKey(1) }] },
+      "data.line-key-invalid",
     ],
-    ["an empty key", { lines: [{ ref: "" }] }, "data.line-key-required"],
+    ["an empty key", { lines: [{ ref: "" }] }, "data.line-key-invalid"],
+    [
+      "a key that is not a UUID",
+      { lines: [line, { ref: "abc" }] },
+      "data.line-key-invalid",
+    ],
+    [
+      "a key that is not a string",
+      { lines: [{ ref: 1 }] },
+      "data.line-key-invalid",
+    ],
+    // Сервер його прийняв би, а віддав би малими: для клієнта це інший рядок.
+    [
+      "a key in upper case",
+      { lines: [{ ref: lineKey(1).toUpperCase() }] },
+      "data.line-key-invalid",
+    ],
+    [
+      "one key in two lines of a section",
+      { lines: [line, other, { ...line, qty: 3 }] },
+      "data.line-key-invalid",
+    ],
+    [
+      "one key in lines of two sections",
+      { lines: [line], notes: [line] },
+      undefined,
+    ],
+    ["sections that are a Map", new Map(), "data.perform-payload-invalid"],
     [
       "an unknown field",
-      { lines: [line, { ...line, other: 1 }] },
+      { lines: [line, { ...other, other: 1 }] },
       "data.unknown-attribute",
     ],
     // Шлях на дріт ці два імена знає, а сервер відмовив би за списком вставки.
@@ -234,11 +265,24 @@ describe("command package: DataErrors", () => {
           ...section,
           attributes: [...section.attributes, catalogEntryAttribute(stamp)],
         },
+        { ...section, id: lineKey(9), name: "notes" },
       ],
     })
     expect(
       code(() => checkCall(entry, "create", { new: true }, { tabularSections }))
     ).toBe(expected)
+  })
+
+  // Три випадки одного коду: який саме, каже лише текст.
+  it.each([
+    ["without its key ref", [{ qty: 1 }]],
+    ["whose key ref is not a lowercase UUID", [{ ref: "abc" }]],
+    ["two lines with one key ref", [line, line]],
+  ])("the text names the case: %s", (text, lines) => {
+    const payload = { tabularSections: { lines } }
+    expect(() => checkCall(document, "create", { new: true }, payload)).toThrow(
+      `${text}. `
+    )
   })
 
   it("a new scope kind root takes no lines", () => {

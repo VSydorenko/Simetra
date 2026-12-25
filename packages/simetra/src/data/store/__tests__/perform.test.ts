@@ -183,7 +183,7 @@ describe("perform: caller errors", () => {
 
   it.each([
     [TASK, { other: [] }, "data.unknown-section"],
-    [TASK, { lines: [{ qty: 1 }] }, "data.line-key-required"],
+    [TASK, { lines: [{ qty: 1 }] }, "data.line-key-invalid"],
     [TASK, { lines: [{ ref: key(9), no: 1 }] }, "data.unknown-attribute"],
     [TASK, { lines: "all" }, "data.perform-payload-invalid"],
     [ORG, { lines: [] }, "data.perform-root-tabular-sections"],

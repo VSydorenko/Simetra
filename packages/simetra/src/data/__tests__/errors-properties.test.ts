@@ -1284,12 +1284,28 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         ),
     },
   ],
-  "data.line-key-required": [
+  // Випадки: ключа немає, не UUID малими літерами, повтор у ТЧ.
+  "data.line-key-invalid": [
     {
       site: "store/command-package.ts",
       channels: ["rowKey", "payload"],
       delivery: "thrown",
       run: (p) => createWith(p, { lines: [{ comment: p.text("payload") }] }),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => createWith(p, { lines: [{ ref: p.text("payload") }] }),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey"],
+      delivery: "thrown",
+      run: (p) => {
+        const line = { ref: p.key("rowKey") }
+        return createWith(p, { lines: [line, line] })
+      },
     },
   ],
   "data.perform-tabular-sections-pending": [

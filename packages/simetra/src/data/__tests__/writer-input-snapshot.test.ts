@@ -1114,6 +1114,23 @@ describe("the lines of perform are a full copy", () => {
     expect(got).toEqual([])
   })
 
+  // Копія власних полів була б `{}`: документ створився б без рядків.
+  class Sections {
+    get lines() {
+      return [{ ref: key(11) }]
+    }
+  }
+  it.each([
+    ["a Map", new Map([["lines", [{ ref: key(11) }]]])],
+    ["a class instance", new Sections()],
+  ])("sections that are %s: refused before the journal", async (_, given) => {
+    const h = await opened()
+    expect(() => perform(h).with(given)).toThrow(
+      expect.objectContaining({ code: "data.perform-payload-invalid" })
+    )
+    expect(h.sent()).toBe("[]")
+  })
+
   it("a hole in the array of lines is refused before the journal", async () => {
     const h = await opened()
     // eslint-disable-next-line no-sparse-arrays

@@ -1,4 +1,9 @@
-import { plainCopy, sectionLineFields, type CatalogIndex } from "simetra/model"
+import {
+  isPlainObject,
+  plainCopy,
+  sectionLineFields,
+  type CatalogIndex,
+} from "simetra/model"
 import { DataError, ident, knownField, what } from "./errors"
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
@@ -220,7 +225,8 @@ export interface DataWriter {
    * `update` or in `post` of an existing row (`data.perform-tabular-sections-pending`)
    * or in `create` of a scope kind root (`data.perform-root-tabular-sections`).
    * Of the lines themselves: a section the object does not declare
-   * (`data.unknown-section`), a line without its key (`data.line-key-required`),
+   * (`data.unknown-section`), a line whose key is absent, is not a
+   * lowercase UUID or repeats in its section (`data.line-key-invalid`),
    * a line with a field the write does not take, its number and its owner
    * included (`data.unknown-attribute`).
    * The codes of `values` and of the target are those of {@link update} and
@@ -300,11 +306,14 @@ function fieldsOf<T>(input: T, name?: ValueInput, refuse?: Refuse): T {
 
 /**
  * Повна копія рядків ТЧ, заморожена на кожному рівні; рядок копіює
- * {@link valuesOf}. Примітив на місці запису, масиву чи рядка судить ядро.
+ * {@link valuesOf}. Примітив на місці запису, масиву чи рядка судить ядро;
+ * `Map` чи екземпляр класу на місці запису — теж: копія їхніх власних полів
+ * мовчки втратила б рядки.
  */
 function linesOf(sections: unknown, refuse: Refuse): unknown {
   if (Object(sections) !== sections) return sections
   if (!isRecord(sections)) throw refuse("tabularSections")
+  if (!isPlainObject(sections)) return sections
   const copyOf = (name: string): unknown => {
     const inLine: Refuse = (input, field) => refuse(input, field, name)
     const lines = sections[name]

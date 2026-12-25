@@ -270,7 +270,7 @@ export const DATA_ERROR_TEXT = {
   },
   "data.perform-payload-invalid": {
     channel: "caller",
-    rule: "The payload of perform is an object or undefined, and tabularSections in it is an object of arrays of lines.",
+    rule: "The payload of perform is an object or undefined, and tabularSections in it is a plain object of arrays of lines.",
     fix: "Pass payload { values }, { values, tabularSections: { <section>: [{ <key>, <attribute> }] } } or { mark }, or omit it; not null, a string or an array.",
   },
   "data.perform-tabular-sections-pending": {
@@ -283,10 +283,10 @@ export const DATA_ERROR_TEXT = {
     rule: "A new scope kind root takes no lines: the server creates it from its values and creatorMember only.",
     fix: "Drop tabularSections from the payload of this create; write the lines after it settles, on the server, as tabularSections of an update operation of the command runtime (simetra/server).",
   },
-  "data.line-key-required": {
+  "data.line-key-invalid": {
     channel: "caller",
-    rule: "Every line of tabularSections carries its key, the same one in every attempt to save it, so a repeat after a lost answer gives no second line.",
-    fix: "Take the key once per new line from crypto.randomUUID() and pass it in the line under the key name of the section.",
+    rule: "Every line of tabularSections carries its key, a lowercase UUID that no other line of its section has, the same one in every attempt to save the line.",
+    fix: "Take the key once per new line from crypto.randomUUID(), keep it with the line and pass it under the key name of the section.",
   },
 } as const satisfies Readonly<Record<string, ErrorText>>
 

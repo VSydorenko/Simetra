@@ -263,6 +263,55 @@ describe("fake server: ADR-0096", () => {
     expect(fake.linesOf(TASK, key(6), "lines")).toEqual([])
   })
 
+  // Сервер: `encodeRows` (`server/values.ts`) судить форму ключа, ядро
+  // `save` — повтор як uuid, а віддає Postgres ключ малими літерами.
+  describe.each(["create", "update"] as const)(
+    "the line keys of %s",
+    (action) => {
+      const low = (n: number) => key(n).replace(/^0/, "a")
+      const send = (lines: readonly Record<string, unknown>[]) => {
+        const { fake, version } = setup()
+        const object = { kind: "Catalog", name: "Task" }
+        const id = key(action === "create" ? 5 : 1)
+        const mapped = operationToWire(fake.index, {
+          ...{ action, object, id, tabularSections: { lines } },
+          ...(action === "create"
+            ? { values: { org: S, title: "new" } }
+            : { expectedVersion: version }),
+        } as never)
+        if (!mapped.ok) throw new Error("fixture: operation does not map")
+        const done = fake.server.run({
+          operation: mapped.value,
+          kernels: { [task.id]: task.kernelHash },
+        })
+        return { done, stored: () => fake.linesOf(TASK, id, "lines") }
+      }
+
+      it.each([
+        ["not a UUID", [{ ref: low(11) }, { ref: "abc" }], "lines.1.ref"],
+        ["absent", [{ qty: 1 }], "lines.0.ref"],
+        ["repeated", [{ ref: low(11) }, { ref: low(11) }], "lines"],
+        [
+          "repeated in another case",
+          [{ ref: low(11) }, { ref: low(11).toUpperCase() }],
+          "lines",
+        ],
+      ])("%s: refused, no line is written", async (_, lines, path) => {
+        const { done, stored } = send(lines)
+        await expect(done).rejects.toMatchObject({
+          error: { code: "command.invalid", path, pathKind: "attribute" },
+        })
+        expect(stored()).toEqual([])
+      })
+
+      it("upper case is taken and stored lower", async () => {
+        const { done, stored } = send([{ ref: low(11).toUpperCase(), qty: 1 }])
+        await done
+        expect(stored()).toEqual([{ ref: low(11), qty: 1 }])
+      })
+    }
+  )
+
   it("a section line with a field outside its insert list is a stale client; the section stays", async () => {
     // `stamp` рядок читає, але не вставляє: T3 звіряє рядок з ключами
     // вставки (`sectionLineFields`), тож таке поле шле лише застарілий клієнт.

@@ -1,14 +1,17 @@
 import {
   STANDARD_ACTIONS,
+  TOPIC_UUID_PATTERN,
+  isPlainObject,
   markDeletionAction,
   postAction,
   sectionLineFields,
   type CatalogEntry,
+  type CatalogEntrySection,
   type MetadataRef,
   type Operation,
   type StandardAction,
 } from "simetra/model"
-import { DataError, ident, namesOf, what } from "../errors"
+import { DataError, ident, namesOf, what, type What } from "../errors"
 import { isVersionEpoch } from "./epoch"
 import type { SectionLines, Values } from "./types"
 
@@ -350,6 +353,16 @@ const need = <T>(value: T | undefined): T => {
   return value
 }
 
+const ROW_KEY = new RegExp(`^${TOPIC_UUID_PATTERN}$`)
+
+/**
+ * A key the caller may give to a new row or line: a lowercase UUID. The same
+ * UUID in upper case would be another row for the client than the one the
+ * server returns.
+ */
+export const isRowKey = (value: unknown): value is string =>
+  typeof value === "string" && ROW_KEY.test(value)
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -370,7 +383,9 @@ function checkLines(
       "data.perform-root-tabular-sections",
       what`${on}, a new scope kind root, got tabularSections in the payload`
     )
-  if (!isRecord(sections))
+  // Екземпляр класу чи `Map` не має власних полів ТЧ: без цієї відмови
+  // документ створився б мовчки без рядків.
+  if (!isPlainObject(sections))
     throw new DataError(
       "data.perform-payload-invalid",
       what`${on}: tabularSections is not an object of arrays of lines`
@@ -391,15 +406,11 @@ function checkLines(
       )
     const fields = sectionLineFields(section)
     const taken = new Set(fields.map((f) => f.name))
+    const keys = new Set<string>()
     for (const line of lines as readonly Values[]) {
-      const key = Object.hasOwn(line, section.keyName)
-        ? line[section.keyName]
-        : undefined
-      if (typeof key !== "string" || key === "")
-        throw new DataError(
-          "data.line-key-required",
-          what`${at} has a line without its key ${ident(section.keyName)}`
-        )
+      const problem = keyProblem(section, line, keys)
+      if (problem !== undefined)
+        throw new DataError("data.line-key-invalid", what`${at} has ${problem}`)
       if (Object.keys(line).some((field) => !taken.has(field)))
         throw new DataError(
           "data.unknown-attribute",
@@ -407,6 +418,25 @@ function checkLines(
         )
     }
   }
+}
+
+/** What is wrong with the key of a line; a good key joins `keys` of its section. */
+function keyProblem(
+  section: CatalogEntrySection,
+  line: Values,
+  keys: Set<string>
+): What | undefined {
+  const name = ident(section.keyName)
+  const key = Object.hasOwn(line, section.keyName)
+    ? line[section.keyName]
+    : undefined
+  if (key === undefined || key === null)
+    return what`a line without its key ${name}`
+  if (!isRowKey(key))
+    return what`a line whose key ${name} is not a lowercase UUID`
+  if (keys.has(key)) return what`two lines with one key ${name}`
+  keys.add(key)
+  return undefined
 }
 
 const seal = (operations: Operation[]): CommandPackage =>

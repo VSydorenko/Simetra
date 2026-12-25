@@ -8,7 +8,6 @@ import {
   type CommandError,
   type WriteFate,
   frozenValues,
-  TOPIC_UUID_PATTERN,
   scopeFieldOf,
 } from "simetra/model"
 import {
@@ -29,6 +28,7 @@ import {
 } from "./closed-mutation"
 import {
   commandPackage,
+  isRowKey,
   readsRow,
   type PerformableAction,
 } from "./command-package"
@@ -165,8 +165,6 @@ export interface MarkDeletionOptions {
    */
   readonly versionEpoch?: string
 }
-
-const ROW_KEY = new RegExp(`^${TOPIC_UUID_PATTERN}$`)
 
 /** The options of `create` (`docs/architecture/client-write.md`, «`create` кореня виду скоупу»). */
 export interface CreateOptions {
@@ -2795,10 +2793,7 @@ export function createOverlay(deps: {
     const given = (options as Partial<CreateOptions> | undefined)?.key
     // Інший регістр того самого UUID був би для клієнта іншим рядком, ніж
     // той, що віддасть сервер.
-    if (
-      given !== undefined &&
-      (root || typeof given !== "string" || !ROW_KEY.test(given))
-    )
+    if (given !== undefined && (root || !isRowKey(given)))
       throw new DataError(
         "data.create-key-invalid",
         root
