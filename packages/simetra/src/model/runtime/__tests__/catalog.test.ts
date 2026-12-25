@@ -89,6 +89,19 @@ describe("catalog entries", () => {
       catalogEntry({ kernelHash: "A".repeat(64) }),
       false,
     ],
+    [
+      "a document body named by an attribute of the entry",
+      runtimeObjectSchema,
+      { ...entry, documentBody: { attribute: entry.attributes[0]!.name } },
+      true,
+    ],
+    // Інакше тіло лишилось би без суду на записі.
+    [
+      "a document body named by no attribute",
+      runtimeObjectSchema,
+      { ...entry, documentBody: { attribute: "nope" } },
+      false,
+    ],
   ])("%s", (_, schema, input, ok) => {
     expect(schema.safeParse(input).success).toBe(ok)
   })

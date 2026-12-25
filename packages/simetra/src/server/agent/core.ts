@@ -1,8 +1,11 @@
 import {
   CommandFailure,
+  KIND_REGISTRY,
+  metadataRefSchema,
   type Batch,
   type CommandResult,
   type RuntimeCatalog,
+  type RuntimeObject,
   type MetadataRef,
   type ServerReadQuery,
   type ReadResult,
@@ -31,6 +34,49 @@ export class AgentUnknownObject extends Error {
     this.object = object
   }
 }
+
+// Об'єкт, чиї рядки роль закрила для `act`, агентові не існує: жоден його
+// інструмент не відрізняє його від невідомого імені.
+const closedToAgent = (object: RuntimeObject): boolean =>
+  KIND_REGISTRY[object.kind].closedToAct?.(object) === true
+
+const agentObjects = (catalog: RuntimeCatalog): RuntimeObject[] =>
+  catalog.objects.filter((o) => !closedToAgent(o))
+
+/**
+ * Чи називає сирий вхід (запит читання чи операція) закритий агентові
+ * об'єкт. Нерозбірний вхід — ні: його відмовляє рантайм.
+ */
+function namesClosed(catalog: RuntimeCatalog, input: unknown): boolean {
+  try {
+    const ref = metadataRefSchema.safeParse(
+      (input as { object?: unknown } | null | undefined)?.object
+    )
+    return (
+      ref.success &&
+      catalog.objects.some(
+        (o) =>
+          o.kind === ref.data.kind &&
+          o.name === ref.data.name &&
+          closedToAgent(o)
+      )
+    )
+  } catch {
+    return false
+  }
+}
+
+// Та сама відмова, що рантайм дає на невідомий об'єкт читання й пакета
+// (`command.invalid` на `object`): інша видала б, що такий об'єкт є.
+// Операцію пакета рантайм називає її номером: `<n>.object`. Порядок ключів
+// теж його: агент бачить відмову текстом JSON.
+const unknownObjectFailure = (operation?: number): CommandFailure =>
+  new CommandFailure({
+    code: "command.invalid",
+    path: operation === undefined ? "object" : `${operation}.object`,
+    pathKind: "structural",
+    ...(operation === undefined ? {} : { fate: "not_applied" }),
+  })
 
 export interface AgentCorePermissions {
   /**
@@ -103,7 +149,7 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
     const registers = catalog.registers ?? []
     if (target === undefined)
       return {
-        objects: catalog.objects.map(summarizeObject),
+        objects: agentObjects(catalog).map(summarizeObject),
         registers: registers.map(summarizeRegister),
       }
     if ("register" in target) {
@@ -114,7 +160,7 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
       if (found === undefined) throw new AgentUnknownObject(register)
       return describeRegister(catalog, found)
     }
-    const found = catalog.objects.find(
+    const found = agentObjects(catalog).find(
       (o) => o.kind === target.kind && o.name === target.name
     )
     if (found === undefined) throw new AgentUnknownObject(target)
@@ -123,6 +169,7 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
   return {
     describe,
     async read(session, query) {
+      if (namesClosed(runtime.catalog, query)) throw unknownObjectFailure()
       const result: ReadResult = await runtime.read(session, query)
       return toJson(result)
     },
@@ -131,6 +178,12 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
         rightsWrite,
       })
       if (refusal !== undefined) throw new AgentWriteRefused(refusal.object)
+      // Після запобіжника: він судить дію раніше за каталог, тож на невідоме
+      // ім'я відповідає сам, і закритий об'єкт мусить дістати те саме.
+      const closed = Array.isArray(batch)
+        ? batch.findIndex((op) => namesClosed(runtime.catalog, op))
+        : -1
+      if (closed !== -1) throw unknownObjectFailure(closed)
       const result: CommandResult = await runtime.run(session, batch)
       // `run` повернув значення: запис стоїть, тож виняток далі — `applied`
       // (спека журналу «Сервер» §5.3), інакше агент повторив би пакет і дав

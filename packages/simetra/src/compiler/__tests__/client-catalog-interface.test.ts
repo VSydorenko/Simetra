@@ -652,6 +652,7 @@ function tampered(sentinels: Sentinels): {
             "right",
             "saveMode",
             "load",
+            "role",
             // Логічне ім'я реквізиту представлення й id цілі
             "attribute",
             "object",
