@@ -96,4 +96,19 @@ describe("day expressions in the project time zone", () => {
       }
     })
   })
+
+  // Чому компілятор приймає лише ім'я регіону чи `UTC`: `EET` для Postgres —
+  // скорочення зі сталим +2, для `Intl` — пояс із літнім часом.
+  it("a legacy zone name gives the database and T0 different days", async () => {
+    await withRollback(async (client) => {
+      const instant = "2026-06-30T21:30:00Z"
+      const { rows } = await client.query<{ date: string }>(
+        `SELECT (${dateInZone(`'${instant}'::timestamptz`, "'EET'")})::text AS date`
+      )
+      expect(rows[0]!.date).toBe("2026-06-30")
+      expect(momentToZonedTime(instant, "EET").local.slice(0, 10)).toBe(
+        "2026-07-01"
+      )
+    })
+  })
 })
