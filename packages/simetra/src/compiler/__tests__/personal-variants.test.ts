@@ -168,7 +168,7 @@ describe("personalVariants role: rights facts", () => {
     expect(errors(result)).toEqual([])
   })
 
-  it("refuses a second catalog with the role", async () => {
+  it("refuses a second catalog with the role and names the first file", async () => {
     const other = "catalogs/ZVariants/ZVariants.meta.json"
     const result = await compileVariants({
       [other]: variants({
@@ -179,6 +179,17 @@ describe("personalVariants role: rights facts", () => {
       }),
     })
     expect(errors(result)).toEqual([["catalog.role-duplicate", other, "/role"]])
+    expect(paramsOf(result, "catalog.role-duplicate")).toEqual([
+      {
+        file: other,
+        pointer: "/role",
+        params: {
+          name: "ZVariants",
+          role: "personalVariants",
+          firstFile: FILE,
+        },
+      },
+    ])
   })
 })
 

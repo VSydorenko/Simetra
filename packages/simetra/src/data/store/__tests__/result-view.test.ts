@@ -72,6 +72,45 @@ describe("an answer replaces the result whole", () => {
     expect(reads(h)).toBe(2)
   })
 
+  it("rows whose key holds a value the catalog does not know keep different keys", async () => {
+    // Документи нового виду провели рухи: каталог клієнта виду ще не має.
+    const later = (raw: unknown) => ({
+      ...(raw as Record<string, unknown>),
+      recorder_type: "later",
+    })
+    const h = harness({
+      server: ({ server }) => ({
+        run: server.run,
+        read: async (items, options) => {
+          const answer = await server.read(items, options)
+          return {
+            ...answer,
+            items: answer.items.map((item) =>
+              item.ok && "rows" in item.value
+                ? {
+                    ...item,
+                    value: { ...item.value, rows: item.value.rows.map(later) },
+                  }
+                : item
+            ),
+          }
+        },
+      }),
+    })
+    h.fake.setRegisterRows(STOCK, "movements", [
+      movement(1, "10"),
+      movement(2, "7"),
+    ])
+    const handle = h.core.result(movements())
+    watchResult(handle)
+    await settle()
+    const { rows } = handle.getSnapshot()
+    expect(rows).toHaveLength(2)
+    for (const { values } of rows)
+      expect(values).toHaveProperty("recorder", undefined)
+    expect(new Set(rows.map(({ key }) => key)).size).toBe(2)
+  })
+
   it("keeps the rows after a failure and reads again after the pause", async () => {
     const { h, fake, handle } = await opened()
     fake.hold = (read) => read.register !== undefined
