@@ -61,14 +61,12 @@ const postedAtOf = (entry: CatalogEntry) => {
 }
 
 /**
- * The fields the line «Posted» says instead of them: the flag and the moment.
- * An object without posting keeps every field.
+ * The fields of a card with the line «Posted»: without the flag and the
+ * moment, which the line says.
  */
 export function fieldsBesidePosting(entry: CatalogEntry) {
-  const fields = cardFields(entry)
-  if (!canBePosted(entry)) return fields
   const said = [postAction.transition?.column, postedAtOf(entry)?.name]
-  return fields.filter(({ name }) => !said.includes(name))
+  return cardFields(entry).filter(({ name }) => !said.includes(name))
 }
 
 /** «Posted» with the moment, why the fields are closed and why «Post» is. */

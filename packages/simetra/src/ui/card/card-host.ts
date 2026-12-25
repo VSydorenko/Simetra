@@ -918,14 +918,16 @@ export function CardScreen(props: {
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const creating = isNew(draft)
+  // Ознаку й момент ховає лише той, хто каже їх рядком «Проведено».
+  const saysPosted = posting !== undefined
   const fields = useMemo(
     () =>
       // Чого створення не пише, на новому записі не показуємо: значення в
       // такого поля ще немає.
-      fieldsBesidePosting(entry).filter(
+      (saysPosted ? fieldsBesidePosting(entry) : cardFields(entry)).filter(
         ({ attribute }) => !creating || attribute.insert
       ),
-    [entry, creating]
+    [entry, creating, saysPosted]
   )
   const question = useExitQuestion({
     atRisk: form.atRisk,
