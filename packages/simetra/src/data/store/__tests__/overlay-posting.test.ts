@@ -562,18 +562,25 @@ describe("the version a mark takes from a package", () => {
   it("is the one its last operation left", async () => {
     const t = await opened(false)
     t.port.hold = true
-    void t.perform("post", { title: "new" })
+    const post = t.perform("post", { title: "new" })
     const mark = t.core.perform(TASK, "markDeletion", t.target(), {
       mark: true,
     })
     await settle()
     t.port.hold = false
     t.port.release()
-    // Проведений рядок сервер не позначає, а версія в запиті — чинна.
-    expect(await codeOf(mark)).toBe("command.invalid")
+    // Версія, яку лишив `post` пакета: з іншою сервер відмовив би `conflict`.
+    // Проведення знімає він сам, тож клієнт шле одну операцію.
+    expect(await codeOf(mark)).toBe("ok")
+    const result = await post.settled
+    const left = result.ok ? result.writtenVersions.at(-1) : undefined
+    expect(left).toBeTypeOf("number")
     expect(operationsOf(t.port.requests[1])).toMatchObject([
-      { action: "markDeletion", expectedVersion: t.stored().version },
+      { action: "markDeletion", expectedVersion: left },
     ])
+    expect(t.stored()).toMatchObject({
+      values: { posted: false, deletionMark: true },
+    })
     expect(t.wire()[1]).toEqual(["markDeletion"])
   })
 })
