@@ -84,10 +84,15 @@ const shown = (form: FormController, name = "lines") =>
 /** Картка, шапка якої рівна посланій, із рядками `lines`. */
 const card = (
   lines: Parameters<typeof section>[0],
-  { complete = true, version = 1, title = "sent" as unknown } = {}
+  {
+    complete = true,
+    version = 1,
+    title = "sent" as unknown,
+    more = {} as CardSnapshot["tabularSections"],
+  } = {}
 ): CardSnapshot =>
   snapshot(live(version, { status: "Open", org: SCOPE, title }), {
-    tabularSections: { lines: section(lines, complete) },
+    tabularSections: { lines: section(lines, complete), ...more },
   })
 
 /** Новий запис із назвою й одним рядком, посланий першою спробою. */
@@ -99,6 +104,19 @@ function sent(entry?: CatalogEntry) {
   expect(o.sent).toEqual([{ lines: [{ ref: id, qty: 1 }] }])
   return { ...o, id }
 }
+/** Винятки, які форма віддала далі, поки йшла `run`. */
+async function defects(run: () => Promise<void>) {
+  const thrown: unknown[] = []
+  const onReject = (reason: unknown) => void thrown.push(reason)
+  process.on("unhandledRejection", onReject)
+  await run()
+  await new Promise((go) => setTimeout(go, 0))
+  process.off("unhandledRejection", onReject)
+  return thrown.map(String)
+}
+const NOT_READ = expect.stringMatching(
+  /Catalog\.Task.* lines\. .*cardReader.*\(ui\.new-record-section-not-read\)$/
+) as string
 const flush = async () => {
   await Promise.resolve()
   await Promise.resolve()
@@ -198,10 +216,15 @@ describe("рядки після першої спроби", () => {
       if (outcome === "refused") expect(o.answers).toHaveLength(0)
       else {
         const given = card([server(o.id, 9)], { complete: how === "прочитано" })
-        await o.read(
-          "read",
-          how === "не дано" ? { ...given, tabularSections: {} } : given
-        )
+        // Читача без ТЧ розробник бачить помилкою, а форма працює далі.
+        expect(
+          await defects(() =>
+            o.read(
+              "read",
+              how === "не дано" ? { ...given, tabularSections: {} } : given
+            )
+          )
+        ).toEqual(how === "не дано" ? [NOT_READ] : [])
       }
       const { stage, state, transfer } = o.form.getState()
       const lines = linesOf(o.form)
@@ -281,7 +304,9 @@ describe("рядки після першої спроби", () => {
       })
     )
     await o.writer.attempts[0]!.succeed(1)
-    const one = card([server(o.id, 9)])
+    const one = card([server(o.id, 9)], {
+      more: { extra: section([], false) },
+    })
     await o.read("read", one)
     expect(linesOf(o.form)).toMatchObject({
       lines: [{ key: o.id, values: { qty: 9 } }],
@@ -313,6 +338,42 @@ describe("рядки після першої спроби", () => {
     expect(refusal()).toEqual(["existing", "existing"])
     expect(o.form.getState().edited).toEqual(new Set())
     expect(shown(o.form)).toEqual([[o.id, 8]])
+  })
+})
+
+describe("читач не бере ТЧ", () => {
+  it("розбіжність чекає з «Прочитати ще раз», введене ціле; читач із ТЧ дає суд", async () => {
+    const o = sent()
+    await o.writer.attempts[0]!.refuse("unknown", LOST)
+    o.form.getState().change([cell(o.id, 2)])
+    type(o.form, "title", "later")
+    const without = { ...card([]), tabularSections: {} }
+    expect(await defects(() => o.read("read", without))).toEqual([NOT_READ])
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      values: { title: "later" },
+    })
+    expect(shown(o.form)).toEqual([[o.id, 2]])
+    // Знімок рухається далі: про те саме форма вдруге не кричить.
+    expect(() => o.reader.show({ ...without })).not.toThrow()
+    expect(o.form.getState().reread?.()).toBe(true)
+    await o.read("read", card([server(o.id, 1)]))
+    expect(o.form.getState().state).toBe("conflict")
+    expect(shown(o.form)).toEqual([[o.id, 2]])
+  })
+
+  it("доки читання не застосовано, відсутня ТЧ — ще не завантажена, а не помилка", async () => {
+    const o = sent()
+    await o.writer.attempts[0]!.succeed(1)
+    const without = { ...card([]), tabularSections: {} }
+    expect(
+      await defects(async () => {
+        o.reader.show(without)
+        await o.read("not-read")
+      })
+    ).toEqual([])
+    expect(o.form.getState()).toMatchObject({ stage: "checking" })
+    expect(o.form.getState().reread).toBeDefined()
   })
 })
 

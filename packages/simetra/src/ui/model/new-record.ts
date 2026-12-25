@@ -91,7 +91,8 @@ export interface NewRecordPorts {
   /**
    * A `cardReader` of `simetra/data` for the row of `key`, with every tabular
    * section of the object: the lines are locked, and edits are not compared,
-   * until all of them are read. The form calls it once, after an attempt:
+   * until all of them are read; a reader that leaves one out is an error
+   * (`ui.new-record-section-not-read`). The form calls it once, after an attempt:
    * before it there is nothing to read.
    */
   open(key: string): FormReader & Pick<CardReader, "reread">
@@ -342,6 +343,12 @@ export function newRecord(ports: NewRecordPorts): FormController {
     }
     // Схований рядок не каже, чи він від цієї чернетки: чекаємо значень.
     if (!phase.created && row.state === "hidden") return
+    // Читання застосовано до кожного вигляду картки, тож ТЧ, якої знімок не
+    // має, читач не бере: вона не «ще завантажується».
+    const untaken = sections.filter(
+      ({ name }) => entryOf(snapshot.tabularSections, name) === undefined
+    )
+    const defect = untaken.length > 0 ? notRead(untaken) : undefined
     let seed: FormSeed | undefined
     try {
       seed = phase.created
@@ -353,6 +360,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
             unread: { sent: under.lines },
           }
         : found("values" in row ? row.values : {}, snapshot)
+      if (seed === undefined && defect !== undefined) throw defect
     } catch (error) {
       // Дефект порівняння не сміє замкнути форму: людина лишається з «Прочитати
       // ще раз», а сам виняток іде далі, до журналу.
@@ -380,7 +388,16 @@ export function newRecord(ports: NewRecordPorts): FormController {
       })
       forget()
     })
+    // Шапка працює й без рядків, тож форма спершу бере рядок.
+    if (defect !== undefined) throw defect
   }
+
+  const notRead = (untaken: readonly { readonly name: string }[]) =>
+    new TypeError(
+      `createFormController: the reader of "${entry.kind}.${entry.name}" does not read the tabular sections ${untaken.map(({ name }) => name).join(", ")}. ` +
+        "The form of a new record reads every tabular section of its object: until then its lines are locked and its edits are not compared with the row. " +
+        "Return from open a cardReader whose tabularSections name each of them. (ui.new-record-section-not-read)"
+    )
 
   /** The edits over a row that an attempt of unknown fate may have written. */
   function found(row: Values, snapshot: CardSnapshot): FormSeed | undefined {

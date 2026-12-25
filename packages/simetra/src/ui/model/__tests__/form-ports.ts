@@ -41,7 +41,10 @@ export const section = (lines: Lines = [], complete = true): Section => ({
   ownerState: "synced",
 })
 
-/** Картка з живим рядком несе й прочитану ТЧ об'єкта: читач просить обидві. */
+/**
+ * Картка, чий читач бере й ТЧ об'єкта: як у ядрі, її запис є в кожному знімку,
+ * доки доступ не відкликано; повна вона лише над живим рядком.
+ */
 export const snapshot = (
   row: RowView | undefined,
   patch: Partial<CardSnapshot> = {}
@@ -51,7 +54,7 @@ export const snapshot = (
   const answer: WritableAnswer = version === undefined ? "hidden" : "ok"
   return {
     row,
-    tabularSections: version === undefined ? {} : { lines: section() },
+    tabularSections: { lines: section([], version !== undefined) },
     version,
     writable: answer,
     fieldWritable: () => answer,
@@ -66,6 +69,7 @@ export const snapshot = (
 export const PURGED = snapshot(undefined, {
   status: "purged",
   reason: "signed-out",
+  tabularSections: {},
 })
 
 export function fakeReader() {
