@@ -3,7 +3,9 @@ import {
   encodeAttributes,
   encodeItemValue,
   isPlainObject,
+  judgeDocumentBody,
   type CommandError,
+  type DocumentBodySchemas,
   type Draft,
   type Encoded,
   type ErrorPathKind,
@@ -48,12 +50,14 @@ export function encodeParam(
 /**
  * Відмова входу на шляху; ловить її лише `encodeItem`. Причина — від обходу
  * T0 (`too-large`): без неї клієнт не відрізнив би межу від хибного значення.
+ * `detail` — місце всередині значення (тіло документа), без самого значення.
  */
 class InvalidInput {
   constructor(
     readonly path: string,
     readonly pathKind: ErrorPathKind,
-    readonly reason?: string
+    readonly reason?: string,
+    readonly detail?: string
   ) {}
 }
 
@@ -86,21 +90,24 @@ function keysOf(
  * The `p_item` of a save: the table key from `op.id`, physical columns,
  * `tabular` by section table. Перша помилка: реквізити — за
  * порядком каталогу, і поза грантом, і з невірним значенням; невідомі
- * ключі — після них, за порядком входу.
+ * ключі — після них, за порядком входу. Тіло документа (`documentBody`
+ * запису) судять схеми `bodySchemas` після кодування реквізитів.
  */
 export function encodeItem(
   object: RuntimeObject,
   op: Operation,
-  draft: Draft<object>
+  draft: Draft<object>,
+  bodySchemas?: DocumentBodySchemas
 ): { item: Record<string, unknown> } | { error: CommandError } {
   try {
-    return { item: itemOf(object, op, draft) }
+    return { item: itemOf(object, op, draft, bodySchemas) }
   } catch (error) {
     if (error instanceof InvalidInput) {
       return {
         error: {
           ...invalid(error.path, error.pathKind).error,
           ...(error.reason === undefined ? {} : { reason: error.reason }),
+          ...(error.detail === undefined ? {} : { detail: error.detail }),
         },
       }
     }
@@ -111,7 +118,8 @@ export function encodeItem(
 function itemOf(
   object: RuntimeObject,
   op: Operation,
-  draft: Draft<object>
+  draft: Draft<object>,
+  bodySchemas: DocumentBodySchemas | undefined
 ): Record<string, unknown> {
   const item: Record<string, unknown> = { [object.key]: op.id }
   // `create` пише ключі гранту вставки, решта — ключі гранту оновлення.
@@ -119,18 +127,17 @@ function itemOf(
     op.action === "create" ? a.insert : a.update
   const values = at("values", "structural", () => draft.values)
   if (values !== undefined) {
-    Object.assign(
-      item,
-      columnsOf(
-        encodeAttributes(object.attributes, values, {
-          allowed,
-          path: "values",
-          pathKind: "attribute",
-          prefix: "",
-          maxBytes: true,
-        })
-      )
+    const columns = columnsOf(
+      encodeAttributes(object.attributes, values, {
+        allowed,
+        path: "values",
+        pathKind: "attribute",
+        prefix: "",
+        maxBytes: true,
+      })
     )
+    judgeBody(object, columns, bodySchemas)
+    Object.assign(item, columns)
   }
   const sections = at(
     "tabularSections",
@@ -191,6 +198,33 @@ function encodeRows(
     encoded.push({ [section.key]: key, ...columns })
   }
   return encoded
+}
+
+/**
+ * Суд тіла особистого документа на кожному записі, що його несе. Судиться
+ * закодоване значення — те, що піде в базу, а не друге читання чернетки.
+ * `kind` тіла проти `documentKind` рядка тримає `CHECK`, а «версія не
+ * нижча» — тригер: обидва потребують рядка.
+ */
+function judgeBody(
+  object: RuntimeObject,
+  columns: Record<string, unknown>,
+  bodySchemas: DocumentBodySchemas | undefined
+): void {
+  const attribute = object.attributes.find(
+    (a) => a.name === object.documentBody?.attribute
+  )
+  if (attribute === undefined) return
+  if (!Object.hasOwn(columns, attribute.column)) return
+  const verdict = judgeDocumentBody(columns[attribute.column], bodySchemas)
+  if (verdict.ok) return
+  throw new InvalidInput(
+    attribute.name,
+    "attribute",
+    verdict.reason,
+    // Порожнє місце — саме тіло не об'єкт: шлях `path` уже все сказав.
+    verdict.detail === "" ? undefined : verdict.detail
+  )
 }
 
 /** Колонки обходу T0; його відмова — `InvalidInput` на її шляху. */

@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest"
+import { z } from "zod"
+import {
+  DOCUMENT_BODY_SCHEMAS,
+  judgeDocumentBody,
+  type DocumentBodySchemas,
+} from "../document-bodies"
+
+const good = { kind: "defaultVariant", format: 1, variant: "v1" }
+
+describe("judgeDocumentBody", () => {
+  it("accepts the production default variant", () => {
+    expect(judgeDocumentBody(good)).toEqual({ ok: true })
+  })
+
+  it("registers only the default variant in production", () => {
+    expect(Object.keys(DOCUMENT_BODY_SCHEMAS)).toEqual(["defaultVariant"])
+    expect(Object.keys(DOCUMENT_BODY_SCHEMAS.defaultVariant!)).toEqual(["1"])
+  })
+
+  it.each<[string, unknown, string]>([
+    ["not an object", "text", ""],
+    ["null", null, ""],
+    ["an array", [good], ""],
+    ["no kind", { format: 1, variant: "v1" }, "kind"],
+    ["unknown kind", { ...good, kind: "listVariant" }, "kind"],
+    ["an inherited key as kind", { ...good, kind: "constructor" }, "kind"],
+    ["no format", { kind: "defaultVariant", variant: "v1" }, "format"],
+    ["format as text", { ...good, format: "1" }, "format"],
+    ["format zero", { ...good, format: 0 }, "format"],
+    ["fractional format", { ...good, format: 1.5 }, "format"],
+    ["unknown field", { ...good, extra: 1 }, "extra"],
+    ["missing variant", { kind: "defaultVariant", format: 1 }, "variant"],
+    ["empty variant", { ...good, variant: "" }, "variant"],
+    ["variant of a wrong type", { ...good, variant: 7 }, "variant"],
+  ])("refuses the shape: %s", (_name, body, detail) => {
+    expect(judgeDocumentBody(body)).toEqual({
+      ok: false,
+      reason: "body-shape",
+      detail,
+    })
+  })
+
+  it("tells an unknown format from a wrong shape", () => {
+    expect(judgeDocumentBody({ ...good, format: 2, extra: 1 })).toEqual({
+      ok: false,
+      reason: "format-unknown",
+      detail: "format",
+    })
+  })
+
+  it("judges with a given registry and reports a nested path", () => {
+    const registry: DocumentBodySchemas = {
+      test: {
+        2: z.strictObject({
+          kind: z.literal("test"),
+          format: z.literal(2),
+          list: z.array(z.strictObject({ n: z.number() })),
+        }),
+      },
+    }
+    const body = { kind: "test", format: 2, list: [{ n: 1 }] }
+    expect(judgeDocumentBody(body, registry)).toEqual({ ok: true })
+    expect(
+      judgeDocumentBody({ ...body, list: [{ n: 1, x: 1 }] }, registry)
+    ).toEqual({ ok: false, reason: "body-shape", detail: "list.0.x" })
+    expect(judgeDocumentBody(good, registry)).toEqual({
+      ok: false,
+      reason: "body-shape",
+      detail: "kind",
+    })
+  })
+})

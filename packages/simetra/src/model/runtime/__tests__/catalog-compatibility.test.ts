@@ -900,6 +900,8 @@ const OBJECT_CHANGES: {
   rights: { rights: catalogRights() },
   membership: { membership: { userColumn: "user_id" } },
   numbering: { numbering: { attribute: "title" } },
+  role: { role: "users" },
+  documentBody: { documentBody: { attribute: "title" } },
   operations: { operations: {} },
 }
 

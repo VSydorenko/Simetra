@@ -14,6 +14,7 @@ import {
 } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
 import { dollarTag } from "../movement-functions"
+import { ACT_CLAIM_SQL } from "../platform/names"
 import { sqlLiteral } from "../stages/model"
 import { SNAPSHOT_TABLES } from "./actor-snapshot"
 import {
@@ -29,7 +30,7 @@ import {
   type RightsFactContracts,
 } from "./guard-units"
 import { holderPolicyAdmits } from "./holders"
-import { ACT_CLAIM_SQL, SESSION_KEY_HASH_SQL } from "./invitation-put-units"
+import { SESSION_KEY_HASH_SQL } from "./invitation-put-units"
 import { LOCALS, ifThen, local, readCommittedOnly } from "../plpgsql-text"
 import {
   PRINCIPAL_ENROLL_FUNCTION,
