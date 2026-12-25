@@ -72,11 +72,18 @@ export interface ResultForm {
   readonly register: ObjectName
   readonly query: RegisterPageQuery
   readonly include: readonly IncludeStep[]
-  /** The key string of a row: the key columns of the source, by their attributes. */
-  readonly keyOf: (values: Values) => string
+  /**
+   * The key string of a row: the key columns of the source, by their
+   * attributes. `at` — the place on the page: it tells keys with an unknown
+   * value apart.
+   */
+  readonly keyOf: (values: Values, at: number) => string
 }
 
-/** One row of a result: stable by `key` over re-reads, never edited. */
+/**
+ * One row of a result: stable by `key` over re-reads, never edited. The key of
+ * a row with an unknown value in a key column also holds its place.
+ */
 export interface ResultRow {
   readonly key: string
   readonly values: Values
@@ -191,7 +198,12 @@ export function resultFormOf(
     register: spec.object,
     query,
     include,
-    keyOf: (values) => canonical(keys.map((name) => values[name] ?? null)),
+    keyOf(values, at) {
+      const key = keys.map((name) => values[name])
+      // Невідоме каталогу (`undefined`) не порожнє й не дорівнює іншому
+      // невідомому: без місця такі рядки мали б один ключ.
+      return canonical(key.includes(undefined) ? [...key, { at }] : key)
+    },
   }
 }
 
@@ -234,9 +246,9 @@ export function readResult(
       view.answered(request)
       const raw = item.rows.rows
       const rows = Object.freeze(
-        raw.slice(0, limit).map((values) => {
+        raw.slice(0, limit).map((values, at) => {
           const frozen = frozenValues(values)
-          return Object.freeze({ key: form.keyOf(frozen), values: frozen })
+          return Object.freeze({ key: form.keyOf(frozen, at), values: frozen })
         })
       )
       const more = raw.length > limit || item.rows.more === true

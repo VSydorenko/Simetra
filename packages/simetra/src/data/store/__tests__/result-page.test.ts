@@ -297,6 +297,47 @@ describe("the names of the targets", () => {
     expect(h.handle.getSnapshot().rows).toBe(rows)
   })
 
+  it("a value the catalog does not know names no target and asks for none", async () => {
+    const h = harness({
+      registers: [named],
+      server: ({ server }) => ({
+        run: server.run,
+        read: async (items, options) => {
+          const answer = await server.read(items, options)
+          return {
+            ...answer,
+            items: answer.items.map((item) => {
+              if (!item.ok || !("rows" in item.value)) return item
+              // Колонки `task_id` у відповіді немає: клієнт значення не знає.
+              const rows = item.value.rows.map((raw) => {
+                const row = { ...(raw as Record<string, unknown>) }
+                if ("recorder_type" in row) delete row.task_id
+                return row
+              })
+              return { ...item, value: { ...item.value, rows } }
+            }),
+          }
+        },
+      }),
+    })
+    h.fake.setRegisterRows(STOCK, "movements", rowsOf(2))
+    seed(h.fake, 1, 2)
+    const handle = h.core.result(movements({ include: ["task"], limit: 2 }))
+    watchResult(handle)
+    await settle()
+    const { rows, status } = handle.getSnapshot()
+    expect(status).toBe("ready")
+    expect(rows.map(({ values }) => values.task)).toEqual([
+      undefined,
+      undefined,
+    ])
+    expect(rows.map(({ refs }) => refs)).toEqual([
+      { task: null },
+      { task: null },
+    ])
+    expect(h.fake.requests).toHaveLength(1)
+  })
+
   it("follow the row in the store without a read of the register", async () => {
     const h = await withNames()
     const before = h.reads()

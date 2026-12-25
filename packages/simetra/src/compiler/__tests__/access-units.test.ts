@@ -470,6 +470,7 @@ describe("readBoundaries", () => {
     ["an unscoped table", contract(), true, []],
     ["Users with visible users", contract({ users: true }), true, ["users"]],
     ["Users without visible users", contract({ users: true }), false, []],
+    ["only own extents", contract({ ownOnly: true }), true, ["own"]],
   ])("%s", (_, access, visibleUsers, expected) => {
     expect(readBoundaries(access, visibleUsers)).toEqual(expected)
   })
