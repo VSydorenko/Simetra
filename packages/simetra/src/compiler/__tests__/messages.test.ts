@@ -103,6 +103,35 @@ describe("messages catalog", () => {
     }
   })
 
+  it("plan.foreign-function-executable names the objects of every way out", () => {
+    const groups = [
+      "public",
+      "grants",
+      "memberships",
+      "owners",
+      "definers",
+      "superusers",
+      "underived",
+      "ranges",
+      "operators",
+      "manual",
+    ]
+    const params = {
+      count: 1,
+      objects: "",
+      ...Object.fromEntries(groups.map((group) => [group, `<${group}>`])),
+    }
+    for (const locale of ["en", "uk"] as const) {
+      const { hint } = localize(
+        { code: "plan.foreign-function-executable", params },
+        locale
+      )
+      for (const group of groups)
+        expect(hint?.split("\n"), locale).toContain(`<${group}>`)
+      expect(hint).not.toContain("DROP")
+    }
+  })
+
   it("lists the laziness rules", () => {
     expect(ALL_RULES as string[]).toEqual(
       expect.arrayContaining([
