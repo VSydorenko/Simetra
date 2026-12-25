@@ -24,6 +24,7 @@ import {
   derived,
   mainTableOf,
   postingFunctions,
+  requiredOnPostHeader,
   requiredOnPostSections,
   writesByCommandContract,
   type AccessContract,
@@ -133,12 +134,13 @@ export interface CatalogCommandContract {
   /**
    * Оболонка проведення документа (`docs/architecture/posting.md` «Ядра
    * проведення»): ядра `post`, `unpost`, `lock`, `reopen`, `markLock` і функції
-   * рухів, які кличуть перші два, та ТЧ з обов'язковими при проведенні реквізитами. Ті
+   * рухів, які кличуть перші два, та обов'язкові при проведенні реквізити шапки й ТЧ. Ті
    * самі факти, що й `PostingContract`: контракт будується вже після SQL, а
    * ядро — до нього.
    */
   posting?: {
     functions: ReturnType<typeof postingFunctions>
+    requiredHeader: ReturnType<typeof requiredOnPostHeader>
     requiredSections: ReturnType<typeof requiredOnPostSections>
   }
   /** `lockAlways` — обробник `beforeWrite` може присвоїти батька (спека П4 §6.6). */
@@ -420,6 +422,7 @@ export function catalogCommandContracts(input: {
             ? {
                 posting: {
                   functions: postingFunctions(table),
+                  requiredHeader: requiredOnPostHeader(object, physical),
                   requiredSections: requiredOnPostSections(object, physical),
                 },
               }
