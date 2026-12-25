@@ -792,6 +792,13 @@ describe("запис документа: операції проведення",
     })
   })
 
+  it("markDeletion.lock — власне ядро замка в контексті markDeletion", () => {
+    expect(ops().markDeletion?.lock).toEqual({
+      function: { schema: "public", name: "task_report_mark_lock" },
+      context: "markDeletion",
+    })
+  })
+
   it("post.recorderForeignKeys — імена FK реєстратора з контракту проведення", () => {
     const contract = model.contracts.posting.find(
       (p) => p.recorderForeignKeys.length > 0
@@ -823,6 +830,8 @@ describe("запис документа: операції проведення",
     expect(task.operations).not.toHaveProperty("post")
     expect(task.operations).not.toHaveProperty("unpost")
     expect(task.operations?.update).not.toHaveProperty("lock")
+    expect(task.operations?.markDeletion).toBeDefined()
+    expect(task.operations?.markDeletion).not.toHaveProperty("lock")
   })
 })
 
@@ -861,6 +870,12 @@ describe("kernelHash покриває нові поля", () => {
       "update.lock",
       (o: ReturnType<typeof base>) => {
         delete o.update!.lock
+      },
+    ],
+    [
+      "markDeletion.lock",
+      (o: ReturnType<typeof base>) => {
+        delete o.markDeletion!.lock
       },
     ],
     [

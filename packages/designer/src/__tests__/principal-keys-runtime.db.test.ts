@@ -329,7 +329,11 @@ const WRITE_UNAUTHENTICATED: CommandError = {
 }
 const WRITE_INVALID_KEY: CommandError = { ...INVALID_KEY, fate: "not_applied" }
 const NO_RIGHT: CommandError = { code: "command.forbidden", reason: "no-right" }
-const WRITE_NO_RIGHT: CommandError = { ...NO_RIGHT, fate: "not_applied" }
+const REVOKE_NO_RIGHT: CommandError = {
+  ...NO_RIGHT,
+  operation: "revokePrincipalKey",
+  fate: "not_applied",
+}
 
 describe("principal keys through the runtime", () => {
   it("registers in one transaction, enrolls and runs in the principal's scope only", async () => {
@@ -481,7 +485,7 @@ describe("principal keys through the runtime", () => {
     const otherKey = await enroll(commands, other.entry.key)
     expect(
       await refusal(commands.run(claims, revoke(reg.principal, otherKey.keyId)))
-    ).toEqual(WRITE_NO_RIGHT)
+    ).toEqual(REVOKE_NO_RIGHT)
     await commands.run(otherKey.claims, createTask(other.org))
 
     const done = await commands.run(claims, revoke(reg.principal, second.keyId))

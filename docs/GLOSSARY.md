@@ -727,7 +727,7 @@
 **Команда CLI** — підкоманда бінарника `simetra` (`compile`, `introspect`, `init`).
 *Avoid:* «команда» без уточнення (це запис через `runCommand`)
 
-**Операція** — вхід T0 з полем `action` (`create`, `update`, `markDeletion`).
+**Операція** — вхід T0 з полем `action` (`create`, `update`, `markDeletion`, `post`, `unpost` та інші — `operationSchema`).
 
 **`runCommand`** — єдиний вхід T3 на запис: claims → `SET LOCAL ROLE simetra_command` → фази → COMMIT.
 *See:* ADR-0024

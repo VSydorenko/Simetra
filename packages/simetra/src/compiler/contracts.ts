@@ -91,6 +91,8 @@ export interface PostingContract {
   unpost: QualifiedName
   lock: QualifiedName
   reopen: QualifiedName
+  /** Замок позначки видалення: проведеність судять під ним, а не до нього. */
+  markLock: QualifiedName
   /**
    * Привілейовані функції рухів: ядро `post` кличе `postMovements`, яка
    * бере попередні замки ключів, видаляє старі рухи й пише нові; `unpost` —
@@ -1054,6 +1056,7 @@ const POSTING_LABELS = {
   unpost: "unpost",
   lock: "lock",
   reopen: "reopen",
+  markLock: "mark_lock",
   postMovements: "post_movements",
   unpostMovements: "unpost_movements",
 } as const
@@ -1075,6 +1078,7 @@ export function postingFunctions(table: PhysicalTable): {
     unpost: derived(table, POSTING_LABELS.unpost),
     lock: derived(table, POSTING_LABELS.lock),
     reopen: derived(table, POSTING_LABELS.reopen),
+    markLock: derived(table, POSTING_LABELS.markLock),
     postMovements: derived(table, POSTING_LABELS.postMovements),
     unpostMovements: derived(table, POSTING_LABELS.unpostMovements),
   }
@@ -1152,6 +1156,7 @@ export function derivedFunctionLabels(
       { label: POSTING_LABELS.unpost, description: "unpost" },
       { label: POSTING_LABELS.lock, description: "lock" },
       { label: POSTING_LABELS.reopen, description: "reopen" },
+      { label: POSTING_LABELS.markLock, description: "mark lock" },
       {
         label: POSTING_LABELS.postMovements,
         description: "post movements",

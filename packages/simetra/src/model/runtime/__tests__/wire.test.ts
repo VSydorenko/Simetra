@@ -6,6 +6,7 @@ import {
   WireDecodeError,
   WireEncodeError,
   decodeRow,
+  decodeValues,
   encodeRow,
   type LogicalRow,
   type WireRow,
@@ -206,19 +207,37 @@ describe("encodeRow / decodeRow values", () => {
     )
   })
 
-  it("drops an unknown enumeration label and pair target (В9)", () => {
-    expect(
-      decodeRow(only(EXTRA.enumeration!.attribute), { v_col: "new" })
-    ).toEqual({})
-    expect(
-      decodeRow(only({ ...EXTRA.enumeration!.attribute, array: true }), {
-        v_col: ["open", "new"],
-      })
-    ).toEqual({})
-    expect(
-      decodeRow(only(EXTRA.pair!.attribute), { v_type: "region", v_col: ID })
-    ).toEqual({})
-  })
+  // `toStrictEqual`: `toEqual` не відрізняє власного `undefined` від
+  // відсутнього ключа, а саме ці два стани тут і різняться (#1467).
+  it.each<[string, CatalogEntryAttribute, WireRow, WireRow]>([
+    [
+      "enumeration label",
+      EXTRA.enumeration!.attribute,
+      { v_col: "new" },
+      { v_col: null },
+    ],
+    [
+      "enumeration label in an array",
+      { ...EXTRA.enumeration!.attribute, array: true },
+      { v_col: ["open", "new"] },
+      { v_col: null },
+    ],
+    [
+      "pair target",
+      EXTRA.pair!.attribute,
+      { v_type: "region", v_col: ID },
+      { v_type: null, v_col: null },
+    ],
+  ])(
+    "three states of a field: an unknown %s is an own undefined, not sent has no key, empty is null",
+    (_, attribute, unknown, empty) => {
+      const entry = only(attribute)
+      expect(decodeRow(entry, unknown)).toStrictEqual({ v: undefined })
+      expect(decodeValues([attribute], unknown)).toStrictEqual({ v: undefined })
+      expect(decodeRow(entry, {})).toStrictEqual({})
+      expect(decodeRow(entry, empty)).toStrictEqual({ v: null })
+    }
+  )
 
   // Сервер читає власну базу: невідома мітка там — дефект, а не новіша модель.
   it.each<[string, CatalogEntryAttribute, WireRow, string]>([
@@ -255,8 +274,8 @@ describe("encodeRow / decodeRow values", () => {
     })
     const entry = catalogEntry({ attributes: [], tabularSections: [section] })
     const raw = { tabularSections: { [section.id]: [{ v_col: "new" }] } }
-    expect(decodeRow(entry, raw)).toEqual({
-      tabularSections: { [section.name]: [{}] },
+    expect(decodeRow(entry, raw)).toStrictEqual({
+      tabularSections: { [section.name]: [{ v: undefined }] },
     })
     expect(() => decodeRow(entry, raw, { strict: true })).toThrow(
       WireDecodeError

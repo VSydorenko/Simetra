@@ -21,6 +21,7 @@ import type {
   CatalogIndex,
   CommandError,
 } from "simetra/model"
+import { isUnknownValue } from "simetra/data"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   FieldView,
@@ -188,7 +189,15 @@ function Field(props: {
                   onChange: (next, codec) => onInput(name, next, codec),
                 })
               )
-          : box(createElement(RefView, { attribute, value, rowScope, target })),
+          : box(
+              createElement(RefView, {
+                attribute,
+                value,
+                unknown: isUnknownValue(draft.values, name),
+                rowScope,
+                target,
+              })
+            ),
     }),
     shown.staleFields.includes(name)
       ? createElement(
@@ -219,6 +228,7 @@ function Field(props: {
                 createElement(RefView, {
                   attribute,
                   value: shown.values[name],
+                  unknown: isUnknownValue(shown.values, name),
                   rowScope,
                   // Рядок цілі з іншим ключем поле відкидає саме.
                   target,
@@ -340,6 +350,7 @@ function Section(props: {
                   createElement(FieldView, {
                     attribute: c.attribute,
                     value: line.values[c.name],
+                    unknown: isUnknownValue(line.values, c.name),
                   })
                 )
               )
