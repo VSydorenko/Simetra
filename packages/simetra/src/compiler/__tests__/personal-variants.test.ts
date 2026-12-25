@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { compile, type CompiledModel } from "simetra/compiler"
+import {
+  buildClientCatalog,
+  buildRuntimeCatalog,
+  compile,
+  type CompiledModel,
+} from "simetra/compiler"
 import { z } from "zod"
 import {
   KIND_REGISTRY,
@@ -806,5 +811,68 @@ describe("personalVariants role: generated SQL", () => {
     ).toEqual(new Set(["any", "own"]))
     expect(isSignalObject(model!, TASK_ID)).toBe(true)
     expect(isSignalObject(model!, VARIANTS_ID)).toBe(false)
+  })
+})
+
+describe("personalVariants role: catalogs", () => {
+  const catalogsOf = async (attributeCase = "camelCase") => {
+    const { model } = await compileVariants({
+      [PROJECT_FILE]: { naming: { attributeCase } },
+    })
+    const runtime = buildRuntimeCatalog(model!)
+    const client = buildClientCatalog(runtime, model!)
+    return { runtime, client }
+  }
+  const objectOf = <T extends { id: string }>(objects: readonly T[]) =>
+    objects.find((o) => o.id === VARIANTS_ID)!
+
+  it.each(["camelCase", "snake_case"])(
+    "name the role and the body in both catalogs (%s)",
+    async (attributeCase) => {
+      const { runtime, client } = await catalogsOf(attributeCase)
+      for (const object of [
+        objectOf(runtime.objects),
+        objectOf(client.objects),
+      ]) {
+        expect(object.role).toBe("personalVariants")
+        const attribute = (name: string) =>
+          object.attributes.find((a) => a.name === name)
+        expect(attribute("body")).toMatchObject({
+          load: "lazy",
+          maxBytes: 65_536,
+          required: true,
+        })
+        expect(attribute("sharing")).toMatchObject({
+          defaultValue: "personal",
+          required: false,
+        })
+      }
+      expect(objectOf(runtime.objects).documentBody).toEqual({
+        attribute: "body",
+      })
+      // Клієнт тіло не судить: факт суду лишається в рантаймі.
+      expect(objectOf(client.objects)).not.toHaveProperty("documentBody")
+    }
+  )
+
+  it("keeps the database default of sharing", async () => {
+    const { model } = await compileVariants()
+    const table = model!.physical.tables.find(
+      (t) => t.name === "personal_variants"
+    )!
+    expect(table.columns.find((c) => c.name === "sharing")?.default).toBe(
+      "'personal'"
+    )
+  })
+
+  it("name the role of every system catalog and none of an ordinary one", async () => {
+    const { runtime, client } = await catalogsOf()
+    const rolesOf = (objects: readonly { name: string; role?: string }[]) =>
+      Object.fromEntries(objects.map((o) => [o.name, o.role]))
+    const roles = rolesOf(runtime.objects)
+    expect(rolesOf(client.objects)).toEqual(roles)
+    expect(roles.Users).toBe("users")
+    expect(roles.PersonalVariants).toBe("personalVariants")
+    expect(Object.values(roles)).toContain(undefined)
   })
 })

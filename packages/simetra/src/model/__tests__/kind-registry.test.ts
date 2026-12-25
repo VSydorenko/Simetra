@@ -1405,7 +1405,7 @@ describe("catalog role personalVariants", () => {
       physicalName: "sharing",
       type: { type: "Text" },
       notNull: true,
-      default: "'personal'",
+      defaultValue: "personal",
       check: "sharing = 'personal'",
     })
     expect(column(columns, "body")).toMatchObject({

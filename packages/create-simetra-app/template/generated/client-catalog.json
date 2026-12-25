@@ -628,6 +628,7 @@
         "en": "Global role assignments"
       },
       "kind": "Catalog",
+      "role": "roleAssignments",
       "kindLabel": "global_role_assignments",
       "table": {
         "schema": "app",
@@ -789,6 +790,7 @@
         "en": "Global roles"
       },
       "kind": "Catalog",
+      "role": "rightsRoles",
       "kindLabel": "global_roles",
       "table": {
         "schema": "app",
@@ -999,6 +1001,7 @@
         "en": "Users"
       },
       "kind": "Catalog",
+      "role": "users",
       "kindLabel": "users",
       "table": {
         "schema": "app",

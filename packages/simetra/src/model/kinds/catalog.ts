@@ -505,7 +505,8 @@ function personalVariantColumns(): StandardColumnDef[] {
       physicalName: "sharing",
       type: { type: "Text" },
       notNull: true,
-      default: "'personal'",
+      // Типізоване, а не SQL-вираз: його читає й каталог для форми створення.
+      defaultValue: "personal",
       check: "sharing = 'personal'",
       title: { uk: "Поширення", en: "Sharing" },
     },
@@ -820,6 +821,7 @@ export const catalogKind: KindDefinition = {
   rightsSystem: (obj) => roleOf(obj).rightsSystem,
   numbering,
   numberingColumn: "code",
+  catalogRole: (obj) => (obj as Catalog).role,
   systemRole: (obj) => (obj as Catalog).role !== undefined,
   tabularSectionColumns: () => tabularRowColumns(false),
   elementReferences: (obj) => [

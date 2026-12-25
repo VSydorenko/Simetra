@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { catalogRoleNameSchema } from "../schemas/catalog"
 import { elementIdSchema } from "../schemas/element-id"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataKindSchema } from "../schemas/metadata-kind"
@@ -666,6 +667,12 @@ export const catalogEntrySchema = z.strictObject({
   /** Заголовок об'єкта з метаданих, усі мови як є. */
   title: localizedStringSchema.optional(),
   kind: metadataKindSchema,
+  /**
+   * The system role of the object. The interface finds an object by it, and
+   * the facts of the role come from the kind registry: identity is never the
+   * object name.
+   */
+  role: catalogRoleNameSchema.optional(),
   kindLabel: z.string(),
   table: qualifiedNameSchema,
   key: z.string(),
@@ -768,6 +775,12 @@ export const runtimeObjectSchema = catalogEntrySchema
      * ефективного нумератора, а клієнтського каталогу поля не має.
      */
     numbering: z.strictObject({ attribute: z.string() }).optional(),
+    /**
+     * The attribute that carries the body of a personal document: the server
+     * judges it by the body schemas on every write. Only in the runtime
+     * catalog; the compiler derives it from the body format fact of the role.
+     */
+    documentBody: z.strictObject({ attribute: z.string() }).optional(),
     description: localizedStringSchema.optional(),
     attributes: z.array(runtimeAttributeSchema),
     tabularSections: z.array(runtimeSectionSchema),
@@ -783,6 +796,17 @@ export const runtimeObjectSchema = catalogEntrySchema
         code: "custom",
         path: ["numbering", "attribute"],
         message: "numbering.attribute is not an attribute of the object",
+      })
+    }
+    // Атрибут, якого немає в записі, означав би тіло без суду на записі.
+    if (
+      object.documentBody !== undefined &&
+      !object.attributes.some((a) => a.name === object.documentBody?.attribute)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["documentBody", "attribute"],
+        message: "documentBody.attribute is not an attribute of the object",
       })
     }
     // Спільна частина несе довідник членства без `operations` (клієнтський

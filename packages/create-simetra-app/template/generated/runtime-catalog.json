@@ -909,6 +909,7 @@
         "attribute": "description"
       },
       "saveMode": "autosave",
+      "role": "roleAssignments",
       "numbering": {
         "attribute": "code"
       },
@@ -1174,6 +1175,7 @@
         "attribute": "description"
       },
       "saveMode": "autosave",
+      "role": "rightsRoles",
       "numbering": {
         "attribute": "code"
       },
@@ -1524,6 +1526,7 @@
         "attribute": "description"
       },
       "saveMode": "autosave",
+      "role": "users",
       "numbering": {
         "attribute": "code"
       },

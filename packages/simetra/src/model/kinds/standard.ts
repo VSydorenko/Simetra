@@ -1,6 +1,7 @@
 import type { KindAction, RightsExtentForm, StandardAction } from "./actions"
 import type { z } from "zod"
 import type { Attribute } from "../schemas/attribute"
+import type { CatalogRoleName } from "../schemas/catalog"
 import type { FkAction } from "../schemas/custom-table"
 import {
   NUMBER_INTEGER_LENGTH,
@@ -781,6 +782,8 @@ export interface KindDefinition {
    * `rightsExtents` of the kind; `undefined` — the role does not narrow them.
    */
   roleExtents?(obj: unknown): readonly RightsExtentForm[] | undefined
+  /** The system role of the object; `undefined` — an ordinary object. */
+  catalogRole?(obj: unknown): CatalogRoleName | undefined
   /** Рядки закриті для запиту з `act`: агент їх не читає й не пише. */
   closedToAct?(obj: unknown): boolean
   /**
