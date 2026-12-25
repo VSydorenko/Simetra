@@ -12,65 +12,25 @@ import {
   type CatalogIndex,
   type CommandError,
 } from "simetra/model"
-import { useCatalogIndex } from "../catalog"
-import { useTexts } from "../messages"
+import {
+  fieldKind,
+  resolveText,
+  valueText,
+  type FieldKind,
+  type TextOptions,
+} from "simetra/ui/model"
+import { useCatalogIndex, useTimeZone } from "../catalog"
+import { useTextOptions, useTexts } from "../messages"
 import type { FieldControl } from "../primitives/field"
 import { TextArea, TextInput } from "../primitives/input"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
-import {
-  DateField,
-  DateTimeField,
-  DateTimeText,
-  type DateReason,
-} from "./date-time"
+import { DateField, DateTimeField, type DateReason } from "./date-time"
+import { NumberInput } from "./number"
 import { RefField, useRefLabel } from "./ref-field"
 import { refLabel, type HostTarget } from "./ref-label"
 import { pickableTarget, type RowScope } from "./ref-search"
-
-/** How a logical type is shown and edited in the slice (P4-D spec §5.3). */
-type FieldKind =
-  | "text"
-  | "longText"
-  | "integer"
-  | "decimal"
-  | "boolean"
-  | "date"
-  | "dateTime"
-  | "enum"
-  | "object"
-  | "uuid"
-  | "unsupported"
-
-function fieldKind(a: CatalogEntryAttribute): FieldKind {
-  // Масив і пара — до типу: масив `String` не текстове поле.
-  if (a.array === true || a.pair !== undefined) return "unsupported"
-  switch (a.type) {
-    case "String":
-      return "text"
-    case "Text":
-      return "longText"
-    case "Integer":
-    case "SmallInt":
-      return "integer"
-    case "BigInt":
-    case "Numeric":
-      return "decimal"
-    case "Boolean":
-      return "boolean"
-    case "Date":
-      return "date"
-    case "DateTime":
-      return "dateTime"
-    case "Ref":
-      return a.enumValues === undefined ? "object" : "enum"
-    case "UUID":
-      return "uuid"
-    default:
-      return "unsupported"
-  }
-}
 
 /** Число стоїть праворуч: у полі вводу й у колонці списку. */
 export function isNumeric(attribute: CatalogEntryAttribute): boolean {
@@ -144,6 +104,33 @@ type HostViewProps = Omit<FieldViewProps, "target"> & {
  */
 export const FieldView: (props: FieldViewProps) => ReactElement = HostFieldView
 
+const isFilled = (value: unknown) => value !== null && value !== undefined
+
+type ValueProps = Pick<FieldViewProps, "attribute" | "value" | "unknown">
+
+/** Порожнє в списку й картці — порожнє місце, решта — слова платформи. */
+function ValueText(props: ValueProps & { timezone?: string }): string {
+  const { attribute, value, unknown, timezone = "UTC" } = props
+  const options = useTextOptions()
+  const shown = valueText(attribute, value, { ...options, timezone, unknown })
+  switch (shown.type) {
+    case "text":
+      return shown.text
+    case "empty":
+      return ""
+    case "object":
+      return shown.key
+    case "unknown":
+    case "notInSlice":
+      return resolveText(`value.${shown.type}`, options)
+  }
+}
+
+// Окремо: пояс потребує `CatalogProvider`, і без нього падає й поле, у якому
+// значення ще немає, а решта типів провайдера не потребує.
+const ZonedValueText = (props: ValueProps) =>
+  createElement(ValueText, { ...props, timezone: useTimeZone() })
+
 /** {@link FieldView} for a host that reads the targets with its rows. */
 export function HostFieldView({
   attribute,
@@ -151,30 +138,15 @@ export function HostFieldView({
   unknown,
   target,
 }: HostViewProps): ReactElement {
-  const { message } = useTexts()
   const kind = fieldKind(attribute)
-  let text: ReactNode
-  // Першим: «порожньо» чи «не показується» сховали б, що треба оновити сторінку.
-  if (unknown === true) text = message("value.unknown")
-  else if (kind === "unsupported") text = message("value.notInSlice")
-  // До порожнього: без провайдера падає й поле, у якому значення ще немає.
-  else if (kind === "dateTime") text = createElement(DateTimeText, { value })
-  else if (value === null || value === undefined) text = ""
-  else if (kind === "boolean")
-    text = message(value === true ? "value.yes" : "value.no")
-  else if (kind === "enum") {
-    text =
-      attribute.enumValues?.find((v) => v.name === value)?.label ??
-      String(value)
-  } else if (kind === "object") {
-    text =
-      target === undefined
-        ? String(value)
-        : refLabel(String(value), target.row, target.entry)
-  } else {
-    // Рядок з бази як є: `Numeric` і `BigInt` не проходять через `number`.
-    text = String(value)
-  }
+  const text: ReactNode =
+    kind === "object" && target !== undefined && isFilled(value) && !unknown
+      ? refLabel(String(value), target.row, target.entry)
+      : createElement(kind === "dateTime" ? ZonedValueText : ValueText, {
+          attribute,
+          value,
+          unknown,
+        })
   return createElement(
     "span",
     { "data-field": attribute.name, "data-type": attribute.type },
@@ -260,19 +232,25 @@ export interface FieldEditorProps extends FieldControl {
   target?: RowView | null
 }
 
+// Той самий текст, що в показі: `title` мовою, а не мітка бази.
+function enumText(
+  attribute: CatalogEntryAttribute,
+  name: string,
+  options: TextOptions
+): string {
+  const shown = valueText(attribute, name, { ...options, timezone: "UTC" })
+  return shown.type === "text" ? shown.text : name
+}
+
 const INTEGER_INPUT = /^-?\d+$/
 
 // Порожнє поле — `null`: так значення «не задано» пише й команда.
-function read(kind: FieldKind, event: ChangeEvent<HTMLInputElement>): unknown {
-  const target = event.target
-  if (kind === "boolean") return target.checked
-  if (target.value === "") return null
+function read(kind: FieldKind, text: string): unknown {
+  if (text === "") return null
   // Лише запис цілого стає числом: `Number` прийняв би й `0x10`, `1e3`; решту
   // кодек відхиляє сам, тож вона лишається текстом.
-  if (kind === "integer" && INTEGER_INPUT.test(target.value)) {
-    return Number(target.value)
-  }
-  return target.value
+  if (kind === "integer" && INTEGER_INPUT.test(text)) return Number(text)
+  return text
 }
 
 /**
@@ -298,6 +276,7 @@ export function HostFieldEditor({
   ...control
 }: HostEditorProps): ReactNode {
   const { message } = useTexts()
+  const options = useTextOptions()
   const kind = fieldKind(attribute)
   // Посилання без цілі, яку вибирають, показує саме поле посилання: лише йому
   // потрібен `CatalogProvider`.
@@ -341,7 +320,7 @@ export function HostFieldEditor({
       return createElement(Switch, {
         ...common,
         checked: value === true,
-        onChange: (e: ChangeEvent<HTMLInputElement>) => emit(read(kind, e)),
+        onChange: (e: ChangeEvent<HTMLInputElement>) => emit(e.target.checked),
       })
     case "longText":
       return createElement(TextArea, {
@@ -354,7 +333,7 @@ export function HostFieldEditor({
         ...common,
         options: (attribute.enumValues ?? []).map((v) => ({
           value: v.name,
-          label: v.label,
+          label: enumText(attribute, v.name, options),
         })),
         value: text === "" ? null : text,
         emptyLabel: message("value.notSelected"),
@@ -375,14 +354,22 @@ export function HostFieldEditor({
                 pathKind: "attribute",
               }),
       })
+    case "integer":
+    case "decimal":
+      return createElement(NumberInput, {
+        ...common,
+        attribute,
+        value,
+        onChange: (next) => emit(read(kind, next)),
+      })
     default:
       return createElement(TextInput, {
         ...common,
-        numeric: isNumeric(attribute),
         type: "text",
         // `maxLength` перевіряє кодек: атрибут input обрізав би вставку мовчки.
         value: text,
-        onChange: (e: ChangeEvent<HTMLInputElement>) => emit(read(kind, e)),
+        onChange: (e: ChangeEvent<HTMLInputElement>) =>
+          emit(read(kind, e.target.value)),
       })
   }
 }

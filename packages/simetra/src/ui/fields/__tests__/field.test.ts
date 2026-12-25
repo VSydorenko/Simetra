@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { createElement } from "react"
+import { createElement, useState } from "react"
 import type { RowView } from "simetra/data/react"
 import type { CatalogEntryAttribute } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -8,6 +8,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
+import { MessagesProvider } from "../../messages"
 import { FieldEditor, FieldView, HostFieldView } from "../field"
 
 afterEach(cleanup)
@@ -17,7 +18,7 @@ const attr = (overrides: Partial<CatalogEntryAttribute>) =>
 
 const ENUM = [
   { name: "Open", label: "open" },
-  { name: "Closed", label: "closed" },
+  { name: "Closed", label: "closed", title: { en: "Done" } },
 ]
 const PAIR = {
   typeColumn: "f_type",
@@ -47,17 +48,17 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
       "BigInt 2^53+1 без втрат",
       { type: "BigInt" },
       "9007199254740993",
-      "9007199254740993",
+      "9,007,199,254,740,993",
     ],
     ["Numeric без перетворення", NUMERIC, "10.50", "10.50"],
     ["Boolean так", { type: "Boolean" }, true, "Yes"],
     ["Boolean ні", { type: "Boolean" }, false, "No"],
     ["Date", { type: "Date" }, "2026-01-31", "2026-01-31"],
     [
-      "Ref на перерахування — мітка",
+      "Ref на перерахування — назва",
       { type: "Ref", enumValues: ENUM },
       "Closed",
-      "closed",
+      "Done",
     ],
     [
       "UUID",
@@ -226,6 +227,37 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     })
   })
 
+  it("число мовою інтерфейсу: розряди у спокої, без них у фокусі, набране не переписано", () => {
+    const seen: unknown[] = []
+    function Host() {
+      const [value, setValue] = useState<unknown>("75000.00")
+      return createElement(
+        MessagesProvider,
+        { locale: "uk" },
+        createElement(FieldEditor, {
+          attribute: attr(NUMERIC),
+          value,
+          onChange: (next: unknown) => {
+            seen.push(next)
+            setValue(next)
+          },
+        })
+      )
+    }
+    const { container } = render(createElement(Host))
+    const input = control(container)!
+    expect(input.value).toBe("75\u00a0000,00")
+    fireEvent.focus(input)
+    expect(input.value).toBe("75000,00")
+    fireEvent.change(input, { target: { value: "1234,5" } })
+    expect(seen).toEqual(["1234.5"])
+    expect(input.value).toBe("1234,5")
+    fireEvent.blur(input)
+    expect(input.value).toBe("1\u00a0234,50")
+    // Сам вхід і вихід значення не міняють.
+    expect(seen).toHaveLength(1)
+  })
+
   it("Integer — число; поза межами типу кодек відхиляє", () => {
     const { container, onChange } = edit(attr({ type: "SmallInt" }))
     fireEvent.change(control(container)!, { target: { value: "12" } })
@@ -268,7 +300,7 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     expect(bool.onChange).toHaveBeenCalledWith(true)
 
     const en = edit(attr({ type: "Ref", enumValues: ENUM }))
-    await choose(en.container, "closed")
+    await choose(en.container, "Done")
     expect(en.onChange).toHaveBeenCalledWith("Closed")
   })
 
