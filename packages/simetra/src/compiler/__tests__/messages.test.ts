@@ -1027,9 +1027,12 @@ describe("messages catalog", () => {
     expect(entry.en(params)).toBe(
       'Document "Invoice" posts movements and has saveMode "autosave"'
     )
-    for (const locale of ["en", "uk"] as const) {
+    for (const [locale, rule] of [
+      ["en", "posts it again"],
+      ["uk", "перепроводить"],
+    ] as const) {
       const hint = entry.hint?.[locale]
-      expect(hint, locale).toContain("reopen-without-post")
+      expect(hint, locale).toContain(rule)
       expect(hint, locale).toContain('saveMode: "explicit"')
     }
   })

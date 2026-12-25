@@ -50,7 +50,9 @@ import { heldTarget, runtime, type Env } from "./tenant-creation.support"
  * (вимір кожного типу, що має пройти `ctx.balances` без втрат), ціль із
  * закоміченою моделлю й актори одного тенанта: `w` проводить і править
  * (без `unpost`), `c` ще й скасовує проведення та позначає, `m` лише позначає
- * (без `unpost`), `u` — як `c`, але без позначки. Усе тестове — тут, а не у
+ * (без `unpost`), `u` — як `c`, але без позначки; `p` править усі
+ * звіти, а проводить і скасовує лише за своїми задачами (`pMember` — його
+ * рядок учасника). Усе тестове — тут, а не у
  * спільній фікстурі проведення: її дефолти бережуть інші тести.
  */
 
@@ -61,6 +63,7 @@ export const LEDGER_TABLE = "ledger_bal"
 export const ENTRY_WRITER_ID = uuid(9950)
 export const REGION_READER_ID = uuid(9962)
 export const REPORT_MARKER_ID = uuid(9963)
+export const REPORT_OWNER_ID = uuid(9964)
 /** Найбільше за 2^53: JS-число його вже округлює. */
 export const BIG = 9007199254740993n
 
@@ -170,6 +173,20 @@ export function ledgerLayer(): Layer {
         ],
       }
     ),
+    // `unpost` вимагає `post` (`rights.requires-missing`), тож ролі з першим без
+    // другого немає. Права розходяться лише на рядку: свій звіт роль проводить,
+    // а зміна, що віддає його іншому, лишає скасування без проведення
+    [ROLE_FILE("ReportOwner")]: role(
+      REPORT_OWNER_ID,
+      "ReportOwner",
+      { scopeKind: "org" },
+      {
+        grants: [
+          grant(objects(["Document", "TaskReport"]), ["read", "update"], "any"),
+          grant(objects(["Document", "TaskReport"]), ["post", "unpost"], "own"),
+        ],
+      }
+    ),
     [ROLE_FILE("EntryWriter")]: role(
       ENTRY_WRITER_ID,
       "EntryWriter",
@@ -263,11 +280,18 @@ export const heldPostingTarget = (...layers: Layer[]) =>
       })
       const only = async (...archetypes: string[]) =>
         (await seedMember(owner, [w.org], archetypes)).user
+      const p = await seedMember(
+        owner,
+        [w.org],
+        [REPORT_OWNER_ID, REGION_READER_ID]
+      )
       return {
         w: w.user,
         c,
         m: await only(REPORT_MARKER_ID, REGION_READER_ID),
         u: await only(REPORT_CONTROLLER_ID, REGION_READER_ID),
+        p: p.user,
+        pMember: p.members[0]!,
         org: w.org,
       }
     },

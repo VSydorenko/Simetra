@@ -433,7 +433,6 @@ describe("versions of target phases", () => {
       id: DEAL_1,
       mark: true,
       reconciliation: "version",
-      postFollows: false,
     }
     const sum = await inCall(recordingSink(), () =>
       inTransaction(

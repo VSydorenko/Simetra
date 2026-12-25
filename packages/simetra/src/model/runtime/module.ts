@@ -162,7 +162,8 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
   }): Draft<E> | Promise<Draft<E>>
   onWrite?(args: { ctx: HookContext; row: WrittenRow<E> }): void | Promise<void>
   /**
-   * After the core `post` wrote the movements. `row` has no tabular sections:
+   * After the core `post` wrote the movements, also when an `update` of a posted
+   * document posts it again. `row` has no tabular sections:
    * read them with `ctx.read({ object, id, tabularSections: ["<section>"] })`.
    */
   posting?(args: {

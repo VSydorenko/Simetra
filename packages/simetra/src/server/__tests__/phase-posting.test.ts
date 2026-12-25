@@ -209,28 +209,6 @@ describe("lock and reopen phases of a document update", () => {
     expect(contexts).toEqual(["update", "unpost", "update", "post"])
   })
 
-  it("refuses a posted row without a later post before reopening", async () => {
-    const w = world({ version: 10, posted: true })
-    const { db, result } = await run(w, upd())
-    expect(await failureOf(result)).toEqual({
-      fate: "not_applied",
-      code: "command.invalid",
-      reason: "reopen-without-post",
-      object: DOC,
-    })
-    expect(w.log).toEqual(["lock"])
-    expect(kernelParams(db, "reopen")).toEqual([])
-  })
-
-  it("does not reopen a post of another key as the later post", async () => {
-    const w = world({ version: 10, posted: true })
-    const other = { ...act("post", 3), id: OTHER }
-    const { result } = await run(w, [upd(), other])
-    expect(await failureOf(result)).toMatchObject({
-      reason: "reopen-without-post",
-    })
-  })
-
   it("skips the version check in the lock only for a by-fields update", async () => {
     const w = world({ version: 10, posted: false })
     const { db, result } = await run(
@@ -249,6 +227,469 @@ describe("lock and reopen phases of a document update", () => {
     expect(await failureOf(result)).toMatchObject({
       code: "command.conflict",
     })
+  })
+})
+
+describe("update of a posted document posts it again itself (#1449)", () => {
+  const again = upd({ values: { code: "C" } }, null) as Operation
+  const unmark = { ...act("markDeletion"), mark: false } as Operation
+  /** Хуки документа, що пишуть свої імена в журнал ядер. */
+  const logging = (w: ReturnType<typeof world>) => ({
+    "Document.Doc": {
+      beforeWrite: ({ draft }: { draft: object }) => {
+        w.log.push("beforeWrite")
+        return draft
+      },
+      onWrite: () => {
+        w.log.push("onWrite")
+      },
+      posting: () => {
+        w.log.push("posting")
+      },
+      undoPosting: () => {
+        w.log.push("undoPosting")
+      },
+    } as ObjectModule<object>,
+  })
+  const REOPENED = ["lock", "reopen", "save"]
+
+  it("lock, reopen, the save with its hooks, then post with posting; one result and one change", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, result } = await run(w, upd() as Operation, logging(w))
+    const { operations, changes } = await result
+    expect(w.log).toEqual([
+      "lock",
+      "reopen",
+      "beforeWrite",
+      "save",
+      "onWrite",
+      "post",
+      "posting",
+    ])
+    // Кожна фаза йде від версії попередньої: 10, відкриття 11, запис 12.
+    expect(kernelParams(db, "lock")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "reopen")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "save").map((p) => p[1])).toEqual(["11"])
+    expect(kernelParams(db, "post")).toEqual([[ID, "12"]])
+    const contexts = phases(db)
+      .filter((c) => c.text.includes("simetra.command"))
+      .map((c) => JSON.parse(c.params[0]!).action)
+    expect(contexts).toEqual(["update", "unpost", "update", "post"])
+    expect(operations).toMatchObject([
+      {
+        row: { posted: true, version: 13 },
+        previousVersion: 10,
+        writtenVersion: 13,
+      },
+    ])
+    expect(operations).toHaveLength(1)
+    expect(changes).toMatchObject([
+      { id: ID, version: 13, operation: "update" },
+    ])
+    expect(changes).toHaveLength(1)
+  })
+
+  it("an update by fields: the posting takes the version of the save", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, result } = await run(
+      w,
+      upd({ expectedValues: { code: "A" } }, 3) as Operation
+    )
+    const { operations } = await result
+    expect(kernelParams(db, "lock")).toEqual([[ID, null]])
+    expect(kernelParams(db, "post")).toEqual([[ID, "12"]])
+    expect(operations).toMatchObject([
+      { previousVersion: 10, writtenVersion: 13 },
+    ])
+  })
+
+  it.each<[string, Operation[], boolean, string[]]>([
+    [
+      "[update, update]: once, after the last one",
+      [upd() as Operation, again],
+      true,
+      [...REOPENED, "lock", "save", "post"],
+    ],
+    [
+      "[update, update] of a draft: never",
+      [upd() as Operation, again],
+      false,
+      ["lock", "save", "lock", "save"],
+    ],
+    [
+      "[update, post, update]: the client's post, then the server",
+      [upd() as Operation, act("post"), again],
+      true,
+      [...REOPENED, "post", ...REOPENED, "post"],
+    ],
+    [
+      "[update, unmark, post]: only the client's post",
+      [upd() as Operation, unmark, act("post")],
+      true,
+      [...REOPENED, "mark_deletion", "post"],
+    ],
+    [
+      "[update, unpost] of another document",
+      [upd() as Operation, { ...act("unpost", 13), id: OTHER } as Operation],
+      true,
+      [...REOPENED, "post", "unpost"],
+    ],
+  ])("%s", async (_, batch, posted, log) => {
+    const w = world({ version: 10, posted })
+    const { result } = await run(w, batch)
+    await result
+    expect(w.log).toEqual(log)
+  })
+
+  it("an update that only leaves the debt answers its own saved row", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, [upd() as Operation, again])
+    const { operations, changes } = await result
+    expect(operations).toMatchObject([
+      {
+        row: { posted: false, version: 12 },
+        previousVersion: 10,
+        writtenVersion: 12,
+      },
+      {
+        row: { posted: true, version: 14 },
+        previousVersion: 12,
+        writtenVersion: 14,
+      },
+    ])
+    expect(changes.map((c) => [c.operation, c.version])).toEqual([
+      ["update", 12],
+      ["update", 14],
+    ])
+  })
+
+  it.each<[string, Operation[]]>([
+    ["[update, unpost]", [upd() as Operation, act("unpost")]],
+    ["[update, markDeletion]", [upd() as Operation, act("markDeletion")]],
+    ["[update, update, unpost]", [upd() as Operation, again, act("unpost")]],
+    ["[update, unmark, unpost]", [upd() as Operation, unmark, act("unpost")]],
+  ])("%s is refused before the reopening", async (_, batch) => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, batch, logging(w))
+    expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
+      code: "command.invalid",
+      reason: "reopen-without-post",
+      object: DOC,
+    })
+    expect(w.log).toEqual(["lock"])
+  })
+
+  it("the change keeps its place: changes nested in its hooks come after it", async () => {
+    const w = world({ version: 10, posted: true })
+    const client = { kind: "Catalog" as const, name: "Client" }
+    const { result } = await run(w, upd() as Operation, {
+      "Document.Doc": {
+        async posting({ ctx }) {
+          await ctx.run({
+            action: "markDeletion",
+            object: client,
+            id: OTHER,
+            mark: true,
+            expectedVersion: 1,
+          })
+        },
+      },
+    })
+    const { changes } = await result
+    expect(changes.map((c) => [c.object.name, c.operation])).toEqual([
+      ["Doc", "update"],
+      ["Client", "markDeletion"],
+    ])
+    expect(changes[0]!.version).toBe(13)
+  })
+
+  // Проведення — ще одна сигнальна фаза (docs/architecture/realtime.md
+  // «Злиття»): на порозі 2 режим злиття вмикає збереження, тож пару повідомляє
+  // вже `invalidate` після ядра `post`.
+  it("the reopening, the save and the posting count as signal phases", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, runtime } = await setup(w.override, {
+      catalog: docCatalog,
+      signalMergeThreshold: 2,
+    })
+    await runtime.run(session, upd() as Operation)
+    const order = phases(db).flatMap(({ text }) => {
+      const kernel = /"public"\."doc_(\w+)"/.exec(text)?.[1]
+      if (kernel !== undefined) return [kernel]
+      if (text.includes(SIGNAL_MODE_SETTING)) return ["merge"]
+      return text.includes(SIGNAL_INVALIDATE_FUNCTION_NAME)
+        ? ["invalidate"]
+        : []
+    })
+    expect(order).toEqual([
+      "lock",
+      "reopen",
+      "save",
+      "merge",
+      "post",
+      "invalidate",
+    ])
+  })
+
+  /** `save` відповідає й рядками ТЧ, `post` — лише шапкою, як у ядер. */
+  const withLines = (w: ReturnType<typeof world>): Override => {
+    return (text, params) => {
+      const answer = w.override(text, params) as
+        { rows?: { r: string }[] } | undefined
+      if (!text.includes('"doc_save"') || answer?.rows === undefined)
+        return answer as Answer | undefined
+      const row = JSON.parse(answer.rows[0]!.r) as object
+      const lines = [{ id: OTHER, line_number: 1, qty_col: 7 }]
+      return {
+        rows: [
+          { r: JSON.stringify({ ...row, tabular: { sample_lines: lines } }) },
+        ],
+      }
+    }
+  }
+  const LINES = { lines: [{ ref: OTHER, lineNumber: 1, qty: 7 }] }
+
+  it.each([true, false])(
+    "the answer has the saved lines, posted before: %s",
+    async (posted) => {
+      const w = world({ version: 10, posted })
+      const { result } = await run(
+        { ...w, override: withLines(w) },
+        upd() as Operation
+      )
+      const { operations } = await result
+      expect(operations[0]!.row).toEqual({
+        ref: ID,
+        version: posted ? 13 : 11,
+        posted,
+        code: "A",
+        company: COMPANY,
+        tabularSections: LINES,
+      })
+    }
+  )
+
+  it("ctx.run gives the same row: the header after the posting, the saved lines", async () => {
+    const w = world({ version: 10, posted: true })
+    const rows: unknown[] = []
+    const { runtime } = await setup(withLines(w), {
+      catalog: docCatalog,
+      objectModules: {
+        "Catalog.Client": {
+          async onWrite({ ctx }) {
+            rows.push(await ctx.run(upd()))
+          },
+        },
+      },
+    })
+    await runtime.run(session, {
+      action: "markDeletion",
+      object: { kind: "Catalog", name: "Client" },
+      id: OTHER,
+      mark: true,
+      expectedVersion: 1,
+    })
+    expect(rows).toMatchObject([
+      { posted: true, version: 13, tabularSections: LINES },
+    ])
+  })
+
+  // Рядок від замка тримає ця транзакція, тож змінити його міг лише її хук:
+  // проведення йде від його версії, а не від версії збереження.
+  it("onWrite that updates its own row: posted from the last own version, the answer has no lines", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, runtime } = await setup(withLines(w), {
+      catalog: docCatalog,
+      objectModules: {
+        "Document.Doc": {
+          async onWrite({ ctx, row }) {
+            const { version } = row as { version?: number }
+            if (version === 12) await ctx.run(upd({}, 12))
+          },
+        },
+      },
+    })
+    const { operations, changes } = await runtime.run(
+      session,
+      upd() as Operation
+    )
+    expect(w.log).toEqual([...REOPENED, "lock", "save", "post"])
+    expect(kernelParams(db, "post")).toEqual([[ID, "13"]])
+    expect(operations).toEqual([
+      {
+        row: {
+          ref: ID,
+          version: 14,
+          posted: true,
+          code: "A",
+          company: COMPANY,
+        },
+        previousVersion: 10,
+        writtenVersion: 14,
+      },
+    ])
+    // Запис операції стоїть раніше за вкладений і має пізнішу версію.
+    expect(changes.map((c) => [c.operation, c.version])).toEqual([
+      ["update", 14],
+      ["update", 13],
+    ])
+  })
+
+  // Рядок іншого об'єкта під тим самим id — не власна зміна документа.
+  it("onWrite that changes another row: posted from the save, the lines stay", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, runtime } = await setup(withLines(w), {
+      catalog: docCatalog,
+      objectModules: {
+        "Document.Doc": {
+          async onWrite({ ctx }) {
+            await ctx.run({
+              action: "markDeletion",
+              object: { kind: "Catalog", name: "Client" },
+              id: ID,
+              mark: true,
+              expectedVersion: 1,
+            })
+          },
+        },
+      },
+    })
+    const { operations, changes } = await runtime.run(
+      session,
+      upd() as Operation
+    )
+    expect(changes.map((c) => [c.object.name, c.id])).toEqual([
+      ["Doc", ID],
+      ["Client", ID],
+    ])
+    expect(kernelParams(db, "post")).toEqual([[ID, "12"]])
+    expect(operations[0]!.row).toMatchObject({ tabularSections: LINES })
+  })
+
+  it.each([
+    ["lock", "update"],
+    ["reopen", "unpost"],
+    ["post", "post"],
+  ])("a refused right in %s names the operation %s", async (fn, operation) => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(
+      {
+        ...w,
+        override: (text, params) =>
+          text.includes(`"doc_${fn}"`)
+            ? {
+                error: {
+                  code: "42501",
+                  message: "command.forbidden",
+                  detail: "no-right",
+                },
+              }
+            : w.override(text, params),
+      },
+      upd() as Operation
+    )
+    expect(await failureOf(result)).toMatchObject({
+      code: "command.forbidden",
+      reason: "no-right",
+      operation,
+    })
+  })
+
+  it("a rejection in posting keeps its reason and names post", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, upd() as Operation, {
+      "Document.Doc": {
+        posting: ({ ctx }) => ctx.reject("period-closed"),
+      },
+    })
+    expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
+      code: "command.rejected",
+      reason: "period-closed",
+      operation: "post",
+    })
+  })
+})
+
+describe("update of a document whose posting runs (#1449)", () => {
+  const IN_PROGRESS = {
+    fate: "not_applied",
+    code: "command.invalid",
+    reason: "posting-in-progress",
+    object: DOC,
+  }
+
+  it.each<[string, Operation, string[]]>([
+    ["post", act("post", 10), ["post"]],
+    ["update", upd() as Operation, ["lock", "reopen", "save", "post"]],
+  ])(
+    "its own update from posting of a plain %s is refused before the lock",
+    async (action, operation, log) => {
+      const w = world({ version: 10, posted: action === "update" })
+      const { result } = await run(w, operation, {
+        "Document.Doc": {
+          async posting({ ctx, row }) {
+            await ctx.run(
+              upd({}, (row as { version?: number }).version!) as HookOperation
+            )
+          },
+        },
+      })
+      expect(await failureOf(result)).toEqual(IN_PROGRESS)
+      expect(w.log).toEqual(log)
+    }
+  )
+
+  // Рядок світу один на всі ключі: версії обох документів ідуть одним рядом.
+  it("also through the posting of a second document, whatever the case of the id", async () => {
+    const first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(
+      w,
+      { ...act("post", 10), id: first } as Operation,
+      {
+        "Document.Doc": {
+          async posting({ ctx }) {
+            await ctx.run(
+              ctx.id === first
+                ? upd({ id: OTHER }, 11)
+                : upd({ id: first.toUpperCase() }, 14)
+            )
+          },
+        },
+      }
+    )
+    expect(await failureOf(result)).toEqual(IN_PROGRESS)
+    expect(w.log).toEqual(["post", "lock", "reopen", "save", "post"])
+  })
+
+  it("the ban ends with the event: an update after the post passes", async () => {
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(
+      w,
+      [act("post", 10), upd({}, null) as Operation],
+      { "Document.Doc": { posting: () => undefined } }
+    )
+    await result
+    expect(w.log).toEqual(["post", "lock", "reopen", "save", "post"])
+  })
+
+  // Забороняє лише `posting`: після скасування документ — чернетка, і зміна з
+  // `undoPosting` його не проводить.
+  it("undoPosting may update its own document", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, act("unpost", 10), {
+      "Document.Doc": {
+        async undoPosting({ ctx }) {
+          await ctx.run(upd({}, 11))
+        },
+      },
+    })
+    const { operations } = await result
+    expect(w.log).toEqual(["unpost", "lock", "save"])
+    expect(w.row).toEqual({ version: 12, posted: false })
+    expect(operations.map((o) => o.writtenVersion)).toEqual([11])
   })
 })
 
@@ -708,7 +1149,7 @@ describe("checkTabularRows without a version", () => {
     const op = {
       ...upd({ tabularSections: { lines: [{ ref: OTHER, qty: 1 }] } }, null),
       reconciliation: "version",
-      postFollows: false,
+      reposting: "now",
     } as PreparedOperation
     const found = { object: doc, target: operations.update! }
     await expect(

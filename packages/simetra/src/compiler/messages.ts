@@ -1398,8 +1398,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `${p.kind} "${p.object}" posts movements and has saveMode "autosave"`,
     uk: (p) => `${p.kind} "${p.object}" проводиться й має saveMode "autosave"`,
     hint: {
-      en: 'Editing a posted row needs post in the same batch (else reopen-without-post), but autosave sends each field as its own update. Set saveMode: "explicit" on the object.',
-      uk: 'Правка проведеного рядка потребує post у тій самій пачці (інакше reopen-without-post), а autosave надсилає кожне поле окремим update. Задайте в об\'єкта saveMode: "explicit".',
+      en: 'An update of a posted document posts it again, and autosave sends each field as its own update: every field would run the whole posting. Set saveMode: "explicit" on the object.',
+      uk: 'Зміна проведеного документа перепроводить його, а autosave надсилає кожне поле окремим update: кожне поле запускало б усе проведення. Задайте в об\'єкта saveMode: "explicit".',
     },
   },
   "type.max-bytes-type": {
