@@ -1,4 +1,4 @@
-import type { KindAction, RightsExtentForm } from "./actions"
+import type { KindAction, RightsExtentForm, StandardAction } from "./actions"
 import type { z } from "zod"
 import type { Attribute } from "../schemas/attribute"
 import type { FkAction } from "../schemas/custom-table"
@@ -457,6 +457,12 @@ export interface RoleFixedColumns {
   update: readonly string[]
 }
 
+/** The grant that roles of the everyUser level must give on the object. */
+export interface RoleEveryUserGrant {
+  actions: readonly StandardAction[]
+  extent: "own"
+}
+
 /**
  * Читання опублікованих рядків (Р-B2-5): колонка стану й логічні імена колонок,
  * які бачить гість; решта колонок гостю закрита.
@@ -757,10 +763,10 @@ export interface KindDefinition {
   /** Колонки поза грантами ролі команд (Р-B2-3). */
   fixedColumns?(obj: unknown): RoleFixedColumns | undefined
   /**
-   * Row owners the role fixes, replacing `ownership` of the file; `undefined`
-   * — the role fixes none.
+   * Row owners the role fixes, replacing `ownership` of the file: logical names
+   * of standard columns; `undefined` — the role fixes none.
    */
-  roleOwnership?(obj: unknown): readonly RightsCarrier[] | undefined
+  roleOwnership?(obj: unknown): readonly string[] | undefined
   /**
    * The only extent forms a grant on the object may use, narrowing
    * `rightsExtents` of the kind; `undefined` — the role does not narrow them.
@@ -768,9 +774,17 @@ export interface KindDefinition {
   roleExtents?(obj: unknown): readonly RightsExtentForm[] | undefined
   /** Рядки закриті для запиту з `act`: агент їх не читає й не пише. */
   closedToAct?(obj: unknown): boolean
+  /** The project may have at most one catalog with this role. */
+  roleOncePerProject?(obj: unknown): boolean
+  /**
+   * The grant that roles of the everyUser level must give on the object;
+   * `undefined` — the role demands none.
+   */
+  roleEveryUserGrant?(obj: unknown): RoleEveryUserGrant | undefined
   /**
    * The only top-level keys the object file may carry; `undefined` — every key
-   * of the kind schema.
+   * of the kind schema. Other metadata may refer to an object with such a list
+   * only from grants and subsystem items.
    */
   allowedFileKeys?(obj: unknown): readonly string[] | undefined
   /** Читання опублікованих рядків гостем, користувачем і ролью команд (Р-B2-5). */
@@ -1214,6 +1228,23 @@ function carrierStepTarget(
     return host.owners[0]
   }
   return undefined
+}
+
+/**
+ * Посилання носіїв власності, які задає роль, а не файл: власної назви у файлі
+ * вони не мають, а стиль імен проєкту T0 не знає, тож посилання йде в обох
+ * стилях на тому самому вказівнику (форма `publicationReferences`).
+ */
+export function roleOwnershipReferences(
+  columns: readonly string[]
+): FoundElementReference[] {
+  return columns.flatMap((column, index) =>
+    [...new Set([column, toSnakeCase(column)])].map((name) => ({
+      pointer: `/ownership/${index}`,
+      name,
+      role: "rights.carrier" as const,
+    }))
+  )
 }
 
 /** Носії `ownership` об'єкта. */

@@ -10,7 +10,6 @@ import {
   unpublishingMarkDeletionAction,
 } from "./actions"
 import { catalogSchema, type Catalog } from "../schemas/catalog"
-import type { RightsCarrier } from "../schemas/rights"
 import { LANGUAGE_CODE_PATTERN } from "../schemas/language-code"
 import { NUMBERING_DEFAULTS } from "../schemas/numerator"
 import { parsePublicRead } from "../schemas/public-read"
@@ -37,6 +36,7 @@ import {
   type NumberingAssignment,
   type RightsSystemCatalog,
   type RoleCodeForm,
+  type RoleEveryUserGrant,
   type RoleFixedColumns,
   type RoleLanguageState,
   type RolePredefinedSeed,
@@ -49,6 +49,7 @@ import {
   accessReferences,
   bindingReferences,
   ownershipReferences,
+  roleOwnershipReferences,
   publicationReferences,
 } from "./standard"
 
@@ -586,12 +587,19 @@ interface CatalogRoleDefinition {
   noSearch?: true
   /** Колонки авторства є, хай що каже `trackAuthor` файлу. */
   authorship?: true
-  /** Носії власності замість `ownership` файлу. */
-  ownership?: readonly RightsCarrier[]
+  /** Носії власності замість `ownership` файлу: імена стандартних колонок. */
+  ownership?: readonly string[]
   /** Єдині обсяги гранту: перелік дозволеного, а не «все без `any`». */
   extents?: readonly RightsExtentForm[]
   /** Рядки закриті для запиту з `act`. */
   closedToAct?: true
+  /** Довідник із цією роллю в проєкті щонайбільше один. */
+  oncePerProject?: true
+  /**
+   * Грант, який мусять разом дати ролі рівня «кожен користувач». Платформа
+   * прав сама не роздає, тож без гранту об'єкт був би мовчки мертвий.
+   */
+  everyUserGrant?: RoleEveryUserGrant
   /**
    * Дозволені ключі файлу: кожен інший — ще одні двері до чужого рядка чи до
    * його існування, тож новий ключ виду відмовлений, доки його не внесено.
@@ -673,6 +681,12 @@ const CATALOG_ROLES: Record<
     ownership: ["createdBy"],
     extents: ["own"],
     closedToAct: true,
+    oncePerProject: true,
+    // `delete` не вимагаємо: стерти свій рядок остаточно — вибір застосунку.
+    everyUserGrant: {
+      actions: ["read", "create", "update", "markDeletion"],
+      extent: "own",
+    },
     // `createdBy` тут немає: його пише платформа, а не роль команд.
     fixedColumns: {
       insert: [],
@@ -784,6 +798,8 @@ export const catalogKind: KindDefinition = {
   roleOwnership: (obj) => roleOf(obj).ownership,
   roleExtents: (obj) => roleOf(obj).extents,
   closedToAct: (obj) => roleOf(obj).closedToAct === true,
+  roleOncePerProject: (obj) => roleOf(obj).oncePerProject === true,
+  roleEveryUserGrant: (obj) => roleOf(obj).everyUserGrant,
   allowedFileKeys: (obj) => roleOf(obj).fileKeys,
   publishedRead: (obj) => roleOf(obj).publishedRead,
   predefinedSeed: (obj) => roleOf(obj).predefinedSeed,
@@ -800,7 +816,9 @@ export const catalogKind: KindDefinition = {
   elementReferences: (obj) => [
     ...presentationElementReferences(obj),
     ...customActionReferences(obj as Catalog),
-    ...ownershipReferences(obj as Catalog, standardColumns(obj, undefined)),
+    ...(roleOf(obj).ownership === undefined
+      ? ownershipReferences(obj as Catalog, standardColumns(obj, undefined))
+      : roleOwnershipReferences(roleOf(obj).ownership!)),
     ...bindingReferences(obj as Catalog, standardColumns(obj, undefined)),
     ...accessReferences(obj as Catalog, standardColumns(obj, undefined)),
     ...publicationReferences(obj as Catalog),

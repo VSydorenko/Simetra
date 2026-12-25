@@ -1,0 +1,592 @@
+import { describe, expect, it } from "vitest"
+import { compile } from "simetra/compiler"
+import { catalogSchema, grantEntrySchema } from "simetra/model"
+import { expandedProjection } from "../rights/functions"
+import {
+  COMMENT_FILE,
+  EVERYONE_ID,
+  GRANT_FILE,
+  PROJECT_FILE,
+  ROLE_FILE,
+  SET_FILE,
+  SUPPORT_ID,
+  TASK_FILE,
+  compileRights,
+  deny,
+  grant,
+  grantAll,
+  grantTable,
+  grantsSource,
+  refAttribute,
+  regionDimension,
+  rightsSet,
+  role,
+  withRoles,
+  type Layer,
+} from "./fixtures/rights"
+import { metaFiles, project, uuid } from "./helpers"
+
+const FILE = "catalogs/PersonalVariants/PersonalVariants.meta.json"
+const VARIANTS_ID = uuid(6500)
+const VARIANTS = { kind: "Catalog", name: "PersonalVariants" }
+const EVERYONE_FILE = ROLE_FILE("Everyone")
+
+/** Чотири дії, яких вимагає спека §5.7; літерали, а не факт реєстру. */
+const REQUIRED = ["read", "create", "update", "markDeletion"]
+
+/** Довідник ролі `personalVariants` у найменшій чинній формі. */
+const variants = (overrides: Record<string, unknown> = {}) => ({
+  id: VARIANTS_ID,
+  physicalName: "personal_variants",
+  kindLabel: "personal_variants",
+  role: "personalVariants",
+  scope: "none",
+  ...VARIANTS,
+  ...overrides,
+})
+
+const own = (...actions: string[]) => grant([VARIANTS], actions, "own")
+
+/** Проєкт прав із довідником і грантом; шари перевизначають файли за шляхом. */
+const compileVariants = (...layers: Layer[]) =>
+  compileRights(
+    withRoles(
+      { [FILE]: variants(), [EVERYONE_FILE]: { grants: [own(...REQUIRED)] } },
+      ...layers
+    )
+  )
+
+type Result = Awaited<ReturnType<typeof compile>>
+
+const errors = (result: Result) =>
+  result.diagnostics
+    .filter((d) => d.severity === "error")
+    .map((d) => [d.code, d.file, d.pointer])
+
+const paramsOf = (result: Result, code: string) =>
+  result.diagnostics
+    .filter((d) => d.code === code)
+    .map(({ file, pointer, params }) => ({ file, pointer, params }))
+
+describe("personalVariants role: rights facts", () => {
+  it.each(["camelCase", "snake_case"])(
+    "owns rows by createdBy and has only the own extent (%s)",
+    async (attributeCase) => {
+      const result = await compileVariants({
+        [PROJECT_FILE]: { naming: { attributeCase } },
+      })
+      expect(errors(result)).toEqual([])
+      const contract = result.model!.contracts.rights.find(
+        (c) => c.objectId === VARIANTS_ID
+      )!
+      expect(contract.ownership).toEqual([
+        {
+          column: "created_by_id",
+          value: "created_by_id",
+          owner: { users: true },
+        },
+      ])
+      expect(contract.actions.map((a) => [a.action, a.extents])).toEqual(
+        [...REQUIRED, "delete"].map((action) => [action, [{ form: "own" }]])
+      )
+    }
+  )
+
+  it("gives fullAccess only own rows and grantAll any none", async () => {
+    const auditor = uuid(6501)
+    const { model } = await compileVariants({
+      [ROLE_FILE("Support")]: { fullAccess: true },
+      [ROLE_FILE("Auditor")]: role(auditor, "Auditor", "global", {
+        grants: [grantAll("any")],
+      }),
+    })
+    const rows = expandedProjection(model!.contracts).filter(
+      (row) => row.objectId === VARIANTS_ID
+    )
+    const extentsOf = (roleId: string) => [
+      ...new Set(rows.filter((r) => r.roleId === roleId).map((r) => r.extent)),
+    ]
+    expect(extentsOf(SUPPORT_ID)).toEqual(["own"])
+    expect(extentsOf(auditor)).toEqual([])
+    expect(extentsOf(EVERYONE_ID)).toEqual(["own"])
+  })
+
+  it.each([
+    ["any", "any"],
+    ["a dimension", { dimension: "region" }],
+  ])("refuses an explicit grant with %s", async (_, extent) => {
+    const result = await compileVariants({
+      [PROJECT_FILE]: { accessDimensions: [regionDimension()] },
+      [ROLE_FILE("Support")]: { grants: [grant([VARIANTS], ["read"], extent)] },
+    })
+    expect(paramsOf(result, "rights.extent-unsupported")).toEqual([
+      {
+        file: ROLE_FILE("Support"),
+        pointer: "/grants/0/grant/extent",
+        params: {
+          object: "PersonalVariants",
+          extent: typeof extent === "string" ? extent : extent.dimension,
+          roleExtents: "own",
+        },
+      },
+    ])
+  })
+
+  it("needs a users catalog", async () => {
+    const result = await compile(
+      metaFiles({
+        [PROJECT_FILE]: project(),
+        [FILE]: variants(),
+        [EVERYONE_FILE]: role(EVERYONE_ID, "Everyone", "everyUser", {
+          grants: [own(...REQUIRED)],
+        }),
+      })
+    )
+    expect(paramsOf(result, "users.catalog-missing")).toEqual([
+      {
+        file: FILE,
+        pointer: "/role",
+        params: {
+          kind: "Catalog",
+          name: "PersonalVariants",
+          feature: "role personalVariants",
+        },
+      },
+    ])
+  })
+
+  it("a project without the catalog compiles", async () => {
+    const result = await compileRights(withRoles())
+    expect(errors(result)).toEqual([])
+  })
+
+  it("refuses a second catalog with the role", async () => {
+    const other = "catalogs/ZVariants/ZVariants.meta.json"
+    const result = await compileVariants({
+      [other]: variants({
+        id: uuid(6502),
+        name: "ZVariants",
+        physicalName: "z_variants",
+        kindLabel: "z_variants",
+      }),
+    })
+    expect(errors(result)).toEqual([["catalog.role-duplicate", other, "/role"]])
+  })
+})
+
+/** Кожен дозволений ключ зі значенням. */
+const ALLOWED: Record<string, unknown> = {
+  $schema: "../../schemas/catalog.schema.json",
+  ...variants(),
+  schema: "app",
+  title: { uk: "Особисті варіанти", en: "Personal variants" },
+  description: { uk: "Документи екранів", en: "Screen documents" },
+  standardAttributeOverrides: {
+    description: { title: { uk: "Назва", en: "Name" } },
+  },
+}
+
+/**
+ * Решта ключів схеми. Значення — типові чи порожні, де схема їх має: після
+ * розбору такий ключ не відрізнити від відсутнього.
+ */
+const REFUSED: Record<string, unknown> = {
+  numerator: { kind: "Numerator", name: "Codes" },
+  numbering: false,
+  descriptionLength: 150,
+  hierarchyType: "None",
+  owners: [],
+  mainPresentation: "Description",
+  predefinedItems: [],
+  trackAuthor: false,
+  membership: { user: "createdBy" },
+  publicRead: "authenticated",
+  customActions: [],
+  access: [{ attribute: "target", dimension: "region" }],
+  ownership: ["createdBy"],
+  containerBinding: "target",
+  rightsContainer: false,
+  attributes: [],
+  tabularSections: [],
+  indexes: [],
+  search: {},
+  saveMode: "autosave",
+  presentation: {},
+}
+
+describe("personalVariants role: closed file", () => {
+  it("accepts a file with every allowed key", async () => {
+    expect(errors(await compileVariants({ [FILE]: ALLOWED }))).toEqual([])
+  })
+
+  it.each(Object.entries(REFUSED))("refuses %s", async (key, value) => {
+    const result = await compileVariants({ [FILE]: { [key]: value } })
+    expect(
+      paramsOf(result, "catalog.role-file-key").map((d) => [
+        d.file,
+        d.pointer,
+        d.params?.key,
+        d.params?.expected,
+      ])
+    ).toEqual([[FILE, `/${key}`, key, undefined]])
+  })
+
+  it("judges every key of the catalog schema", () => {
+    // `storage` поруч із будь-якою роллю відмовляє вже схема.
+    expect(
+      [...Object.keys(ALLOWED), ...Object.keys(REFUSED), "storage"].sort()
+    ).toEqual(Object.keys(catalogSchema.shape).sort())
+  })
+
+  it("refuses a scope other than none", async () => {
+    const result = await compileVariants({ [FILE]: { scope: "org" } })
+    expect(
+      paramsOf(result, "catalog.role-file-key").map((d) => [
+        d.pointer,
+        d.params?.expected,
+      ])
+    ).toEqual([["/scope", "none"]])
+  })
+
+  it("does not close the file of another catalog", async () => {
+    const result = await compileVariants({
+      [COMMENT_FILE]: { trackAuthor: true, ownership: ["createdBy"] },
+    })
+    expect(errors(result)).toEqual([])
+  })
+})
+
+const variantRef = refAttribute(6510, "variant", "variant_id", VARIANTS)
+const HANDLER_SQL =
+  "CREATE FUNCTION app.watch() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;"
+
+/** Посилання інших метаданих на довідник: роль в індексі, шар, файл, місце. */
+const REFERENCES: [role: string, layer: Layer, file: string, at: string][] = [
+  [
+    "attribute.ref",
+    { [COMMENT_FILE]: { attributes: [variantRef] } },
+    COMMENT_FILE,
+    "/attributes/0/ref",
+  ],
+  [
+    "attribute.allowedType",
+    {
+      [COMMENT_FILE]: {
+        attributes: [
+          {
+            id: uuid(6511),
+            name: "subject",
+            physicalName: "subject",
+            type: "Ref",
+            allowedTypes: [{ kind: "Document", name: "Task" }, VARIANTS],
+          },
+        ],
+      },
+    },
+    COMMENT_FILE,
+    "/attributes/0/allowedTypes/1",
+  ],
+  [
+    "constant.ref",
+    {
+      "constants/Shared/Shared.meta.json": {
+        id: uuid(6512),
+        kind: "Constant",
+        name: "Shared",
+        physicalName: "shared",
+        kindLabel: "shared",
+        scope: "none",
+        type: "Ref",
+        ref: VARIANTS,
+      },
+    },
+    "constants/Shared/Shared.meta.json",
+    "/ref",
+  ],
+  [
+    "catalog.owner",
+    { [COMMENT_FILE]: { owners: [VARIANTS] } },
+    COMMENT_FILE,
+    "/owners/0",
+  ],
+  [
+    "customTable.foreignKey",
+    {
+      [GRANT_FILE]: grantTable({
+        foreignKeys: [
+          {
+            name: "role_grant_variant_fk",
+            columns: ["projectId"],
+            references: { object: VARIANTS, key: "ref" },
+          },
+        ],
+      }),
+    },
+    GRANT_FILE,
+    "/foreignKeys/0/references/object",
+  ],
+  [
+    "scopeKind.root",
+    {
+      [PROJECT_FILE]: {
+        scopeKinds: [
+          {
+            id: uuid(6001),
+            name: "org",
+            physicalName: "org_id",
+            root: { object: VARIANTS },
+            setFunction: "membership",
+          },
+        ],
+      },
+    },
+    PROJECT_FILE,
+    "/scopeKinds/0/root/object",
+  ],
+  [
+    "dimension.target",
+    {
+      [PROJECT_FILE]: {
+        accessDimensions: [{ ...regionDimension(), target: VARIANTS }],
+      },
+    },
+    PROJECT_FILE,
+    "/accessDimensions/0/target",
+  ],
+  [
+    "dimension.relationObject",
+    {
+      [PROJECT_FILE]: {
+        accessDimensions: [
+          {
+            ...regionDimension(),
+            values: {
+              relation: {
+                object: VARIANTS,
+                subject: "createdBy",
+                value: "updatedBy",
+              },
+            },
+          },
+        ],
+      },
+    },
+    PROJECT_FILE,
+    "/accessDimensions/0/values/relation/object",
+  ],
+  [
+    "role.container",
+    { [ROLE_FILE("ProjectLead")]: { assignedOn: { container: VARIANTS } } },
+    ROLE_FILE("ProjectLead"),
+    "/assignedOn/container",
+  ],
+  [
+    "source.container",
+    {
+      [GRANT_FILE]: grantTable(),
+      [PROJECT_FILE]: {
+        assignmentSources: [
+          grantsSource({ assignedOn: { container: VARIANTS } }),
+        ],
+      },
+    },
+    PROJECT_FILE,
+    "/assignmentSources/0/assignedOn/container",
+  ],
+  [
+    "eventSubscription.source",
+    {
+      "event-subscriptions/Watch/Watch.meta.json": {
+        id: uuid(6513),
+        kind: "EventSubscription",
+        name: "Watch",
+        physicalName: "watch",
+        sources: [VARIANTS],
+        event: "onWrite",
+        handler: { schema: "app", name: "watch" },
+      },
+    },
+    "event-subscriptions/Watch/Watch.meta.json",
+    "/sources/0",
+  ],
+  [
+    "component.readQuery",
+    {
+      "interface-components/Panel/Panel.meta.json": {
+        id: uuid(6514),
+        kind: "InterfaceComponent",
+        name: "Panel",
+        readQueries: [{ object: VARIANTS, keyAttribute: "createdBy" }],
+      },
+    },
+    "interface-components/Panel/Panel.meta.json",
+    "/readQueries/0/object",
+  ],
+  [
+    "presentation.relatedObject",
+    {
+      [TASK_FILE]: {
+        presentation: {
+          form: {
+            elements: [
+              {
+                type: "relatedList",
+                id: uuid(6515),
+                object: VARIANTS,
+                attribute: "createdBy",
+              },
+            ],
+          },
+        },
+      },
+    },
+    TASK_FILE,
+    "/presentation/form/elements/0/object",
+  ],
+  [
+    // Прийняття самореєстрації теж поза переліком дозволених посилань.
+    "selfSignUp.accepted",
+    {
+      [PROJECT_FILE]: {
+        selfSignUpAccepted: {
+          grants: [
+            {
+              role: { kind: "Role", name: "Everyone" },
+              object: VARIANTS,
+              actions: REQUIRED,
+              extent: "own",
+            },
+          ],
+        },
+      },
+    },
+    PROJECT_FILE,
+    "/selfSignUpAccepted/grants/0/object",
+  ],
+]
+
+describe("personalVariants role: references", () => {
+  it.each(REFERENCES)("refuses %s", async (reference, layer, file, pointer) => {
+    const files = withRoles(
+      { [FILE]: variants(), [EVERYONE_FILE]: { grants: [own(...REQUIRED)] } },
+      layer
+    )
+    if (reference === "eventSubscription.source") {
+      files.set("sql/app/watch.sql", HANDLER_SQL)
+    }
+    expect(
+      paramsOf(await compileRights(files), "catalog.role-reference")
+    ).toEqual([
+      {
+        file,
+        pointer,
+        params: {
+          name: "PersonalVariants",
+          role: "personalVariants",
+          reference,
+          pointer,
+        },
+      },
+    ])
+  })
+
+  it("accepts grants of a rights set and an item of a subsystem", async () => {
+    const result = await compileVariants({
+      [SET_FILE("Personal")]: rightsSet(uuid(6516), "Personal", {
+        grants: [own("read")],
+      }),
+      "subsystems/Desk/Desk.meta.json": {
+        id: uuid(6517),
+        kind: "Subsystem",
+        name: "Desk",
+        items: [{ type: "object", object: VARIANTS }],
+      },
+    })
+    expect(errors(result)).toEqual([])
+  })
+})
+
+describe("personalVariants role: everyUser grant", () => {
+  const everyone = (...grants: unknown[]): Layer => ({
+    [EVERYONE_FILE]: { grants },
+  })
+  const SECOND_FILE = ROLE_FILE("Second")
+  const second = (level: string, ...grants: unknown[]): Layer => ({
+    [SECOND_FILE]: role(uuid(6520), "Second", level, { grants }),
+  })
+
+  it.each<[string, Layer[], string]>([
+    ["no grant", [everyone()], "read, create, update, markDeletion"],
+    [
+      "one action is not granted",
+      [everyone(own("read", "create"))],
+      "update, markDeletion",
+    ],
+    [
+      "only a global role grants",
+      [everyone(), second("global", own(...REQUIRED))],
+      "read, create, update, markDeletion",
+    ],
+    [
+      "deny takes an action back",
+      [everyone(own(...REQUIRED), deny([VARIANTS], ["update"], "own"))],
+      "update",
+    ],
+    [
+      "deny without an extent takes an action back",
+      [everyone(own(...REQUIRED), deny([VARIANTS], ["markDeletion"]))],
+      "markDeletion",
+    ],
+  ])("is missing when %s", async (_, layers, actions) => {
+    const result = await compileVariants(...layers)
+    expect(errors(result)).toEqual([
+      ["rights.role-grant-missing", FILE, "/role"],
+    ])
+    const { params } = paramsOf(result, "rights.role-grant-missing")[0]!
+    expect(params).toMatchObject({ actions, extent: "own" })
+  })
+
+  it.each<[string, Layer[]]>([
+    [
+      "two everyUser roles give the actions together",
+      [
+        everyone(own("read", "create")),
+        second("everyUser", own("read", "update", "markDeletion")),
+      ],
+    ],
+    [
+      "one everyUser role denies what another gives",
+      [
+        everyone(own(...REQUIRED)),
+        second("everyUser", own("read"), deny([VARIANTS], ["update"], "own")),
+      ],
+    ],
+    ["grantAll own gives them", [everyone(grantAll("own"))]],
+    [
+      "a rights set gives them",
+      [
+        {
+          [SET_FILE("Personal")]: rightsSet(uuid(6521), "Personal", {
+            grants: [own(...REQUIRED)],
+          }),
+          [EVERYONE_FILE]: {
+            grants: [],
+            include: [{ kind: "RightsSet", name: "Personal" }],
+          },
+        },
+      ],
+    ],
+  ])("is present when %s", async (_, layers) => {
+    expect(errors(await compileVariants(...layers))).toEqual([])
+  })
+
+  it("its fix is a ready entry of the role", async () => {
+    const before = await compileVariants(everyone(own("read")))
+    const { params } = paramsOf(before, "rights.role-grant-missing")[0]!
+    const entry = grantEntrySchema.parse(JSON.parse(String(params!.entry)))
+    expect(entry).toEqual(own("create", "update", "markDeletion"))
+    expect(errors(await compileVariants(everyone(own("read"), entry)))).toEqual(
+      []
+    )
+  })
+})

@@ -280,6 +280,7 @@ export function checkIntegrity(
   diagnostics.push(
     ...checkLanguagesCatalogs(objects, project, model, numberings)
   )
+  diagnostics.push(...checkClosedCatalogs(objects, references, byId))
   diagnostics.push(...checkNumbering(objects, references, numberings))
   diagnostics.push(...checkAuthorTracking(objects))
   diagnostics.push(...checkMembership(objects, scopeKinds))
@@ -530,9 +531,71 @@ function checkLanguagesCatalogs(
 }
 
 /**
+ * Ролі посилань, яким дозволено назвати довідник із закритим файлом: грант і
+ * пункт підсистеми лише називають об'єкт. Перелік дозволеного, а не
+ * забороненого: нова роль посилання відмовлена, доки її тут немає.
+ */
+const CLOSED_CATALOG_REFERENCES: ReadonlySet<ReferenceRole> =
+  new Set<ReferenceRole>(["grant.object", "subsystem.object"])
+
+/**
+ * Довідники, чию форму задає роль (спека налаштувань інтерфейсу §5.7):
+ * щонайбільше один на роль, і посилань інших метаданих, крім дозволених, немає.
+ */
+function checkClosedCatalogs(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  byId: ReadonlyMap<string, ParsedObject>
+): Diagnostic[] {
+  const found: Diagnostic[] = []
+  const roleOf = (object: ParsedObject) =>
+    String((object.data as { role?: string }).role)
+  const firstByRole = new Map<string, ParsedObject>()
+  const ordered = [...objects].sort((a, b) => compareStrings(a.file, b.file))
+  for (const object of ordered) {
+    if (KIND_REGISTRY[object.kind].roleOncePerProject?.(object.data) !== true) {
+      continue
+    }
+    const role = roleOf(object)
+    const first = firstByRole.get(role)
+    if (first === undefined) {
+      firstByRole.set(role, object)
+      continue
+    }
+    found.push(
+      diagnostic("catalog.role-duplicate", object.file, "/role", {
+        name: object.name,
+        role,
+        firstFile: first.file,
+      })
+    )
+  }
+  for (const { from, to, role } of references) {
+    const target = byId.get(to.id)
+    if (
+      target === undefined ||
+      CLOSED_CATALOG_REFERENCES.has(role) ||
+      KIND_REGISTRY[target.kind].allowedFileKeys?.(target.data) === undefined
+    ) {
+      continue
+    }
+    found.push(
+      diagnostic("catalog.role-reference", from.file, from.pointer, {
+        name: target.name,
+        role: roleOf(target),
+        reference: role,
+        pointer: from.pointer,
+      })
+    )
+  }
+  return found
+}
+
+/**
  * Авторство посилається на «Користувачі» за роллю, а не за іменем: без
- * довідника з роллю стадія 3 лишає колонки без FK, і помилка — тут. Чи вид
- * приймає `trackAuthor`, каже факт реєстру, а не перелік видів.
+ * довідника з роллю стадія 3 лишає колонки без FK, і помилка — тут. Чи має
+ * об'єкт авторство, кажуть стандартні колонки реєстру: їх дає і `trackAuthor`
+ * файлу, і роль довідника.
  */
 function checkAuthorTracking(objects: readonly ParsedObject[]): Diagnostic[] {
   if (usersCatalogOf(objects) !== undefined) return []
@@ -540,15 +603,27 @@ function checkAuthorTracking(objects: readonly ParsedObject[]): Diagnostic[] {
     .filter(
       (object) =>
         KIND_REGISTRY[object.kind].authorTracking === true &&
-        (object.data as { trackAuthor?: boolean }).trackAuthor === true
+        KIND_REGISTRY[object.kind]
+          .standardColumns(object.data, undefined)
+          .some((column) => column.logicalName === "createdBy")
     )
-    .map((object) =>
-      diagnostic("users.catalog-missing", object.file, "/trackAuthor", {
-        kind: object.kind,
-        name: object.name,
-        feature: "trackAuthor",
-      })
-    )
+    .map((object) => {
+      const { trackAuthor, role } = object.data as {
+        trackAuthor?: boolean
+        role?: string
+      }
+      const own = trackAuthor === true
+      return diagnostic(
+        "users.catalog-missing",
+        object.file,
+        own ? "/trackAuthor" : "/role",
+        {
+          kind: object.kind,
+          name: object.name,
+          feature: own ? "trackAuthor" : `role ${role}`,
+        }
+      )
+    })
 }
 
 /**

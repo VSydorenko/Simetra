@@ -115,9 +115,16 @@ export function headerReference(
   )
 }
 
-/** Носії `ownership` об'єкта виду з обсягом `own`. */
+/**
+ * Носії власності об'єкта виду з обсягом `own`: їх задає роль довідника, а без
+ * такого факту — `ownership` файлу.
+ */
 export function ownershipOf(object: ParsedObject): readonly RightsCarrier[] {
-  return (object.data as { ownership?: RightsCarrier[] }).ownership ?? []
+  return (
+    KIND_REGISTRY[object.kind].roleOwnership?.(object.data) ??
+    (object.data as { ownership?: RightsCarrier[] }).ownership ??
+    []
+  )
 }
 
 /** Ім'я реквізиту `containerBinding` об'єкта виду з фактом `rightsBinding`. */
@@ -363,14 +370,15 @@ export function includedSets(
 /**
  * Обсяги, які об'єкт підтримує (`docs/architecture/rights.md` «Обсяг:
  * власність, контейнер, вимір»): `any` — завжди, `own` — з власністю, вимір — з
- * мапінгом `access` на нього. Одне читання для контракту й правил гранту,
+ * мапінгом `access` на нього; факт ролі довідника `roleExtents` лишає з них
+ * лише свій перелік. Одне читання для контракту й правил гранту,
  * тож «обсяг підтримано» не розійдеться з тим, що бачать генератори прав.
  */
 export function supportedExtents(
   object: ParsedObject,
   references: readonly ResolvedReference[]
 ): RightsExtent[] {
-  return [
+  const extents: RightsExtent[] = [
     { form: "any" },
     ...(ownershipOf(object).length > 0 ? [{ form: "own" as const }] : []),
     ...accessOf(object).flatMap((_, index) => {
@@ -380,6 +388,10 @@ export function supportedExtents(
         : [{ form: "dimension" as const, dimensionId }]
     }),
   ]
+  const allowed = KIND_REGISTRY[object.kind].roleExtents?.(object.data)
+  return allowed === undefined
+    ? extents
+    : extents.filter(({ form }) => allowed.includes(form))
 }
 
 /**

@@ -1428,6 +1428,11 @@ describe("catalog role personalVariants", () => {
     expect(def.roleOwnership!(variants)).toEqual(["createdBy"])
     expect(def.roleExtents!(variants)).toEqual(["own"])
     expect(def.closedToAct!(variants)).toBe(true)
+    expect(def.roleOncePerProject!(variants)).toBe(true)
+    expect(def.roleEveryUserGrant!(variants)).toEqual({
+      actions: ["read", "create", "update", "markDeletion"],
+      extent: "own",
+    })
     expect(def.allowedFileKeys!(variants)).toEqual([
       "$schema",
       "id",
@@ -1446,10 +1451,12 @@ describe("catalog role personalVariants", () => {
       def.roleOwnership,
       def.roleExtents,
       def.allowedFileKeys,
+      def.roleEveryUserGrant,
     ]) {
       expect(fact!(plain)).toBeUndefined()
     }
     expect(def.closedToAct!(plain)).toBe(false)
+    expect(def.roleOncePerProject!(plain)).toBe(false)
   })
 
   it("has a main attribute but no search, unlike a plain catalog", () => {

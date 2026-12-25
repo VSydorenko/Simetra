@@ -85,6 +85,7 @@ import {
 import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
 import {
   rootCreatedByCommand,
+  missingRoleGrants,
   rootCreatorAdminWarnings,
   rootCreatorUnreachableWarnings,
 } from "./rights/role-checks"
@@ -510,10 +511,17 @@ export async function runStages(
     roles,
     stage1.project
   )
-  if (projection.diagnostics.length > 0) {
+  const projected = [
+    ...projection.diagnostics,
+    ...missingRoleGrants(
+      { roles, rightsProjection: projection.rows },
+      stage1.objects
+    ),
+  ]
+  if (projected.length > 0) {
     return {
       ok: false,
-      diagnostics: sortDiagnostics([...staged, ...projection.diagnostics]),
+      diagnostics: sortDiagnostics([...staged, ...projected]),
     }
   }
   // Вид скоупу, об'єктів якого не читає жодна роль
