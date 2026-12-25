@@ -153,6 +153,7 @@ export const en = {
   "outcome.notPosted": "The document is not posted.",
   "outcome.deletionMarked":
     "The document is marked for deletion, so it cannot be posted.",
+  "outcome.fillIn": "Fill in this field.",
   "outcome.constraint":
     "The values break a data rule, such as a duplicate or a missing value. Correct them and try again.",
   "outcome.rejected":
@@ -332,6 +333,7 @@ export const uk: Record<MessageKey, string> = {
   "outcome.notPosted": "Документ не проведено.",
   "outcome.deletionMarked":
     "Документ позначено на видалення, тож провести його не можна.",
+  "outcome.fillIn": "Заповніть це поле.",
   "outcome.constraint":
     "Значення порушують правило даних: наприклад, повтор або пропущене значення. Виправте їх і спробуйте ще раз.",
   "outcome.rejected":

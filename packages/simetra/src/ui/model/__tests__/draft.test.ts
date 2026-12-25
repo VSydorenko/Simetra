@@ -963,6 +963,26 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
     ).toEqual({ title: invalid("title") })
   })
 
+  // Для шапки сервер дає лише `attributes`, без шляху.
+  it("обмеження бази про одне поле шапки стоїть біля нього, доки поле не правлено", () => {
+    const error: CommandError = {
+      code: "command.constraint",
+      kind: "notNull",
+      attributes: ["title"],
+    }
+    const facts = factsOver(rowAt(5), {
+      own: { id: "m1", state: "failed", error, retry: undefined, cancel: noop },
+    })
+    const store = draftSteps()
+    edit(store, "title", "", 5)
+    store.apply({ type: "sent" })
+    store.apply({ type: "refused" })
+    expect(store.view(facts).fieldErrors).toEqual({ title: error })
+    edit(store, "title", "mine", 5)
+    expect(store.view(facts)).toMatchObject({ fieldErrors: {} })
+    expect(store.view(facts).error).toBeUndefined()
+  })
+
   it("правки рядків — власна робота: відмова рядка не показана, «Повторити» немає", () => {
     const facts = factsOver(rowRefused())
     expect(draftSteps().view(facts)).toMatchObject({

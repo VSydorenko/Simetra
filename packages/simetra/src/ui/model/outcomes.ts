@@ -111,12 +111,15 @@ const STATE_OUTCOMES = new Map<string | undefined, OutcomeKey>([
 function codeOutcome(error: {
   readonly code: CommandErrorCode | DataErrorCode
   readonly reason?: string
+  readonly kind?: string
 }): OutcomeKey {
   const named =
     sizeOutcome(error) ??
     (error.code === "command.invalid"
       ? STATE_OUTCOMES.get(error.reason)
-      : undefined)
+      : error.code === "command.constraint" && error.kind === "notNull"
+        ? "outcome.fillIn"
+        : undefined)
   if (named !== undefined) return named
   const { code } = error
   // Поза таблицею за типом — лише код викликача; незнайомий рядок із мережі
@@ -134,6 +137,8 @@ function codeOutcome(error: {
 export function consequenceText(error: {
   readonly code: CommandErrorCode | DataErrorCode
   readonly reason?: string
+  /** What kind of data rule a `command.constraint` is about. */
+  readonly kind?: string
   readonly fate?: WriteFate
 }): ConsequenceText {
   const { code, reason, fate } = error

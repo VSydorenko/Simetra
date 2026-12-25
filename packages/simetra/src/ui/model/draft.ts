@@ -560,6 +560,28 @@ function sectionAt(
   return named && names.sections.has(head) ? head : undefined
 }
 
+/**
+ * Поле шапки, про яке відмова. Лише шлях реквізиту: структурний може збігатися
+ * з іменем поля. Обмеження бази шляху шапки не має, а називає реквізити: один —
+ * це поле, про кілька разом каже картка, а не котресь із них.
+ */
+function fieldAt(failure: CardWriteError | undefined): string | undefined {
+  if (failure === undefined || !("path" in failure || "kind" in failure))
+    return undefined
+  if (failure.code === "command.invalid")
+    return failure.pathKind === "attribute" ? failure.path : undefined
+  if (failure.code !== "command.constraint") return undefined
+  const { attributes = [] } = failure
+  const name =
+    failure.pathKind === "attribute"
+      ? failure.path
+      : attributes.length === 1
+        ? attributes[0]
+        : undefined
+  // Крапка — реквізит рядка ТЧ.
+  return name?.includes(".") === true ? undefined : name
+}
+
 /** What to say about the values of `draft` after the refusal `failure`. */
 export function problemsOf(
   draft: Draft,
@@ -590,17 +612,16 @@ export function problemsOf(
     const error = { ...failure, path: section } as CardWriteError
     return { ...none, sectionErrors: { [section]: error }, error }
   }
-  // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
-  if (failure?.code !== "command.invalid" || failure.pathKind !== "attribute")
+  const field = fieldAt(failure)
+  if (failure === undefined || field === undefined)
     return { ...none, error: failure }
   // Знімає проблему лише правка після приходу відмови: набране, доки запис
   // летів, на неї не відповідає, і без показу людина не знала б причини.
-  const { path } = failure
-  if (refused !== undefined && (draft.fields[path]?.revision ?? 0) > refused)
+  if (refused !== undefined && (draft.fields[field]?.revision ?? 0) > refused)
     return { ...none, error: undefined }
   return {
     ...none,
-    fieldErrors: { [path]: failure, ...codecErrors },
+    fieldErrors: { [field]: failure as CommandError, ...codecErrors },
     error: failure,
   }
 }
