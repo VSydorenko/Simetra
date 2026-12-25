@@ -46,6 +46,8 @@ export interface SettingsDocumentActions {
    * Creates a document. Take `key` once per new document
    * (`crypto.randomUUID()`) and pass the same one on every attempt: a repeat
    * after a lost answer gives no second document, the later name and body win.
+   * Never share a key between tabs: the later tab would replace the document of
+   * the other one without a conflict.
    * The list shows the new document at once; one found after a lost answer
    * comes with the next `refresh()` of the list.
    */
