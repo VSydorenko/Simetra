@@ -22,6 +22,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import {
   OBJECTS,
+  POSTING_OBJECTS,
   ORG,
   ROOT_OBJECTS,
   S,
@@ -227,6 +228,39 @@ describe("fake server: ADR-0096", () => {
     expect(fake.row(TASK, key(1))!.version).toBeGreaterThan(
       Math.max(owner, version)
     )
+  })
+
+  it("a create keeps its lines; a refused posting after it takes them back", async () => {
+    const fake = createFakeSource({ objects: POSTING_OBJECTS })
+    const entry = POSTING_OBJECTS[0]!
+    const object = { kind: "Catalog", name: "Task" }
+    const line = { ref: key(11), qty: 1 }
+    const run = (id: string) => {
+      const batch = [
+        {
+          ...{ action: "create", object, id },
+          values: { org: S, title: "new" },
+          tabularSections: { lines: [line] },
+        },
+        { action: "post", object, id },
+      ].map((op) => {
+        const mapped = operationToWire(fake.index, op as never)
+        if (!mapped.ok) throw new Error("fixture: operation does not map")
+        return mapped.value
+      })
+      return fake.server.run({
+        batch,
+        kernels: { [entry.id]: entry.kernelHash },
+      } as never)
+    }
+    await run(key(5))
+    expect(fake.linesOf(TASK, key(5), "lines")).toEqual([line])
+    fake.postingRefuses = true
+    await expect(run(key(6))).rejects.toMatchObject({
+      error: { code: "command.rejected" },
+    })
+    expect(fake.row(TASK, key(6))).toBeUndefined()
+    expect(fake.linesOf(TASK, key(6), "lines")).toEqual([])
   })
 
   it("a section line with a field outside its insert list is a stale client; the section stays", async () => {

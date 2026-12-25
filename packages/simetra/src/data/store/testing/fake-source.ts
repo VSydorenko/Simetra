@@ -889,6 +889,34 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
    * П4 §6.13). `creatorMember` лише приймається (мапінг дроту пускає його
    * тільки для запису з `creatorMembership`): членства фейк не моделює.
    */
+  // Масив ТЧ — повна заміна: рядок поза масивом зникає (`server-command.md` «Повні масиви ТЧ»). Наявний
+  // рядок зберігає колонку, якої елемент не несе, як `UPDATE` ядра бази.
+  const writeSections = (
+    object: MetadataRef,
+    owner: Key,
+    version: number,
+    sections: Readonly<Record<string, readonly Values[]>> = {}
+  ) => {
+    const entry = entryOf(object)
+    for (const [section, rows] of Object.entries(sections)) {
+      const id = linesId(nameOf(entry), owner, section)
+      const history = lines.get(id) ?? []
+      const keyName = entry.tabularSections.find(
+        (t) => t.name === section
+      )!.keyName
+      const before = (history.length > 0 ? valueAt(history, clock) : null) ?? []
+      history.push({
+        at: version,
+        value: rows.map((line) => ({
+          ...before.find((old) => old[keyName] === line[keyName]),
+          ...line,
+        })),
+      })
+      lines.set(id, history)
+      rollback.push(() => history.pop())
+    }
+  }
+
   const runCreate = (op: Extract<Operation, { action: "create" }>) => {
     const entry = entryOf(op.object)
     const root = entry.rootCreate === true
@@ -904,6 +932,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       // Як ядро запису: другого рядка ключ не дає.
       throw new CommandFailure({ code: "command.conflict", reason: "exists" })
     const version = write(op.object, id, { ...op.values })
+    writeSections(op.object, id, version, op.tabularSections)
     return answerOf(op.object, id, version, "create", null)
   }
 
@@ -1120,25 +1149,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       // Повторне відкриття: проводить знову `post` далі в пакеті.
       ...(posted ? { [column]: false } : {}),
     })
-    // Масив ТЧ — повна заміна: рядок поза масивом зникає (`server-command.md` «Повні масиви ТЧ»). Наявний
-    // рядок зберігає колонку, якої елемент не несе, як `UPDATE` ядра бази.
-    for (const [section, rows] of Object.entries(op.tabularSections ?? {})) {
-      const id = linesId(nameOf(entry), op.id, section)
-      const history = lines.get(id) ?? []
-      const keyName = entry.tabularSections.find(
-        (t) => t.name === section
-      )!.keyName
-      const before = (history.length > 0 ? valueAt(history, clock) : null) ?? []
-      history.push({
-        at: version,
-        value: rows.map((line) => ({
-          ...before.find((old) => old[keyName] === line[keyName]),
-          ...(line as Values),
-        })),
-      })
-      lines.set(id, history)
-      rollback.push(() => history.pop())
-    }
+    writeSections(op.object, op.id, version, op.tabularSections)
     return answerOf(
       op.object,
       op.id,
