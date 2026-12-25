@@ -1462,7 +1462,7 @@ export function createCore(options: {
     rights = next
     firstRights = { appliedEpoch: next.appliedEpoch, request: undefined }
     beforeFirst.clear()
-    const loss = { registers: "all", epoch: next.appliedEpoch } as const
+    const loss = { registers: "all", since: next.appliedEpoch } as const
     losses.record(loss)
     losses.notify(loss)
     if (!defects.has("rights-no-barrier"))
@@ -1608,7 +1608,7 @@ export function createCore(options: {
       prev === undefined ||
       prev.rightsVersion !== next.rightsVersion ||
       lifted.size > 0
-        ? { registers: "all", epoch: at }
+        ? { registers: "all", since: at }
         : undefined
     if (loss !== undefined)
       losses.record(loss, prev === undefined ? requestOf(item) : undefined)

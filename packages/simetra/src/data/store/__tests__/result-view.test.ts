@@ -3,6 +3,7 @@ import type { DataError } from "../../errors"
 import { coreInternals } from "../core"
 import { resultViews } from "../subsets"
 import type { ResultSpec } from "../result-view"
+import { DEFAULT_CORE_LIMITS } from "../types"
 import { S, registerReads, settle } from "./core-support"
 import {
   STOCK,
@@ -133,6 +134,21 @@ describe("when a result is read", () => {
     expect(reads(h)).toBe(2)
     unsubscribe()
     await advance(INTERVAL_MS * 0.5)
+    expect(reads(h)).toBe(2)
+  })
+
+  it("by the interval in an application without a rights snapshot too", async () => {
+    const { h } = await opened({ rightsSnapshot: false })
+    await advance(INTERVAL_MS + 1)
+    expect(reads(h)).toBe(2)
+  })
+
+  it("on the return of the tab before the interval, as a view of an object", async () => {
+    const { h, core } = await opened()
+    core.suspend()
+    await advance(DEFAULT_CORE_LIMITS.resumeMinIntervalMs + 1)
+    core.resume()
+    await settle()
     expect(reads(h)).toBe(2)
   })
 

@@ -71,7 +71,7 @@ export interface ResultSnapshot {
 export interface HeldResult {
   readonly rows: readonly ResultRow[]
   /** The start epoch of the read, by which a loss of the right judges them. */
-  readonly epoch: number
+  readonly start: number
   /** The request that answered: the first rights snapshot spares its own. */
   readonly request: number | undefined
 }
@@ -164,7 +164,7 @@ export interface ResultRead extends GatedRead {
 export async function readResult(
   ctx: ReaderHost,
   form: ResultForm,
-  epoch: number,
+  start: number,
   hold: (result: HeldResult) => void,
   flight: Flight
 ): Promise<ResultRead> {
@@ -186,7 +186,7 @@ export async function readResult(
           return Object.freeze({ key: form.keyOf(values), values })
         })
       )
-      return () => hold({ rows, epoch, request })
+      return () => hold({ rows, start, request })
     },
     flight
   )

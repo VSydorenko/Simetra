@@ -6,6 +6,10 @@ import type { ObjectName } from "./types"
  * яких людина більше не бачить. Тому результат прибирають цілком, а що лишилось
  * видимим, вирішує наступне читання під RLS. Правило навмисно широке: контракту
  * прав, за яким об'єкт рахує зріз фактів, регістр накопичення в каталозі не має.
+ *
+ * Епоху втрати з епохою читання порівнює лише `lost`. Вердикт сховища
+ * (`verdict.ts`) тут не суддя: він судить рядок за ключем і парою скоупу, а
+ * результат у сховищі не лежить і ні ключа, ні пари не має.
  */
 
 /** What a consumer of the event has lost. */
@@ -13,7 +17,7 @@ export interface RightsLoss {
   /** `"all"` — a change of the rights snapshot, whatever facts changed. */
   readonly registers: "all" | ReadonlySet<ObjectName>
   /** The epoch of the loss: a read that started before it is void. */
-  readonly epoch: number
+  readonly since: number
 }
 
 export interface RightsLosses {
@@ -34,10 +38,11 @@ export interface RightsLosses {
   lost(register: ObjectName, start: number, request?: number): boolean
   /**
    * Hears every loss; the return value unsubscribes. The contract of a
-   * consumer: take what it shows off the screen when its read started before
-   * `epoch`, and ask {@link lost} for every answer. Reading again is not a part
-   * of it: a live view does, a report waits for the user. While subscribed the
-   * consumer keeps the rights snapshot fresh ({@link watched}).
+   * consumer is one question, {@link lost}: about what it shows — on every
+   * event, about an answer — when it comes. Lost rows leave the screen at once,
+   * a lost answer is not shown. Reading again is not a part of it: a live view
+   * does, a report waits for the user. While subscribed the consumer keeps the
+   * rights snapshot fresh ({@link watched}).
    */
   subscribe(listener: (loss: RightsLoss) => void): () => void
   /** Whether a consumer listens: a reason to re-read the snapshot by interval. */
@@ -48,17 +53,16 @@ export function createRightsLosses(
   onError: (error: unknown) => void
 ): RightsLosses {
   // Лише остання втрата: новіша епоха накриває кожну старшу.
-  let all: { readonly epoch: number; readonly except?: number } | undefined
+  let lostAll: number | undefined
+  let spared: number | undefined
   const single = new Map<ObjectName, number>()
   const listeners = new Set<(loss: RightsLoss) => void>()
   return {
-    record(loss, except) {
-      if (loss.registers === "all")
-        all =
-          except === undefined
-            ? { epoch: loss.epoch }
-            : { epoch: loss.epoch, except }
-      else for (const name of loss.registers) single.set(name, loss.epoch)
+    record({ registers, since }, except) {
+      if (registers === "all") {
+        lostAll = since
+        spared = except
+      } else for (const name of registers) single.set(name, since)
     },
     notify(loss) {
       for (const listener of [...listeners]) {
@@ -71,8 +75,8 @@ export function createRightsLosses(
     },
     lost(register, start, request) {
       if (start < (single.get(register) ?? start)) return true
-      if (all === undefined || start >= all.epoch) return false
-      return all.except === undefined || request !== all.except
+      if (lostAll === undefined || start >= lostAll) return false
+      return spared === undefined || request !== spared
     },
     subscribe(listener) {
       listeners.add(listener)

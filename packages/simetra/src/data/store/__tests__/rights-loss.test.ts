@@ -160,6 +160,39 @@ describe("a replaced rights snapshot", () => {
     expect(handle.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
   })
 
+  it("a failure of the read before the loss is no error of the view", async () => {
+    const { core, fake, handle } = await opened()
+    fake.hold = (read) => read.register !== undefined
+    handle.refresh()
+    await settle()
+    const old = fake.take()
+    core.suspend()
+    await loseRows(core, fake)
+    expect(fake.pending).toHaveLength(0)
+    old.fail("command.unavailable")
+    await settle()
+    expect(handle.getSnapshot()).toMatchObject({ status: "loading", rows: [] })
+    expect(handle.getSnapshot().error).toBeUndefined()
+  })
+
+  it("the end of a pause before the loss leaves the pause of the new read", async () => {
+    const [A, B] = ["a".repeat(64), "b".repeat(64)]
+    const { h, core, fake, handle } = await opened({ epoch: A })
+    fake.epoch = B
+    handle.refresh()
+    await settle()
+    fake.epoch = A
+    handle.refresh()
+    await settle()
+    const first = views(h)[0]!.targetState.retryAt!
+    await loseRows(core, fake)
+    // Нове читання теж відкинуто, і його пауза довша.
+    const second = views(h)[0]!.targetState.retryAt!
+    expect(second).toBeGreaterThan(first)
+    await vi.advanceTimersByTimeAsync(first - Date.now() + 1)
+    expect(views(h)[0]!.targetState.retryAt).toBe(second)
+  })
+
   it("in the pause of a discarded answer starts one read, and the pause starts none", async () => {
     const [A, B] = ["a".repeat(64), "b".repeat(64)]
     const { h, core, fake, handle } = await opened({ epoch: A })
@@ -186,7 +219,7 @@ describe("a replaced rights snapshot", () => {
     core.requestRights()
     await settle()
     expect(losses).toEqual([
-      { registers: "all", epoch: expect.any(Number) as number },
+      { registers: "all", since: expect.any(Number) as number },
     ])
     expect(hours(handle.getSnapshot())).toEqual(["10"])
     expect(reads(h)).toBe(2)
@@ -281,7 +314,7 @@ describe("the first rights snapshot", () => {
     expect(lost(STOCK, start, 7)).toBe(false)
     await grantFirst(h)
     expect(losses).toEqual([
-      { registers: "all", epoch: expect.any(Number) as number },
+      { registers: "all", since: expect.any(Number) as number },
     ])
     expect(requests).toHaveLength(1)
     const own = requests[0]!
@@ -289,7 +322,7 @@ describe("the first rights snapshot", () => {
     expect(lost(STOCK, start, own + 1)).toBe(true)
     expect(lost(STOCK, start, own)).toBe(false)
     expect(lost(STOCK, start)).toBe(true)
-    expect(lost(STOCK, losses[0]!.epoch, own + 1)).toBe(false)
+    expect(lost(STOCK, losses[0]!.since, own + 1)).toBe(false)
     expect(reads(h)).toBe(0)
   })
 })

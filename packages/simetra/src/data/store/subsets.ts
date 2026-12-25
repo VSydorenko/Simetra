@@ -871,11 +871,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     // Читання регістра, старше за втрату права на нього, нічого не пише: його
     // токен недійсний, хоч би де воно стояло — у польоті, у паузі повтору чи
     // з відповіддю, що чекає свого `commit`.
-    const sent: { epoch?: number; request?: number | undefined } = {}
+    const sent: { start?: number; request?: number | undefined } = {}
     const lost = () =>
       isResult(s) &&
-      sent.epoch !== undefined &&
-      ctx.losses.lost(s.result.register, sent.epoch, sent.request)
+      sent.start !== undefined &&
+      ctx.losses.lost(s.result.register, sent.start, sent.request)
     const token = session.childToken(
       () => s.alive && s.targetState.gen === gen && !lost()
     )
@@ -923,7 +923,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           ? {}
           : { headerRevision: rowViews.revision(targetName(s), header) }),
       })
-      sent.epoch = readEpoch
+      sent.start = readEpoch
       delete sent.request
       const verdict = { again: false, discarded: false }
       const settleLoad = (entry: ViewEntry) => {
@@ -1012,7 +1012,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         (error: unknown) => {
           // Збій рядків не приніс: втрачати за правом нічого, і вигляд показує
           // помилку, а не читає ще раз.
-          delete sent.epoch
+          delete sent.start
           settleLoad({
             flight,
             number,
@@ -2173,13 +2173,13 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       return handle
     },
 
-    loseResults(loss, spares) {
+    loseResults({ registers, since }, spares) {
       for (const s of subsets.values()) {
         if (!isResult(s)) continue
         const { register } = s.result
-        if (loss.registers !== "all" && !loss.registers.has(register)) continue
+        if (registers !== "all" && !registers.has(register)) continue
         if (!spares) {
-          dropResult(s, loss.epoch)
+          dropResult(s, since)
           resolveWaiters(s)
           continue
         }
@@ -2187,8 +2187,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         // польоті, видно лише з його відповіді: політ лишається, і суд — тоді.
         const { held } = s
         if (held === undefined) continue
-        if (!ctx.losses.lost(register, held.epoch, held.request)) continue
-        if (s.targetState.flight === undefined) dropResult(s, loss.epoch)
+        if (!ctx.losses.lost(register, held.start, held.request)) continue
+        if (s.targetState.flight === undefined) dropResult(s, since)
         else hideResult(s)
       }
     },
