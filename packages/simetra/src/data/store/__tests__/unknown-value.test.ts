@@ -37,6 +37,7 @@ import {
  */
 
 const K = key(1)
+const READS_MAX = 40
 const FIELDS = Object.keys(UNKNOWN) as UnknownField[]
 const EAGER = FIELDS.filter((field) => field !== "stage")
 
@@ -90,6 +91,9 @@ function coreOver(
 
 function setup(epoch: string | null = EPOCH) {
   const fake = createFakeSource({ objects: NEW_OBJECTS, epoch })
+  // Коло читань лінивого поля йде мікрозадачами й завісило б прогін: читання
+  // понад межу не дістає відповіді, і тест падає перевіркою.
+  fake.hold = () => fake.log.length > READS_MAX
   fake.insert(ORG, { ref: S, ...without(KNOWN, "stage") })
   fake.insert(TASK, knownTask(1))
   return { fake, ...coreOver(fake, OLD_OBJECTS) }

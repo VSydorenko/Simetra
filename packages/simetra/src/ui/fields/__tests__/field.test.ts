@@ -16,7 +16,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
-import { FieldEditor, FieldView, HostFieldView } from "../field"
+import { FieldEditor, FieldView, HostFieldView, shownValue } from "../field"
 
 afterEach(cleanup)
 
@@ -91,6 +91,14 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     ["пара", { type: "Ref", pair: PAIR }],
   ])("невідоме каталогу значення названо: %s", (_, overrides) => {
     expect(shown(attr(overrides), undefined)).toBe(
+      "Unknown to this version, reload the page"
+    )
+  })
+
+  it("поле, якого в рядку немає, порожнє, а не невідоме", () => {
+    const status = attr({ type: "Ref", enumValues: ENUM })
+    expect(shown(status, shownValue({}, "f"))).toBe("")
+    expect(shown(status, shownValue({ f: undefined }, "f"))).toBe(
       "Unknown to this version, reload the page"
     )
   })
