@@ -618,7 +618,12 @@ const CATALOG_ROLES: Record<
   NonNullable<Catalog["role"]>,
   CatalogRoleDefinition
 > = {
-  users: { globalRoot: true, provisioned: true, columns: userPlatformColumns },
+  users: {
+    globalRoot: true,
+    provisioned: true,
+    oncePerProject: true,
+    columns: userPlatformColumns,
+  },
   rightsRoles: {
     columns: rightsRolesColumns,
     tabularSection: DELTA_SECTION,
@@ -632,6 +637,7 @@ const CATALOG_ROLES: Record<
   },
   languages: {
     languagesCatalog: true,
+    oncePerProject: true,
     columns: languageColumns,
     requiredScope: "none",
     codeForm: {

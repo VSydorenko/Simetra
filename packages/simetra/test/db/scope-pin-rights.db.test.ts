@@ -7,6 +7,7 @@ import {
   PLATFORM_ROLES,
   RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
   ZERO_UUID,
+  rightsSnapshotSchema,
   type CommandContext,
 } from "simetra/model"
 import {
@@ -43,6 +44,7 @@ import {
   commandAs,
   commandSteps,
   queryAs,
+  queryAsOwner,
   testRoleFor,
   testRoleName,
   withRollback,
@@ -947,6 +949,23 @@ describe("the scope pin on the pin-domain fixtures", () => {
     })
   })
 
+  /** Тестова PERMISSIVE-політика на `team`: рядки звужує лише межа тенанта. */
+  async function openTeamRows(client: pg.Client): Promise<void> {
+    const role = testRoleFor("user")!
+    const policy = testRoleName("pin_team_read")
+    await client.query(
+      `CREATE POLICY ${policy} ON public.team AS PERMISSIVE FOR SELECT TO ${role}, ${PLATFORM_ROLES.command} USING (true)`
+    )
+    for (const grantee of [role, PLATFORM_ROLES.command]) {
+      const { rows } = await client.query<{ granted: boolean }>(
+        "SELECT has_table_privilege($1, 'public.team', 'SELECT') AS granted",
+        [grantee]
+      )
+      if (!rows[0]!.granted)
+        await client.query(`GRANT SELECT ON public.team TO ${grantee}`)
+    }
+  }
+
   // Метадані не відкривають рядків виду з дослівною функцією множини через
   // RLS: роль рівня скоупу дає права лише через «мої скоупи» (членство), а
   // глобальна й «кожного користувача» на скоуплені об'єкти не грантують.
@@ -955,19 +974,7 @@ describe("the scope pin on the pin-domain fixtures", () => {
   it("the verbatim-kind boundary alone narrows team rows to the pin (И-F1-2, И-F1-3, И-F1-4 rows)", async () => {
     await withRollback(async (client) => {
       const seed = await deployPinDomain(client, "none")
-      const role = testRoleFor("user")!
-      const policy = testRoleName("pin_team_read")
-      await client.query(
-        `CREATE POLICY ${policy} ON public.team AS PERMISSIVE FOR SELECT TO ${role}, ${PLATFORM_ROLES.command} USING (true)`
-      )
-      for (const grantee of [role, PLATFORM_ROLES.command]) {
-        const { rows } = await client.query<{ granted: boolean }>(
-          "SELECT has_table_privilege($1, 'public.team', 'SELECT') AS granted",
-          [grantee]
-        )
-        if (!rows[0]!.granted)
-          await client.query(`GRANT SELECT ON public.team TO ${grantee}`)
-      }
+      await openTeamRows(client)
       const TEAMS = `SELECT ${setOf("SELECT t.id FROM public.team t")} AS teams`
       const actual: unknown[] = []
       for (const pin of [undefined, seed.teamA, seed.a, randomUUID()]) {
@@ -997,6 +1004,78 @@ describe("the scope pin on the pin-domain fixtures", () => {
       ])
     })
   })
+
+  // Місце без команди: `team_ids()` застосунку віддає `NULL` поряд зі справжнім
+  // скоупом. DB-рівень: форму частини `rights` дає `jsonb` Postgres, рядки — RLS.
+  // Дві форми обгортки: закрита функція (`role`) і диспетчер знімка актора, у
+  // якого множина йде ще й через таблицю знімка транзакції. Без закріплення:
+  // його перетин сам відсіяв би `NULL`.
+  it.each(["role", "snapshot"] as const)(
+    "a NULL from the verbatim set function is no scope: the client snapshot passes its schema with the real scope only, rows of another scope stay hidden (rights: %s)",
+    async (rights) => {
+      await withRollback(async (client) => {
+        const { teamA } = await deployPinDomain(client, rights)
+        await openTeamRows(client)
+        const user = await signUp(client)
+        for (const team of [teamA, null])
+          await client.query(
+            "INSERT INTO public.team_seat (id, description, user_id, team) VALUES (gen_random_uuid(), 'Seat', $1, $2)",
+            [user, team]
+          )
+        const own = await queryAsOwner<{ value: string | null }>(
+          client,
+          claimsFor("user", user),
+          "SELECT f.value FROM public.team_ids() AS f(value) ORDER BY f.value NULLS LAST"
+        )
+        expect(own).toEqual([{ value: teamA }, { value: null }])
+
+        const READ = [
+          `SELECT ${setOf("SELECT t.id FROM public.team t")} AS teams,`,
+          `  simetra.${RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME}() AS snapshot`,
+        ].join("\n")
+        const expectRealScopeOnly = (row: unknown) => {
+          const { teams, snapshot } = row as {
+            teams: string[]
+            snapshot: unknown
+          }
+          expect(rightsSnapshotSchema.parse(snapshot).scopeSets).toEqual([
+            { scopeKind: TEAM_KIND, scope: teamA },
+          ])
+          expect(teams).toEqual([teamA])
+        }
+        const live = await queryAs(
+          client,
+          "user",
+          claimsFor("user", user),
+          READ
+        )
+        expectRealScopeOnly("rows" in live ? live.rows[0] : live)
+        const command = await commandAs(client, { sub: user }, undefined, READ)
+        expectRealScopeOnly("rows" in command ? command.rows[0] : command)
+        if (rights !== "snapshot") return
+
+        const { completed } = await commandSteps(client, { sub: user }, [
+          {
+            context: context("update", "team_seat", randomUUID()),
+            sql: "UPDATE public.team_seat SET team = team WHERE false",
+            asOwner: true,
+          },
+          { sql: READ },
+          {
+            check: async (owner) =>
+              (
+                await owner.query(
+                  "SELECT scope FROM simetra.rights_tx_scope_sets WHERE xid = txid_current()"
+                )
+              ).rows,
+          },
+        ])
+        expect(completed).toHaveLength(3)
+        expectRealScopeOnly((completed[1] as { rows: unknown[] }).rows[0])
+        expect(completed[2]).toEqual([{ scope: teamA }])
+      })
+    }
+  )
 })
 
 // Службовий актор (спека М9 §5.2, спека ключів §5.4): без `pin` межа
