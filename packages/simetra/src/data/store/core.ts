@@ -389,9 +389,9 @@ export interface CoreSession {
    * value of it the client catalog does not know — an own key with
    * `undefined`; this field only, the answer for the row stays);
    * `needs-refresh` (a live card view of the key or
-   * section view of the owner has `needsRefresh`); `section-incomplete` (a
-   * section view of the owner shows a version other than the confirmed header
-   * version). The judge reads the live views
+   * section view of the owner has `needsRefresh`); the lines of a section are not a
+   * reason: the header stands on its confirmed version, and whether a full array
+   * of lines may be built says `complete` of the section. The judge reads the live views
    * of the key only; an own `pending` mutation does not forbid (the next one
    * queues), and the right of the action is {@link CoreSession.can}.
    */
@@ -3411,13 +3411,6 @@ export function createCore(options: {
         })
         .map((s) => registry.snapshotOf(s))
       if (snapshots.some((s) => s.needsRefresh)) return "needs-refresh"
-      if (
-        snapshots.some(
-          (s) =>
-            s.section !== undefined && s.section.ownerVersion !== row.version
-        )
-      )
-        return "section-incomplete"
       return "ok"
     },
     can(action, object, canOptions = {}, planned) {

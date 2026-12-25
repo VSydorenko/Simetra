@@ -175,9 +175,8 @@ function typeChecks(): void {
     "stale-field": noop,
     "needs-refresh": noop,
     "stale-client": noop,
-    "section-incomplete": noop,
   })
-  // @ts-expect-error пропущено section-incomplete
+  // @ts-expect-error пропущено stale-client
   matchState(writable, {
     ok: noop,
     removed: noop,
@@ -185,7 +184,6 @@ function typeChecks(): void {
     "stale-row": noop,
     "stale-field": noop,
     "needs-refresh": noop,
-    "stale-client": noop,
   })
   matchState(writable, {
     ok: noop,
@@ -195,7 +193,6 @@ function typeChecks(): void {
     "stale-field": noop,
     "needs-refresh": noop,
     "stale-client": noop,
-    "section-incomplete": noop,
     // @ts-expect-error зайвий обробник; текст помилки називає ключ
     other: noop,
   })
