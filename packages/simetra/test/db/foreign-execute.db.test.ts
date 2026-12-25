@@ -486,6 +486,74 @@ describe("functions Postgres calls without a check of EXECUTE", () => {
     }))
 })
 
+type Verdict =
+  | "row of the census"
+  | "held by EXECUTE"
+  | "only a superuser creates it"
+  | "outside the boundary (a reaction)"
+
+/** Колонка каталогу з функцією → вердикт; причини — спека §5.1, та сама таблиця. */
+const VERDICTS: Record<string, Verdict> = {
+  "pg_cast.castfunc": "row of the census",
+  "pg_range.rngcanonical": "row of the census",
+  "pg_range.rngsubdiff": "row of the census",
+  "pg_operator.oprcode": "row of the census",
+  "pg_operator.oprrest": "row of the census",
+  "pg_operator.oprjoin": "row of the census",
+  "pg_aggregate.aggfnoid": "held by EXECUTE",
+  "pg_aggregate.aggtransfn": "held by EXECUTE",
+  "pg_aggregate.aggfinalfn": "held by EXECUTE",
+  "pg_aggregate.aggcombinefn": "held by EXECUTE",
+  "pg_aggregate.aggserialfn": "held by EXECUTE",
+  "pg_aggregate.aggdeserialfn": "held by EXECUTE",
+  "pg_aggregate.aggmtransfn": "held by EXECUTE",
+  "pg_aggregate.aggminvtransfn": "held by EXECUTE",
+  "pg_aggregate.aggmfinalfn": "held by EXECUTE",
+  "pg_am.amhandler": "only a superuser creates it",
+  "pg_amproc.amproc": "only a superuser creates it",
+  "pg_type.typinput": "only a superuser creates it",
+  "pg_type.typoutput": "only a superuser creates it",
+  "pg_type.typreceive": "only a superuser creates it",
+  "pg_type.typsend": "only a superuser creates it",
+  "pg_type.typmodin": "only a superuser creates it",
+  "pg_type.typmodout": "only a superuser creates it",
+  "pg_type.typanalyze": "only a superuser creates it",
+  "pg_type.typsubscript": "only a superuser creates it",
+  "pg_proc.prosupport": "only a superuser creates it",
+  "pg_language.lanplcallfoid": "only a superuser creates it",
+  "pg_language.laninline": "only a superuser creates it",
+  "pg_language.lanvalidator": "only a superuser creates it",
+  "pg_foreign_data_wrapper.fdwhandler": "only a superuser creates it",
+  "pg_foreign_data_wrapper.fdwvalidator": "only a superuser creates it",
+  "pg_ts_parser.prsstart": "only a superuser creates it",
+  "pg_ts_parser.prstoken": "only a superuser creates it",
+  "pg_ts_parser.prsend": "only a superuser creates it",
+  "pg_ts_parser.prsheadline": "only a superuser creates it",
+  "pg_ts_parser.prslextype": "only a superuser creates it",
+  "pg_ts_template.tmplinit": "only a superuser creates it",
+  "pg_ts_template.tmpllexize": "only a superuser creates it",
+  "pg_conversion.conproc": "only a superuser creates it",
+  "pg_transform.trffromsql": "only a superuser creates it",
+  "pg_transform.trftosql": "only a superuser creates it",
+  "pg_event_trigger.evtfoid": "outside the boundary (a reaction)",
+  "pg_trigger.tgfoid": "outside the boundary (a reaction)",
+}
+
+describe("columns of the catalog that name a function", () => {
+  // Нова колонка — новий спосіб дійти до функції: спершу вердикт у спеці
+  it("each has a verdict, and no verdict is left without a column", () =>
+    scenario([], async (client) => {
+      const { rows } = await client.query<{ name: string }>(
+        `SELECT k.fktable::text || '.' || c.name AS name
+         FROM pg_catalog.pg_get_catalog_foreign_keys() k, unnest(k.fkcols) c(name)
+         WHERE k.pktable = 'pg_catalog.pg_proc'::regclass`
+      )
+      expect(rows.map((r) => r.name).sort()).toEqual(
+        Object.keys(VERDICTS).sort()
+      )
+    }))
+})
+
 describe("the commands of the refusal", () => {
   it("empty the census when they are run", () =>
     scenario(
