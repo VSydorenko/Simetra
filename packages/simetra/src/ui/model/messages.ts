@@ -57,6 +57,7 @@ export const en = {
   "value.no": "No",
   "value.notSelected": "Not selected",
   "value.notInSlice": "Not shown in this slice",
+  "value.unknown": "Unknown to this version, reload the page",
   "app.updateRequired": "An app update is required",
   "app.liveUpdatesLost":
     "Live updates are temporarily unavailable. Changes by others will appear with a delay; you can still save.",
@@ -159,6 +160,7 @@ export const uk: Record<MessageKey, string> = {
   "value.no": "Ні",
   "value.notSelected": "Не вибрано",
   "value.notInSlice": "Не показується в зрізі",
+  "value.unknown": "Невідоме цій версії, оновіть сторінку",
   "app.updateRequired": "Потрібне оновлення застосунку",
   "app.liveUpdatesLost":
     "Оновлення наживо тимчасово недоступні. Чужі зміни з'являться із затримкою, зберігати можна.",

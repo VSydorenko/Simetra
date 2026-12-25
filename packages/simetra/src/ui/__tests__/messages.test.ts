@@ -46,6 +46,7 @@ const REQUIRED_KEYS = [
   "value.no",
   "value.notSelected",
   "value.notInSlice",
+  "value.unknown",
   "app.updateRequired",
   "app.liveUpdatesLost",
 ] as const

@@ -422,11 +422,12 @@ export function newRecord(ports: NewRecordPorts): FormController {
     })) {
       // Різницю й у полі, якого вже не записати, людина мусить побачити.
       if (field === carrier) continue
-      // Поле, якого рядок не несе, — невідоме, а не порожнє: воно різне.
+      // Поле не прочитане чи невідоме каталогу (`undefined`) — не порожнє: різне.
       const attribute = attributes.get(field)
       if (
         attribute !== undefined &&
         Object.hasOwn(row, field) &&
+        row[field] !== undefined &&
         sameFieldValue(attribute, row[field], value)
       )
         continue

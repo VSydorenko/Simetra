@@ -1,4 +1,5 @@
 import {
+  isUnknownValue,
   mutationStatus,
   onMutationStatus,
   rowNewerThanBase,
@@ -530,15 +531,12 @@ export function existingForm(
     const notTransferable = new Set(
       [...view.edited].filter((field) => fixed.has(field))
     )
-    // Поле, якого рядок не несе, хоча ядро дає його писати: декодер викинув
-    // значення, якого ця версія застосунку не знає.
     const serverUnknown = new Set(
       [...view.edited].filter(
         (field) =>
           view.serverRead &&
           shown !== undefined &&
-          !Object.hasOwn(shown.values, field) &&
-          snapshot.fieldWritable(field) === "ok"
+          isUnknownValue(shown.values, field)
       )
     )
     const heldLines = Object.keys(view.sections)
