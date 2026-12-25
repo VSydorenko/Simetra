@@ -35,6 +35,7 @@ import {
   type ServerReadQuery,
   type ReadResultOf,
   type ReadRightsPart,
+  type ReportSettings,
   type RequestRolePurpose,
   type RightsSnapshot,
   type RuntimeCatalog,
@@ -84,6 +85,9 @@ import {
   type ReadPlan,
   type ReadStatementRunner,
 } from "./read"
+import { prepareReport } from "./report"
+import { judgeReport, reportMoments } from "./report-access"
+import { reportNumbers, type ReportNumbers } from "./report-numbers"
 import {
   ANONYMOUS_SNAPSHOT,
   RIGHTS_SNAPSHOT_STATEMENT,
@@ -270,6 +274,12 @@ export interface ReadPartsOptions {
   fit?: (index: number, value: ReadPartValue) => "accept" | "overflow"
 }
 
+/** A request of {@link CommandRuntime.report}; every reference is an `id`. */
+export type ReportRequest = { report: string } & (
+  | { variant: string; settings?: undefined }
+  | { settings: ReportSettings; variant?: undefined }
+)
+
 /** The command runtime of one catalog and database. */
 export interface CommandRuntime {
   /**
@@ -318,6 +328,20 @@ export interface CommandRuntime {
     parts: readonly ServerReadPart[],
     options?: ReadPartsOptions
   ): Promise<ReadPartsResult>
+  /**
+   * Forms a report: `report` is its `id`, with either `variant` (the `id` of a
+   * declared variant) or the full `settings` by `id`. One `REPEATABLE READ
+   * READ ONLY` transaction under the request role: the judgment of the rights
+   * first, then one statement of numbers with every level. A number is final
+   * decimal text. Rejects with `CommandFailure`: `command.nested` from inside a
+   * hook; `command.unauthenticated`; `command.forbidden` — for an anonymous
+   * session and a project without rights functions before the database, naming
+   * the report without the right `use` and the register when its source is
+   * closed; `command.invalid` with the `path` in the request, `reason:
+   * "too-many-groups"` over `REPORT_ROWS_MAX` rows; `command.timeout` past the
+   * time budget of a read.
+   */
+  report(session: SessionClaims, request: ReportRequest): Promise<ReportNumbers>
   /**
    * The rights snapshot of the session's user and its `rightsVersion`
    * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Знімок»), read as
@@ -1039,6 +1063,7 @@ function runtimeOf(
     },
     readParts: (session, parts, options) =>
       readParts(state, session, parts, options),
+    report: (session, request) => report(state, session, request),
     rightsSnapshot: async (session) => {
       const { items } = await readParts(
         state,
@@ -1141,6 +1166,10 @@ export const RUNTIME_METHODS: Record<
       parts: (parts as readonly unknown[]).length,
       partsFailed: (value as ReadPartsResult).items.filter((i) => !i.ok).length,
     }),
+  },
+  report: {
+    fate: "outside",
+    counts: (_, value) => ({ rows: (value as ReportNumbers).rows.length }),
   },
   rightsSnapshot: { fate: "outside" },
   authorizeChannels: { fate: "outside" },
@@ -1808,6 +1837,41 @@ async function readParts(
     return { epoch: null, items }
   }
   return { epoch, items }
+}
+
+/**
+ * Звіт (спека звітів §5.4 «Виконання»): та сама оболонка, роль, бюджет і подія
+ * журналу, що в {@link readParts}. Суд, моменти періоду й числа — один знімок;
+ * кожен наступний оператор над ним іде тут же, до кінця тіла.
+ */
+async function report(
+  state: RuntimeState,
+  session: SessionClaims,
+  request: ReportRequest
+): Promise<ReportNumbers> {
+  // До будь-якого I/O: друге з'єднання в хуку чекало б на замок своєї ж
+  // команди.
+  rejectNested()
+  const claims = claimsText(session, "schema")
+  const role = readRoleFor(state, session)
+  const resolved = prepareReport(state.catalog, checkedKind(session), request)
+  if ("error" in resolved) throw new CommandFailure(resolved.error)
+  const result = await inTransaction(
+    state,
+    "snapshot",
+    { claims, role },
+    async ({ send }) => {
+      const run: ReadStatementRunner = async (statement, target) =>
+        (await send(statement, { kind: "read", object: target })).rows
+      const access = await judgeReport(resolved, run)
+      if ("error" in access) return access
+      const moments = await reportMoments(state.catalog, resolved, run)
+      return reportNumbers(state.catalog, resolved, access, moments, run)
+    }
+  ).then(valueOrThrow)
+  // Відмова без помилки бази транзакції не рве, як і в частини читання.
+  if ("error" in result) throw new CommandFailure(result.error)
+  return result
 }
 
 const CHANNELS_ALLOWED = `SELECT c AS channel FROM pg_catalog.unnest($1::text[]) AS c WHERE ${ident(PLATFORM_SCHEMA)}.${ident(SIGNAL_TOPIC_ALLOWED_FUNCTION_NAME)}(c, false)`

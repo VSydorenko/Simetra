@@ -168,6 +168,7 @@ function counted(runtime: CommandRuntime) {
       calls.readParts++
       return current.readParts(...args)
     },
+    report: (...args) => current.report(...args),
     rightsSnapshot: (...args) => current.rightsSnapshot(...args),
     authorizeChannels: (...args) => current.authorizeChannels(...args),
     checkUpload: (...args) => current.checkUpload(...args),

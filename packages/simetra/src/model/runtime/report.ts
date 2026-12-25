@@ -12,6 +12,12 @@ import {
   filterWithinLimits,
 } from "./read"
 
+/**
+ * Rows of one report result, the totals of every level among them; past it the
+ * report is refused with `too-many-groups`, never cut.
+ */
+export const REPORT_ROWS_MAX = 10_000
+
 /** Periods a report may name; they are resolved from the transaction time. */
 export const REPORT_NAMED_PERIODS = [
   "today",
