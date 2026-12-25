@@ -3,7 +3,9 @@ import { compile } from "simetra/compiler"
 import type { SqlFunctionDeclaration } from "simetra/model"
 import { diagnostic, isRepairError } from "../diagnostics"
 import { uuid } from "./helpers"
+import { rightsReports } from "./fixtures/rights-report"
 import {
+  policyDomain,
   refAttribute,
   ROLE_FILE,
   USERS_FILE,
@@ -533,5 +535,68 @@ describe("sql.declaration-check-form", () => {
     )
     const result = await compile(all)
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+  })
+})
+
+// Звіт рядків не має: названа перевірка не судить нічого, хоч яка дія й ціль
+// (спека звітів §6).
+describe("rights.check-not-row", () => {
+  it.each<{ name: string; check: Check; args: string }>([
+    {
+      name: "without a target",
+      check: {
+        action: "use",
+        object: { kind: "Report", name: "PlatformReport" },
+      },
+      args: "",
+    },
+    {
+      name: "with a scope",
+      check: {
+        action: "use",
+        object: { kind: "Report", name: "HoursReport" },
+        scope: "p_org",
+      },
+      args: "p_org uuid",
+    },
+    {
+      name: "with a row",
+      check: {
+        action: "use",
+        object: { kind: "Report", name: "HoursReport" },
+        row: "p_row",
+      },
+      args: "p_row uuid",
+    },
+  ])("refuses a check on a report $name", async ({ check, args }) => {
+    const all = policyDomain(rightsReports())
+    all.set(SQL, fn(args))
+    all.set(
+      FUNCTIONS,
+      JSON.stringify({
+        functions: [
+          { id: uuid(7900), function: { name: "f" }, callers: [], check },
+        ],
+      })
+    )
+    const result = await compile(all)
+    expect(
+      result.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => [d.code, d.file, d.pointer, d.params])
+    ).toEqual([
+      [
+        "rights.check-not-row",
+        FUNCTIONS,
+        "/functions/0",
+        {
+          function: "public.f",
+          action: "use",
+          object: check.object.name,
+          kind: "Report",
+        },
+      ],
+    ])
+    expect(result.model).toBeUndefined()
   })
 })

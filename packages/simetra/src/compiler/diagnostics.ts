@@ -194,6 +194,7 @@ export const COMPILER_RULES = [
   "rights.carrier-not-ref",
   "rights.carrier-cross-tenant",
   "rights.carrier-column-taken",
+  "rights.check-not-row",
   "rights.carrier-path-adopted",
   "rights.carrier-lazy",
   "rights.register-access-dimension",

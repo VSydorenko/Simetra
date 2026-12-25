@@ -3851,6 +3851,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Платформа тримає копію кожного носія прав у кожній ТЧ, а носія через шлях — і в рядку об'єкта, під цим ім'ям; перейменуйте реквізит, що його займає.",
     },
   },
+  "rights.check-not-row": {
+    en: (p) =>
+      `The check of ${p.function} names action "${p.action}" of ${p.kind} "${p.object}", which has no rows to judge`,
+    uk: (p) =>
+      `Перевірка ${p.function} називає дію "${p.action}" об'єкта ${p.kind} "${p.object}", який не має рядків, тож судити нічого`,
+    hint: {
+      en: "The check of an SQL function judges a row of a table; the right to open a report is judged by the server when the report runs. Name in check the object whose rows the function touches and an action of that object, or remove check and make the function SECURITY INVOKER.",
+      uk: "Перевірка SQL-функції судить рядок таблиці; право відкрити звіт судить сервер, коли звіт формують. Назвіть у check об'єкт, рядків якого торкається функція, і дію цього об'єкта, або приберіть check і зробіть функцію SECURITY INVOKER.",
+    },
+  },
   "rights.carrier-path-adopted": {
     en: (p) =>
       `Rights carrier path "${p.attribute}" goes through an adopted table`,

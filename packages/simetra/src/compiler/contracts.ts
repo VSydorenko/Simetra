@@ -571,7 +571,12 @@ export function writesByCommandContract(rights: RightsContract): boolean {
 export interface RightsContract {
   objectId: string
   kindLabel: string
-  table: QualifiedName
+  /**
+   * Немає — вид без сховища (звіт): право судить сервер за міткою виду, а
+   * політик, тригерів і сигналів об'єкт не породжує. Кому таблиця потрібна,
+   * бере контракти з `tableRights`.
+   */
+  table?: QualifiedName
   /** Немає — об'єкт без скоупу. */
   scopeKindId?: string
   /**

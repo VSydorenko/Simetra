@@ -1,5 +1,5 @@
 import type { Project } from "simetra/model"
-import type { Contracts } from "../contracts"
+import { tableRights, type Contracts } from "../contracts"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { PROJECT_FILE } from "../stages/files"
 import { expandedProjection } from "./functions"
@@ -10,7 +10,8 @@ import { expandedProjection } from "./functions"
  * політики прав, тож вид, на жоден об'єкт якого немає `read` у проєкції з
  * розгорнутим `fullAccess`, — дані, яких не побачить ніхто. Вид без членства
  * потрапляє сюди сам (ролей його рівня не буває), вид лише з прийнятими
- * таблицями — ні (контракту прав у них немає). Системні довідники прав не
+ * таблицями — ні (контракту прав у них немає), як і вид лише зі звітами: рядків
+ * у них немає, тож і читати нічого. Системні довідники прав не
  * рахуються: їхнє `read` дає лише явний грант чи `fullAccess` рівня, і воно не
  * відкриває жодного рядка даних виду — зарахувавши їх, попередження замовкло б
  * над непрочитаними даними.
@@ -25,7 +26,7 @@ export function scopeKindUnreadWarnings(
       .map((row) => row.objectId)
   )
   return project.scopeKinds.flatMap((kind, index) => {
-    const objects = contracts.rights.filter(
+    const objects = tableRights(contracts.rights).filter(
       (c) => c.scopeKindId === kind.id && c.system === undefined
     )
     if (objects.length === 0) return []

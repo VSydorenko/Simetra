@@ -143,7 +143,7 @@ function elementReferences(obj: unknown): FoundElementReference[] {
 /**
  * Звіт — вид без сховища (спека звітів §5.1): факти «без таблиці» спільні з
  * деклараціями прав, але скоуп обов'язковий і є мітка виду, за якою тримаються
- * гранти. Дію `use` й контракт прав додають наступні задачі блоку.
+ * гранти. Дію `use` додає наступна задача блоку.
  */
 export const reportKind: KindDefinition = {
   ...rightsDeclarationFacts,
@@ -152,6 +152,8 @@ export const reportKind: KindDefinition = {
   schema: reportSchema,
   keyOrder: keyOrderOf(reportSchema),
   scope: "required",
+  // Рядків звіт не має, тож власності й виміру доступу — теж (§6).
+  rightsExtents: ["any"],
   report: true,
   kindLabel: true,
   // Елементи без колонок і фізичної мітки: у даних їх називає `id`.

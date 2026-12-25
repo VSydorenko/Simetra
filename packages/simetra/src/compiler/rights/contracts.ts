@@ -124,6 +124,38 @@ export function rightsContracts(
     .sort((a, b) => compareStrings(a.objectId, b.objectId))
 }
 
+/**
+ * Контракт об'єкта виду без сховища (спека звітів §6): мітка, скоуп і дії.
+ * Рядків немає, тож немає й носіїв, переходів, контейнера та ефектів.
+ */
+function tablelessContract(
+  object: ParsedObject,
+  references: readonly ResolvedReference[]
+): RightsContract {
+  const actions = KIND_REGISTRY[object.kind].actions(object.data)
+  const closed = closeRequires(
+    actions.map((a) => ({ name: a.name, requires: actionRequires(a) }))
+  )
+  const scopeKindId = scopeKindOf(object, references)
+  const extents = supportedExtents(object, references)
+  return {
+    objectId: must(object.id),
+    kindLabel: must(kindLabelOf(object)),
+    ...(scopeKindId === undefined ? {} : { scopeKindId }),
+    actions: actions.map((a) => ({
+      action: a.name,
+      name: a.name,
+      requires: [...must(closed.get(a.name))],
+      effects: { dml: [], header: [], tabularSections: false },
+      natural: [],
+      extents,
+    })),
+    transitions: [],
+    ownership: [],
+    access: [],
+  }
+}
+
 function rightsContract(
   object: ParsedObject,
   ctx: CarrierContext,
@@ -132,6 +164,9 @@ function rightsContract(
 ): RightsContract {
   const { references, physical } = ctx
   const def = KIND_REGISTRY[object.kind]
+  // За реєстром, а не за відсутністю таблиці: втрачена таблиця виду зі
+  // сховищем лишається внутрішньою помилкою.
+  if (def.materializes === "none") return tablelessContract(object, references)
   const objectId = must(object.id)
   const table = must(mainTableOf(physical, objectId))
   const columnsOf = elementColumns(
