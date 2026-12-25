@@ -12,11 +12,9 @@ interface Token {
   end: number
 }
 
-/**
- * Words of the grammar, read without regard to case: a name equal to one of
- * them cannot be written in a formula.
- */
-export const EXPRESSION_WORDS: ReadonlySet<string> = new Set([
+// Розбір порівнює лише слова цього списку: інше слово не пройде типів, а
+// слово списку, яке розбір забув прочитати, відмовляється, а не стає іменем.
+const WORDS = [
   "sum",
   "count",
   "doc",
@@ -27,7 +25,21 @@ export const EXPRESSION_WORDS: ReadonlySet<string> = new Set([
   "and",
   "or",
   "not",
-])
+] as const
+
+type Word = (typeof WORDS)[number]
+
+/**
+ * Words of the grammar, read without regard to case: a name equal to one of
+ * them cannot be written in a formula.
+ */
+export const EXPRESSION_WORDS: ReadonlySet<string> = new Set(WORDS)
+
+function wordOf(token: Token): Word | undefined {
+  if (token.kind !== "ident") return undefined
+  const text = token.text.toLowerCase()
+  return WORDS.find((word) => word === text)
+}
 
 class ParseError extends Error {
   constructor(
@@ -148,9 +160,8 @@ class Parser {
     return this.tokens[this.pos] as Token
   }
 
-  private isKeyword(word: string): boolean {
-    const token = this.current
-    return token.kind === "ident" && token.text.toLowerCase() === word
+  private isKeyword(word: Word): boolean {
+    return wordOf(this.current) === word
   }
 
   private isOp(text: string): boolean {
@@ -327,7 +338,7 @@ class Parser {
   }
 
   private parseWord(token: Token): Expr {
-    const word = token.text.toLowerCase()
+    const word = wordOf(token)
     if (word === "true" || word === "false") {
       this.allow("boolean", this.advance())
       return {
@@ -387,9 +398,7 @@ class Parser {
     }
     if (this.forms.has("name")) {
       // Слова граматики не стають іменами за жодного набору форм.
-      if (word === "and" || word === "or" || word === "not") {
-        return this.fail("an expression")
-      }
+      if (word !== undefined) return this.fail("an expression")
       this.advance()
       return {
         type: "name",
