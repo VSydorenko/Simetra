@@ -56,3 +56,4 @@ export type {
   SettingsDocumentActions,
   SettingsDocumentResult,
 } from "./settings/actions"
+export { UnreadableText } from "./settings/unreadable-text"

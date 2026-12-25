@@ -33,6 +33,10 @@ export const en = {
   "card.new": "new record",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
+  "state.documentNewer":
+    "A newer version of the app saved this document. Reload the page.",
+  "state.documentDamaged":
+    "The document is damaged and cannot be shown. You can rename or delete it.",
   "ref.noMatches": "Nothing found",
   "ref.failed": "Could not load the matches",
   "ref.denied": "No right to read the list of choices",
@@ -148,6 +152,10 @@ export const uk: Record<MessageKey, string> = {
   "card.new": "новий запис",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
+  "state.documentNewer":
+    "Цей документ збережено новішою версією застосунку. Оновіть сторінку.",
+  "state.documentDamaged":
+    "Документ пошкоджено: показати його не можна. Його можна перейменувати чи видалити.",
   "ref.noMatches": "Нічого не знайдено",
   "ref.failed": "Не вдалося завантажити збіги",
   "ref.denied": "Немає права читати перелік для вибору",

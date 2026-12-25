@@ -64,6 +64,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "SettingsDocumentsProps",
     "TextField",
     "TextFieldProps",
+    "UnreadableText",
     "VirtualList",
     "VirtualListProps",
     "cardFields",
