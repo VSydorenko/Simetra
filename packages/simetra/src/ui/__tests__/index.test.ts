@@ -112,6 +112,7 @@ it("simetra/ui/model exports exactly the public names, types included", () => {
     "ExitFacts",
     "ExitKind",
     "ExitRisk",
+    "FormAction",
     "FormAnswer",
     "FormBase",
     "FormChange",
