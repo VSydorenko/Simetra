@@ -478,6 +478,7 @@ describe("applyStateOf", () => {
 const RUNTIME_CATALOG: RuntimeCatalog = {
   format: 1,
   sortLanguage: "en-US",
+  timezone: "UTC",
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "t",
   scopeKinds: false,

@@ -382,6 +382,7 @@ const attribute = (name: string, column: string, extra = {}) => ({
 const storageCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   format: 1,
   sortLanguage: "en-US",
+  timezone: "UTC",
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",
