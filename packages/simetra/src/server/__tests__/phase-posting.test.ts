@@ -53,7 +53,10 @@ const target = (fn: string, ctx: StandardAction) => ({
 const operations: RuntimeObject["operations"] = {
   create: target("save", "create"),
   update: { ...target("save", "update"), lock: target("lock", "update") },
-  markDeletion: target("mark_deletion", "markDeletion"),
+  markDeletion: {
+    ...target("mark_deletion", "markDeletion"),
+    lock: target("mark_lock", "markDeletion"),
+  },
   post: { ...target("post", "post"), recorderForeignKeys: [], registers: [] },
   unpost: { ...target("unpost", "unpost"), reopen: target("reopen", "unpost") },
 }
@@ -117,7 +120,11 @@ function world(initial: { version: number; posted: boolean }) {
     if (!byFields && version !== null && Number(version) !== row.version) {
       return conflict()
     }
-    if (fn === "lock") return result()
+    if (fn === "lock" || fn === "mark_lock") return result()
+    // Страховка ядра позначки: проведеного рядка воно не позначає.
+    if (fn === "mark_deletion" && row.posted) {
+      return { error: { code: "P0001", message: "document.posted" } }
+    }
     if (fn === "reopen" || fn === "unpost") row.posted = false
     if (fn === "post") row.posted = true
     const before = row.version
@@ -243,6 +250,124 @@ describe("lock and reopen phases of a document update", () => {
   })
 })
 
+describe("markDeletion of a document unposts it itself (#1409)", () => {
+  const unmark = { ...act("markDeletion", 10), mark: false } as Operation
+
+  it("a posted row: lock, unpost with undoPosting, then the mark; one result and one change", async () => {
+    const w = world({ version: 10, posted: true })
+    const seen: unknown[] = []
+    const { db, result } = await run(w, act("markDeletion", 10), {
+      "Document.Doc": {
+        undoPosting: ({ ctx, row }) => {
+          w.log.push("undoPosting")
+          seen.push([ctx.action, (row as { posted?: boolean }).posted])
+        },
+        beforeWrite: ({ ctx, draft }) => {
+          w.log.push("beforeWrite")
+          seen.push([ctx.action])
+          return draft
+        },
+        onWrite: () => {
+          w.log.push("onWrite")
+        },
+      },
+    })
+    const { operations, changes } = await result
+    expect(w.log).toEqual([
+      "mark_lock",
+      "unpost",
+      "undoPosting",
+      "beforeWrite",
+      "mark_deletion",
+      "onWrite",
+    ])
+    expect(seen).toEqual([["unpost", false], ["markDeletion"]])
+    // Кожна фаза йде від версії попередньої: замок 10, скасування 10 → 11.
+    expect(kernelParams(db, "mark_lock")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "unpost")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "mark_deletion")).toEqual([[ID, "11", "true"]])
+    const contexts = phases(db)
+      .filter((c) => c.text.includes("simetra.command"))
+      .map((c) => JSON.parse(c.params[0]!).action)
+    expect(contexts).toEqual(["markDeletion", "unpost", "markDeletion"])
+    expect(operations).toMatchObject([
+      { row: { posted: false }, previousVersion: 10, writtenVersion: 12 },
+    ])
+    expect(changes).toMatchObject([
+      { id: ID, version: 12, operation: "markDeletion" },
+    ])
+    expect(changes).toHaveLength(1)
+  })
+
+  it("an unposted row: the lock, then the mark", async () => {
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(w, act("markDeletion", 10))
+    await result
+    expect(w.log).toEqual(["mark_lock", "mark_deletion"])
+  })
+
+  it("mark false: no lock phase; the kernel refuses a posted row", async () => {
+    const draft = world({ version: 10, posted: false })
+    await (
+      await run(draft, unmark)
+    ).result
+    expect(draft.log).toEqual(["mark_deletion"])
+
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, unmark)
+    expect(await failureOf(result)).toMatchObject({
+      code: "command.invalid",
+      reason: "posted",
+    })
+    expect(w.log).toEqual(["mark_deletion"])
+  })
+
+  it("[unpost, markDeletion]: undoPosting runs once, a change per operation", async () => {
+    const w = world({ version: 10, posted: true })
+    let undone = 0
+    const { result } = await run(w, [act("unpost", 10), act("markDeletion")], {
+      "Document.Doc": {
+        undoPosting: () => {
+          undone++
+        },
+      },
+    })
+    const { changes } = await result
+    expect(w.log).toEqual(["unpost", "mark_lock", "mark_deletion"])
+    expect(undone).toBe(1)
+    expect(changes.map((c) => c.operation)).toEqual(["unpost", "markDeletion"])
+  })
+
+  it.each([
+    ["unpost", "unpost"],
+    ["mark_lock", "markDeletion"],
+  ])("a refused right in %s names the operation %s", async (fn, operation) => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(
+      {
+        ...w,
+        override: (text, params) =>
+          text.includes(`"doc_${fn}"`)
+            ? {
+                error: {
+                  code: "42501",
+                  message: "command.forbidden",
+                  detail: "no-right",
+                },
+              }
+            : w.override(text, params),
+      },
+      act("markDeletion", 10)
+    )
+    expect(await failureOf(result)).toMatchObject({
+      code: "command.forbidden",
+      reason: "no-right",
+      operation,
+    })
+    expect(w.log).not.toContain("mark_deletion")
+  })
+})
+
 describe("previousVersion and writtenVersion of the document phases", () => {
   it("an update by fields gives the locked version, not the client one", async () => {
     const w = world({ version: 10, posted: false })
@@ -301,8 +426,9 @@ describe("previousVersion and writtenVersion of the document phases", () => {
       },
     })
     const { operations, changes } = await result
-    expect(w.log).toEqual(["post", "mark_deletion"])
-    expect(changes.map((c) => c.version)).toEqual([11, 12])
+    // Позначка проведеного спершу скасовує проведення (12), тоді пише себе (13).
+    expect(w.log).toEqual(["post", "mark_lock", "unpost", "mark_deletion"])
+    expect(changes.map((c) => c.version)).toEqual([11, 13])
     expect(operations.map((o) => o.writtenVersion)).toEqual([11])
   })
 })

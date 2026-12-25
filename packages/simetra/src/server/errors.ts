@@ -324,7 +324,11 @@ export function mapDatabaseError(
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {
         return detail !== undefined && FORBIDDEN_REASONS.includes(detail)
-          ? { code: "command.forbidden", reason: detail }
+          ? {
+              code: "command.forbidden",
+              reason: detail,
+              ...postingOperationOf(phase),
+            }
           : INTERNAL
       }
       return rlsOf(catalog, phase, error.table)
@@ -574,6 +578,20 @@ export function logsDatabaseError(
     mapped.fate === "unknown" ||
     error.code === undefined
   )
+}
+
+/**
+ * Дія відмови в праві над документом з рухами: одна операція проходить там
+ * фази різних прав (позначка чи `update` проведеного — ще й `unpost`), тож без
+ * неї не видно, якого права бракує. В інших об'єктів право одне — за операцією.
+ */
+function postingOperationOf(
+  phase: ErrorPhase | undefined
+): Pick<CommandError, "operation"> {
+  return phase?.kind === "write" &&
+    phase.object.operations?.unpost !== undefined
+    ? { operation: phase.operation }
+    : {}
 }
 
 /**
