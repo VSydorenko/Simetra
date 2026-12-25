@@ -327,6 +327,37 @@ describe("personal document body through the command runtime", () => {
     })
   })
 
+  it.each<[string, (id: string, expectedVersion: number) => Operation]>([
+    [
+      "an update of the body",
+      (id, v) => update(id, v, { body: body({ variant: "other" }) }),
+    ],
+    ["a rename", (id, v) => update(id, v, { description: "renamed" })],
+    [
+      "a mark for deletion",
+      (id, expectedVersion) => ({
+        action: "markDeletion",
+        object: REF,
+        id,
+        mark: true,
+        expectedVersion,
+      }),
+    ],
+  ])("refuses %s of the owner with a stale version", async (_, operation) => {
+    const runtime = await runtimeOf()
+    const id = randomUUID()
+    await runtime.run(session, [create(id)])
+    const stale = (await card(runtime, id))!.version
+    await runtime.run(session, [update(id, stale, { description: "moved" })])
+    const stored = (await card(runtime, id))!
+    expect(stored.version).not.toBe(stale)
+    expect(await refusalOf(runtime, operation(id, stale))).toMatchObject({
+      code: "command.conflict",
+      reason: "version",
+    })
+    expect(await card(runtime, id)).toStrictEqual(stored)
+  })
+
   it("filters and sorts by the standard attributes of the list", async () => {
     const runtime = await runtimeOf()
     const targetId = randomUUID()
