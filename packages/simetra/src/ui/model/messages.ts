@@ -64,6 +64,10 @@ export const en = {
   "value.no": "No",
   "value.notSelected": "Not selected",
   "value.notInSlice": "Not shown in this slice",
+  "value.dateUnfinished":
+    "The date you entered is not finished, so it was not taken. If the field shows a whole date, that is the previous value. Finish the date or clear the field.",
+  "value.timeNonexistent":
+    "There is no such time: the clock was set forward and skipped it. Enter another time.",
   "value.unknown": "Unknown to this version, reload the page",
   "app.updateRequired": "An app update is required",
   "app.liveUpdatesLost":
@@ -174,6 +178,10 @@ export const uk: Record<MessageKey, string> = {
   "value.no": "Ні",
   "value.notSelected": "Не вибрано",
   "value.notInSlice": "Не показується в зрізі",
+  "value.dateUnfinished":
+    "Введену дату не дописано, тож її не прийнято. Якщо в полі повна дата, це попереднє значення. Допишіть дату або очистьте поле.",
+  "value.timeNonexistent":
+    "Такого часу немає: годинник перевели вперед, і він його пропустив. Введіть інший час.",
   "value.unknown": "Невідоме цій версії, оновіть сторінку",
   "app.updateRequired": "Потрібне оновлення застосунку",
   "app.liveUpdatesLost":

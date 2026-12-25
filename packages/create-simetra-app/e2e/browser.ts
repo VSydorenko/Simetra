@@ -23,7 +23,7 @@ export async function contextWithCookie(
   browser: Browser,
   app: App,
   cookie: string,
-  options: { javaScriptEnabled?: boolean } = {}
+  options: { javaScriptEnabled?: boolean; timezoneId?: string } = {}
 ): Promise<BrowserContext> {
   const context = await browser.newContext(options)
   await context.addCookies(
