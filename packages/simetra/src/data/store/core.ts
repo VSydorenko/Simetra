@@ -1454,15 +1454,17 @@ export function createCore(options: {
     rightsVersion: string
     snapshot: RightsState["snapshot"]
   }) {
+    const rightsEpoch = session.epochs.next()
+    const since = session.epochs.next()
     const next: RightsState = {
       ...sent,
-      rightsEpoch: session.epochs.next(),
-      appliedEpoch: session.epochs.next(),
+      rightsEpoch,
+      appliedEpoch: since,
     }
     rights = next
-    firstRights = { appliedEpoch: next.appliedEpoch, request: undefined }
+    firstRights = { appliedEpoch: since, request: undefined }
     beforeFirst.clear()
-    const loss = { registers: "all", since: next.appliedEpoch } as const
+    const loss = { registers: "all", since } as const
     losses.record(loss)
     losses.notify(loss)
     if (!defects.has("rights-no-barrier"))

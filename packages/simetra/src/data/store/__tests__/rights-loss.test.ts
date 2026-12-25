@@ -193,6 +193,41 @@ describe("a replaced rights snapshot", () => {
     expect(views(h)[0]!.targetState.retryAt).toBe(second)
   })
 
+  it.each([
+    ["a visible result", false],
+    ["a result opened after the loss", true],
+  ])(
+    "past the discard limit ends in an error, not in loading: %s",
+    async (_name, late) => {
+      const [A, B] = ["a".repeat(64), "b".repeat(64)]
+      const { h, core, fake, handle, unsubscribe } = await opened({ epoch: A })
+      fake.epoch = B
+      handle.refresh()
+      await settle()
+      fake.epoch = A
+      handle.refresh()
+      await vi.advanceTimersByTimeAsync(30 * 60_000)
+      await settle()
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: { code: "command.unavailable" },
+      })
+      if (late) unsubscribe()
+      await loseRows(core, fake)
+      expect(heldRows(h)).toEqual([])
+      if (late) {
+        expect(views(h)).toHaveLength(1)
+        watchResult(handle)
+        await settle()
+      }
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: { code: "command.unavailable" },
+        rows: [],
+      })
+    }
+  )
+
   it("in the pause of a discarded answer starts one read, and the pause starts none", async () => {
     const [A, B] = ["a".repeat(64), "b".repeat(64)]
     const { h, core, fake, handle } = await opened({ epoch: A })

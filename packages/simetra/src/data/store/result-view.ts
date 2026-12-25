@@ -14,7 +14,7 @@ import {
   type FilterCollator,
   type OrderBy,
 } from "simetra/model"
-import { DataError, ident, what, type DataStateCode } from "../errors"
+import { DataError, what, type DataStateCode } from "../errors"
 import type { CommandError } from "simetra/model"
 import { canonical } from "./forms"
 import { readGated, type GatedRead, type ReaderHost } from "./readers"
@@ -131,9 +131,7 @@ export function resultFormOf(
           column
         )
         if (attribute === undefined)
-          throw new Error(
-            `unreachable: a key column outside ${ident(spec.object)}`
-          )
+          throw new Error("unreachable: a key column without an attribute")
         return attribute.name
       })
     ),

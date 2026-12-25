@@ -854,7 +854,20 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     // Рішення читати — шлюзу (спека ядра §5.3): закрита сесія відмовляє тут, до черги
     // `trailing` і до будь-якого запису стану.
     const admitted = admitView(why, target)
-    if (!isPermit(admitted)) return
+    if (!isPermit(admitted)) {
+      // Прибраний результат за межею відкинутих не прочитає вже ніхто до нової
+      // сесії: без помилки він лишився б у `loading` назавжди.
+      if (isResult(s) && !s.loaded && ctx.source.settledPastBound())
+        session.commit(
+          () => {
+            failView(s, EPOCH_UNAVAILABLE, "view")
+            s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+          },
+          session.token(),
+          `view ${specKeyOf(s)}`
+        )
+      return
+    }
     // Політ стоїть: запит зливається в чергу (рядок M6), черга пам'ятає
     // перший виклик, що її поставив.
     if (s.targetState.flight !== undefined) {
@@ -1617,13 +1630,13 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /** Місце для нового вигляду: межа утриманих форм — одна на всі види (П16). */
-  function makeRoom(name: ObjectName) {
+  function makeRoom(form: Form | ResultForm) {
     if (subsets.size < limits.viewsMax) return
     const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
     if (spare === undefined)
       throw new DataError(
         "data.views-limit",
-        what`A form of ${ident(name)} needs a new subset, but ${count(limits.viewsMax)} forms are held`
+        what`A form of ${ident("object" in form ? form.object.name : form.register)} needs a new subset, but ${count(limits.viewsMax)} forms are held`
       )
     release(spare)
   }
@@ -1658,7 +1671,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     if (found !== undefined && !(found.purged && found.listeners.size === 0))
       return found
     if (found !== undefined) release(found)
-    makeRoom(form.object.name)
+    makeRoom(form)
     const s: Subset = {
       ...newHeld(),
       form,
@@ -2018,7 +2031,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   function acquireResult(form: ResultForm): ResultView {
     const found = heldResult(form)
     if (found !== undefined) return found
-    makeRoom(form.register)
+    makeRoom(form)
     const s: ResultView = {
       ...newHeld(),
       result: form,
@@ -2052,12 +2065,15 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     hideResult(s)
   }
 
+  // Один знімок закриття на ядро: React вимагає сталого знімка.
+  let closedView: ResultSnapshot | undefined
   const resultHandles = new Map<string, ResultHandle>()
   function makeResultHandle(form: ResultForm): ResultHandle {
     return {
       getSnapshot() {
         const closed = ctx.closedSnapshot()
-        if (closed !== undefined) return closedResult(closed.reason)
+        if (closed !== undefined)
+          return (closedView ??= closedResult(closed.reason))
         const s = heldResult(form)
         return s === undefined ? RESULT_LOADING : resultSnapshotOf(s)
       },

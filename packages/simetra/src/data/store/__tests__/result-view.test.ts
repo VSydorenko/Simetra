@@ -221,6 +221,7 @@ describe("a closed core", () => {
     read.answer()
     await settle()
     expect(view!.held).toBeUndefined()
+    expect(handle.getSnapshot()).toBe(handle.getSnapshot())
     expect(handle.getSnapshot()).toEqual({
       status: "purged",
       reason: "signed-out",

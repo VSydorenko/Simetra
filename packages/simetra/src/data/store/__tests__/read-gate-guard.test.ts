@@ -869,6 +869,8 @@ const PLACES: readonly Group[] = [
     sites: [
       "core.ts::createCore.dropDeferredWhenUnavailable gate.settledPastBound",
       "receiver.ts::createReceiver.halted gate.settledPastBound via StoreSource.settledPastBound",
+      // Відмова прочитати прибраний результат: помилка замість вічного `loading`.
+      "subsets.ts::createRegistry.load gate.settledPastBound via StoreSource.settledPastBound",
       "subsets.ts::createRegistry.load.attempt gate.settledPastBound via StoreSource.settledPastBound",
       "writer.ts::revalidateViews gate.settledPastBound via StoreSource.settledPastBound",
     ],
