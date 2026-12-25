@@ -1865,7 +1865,7 @@ async function report(
         (await send(statement, { kind: "read", object: target })).rows
       const access = await judgeReport(resolved, run)
       if ("error" in access) return access
-      const moments = await reportMoments(state.catalog, resolved, run)
+      const moments = await reportMoments(state.catalog, resolved, access, run)
       return reportNumbers(state.catalog, resolved, access, moments, run)
     }
   ).then(valueOrThrow)

@@ -112,14 +112,14 @@ describe("reportNumbers", () => {
     const [outer, inner] = [text.slice(0, cut), text.slice(cut)]
     expect(outer).toBe(
       `SELECT g.key, g.n, g.level, jsonb_build_object(` +
-        `'${opening}', (round(g.s0::numeric, 3))::text, ` +
-        `'${closing}', (round(g.s1::numeric, 3))::text, ` +
+        `'${opening}', (pg_catalog.round(g.s0::numeric, 3))::text, ` +
+        `'${closing}', (pg_catalog.round(g.s1::numeric, 3))::text, ` +
         // (closing - opening) / -opening * 100, масштаб 2 і запас частки 20.
-        `'${growth}', (round((((g.s1::numeric - g.s0::numeric) * $5::numeric) + round(0::numeric, 22)) / NULLIF((- g.s0::numeric), 0), 2))::text` +
+        `'${growth}', (pg_catalog.round((((g.s1::numeric - g.s0::numeric) * $5::numeric) + pg_catalog.round(0::numeric, 22)) / NULLIF((- g.s0::numeric), 0), 2))::text` +
         `)::text AS sum`
     )
     expect(inner).toContain(
-      `count(*) AS n, coalesce(sum(t."qty_opening"), 0) AS s0, coalesce(sum(t."qty_closing"), 0) AS s1, GROUPING(t."item_id")::text AS level FROM `
+      `count(*) AS n, coalesce(pg_catalog.sum(t."qty_opening"), 0) AS s0, coalesce(pg_catalog.sum(t."qty_closing"), 0) AS s1, GROUPING(t."item_id")::text AS level FROM `
     )
     expect(inner).toContain(call)
     expect(inner).toMatch(

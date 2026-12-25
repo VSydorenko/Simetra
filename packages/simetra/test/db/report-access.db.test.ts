@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto"
 import type pg from "pg"
 import { buildRuntimeCatalog } from "simetra/compiler"
-import type { Filter, ReportSettings, RuntimeCatalog } from "simetra/model"
+import {
+  NAMED_PERIODS,
+  type Filter,
+  type NamedPeriod,
+  type ReportSettings,
+  type RuntimeCatalog,
+} from "simetra/model"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   ANNOUNCEMENT_FILE,
@@ -403,7 +409,7 @@ async function form(
   return inReport(user, claims, async () => {
     const access = await judgeReport(resolved, run)
     if ("error" in access) return access
-    const moments = await reportMoments(catalog, resolved, run)
+    const moments = await reportMoments(catalog, resolved, access, run)
     const { object, plan } = levelsOf(resolved, access, moments)
     const rows = await executeLevels(object, plan, run)
     if ("error" in rows) throw new Error(JSON.stringify(rows.error))
@@ -560,6 +566,65 @@ describe("a scoped report over a scoped source", () => {
   })
 })
 
+describe("functions of the same name in the schema of the application", () => {
+  /** Тіні з точнішими типами чи раніше в `search_path`, ніж `pg_catalog`. */
+  const SHADOWS = [
+    [
+      "json_build_object(text, uuid[], text, uuid[])",
+      "json",
+      () => `SELECT '{"use": ["${key("A")}"], "read": ["${key("A")}"]}'::json`,
+    ],
+    ["to_char(timestamp, text)", "text", () => "SELECT 'shadow'::text"],
+    [
+      "transaction_timestamp()",
+      "timestamptz",
+      () => "SELECT '2000-01-01Z'::timestamptz",
+    ],
+  ] as const
+
+  it("change neither the judgment nor the moments", async () => {
+    const resolved = resolve(HOURS_REPORT_ID, hours())
+    try {
+      for (const [signature, type, body] of SHADOWS) {
+        await client.query(
+          `CREATE FUNCTION public.${signature} RETURNS ${type} LANGUAGE sql AS $f$ ${body()} $f$`
+        )
+        await client.query(
+          `GRANT EXECUTE ON FUNCTION public.${signature} TO PUBLIC`
+        )
+      }
+      await inReport("noUse", {}, async () => {
+        await client.query("SET LOCAL search_path = public, pg_catalog")
+        // Спершу: без схеми справді відповідають тіні.
+        const { rows } = await client.query(
+          `SELECT json_build_object('use', ARRAY[]::uuid[], 'read', ARRAY[]::uuid[])::text LIKE '%${key("A")}%' AS json,
+             to_char(now() AT TIME ZONE 'UTC', 'YYYY') AS text,
+             transaction_timestamp() = '2000-01-01Z' AS time`
+        )
+        expect(rows).toEqual([{ json: true, text: "shadow", time: true }])
+        expect(await judgeReport(resolved, run)).toEqual(NO_USE)
+      })
+      await inReport("useA", {}, async () => {
+        await client.query("SET LOCAL search_path = public, pg_catalog")
+        const access = await judgeReport(resolved, run)
+        if ("error" in access) throw new Error("refused")
+        const { rows } = await client.query<{ same: boolean }>(
+          "SELECT $1::timestamptz = pg_catalog.transaction_timestamp() AS same",
+          [access.now]
+        )
+        expect(rows).toEqual([{ same: true }])
+        expect(await reportMoments(catalog, resolved, access, run)).toEqual({
+          from: "2026-02-28T22:00:00.000000Z",
+          to: "2026-03-31T20:59:59.999999Z",
+        })
+      })
+    } finally {
+      for (const [signature] of SHADOWS)
+        await client.query(`DROP FUNCTION IF EXISTS public.${signature}`)
+    }
+  })
+})
+
 describe("a source that is not narrowed", () => {
   const views = () => settingsOf(VIEWS_REPORT_ID, ["key"], "closing")
   const platform = () => settingsOf(PLATFORM_REPORT_ID, ["tenant"], "receipt")
@@ -600,7 +665,7 @@ describe("the plan of the numbers", () => {
     const plan = await inReport("useA", {}, async () => {
       const access = await judgeReport(resolved, run)
       if ("error" in access) throw new Error("refused")
-      const moments = await reportMoments(catalog, resolved, run)
+      const moments = await reportMoments(catalog, resolved, access, run)
       const { statement } = levelsOf(resolved, access, moments).plan
       const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
         `EXPLAIN (FORMAT JSON) ${statement.text}`,
@@ -632,16 +697,19 @@ describe("the plan of the numbers", () => {
 })
 
 describe("the period of a report", () => {
-  /** Моменти дат `from`, `to` у поясі `zone`; пояс сесії — інший. */
-  const momentsOf = (from: string | null, to: string | null, zone: string) => {
-    const resolved = resolve(HOURS_REPORT_ID, {
-      ...hours(),
-      period: { from, to },
-    })
+  /** Моменти періоду в поясі `zone` на мить `now`; пояс сесії — інший. */
+  const momentsAt = (
+    period: ReportSettings["period"],
+    zone: string,
+    now: string
+  ) => {
+    const resolved = resolve(HOURS_REPORT_ID, { ...hours(), period })
     return inReport("useA", {}, () =>
-      reportMoments({ ...catalog, timezone: zone }, resolved, run)
+      reportMoments({ ...catalog, timezone: zone }, resolved, { now }, run)
     )
   }
+  const momentsOf = (from: string | null, to: string | null, zone: string) =>
+    momentsAt({ from, to }, zone, "2026-01-01T00:00:00.000000Z")
 
   it.each([
     // Дати минулі: правила поясів наперед міняються разом із tzdata.
@@ -654,6 +722,10 @@ describe("the period of a report", () => {
     // закінчується.
     ["America/Havana", "2020-11-01", "2020-11-01T04:00", "2020-11-02T04:59"],
     ["America/Havana", "2020-10-31", "2020-10-31T04:00", "2020-11-01T03:59"],
+    // Стрибок уперед закінчується північчю: доба починається з неї, а
+    // попередня має 23 години.
+    ["America/Nuuk", "2024-03-31", "2024-03-31T01:00", "2024-04-01T00:59"],
+    ["America/Nuuk", "2024-03-30", "2024-03-30T02:00", "2024-03-31T00:59"],
     ["UTC", "2026-01-01", "2026-01-01T00:00", "2026-01-01T23:59"],
   ])("%s %s is its first instant to its last microsecond", async (...row) => {
     const [zone, date, from, to] = row
@@ -662,6 +734,54 @@ describe("the period of a report", () => {
       to: `${to}:59.999999Z`,
     })
   })
+
+  // Обидві миті — за пів години після київської півночі, коли в UTC ще вчора, а
+  // «вчора» — день переходу часу: 23 години навесні, 25 восени.
+  it.each([
+    [
+      "2025-03-30T21:30:00.000000Z",
+      {
+        today: ["2025-03-30T21:00", "2025-03-31T20:59"],
+        yesterday: ["2025-03-29T22:00", "2025-03-30T20:59"],
+        thisMonth: ["2025-02-28T22:00", "2025-03-31T20:59"],
+        previousMonth: ["2025-01-31T22:00", "2025-02-28T21:59"],
+        thisQuarter: ["2024-12-31T22:00", "2025-03-31T20:59"],
+        previousQuarter: ["2024-09-30T21:00", "2024-12-31T21:59"],
+        thisYear: ["2024-12-31T22:00", "2025-12-31T21:59"],
+        previousYear: ["2023-12-31T22:00", "2024-12-31T21:59"],
+      },
+    ],
+    [
+      "2025-10-26T22:30:00.000000Z",
+      {
+        today: ["2025-10-26T22:00", "2025-10-27T21:59"],
+        yesterday: ["2025-10-25T21:00", "2025-10-26T21:59"],
+        thisMonth: ["2025-09-30T21:00", "2025-10-31T21:59"],
+        previousMonth: ["2025-08-31T21:00", "2025-09-30T20:59"],
+        thisQuarter: ["2025-09-30T21:00", "2025-12-31T21:59"],
+        previousQuarter: ["2025-06-30T21:00", "2025-09-30T20:59"],
+        thisYear: ["2024-12-31T22:00", "2025-12-31T21:59"],
+        previousYear: ["2023-12-31T22:00", "2024-12-31T21:59"],
+      },
+    ],
+  ] satisfies [string, Record<NamedPeriod, [string, string]>][])(
+    "every named period at %s is counted from that moment in the project zone",
+    async (now, expected) => {
+      const actual: Record<string, unknown> = {}
+      for (const named of NAMED_PERIODS) {
+        const { from, to } = await momentsAt({ named }, "Europe/Kyiv", now)
+        actual[named] = [from, to]
+      }
+      expect(actual).toEqual(
+        Object.fromEntries(
+          Object.entries(expected).map(([named, [from, to]]) => [
+            named,
+            [`${from}:00.000000Z`, `${to}:59.999999Z`],
+          ])
+        )
+      )
+    }
+  )
 
   it("an open bound stays open", async () => {
     expect(await momentsOf(null, null, "Europe/Kyiv")).toEqual({

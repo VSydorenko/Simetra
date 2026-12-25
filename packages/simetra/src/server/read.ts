@@ -697,7 +697,8 @@ function groupsPlan(
         )
       : sums
           .map(
-            ({ column }, i) => `, coalesce(sum(t.${ident(column)}), 0) AS s${i}`
+            ({ column }, i) =>
+              `, coalesce(pg_catalog.sum(t.${ident(column)}), 0) AS s${i}`
           )
           .join("")
   const levels = groupLevels(keys, names)

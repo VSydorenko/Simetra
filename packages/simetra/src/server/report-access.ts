@@ -6,6 +6,7 @@ import {
   conditionLeaves,
   firstInstantOf,
   lastInstantOf,
+  periodDates,
   type CommandError,
   type FilterCondition,
   type MetadataRef,
@@ -48,9 +49,10 @@ export interface ReportMoments {
 const rightsFunction = (name: string) =>
   `${ident(PLATFORM_SCHEMA)}.${ident(name)}`
 
-// Текст не залежить від поясу й `DateStyle` сесії.
+// Текст не залежить від поясу й `DateStyle` сесії. Функції — зі схемою: точніше
+// за типами перевантаження в `public` інакше підмінило б суд.
 const utcText = (moment: string) =>
-  `to_char(${moment} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+  `pg_catalog.to_char(${moment} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
 
 const forbidden = (object: MetadataRef): { error: CommandError } => ({
   error: { code: "command.forbidden", object },
@@ -92,7 +94,7 @@ export async function judgeReport(
   const read = `ARRAY(SELECT DISTINCT m.scope FROM ${rightsFunction(RIGHTS_MINE_FUNCTION_NAME)}('read', $2) m WHERE m.object = $2 AND m.action = 'read')`
   const rows = await run(
     {
-      text: `SELECT ${utcText("transaction_timestamp()")} AS now, json_build_object('use', ${use}, 'read', ${read})::text AS rights`,
+      text: `SELECT ${utcText("pg_catalog.transaction_timestamp()")} AS now, pg_catalog.json_build_object('use', ${use}, 'read', ${read})::text AS rights`,
       params: [report.kindLabel, register.kindLabel],
     },
     register
@@ -123,27 +125,18 @@ export async function judgeReport(
   return { now, scopes }
 }
 
-/** Дати періоду, обидві включно. */
-function periodDates(
-  period: ResolvedReport["settings"]["period"]
-): Record<"from" | "to", string | null> {
-  if (!("named" in period)) return period
-  // Єдине місце, де назва стає датами: функція T0 «вибір періоду, пояс, зараз
-  // → дати», спільна з екраном регістра (спека звітів §5.4 «Період»), прийде
-  // сюди. Другого розкриття назв бути не може, тож до неї — виняток.
-  throw new Error("a named period has no resolver yet")
-}
-
 /**
  * The moments of the report period, computed by the database in the time zone
  * of the project: the first instant of `from` and the last microsecond of `to`.
+ * A named period is counted from the time of the transaction.
  */
 export async function reportMoments(
   catalog: RuntimeCatalog,
   { settings, register }: ResolvedReport,
+  { now }: ReportAccess,
   run: ReadStatementRunner
 ): Promise<ReportMoments> {
-  const { from, to } = periodDates(settings.period)
+  const { from, to } = periodDates(settings.period, catalog.timezone, now)
   const zone = literal(catalog.timezone)
   const rows = await run(
     {

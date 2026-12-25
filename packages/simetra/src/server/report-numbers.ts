@@ -187,10 +187,11 @@ const valuesOf =
       const value =
         under === undefined
           ? over
-          : `(${over} + round(0::numeric, ${digits})) / ${under}`
+          : `(${over} + pg_catalog.round(0::numeric, ${digits})) / ${under}`
       return {
         attribute: cellAttribute(id),
-        sql: scale === undefined ? value : `round(${value}, ${scale})`,
+        sql:
+          scale === undefined ? value : `pg_catalog.round(${value}, ${scale})`,
       }
     })
 
