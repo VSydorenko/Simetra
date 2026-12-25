@@ -1,9 +1,12 @@
 import type { CardSnapshot, Mutation, RereadAnswer } from "simetra/data"
 import type { CatalogEntry, CommandError } from "simetra/model"
-import { createFormController, type FormController } from "simetra/ui/model"
+import {
+  createFormController,
+  type FormController,
+  type NewRecordContent,
+} from "simetra/ui/model"
 import { expect } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
-import type { NewRecordWriter } from "../new-record"
 import { fakeReader, fakeWriter, snapshot } from "./form-ports"
 
 // Новий запис над фейковими портами: одна обв'язка на шапку й на рядки ТЧ.
@@ -21,8 +24,10 @@ export function opened(entry: CatalogEntry = catalogEntry()) {
   const answers: ((answer: RereadAnswer) => void)[] = []
   const writer = fakeWriter()
   const keys: (string | undefined)[] = []
-  /** Рядки ТЧ кожного створення, як їх дістав порт. */
-  const sent: Parameters<NewRecordWriter["create"]>[2][] = []
+  /** Вміст кожного створення, як його дістав порт. */
+  const contents: NewRecordContent[] = []
+  /** Його рядки ТЧ. */
+  const sent: NewRecordContent["tabularSections"][] = []
   /** Ключ кожного запису наявного рядка. */
   const updated: string[] = []
   const form = createFormController({
@@ -37,10 +42,11 @@ export function opened(entry: CatalogEntry = catalogEntry()) {
         updated.push(key)
         return writer.update({ ...values }, base)
       },
-      create(key, values, tabularSections): Mutation {
+      create(key, content): Mutation {
         keys.push(key)
-        sent.push(tabularSections)
-        return writer.update({ ...values }, { expectedVersion: 0 })
+        contents.push(content)
+        sent.push(content.tabularSections)
+        return writer.update({ ...content.values }, { expectedVersion: 0 })
       },
       defaults: () => ({ status: "Open" }),
     },
@@ -59,6 +65,7 @@ export function opened(entry: CatalogEntry = catalogEntry()) {
     writer,
     form,
     keys,
+    contents,
     sent,
     updated,
     states,

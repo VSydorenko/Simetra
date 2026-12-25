@@ -64,12 +64,12 @@ function openForm({ runtime, entry, scope }: OwnDocumentProps) {
         tabularSections: entry.tabularSections.map(({ name }) => name),
       }),
     writer: {
-      create: (key, values, tabularSections) =>
+      create: (key, content) =>
         writer.perform(
           object,
           "create",
           { new: true, ...(key === undefined ? {} : { key }) },
-          { values, tabularSections }
+          content
         ),
       update: (key, values, base) => writer.update(object, key, values, base),
       defaults: () => writer.defaults(object),

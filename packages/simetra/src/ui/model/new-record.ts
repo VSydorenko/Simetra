@@ -63,6 +63,17 @@ export interface NewRecordTarget {
   readonly scope?: string
 }
 
+// Інтерфейс, а не псевдонім: псевдонім TypeScript прийняв би за словник
+// значень, і хост, що віддає вміст у `create` писаря, мовчки загубив би рядки.
+/**
+ * What a new record is created with: the payload of `perform`. A record without
+ * lines has no `tabularSections` at all, because a root refuses even an empty
+ * object.
+ */
+export interface NewRecordContent extends Omit<PerformPayload, "mark"> {
+  readonly values: Values
+}
+
 /** How the form of a new record writes. */
 export interface NewRecordWriter {
   /**
@@ -71,16 +82,12 @@ export interface NewRecordWriter {
    */
   update(key: string, values: Values, base: FormBase): Mutation
   /**
-   * `create` of a data writer; `key` goes as `options.key`, `undefined` only for
-   * a scope kind root, whose key the server gives. `tabularSections` — the
-   * lines, as `payload.tabularSections` of `perform` takes them; `undefined`
-   * without lines: a root refuses even an empty object.
+   * `perform` of a data writer with the action `create`: pass `content` on as
+   * its payload unchanged, because it carries the lines too. `key` goes as
+   * `target.key`, `undefined` only for a scope kind root, whose key the server
+   * gives.
    */
-  create(
-    key: string | undefined,
-    values: Values,
-    tabularSections: PerformPayload["tabularSections"]
-  ): Mutation
+  create(key: string | undefined, content: NewRecordContent): Mutation
   /** `defaults` of a data writer: the initial values. */
   defaults(): Values
 }
@@ -484,11 +491,12 @@ export function newRecord(ports: NewRecordPorts): FormController {
     const carried = Object.entries(lines)
       .filter(([, given]) => given.length > 0)
       .map(([name, given]) => [name, given.map((line) => line.values)] as const)
-    const mutation = writer.create(
-      key,
+    const mutation = writer.create(key, {
       values,
-      carried.length === 0 ? undefined : Object.fromEntries(carried)
-    )
+      ...(carried.length === 0
+        ? {}
+        : { tabularSections: Object.fromEntries(carried) }),
+    })
     attempts++
     for (const field of Object.keys(values)) everSent.add(field)
     judged = false

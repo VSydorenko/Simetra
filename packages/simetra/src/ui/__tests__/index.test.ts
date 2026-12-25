@@ -102,6 +102,7 @@ it("simetra/ui/model exports exactly the public names, types included", () => {
     "LinesBlock",
     "LinesComparison",
     "MessageKey",
+    "NewRecordContent",
     "NewRecordPorts",
     "NewRecordTarget",
     "NewRecordWriter",

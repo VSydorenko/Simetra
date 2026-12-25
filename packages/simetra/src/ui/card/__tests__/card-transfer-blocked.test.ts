@@ -86,13 +86,8 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
         tabularSections: ["lines"],
       }),
     writer: {
-      create: (id, values, tabularSections) =>
-        writer.perform(
-          TASK,
-          "create",
-          { new: true, key: id! },
-          { values, tabularSections }
-        ),
+      create: (id, content) =>
+        writer.perform(TASK, "create", { new: true, key: id! }, content),
       update: (id, values, base) => writer.update(TASK, id, values, base),
       defaults: () => ({}),
     },

@@ -43,6 +43,7 @@ export {
   type ServerLines,
 } from "./form-controller"
 export type {
+  NewRecordContent,
   NewRecordPorts,
   NewRecordTarget,
   NewRecordWriter,

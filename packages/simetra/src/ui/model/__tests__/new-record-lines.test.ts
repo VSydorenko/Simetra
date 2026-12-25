@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { CardSnapshot } from "simetra/data"
+import type { CardSnapshot, DataWriter } from "simetra/data"
 import {
   frozenValues,
   type CatalogEntry,
@@ -9,6 +9,7 @@ import {
   createFormController,
   type FormController,
   type FormStage,
+  type NewRecordWriter,
 } from "simetra/ui/model"
 import { DataError, what } from "../../../data/errors"
 import {
@@ -406,6 +407,36 @@ describe("наявний документ", () => {
     expect(both()).toEqual(["saving", "saving"])
     await writer.attempts[0]!.refuse("failed", BUSY)
     expect(both()).toEqual(["existing", "existing"])
+  })
+})
+
+describe("вміст створення", () => {
+  it.each(["рядків не було", "рядок додано й видалено"])(
+    "%s: ключа tabularSections немає зовсім",
+    (name) => {
+      const o = opened()
+      type(o.form, "title", "t")
+      if (name !== "рядків не було") {
+        const { change } = o.form.getState()
+        change([{ section: "lines", type: "add" }])
+        const { lines } = o.form.getState().sections.lines!
+        expect(lines).toHaveLength(1)
+        change([{ section: "lines", type: "remove", rowId: lines[0]!.key }])
+        expect(o.form.getState().sections.lines!.edited).toBe(true)
+      }
+      o.form.save()
+      expect(o.contents).toHaveLength(1)
+      expect(Object.keys(o.contents[0]!)).toEqual(["values"])
+    }
+  )
+
+  it("хост, що пише лише значення шапки, не проходить типом", () => {
+    const old =
+      (writer: DataWriter): NewRecordWriter["create"] =>
+      (key, values) =>
+        // @ts-expect-error -- вміст несе й рядки: `create` їх загубив би
+        writer.create("Catalog.Task", values, { key: key! })
+    expect(old).toBeTypeOf("function")
   })
 })
 

@@ -64,12 +64,12 @@ async function opened(object = TASK, instead?: CatalogEntry) {
         tabularSections: entry.tabularSections.map(({ name }) => name),
       }),
     writer: {
-      create: (id, values, tabularSections) =>
+      create: (id, content) =>
         writer.perform(
           object,
           "create",
           { new: true, ...(id === undefined ? {} : { key: id }) },
-          { values, tabularSections }
+          content
         ),
       update: (id, values, base) => writer.update(object, id, values, base),
       defaults: () => writer.defaults(object),
