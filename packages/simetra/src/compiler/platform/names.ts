@@ -1,6 +1,7 @@
 import {
   CURRENT_USER_FUNCTION_NAME,
   PLATFORM_SCHEMA,
+  SESSION_CLAIMS_SETTING,
   quoteIdent,
 } from "simetra/model"
 import type { QualifiedName } from "../contracts"
@@ -31,6 +32,12 @@ export const CURRENT_PIN_FUNCTION: QualifiedName = {
  * `docs/architecture/rights.md` «Форма предиката»), а не на кожен рядок.
  */
 export const CURRENT_PIN = `(SELECT ${quoteIdent(CURRENT_PIN_FUNCTION.schema)}.${quoteIdent(CURRENT_PIN_FUNCTION.name)}())`
+
+/**
+ * Сесія з claim `act` — агент від імені користувача (спека запрошень §4,
+ * §5): одна умова для ядер, політик і функцій запрошень та ключів.
+ */
+export const ACT_CLAIM_SQL = `coalesce(nullif(current_setting('${SESSION_CLAIMS_SETTING}', true), '')::jsonb ? 'act', false)`
 
 /**
  * Обгортка дослівної функції множини виду (`docs/architecture/rights.md`
