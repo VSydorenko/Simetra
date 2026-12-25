@@ -549,7 +549,7 @@ describe("personal variants: a request with act", () => {
         },
       ],
     })
-    expect(await explain(true)).not.toMatchObject({ rows: [{}] })
+    expect(await explain(true)).toEqual({ rows: [] })
   })
 })
 
