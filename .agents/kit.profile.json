@@ -102,7 +102,7 @@
     "fullJobs": ["test", "db", "packaging", "windows-init", "host-template"],
     "docsOnly": {
       "skipJobs": ["test", "db", "packaging", "windows-init", "host-template"],
-      "docs": ["docs/**", "**/*.md", ".claude/skills/**"]
+      "docs": ["docs/**", "**/*.md", ".agents/**", ".claude/skills/**"]
     }
   },
   "kit": {
