@@ -579,6 +579,9 @@ describe("знайдений рядок: різниця, якої вже не з
     ])
     expect(o.form.getState().transfer?.()).toBe(true)
     expect(o.form.getState().edited).toEqual(new Set(["notes"]))
+    expect(o.form.getState().change([{ field: "title", value: "x" }])).toEqual([
+      "fixed",
+    ])
     o.form.save()
     expect(o.writer.attempts[2]!.values).toEqual({ notes: "mine" })
   })
@@ -626,19 +629,17 @@ describe("знайдений рядок: різниця, якої вже не з
 describe("краї", () => {
   it("значення з відмовою кодека не шлеться", () => {
     const o = opened()
-    o.form
-      .getState()
-      .change([
-        {
-          field: "title",
-          value: "raw",
-          error: {
-            code: "command.invalid",
-            path: "title",
-            pathKind: "attribute",
-          },
+    o.form.getState().change([
+      {
+        field: "title",
+        value: "raw",
+        error: {
+          code: "command.invalid",
+          path: "title",
+          pathKind: "attribute",
         },
-      ])
+      },
+    ])
     expect(o.form.getState().canSave).toBe(false)
     expect(o.form.save()).toBe(false)
     expect(o.writer.attempts).toEqual([])
@@ -721,6 +722,34 @@ describe("краї", () => {
     o.form.subscribe(() => {})
     expect(o.form.getState()).toMatchObject({ stage: "checking" })
     expect(o.form.getState().reread).toBeDefined()
+  })
+
+  it("поле лише для створення не править і форма прочитаного рядка", async () => {
+    const o = opened(createOnly())
+    type(o.form, "title", "sent")
+    o.form.save()
+    await o.writer.attempts[0]!.succeed(1)
+    await o.read("read", snapshot(live(1)))
+    expect(
+      o.form.getState().change([
+        { field: "title", value: "x" },
+        { field: "org", value: "x" },
+        { field: "notes", value: "x" },
+      ])
+    ).toEqual(["fixed", "fixed", "ok"])
+  })
+
+  it("підписка, що кинула, слухача не лишає: наступна читає рядок", async () => {
+    const o = await created()
+    await o.read("read", snapshot(live(1)))
+    o.release()
+    o.reader.full(true)
+    expect(() => o.form.subscribe(() => {})).toThrow()
+    o.reader.full(false)
+    let heard = 0
+    o.form.subscribe(() => void heard++)
+    o.reader.show(snapshot(live(2)))
+    expect(heard).toBe(1)
   })
 
   it("доля «записано», рядка не видно: відмову з журналу знято", async () => {

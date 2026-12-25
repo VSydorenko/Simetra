@@ -164,7 +164,10 @@ export interface FormSeed {
   readonly draft: Draft
   /** The edits differ from the row, and no base says who is newer. */
   readonly clash: boolean
-  /** The edits no update may write: shown as a difference, then dropped. */
+  /**
+   * The fields no update may write: `change` refuses them, and an edit of one
+   * is only shown as a difference, then dropped.
+   */
   readonly fixed: ReadonlySet<string>
 }
 
@@ -345,7 +348,7 @@ export function existingForm(
         // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
         // може відповісти `ok`, хоча приймати правку нікуди.
         if (show !== "shown") return unseen(now.fieldWritable(field))
-        if (held && fixed.has(field)) return "fixed"
+        if (fixed.has(field)) return "fixed"
         if (!held) {
           const answer = now.fieldWritable(field)
           if (answer !== "ok") return answer

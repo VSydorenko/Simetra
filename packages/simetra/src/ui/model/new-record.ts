@@ -110,9 +110,11 @@ export function newRecord(ports: NewRecordPorts): FormController {
     ...writer.defaults(),
     ...(carrier === undefined ? {} : { [carrier]: scope }),
   }
-  const updatable = new Set(
-    entry.attributes.filter((a) => a.update).map((a) => a.name)
-  )
+  // Пише лише створення: після відправлення таке поле записати вже нічим.
+  const fixed: ReadonlySet<string> = new Set([
+    ...entry.attributes.filter((a) => !a.update).map((a) => a.name),
+    ...(carrier === undefined ? [] : [carrier]),
+  ])
 
   let phase: Phase = { stage: "new" }
   let draft = freshDraft(0)
@@ -299,7 +301,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       ? {
           draft,
           clash: created === undefined && Object.keys(draft.fields).length > 0,
-          fixed: new Set<string>(),
+          fixed,
         }
       : found("values" in row ? row.values : {})
     transition(() => {
@@ -321,20 +323,20 @@ export function newRecord(ports: NewRecordPorts): FormController {
       return {
         draft: freshDraft(draft.generation + 1),
         clash: false,
-        fixed: new Set(),
+        fixed,
       }
     let next = freshDraft(draft.generation + 1)
-    const fixed = new Set<string>()
+
     for (const [field, value] of Object.entries({
       // Послане раніше, а тепер прибране: людина лишила поле порожнім.
       ...Object.fromEntries([...everSent].map((name) => [name, null])),
       ...initial,
       ...draftValues(draft),
     })) {
+      // Різницю й у полі, якого вже не записати, людина мусить побачити.
       if (field === carrier) continue
       if (Object.hasOwn(row, field) && same(row[field], value)) continue
-      // Такого поля вже не записати, але різницю людина мусить побачити.
-      if (!updatable.has(field)) fixed.add(field)
+
       const error = draft.fields[field]?.error
       next = reduceDraft(next, {
         type: "edit",
@@ -455,8 +457,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         const sending = own !== undefined && !judged
         if (
           field === carrier ||
-          // Після `create` це поле записати вже нічим.
-          ((phase.stage === "checking" || sending) && !updatable.has(field))
+          ((phase.stage === "checking" || sending) && fixed.has(field))
         )
           return "fixed"
         apply({
@@ -553,7 +554,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
       const first = listeners.size === 0
       listeners.add(entry)
       if (first) {
-        follow()
+        try {
+          follow()
+        } catch (error) {
+          // Підписки викликач не дістав, тож і слухача не лишаємо: наступна
+          // мусить знову бути першою.
+          listeners.delete(entry)
+          throw error
+        }
         look()
         closed()
         heard = getState()
