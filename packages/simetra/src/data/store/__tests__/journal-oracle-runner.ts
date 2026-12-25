@@ -273,7 +273,10 @@ export async function createJournalRun(options: JournalRunOptions) {
 
   const server: ServerPort = {
     run(request) {
-      const decoded = operationFromWire(fake.index, request.operation)
+      const decoded = operationFromWire(
+        fake.index,
+        (request.batch ?? [request.operation])[0]!
+      )
       const operation = decoded.ok ? decoded.value : undefined
       const k =
         operation !== undefined && "id" in operation

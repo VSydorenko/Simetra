@@ -68,6 +68,100 @@ const withJitter = async (jitter: Jitter, replay: () => Promise<unknown>) => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // О2 (сид 405904807, #1444): епоха версій перемкнулась, рядок тримав лише
+  // вигляд без підписника, а видимий вигляд того самого об'єкта — інші ключі.
+  // Суддя рахував його тримачем і чекав читання, якого ядро не винне.
+  it("a row that only a hidden view holds waits for no read", async () => {
+    const steps: Step[] = [
+      { t: "epoch", which: 1 },
+      { t: "preload", v: 6, short: false },
+      { t: "preload", v: 7, short: false },
+      { t: "visible", v: 5, on: false },
+      { t: "answer", pick: 1, how: "missing", at: 1 },
+      { t: "epoch", which: 2 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "time", ms: 5000 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await withJitter(1, () =>
+      modelRun(runModel(steps, true, "full", [], true, true))
+    )
+  })
+
+  // Ж3 (сид 408809974, #1448): повторна відповідь «рядка немає» стерла чергу
+  // `removed` ключа, і стерту відмову тим самим кроком покрила новіша позначка.
+  // У журналі ядра сліду не лишилось, і модель вважала відмову загубленою.
+  it("a refusal erased and covered in one step by a repeated answer «no row»", async () => {
+    const steps: Step[] = [
+      { t: "onMutation", pick: 0, what: "remove" },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+      { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "join", ch: 0, recovered: false },
+      { t: "mark", k: 1, mark: false, base: 0 },
+      { t: "run", pick: 1, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+    ]
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
+  // Ж3 й І-поле (сид 489014929, #1442): рядок зник, і стерту відмову покрила
+  // новіша правка. `run` іншого ключа прийшов у тому самому кроці, і обидва
+  // судді звіряли журнал раніше, ніж датували стирання.
+  it("a refusal erased and covered in the step of a run of another key is not lost", async () => {
+    const steps: Step[] = [
+      { t: "mark", k: 2, mark: false, base: 0 },
+      { t: "sub", v: 1 },
+      { t: "run", pick: 0, how: "conflict", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "write", k: 2, lazy: false, base: 0, based: true, same: false },
+      { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
+      { t: "follow", pick: 0 },
+      { t: "time", ms: 5000 },
+      { t: "access", which: 2 },
+      { t: "move", k: 0 },
+      { t: "page", w: 2, dir: "after" },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ]
+    await withJitter(489014929, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
   // О2 (сид 618982177, #1437): перше читання вікна збійнуло, власне створення
   // лягло в нього, і успіх сторінки зробив вигляд готовим без базового
   // читання: далі його не читав уже ніхто.

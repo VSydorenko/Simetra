@@ -491,8 +491,8 @@ export const Route = createFileRoute("/clients/$id")(entityCardRoute(Client))
   tabular sections for the `id` path parameter and renders `CardHost`. Both
   set `ssr: true`, so the first paint already carries the user's own rows.
 - `entityListRoute(entity, { where, orderBy, include })`: `where` is constant; one per user
-  takes your own route: the same `where` in `listQuery` and `ListHost`, context `selectedScope`
-  in `listQuery`. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
+  takes your own route: the same `where` in `listQuery(entry, catalogIndex(catalog.objects), …)`
+  and `ListHost`, context `selectedScope` in `listQuery`. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
 - Do not add a data-fetching loader, a query or a store by hand: the data
   runtime of the request is already in the router context, and the route
   helpers use it.

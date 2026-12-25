@@ -1142,22 +1142,6 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "нове відкриття `purged` дією користувача: помилка до втрати доступу не його",
   "subsets.ts::load field:status":
     "початок завантаження (`loading`/`refreshing`) у `commit` старту, до відповіді",
-  "subsets.ts::attempt field:status":
-    "межа відкинутих після проходу: `command.unavailable` у власному `commit` після області запису",
-  "subsets.ts::attempt field:error":
-    "межа відкинутих після проходу: код `EPOCH_UNAVAILABLE`",
-  "subsets.ts::hook:discarded field:status":
-    "відкинута відповідь за межею: `error` у гачку `discarded` кроку 4",
-  "subsets.ts::hook:discarded field:error":
-    "відкинута відповідь за межею: `EPOCH_UNAVAILABLE` у гачку `discarded`",
-  "writer.ts::hook:discarded field:status":
-    "відкинута відповідь системного перечитування за межею",
-  "writer.ts::hook:discarded field:error":
-    "відкинута відповідь системного перечитування за межею: `EPOCH_UNAVAILABLE`",
-  "writer.ts::revalidateViews field:status":
-    "межа відкинутих після проходу пачки: `error` у власному `commit` після області запису",
-  "writer.ts::revalidateViews field:error":
-    "межа відкинутих після проходу пачки: `EPOCH_UNAVAILABLE`",
   "writer.ts::markViews field:needsRefresh":
     "`Writer.markViews` — позначка механізму свіжості від приймача й хвилі, не відповідь читання",
   "writer.ts::markViews field:hasNewRows":
@@ -1182,6 +1166,10 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "гідратація: знімок судить власну епоху одним `acceptEpoch`, проходу в нього немає",
   "writer.ts::apply accept":
     "внутрішня брама `Writer.apply`, яку лишає §3 спеки ядра (SK-5 дає єдину форму брами): приймач гейтить двічі",
+  "subsets.ts::failView field:status":
+    "єдине місце, що ставить вигляду помилку: його кличе шов, а поза швом — межа відкинутих (`EPOCH_UNAVAILABLE`)",
+  "subsets.ts::failView field:error":
+    "єдине місце, що ставить вигляду помилку, разом із її власником (`errorOfPage`)",
 }
 
 function realProgram() {

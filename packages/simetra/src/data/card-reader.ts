@@ -25,6 +25,11 @@ export interface CardInput {
   readonly id: string
   /** Tabular sections to read with the header. */
   readonly tabularSections?: readonly string[]
+  /**
+   * Single-target `Ref` attributes of the header whose target rows are read
+   * with the card: `row.refs` carries them.
+   */
+  readonly include?: readonly string[]
 }
 
 /** One tabular section of a card. */
@@ -155,13 +160,20 @@ export function cardStore(
     object,
     id,
     tabularSections: sections = [],
+    include = [],
   }: Omit<CardInput, "id"> & { readonly id: string | null }
 ): CardReader {
   const specs: readonly ViewSpec[] =
     id === null
       ? []
       : [
-          { kind: "card", object, key: id },
+          {
+            kind: "card",
+            object,
+            key: id,
+            // Без переліку — та сама форма, що й без `include`: той самий вигляд.
+            ...(include.length === 0 ? {} : { include }),
+          },
           ...sections.map((section) => ({
             kind: "section" as const,
             object,
@@ -244,7 +256,8 @@ export function cardStore(
     },
     async reread() {
       if (core === undefined) return "closed"
-      const read = await core.reread(specs)
+      // Без ключа читати нічого: «read» сказало б, що сервер відповів.
+      const read = specs.length > 0 && (await core.reread(specs))
       if (core.signal.aborted) return "closed"
       return read ? "read" : "not-read"
     },

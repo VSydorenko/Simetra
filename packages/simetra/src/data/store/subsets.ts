@@ -405,6 +405,22 @@ export function requireUnreadKeys(
 }
 
 /**
+ * Єдине місце, що ставить вигляду помилку. `by` — чия вона: помилку сторінки
+ * знімає успіх наступної, помилку самого вигляду — ні, і збій сторінки її не
+ * заступає: інакше успіх наступної сторінки зняв би її.
+ */
+export function failView(
+  s: Subset,
+  error: NonNullable<Subset["error"]>,
+  by: "view" | "page"
+) {
+  if (by === "page" && s.status === "error" && !s.errorOfPage) return
+  s.status = "error"
+  s.error = error
+  s.errorOfPage = by === "page"
+}
+
+/**
  * Крок 7 проходу осідання (ядро даних «Осідання») — єдиний шов стану
  * цілі-вигляду для завантаження, сторінки й системного перечитування. Другого
  * тіла немає: лічильник збоїв і відновлення `status` колись уже розійшлись у
@@ -563,13 +579,7 @@ export function settleTarget(
     // Збій застосування — теж збій читання (рядок 27 §5.14 спеки ядра): без
     // паузи вигляд читався б поспіль, доки відповідь не застосовується.
     s.targetState = settleFlight(s.targetState, settle(false))
-    // Збій сторінки не заступає помилки самого вигляду: інакше успіх наступної
-    // сторінки зняв би її.
-    if (wholeView || s.status !== "error" || s.errorOfPage) {
-      s.status = "error"
-      s.error = errorOf(failure.error)
-      s.errorOfPage = !wholeView
-    }
+    failView(s, errorOf(failure.error), wholeView ? "view" : "page")
   }
   // Відкинуте за епохою вимог не знімає, доказу й строку не рухає: запис лише
   // пам'ятає ревізію шапки на старті спроби (рядок 20), щоб власний `commit`
@@ -716,8 +726,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       discarded: () => {
         verdict.discarded = !session.versions.unavailable()
         if (!verdict.discarded) {
-          s.status = "error"
-          s.error = EPOCH_UNAVAILABLE
+          failView(s, EPOCH_UNAVAILABLE, "view")
         }
       },
       apply: extra.apply,
@@ -861,8 +870,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           if (ctx.source.settledPastBound()) {
             session.commit(
               () => {
-                s.status = "error"
-                s.error = EPOCH_UNAVAILABLE
+                failView(s, EPOCH_UNAVAILABLE, "view")
                 s.targetState = derivedInputChanged(
                   s.targetState,
                   "registry-flag"
