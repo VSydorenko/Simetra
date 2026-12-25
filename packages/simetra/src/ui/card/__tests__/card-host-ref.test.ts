@@ -22,6 +22,7 @@ import {
 import {
   catalogEntry,
   catalogEntryAttribute,
+  catalogEntrySection,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { stubDialog } from "../../__tests__/dialog-stub"
@@ -73,6 +74,8 @@ interface Options {
   task?: Partial<CatalogEntry>
   update?: boolean
   values?: Record<string, unknown>
+  /** The clients the lines refer to, by the number of their key. */
+  lines?: readonly number[]
 }
 
 const cleanups: (() => void)[] = []
@@ -94,6 +97,15 @@ async function opened(options: Options = {}) {
       // Ліниве посилання: картка читає й показує його, тож і ціль — із нею.
       reference("invoice", INVOICE_ID, { update, load: "lazy" }),
     ],
+    ...(options.lines === undefined
+      ? {}
+      : {
+          tabularSections: [
+            catalogEntrySection({
+              attributes: [reference("client", CLIENT_ID)],
+            }),
+          ],
+        }),
     ...options.task,
   })
   const targets = [options.client ?? client(), contract, invoice]
@@ -113,6 +125,16 @@ async function opened(options: Options = {}) {
       invoice: key(16),
       ...options.values,
     })
+  )
+  for (const n of options.lines ?? [])
+    if (n >= 1000) fake.insert(CLIENT, { ref: key(n), org: S, title: `C${n}` })
+  fake.setLines(
+    TASK,
+    key(1),
+    "lines",
+    (options.lines ?? []).map((n, i) => ({
+      ...{ ref: key(5000 + i), lineNumber: i + 1, client: key(n) },
+    }))
   )
   const { runtime, catalog } = createTestRuntime({
     fake,
@@ -178,6 +200,10 @@ const shown = (name: string) =>
   document.querySelector(
     `[data-field-slot="${name}"] .simetra-card__value span[data-field]`
   )?.textContent
+const lineTexts = () =>
+  [...document.querySelectorAll('[data-section="lines"] tbody td')].map(
+    (cell) => cell.textContent
+  )
 const open = async (name: string) => {
   const input = combobox(name)
   act(() => input.focus())
@@ -225,6 +251,17 @@ describe("CardHost — ціль посилання разом із рядком"
     await opened({ update, values: { client: key(19) } })
     expect(update ? combobox("client").value : shown("client")).toBe(key(19))
   })
+
+  it("a line shows the presentation of its target, and the key when there is none", async () => {
+    await opened({ lines: [11, 19, 12] })
+    expect(lineTexts()).toEqual(["Alpha", key(19), "Beta"])
+  })
+
+  it("300 lines with 300 targets are shown: the view limit of the core is not reached", async () => {
+    const lines = Array.from({ length: 300 }, (_, i) => 1000 + i)
+    await opened({ lines })
+    expect(lineTexts()).toEqual(lines.map((n) => `C${n}`))
+  }, 30_000)
 
   it("a document with a text number is found by typing the number", async () => {
     await opened()

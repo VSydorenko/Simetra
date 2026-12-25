@@ -24,7 +24,6 @@ import type {
 import { isUnknownValue } from "simetra/data"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
-  FieldView,
   includedTarget,
   useRefsReading,
   HostFieldEditor,
@@ -32,7 +31,6 @@ import {
   cardFields,
   isEditableType,
   isLongText,
-  isNumeric,
   labelBy,
   refInclude,
   refPresentation,
@@ -65,6 +63,13 @@ import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
 import { takeFocus } from "./focus-handover"
+import {
+  SectionBox,
+  SectionTable,
+  cellProps,
+  useLineTargets,
+} from "./section-frame"
+import { ValueBox } from "./value-box"
 
 export interface CardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -162,24 +167,8 @@ function Field(props: {
   const long = isLongText(attribute)
   // Ціль читається разом із рядком; щойно вибраний ключ поле читає саме.
   const target = includedTarget(shown?.refs?.[name], refsReading)
-  // Найменша висота слота однакова для контрола, показу й скелетона: зміна
-  // редагованості чи дочитування не рухає сусідів. Довге значення в показі
-  // переноситься: інакше картку лише для читання не прочитати до кінця.
   const box = (content: ReactElement) =>
-    createElement(
-      "div",
-      {
-        className: [
-          "simetra-card__value",
-          long ? "simetra-card__value--long" : "",
-          editable || unread ? "" : "simetra-card__value--view",
-        ]
-          .filter(Boolean)
-          .join(" "),
-        "data-numeric": isNumeric(attribute) ? "" : undefined,
-      },
-      content
-    )
+    createElement(ValueBox, { attribute, view: !editable && !unread }, content)
   return createElement(
     "div",
     {
@@ -328,23 +317,23 @@ function Section(props: {
   section: CatalogEntrySection
   data: CardSection | undefined
   card: UseRowResult
+  rowScope: RowScope | null | undefined
 }): ReactElement {
-  const { object, section, data, card } = props
-  const { title } = useTexts()
+  const { object, section, data, card, rowScope } = props
   const headingId = useId()
-  const path = `catalog.${object}.${section.name}`
-  const heading = createElement(
-    "h2",
-    { id: headingId, className: "simetra-card__section-title" },
-    title(path, section.title, section.name)
+  const columns = cardFields(section)
+  const lines = [...(data?.lines ?? [])].sort(
+    (a, b) =>
+      Number(a.values[section.lineNumberName]) -
+      Number(b.values[section.lineNumberName])
   )
+  const targetOf = useLineTargets(columns, lines)
   const error = card.error
   // Таблиця показує причину, а не неповні рядки.
   if (isTooLarge(error, section)) {
     return createElement(
-      "div",
-      { className: "simetra-card__section" },
-      heading,
+      SectionBox,
+      { object, section, headingId },
       createElement(
         "div",
         { "data-section": section.name, "data-section-state": error.reason },
@@ -356,71 +345,27 @@ function Section(props: {
       )
     )
   }
-  const lines = [...(data?.lines ?? [])].sort(
-    (a, b) =>
-      Number(a.values[section.lineNumberName]) -
-      Number(b.values[section.lineNumberName])
-  )
-  const columns = cardFields(section)
-  const cell = (column: FieldColumn) => ({
-    key: column.name,
-    "data-numeric": isNumeric(column.attribute) ? "" : undefined,
-  })
   return createElement(
-    "div",
-    { className: "simetra-card__section" },
-    heading,
-    // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
-    // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
-    // видимі колонки.
+    SectionBox,
+    { object, section, headingId },
     createElement(
-      "div",
-      {
-        role: "region",
-        "aria-labelledby": headingId,
-        tabIndex: 0,
-        className: "simetra-card__table-box",
-      },
-      createElement(
-        "table",
-        {
-          "data-section": section.name,
-          "aria-labelledby": headingId,
-          className: "simetra-card__table",
-        },
+      SectionTable,
+      { object, section, headingId, columns },
+      ...lines.map((line) =>
         createElement(
-          "thead",
-          null,
-          createElement(
-            "tr",
-            null,
-            ...columns.map((c) =>
-              createElement(
-                "th",
-                { ...cell(c), scope: "col" },
-                title(`${path}.${c.name}`, c.attribute.title, c.name)
-              )
-            )
-          )
-        ),
-        createElement(
-          "tbody",
-          null,
-          ...lines.map((line) =>
+          "tr",
+          { key: line.key, "data-line-key": line.key },
+          ...columns.map((column) =>
             createElement(
-              "tr",
-              { key: line.key, "data-line-key": line.key },
-              ...columns.map((c) =>
-                createElement(
-                  "td",
-                  cell(c),
-                  createElement(FieldView, {
-                    attribute: c.attribute,
-                    value: line.values[c.name],
-                    unknown: isUnknownValue(line.values, c.name),
-                  })
-                )
-              )
+              "td",
+              cellProps(column),
+              createElement(RefView, {
+                attribute: column.attribute,
+                value: line.values[column.name],
+                unknown: isUnknownValue(line.values, column.name),
+                rowScope,
+                target: targetOf(column, line.values),
+              })
             )
           )
         )
@@ -1018,6 +963,7 @@ export function CardScreen(props: {
             section,
             data: card.tabularSections[section.name],
             card,
+            rowScope,
           })
         ),
     question.asking
