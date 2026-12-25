@@ -990,6 +990,9 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /** The port received a `run`: it is bound later, in the order of arrival. */
   const arrive = (request: ArrivedRun["request"]): ArrivedRun => {
+    // `run` приходить посеред кроку: стирання, яке ядро вже зробило, датується
+    // до звірки журналу, інакше стерту відмову модель вважала б загубленою.
+    deps.dateErasures()
     const decoded = operationFromWire(deps.index, request.operation)
     const operation = decoded.ok ? decoded.value : undefined
     const key =
