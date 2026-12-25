@@ -58,7 +58,7 @@ const txOf = (client: pg.Client): Promise<ApplyTransaction> =>
     Promise.resolve(tx)
   )
 
-/** Перепис від ролі `applier`; лише рядки об'єктів цього тесту. */
+/** Увесь перепис від ролі `applier`: база стеку своїх функцій поза текою не має. */
 const census = (
   client: pg.Client,
   applier: string = OWNER
@@ -393,7 +393,7 @@ describe("the commands of the refusal", () => {
       ["stranger", "applier", "group", "grantor", "fresh"],
       async (client, [stranger, applier, group, grantor, fresh]) => {
         await client.query(`
-          GRANT ${group} TO ${applier} WITH INHERIT TRUE;
+          GRANT ${group}, ${OWNER} TO ${applier} WITH INHERIT TRUE;
           ${["grant", "member", "own", "dbo", "dbo_own"].map((n) => closed(`by_${n}`, n === "own" ? applier! : n === "dbo_own" ? "pg_database_owner" : stranger!)).join("")}
           CREATE PROCEDURE fx_ops.proc() LANGUAGE sql AS 'SELECT 1';
           CREATE AGGREGATE fx_ops.agg(integer) (SFUNC = int4pl, STYPE = integer);
@@ -411,6 +411,11 @@ describe("the commands of the refusal", () => {
           await census(client, applier),
           "error"
         )!
+        // Обидва виходи власника бази справді серед команд, які йдуть нижче
+        expect(params!.grants).toContain(
+          "ON ROUTINE fx_ops.by_dbo() FROM pg_database_owner;"
+        )
+        expect(params!.owners).toContain("ROUTINE fx_ops.by_dbo_own() ")
         for (const key of ["public", "grants", "memberships", "owners"]) {
           expect(params![key], key).not.toBe("")
           await client.query(

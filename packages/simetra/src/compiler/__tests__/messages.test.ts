@@ -76,6 +76,32 @@ describe("messages catalog", () => {
     }
   )
 
+  it("plan.foreign-function-executable shows only the ways out the census needs and never DROP", () => {
+    const params = {
+      count: 1,
+      objects: "FUNCTION ops.f() OWNER boss: app (GRANT)",
+      public: "",
+      grants: "REVOKE EXECUTE ON ROUTINE ops.f() FROM app;",
+      memberships: "",
+      owners: "",
+      definers: "",
+      superusers: "",
+      underived: "",
+      ranges: "",
+      operators: "",
+    }
+    for (const locale of ["en", "uk"] as const) {
+      const { message, hint } = localize(
+        { code: "plan.foreign-function-executable", params },
+        locale
+      )
+      expect(message).toContain(params.objects)
+      expect(hint?.split("\n")).toHaveLength(3)
+      expect(hint).toContain(params.grants)
+      expect(hint).not.toContain("DROP")
+    }
+  })
+
   it("lists the laziness rules", () => {
     expect(ALL_RULES as string[]).toEqual(
       expect.arrayContaining([

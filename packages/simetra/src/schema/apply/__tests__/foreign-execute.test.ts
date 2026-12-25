@@ -1,4 +1,3 @@
-import { localize } from "simetra/compiler"
 import { describe, expect, it } from "vitest"
 import {
   foreignExecuteDiagnostic,
@@ -132,17 +131,5 @@ describe("foreignExecuteDiagnostic", () => {
       "FUNCTION ops.f() OWNER boss: app (PUBLIC), web (PUBLIC), web (MEMBERSHIP staff)\nRANGE ops.r OWNER boss: ops.a(), ops.b()"
     )
     expect(params.public).toBe(paramsOf(fn()).public)
-  })
-
-  it("never offers DROP and shows only the ways out the census needs", () => {
-    const d = foreignExecuteDiagnostic([fn({ source: "grant" })], "error")!
-    for (const locale of ["en", "uk"] as const) {
-      const { hint } = localize(
-        { code: "plan.foreign-function-executable", params: d.params },
-        locale
-      )
-      expect(hint).toContain("REVOKE EXECUTE ON ROUTINE ops.f() FROM app;")
-      expect(hint).not.toMatch(/DROP|ALTER OPERATOR|OWNER TO|undefined/)
-    }
   })
 })
