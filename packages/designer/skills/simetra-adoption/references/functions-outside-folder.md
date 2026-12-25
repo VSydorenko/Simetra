@@ -1,11 +1,11 @@
 # Functions outside the folder
 
 A live database may hold functions that the metadata folder does not have. No
-role that runs SQL of the folder may execute one: the platform and request
-roles, the identity provider login, the owners of tables, views and functions
-of the adopted schemas, and the applying role. A range or an operator with an
-estimator may not call one either, because Postgres runs those functions
-without an `EXECUTE` check. Extension members are allowed.
+role that runs SQL of the folder, except an external role, may execute one: the
+platform and request roles, the identity provider login, the owners of tables,
+views and functions of the adopted schemas, and the applying role. A range or
+an operator with an estimator may not call one either, because Postgres runs
+those functions without an `EXECUTE` check. Extension members are allowed.
 
 The code is `plan.foreign-function-executable`. `introspect` reports it as a
 warning and still writes the folder; `plan` and `apply` refuse. The diagnostic
@@ -15,7 +15,7 @@ the right.
 
 | Case | Way out |
 | --- | --- |
-| any function | move it into the folder |
+| a function the compiler accepts: `LANGUAGE sql` or `plpgsql`, only allowed statements in the body | move it into the folder |
 | right through `PUBLIC` | first `GRANT EXECUTE` to the role of the program that needs the function, then `REVOKE` it from `PUBLIC` |
 | right through a grant or a membership | revoke that one; `pg_database_owner` has an implicit member that cannot be revoked, so revoke the grant to it |
 | the role owns the function | a superuser gives it another owner: not a listed role, without `SUPERUSER` and `BYPASSRLS`, and no listed role becomes its member. Do not revoke `EXECUTE` from the owner: it could no longer replace its function. A `SECURITY DEFINER` function then runs with the rights of the new owner |

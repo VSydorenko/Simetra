@@ -6,6 +6,7 @@ import {
   engineScope,
   foreignExecute,
   type ForeignExecuteRow,
+  type PlanOutcome,
 } from "simetra/schema"
 import {
   readReferenceDomain,
@@ -115,9 +116,12 @@ async function run(sql: readonly string[], role?: string): Promise<void> {
   }
 }
 
+const hintOf = (refused: PlanOutcome): string =>
+  fromEngine(refused.diagnostics.find((d) => d.code === CODE)!).hint ?? ""
+
 /** Команди, як їх копіює оператор: рядки підказки, що є SQL. */
-const commandsOf = (hint: string) =>
-  hint
+const commandsOf = (refused: PlanOutcome) =>
+  hintOf(refused)
     .split("\n")
     .filter((line) => line.endsWith(";"))
     .map((line) =>
@@ -281,14 +285,43 @@ describe("every way out leads to a plan that passes", () => {
       expect(reasons(String(params(refused, CODE)[0]!.objects))).toEqual([
         exit.because,
       ])
-      const commands = commandsOf(
-        fromEngine(refused.diagnostics.find((d) => d.code === CODE)!).hint ?? ""
-      )
+      const commands = commandsOf(refused)
       if (exit.words === undefined) expect(commands).not.toEqual([])
       await run(exit.words === undefined ? commands : [exit.words], exit.as)
       expect((await plan(ownerLoginOf(url), model)).status).toBe("unchanged")
     })
   )
+
+  // Без порад підказки `REVOKE` тут відмовляє, а сам `CASCADE` забрав би право
+  // в іншої програми
+  it("a grant the role passed on: the other role keeps the right", () =>
+    withOps(
+      `${closed()} GRANT USAGE ON SCHEMA ${OPS} TO ${SESSION_OWNER};
+       ${grant(`${SESSION_OWNER} WITH GRANT OPTION`)}`,
+      async () => {
+        await run([grant(PROGRAM)], SESSION_OWNER)
+        const refused = await plan(ownerLoginOf(url), model)
+        expect(errors(refused)).toEqual([CODE])
+        expect(hintOf(refused)).toContain("CASCADE")
+        const [revoke, ...rest] = commandsOf(refused)
+        expect(rest).toEqual([])
+        await expect(run([revoke!], STRANGER)).rejects.toThrow(
+          "dependent privileges exist"
+        )
+        await run(
+          [grant(PROGRAM), revoke!.replace(/;$/, " CASCADE;")],
+          STRANGER
+        )
+        expect(
+          await query(
+            asSuperuser(url),
+            `SELECT has_function_privilege('${PROGRAM}', oid, 'EXECUTE') AS kept
+             FROM pg_proc WHERE pronamespace = '${OPS}'::regnamespace`
+          )
+        ).toEqual([{ kept: true }])
+        expect((await plan(ownerLoginOf(url), model)).status).toBe("unchanged")
+      }
+    ))
 
   it("a function moved into the folder", async () => {
     const definition =

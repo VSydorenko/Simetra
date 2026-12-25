@@ -32,8 +32,8 @@ const FOREIGN_EXECUTE_EXITS: readonly {
   },
   {
     param: "grants",
-    en: "For a right through a grant, revoke that grant",
-    uk: "Право через грант: відкличте саме його",
+    en: "For a right through a grant, revoke that grant. If Postgres answers that dependent privileges exist, the role passed the right on: first grant EXECUTE to those other roles as the owner of the function, then run the REVOKE with CASCADE",
+    uk: "Право через грант: відкличте саме його. Якщо Postgres відповідає dependent privileges exist, роль передала право далі: спершу дайте EXECUTE тим іншим ролям від власника функції, потім виконайте REVOKE з CASCADE",
   },
   {
     param: "memberships",
@@ -57,8 +57,8 @@ const FOREIGN_EXECUTE_EXITS: readonly {
   },
   {
     param: "underived",
-    en: "The platform could not tell where the right comes from. Move these functions into the folder and report it, this is a defect of the platform",
-    uk: "Платформа не вивела, звідки взялося право. Перенесіть ці функції в теку й повідомте про це, це вада платформи",
+    en: "The platform could not tell where the right comes from. Move the functions the compiler accepts into the folder and report it, this is a defect of the platform",
+    uk: "Платформа не вивела, звідки взялося право. Перенесіть у теку функції, які приймає компілятор, і повідомте про це, це вада платформи",
   },
   {
     param: "ranges",
@@ -6564,12 +6564,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: (p) =>
         [
-          "No role that runs SQL of the folder may execute a function outside it, and no range or operator may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. Any function can be moved into the folder. A function nobody needs is removed by its owner, the owner of its schema or a superuser. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
+          "No role that runs SQL of the folder, except an external one, may execute a function outside it, and no range or operator may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. A function that the compiler accepts (LANGUAGE sql or plpgsql, only allowed statements in the body) can be moved into the folder. A function nobody needs is removed by its owner, the owner of its schema or a superuser. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
           ...foreignExecuteExits(p, "en"),
         ].join("\n"),
       uk: (p) =>
         [
-          "Жодна роль, під якою йде SQL теки, не може виконувати функцію поза текою, а діапазон чи оператор — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. Будь-яку функцію можна перенести в теку. Непотрібну функцію видаляє її власник, власник її схеми або суперкористувач. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
+          "Жодна роль, під якою йде SQL теки, крім зовнішньої, не може виконувати функцію поза текою, а діапазон чи оператор — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. У теку можна перенести функцію, яку приймає компілятор (мова sql або plpgsql, у тілі лише дозволені оператори). Непотрібну функцію видаляє її власник, власник її схеми або суперкористувач. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
           ...foreignExecuteExits(p, "uk"),
         ].join("\n"),
     },
