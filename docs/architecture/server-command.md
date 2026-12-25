@@ -508,6 +508,9 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 **`command.forbidden`.** Причини ядра й запобіжників — [Права](rights.md)
 «Політики запису й ядро команди».
 
+- Відмова на фазі запису називає операцію цієї фази в `operation`. Операція виклику
+  може мати фази інших дій: позначка й зміна проведеного документа вимагають і
+  `unpost`.
 - `42501` без `MESSAGE` ядра — `reason: "rls"`, зокрема `rights.forbidden`
   запобіжника виклику. Таблиці відмова не називає.
 - На `COMMIT` фази немає, тож `object` є, лише коли `TABLE` однозначно збігається з
@@ -584,7 +587,8 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 - `command.unauthenticated` — крім випадків «Сесія команди», службові claims у
   забороненому складі й ключ сесії, що помер, поки функція ключів чекала замка.
   `reason: "session-changed"` — [data-read.md](data-read.md) «Конверт і обробник».
-- `command.rejected` — `ctx.reject` або сховище файлів. Відмова сховища —
+- `command.rejected` — `ctx.reject` або сховище файлів. Відмова хука називає
+  операцію його фази в `operation`. Відмова сховища —
   `storage.<причина>` з `STORAGE_REASONS`
   (`packages/simetra/src/model/runtime/storage.ts`); чужий `DETAIL` —
   `command.internal`.
