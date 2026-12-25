@@ -42,17 +42,20 @@ describe("показ DateTime у поясі проєкту", () => {
 })
 
 describe("DateTime без CatalogProvider", () => {
+  const value = "2026-07-15T10:00:00Z"
   it.each([
-    ["показ", FieldView, "2026-07-15T10:00:00Z"],
-    ["показ порожнього", FieldView, null],
-    ["поле", FieldEditor, "2026-07-15T10:00:00Z"],
-  ])("%s — помилка з кодом", (_, component, value) => {
+    ["показ", createElement(FieldView, { attribute: AT, value })],
+    [
+      "показ порожнього",
+      createElement(FieldView, { attribute: AT, value: null }),
+    ],
+    [
+      "поле",
+      createElement(FieldEditor, { attribute: AT, value, onChange: () => {} }),
+    ],
+  ])("%s — помилка з кодом", (_, element) => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {})
-    expect(() =>
-      render(
-        createElement(component, { attribute: AT, value, onChange: () => {} })
-      )
-    ).toThrow(/\(ui\.time-zone-missing\)$/)
+    expect(() => render(element)).toThrow(/\(ui\.time-zone-missing\)$/)
     spy.mockRestore()
   })
 })
@@ -345,7 +348,7 @@ describe("назва поясу біля поля", () => {
         return this.zone === "America/New_York" && other.zone === "US/Eastern"
       }
     }
-    Intl.DateTimeFormat = KeptNames as typeof DateTimeFormat
+    Intl.DateTimeFormat = KeptNames as unknown as typeof DateTimeFormat
     vi.stubGlobal("Temporal", { ZonedDateTime })
     try {
       expect(note("US/Eastern")).toBeNull()
