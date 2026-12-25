@@ -283,7 +283,8 @@ const withOps = async (setup: string, fn: () => Promise<void>) => {
   } finally {
     await query(
       asSuperuser(url),
-      `DROP SCHEMA ${OPS} CASCADE; DROP FUNCTION IF EXISTS public.${FN}(integer)`
+      `DROP SCHEMA ${OPS} CASCADE; DROP FUNCTION IF EXISTS public.${FN}(integer);
+       REVOKE ${GROUP} FROM ${SESSION_OWNER} CASCADE`
     )
   }
 }
@@ -335,6 +336,31 @@ describe("every way out leads to a plan that passes", () => {
              FROM pg_proc WHERE pronamespace = '${OPS}'::regnamespace`
           )
         ).toEqual([{ kept: true }])
+        expect((await plan(ownerLoginOf(url), model)).status).toBe("unchanged")
+      }
+    ))
+
+  // Повний `REVOKE` членства тут відмовляє: від нього залежить передане далі
+  it("a membership the role passed on: the other role stays a member", () =>
+    withOps(
+      `${closed()} ${grant(GROUP)}
+       GRANT ${GROUP} TO ${SESSION_OWNER} WITH ADMIN TRUE, INHERIT TRUE;`,
+      async () => {
+        await run([`GRANT ${GROUP} TO ${PROGRAM}`], SESSION_OWNER)
+        const refused = await plan(ownerLoginOf(url), model)
+        expect(errors(refused)).toEqual([CODE])
+        await run(commandsOf(refused))
+        expect(
+          await query(
+            asSuperuser(url),
+            `SELECT member::regrole::text AS member, admin_option, inherit_option
+             FROM pg_auth_members WHERE roleid = '${GROUP}'::regrole
+             ORDER BY admin_option`
+          )
+        ).toEqual([
+          { member: PROGRAM, admin_option: false, inherit_option: true },
+          { member: SESSION_OWNER, admin_option: true, inherit_option: false },
+        ])
         expect((await plan(ownerLoginOf(url), model)).status).toBe("unchanged")
       }
     ))

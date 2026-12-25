@@ -19,7 +19,8 @@ the right.
 | --- | --- |
 | a function the compiler accepts: `LANGUAGE sql` or `plpgsql`, only allowed statements in the body | move it into the folder |
 | right through `PUBLIC` | first `GRANT EXECUTE` to the role of the program that needs the function, then `REVOKE` it from `PUBLIC` |
-| right through a grant or a membership | revoke that one; `pg_database_owner` has an implicit member that cannot be revoked, so revoke the grant to it |
+| right through a grant | revoke that one; `pg_database_owner` has an implicit member that cannot be revoked, so revoke the grant to it |
+| right through a membership | `REVOKE INHERIT OPTION FOR` that membership; the membership itself stays |
 | the role owns the function | a superuser gives it another owner: not a listed role, without `SUPERUSER` and `BYPASSRLS`, and no listed role becomes its member. Do not revoke `EXECUTE` from the owner: it could no longer replace its function. A `SECURITY DEFINER` function then runs with the rights of the new owner |
 | the role is a superuser | apply as a role without `SUPERUSER` that owns the objects of the folder |
 | a function nobody needs | its owner, the owner of its schema or a superuser removes it |

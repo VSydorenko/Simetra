@@ -68,7 +68,10 @@ describe("foreignExecuteDiagnostic", () => {
     [
       "a membership",
       fn({ source: "membership", via: "staff", grantor: "admin" }),
-      { memberships: "REVOKE staff FROM app GRANTED BY admin;" },
+      {
+        memberships:
+          "REVOKE INHERIT OPTION FOR staff FROM app GRANTED BY admin;",
+      },
     ],
     [
       "a grant to pg_database_owner",

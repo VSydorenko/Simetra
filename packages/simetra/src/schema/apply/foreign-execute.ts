@@ -269,9 +269,11 @@ export function foreignExecuteDiagnostic(
         .filter((r) => r.owner !== "pg_database_owner")
         .map((r) => revokeSql(r, "pg_database_owner")),
     ]),
+    // Повний `REVOKE` відмовив би, коли роль передала членство далі
     memberships: block(
       of("membership").map(
-        (r) => `REVOKE ${r.via} FROM ${r.subject} GRANTED BY ${r.grantor};`
+        (r) =>
+          `REVOKE INHERIT OPTION FOR ${r.via} FROM ${r.subject} GRANTED BY ${r.grantor};`
       )
     ),
     owners: block(

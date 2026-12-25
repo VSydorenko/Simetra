@@ -37,8 +37,8 @@ const FOREIGN_EXECUTE_EXITS: readonly {
   },
   {
     param: "memberships",
-    en: "For a right through a membership, revoke that membership, as its grantor or a superuser",
-    uk: "Право через членство: відкличте саме його, від того, хто його дав, або від суперкористувача",
+    en: "For a right through a membership, revoke its INHERIT option, as its grantor or a superuser; the membership itself stays",
+    uk: "Право через членство: зніміть з нього успадкування (INHERIT), від того, хто його дав, або від суперкористувача; саме членство лишається",
   },
   {
     param: "owners",
@@ -77,8 +77,8 @@ const FOREIGN_EXECUTE_EXITS: readonly {
   },
   {
     param: "manual",
-    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE (for PUBLIC, first grant it to the role of the program that needs the function) or the membership, give the function another owner, set RESTRICT and JOIN of the operator to NONE, or drop the cast",
-    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE (для PUBLIC спершу дайте його ролі програми, якій функція потрібна) чи членство, передайте функцію іншому власнику, поставте RESTRICT і JOIN оператора в NONE або видаліть приведення",
+    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE (for PUBLIC, first grant it to the role of the program that needs the function) or the INHERIT option of the membership, give the function another owner, set RESTRICT and JOIN of the operator to NONE, or drop the cast",
+    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE (для PUBLIC спершу дайте його ролі програми, якій функція потрібна) чи успадкування членства, передайте функцію іншому власнику, поставте RESTRICT і JOIN оператора в NONE або видаліть приведення",
   },
 ]
 
