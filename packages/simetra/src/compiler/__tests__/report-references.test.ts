@@ -324,6 +324,18 @@ describe("unknown names in a report", () => {
     ])
   })
 
+  it("a source of a kind without dimensions gets no diagnostics per name", async () => {
+    // Причина одна — вид джерела; відмова на кожному імені її ховала б.
+    const { diagnostics } = await compile(
+      stockReportFiles((r) => {
+        r.sources[0]!.object = { kind: "Catalog", name: "Organization" }
+      })
+    )
+    const codes = diagnostics.map((d) => d.code)
+    expect(codes).not.toContain("report.name-unknown")
+    expect(codes).not.toContain("report.field-unknown")
+  })
+
   it("a formula that does not parse hides no other name", async () => {
     const broken = (r: StockReport) => {
       r.measures[3]!.formula = "opening + (sum(a.b)"
@@ -415,9 +427,10 @@ describe("canonical form of a report", () => {
     const files = stockReportFiles()
     const before = await fragment(files)
     const dimension = { ...STOCK, element: ["warehouse"] }
-    expect(await fragment(await renamed(files, dimension, "depot"))).toEqual(
-      before
-    )
+    const after = await renamed(files, dimension, "depot")
+    // Без каскаду форма була б та сама лише тому, що файл не змінився.
+    expect(reportIn(after).fields[0]!.from.stock).toBe("depot")
+    expect(await fragment(after)).toEqual(before)
   })
 
   it("spaces of a formula do not change the hash", async () => {
