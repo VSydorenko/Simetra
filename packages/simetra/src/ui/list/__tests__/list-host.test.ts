@@ -989,6 +989,34 @@ describe("ListRow — стани мутації", () => {
     )
   })
 
+  it("посилання на ціль із числовим номером показує номер, а не ключ", () => {
+    const numbered = {
+      ...target,
+      attributes: [
+        {
+          ...task.attributes[1]!,
+          name: "number",
+          column: "number",
+          type: "BigInt" as const,
+        },
+      ],
+      presentation: { attribute: "number" },
+    }
+    const row = render(
+      createElement(ListRow, {
+        row: synced({
+          refs: { owner: { ...refs.owner, values: { number: 42n } } },
+        }),
+        index: 0,
+        columns,
+        catalog: catalogIndex([withOwner, numbered]),
+        onOpen: vi.fn(),
+        onRemove: vi.fn(),
+      })
+    ).container
+    expect(row.querySelector('[data-field="owner"]')?.textContent).toBe("42")
+  })
+
   it.each(["pending", "conflict"] as const)(
     "stale: true на %s — назва стану мутації й підказка застарілості",
     (state) => {

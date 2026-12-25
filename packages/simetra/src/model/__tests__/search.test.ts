@@ -64,6 +64,25 @@ describe("search schema", () => {
   })
 })
 
+describe("mainAttribute", () => {
+  const of = (input: Record<string, unknown> = {}) =>
+    KIND_REGISTRY.Catalog.mainAttribute?.(catalog(input))
+
+  it("catalog: the standard attribute of mainPresentation, if it has one", () => {
+    expect(of()).toBe("description")
+    expect(of({ mainPresentation: "Code" })).toBe("code")
+    expect(of({ descriptionLength: 0 })).toBeUndefined()
+    expect(of({ mainPresentation: "Code", numbering: false })).toBeUndefined()
+  })
+
+  it("document: the number; other kinds: none", () => {
+    const doc = documentSchema.parse({ kind: "Document", name: "Doc" })
+    expect(KIND_REGISTRY.Document.mainAttribute?.(doc)).toBe("number")
+    expect(KIND_REGISTRY.CustomTable.mainAttribute).toBeUndefined()
+    expect(KIND_REGISTRY.Enumeration.mainAttribute).toBeUndefined()
+  })
+})
+
 describe("effectiveSearch", () => {
   it("catalog defaults to the mainPresentation attribute, mode contains", () => {
     expect(effectiveSearch("Catalog", catalog())).toEqual({
