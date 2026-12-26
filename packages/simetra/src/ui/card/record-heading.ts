@@ -1,4 +1,9 @@
-import { createElement, type ReactElement, type ReactNode } from "react"
+import {
+  createElement,
+  useCallback,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 import type { CatalogEntry } from "simetra/model"
 import type { FormState } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
@@ -8,15 +13,23 @@ import { DELETION_MARK, MarkText, flagsOf } from "../record-flags"
 import { markOf } from "./mark-deletion"
 import { postingColumns } from "./posting"
 
-/** The object in the singular: the declared name of one record, else its title. */
-export function useSingularTitle(entry: CatalogEntry): string {
+/**
+ * The object in the singular: the declared name of one record, else its title.
+ * The function is stable.
+ */
+export function useSingularTitles(): (entry: CatalogEntry) => string {
   const { title } = useTexts()
   const { presentationById } = useCatalogIndex()
-  const key = `catalog.${entry.kind}.${entry.name}`
-  return title(
-    `${key}.$singular`,
-    presentationById.get(entry.id)?.singularTitle,
-    title(key, entry.title, entry.name)
+  return useCallback(
+    (entry) => {
+      const key = `catalog.${entry.kind}.${entry.name}`
+      return title(
+        `${key}.$singular`,
+        presentationById.get(entry.id)?.singularTitle,
+        title(key, entry.title, entry.name)
+      )
+    },
+    [title, presentationById]
   )
 }
 

@@ -24,6 +24,7 @@ import { errorCodeOf } from "simetra/ui/model"
 import type { Frame } from "./define"
 import { usePlace, useSections } from "./hooks"
 import { FrameLink, SectionList } from "./links"
+import { OpenPages } from "./record-items"
 import { DIALOG, KEPT_BESIDE_MENU } from "./outside"
 
 /** The user the application names in the frame. */
@@ -161,6 +162,7 @@ export function FrameMenu(props: FrameMenuProps): ReactElement {
           })
         )
       ),
+      createElement(OpenPages, { frame }),
       createElement(UserRow, props)
     )
   )

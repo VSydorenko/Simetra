@@ -2612,6 +2612,119 @@
     margin-inline-start: calc(var(--spacing) * -2);
   }
 
+  /* Головна: нещодавні й розділи поруч */
+  .simetra-frame-start {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: calc(var(--spacing) * 5) calc(var(--spacing) * 10);
+    align-items: start;
+  }
+
+  .simetra-frame-recent {
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--leading-text);
+  }
+
+  .simetra-frame-recent .simetra-frame-section__title {
+    margin-bottom: calc(var(--spacing) * 2.5);
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .simetra-frame-recent__empty {
+    margin: 0;
+    color: var(--color-text-tertiary);
+  }
+
+  .simetra-frame-recent__items {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .simetra-frame-recent__items > li {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .simetra-frame-recent__items .simetra-frame-item {
+    flex: 1;
+    min-width: 0;
+    height: var(--spacing-row);
+  }
+
+  .simetra-frame-item__text {
+    flex: 1;
+  }
+
+  .simetra-frame-item > .simetra-frame-item__over {
+    flex: none;
+    color: var(--color-text-tertiary);
+    font-weight: var(--font-weight-normal);
+  }
+
+  .simetra-frame-item[data-title]:not([data-title="named"]) {
+    color: var(--color-text-tertiary);
+  }
+
+  .simetra-frame-item__remove > .simetra-button {
+    width: var(--spacing-control-xs);
+    height: var(--spacing-control-xs);
+    min-height: 0;
+    padding: 0;
+  }
+
+  /* Відкриті сторінки: внизу меню, із власною прокруткою */
+  .simetra-frame-open {
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
+    max-height: 34%;
+    padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2);
+    overflow: auto;
+    border-top: 1px solid var(--color-line);
+  }
+
+  .simetra-frame-menu .simetra-frame-open > .simetra-frame-section__title {
+    margin-top: calc(var(--spacing) * 1.5);
+  }
+
+  .simetra-frame-open__item {
+    position: relative;
+  }
+
+  .simetra-frame-open__item > .simetra-frame-item__remove {
+    position: absolute;
+    top: 50%;
+    inset-inline-end: var(--spacing);
+    transform: translateY(-50%);
+  }
+
+  .simetra-frame-open__item > .simetra-frame-item {
+    padding-inline-end: calc(var(--spacing) * 7);
+  }
+
+  /* Мишею «закрити» видно на своєму рядку; на дотик і з клавіатури — завжди */
+  @media (hover: hover) {
+    .simetra-frame-open__item:not(:hover, :focus-within)
+      > .simetra-frame-item__remove {
+      opacity: 0;
+    }
+
+    .simetra-frame-open__item:not(:hover, :focus-within) > .simetra-frame-item {
+      padding-inline-end: calc(var(--spacing) * 2);
+    }
+  }
+
+  @media (max-width: 760px) {
+    .simetra-frame-start {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
   /*
    * Згорнуте меню: лише іконки. Текст лишається для диктора, тож його сховано з
    * очей, а не з розмітки.
@@ -2634,6 +2747,11 @@
       & .simetra-frame-item,
       & .simetra-menu__wide {
         justify-content: center;
+        padding-inline: 0;
+      }
+
+      & .simetra-frame-item__remove {
+        display: none;
       }
 
       & .simetra-frame-menu__name,

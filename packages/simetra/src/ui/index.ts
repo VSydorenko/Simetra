@@ -33,6 +33,7 @@ export {
   useObjectScope,
   type SelectedScope,
 } from "./selected-scope"
+export { useSingularTitles } from "./card/record-heading"
 export { useCardTitle } from "./card/card-title"
 export { useRecordTitles, type RecordTitle } from "./record-title"
 export { LiveUpdatesNotice } from "./live-updates-notice"

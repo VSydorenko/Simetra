@@ -150,6 +150,13 @@ describe("the lists of records", () => {
     expect(read).toHaveLength(20)
     expect(read[0]).toEqual(page)
     expect(read[1]!.key).toBe("n0")
+    localStorage.setItem(
+      `simetra:recentRecords:${A}`,
+      JSON.stringify({ format: 1, value: [{ ...page, name: "Secret" }] })
+    )
+    expect(createDeviceStore(window, A).read("recentRecords")).toEqual([
+      { object: page.object, key: page.key },
+    ])
   })
 })
 

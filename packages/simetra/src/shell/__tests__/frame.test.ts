@@ -39,7 +39,10 @@ import {
 } from "./frame.support"
 import { harness } from "./support"
 
-beforeEach(() => void vi.spyOn(window, "scrollTo").mockReturnValue())
+beforeEach(() => {
+  localStorage.clear()
+  vi.spyOn(window, "scrollTo").mockReturnValue()
+})
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
@@ -212,7 +215,7 @@ describe("the place and the current item", () => {
     const o = await framed({ initial })
     expect(
       o
-        .all('[data-region="frame-menu"] a[aria-current]')
+        .all(".simetra-frame-menu__sections a[aria-current]")
         .map((a) => [a.textContent, a.getAttribute("aria-current")])
     ).toEqual(current)
     const bar = o.one('[data-region="frame-bar"] .simetra-frame-bar__place')!
@@ -221,7 +224,12 @@ describe("the place and the current item", () => {
   })
 
   it("the name in the bar is read by the card alone and goes with the row", async () => {
-    const o = await framed({ initial: `/tasks/${key(1)}` })
+    // Лише смуга: «Відкриті» в меню мають власний вигляд.
+    const o = await framed({
+      initial: `/tasks/${key(1)}`,
+      frame: (frame, page) =>
+        createElement(Fragment, null, createElement(FrameBar, { frame }), page),
+    })
     const here = () => o.one(".simetra-frame-bar__here")?.textContent
     expect(here()).toBe("t1")
     // Смуга читає вигляд самої картки: без рамки їх стільки ж.
