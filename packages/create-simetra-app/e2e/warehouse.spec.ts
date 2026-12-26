@@ -1,6 +1,7 @@
 // Приклад «Склад» у браузері: від меню до збереженої накладної з рядками.
 // Рухи й відмову за залишком у базі доводить `template/test/warehouse.db.test.ts`.
 import { randomUUID } from "node:crypto"
+import type { Page } from "@playwright/test"
 import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
 import { contextWithCookie } from "./browser"
 import { expect, test, type App } from "./fixtures"
@@ -18,6 +19,28 @@ const change = (app: App, step: typeof grantRole) =>
 test.beforeAll(({ app }) => change(app, grantRole))
 test.afterAll(({ app }) => change(app, revokeRole))
 
+/** Дата й рядки в картці нової накладної. */
+async function enter(
+  page: Page,
+  lines: readonly (readonly [product: string, quantity: string])[]
+) {
+  await page.getByRole("textbox", { name: "date" }).click()
+  await page.keyboard.type("12252026")
+  await page.keyboard.press("Tab")
+  await page.keyboard.type("0900AM")
+  for (const [i, [product, quantity]] of lines.entries()) {
+    await page.locator('[data-do="addLine"]').click()
+    // Доступна назва поля рядка — назва колонки й номер рядка
+    const field = page.getByRole("combobox", { name: `Product ${i + 1}` })
+    await field.fill(product)
+    await page.getByRole("option", { name: product, exact: true }).click()
+    await expect(field).toHaveValue(product)
+    await page
+      .getByRole("textbox", { name: `Quantity ${i + 1}` })
+      .fill(quantity)
+  }
+}
+
 test("a receipt with two lines is created from the menu and shown in the list", async ({
   app,
   browser,
@@ -31,24 +54,10 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await page.locator('[data-action="create"]').click()
     await expect(page).toHaveURL(`${app.origin}/goods-receipts/new`)
 
-    await page.getByRole("textbox", { name: "date" }).click()
-    await page.keyboard.type("12252026")
-    await page.keyboard.press("Tab")
-    await page.keyboard.type("0900AM")
-    for (const [place, product, quantity] of [
-      [1, "Product 3", "3"],
-      [2, "Product 4", "2.5"],
-    ] as const) {
-      await page.locator('[data-do="addLine"]').click()
-      // Доступна назва поля рядка — назва колонки й номер рядка
-      const field = page.getByRole("combobox", { name: `Product ${place}` })
-      await field.fill(product)
-      await page.getByRole("option", { name: product, exact: true }).click()
-      await expect(field).toHaveValue(product)
-      await page
-        .getByRole("textbox", { name: `Quantity ${place}` })
-        .fill(quantity)
-    }
+    await enter(page, [
+      ["Product 3", "3"],
+      ["Product 4", "2.5"],
+    ])
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect(page).toHaveURL(/\/goods-receipts\/[0-9a-f-]{36}$/)
 
@@ -168,6 +177,67 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     )
     await expect(posted).toContainText("Posted")
     expect(await stock()).toEqual(["Expense 5", "Receipt 5"])
+  } finally {
+    await context.close()
+  }
+})
+
+test("a new issue is saved and posted by one press, after its shortage is read and corrected", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const product = randomUUID()
+  const receipt = randomUUID()
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Catalog", name: "Product" },
+    id: product,
+    values: { description: "Nut" },
+  })
+  const object = { kind: "Document", name: "GoodsReceipt" } as const
+  await runtime.run(claims, [
+    {
+      action: "create",
+      object,
+      id: receipt,
+      values: { date: "2026-12-25T09:00:00Z" },
+      tabularSections: {
+        lines: [{ ref: randomUUID(), product, quantity: "5" }],
+      },
+    },
+    { action: "post", object, id: receipt },
+  ])
+  const issues = () =>
+    app.query(
+      "SELECT i.id, i.posted, l.quantity::float8 AS quantity FROM app.goods_issue i JOIN app.goods_issue_lines l ON l.parent_id = i.id WHERE l.product_id = $1",
+      [product]
+    )
+
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.goto(`${app.origin}/goods-issues`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.locator('[data-action="create"]').click()
+    await enter(page, [["Nut", "8"]])
+    const post = page.getByRole("button", { name: "Save and post" })
+    await post.click()
+    await expect(page.locator("[data-shortage]")).toContainText("Nut")
+    // Відмова не лишила документа, а введене — на місці
+    expect(await issues()).toEqual([])
+    const quantity = page.getByRole("textbox", { name: "Quantity 1" })
+    await expect(quantity).toHaveValue("8")
+
+    await quantity.fill("5")
+    await post.click()
+    // Далі це звичайна картка за своєю адресою
+    await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
+    await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
+    const id = page.url().split("/").at(-1)!
+    expect(await issues()).toEqual([{ id, posted: true, quantity: 5 }])
+    await page.getByRole("link", { name: "Goods issues" }).click()
+    await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible()
   } finally {
     await context.close()
   }

@@ -425,13 +425,15 @@ interface ItemProps {
   card: UseRowResult
   draft: FormState
   acts: CardActs
-  /** Only for the saved row of an object with posting. */
+  /** Only for an object with posting. */
   posting: PostingRights | undefined
 }
 
 /** «Post» stands on the card: it is then the main button instead of «Save». */
 const offersPost = ({ draft, posting }: ItemProps) =>
-  posting !== undefined && posting.post !== "denied" && draft.posted === false
+  posting !== undefined &&
+  posting.post !== "denied" &&
+  (draft.posted === false || draft.stage === "new")
 
 const item = (messageKey: MessageKey, props: ButtonProps) =>
   createElement(Button, props, createElement(Text, { messageKey }))
@@ -482,13 +484,18 @@ const ITEMS = {
     const { card, draft, acts, posting } = props
     return card.isStale || !offersPost(props)
       ? null
-      : item(draft.edited.size > 0 ? "action.saveAndPost" : "action.post", {
-          variant: "primary",
-          busy: draft.state === "saving" && draft.action === "post",
-          onClick: acts.post,
-          disabled:
-            acts.post === undefined || posting?.post === "awaiting-snapshot",
-        })
+      : item(
+          draft.edited.size > 0 || isNew(draft)
+            ? "action.saveAndPost"
+            : "action.post",
+          {
+            variant: "primary",
+            busy: draft.state === "saving" && draft.action === "post",
+            onClick: acts.post,
+            disabled:
+              acts.post === undefined || posting?.post === "awaiting-snapshot",
+          }
+        )
   },
   unpost: ({ card, draft, acts, posting }: ItemProps) =>
     card.isStale ||
@@ -573,7 +580,7 @@ export const CARD_STATES = {
 
 /** What the card of a new record offers in each stage before its row is read. */
 export const NEW_CARD_STAGES = {
-  new: ["save", "cancel"],
+  new: ["post", "save", "cancel"],
   checking: ["reread"],
   final: ["dismiss", "openList"],
 } satisfies Record<
@@ -631,7 +638,8 @@ function Actions(
 function newRecordKey(draft: FormState): MessageKey | undefined {
   if (draft.state === "purged") return undefined
   if (draft.state === "hidden") return "state.hidden"
-  if (draft.state === "saving") return "state.pending"
+  if (draft.state === "saving")
+    return ACTION_TEXTS[draft.action ?? "save"] ?? "state.pending"
   if (draft.stage === "new")
     return draft.state === "failed" ? "state.failed" : undefined
   if (draft.stage === "final") {
@@ -888,22 +896,26 @@ function CardBody(props: CardHostProps): ReactElement {
     { object, id, ...query },
     canBePosted(entry) ? postingColumns(entry) : undefined
   )
-  const screen = { object, id, card, draft, form }
-  // Права питає лише документ, що проводиться: решті карток знімок не потрібен.
-  return canBePosted(entry)
-    ? createElement(DocumentScreen, screen)
-    : createElement(CardScreen, screen)
+  return createElement(RecordScreen, { object, id, card, draft, form })
 }
 
-/** {@link CardScreen} of an object with posting: with the rights of its actions. */
-function DocumentScreen(
-  props: Parameters<typeof CardScreen>[0] & { id: string }
-): ReactElement {
+type ScreenProps = Omit<Parameters<typeof CardScreen>[0], "posting">
+
+/** {@link CardScreen} with the rights of the posting, when the object has it. */
+export function RecordScreen(props: ScreenProps): ReactElement {
+  // Права питає лише документ, що проводиться: решті карток знімок не потрібен.
+  return createElement(
+    canBePosted(useCatalogEntry(props.object)) ? DocumentScreen : CardScreen,
+    props
+  )
+}
+
+function DocumentScreen(props: ScreenProps): ReactElement {
   const { object, id, draft } = props
   const entry = useCatalogEntry(object)
   const posting = usePostingRights(
     object,
-    rowScopeOf(entry, id, draft.shown?.values ?? {})
+    rowScopeOf(entry, id ?? "", draft.values)
   )
   return createElement(CardScreen, { ...props, posting })
 }
@@ -922,7 +934,7 @@ export function CardScreen(props: {
   scope?: ReactElement
   /** Gets the element of the card. */
   place?: RefObject<HTMLDivElement | null>
-  /** The rights of the posting, for the saved row of an object with it. */
+  /** The rights of the posting, for an object with it. */
   posting?: PostingRights
 }): ReactElement {
   const { object, id, card, draft, form, posting } = props
