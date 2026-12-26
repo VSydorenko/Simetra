@@ -31,6 +31,7 @@ import {
   RefView,
   cardFields,
   isEditableType,
+  requiredFor,
   type FieldColumn,
   type HostTarget,
   type RowScope,
@@ -47,9 +48,11 @@ import {
   SectionTable,
   cellProps,
   columnId,
+  requiredId,
   useColumnTitles,
   useLineTargets,
   type ColumnTitles,
+  type RequiredColumns,
 } from "./section-frame"
 import { ValueBox } from "./value-box"
 
@@ -137,6 +140,7 @@ interface LineProps {
   /** How the line differs from the one on the server, in a conflict. */
   mark: LineMark | undefined
   titles: ColumnTitles
+  required: RequiredColumns
 }
 
 const NO_TARGETS: LineProps["targets"] = {}
@@ -155,6 +159,7 @@ const sameLine = (before: LineProps, after: LineProps) =>
 const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, last } = props
   const { errors, blocked, rowScope, targets, acts, mark, titles } = props
+  const { required } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
   const act = (
@@ -200,7 +205,8 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         {
           ...cellProps(column),
           role: "cell",
-          "data-label": titles[name],
+          "data-label":
+            required[name] === undefined ? titles[name] : `${titles[name]} *`,
           "data-differs": mark?.fields.has(name) ? "" : undefined,
         },
         createElement(
@@ -211,7 +217,14 @@ const Line = memo(function Line(props: LineProps): ReactElement {
                 id: `${id}-${name}`,
                 name: `${section}.${line.key}.${name}`,
                 "aria-labelledby": `${columnId(headingId, column)} ${id}`,
-                "aria-describedby": error === undefined ? undefined : errorId,
+                "aria-describedby":
+                  [
+                    ...(error === undefined ? [] : [errorId]),
+                    ...(required[name] === undefined
+                      ? []
+                      : [requiredId(headingId, column)]),
+                  ].join(" ") || undefined,
+                "aria-required": required[name] === "save" || undefined,
                 "aria-invalid": error === undefined ? undefined : true,
                 attribute,
                 value,
@@ -333,6 +346,15 @@ export function LinesTable(props: {
   )
   const targetOf = useLineTargets(columns, lines)
   const titles = useColumnTitles(object, section, columns)
+  const required = useMemo<RequiredColumns>(
+    () =>
+      Object.fromEntries(
+        columns
+          .filter(({ name }) => editable.has(name))
+          .map(({ name, attribute }) => [name, requiredFor(attribute)])
+      ),
+    [columns, editable]
+  )
 
   const now = useRef({ change, lines, name: section.name })
   useLayoutEffect(() => {
@@ -511,7 +533,7 @@ export function LinesTable(props: {
     createElement(
       SectionTable,
       {
-        ...{ object, section, headingId, columns, entry: true },
+        ...{ object, section, headingId, columns, entry: true, required },
         controls:
           blocked === undefined && lines.length > 0 && editable.size > 0,
       },
@@ -528,6 +550,7 @@ export function LinesTable(props: {
           errors: lineErrors[line.key],
           mark: marks?.get(line.key),
           titles,
+          required,
           blocked: blocked !== undefined,
           rowScope,
           targets: targetsOf(columns, (column) =>

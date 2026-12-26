@@ -42,6 +42,7 @@ export function NumberInput({
   attribute,
   value,
   onChange,
+  onLeave,
   ...input
 }: Omit<
   ComponentProps<typeof TextInput>,
@@ -50,6 +51,8 @@ export function NumberInput({
   attribute: ValueAttribute
   value: unknown
   onChange(text: string): void
+  /** The person typed `text` and went on. */
+  onLeave?(text: string): void
 }): ReactElement {
   const options = useTextOptions()
   const [typed, setTyped] = useState<Typed>()
@@ -114,7 +117,11 @@ export function NumberInput({
     inputMode: "decimal",
     // `maxLength` перевіряє кодек: атрибут input обрізав би вставку мовчки.
     value: shown,
-    onBlur: () => setTyped(undefined),
+    onBlur: () => {
+      // Межі судять віддане, а не кожну цифру: «0» на шляху до «0,5» — ще ні.
+      if (typed !== undefined) onLeave?.(String(typed.value))
+      setTyped(undefined)
+    },
     // Пробіл між розрядами ділив би число на «слова».
     onDoubleClick: ({ currentTarget }) => currentTarget.select(),
     onChange: ({ target }: ChangeEvent<HTMLInputElement>) => {

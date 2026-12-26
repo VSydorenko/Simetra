@@ -15,7 +15,14 @@ export function RefusalText(props: {
 }) {
   const { key, params } = consequenceText(props.error)
   // Відмову вводу дає саме поле: порад команди вона не потребує.
-  return useTexts().message(inputRefusalText(props.error) ?? key, params)
+  const { message } = useTexts()
+  const own = inputRefusalText(props.error)
+  if (own === undefined) return message(key, params)
+  // Межу числа каже саме поле.
+  const { detail } = props.error as { readonly detail?: string }
+  return detail === undefined
+    ? message(own, params)
+    : `${message(own)} ${detail}.`
 }
 
 /**

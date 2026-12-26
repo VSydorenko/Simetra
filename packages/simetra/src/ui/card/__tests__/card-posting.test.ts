@@ -239,3 +239,28 @@ it.each([
     expect(fake.row(TASK, K)!.values).toMatchObject({ posted })
   }
 )
+
+// Без товару накладну зберегти можна, провести — ні: це дві різні позначки.
+it("обов'язкове для збереження й для проведення сказано різними словами", async () => {
+  const documents = POSTING_OBJECTS.map((o) =>
+    o.operationFacts?.post === undefined
+      ? o
+      : {
+          ...o,
+          attributes: o.attributes.map((a) =>
+            a.name === "notes" ? { ...a, requiredOnPost: true as const } : a
+          ),
+        }
+  )
+  const { container } = await opened(false, undefined, documents)
+  const said = (name: string) => {
+    const field = container.querySelector(`[data-field="${name}"]`)!
+    return [
+      field.getAttribute("aria-required"),
+      document.getElementById(field.getAttribute("aria-describedby") ?? "")
+        ?.textContent,
+    ]
+  }
+  expect(said("title")).toEqual(["true", en["field.required"]])
+  expect(said("notes")).toEqual([null, en["field.requiredOnPost"]])
+})

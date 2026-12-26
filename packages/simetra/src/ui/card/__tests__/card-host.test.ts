@@ -609,7 +609,7 @@ describe("CardHost — показ", () => {
     const table = c.querySelector('[data-section="lines"]')!
     const texts = (selector: string) =>
       [...table.querySelectorAll(selector)].map((cell) => cell.textContent)
-    expect(texts("thead th").slice(0, 2)).toEqual(["qty", "comment"])
+    expect(texts("thead th > span[id]").slice(0, 2)).toEqual(["qty", "comment"])
     expect(
       [...table.querySelectorAll<HTMLInputElement>("tbody input")].map(
         (field) => field.value
@@ -2126,8 +2126,10 @@ describe("CardHost — стан, дії й фокус", () => {
       expect(field.getAttribute("aria-invalid")).toBe("true")
       expect(field.getAttribute("aria-expanded")).not.toBe("true")
       expect(
-        document.getElementById(field.getAttribute("aria-describedby")!)
-          ?.textContent
+        // Далі в описі — позначка обов'язкового.
+        document.getElementById(
+          field.getAttribute("aria-describedby")!.split(" ")[0]!
+        )?.textContent
       ).toBe(text("outcome.invalid"))
       expect(o.c.querySelector("[data-save-error]")).toBeNull()
       expect(o.c.querySelector("[role=alert]")).toBeNull()
@@ -2647,7 +2649,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     const label = (o: Opened, name: string) =>
       slot(o.c, name).querySelector("label")?.textContent
     const headers = (o: Opened) =>
-      [...o.c.querySelectorAll('[data-section="lines"] th')].map(
+      [...o.c.querySelectorAll('[data-section="lines"] th > span[id]')].map(
         (th) => th.textContent
       )
     const own = await opened({ objects: titled, messages: { locale: "uk" } })

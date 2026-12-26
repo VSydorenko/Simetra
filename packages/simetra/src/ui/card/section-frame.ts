@@ -21,6 +21,7 @@ import {
   type RowScope,
 } from "../fields"
 import { useTexts } from "../messages"
+import { RequiredMark, type RequiredFor } from "../primitives/field"
 import { MarkText, type LineMark } from "./line-marks"
 
 /*
@@ -82,6 +83,12 @@ export function SectionBox(props: {
 export const columnId = (headingId: string, column: FieldColumn): string =>
   `${headingId}-${column.name}`
 
+/** The id of the words that say why the column has to be filled. */
+export const requiredId = (headingId: string, column: FieldColumn): string =>
+  `${columnId(headingId, column)}-required`
+
+export type RequiredColumns = Readonly<Record<string, RequiredFor | undefined>>
+
 /** What the header cell and the cells of one column share. */
 export const cellProps = ({ name, attribute }: FieldColumn) => ({
   key: name,
@@ -123,10 +130,13 @@ export function SectionTable(props: {
   entry?: boolean
   /** Every column is reached through the controls: the frame is no stop of Tab. */
   controls?: boolean
+  /** The columns a person has to fill, marked before any refusal. */
+  required?: RequiredColumns
   /** The rows of the body. */
   children?: ReactNode
 }): ReactElement {
   const { object, section, headingId, columns, entry, controls } = props
+  const { required = {} } = props
   const titles = useColumnTitles(object, section, columns)
   // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
   // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
@@ -165,11 +175,21 @@ export function SectionTable(props: {
               "th",
               {
                 ...cellProps(column),
-                id: columnId(headingId, column),
                 role: "columnheader",
                 scope: "col",
               },
-              titles[column.name]
+              // Ім'я поля в рядку — назва колонки без позначки.
+              createElement(
+                "span",
+                { id: columnId(headingId, column) },
+                titles[column.name]
+              ),
+              required[column.name] === undefined
+                ? null
+                : createElement(RequiredMark, {
+                    id: requiredId(headingId, column),
+                    required: required[column.name]!,
+                  })
             )
           ),
           entry === true ? createElement("td", { role: "cell" }) : null

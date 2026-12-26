@@ -228,6 +228,39 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     })
   })
 
+  // Межі судять віддане: «0» на шляху до «0,5» — ще не відмова.
+  it.each<[string, Partial<CatalogEntryAttribute>, string, string | undefined]>(
+    [
+      ["positive", { positive: true }, "0", "number-positive"],
+      ["positive", { positive: true }, "0.00", "number-positive"],
+      ["positive", { positive: true }, "-3", "number-positive"],
+      ["positive", { positive: true }, "0.01", undefined],
+      ["positive, порожнє", { positive: true }, "", undefined],
+      ["nonNegative", { nonNegative: true }, "0", undefined],
+      ["nonNegative", { nonNegative: true }, "-0.01", "number-non-negative"],
+      ["minValue", { minValue: 5 }, "4.99", "number-min"],
+      ["maxValue", { maxValue: "10" }, "10.01", "number-max"],
+      ["без меж", {}, "-3", undefined],
+    ]
+  )("%s: %s, введено %s", (_, bounds, typed, reason) => {
+    const { container, onChange } = edit(attr({ ...NUMERIC, ...bounds }), "7")
+    const input = control(container)!
+    fireEvent.change(input, { target: { value: typed } })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange.mock.lastCall).toHaveLength(1)
+    fireEvent.blur(input)
+    expect(onChange.mock.lastCall?.[1]?.reason).toBe(reason)
+  })
+
+  it("незаймане поле меж не судить: збережене старе значення — не помилка людини", () => {
+    const { container, onChange } = edit(
+      attr({ ...NUMERIC, positive: true }),
+      "-3"
+    )
+    fireEvent.blur(control(container)!)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   /** Правка браузера: виділене замінено, про що він попереджає подією. */
   function replace(
     input: HTMLInputElement,

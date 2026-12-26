@@ -7,8 +7,8 @@ import { objectEntity } from "../entity-fields"
  * проведення, за id: без типового значення, без ознаки `filledByCode` і не
  * номер з автонумерацією. Поле такого реквізиту форма мусить мати, і воно
  * закріплене (спека UI-1 §5.1). Обов'язковий при проведенні реквізит у схемі
- * nullable, тож `required` каталогу його не несе: факт `requiredOnPost` є лише
- * в записі рантайму.
+ * nullable, тож `required` каталогу його не несе: про нього каже
+ * `requiredOnPost`.
  */
 export function personAttributes(
   model: CompiledModel,
