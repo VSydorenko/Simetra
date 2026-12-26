@@ -522,7 +522,9 @@ function registersOf(
 /**
  * Форма колонки читання для хешу: лише те, що міняє дротову форму значення.
  * Логічні імена, мітки й імена цілей пар не входять — вони міняються
- * перейменуванням, а форма передачі називає колонки й мітки бази.
+ * перейменуванням, а форма передачі називає колонки й мітки бази. Порядок
+ * значень переліку форми теж не міняє: інакше перестановка зробила б регістр і
+ * звіт застарілими у відкритій вкладці.
  */
 function readShapeOf(a: RuntimeAttribute) {
   return {
@@ -535,7 +537,9 @@ function readShapeOf(a: RuntimeAttribute) {
     ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
     ...(a.enumValues === undefined
       ? {}
-      : { enumLabels: a.enumValues.map((v) => v.label) }),
+      : {
+          enumLabels: a.enumValues.map((v) => v.label).sort(compareStrings),
+        }),
     ...(a.pair === undefined
       ? {}
       : {

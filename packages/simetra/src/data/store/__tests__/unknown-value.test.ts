@@ -552,6 +552,41 @@ describe("a page past an unknown value of the sort", () => {
     expect(inspect.rowCount()).toBeGreaterThan(3)
   })
 
+  it("a system re-read of the shown rows keeps the refusal; a page that succeeds lifts it", async () => {
+    vi.useFakeTimers()
+    try {
+      const { fake, core } = started({ windowPage: 2 })
+      const list = core.view(byStatus("window", "asc"))
+      watch(list)
+      const tick = () => vi.advanceTimersByTimeAsync(0)
+      await tick()
+      list.loadAfter()
+      await tick()
+      list.loadAfter()
+      await tick()
+      const refused = {
+        status: "error",
+        error: { code: "command.stale-client" },
+        atEnd: false,
+      }
+      expect(list.getSnapshot()).toMatchObject(refused)
+      const sent = fake.log.length
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      // Перечитування було, а край той самий.
+      expect(fake.log.length).toBeGreaterThan(sent)
+      expect(list.getSnapshot()).toMatchObject(refused)
+
+      fake.edit(TASK, key(3), { status: "Closed" })
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      list.loadAfter()
+      await tick()
+      expect(list.getSnapshot().status).toBe("ready")
+      expect(shown(list)).toContain(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("a full list over one page fails whole, without the mark of the object", async () => {
     const { core } = started({ fullPageSize: 4 })
     const list = core.view(byStatus("full", "asc"))

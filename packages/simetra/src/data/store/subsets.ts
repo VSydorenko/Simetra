@@ -629,7 +629,7 @@ export function settleTarget(
     // виправляє помилку, яку лишила попередниця.
     if (
       rules.confirms === "view-with-composition" ||
-      (s.status === "error" && (wholeView || pageError(s)))
+      (s.status === "error" && (wholeView ? !unknownEdge(s) : pageError(s)))
     ) {
       s.status = "ready"
       s.error = undefined
@@ -676,6 +676,15 @@ export function settleTarget(
 }
 
 const pageError = (s: HeldTarget): boolean => !isResult(s) && s.errorOfPage
+
+/**
+ * Далі від краю вікна не гортається: сторінку зупинило невідоме значення
+ * (`window.ts::pageCondition`). Перечитування показаних рядків цього не міняє,
+ * тож без помилки список лише вічно «завантажувався» б; знімає її вдала
+ * сторінка чи нове завантаження.
+ */
+const unknownEdge = (s: HeldTarget): boolean =>
+  pageError(s) && s.error?.code === "command.stale-client"
 
 // Дочитування картки чи ТЧ, яке запускає підписка чи `preload` (рядок M3), і
 // дія користувача над завантаженням (рядок M5).
