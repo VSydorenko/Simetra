@@ -1,3 +1,4 @@
+import { task } from "../../../data/store/__tests__/core-support"
 import type { CommandError } from "simetra/model"
 import type { ExitRisk, FormAnswer, FormState } from "simetra/ui/model"
 import type { CardInput } from "simetra/data"
@@ -14,7 +15,7 @@ export interface FormProbe extends FormState {
 
 /** The form of a card without the card: what a test calls between frames. */
 export function useFormProbe(input: CardInput): FormProbe {
-  const { state, form } = useCardForm(input)
+  const { state, form } = useCardForm(input, task)
   return {
     ...state,
     setValue: (field, value, error) =>

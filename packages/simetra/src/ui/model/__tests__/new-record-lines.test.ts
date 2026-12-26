@@ -6,7 +6,6 @@ import {
   type CommandError,
 } from "simetra/model"
 import {
-  createFormController,
   type FormController,
   type FormStage,
   type NewRecordWriter,
@@ -17,15 +16,7 @@ import {
   catalogEntryAttribute,
   catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
-import {
-  HIDDEN,
-  PURGED,
-  fakeReader,
-  fakeWriter,
-  live,
-  section,
-  snapshot,
-} from "./form-ports"
+import { HIDDEN, PURGED, live, section, snapshot } from "./form-ports"
 import {
   EMPTY,
   LOST,
@@ -152,7 +143,7 @@ const locked: Cell = {
   blocked: "saving",
   risk: "nothing",
 }
-const read: Cell = { ...locked, qty: [9], blocked: "existing" }
+const read: Cell = { ...locked, qty: [9], blocked: undefined }
 const waiting: Cell = {
   ...base,
   stage: "checking",
@@ -176,7 +167,7 @@ const TABLE: Record<Outcome, Record<Edited, Record<Read, Cell>>> = {
         ...waiting,
         stage: "existing",
         state: "conflict",
-        blocked: "existing",
+        blocked: undefined,
         server: "прочитано",
       },
       // Порівнювати ще ні з чим: ні «рівні», ні «різні».
@@ -305,7 +296,7 @@ describe("рядки після першої спроби", () => {
     expect(linesOf(o.form).blocked).toBe("saving")
     o.form.subscribe(() => {})
     expect(linesOf(o.form)).toMatchObject({
-      blocked: "existing",
+      blocked: undefined,
       lines: [{ key: o.id, values: { qty: 9 } }],
     })
   })
@@ -333,15 +324,15 @@ describe("рядки після першої спроби", () => {
       ...one,
       tabularSections: { ...one.tabularSections, extra: section() },
     })
-    expect(linesOf(o.form).blocked).toBe("existing")
-    expect(linesOf(o.form, "extra").blocked).toBe("existing")
+    expect(linesOf(o.form).blocked).toBeUndefined()
+    expect(linesOf(o.form, "extra").blocked).toBeUndefined()
   })
 
   it("запис наявного рядка: доки не прочитано рядків новішої версії, причина — збереження", async () => {
     const o = sent()
     await o.writer.attempts[0]!.succeed(1)
     await o.read("read", card([server(o.id, 1)]))
-    expect(linesOf(o.form).blocked).toBe("existing")
+    expect(linesOf(o.form).blocked).toBeUndefined()
     type(o.form, "notes", "later")
     o.form.save()
     const refusal = () =>
@@ -351,9 +342,22 @@ describe("рядки після першої спроби", () => {
     // Повні рядки попередньої версії — ще не прочитане після запису.
     expect(refusal()).toEqual(["saving", "saving"])
     o.reader.show(card([server(o.id, 8)], { version: 2 }))
-    expect(refusal()).toEqual(["existing", "existing"])
+    expect(linesOf(o.form).blocked).toBeUndefined()
     expect(o.form.getState().edited).toEqual(new Set())
     expect(shown(o.form)).toEqual([[o.id, 8]])
+    // Далі — спроба, що несла рядки: введене вже не правка, а хук лишив своє.
+    expect(o.form.getState().change([cell(o.id, 5)])).toEqual(["ok"])
+    o.form.save()
+    expect(o.writer.attempts[2]!.lines).toEqual({
+      lines: [{ ref: o.id, qty: 5, comment: null }],
+    })
+    await o.writer.attempts[2]!.succeed(3)
+    expect(o.form.getState().change([cell(o.id, 6)])).toEqual(["saving"])
+    expect(linesOf(o.form)).toMatchObject({ edited: false, blocked: "saving" })
+    expect(shown(o.form)).toEqual([[o.id, 5]])
+    o.reader.show(card([server(o.id, 9)], { version: 3 }))
+    expect(linesOf(o.form)).toMatchObject({ edited: false, blocked: undefined })
+    expect(shown(o.form)).toEqual([[o.id, 9]])
   })
 })
 
@@ -390,24 +394,6 @@ describe("читач не бере ТЧ", () => {
     ).toEqual([])
     expect(o.form.getState()).toMatchObject({ stage: "checking" })
     expect(o.form.getState().reread).toBeDefined()
-  })
-})
-
-describe("наявний документ", () => {
-  it("рядків не править: причина — наявний, а доки летить збереження — воно", async () => {
-    const reader = fakeReader()
-    const writer = fakeWriter()
-    const form = createFormController({ reader, writer })
-    form.subscribe(() => {})
-    const both = () =>
-      form.getState().change([{ field: "title", value: "x" }, cell(OTHER, 1)])
-    expect(both()).toEqual(["existing", "existing"])
-    expect(form.getState().edited).toEqual(new Set())
-    type(form, "title", "mine")
-    form.save()
-    expect(both()).toEqual(["saving", "saving"])
-    await writer.attempts[0]!.refuse("failed", BUSY)
-    expect(both()).toEqual(["existing", "existing"])
   })
 })
 
@@ -647,10 +633,10 @@ describe("проблеми рядків", () => {
     ["ТЧ цілою", invalid("lines")],
     ["структурний шлях рядка", invalid("lines.0.qty", "structural")],
     ["велика ТЧ", { ...invalid("lines"), reason: "tabular-too-large" }],
-  ])("відмова сервера (%s) стоїть над ТЧ без номера", async (_, error) => {
+  ])("відмова сервера (%s) стоїть над ТЧ цілою", async (_, error) => {
     const o = sent()
     await o.writer.attempts[0]!.refuse("failed", error)
-    const about = { ...error, path: "lines" }
+    const about = error
     expect(linesOf(o.form)).toMatchObject({
       error: about,
       lineErrors: {},
@@ -679,7 +665,7 @@ describe("проблеми рядків", () => {
       type(o.form, "title", "sent")
       o.form.save()
       await o.writer.attempts[0]!.refuse("failed", error)
-      const about = { ...error, path: "title" }
+      const about = error
       const onField = where === "поле"
       expect(linesOf(o.form, "title").error).toEqual(
         onField ? undefined : about
@@ -790,7 +776,7 @@ describe("знайдений рядок: обидва набори рядків"
     })
     expect(linesOf(o.form)).toMatchObject({
       edited: false,
-      blocked: "existing",
+      blocked: undefined,
     })
   })
 
@@ -864,7 +850,9 @@ describe("показ рядків", () => {
     await o.read("read", EMPTY)
     o.form.save()
     await o.writer.attempts[1]!.refuse("failed", invalid("lines.0.qty"))
-    expect(linesOf(o.form).error).toMatchObject({ path: "lines" })
+    expect(linesOf(o.form).error).toMatchObject({
+      path: "lines.0.qty",
+    })
     o.reader.show(snapshot(HIDDEN))
     expect(o.form.getState().sections).toEqual({})
     expect(o.form.getState().error).toBeUndefined()
@@ -916,7 +904,13 @@ describe("показ рядків", () => {
         transferBlockedBy: new Set(),
       })
     o.reader.show(back)
-    expect(o.form.getState().sections).toEqual(before.sections)
+    // Дія належить своєму стану: порівнюємо те, що видно.
+    const seen = ({ sections }: typeof before) =>
+      Object.values(sections).map(({ choice, ...rest }) => ({
+        ...rest,
+        chosen: choice?.chosen,
+      }))
+    expect(seen(o.form.getState())).toEqual(seen(before))
   })
 })
 

@@ -177,8 +177,7 @@ export interface DataWriter {
    * `update`) or an array of rows, `create` takes `{ new: true, key?,
    * creatorMember? }`, `post` also `{ new: true, key }`: take the key once per
    * new row, so a repeat after a lost answer gives no second document.
-   * `values` go to `update`, `create` and `post`, `tabularSections` to a new
-   * row of `create` and `post`, `mark` to `markDeletion`; `values` or `mark`
+   * `values` and `tabularSections` go to `update`, `create` and `post`, `mark` to `markDeletion`; `values` or `mark`
    * the action does not take is ignored, as are `tabularSections` by
    * `markDeletion` and `unpost`. A row target gives one
    * {@link Mutation}, an array gives `readonly Mutation[]` in the order of the
@@ -193,13 +192,15 @@ export interface DataWriter {
    * `tabularSections` is a section name to its whole array of lines in the
    * shown order, saved in the same `run` as the row; a line carries its key and
    * the attributes the write takes, by logical names. A section left out is not
-   * written, an empty array means no lines. Take the key of a line once, as the
+   * written, an empty array means no lines, and a line of the server the array
+   * leaves out is deleted: over an existing row build it only from lines read
+   * whole in the version of the target. Take the key of a line once, as the
    * key of the row: a repeat then gives no second line. The lines are part of
    * the mutation: `retry` sends them as they were at the call, and what erases
    * the values erases them. An `ok` puts no line in the store: read the section
    * for them.
    *
-   * `post` with `values` saves and posts in one transaction; a refusal of
+   * `post` with `values` or `tabularSections` saves and posts in one transaction; a refusal of
    * either writes nothing. An `update` is one operation over a posted row too:
    * the server posts the row again itself, and a refusal of that posting
    * (`operation` `post`) writes nothing. While another own mutation of the row has not settled, `post`
@@ -221,9 +222,8 @@ export interface DataWriter {
    * (`data.perform-target-mismatch`), `markDeletion` without a boolean
    * `mark` (`data.perform-mark-required`), a payload that is neither an
    * object nor `undefined` or whose `tabularSections` is not an object of
-   * arrays of lines (`data.perform-payload-invalid`), and `tabularSections` in
-   * `update` or in `post` of an existing row (`data.perform-tabular-sections-pending`)
-   * or in `create` of a scope kind root (`data.perform-root-tabular-sections`).
+   * arrays of lines (`data.perform-payload-invalid`), and `tabularSections`
+   * in `create` of a scope kind root (`data.perform-root-tabular-sections`).
    * Of the lines themselves: a section the object does not declare
    * (`data.unknown-section`), a line whose key is absent, is not a
    * lowercase UUID or repeats in its section (`data.line-key-invalid`),

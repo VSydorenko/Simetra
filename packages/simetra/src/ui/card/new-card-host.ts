@@ -26,7 +26,7 @@ import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
 import { useNewRecordScope } from "../selected-scope"
 import { BackToList } from "./back-to-list"
-import { CardScreen, cardQuery } from "./card-host"
+import { RecordScreen, cardQuery } from "./card-host"
 import { leaveFocus } from "./focus-handover"
 import { useNewCardForm } from "./use-new-card-form"
 
@@ -213,7 +213,7 @@ function NewCard(props: {
     }
   }, [settled, key, navigation, object, form])
 
-  return createElement(CardScreen, {
+  return createElement(RecordScreen, {
     object,
     id: key,
     card,

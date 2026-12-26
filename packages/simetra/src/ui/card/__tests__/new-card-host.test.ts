@@ -5,6 +5,7 @@ import { writerOf } from "simetra/data"
 import { en } from "simetra/ui/model"
 import { failedWrite } from "../../../data/__tests__/support"
 import {
+  postedTask,
   S,
   TASK,
   isCard,
@@ -89,6 +90,40 @@ describe("NewCardHost — створення", () => {
       expect(o.fake.row(TASK, id)!.values).toMatchObject({ title: "first" })
       expect(o.openCard).toHaveBeenCalledTimes(1)
       expect(o.openCard).toHaveBeenCalledWith(TASK, id, REPLACE)
+    }
+  )
+
+  it.each([
+    { granted: ["create", "post"], offered: true },
+    { granted: ["create"], offered: false },
+  ])(
+    "новий документ, права $granted: «Записати й провести» — $offered",
+    async ({ granted, offered }) => {
+      const actions = ["read", ...granted]
+      const o = await opened({
+        rights: snapshotOf(actions.map((action) => readRow(S, { action }))),
+        entry: {
+          attributes: postedTask.attributes,
+          operationFacts: postedTask.operationFacts,
+          rights: catalogRights({
+            actions: (
+              ["read", "create", "update", "post", "unpost"] as const
+            ).map((action) => ({
+              action,
+              extents: [{ form: "any" as const }],
+            })),
+          }),
+        },
+      })
+      expect(o.button("action.saveAndPost") !== undefined).toBe(offered)
+      expect(o.button("action.save")).toBeDefined()
+      if (!offered) return
+      type(o, "title", "first")
+      click(o, "action.saveAndPost")
+      await flush()
+      expect(o.openCard).toHaveBeenCalledTimes(1)
+      const [, id] = o.openCard.mock.calls[0] as [string, string]
+      expect(o.fake.row(TASK, id)!.values).toMatchObject({ posted: true })
     }
   )
 

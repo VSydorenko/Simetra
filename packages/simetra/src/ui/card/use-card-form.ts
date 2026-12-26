@@ -1,12 +1,14 @@
 import { useState, useSyncExternalStore } from "react"
 import type { CardInput } from "simetra/data"
 import { useCardReader, useWriter } from "simetra/data/react"
+import type { CatalogEntry } from "simetra/model"
 import {
   createFormController,
+  rowWriter,
   type FormController,
   type FormState,
-  type PostingColumns,
 } from "simetra/ui/model"
+import { postingPorts } from "./posting"
 
 export interface CardForm {
   /**
@@ -25,40 +27,20 @@ export interface CardForm {
  * as the mounted component, so the owner of the draft (`draftOwner`) must be
  * the `key` of that component. `input` is that of the `useRow` beside it, whole:
  * another `include` is a second view, read twice, and without the tabular
- * sections the form would not hear that the row may be written again. `posting` —
- * the columns of an object with the action «Post».
+ * sections the form would not hear that the row may be written again. `entry` is
+ * the object of `input`.
  */
-export function useCardForm(
-  input: CardInput,
-  posting?: PostingColumns
-): CardForm {
-  const { object, id } = input
+export function useCardForm(input: CardInput, entry: CatalogEntry): CardForm {
+  const { id } = input
   const reader = useCardReader(input)
   const writer = useWriter()
   // `useState`, а не `useMemo`: скинутий кеш стер би введене. Порти першого
   // кадру чинні весь час життя: інший рантайм чи рядок — інший екземпляр.
   const [form] = useState(() =>
     createFormController({
+      entry,
       reader,
-      writer: {
-        update: (values, base) => writer.update(object, id, values, base),
-        ...(posting !== undefined
-          ? {
-              posting: {
-                ...posting,
-                post: (values, base) =>
-                  writer.perform(
-                    object,
-                    "post",
-                    { key: id, ...base },
-                    values && { values }
-                  ),
-                unpost: (base) =>
-                  writer.perform(object, "unpost", { key: id, ...base }),
-              },
-            }
-          : {}),
-      },
+      writer: rowWriter(postingPorts(writer, entry), id),
     })
   )
   const state = useSyncExternalStore(

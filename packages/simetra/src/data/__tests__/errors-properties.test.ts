@@ -1318,19 +1318,6 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       },
     },
   ],
-  "data.perform-tabular-sections-pending": [
-    {
-      site: "store/command-package.ts",
-      channels: ["rowKey", "payload"],
-      delivery: "thrown",
-      run: (p) =>
-        performOn(
-          "update",
-          { key: p.key("rowKey"), expectedVersion: 1 },
-          { tabularSections: { lines: [{ comment: p.text("payload") }] } }
-        )(),
-    },
-  ],
 }
 
 /** Помилка сценарію: кинута, чи повернута (також осіла в стані). */

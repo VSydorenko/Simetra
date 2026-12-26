@@ -1,7 +1,7 @@
 import {
   UUID_TEXT,
   encodeAttributes,
-  encodeItemValue,
+  encodeFilterValue,
   isPlainObject,
   judgeDocumentBody,
   type CommandError,
@@ -42,7 +42,7 @@ export function encodeParam(
     // Пара — дві рівності; кожну частину дає `encodePair`.
     throw new Error(`internal: pair ${attribute.name} goes through encodePair`)
   }
-  const encoded = encodeItemValue(attribute, value, path, pathKind)
+  const encoded = encodeFilterValue(attribute, value, path, pathKind)
   if ("error" in encoded) return encoded
   return { value: encoded.value === null ? null : String(encoded.value) }
 }

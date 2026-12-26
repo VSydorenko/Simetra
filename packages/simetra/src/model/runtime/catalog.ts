@@ -641,9 +641,8 @@ const operationFactSchema = z.strictObject({
 
 /**
  * The operation facts of a catalog entry: which standard commands
- * (`STANDARD_COMMAND_OPERATIONS`) the object executes, the right of each and
- * whether an update may reopen a posted document. A hint for the interface;
- * the server judges.
+ * (`STANDARD_COMMAND_OPERATIONS`) the object executes and the right of each. A
+ * hint for the interface; the server judges.
  */
 // Ключі названо явно, а не виведено: `satisfies` звіряє їх з таблицею.
 export const catalogOperationFactsSchema = z.strictObject({
