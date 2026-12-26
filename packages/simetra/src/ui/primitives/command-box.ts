@@ -81,7 +81,8 @@ export function CommandBox<Line extends CommandLine>(
         details.allowPropagation()
       },
       onItemHighlighted: (id, details) => {
-        if (details.reason !== "none") pointed.current = id
+        if (details.reason !== "none")
+          pointed.current = id as string | undefined
       },
     },
     createElement(
