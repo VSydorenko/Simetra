@@ -260,8 +260,9 @@ describe("write-back without a full row", () => {
       ok: true,
       key: K,
       rows: [undefined],
-      writtenVersions: [undefined],
-      versionEpoch: undefined,
+      // Сесія ще нічого не читала: версія власного запису — в епосі відповіді.
+      writtenVersions: [h.fake.row(TASK, K)!.version],
+      versionEpoch: EPOCH,
     })
     await settle()
     expect(h.fake.log).toHaveLength(0)
@@ -783,8 +784,9 @@ describe("write-back without a full row", () => {
       ok: true,
       key: K,
       rows: [undefined],
-      writtenVersions: [undefined],
-      versionEpoch: undefined,
+      // Сесія ще нічого не читала: версія власного запису — в епосі відповіді.
+      writtenVersions: [h.fake.row(TASK, K)!.version],
+      versionEpoch: EPOCH,
     })
     await settle()
     expect(h.fake.log).toHaveLength(0)

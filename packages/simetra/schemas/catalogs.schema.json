@@ -1418,7 +1418,7 @@
       "type": "object",
       "properties": {
         "fields": {
-          "description": "Logical names of header attributes (standard and custom) to search by; omitted means the kind's default presentation fields.",
+          "description": "Logical names of header attributes (standard and custom) to search by; omitted means the kind's default fields: a catalog's main presentation and code, a document's number.",
           "type": "array",
           "items": {
             "type": "string",

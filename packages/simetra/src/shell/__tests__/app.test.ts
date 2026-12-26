@@ -2,7 +2,8 @@
 import { cleanup, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { CatalogProvider, useCatalogEntry } from "simetra/ui"
+import { CatalogProvider, RefusalText, useCatalogEntry } from "simetra/ui"
+import { en, uk, type Translate } from "simetra/ui/model"
 import { SUBJECT } from "../../data/__tests__/support"
 import { simetraApp } from "../app"
 import { catalog } from "./support"
@@ -66,5 +67,45 @@ describe("simetraApp", () => {
     }
     render(createElement(app.Provider, null, createElement(Probe)))
     expect(seen).toBe("Task")
+  })
+
+  it("gives the hosts the language of the project and the text function", () => {
+    const seen = (locale: "uk" | "en", translate?: Translate) => {
+      const app = simetraApp(
+        { ...catalog, defaultLocale: locale },
+        { translate }
+      )
+      const error = { code: "command.forbidden" } as const
+      const { container } = render(
+        createElement(app.Provider, null, createElement(RefusalText, { error }))
+      )
+      return container.textContent
+    }
+    expect(seen("uk")).toBe(uk["outcome.forbidden"])
+    expect(seen("en")).toBe(en["outcome.forbidden"])
+    expect(seen("uk", () => "own")).toBe("own")
+  })
+
+  it("names an object as the hosts do: translate, title, title.en, name", () => {
+    const task = { kind: "Catalog", name: "Task" } as const
+    const title = (
+      own: { uk?: string; en?: string } | undefined,
+      translate?: Translate
+    ) => {
+      const objects = [{ ...catalog.objects[0]!, title: own }]
+      return simetraApp(
+        { ...catalog, defaultLocale: "uk", objects },
+        { translate }
+      ).title(task)
+    }
+    expect(title({ uk: "Завдання", en: "Tasks" })).toBe("Завдання")
+    expect(title({ en: "Tasks" })).toBe("Tasks")
+    expect(title(undefined)).toBe("Task")
+    expect(title({ uk: "Завдання" }, (key) => `<${key}>`)).toBe(
+      "<catalog.Catalog.Task>"
+    )
+    expect(() =>
+      simetraApp(catalog).title({ kind: "Catalog", name: "Nope" })
+    ).toThrow(TypeError)
   })
 })

@@ -110,7 +110,7 @@ async function semanticsTable(): Promise<{
           },
         ],
         primaryKey: { columns: ["id"] },
-        search: { fields: ["indexed", "cIndexed"] },
+        search: { fields: ["indexed", "cIndexed"], mode: "startsWith" },
       }),
     })
   )

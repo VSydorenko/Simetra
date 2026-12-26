@@ -765,6 +765,11 @@ export const catalogKind: KindDefinition = {
   identifiedElements: presentationIdentifiedElements,
   search: true,
   searchDisabled: (obj) => roleOf(obj).noSearch === true,
+  // Людина знає товар і за кодом, також коли головне — найменування.
+  searchBeside: (obj) =>
+    standardColumns(obj, undefined).some((c) => c.logicalName === "code")
+      ? ["code"]
+      : [],
   mainAttribute(obj) {
     // Реквізит, який вказує `mainPresentation`; якщо його вимкнено нульовою
     // довжиною чи без нумерації, колонки немає.

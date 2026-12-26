@@ -7,17 +7,18 @@ import {
   shortageKeyAttributes,
   standardElementId,
   type CatalogEntry,
-  type CommandError,
 } from "simetra/model"
 import {
+  consequenceText,
   refusalPlaces,
+  resolveText,
   type FormState,
   type MessageKey,
   type NewRecordWriter,
 } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { RefView, cardFields, type RowScope } from "../fields"
-import { useTexts } from "../messages"
+import { useTextOptions, useTexts } from "../messages"
 
 const POSTED = postAction.transition!.column
 const MARKED = markDeletionAction.transition!.column
@@ -181,43 +182,58 @@ export function refusalLead(
 }
 
 /**
- * What is missing and where: the resource and the register by their titles and
- * every dimension of the shortage. The refusal carries no numbers (ADR-0154),
- * and a shortage this client does not know is not in it at all.
+ * What is missing, then where: every dimension of the shortage, the register
+ * and the resource by their titles, in one sentence. The refusal carries no
+ * numbers (ADR-0154), and a shortage this client does not know is not in it at
+ * all. `alone` — the sentence says more than the platform's text of the
+ * refusal, so it stands instead of it; a text of the application stays.
  */
-export function ShortageDetail(props: {
-  shortage: NonNullable<CommandError["shortage"]>
+export function useShortage(
+  error: FormState["error"],
   rowScope: RowScope | null | undefined
-}): ReactElement | null {
-  const { register: ref, resource, key } = props.shortage
+): { detail: ReactElement; alone: boolean } | undefined {
   const { message, title } = useTexts()
-  const register = useCatalogIndex().registerByRef.get(
-    `${ref.kind}.${ref.name}`
-  )
-  if (register === undefined) return null
+  const options = useTextOptions()
+  const { registerByRef } = useCatalogIndex()
+  const shortage =
+    error !== undefined && "shortage" in error ? error.shortage : undefined
+  if (error === undefined || shortage === undefined) return undefined
+  const { register: ref, resource, key } = shortage
+  const register = registerByRef.get(`${ref.kind}.${ref.name}`)
+  if (register === undefined) return undefined
   const path = `catalog.${ref.kind}.${ref.name}`
   const field = register.fields.find(({ name }) => name === resource)
-  return createElement(
+  const said = consequenceText(error)
+  const detail = createElement(
     "span",
     { "data-shortage": `${ref.kind}.${ref.name}` },
-    ` ${message("posting.shortage")} ${title(
-      `${path}.${resource}`,
-      field?.title,
-      resource
-    )}, ${title(path, register.title, ref.name)}`,
-    ...(shortageKeyAttributes(register) ?? []).map((attribute) =>
+    message("posting.shortage"),
+    ...(shortageKeyAttributes(register) ?? []).map((attribute, index) =>
       createElement(
         "span",
         { key: attribute.name, "data-shortage-key": attribute.name },
-        `; ${title(`${path}.${attribute.name}`, attribute.title, attribute.name)}: `,
+        `${index === 0 ? ":" : ","} ${title(`${path}.${attribute.name}`, attribute.title, attribute.name)} — `,
         createElement(RefView, {
           attribute,
           value: key[attribute.name],
-          rowScope: props.rowScope,
+          rowScope,
         })
       )
-    )
+    ),
+    ` (${title(path, register.title, ref.name)}, ${title(
+      `${path}.${resource}`,
+      field?.title,
+      resource
+    )}).`
   )
+  return {
+    detail,
+    // Доля `unknown` чи `applied` важливіша за нестачу: її текст лишається.
+    alone:
+      said.key === "outcome.rejected" &&
+      resolveText(said.key, options, said.params) ===
+        resolveText(said.key, { locale: options.locale }),
+  }
 }
 
 /**

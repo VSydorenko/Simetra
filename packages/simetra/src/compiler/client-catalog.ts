@@ -85,6 +85,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("storage", o.storage),
   ...present("rights", o.rights),
   ...present("presentation", o.presentation),
+  ...present("search", o.search),
   saveMode: o.saveMode,
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
@@ -187,6 +188,8 @@ export function buildClientCatalog(
     snapshotHash: runtime.snapshotHash,
     sortLanguage: runtime.sortLanguage,
     timezone: runtime.timezone,
+    // З моделі, а не з каталогу рантайму: сервер мови інтерфейсу не читає.
+    defaultLocale: model.project.defaultLocale,
     ...present("rightsSnapshot", runtime.rightsSnapshot),
     ...present("invitations", runtime.invitations),
     ...present("adoptedFacts", runtime.adoptedFacts),

@@ -12,6 +12,10 @@ export interface ButtonProps {
   onClick?(): void
   /** The `id` of the text that says why the button is disabled. */
   "aria-describedby"?: string | undefined
+  /** The button opens and closes a part of the screen. */
+  "aria-expanded"?: boolean | undefined
+  /** The `id` of that part while it is open. */
+  "aria-controls"?: string | undefined
   children?: ReactNode
   /** A marker of the application on the element. */
   [marker: `data-${string}`]: string | undefined
@@ -50,6 +54,8 @@ export function Button(props: ButtonProps): ReactElement {
       "aria-busy": busy || undefined,
       "aria-pressed": pressed,
       "aria-describedby": props["aria-describedby"],
+      "aria-expanded": props["aria-expanded"],
+      "aria-controls": props["aria-controls"],
       disabled: busy || disabled,
       // Рідний `disabled` скинув би фокус на `body`, щойно кнопку вимкнено
       // після власного натиску (спека візуальної мови §5.10).

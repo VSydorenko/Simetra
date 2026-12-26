@@ -142,7 +142,7 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await open(`goods-issues/${issue}`)
     await press("Post")
     await expect(shortage).toHaveText(
-      " Not enough: Quantity, Stock; Product: Bolt"
+      "Not enough left: Product — Bolt (Stock, Quantity)."
     )
     expect(await stock()).toEqual([])
 
@@ -173,15 +173,26 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await page.getByRole("textbox", { name: "Comment" }).fill("again")
     await press("Save and post")
     await expect(posted).toContainText("Posted")
+    // Що документ записав, видно на ньому самому
+    await press("Movements")
+    const movement = page.locator('[data-movements$=".Stock"] [data-row-key]')
+    await expect(movement).toHaveCount(1)
+    await expect(movement).toContainText("Expense")
+    await expect(movement).toContainText("Bolt")
+    await expect(movement).toContainText("5.000")
     // Проведений править та сама кнопка «Зберегти», і він лишається проведений
     await page.getByRole("textbox", { name: "Comment" }).fill("fixed")
+    await quantityOf(page, 1).fill("4")
+    await expect(page.locator("[data-hint=movements-of-saved]")).toBeVisible()
     await press("Save")
     await expect(page.locator('[data-region="card"]')).toHaveAttribute(
       "data-draft",
       "idle"
     )
     await expect(posted).toContainText("Posted")
-    expect(await stock()).toEqual(["Expense 5", "Receipt 5"])
+    // Правка рядків перепроводить його: відкриті рухи вже нові
+    await expect(movement).toContainText("4.000")
+    expect(await stock()).toEqual(["Expense 4", "Receipt 5"])
   } finally {
     await context.close()
   }

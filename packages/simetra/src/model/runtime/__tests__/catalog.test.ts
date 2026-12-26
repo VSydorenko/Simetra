@@ -588,6 +588,7 @@ describe("register entries of the catalogs", () => {
     format: 1,
     sortLanguage: "en-US",
     timezone: "UTC",
+    defaultLocale: "en",
     snapshotHash: "hash-1",
     registers: [register],
     objects: [doc],
@@ -801,6 +802,7 @@ describe("client catalog: the rules of a catalog the data runtime relies on", ()
     format: 1,
     sortLanguage: "en-US",
     timezone: "UTC",
+    defaultLocale: "en",
     snapshotHash: "hash-1",
     objects,
   })

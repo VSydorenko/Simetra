@@ -716,9 +716,14 @@ export interface KindDefinition {
   /**
    * Вид приймає `search` (спека П2 §5, «Поля пошуку»): поле є в схемі лише
    * там, де є цей факт. Без `search.fields` шукають за головним реквізитом
-   * (`mainAttribute`); немає його — лише оголошені поля.
+   * (`mainAttribute`) і за `searchBeside`; немає їх — лише оголошені поля.
    */
   search?: true
+  /**
+   * Standard attributes a person also searches by, beside the main one: logical
+   * names of those the object has.
+   */
+  searchBeside?(obj: unknown): readonly string[]
   /**
    * Object of a searchable kind that has no search all the same: neither the
    * default fields nor a normalised column and index.
