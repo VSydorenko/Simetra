@@ -3,6 +3,7 @@ import { Dialog as BaseDialog } from "@base-ui/react/dialog"
 import { X } from "lucide-react"
 import {
   createElement,
+  Fragment,
   useLayoutEffect,
   useRef,
   useState,
@@ -52,6 +53,13 @@ export interface DialogProps {
   finalFocus?: ((this: void) => HTMLElement | null) | undefined
   /** Actions of the header, before «Close»: icon buttons, square as it is. */
   actions?: ReactNode
+  /**
+   * `"top"` — a surface that starts with an input of its own: near the top of
+   * the screen, on the whole screen of a phone, without the header and without
+   * motion, and the input takes the focus. The content gives a phone its way to
+   * close: there is nothing outside to press.
+   */
+  placement?: "center" | "top"
   children?: ReactNode
 }
 
@@ -67,6 +75,7 @@ export interface DialogProps {
  */
 export function Dialog(props: DialogProps): ReactElement {
   const { label, onClose, finalFocus, actions, children } = props
+  const isTop = props.placement === "top"
   const { message } = useTexts()
   const popup = useRef<HTMLDivElement>(null)
   return createElement(
@@ -83,27 +92,40 @@ export function Dialog(props: DialogProps): ReactElement {
       createElement(
         BaseDialog.Popup,
         {
-          className: "simetra-dialog simetra-dialog--window",
+          className: `simetra-dialog simetra-dialog--${isTop ? "top" : "window"}`,
           ref: popup,
           "aria-label": label,
-          initialFocus: popup,
+          // Після дотику Base UI сам фокусував би вікно, а не поле.
+          initialFocus: isTop
+            ? () => popup.current?.querySelector("input") ?? null
+            : popup,
           finalFocus,
         },
-        createElement(
-          "div",
-          { className: "simetra-dialog__header" },
-          actions,
-          createElement(
-            BaseDialog.Close,
-            {
-              ...{ "data-variant": "ghost" },
-              className: "simetra-button",
-              "aria-label": message("action.close"),
-            },
-            createElement(X, { size: "1.25em", "aria-hidden": true })
-          )
-        ),
-        createElement("div", { className: "simetra-dialog__body" }, children)
+        isTop
+          ? children
+          : createElement(
+              Fragment,
+              null,
+              createElement(
+                "div",
+                { className: "simetra-dialog__header" },
+                actions,
+                createElement(
+                  BaseDialog.Close,
+                  {
+                    ...{ "data-variant": "ghost" },
+                    className: "simetra-button",
+                    "aria-label": message("action.close"),
+                  },
+                  createElement(X, { size: "1.25em", "aria-hidden": true })
+                )
+              ),
+              createElement(
+                "div",
+                { className: "simetra-dialog__body" },
+                children
+              )
+            )
       )
     )
   )

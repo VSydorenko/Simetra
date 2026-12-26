@@ -9,6 +9,7 @@ import { Button, useTexts } from "simetra/ui"
 import type { Frame } from "./define"
 import { usePlace, type Place } from "./hooks"
 import { FrameLink } from "./links"
+import { FrameCreate, FrameSearch } from "./search"
 
 export interface FrameBarProps {
   frame: Frame
@@ -16,11 +17,18 @@ export interface FrameBarProps {
   menuOpen?: boolean | undefined
   /** The press of the menu button, shown on a phone; without it there is none. */
   onMenu?: (() => void) | undefined
+  /** `false` — no search over the application, and no `Ctrl K`. */
+  search?: boolean | undefined
+  /** `false` — no «Create» with the objects of the menu. */
+  create?: boolean | undefined
 }
 
-/** The bar over the page: the menu button of a phone and the place of {@link usePlace}. */
+/**
+ * The bar over the page: the menu button of a phone, the place of
+ * {@link usePlace}, the search with its `Ctrl K` and «Create».
+ */
 export function FrameBar(props: FrameBarProps): ReactElement {
-  const { frame, menuOpen = false, onMenu } = props
+  const { frame, menuOpen = false, onMenu, search, create } = props
   const { message } = useTexts()
   return createElement(
     "header",
@@ -50,7 +58,9 @@ export function FrameBar(props: FrameBarProps): ReactElement {
       "div",
       { className: "simetra-frame-bar__place" },
       createElement(PlaceText, { place: usePlace(frame) })
-    )
+    ),
+    search === false ? null : createElement(FrameSearch, { frame }),
+    create === false ? null : createElement(FrameCreate, { frame })
   )
 }
 

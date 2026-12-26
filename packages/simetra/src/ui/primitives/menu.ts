@@ -1,5 +1,5 @@
 import { Menu as BaseMenu } from "@base-ui/react/menu"
-import { Ellipsis } from "lucide-react"
+import { Ellipsis, type LucideIcon } from "lucide-react"
 import {
   createElement,
   useEffect,
@@ -7,12 +7,16 @@ import {
   useRef,
   useState,
   type ReactElement,
+  type ReactNode,
 } from "react"
 
 export interface MenuItem {
   readonly id: string
   readonly label: string
   readonly disabled?: boolean
+  readonly icon?: LucideIcon | undefined
+  /** Under the label: why the item is disabled. */
+  readonly note?: string | undefined
   /**
    * Runs when the menu is closed and the focus is back on its button: the one
    * the item has by then. An item that is gone or disabled by then opens the
@@ -28,6 +32,10 @@ export interface MenuProps {
   items: readonly MenuItem[]
   /** The action in flight belongs to the menu. */
   busy?: boolean
+  /** `data-action` of the button; default `more`. */
+  action?: string
+  /** What a usual button shows instead of «…». */
+  button?: ReactNode
 }
 
 // Відступ від кнопки, px: рушій позиції приймає лише число.
@@ -39,7 +47,7 @@ const OFFSET = 4
  * `simetra/ui`.
  */
 export function Menu(props: MenuProps): ReactElement | null {
-  const { label, items, busy = false } = props
+  const { label, items, busy = false, action = "more", button } = props
   const [open, setOpen] = useState(false)
   const chosen = useRef<string>(undefined)
   const [closed, setClosed] = useState(0)
@@ -76,12 +84,17 @@ export function Menu(props: MenuProps): ReactElement | null {
     createElement(
       BaseMenu.Trigger,
       {
-        ...{ "data-variant": "ghost", "data-action": "more" },
-        className: "simetra-button simetra-menu__button",
+        ...(button === undefined
+          ? {
+              ...{ "data-variant": "ghost" },
+              className: "simetra-button simetra-menu__button",
+            }
+          : { className: "simetra-button" }),
+        ...{ "data-action": action },
         "aria-label": label,
         "aria-busy": busy || undefined,
       },
-      createElement(Ellipsis, { size: "1.25em", "aria-hidden": true })
+      button ?? createElement(Ellipsis, { size: "1.25em", "aria-hidden": true })
     ),
     createElement(
       BaseMenu.Portal,
@@ -96,7 +109,7 @@ export function Menu(props: MenuProps): ReactElement | null {
         createElement(
           BaseMenu.Popup,
           { className: "simetra-select__popup" },
-          items.map(({ id, label: text, disabled = false }) =>
+          items.map(({ id, label: text, disabled = false, icon, note }) =>
             createElement(
               BaseMenu.Item,
               {
@@ -108,7 +121,19 @@ export function Menu(props: MenuProps): ReactElement | null {
                   chosen.current = id
                 },
               },
-              text
+              icon && createElement(icon, { size: 16, "aria-hidden": true }),
+              note === undefined
+                ? text
+                : createElement(
+                    "span",
+                    { className: "simetra-menu__noted" },
+                    text,
+                    createElement(
+                      "span",
+                      { className: "simetra-menu__note" },
+                      note
+                    )
+                  )
             )
           )
         )
