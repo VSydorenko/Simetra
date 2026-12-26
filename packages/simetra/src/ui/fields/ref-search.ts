@@ -234,7 +234,32 @@ export function newTargetValues(
 const DIGITS = /^\d+$/
 
 /**
- * Збіг за повним кодом чи номером: людина в накладній часто знає саме його. Лише рівність —
+ * Збіг за коротким номером документа, доповненим нулями, як автоматичний номер.
+ * Лише початком: рівності за номером індекс не має (реєстр видів, `number`), і
+ * одна така гілка в «або» забрала б індекс у всього пошуку.
+ */
+function numberByPadding(
+  target: CatalogEntry,
+  shown: CatalogEntryAttribute,
+  text: string
+): Filter | undefined {
+  const number = standardAttribute(target, "number")
+  // Індекс початку є лише в полів пошуку; номер, що не є назвою, не шукаємо.
+  if (
+    number === undefined ||
+    number !== shown ||
+    target.search?.fields.includes(number.name) !== true ||
+    !DIGITS.test(text)
+  )
+    return undefined
+  const padded = text.padStart(number.maxLength ?? 0, "0")
+  return padded === text
+    ? undefined
+    : { attribute: number.name, op: "startsWith", value: padded }
+}
+
+/**
+ * Збіг за повним кодом: людина в накладній часто знає саме його. Лише рівність —
  * її читає звичайний індекс коду, а початок коду без власної колонки пошуку
  * звів би й пошук за назвою до скану скоупу.
  */
@@ -243,15 +268,13 @@ function codeMatch(
   shown: CatalogEntryAttribute,
   text: string
 ): Filter | undefined {
-  // Обох разом вид не має: код — у довідника, номер — у документа.
-  const code =
-    standardAttribute(target, "code") ?? standardAttribute(target, "number")
+  const code = standardAttribute(target, "code")
   if (code === undefined || target.search?.fields.includes(code.name) !== true)
     return undefined
   const attribute = code.name
   const number = numberMatch(code, text)
   if (number !== "text") return number
-  // Автоматичні код і номер доповнено нулями до довжини, а людина пам'ятає «1».
+  // Автоматичний код доповнено нулями до довжини, а людина пам'ятає «1».
   const padded = DIGITS.test(text)
     ? text.padStart(code.maxLength ?? 0, "0")
     : text
@@ -266,8 +289,8 @@ function codeMatch(
 
 /**
  * The one match of a typed text, for a reference field and for the search over
- * all objects: the presentation starts with it, or it is the whole code or
- * number. `undefined` — no stored value can.
+ * all objects: the presentation starts with it, or it is the whole code, or a
+ * document number short of its zeros. `undefined` — no stored value can.
  */
 export function textMatch(
   target: CatalogEntry,
@@ -285,7 +308,9 @@ export function textMatch(
     op: "startsWith",
     value: text,
   }
-  const byCode = codeMatch(target, shown, text)
+  // Обох разом вид не має: код — у довідника, номер — у документа.
+  const byCode =
+    codeMatch(target, shown, text) ?? numberByPadding(target, shown, text)
   return byCode === undefined ? starts : { or: [starts, byCode] }
 }
 

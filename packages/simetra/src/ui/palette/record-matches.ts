@@ -27,7 +27,7 @@ export interface RecordMatches<T extends SearchedObject> {
   readonly readable: readonly T[]
   /** `idle` — the text is too short to ask; `ready` — the server answered it. */
   readonly state: "idle" | "loading" | "ready" | "failed"
-  /** Some objects were not asked: there are more than one request holds. */
+  /** Not all is found: an object was not asked, or has more matches than given. */
   readonly isPart: boolean
   /** Reads again what failed. */
   readonly retry: () => void
@@ -83,16 +83,18 @@ export function useRecordMatches<T extends SearchedObject>(
     }))
   )
   const isSent = sent === wanted
+  // Відповідь на попередній текст під новим показала б не той запис.
+  const matched = isSent
+    ? asked.map(({ target, search }, i) => ({
+        target,
+        rows: results[i]!.rows.filter(search.test),
+      }))
+    : []
   const states = results.map(({ status }) => status)
   return {
-    // Відповідь на попередній текст під новим показала б не той запис.
-    found: isSent
-      ? asked.flatMap(({ target, search }, i) =>
-          results[i]!.rows.filter(search.test)
-            .slice(0, ROWS_MAX)
-            .map((row) => ({ target, row }))
-        )
-      : [],
+    found: matched.flatMap(({ target, rows }) =>
+      rows.slice(0, ROWS_MAX).map((row) => ({ target, row }))
+    ),
     readable,
     state:
       wanted === ""
@@ -102,7 +104,9 @@ export function useRecordMatches<T extends SearchedObject>(
           : states.includes("error")
             ? "failed"
             : "ready",
-    isPart: isSent && searched.length > OBJECTS_MAX,
+    isPart:
+      (isSent && searched.length > OBJECTS_MAX) ||
+      matched.some(({ rows }) => rows.length > ROWS_MAX),
     retry: () => {
       for (const result of results)
         if (result.status === "error") result.refresh()

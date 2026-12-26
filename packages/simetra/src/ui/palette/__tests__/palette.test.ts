@@ -59,12 +59,12 @@ const kind = (n: number, over: Partial<CatalogEntry> = {}): CatalogEntry => ({
   attributes: [
     ...task.attributes,
     catalogEntryAttribute({
-      id: `${idOf(n)}#number`,
-      ...{ name: "number", column: "number", maxLength: 11 },
+      id: `${idOf(n)}#code`,
+      ...{ name: "code", column: "code", maxLength: 11 },
     }),
   ],
   presentation: { attribute: "title" },
-  search: { fields: ["title", "number"], mode: "contains" },
+  search: { fields: ["title", "code"], mode: "contains" },
   operationFacts: { create: { right: "create" } },
   rights: catalogRights({
     actions: [
@@ -82,14 +82,16 @@ const pause = async () => {
 }
 
 // Право є в обох скоупах: чужий рядок прибирає умова запиту, а не права.
-function rightsFor(fake: FakeSource, numbers: number[]) {
+function rightsFor(fake: FakeSource, numbers: number[], creates = numbers) {
   grant(
     fake,
     snapshotOf(
       numbers.flatMap((n) =>
         [S, T].flatMap((scope) => [
           readRow(scope, { object: label(n) }),
-          readRow(scope, { object: label(n), action: "create" }),
+          ...(creates.includes(n)
+            ? [readRow(scope, { object: label(n), action: "create" })]
+            : []),
         ])
       )
     )
@@ -100,6 +102,7 @@ async function opened(
   count: number,
   options: {
     readable?: number[]
+    creatable?: number[]
     scope?: SelectedScope
   } = {}
 ) {
@@ -108,16 +111,16 @@ async function opened(
   const entries = numbers.map((n) => kind(n))
   const fake = createFakeSource({ objects: entries })
   for (const n of numbers) {
-    const row = (k: number, title: string, org = S, number = "") =>
+    const row = (k: number, title: string, org = S, code = "") =>
       fake.insert(ref(n), {
         ref: idOf(n * 100 + k),
-        ...{ org, title, number, notes: "" },
+        ...{ org, title, code, notes: "" },
       })
     row(1, `Vector ${n}`, S, "00000000123")
     row(2, `Vesta ${n}`)
     row(3, `Vector alien ${n}`, T)
   }
-  rightsFor(fake, options.readable ?? numbers)
+  rightsFor(fake, options.readable ?? numbers, options.creatable)
   const catalog = testCatalog(entries)
   const { runtime } = createTestRuntime({
     fake,
@@ -232,7 +235,7 @@ describe("the records", () => {
     )
   })
 
-  it("a short number finds the record; no match says the list looks inside", async () => {
+  it("a short code finds the record; no match says the list looks inside", async () => {
     const o = await opened(1)
     o.type("123")
     await pause()
@@ -292,6 +295,30 @@ describe("the records", () => {
       await settle()
     })
     expect(o.lines("records")).toEqual(["Vesta 1"])
+  })
+})
+
+describe("the lines", () => {
+  it("«Create» asks the right of each object, not of a neighbour", async () => {
+    await opened(3, { creatable: [1, 3] })
+    expect(
+      [...document.querySelectorAll<HTMLElement>("[data-line]")].map(
+        (one) => one.dataset.line
+      )
+    ).toEqual([`create:${ref(1)}`, `create:${ref(3)}`])
+  })
+
+  it("more matches of one object than shown: a line says so", async () => {
+    const o = await opened(1)
+    for (const k of [10, 11, 12])
+      o.fake.insert(ref(1), {
+        ref: idOf(100 + k),
+        ...{ org: S, title: `Vector 1${k}`, code: "", notes: "" },
+      })
+    o.type("vec")
+    await pause()
+    expect(o.lines("records")).toHaveLength(3)
+    expect(o.status()).toBe("Look for the rest in their own lists")
   })
 })
 
