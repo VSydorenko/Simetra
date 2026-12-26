@@ -15,6 +15,9 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as ClientsIndexRouteImport } from './routes/clients/index'
 import { Route as ClientsIdRouteImport } from './routes/clients/$id'
 import { Route as ClientsNewRouteImport } from './routes/clients/new'
+import { Route as ContractsIndexRouteImport } from './routes/contracts/index'
+import { Route as ContractsIdRouteImport } from './routes/contracts/$id'
+import { Route as ContractsNewRouteImport } from './routes/contracts/new'
 import { Route as CountriesIndexRouteImport } from './routes/countries/index'
 import { Route as GoodsIssuesIndexRouteImport } from './routes/goods-issues/index'
 import { Route as GoodsIssuesIdRouteImport } from './routes/goods-issues/$id'
@@ -60,6 +63,21 @@ const ClientsIdRoute = ClientsIdRouteImport.update({
 const ClientsNewRoute = ClientsNewRouteImport.update({
   id: '/clients/new',
   path: '/clients/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ContractsIndexRoute = ContractsIndexRouteImport.update({
+  id: '/contracts/',
+  path: '/contracts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ContractsIdRoute = ContractsIdRouteImport.update({
+  id: '/contracts/$id',
+  path: '/contracts/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ContractsNewRoute = ContractsNewRouteImport.update({
+  id: '/contracts/new',
+  path: '/contracts/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CountriesIndexRoute = CountriesIndexRouteImport.update({
@@ -151,6 +169,8 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/clients/$id': typeof ClientsIdRoute
   '/clients/new': typeof ClientsNewRoute
+  '/contracts/$id': typeof ContractsIdRoute
+  '/contracts/new': typeof ContractsNewRoute
   '/goods-issues/$id': typeof GoodsIssuesIdRoute
   '/goods-issues/new': typeof GoodsIssuesNewRoute
   '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
@@ -158,6 +178,7 @@ export interface FileRoutesByFullPath {
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
   '/clients/': typeof ClientsIndexRoute
+  '/contracts/': typeof ContractsIndexRoute
   '/countries/': typeof CountriesIndexRoute
   '/goods-issues/': typeof GoodsIssuesIndexRoute
   '/goods-receipts/': typeof GoodsReceiptsIndexRoute
@@ -175,6 +196,8 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/clients/$id': typeof ClientsIdRoute
   '/clients/new': typeof ClientsNewRoute
+  '/contracts/$id': typeof ContractsIdRoute
+  '/contracts/new': typeof ContractsNewRoute
   '/goods-issues/$id': typeof GoodsIssuesIdRoute
   '/goods-issues/new': typeof GoodsIssuesNewRoute
   '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
@@ -182,6 +205,7 @@ export interface FileRoutesByTo {
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
   '/clients': typeof ClientsIndexRoute
+  '/contracts': typeof ContractsIndexRoute
   '/countries': typeof CountriesIndexRoute
   '/goods-issues': typeof GoodsIssuesIndexRoute
   '/goods-receipts': typeof GoodsReceiptsIndexRoute
@@ -200,6 +224,8 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/clients/$id': typeof ClientsIdRoute
   '/clients/new': typeof ClientsNewRoute
+  '/contracts/$id': typeof ContractsIdRoute
+  '/contracts/new': typeof ContractsNewRoute
   '/goods-issues/$id': typeof GoodsIssuesIdRoute
   '/goods-issues/new': typeof GoodsIssuesNewRoute
   '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
@@ -207,6 +233,7 @@ export interface FileRoutesById {
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
   '/clients/': typeof ClientsIndexRoute
+  '/contracts/': typeof ContractsIndexRoute
   '/countries/': typeof CountriesIndexRoute
   '/goods-issues/': typeof GoodsIssuesIndexRoute
   '/goods-receipts/': typeof GoodsReceiptsIndexRoute
@@ -226,6 +253,8 @@ export interface FileRouteTypes {
     | '/login'
     | '/clients/$id'
     | '/clients/new'
+    | '/contracts/$id'
+    | '/contracts/new'
     | '/goods-issues/$id'
     | '/goods-issues/new'
     | '/goods-receipts/$id'
@@ -233,6 +262,7 @@ export interface FileRouteTypes {
     | '/products/$id'
     | '/products/new'
     | '/clients/'
+    | '/contracts/'
     | '/countries/'
     | '/goods-issues/'
     | '/goods-receipts/'
@@ -250,6 +280,8 @@ export interface FileRouteTypes {
     | '/login'
     | '/clients/$id'
     | '/clients/new'
+    | '/contracts/$id'
+    | '/contracts/new'
     | '/goods-issues/$id'
     | '/goods-issues/new'
     | '/goods-receipts/$id'
@@ -257,6 +289,7 @@ export interface FileRouteTypes {
     | '/products/$id'
     | '/products/new'
     | '/clients'
+    | '/contracts'
     | '/countries'
     | '/goods-issues'
     | '/goods-receipts'
@@ -274,6 +307,8 @@ export interface FileRouteTypes {
     | '/login'
     | '/clients/$id'
     | '/clients/new'
+    | '/contracts/$id'
+    | '/contracts/new'
     | '/goods-issues/$id'
     | '/goods-issues/new'
     | '/goods-receipts/$id'
@@ -281,6 +316,7 @@ export interface FileRouteTypes {
     | '/products/$id'
     | '/products/new'
     | '/clients/'
+    | '/contracts/'
     | '/countries/'
     | '/goods-issues/'
     | '/goods-receipts/'
@@ -299,6 +335,8 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ClientsIdRoute: typeof ClientsIdRoute
   ClientsNewRoute: typeof ClientsNewRoute
+  ContractsIdRoute: typeof ContractsIdRoute
+  ContractsNewRoute: typeof ContractsNewRoute
   GoodsIssuesIdRoute: typeof GoodsIssuesIdRoute
   GoodsIssuesNewRoute: typeof GoodsIssuesNewRoute
   GoodsReceiptsIdRoute: typeof GoodsReceiptsIdRoute
@@ -306,6 +344,7 @@ export interface RootRouteChildren {
   ProductsIdRoute: typeof ProductsIdRoute
   ProductsNewRoute: typeof ProductsNewRoute
   ClientsIndexRoute: typeof ClientsIndexRoute
+  ContractsIndexRoute: typeof ContractsIndexRoute
   CountriesIndexRoute: typeof CountriesIndexRoute
   GoodsIssuesIndexRoute: typeof GoodsIssuesIndexRoute
   GoodsReceiptsIndexRoute: typeof GoodsReceiptsIndexRoute
@@ -359,6 +398,27 @@ declare module '@tanstack/react-router' {
       path: '/clients/new'
       fullPath: '/clients/new'
       preLoaderRoute: typeof ClientsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/contracts/': {
+      id: '/contracts/'
+      path: '/contracts'
+      fullPath: '/contracts/'
+      preLoaderRoute: typeof ContractsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/contracts/$id': {
+      id: '/contracts/$id'
+      path: '/contracts/$id'
+      fullPath: '/contracts/$id'
+      preLoaderRoute: typeof ContractsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/contracts/new': {
+      id: '/contracts/new'
+      path: '/contracts/new'
+      fullPath: '/contracts/new'
+      preLoaderRoute: typeof ContractsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/countries/': {
@@ -494,6 +554,8 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ClientsIdRoute: ClientsIdRoute,
   ClientsNewRoute: ClientsNewRoute,
+  ContractsIdRoute: ContractsIdRoute,
+  ContractsNewRoute: ContractsNewRoute,
   GoodsIssuesIdRoute: GoodsIssuesIdRoute,
   GoodsIssuesNewRoute: GoodsIssuesNewRoute,
   GoodsReceiptsIdRoute: GoodsReceiptsIdRoute,
@@ -501,6 +563,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProductsIdRoute: ProductsIdRoute,
   ProductsNewRoute: ProductsNewRoute,
   ClientsIndexRoute: ClientsIndexRoute,
+  ContractsIndexRoute: ContractsIndexRoute,
   CountriesIndexRoute: CountriesIndexRoute,
   GoodsIssuesIndexRoute: GoodsIssuesIndexRoute,
   GoodsReceiptsIndexRoute: GoodsReceiptsIndexRoute,

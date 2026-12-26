@@ -23,10 +23,12 @@ export { metadataRefSchema, type MetadataRef } from "./metadata-ref"
 export {
   attributeSchema,
   catalogAttributeSchema,
+  choiceConditions,
   documentAttributeSchema,
   effectiveMaxBytes,
   type Attribute,
   type CatalogAttribute,
+  type ChoiceCondition,
   type DocumentAttribute,
 } from "./attribute"
 export {

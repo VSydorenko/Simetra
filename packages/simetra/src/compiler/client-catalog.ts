@@ -47,6 +47,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   ...present("enumValues", a.enumValues),
   ...present("pair", a.pair),
   ...present("ref", a.ref),
+  ...present("choice", a.choice),
   ...present("load", a.load),
   ...present("maxBytes", a.maxBytes),
   ...present("defaultValue", a.defaultValue),

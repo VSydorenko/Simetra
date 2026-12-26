@@ -91,6 +91,45 @@ const attributeShape = {
     description:
       "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
   }),
+  choice: z
+    .record(elementNameSchema, elementNameSchema)
+    .refine((pairs) => Object.keys(pairs).length > 0, {
+      message: "choice needs at least one pair; remove an empty choice",
+    })
+    .optional()
+    .meta({
+      description:
+        "Narrows the choice of a single Ref: { attribute of the target: own attribute }, only targets where the two are equal are offered. The own attribute of a tabular section attribute is one of the same row, otherwise one of the header; an empty own value sets no condition. Both attributes are single Refs to the same object. Not allowed on a register attribute.",
+    }),
+}
+
+/** One condition of `choice`: the target attribute equals the own one. */
+export interface ChoiceCondition {
+  /** Logical name of the attribute of the target object. */
+  attribute: string
+  /** Logical name of the own attribute that gives the value. */
+  from: string
+  /** `from` of a tabular section attribute is in the header, not in the row. */
+  header?: true
+}
+
+/**
+ * The conditions of `choice` with the place of each own attribute. `row` —
+ * names of the attributes declared in the tabular section; omit it for a
+ * header attribute. A name in both places is the one of the row.
+ */
+// Єдине місце правила «рядок перед шапкою»: його читають індекс посилань,
+// перевірки й каталог. Лише оголошені імена рядка: стандартний `parent` рядка
+// затулив би `parent` шапки.
+export function choiceConditions(
+  choice: Readonly<Record<string, string>> | undefined,
+  row?: ReadonlySet<string>
+): ChoiceCondition[] {
+  return Object.entries(choice ?? {}).map(([attribute, from]) => ({
+    attribute,
+    from,
+    ...(row === undefined || row.has(from) ? {} : { header: true as const }),
+  }))
 }
 
 /**
@@ -196,6 +235,27 @@ function refineLoad(
   }
 }
 
+/**
+ * Умова порівнює ключі одного об'єкта, а перелік вибору має лише одиночне
+ * посилання. Вид цілі й обидва реквізити пари судить стадія 4: схема бачить
+ * один файл.
+ */
+function refineChoice(
+  value: { choice?: unknown; type: string; ref?: unknown; array?: boolean },
+  ctx: z.RefinementCtx
+): void {
+  if (value.choice === undefined) return
+  if (value.type === "Ref" && value.ref !== undefined && value.array !== true) {
+    return
+  }
+  ctx.addIssue({
+    code: "custom",
+    message: "choice applies only to a single Ref",
+    path: ["choice"],
+    params: { rule: "choice.attribute-type" satisfies SchemaRule },
+  })
+}
+
 export const attributeSchema = z
   .strictObject(attributeShape)
   .superRefine((value, ctx) => {
@@ -205,6 +265,7 @@ export const attributeSchema = z
     refinePersonalData(value, ctx)
     refineLoad(value, ctx)
     refineMaxBytes(value, ctx)
+    refineChoice(value, ctx)
   })
 
 /**
@@ -228,6 +289,7 @@ export const catalogAttributeSchema = z
     refinePersonalData(value, ctx)
     refineLoad(value, ctx)
     refineMaxBytes(value, ctx)
+    refineChoice(value, ctx)
     refineUniqueWithin(value, ctx)
   })
 
@@ -244,6 +306,7 @@ export const documentAttributeSchema = z
     refinePersonalData(value, ctx)
     refineLoad(value, ctx)
     refineMaxBytes(value, ctx)
+    refineChoice(value, ctx)
   })
 
 /**
@@ -266,9 +329,10 @@ export type DocumentAttribute = z.infer<typeof documentAttributeSchema>
 export type CatalogAttribute = z.infer<typeof catalogAttributeSchema>
 
 /**
- * Реквізити регістра не задають `load` і `maxBytes`, бо ті нічого б не
- * робили, а споживач чекав би ефекту: рядок регістра завжди читається
- * повністю, а рядків регістра не несе жоден вхід команди.
+ * Реквізити регістра не задають `load`, `maxBytes` і `choice`, бо ті нічого б
+ * не робили, а споживач чекав би ефекту: рядок регістра завжди читається
+ * повністю, рядків регістра не несе жоден вхід команди, а картки, де значення
+ * вибирають, у регістра немає.
  */
 export const registerAttributesSchema = z
   .array(attributeSchema)
@@ -293,6 +357,15 @@ export const registerAttributesSchema = z
           params: {
             rule: "attribute.max-bytes-not-allowed" satisfies SchemaRule,
           },
+        })
+      }
+      if (attribute.choice !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "A register attribute cannot set choice: no form chooses its value",
+          path: [index, "choice"],
+          params: { rule: "attribute.choice-not-allowed" satisfies SchemaRule },
         })
       }
     })

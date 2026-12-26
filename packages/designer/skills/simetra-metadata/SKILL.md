@@ -217,8 +217,7 @@ offending field (for example `target.kind`); nothing is written.
   `physicalName` or `kindLabel` of existing elements by hand: they are assigned
   once (by `fix`, `create`, `add`), and in a Git repository `compile` checks
   them, together with an object's PG schema, against `HEAD`
-  (`identity.assigned-once-changed`). Outside Git that check is skipped with a
-  warning.
+  (`identity.assigned-once-changed`). Outside Git that check is skipped with a warning.
 - Never pass an `id` to `create` or `add`: ids are assigned by the operation, and
   an input carrying one gets `operation.input-invalid` (exit 1, nothing written).
 
@@ -244,6 +243,7 @@ Attribute properties (an element of `attributes`):
   character as itself or as `\uXXXX`.
 - `personalData: true` marks personal data (a name, a phone, an address):
   anonymization sets it to `NULL`, so it cannot also be `required`.
+- `choice`: narrows a `Ref` field by the record: `references/reference-choice.md`.
 - `load`: `"lazy"` keeps a heavy value (a file, a long body) out of list
   reads; a card read still returns it. `maxBytes` caps what a command may
   write to a `Text`, `Json`, `Bytes` or array value; raise it for a long

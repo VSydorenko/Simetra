@@ -124,6 +124,16 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
       "a register attribute cannot set maxBytes: no command input carries it",
     ],
   ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
+  // `choice` звужує вибір значення, яке вводять з екрана, а значення регістра
+  // з екрана не вводять: ключ відхиляє сама схема регістра
+  // (`attribute.choice-not-allowed`). Коли з'явиться «Запис у регістр
+  // відомостей з екрана», виняток переглянути.
+  ...["AccumulationRegister", "InformationRegister"].flatMap((kind) =>
+    ["choice", `choice.${ANY_KEY}`].map((field) => [
+      `${kind}.attributes.${field}`,
+      "a register attribute cannot set choice: the register schema refuses the key, as no screen enters register values",
+    ])
+  ),
   // Причина зняття команди — примітка розробникові (ADR-0129): каталог несе
   // лише позначку. Види — з реєстру, як і саме поле `presentation`.
   ...Object.values(KIND_REGISTRY)

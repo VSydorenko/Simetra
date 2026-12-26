@@ -137,6 +137,20 @@ describe("buildClientCatalog", () => {
     })
   })
 
+  it("carries the target of a standard header reference", () => {
+    const model = models[0]!
+    const ticket = clients[0]!.objects.find((o) => o.name === "Ticket")!
+    const users = model.objects.find((o) => o.name === "Users")!
+    for (const [name, target] of [
+      ["parent", ticket.id],
+      ["createdBy", users.id],
+    ])
+      expect(ticket.attributes.find((a) => a.name === name)).toMatchObject({
+        type: "Ref",
+        ref: { object: target },
+      })
+  })
+
   // Без поля — типова мова схеми: без неї екран мовчки став би англійським.
   it.each([
     [undefined, "uk"],

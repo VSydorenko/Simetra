@@ -2,6 +2,7 @@ import {
   DELETE_EVENTS,
   KIND_REGISTRY,
   PROVIDER_EVENT_SOURCES,
+  choiceConditions,
   isUuidColumn,
   postsMovements,
   effectiveSaveMode,
@@ -11,6 +12,7 @@ import {
   defaultMayRepeat,
   defaultViolatesValueChecks,
   standardElementId,
+  standardLogicalName,
   isObjectOrigin,
   type Attribute,
   type AttributeCase,
@@ -102,7 +104,11 @@ import {
   membershipUserOf,
   type ModelStageResult,
 } from "./model"
-import { usersCatalogOf } from "./standard-targets"
+import {
+  standardRefTargets,
+  standardTargetRefs,
+  usersCatalogOf,
+} from "./standard-targets"
 
 /** NAMEDATALEN Postgres мінус завершальний нуль: довше ім'я БД мовчки обріже. */
 const MAX_IDENT_BYTES = 63
@@ -276,6 +282,7 @@ export function checkIntegrity(
   diagnostics.push(...checkDefaultValues(references, byId))
   diagnostics.push(...checkStandardOverrides(objects, style, numberings))
   diagnostics.push(...checkUniqueWithinPlace(objects, numberings))
+  diagnostics.push(...checkChoice(objects, byKey, project, numberings))
   diagnostics.push(...checkCompositeIndexes(objects, style, numberings))
   diagnostics.push(...checkSearchFields(objects, style, numberings))
   diagnostics.push(...checkSaveMode(objects))
@@ -1398,6 +1405,131 @@ function checkUniqueWithinPlace(
         )
       })
     }
+  }
+  return found
+}
+
+/**
+ * `choice` порівнює ключі: обидва реквізити пари — одиночні посилання на той
+ * самий об'єкт, а ціль самого реквізиту — об'єкт клієнтського каталогу (факт
+ * `presentation`): іншого поле не вибирає. Імена вже розв'язала стадія 2,
+ * помилка в них сюди не доходить.
+ */
+function checkChoice(
+  objects: readonly ParsedObject[],
+  byKey: ReadonlyMap<string, ParsedObject>,
+  project: Project,
+  numberings: EffectiveNumberings
+): Diagnostic[] {
+  const found: Diagnostic[] = []
+  const style = project.naming.attributeCase
+  const standardTargets = standardRefTargets(objects, project)
+  const labelOf = (ref: MetadataRef) => `${ref.kind} ${ref.name}`
+  const isTable = (ref: MetadataRef) =>
+    KIND_REGISTRY[ref.kind].materializes === "table"
+  /** Єдина ціль оголошеного реквізиту; масив, пара й перерахування її не мають. */
+  const declaredTarget = ({ ref, array }: Attribute) =>
+    ref !== undefined && array !== true && isTable(ref) ? ref : undefined
+  const headerField = (
+    object: ParsedObject,
+    name: string
+  ): { target: MetadataRef | undefined; lazy: boolean } => {
+    const { attributes = [] } = object.data as { attributes?: Attribute[] }
+    const own = attributes.find((a) => a.name === name)
+    if (own !== undefined) {
+      return { target: declaredTarget(own), lazy: own.load === "lazy" }
+    }
+    // Стандартне посилання реєстр описує типом ключа й фактом `ref`, тож ціль —
+    // з нього, а не з типу.
+    const column = KIND_REGISTRY[object.kind]
+      .standardColumns(object.data, numberings.get(object.id ?? ""))
+      .find((c) => standardLogicalName(c, style) === name)
+    const targets =
+      column === undefined
+        ? []
+        : column.ref === "self"
+          ? [{ kind: object.kind, name: object.name }]
+          : standardTargetRefs(column, object.data, standardTargets)
+    return {
+      target: targets.length === 1 ? targets[0] : undefined,
+      lazy: false,
+    }
+  }
+  const check = (
+    object: ParsedObject,
+    attributes: readonly Attribute[],
+    base: string,
+    row?: ReadonlySet<string>
+  ) =>
+    attributes.forEach(({ ref, choice }, index) => {
+      if (choice === undefined || ref === undefined) return
+      const pointer = `${base}/attributes/${index}/choice`
+      const report = (
+        code: RuleCode,
+        at: string,
+        params: Record<string, string>
+      ) => found.push(diagnostic(code, object.file, at, params))
+      const target = byKey.get(objectKey(ref.kind, ref.name))
+      if (
+        target === undefined ||
+        KIND_REGISTRY[target.kind].presentation !== true
+      ) {
+        report("choice.attribute-type", pointer, { target: labelOf(ref) })
+        return
+      }
+      for (const pair of choiceConditions(choice, row)) {
+        const { attribute: name, from } = pair
+        const at = `${pointer}/${name}`
+        const theirs = headerField(target, name)
+        const ofRow =
+          row === undefined || pair.header === true
+            ? undefined
+            : attributes.find((a) => a.name === from)
+        const own =
+          ofRow === undefined
+            ? headerField(object, from).target
+            : declaredTarget(ofRow)
+        if (theirs.target === undefined) {
+          report("choice.attribute-type", at, { name, object: labelOf(ref) })
+        }
+        if (own === undefined) {
+          report("choice.attribute-type", at, {
+            name: from,
+            object: labelOf(object),
+          })
+        }
+        if (theirs.lazy) {
+          report("choice.attribute-lazy", at, { name, object: labelOf(ref) })
+        }
+        if (
+          theirs.target !== undefined &&
+          own !== undefined &&
+          labelOf(theirs.target) !== labelOf(own)
+        ) {
+          report("choice.target-mismatch", at, {
+            name,
+            object: labelOf(ref),
+            target: labelOf(theirs.target),
+            from,
+            fromTarget: labelOf(own),
+          })
+        }
+      }
+    })
+  for (const object of objects) {
+    const { attributes = [], tabularSections = [] } = object.data as {
+      attributes?: Attribute[]
+      tabularSections?: { attributes: Attribute[] }[]
+    }
+    check(object, attributes, "")
+    tabularSections.forEach((section, index) => {
+      check(
+        object,
+        section.attributes,
+        `/tabularSections/${index}`,
+        new Set(section.attributes.map(({ name }) => name))
+      )
+    })
   }
   return found
 }

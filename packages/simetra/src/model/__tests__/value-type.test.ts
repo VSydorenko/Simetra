@@ -8,6 +8,7 @@ import {
 import {
   attributeSchema,
   catalogAttributeSchema,
+  documentAttributeSchema,
   registerFieldSchema,
 } from "../schemas/attribute"
 import { constantSchema } from "../schemas/constant"
@@ -356,6 +357,61 @@ describe("attribute uniqueness", () => {
         uniqueWithin: "owner",
       }).success
     ).toBe(false)
+  })
+})
+
+describe("attribute choice", () => {
+  const choice = { owner: "client" }
+  const contract = { name: "contract", type: "Ref", ref: target, choice }
+  const type = "choice.attribute-type"
+  const registerProbe = z.strictObject({ attributes: registerAttributesSchema })
+
+  it.each<[string, z.ZodType, Record<string, unknown>, unknown[]]>([
+    ["a single Ref", attributeSchema, contract, []],
+    ["of a catalog", catalogAttributeSchema, contract, []],
+    ["of a document", documentAttributeSchema, contract, []],
+    [
+      "an empty record",
+      attributeSchema,
+      { ...contract, choice: {} },
+      [[undefined, "choice"]],
+    ],
+    [
+      "a scalar",
+      attributeSchema,
+      { name: "a", type: "UUID", choice },
+      [[type, "choice"]],
+    ],
+    [
+      "an array of a document",
+      documentAttributeSchema,
+      { ...contract, array: true },
+      [[type, "choice"]],
+    ],
+    [
+      "a pair of a catalog",
+      catalogAttributeSchema,
+      {
+        name: "a",
+        type: "Ref",
+        allowedTypes: [target, { kind: "Catalog", name: "Regions" }],
+        choice,
+      },
+      [[type, "choice"]],
+    ],
+    [
+      "a register attribute",
+      registerProbe,
+      { attributes: [contract] },
+      [["attribute.choice-not-allowed", "attributes.0.choice"]],
+    ],
+  ])("%s", (_, schema, input, expected) => {
+    expect(
+      (schema.safeParse(input).error?.issues ?? []).map((issue) => [
+        issue.code === "custom" ? issue.params?.rule : issue.code,
+        issue.path.join("."),
+      ])
+    ).toEqual(expected)
   })
 })
 

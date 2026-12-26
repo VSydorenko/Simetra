@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "35cc347201b0819f0f0a0c001da7055a57d739e720cf4bc3b1d4fcc4d43f9d87",
+  "snapshotHash": "98f19fc56e8301f8db706ade0819de6c01466c8b4c8a7f401105b01396c3e434",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -401,10 +401,11 @@
           "right": "update"
         },
         "markDeletion": {
-          "right": "markDeletion"
+          "right": "markDeletion",
+          "subordinates": true
         }
       },
-      "kernelHash": "0f83f2243ed39161f34412c27b93f22b1991f009df3f6ad9fd6afd79a333c6f4",
+      "kernelHash": "3aa225925113c18ddf50005fec5e26c8110404c215bdb2e0cf226019a284abd0",
       "signal": true,
       "rights": {
         "actions": [
@@ -901,6 +902,201 @@
       "tabularSections": []
     },
     {
+      "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+      "name": "Contract",
+      "title": {
+        "uk": "Договори",
+        "en": "Contracts"
+      },
+      "kind": "Catalog",
+      "kindLabel": "contract",
+      "table": {
+        "schema": "app",
+        "name": "contract"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
+      "kernelHash": "d430d1265491a5d884a2fd5e3143d67233ec712080ac5ab22a18dcedf5ccfb53",
+      "signal": true,
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          }
+        ],
+        "ownership": [],
+        "access": [],
+        "readBoundary": []
+      },
+      "presentation": {
+        "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
+      "saveMode": "autosave",
+      "attributes": [
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#code",
+          "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
+          "column": "code",
+          "type": "String",
+          "required": false,
+          "autonumber": true,
+          "maxLength": 9,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#description",
+          "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
+          "column": "description",
+          "type": "String",
+          "required": false,
+          "notNull": true,
+          "maxLength": 150,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#deletionMark",
+          "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
+          "column": "deletion_mark",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#owner",
+          "name": "owner",
+          "title": {
+            "uk": "Власник",
+            "en": "Owner"
+          },
+          "column": "owner_id",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+            "constraint": "contract_owner_id_fkey"
+          }
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#predefinedName",
+          "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
+          "column": "predefined_name",
+          "type": "Text",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "maxBytes": 65536
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#createdAt",
+          "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
+          "column": "created_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#updatedAt",
+          "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
+          "column": "updated_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        }
+      ],
+      "tabularSections": []
+    },
+    {
       "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5",
       "name": "Country",
       "title": {
@@ -1199,11 +1395,15 @@
             "en": "User"
           },
           "column": "subject",
-          "type": "UUID",
+          "type": "Ref",
           "required": true,
           "notNull": true,
           "insert": true,
-          "update": true
+          "update": true,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "global_role_assignments_subject_fkey"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#archetype",
@@ -1226,10 +1426,14 @@
             "en": "Custom role"
           },
           "column": "custom_role",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": true,
-          "update": true
+          "update": true,
+          "ref": {
+            "object": "212f0a7e-14da-420e-9791-3efb9931b2f0",
+            "constraint": "global_role_assignments_custom_role_fkey"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#container",
@@ -1796,10 +2000,14 @@
             "en": "Created by"
           },
           "column": "created_by_id",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "personal_variants_created_by_id_fkey"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedBy",
@@ -1809,10 +2017,14 @@
             "en": "Updated by"
           },
           "column": "updated_by_id",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "personal_variants_updated_by_id_fkey"
+          }
         }
       ],
       "tabularSections": []
@@ -2372,10 +2584,14 @@
             "en": "Posted by"
           },
           "column": "posted_by_id",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "goods_issue_posted_by_id_fkey"
+          }
         },
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#deletionMark",
@@ -2435,6 +2651,29 @@
             "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
             "constraint": "goods_issue_client_id_fkey"
           }
+        },
+        {
+          "id": "0ac27dff-207c-469b-bcd0-4488721bac54",
+          "name": "contract",
+          "title": {
+            "uk": "Договір",
+            "en": "Contract"
+          },
+          "column": "contract_id",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+            "constraint": "goods_issue_contract_id_fkey"
+          },
+          "choice": [
+            {
+              "attribute": "owner",
+              "from": "client"
+            }
+          ]
         },
         {
           "id": "ef0ae042-8785-450b-90af-d69cff8b320f",
@@ -2684,10 +2923,14 @@
             "en": "Posted by"
           },
           "column": "posted_by_id",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "goods_receipt_posted_by_id_fkey"
+          }
         },
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#deletionMark",
@@ -2844,6 +3087,11 @@
               "children": [
                 {
                   "type": "field",
+                  "attribute": "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
+                  "movable": true
+                },
+                {
+                  "type": "field",
                   "attribute": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
                   "movable": true
                 },
@@ -2947,6 +3195,10 @@
           ],
           "relatedLists": [
             {
+              "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+              "attribute": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#owner"
+            },
+            {
               "object": "f53156a9-403c-45a9-96c8-2abc32eea583",
               "attribute": "b16868cf-26dd-40b7-a118-2c63ddd9f4e4"
             },
@@ -3022,6 +3274,87 @@
             "0513fe36-2f37-4391-b46b-501e21bb5730#fileName"
           ],
           "relatedLists": []
+        }
+      },
+      {
+        "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+        "icon": "file-text",
+        "singularTitle": {
+          "uk": "Договір",
+          "en": "Contract"
+        },
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "group",
+              "id": "d72ddf1a-c88f-4fef-88b2-af91e1415b89",
+              "movable": true,
+              "children": [
+                {
+                  "type": "field",
+                  "attribute": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#description",
+                  "movable": true
+                },
+                {
+                  "type": "field",
+                  "attribute": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#owner",
+                  "movable": true
+                }
+              ]
+            }
+          ]
+        },
+        "list": {
+          "columns": [
+            "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#description",
+            "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#owner"
+          ],
+          "sort": [
+            {
+              "attribute": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#description",
+              "direction": "asc"
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#command:create",
+            "operation": "create",
+            "right": "create"
+          },
+          {
+            "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#code",
+            "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#description",
+            "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#owner"
+          ],
+          "relatedLists": [
+            {
+              "object": "f53156a9-403c-45a9-96c8-2abc32eea583",
+              "attribute": "0ac27dff-207c-469b-bcd0-4488721bac54"
+            }
+          ]
         }
       },
       {
@@ -3505,6 +3838,11 @@
             },
             {
               "type": "field",
+              "attribute": "0ac27dff-207c-469b-bcd0-4488721bac54",
+              "movable": true
+            },
+            {
+              "type": "field",
               "attribute": "ef0ae042-8785-450b-90af-d69cff8b320f",
               "movable": true
             },
@@ -3563,6 +3901,7 @@
             "f53156a9-403c-45a9-96c8-2abc32eea583#number",
             "f53156a9-403c-45a9-96c8-2abc32eea583#date",
             "b16868cf-26dd-40b7-a118-2c63ddd9f4e4",
+            "0ac27dff-207c-469b-bcd0-4488721bac54",
             "ef0ae042-8785-450b-90af-d69cff8b320f"
           ],
           "relatedLists": []
@@ -3693,6 +4032,10 @@
           {
             "type": "object",
             "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee"
+          },
+          {
+            "type": "object",
+            "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe"
           },
           {
             "type": "object",
