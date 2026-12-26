@@ -403,6 +403,9 @@ function registersOf(
         header: false,
         // Регістр не має обов'язковості при проведенні: вона лише в документа.
         requiredOnPost: new Set(),
+        overrides: model.presentation.objects.find(
+          (p) => p.objectId === object.id
+        )?.standardAttributes,
       },
       facts
     )
@@ -1312,10 +1315,15 @@ function attributes(
       ...(maxBytes === undefined ? {} : { maxBytes }),
       ...(defaultValue === undefined ? {} : { defaultValue }),
       ...(search === undefined ? {} : { search }),
+      // Без назви з реєстру виду людина бачила б логічне ім'я. Перевизначення
+      // заступає її цілою, як у кодогені.
       ...labelsOf(
         field.standard === undefined
           ? field.element
-          : keys.overrides?.[field.standard.logicalName]
+          : {
+              title: field.standard.title,
+              ...keys.overrides?.[field.standard.logicalName],
+            }
       ),
     }
   })

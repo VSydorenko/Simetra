@@ -613,6 +613,13 @@ interface CatalogRoleDefinition {
   fileKeys?: readonly string[]
 }
 
+/**
+ * Обсяг довідників прав: перевірка права адмініструвати права обсягу гранту не
+ * читає, тож вужчий обсяг діяв би в ній як `any`
+ * (`docs/architecture/rights-administration.md` «Що дає `administerRights`»).
+ */
+const RIGHTS_SYSTEM_EXTENTS = ["any"] as const
+
 /** Ролі довідника — одне місце, звідки компілятор бере їхні факти. */
 const CATALOG_ROLES: Record<
   NonNullable<Catalog["role"]>,
@@ -629,11 +636,13 @@ const CATALOG_ROLES: Record<
     tabularSection: DELTA_SECTION,
     actions: "rights",
     rightsSystem: "rightsRoles",
+    extents: RIGHTS_SYSTEM_EXTENTS,
   },
   roleAssignments: {
     columns: roleAssignmentsColumns,
     actions: "rights",
     rightsSystem: "roleAssignments",
+    extents: RIGHTS_SYSTEM_EXTENTS,
   },
   languages: {
     languagesCatalog: true,

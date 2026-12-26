@@ -98,6 +98,10 @@
           {
             "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#period",
             "name": "period",
+            "title": {
+              "uk": "Період",
+              "en": "Period"
+            },
             "column": "period",
             "type": "DateTime",
             "required": false,
@@ -108,6 +112,10 @@
           {
             "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#recorder",
             "name": "recorder",
+            "title": {
+              "uk": "Реєстратор",
+              "en": "Recorder"
+            },
             "column": "recorder_id",
             "type": "UUID",
             "required": false,
@@ -137,6 +145,10 @@
           {
             "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#lineNumber",
             "name": "lineNumber",
+            "title": {
+              "uk": "Номер рядка",
+              "en": "Line number"
+            },
             "column": "line_number",
             "type": "Integer",
             "required": false,
@@ -147,6 +159,10 @@
           {
             "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#active",
             "name": "active",
+            "title": {
+              "uk": "Активність",
+              "en": "Active"
+            },
             "column": "active",
             "type": "Boolean",
             "required": false,
@@ -157,6 +173,10 @@
           {
             "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#movementType",
             "name": "movementType",
+            "title": {
+              "uk": "Вид руху",
+              "en": "Movement type"
+            },
             "column": "movement_type",
             "type": "Text",
             "required": false,
@@ -452,6 +472,10 @@
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
           "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
           "column": "code",
           "type": "String",
           "required": false,
@@ -462,6 +486,10 @@
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
           "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
           "column": "description",
           "type": "String",
           "required": false,
@@ -473,6 +501,10 @@
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -483,6 +515,10 @@
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#predefinedName",
           "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
           "column": "predefined_name",
           "type": "Text",
           "required": false,
@@ -493,6 +529,10 @@
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -503,6 +543,10 @@
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -694,6 +738,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#code",
           "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
           "column": "code",
           "type": "String",
           "required": false,
@@ -704,6 +752,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#description",
           "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
           "column": "description",
           "type": "String",
           "required": false,
@@ -715,6 +767,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -725,6 +781,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileName",
           "name": "fileName",
+          "title": {
+            "uk": "Ім'я файлу",
+            "en": "File name"
+          },
           "column": "file_name",
           "type": "Text",
           "required": true,
@@ -736,6 +796,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileSize",
           "name": "fileSize",
+          "title": {
+            "uk": "Розмір файлу",
+            "en": "File size"
+          },
           "column": "file_size",
           "type": "BigInt",
           "required": false,
@@ -745,6 +809,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileContentType",
           "name": "fileContentType",
+          "title": {
+            "uk": "Тип вмісту файлу",
+            "en": "File content type"
+          },
           "column": "file_content_type",
           "type": "Text",
           "required": false,
@@ -755,6 +823,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#predefinedName",
           "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
           "column": "predefined_name",
           "type": "Text",
           "required": false,
@@ -765,6 +837,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -775,6 +851,10 @@
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -870,6 +950,10 @@
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#code",
           "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
           "column": "code",
           "type": "String",
           "required": false,
@@ -880,6 +964,10 @@
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
           "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
           "column": "description",
           "type": "String",
           "required": false,
@@ -891,6 +979,10 @@
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -901,6 +993,10 @@
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#predefinedName",
           "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
           "column": "predefined_name",
           "type": "Text",
           "required": false,
@@ -911,6 +1007,10 @@
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -921,6 +1021,10 @@
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -995,6 +1099,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#code",
           "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
           "column": "code",
           "type": "String",
           "required": false,
@@ -1005,6 +1113,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#description",
           "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
           "column": "description",
           "type": "String",
           "required": false,
@@ -1016,6 +1128,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -1026,6 +1142,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#subject",
           "name": "subject",
+          "title": {
+            "uk": "Користувач",
+            "en": "User"
+          },
           "column": "subject",
           "type": "UUID",
           "required": true,
@@ -1036,6 +1156,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#archetype",
           "name": "archetype",
+          "title": {
+            "uk": "Архетип",
+            "en": "Archetype"
+          },
           "column": "archetype",
           "type": "UUID",
           "required": false,
@@ -1045,6 +1169,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#customRole",
           "name": "customRole",
+          "title": {
+            "uk": "Кастомна роль",
+            "en": "Custom role"
+          },
           "column": "custom_role",
           "type": "UUID",
           "required": false,
@@ -1054,6 +1182,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#container",
           "name": "container",
+          "title": {
+            "uk": "Контейнер",
+            "en": "Container"
+          },
           "column": "container",
           "type": "UUID",
           "required": false,
@@ -1063,6 +1195,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#predefinedName",
           "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
           "column": "predefined_name",
           "type": "Text",
           "required": false,
@@ -1073,6 +1209,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -1083,6 +1223,10 @@
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -1154,6 +1298,10 @@
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#code",
           "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
           "column": "code",
           "type": "String",
           "required": false,
@@ -1164,6 +1312,10 @@
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
           "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
           "column": "description",
           "type": "String",
           "required": false,
@@ -1175,6 +1327,10 @@
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -1185,6 +1341,10 @@
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#archetype",
           "name": "archetype",
+          "title": {
+            "uk": "Архетип",
+            "en": "Archetype"
+          },
           "column": "archetype",
           "type": "UUID",
           "required": true,
@@ -1195,6 +1355,10 @@
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#order",
           "name": "order",
+          "title": {
+            "uk": "Порядок",
+            "en": "Order"
+          },
           "column": "order",
           "type": "Integer",
           "required": false,
@@ -1204,6 +1368,10 @@
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#predefinedName",
           "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
           "column": "predefined_name",
           "type": "Text",
           "required": false,
@@ -1214,6 +1382,10 @@
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -1224,6 +1396,10 @@
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -1254,6 +1430,10 @@
           "attributes": [
             {
               "name": "object",
+              "title": {
+                "uk": "Об'єкт",
+                "en": "Object"
+              },
               "column": "object",
               "type": "Text",
               "required": true,
@@ -1264,6 +1444,10 @@
             },
             {
               "name": "action",
+              "title": {
+                "uk": "Дія",
+                "en": "Action"
+              },
               "column": "action",
               "type": "Text",
               "required": true,
@@ -1274,6 +1458,10 @@
             },
             {
               "name": "extent",
+              "title": {
+                "uk": "Обсяг",
+                "en": "Extent"
+              },
               "column": "extent",
               "type": "Text",
               "required": true,
@@ -1284,6 +1472,10 @@
             },
             {
               "name": "dimension",
+              "title": {
+                "uk": "Вимір доступу",
+                "en": "Access dimension"
+              },
               "column": "dimension",
               "type": "UUID",
               "required": false,
@@ -1292,6 +1484,10 @@
             },
             {
               "name": "effect",
+              "title": {
+                "uk": "Ефект",
+                "en": "Effect"
+              },
               "column": "effect",
               "type": "Text",
               "required": true,
@@ -1403,6 +1599,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#description",
           "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
           "column": "description",
           "type": "String",
           "required": false,
@@ -1414,6 +1614,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -1424,6 +1628,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#documentKind",
           "name": "documentKind",
+          "title": {
+            "uk": "Вид документа",
+            "en": "Document kind"
+          },
           "column": "document_kind",
           "type": "Text",
           "required": true,
@@ -1435,6 +1643,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#target",
           "name": "target",
+          "title": {
+            "uk": "Ціль",
+            "en": "Target"
+          },
           "column": "target_id",
           "type": "UUID",
           "required": true,
@@ -1445,6 +1657,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#sharing",
           "name": "sharing",
+          "title": {
+            "uk": "Поширення",
+            "en": "Sharing"
+          },
           "column": "sharing",
           "type": "Text",
           "required": false,
@@ -1457,6 +1673,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#body",
           "name": "body",
+          "title": {
+            "uk": "Тіло",
+            "en": "Body"
+          },
           "column": "body",
           "type": "Json",
           "required": true,
@@ -1469,6 +1689,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#predefinedName",
           "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
           "column": "predefined_name",
           "type": "Text",
           "required": false,
@@ -1479,6 +1703,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -1489,6 +1717,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -1499,6 +1731,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#createdBy",
           "name": "createdBy",
+          "title": {
+            "uk": "Автор",
+            "en": "Created by"
+          },
           "column": "created_by_id",
           "type": "UUID",
           "required": false,
@@ -1508,6 +1744,10 @@
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedBy",
           "name": "updatedBy",
+          "title": {
+            "uk": "Автор зміни",
+            "en": "Updated by"
+          },
           "column": "updated_by_id",
           "type": "UUID",
           "required": false,
@@ -1603,6 +1843,10 @@
         {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",
           "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
           "column": "code",
           "type": "String",
           "required": false,
@@ -1613,6 +1857,10 @@
         {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
           "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
           "column": "description",
           "type": "String",
           "required": false,
@@ -1624,6 +1872,10 @@
         {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -1634,6 +1886,10 @@
         {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#predefinedName",
           "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
           "column": "predefined_name",
           "type": "Text",
           "required": false,
@@ -1644,6 +1900,10 @@
         {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -1654,6 +1914,10 @@
         {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -1743,6 +2007,10 @@
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#code",
           "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
           "column": "code",
           "type": "String",
           "required": false,
@@ -1753,6 +2021,10 @@
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#description",
           "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
           "column": "description",
           "type": "String",
           "required": false,
@@ -1764,6 +2036,10 @@
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -1774,6 +2050,10 @@
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#userKind",
           "name": "userKind",
+          "title": {
+            "uk": "Вид користувача",
+            "en": "User kind"
+          },
           "column": "user_kind",
           "type": "Text",
           "required": false,
@@ -1785,6 +2065,10 @@
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#invalid",
           "name": "invalid",
+          "title": {
+            "uk": "Недійсний",
+            "en": "Invalid"
+          },
           "column": "invalid",
           "type": "Boolean",
           "required": false,
@@ -1795,6 +2079,10 @@
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#predefinedName",
           "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
           "column": "predefined_name",
           "type": "Text",
           "required": false,
@@ -1805,6 +2093,10 @@
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -1815,6 +2107,10 @@
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -1933,6 +2229,10 @@
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#number",
           "name": "number",
+          "title": {
+            "uk": "Номер",
+            "en": "Number"
+          },
           "column": "number",
           "type": "String",
           "required": false,
@@ -1943,6 +2243,10 @@
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#date",
           "name": "date",
+          "title": {
+            "uk": "Дата",
+            "en": "Date"
+          },
           "column": "date",
           "type": "DateTime",
           "required": true,
@@ -1953,6 +2257,10 @@
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#posted",
           "name": "posted",
+          "title": {
+            "uk": "Проведений",
+            "en": "Posted"
+          },
           "column": "posted",
           "type": "Boolean",
           "required": false,
@@ -1963,6 +2271,10 @@
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#postedAt",
           "name": "postedAt",
+          "title": {
+            "uk": "Проведено",
+            "en": "Posted at"
+          },
           "column": "posted_at",
           "type": "DateTime",
           "required": false,
@@ -1972,6 +2284,10 @@
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#postedBy",
           "name": "postedBy",
+          "title": {
+            "uk": "Провів",
+            "en": "Posted by"
+          },
           "column": "posted_by_id",
           "type": "UUID",
           "required": false,
@@ -1981,6 +2297,10 @@
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -1991,6 +2311,10 @@
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -2001,6 +2325,10 @@
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,
@@ -2204,6 +2532,10 @@
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#number",
           "name": "number",
+          "title": {
+            "uk": "Номер",
+            "en": "Number"
+          },
           "column": "number",
           "type": "String",
           "required": false,
@@ -2214,6 +2546,10 @@
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#date",
           "name": "date",
+          "title": {
+            "uk": "Дата",
+            "en": "Date"
+          },
           "column": "date",
           "type": "DateTime",
           "required": true,
@@ -2224,6 +2560,10 @@
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#posted",
           "name": "posted",
+          "title": {
+            "uk": "Проведений",
+            "en": "Posted"
+          },
           "column": "posted",
           "type": "Boolean",
           "required": false,
@@ -2234,6 +2574,10 @@
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#postedAt",
           "name": "postedAt",
+          "title": {
+            "uk": "Проведено",
+            "en": "Posted at"
+          },
           "column": "posted_at",
           "type": "DateTime",
           "required": false,
@@ -2243,6 +2587,10 @@
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#postedBy",
           "name": "postedBy",
+          "title": {
+            "uk": "Провів",
+            "en": "Posted by"
+          },
           "column": "posted_by_id",
           "type": "UUID",
           "required": false,
@@ -2252,6 +2600,10 @@
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#deletionMark",
           "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
           "column": "deletion_mark",
           "type": "Boolean",
           "required": false,
@@ -2262,6 +2614,10 @@
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#createdAt",
           "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
           "column": "created_at",
           "type": "DateTime",
           "required": false,
@@ -2272,6 +2628,10 @@
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#updatedAt",
           "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
           "column": "updated_at",
           "type": "DateTime",
           "required": false,

@@ -690,15 +690,22 @@ describe("сумісність регістра над скомпільован�
     return buildRuntimeCatalog(changed!)
   }
 
-  it("лише підпис ресурсу — сумісно", async () => {
+  it("лише підписи ресурсу й періоду — сумісно", async () => {
     const host = await compiled({ resources: [hours] })
     const applied = await compiled({
       resources: [{ ...hours, title: { en: "Spent hours" } }],
+      standardAttributeOverrides: {
+        period: { title: { en: "Accounting date" } },
+      },
     })
     const register = (c: RuntimeCatalog) =>
       c.registers!.find((r) => r.id === TURNOVER)!
     // Підпис дійшов до запису регістра, а хеш форми читання той самий.
     expect(register(applied).fields[0]!.title).toEqual({ en: "Spent hours" })
+    const periodOf = (c: RuntimeCatalog) =>
+      register(c).movements!.columns.find((a) => a.name === "period")!.title
+    expect(periodOf(host)).toEqual({ uk: "Період", en: "Period" })
+    expect(periodOf(applied)).toEqual({ en: "Accounting date" })
     expect(register(applied).readHash).toBe(register(host).readHash)
     expect(judgeCatalogCompatibility(host, applied)).toEqual({
       status: "compatible",

@@ -230,6 +230,7 @@ export const COMPILER_RULES = [
   "rights.include-cycle",
   "rights.scope-without-membership",
   "rights.full-access-level",
+  "rights.full-access-deny",
   "rights.root-creator-level",
   "rights.root-creator-duplicate",
   "rights.root-creator-membership",

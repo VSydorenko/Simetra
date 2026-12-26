@@ -744,6 +744,16 @@ const DEBT_PLATFORM_WRITE_HINT = {
   uk: "Борг дослівного SQL (прийнятої таблиці чи спільного файлу sql/) може лишатися, але не пише налаштувань платформи (simetra.*): вони несуть контекст команди й режим обслуговування прав, які ставить лише платформа, а оператор RESET ALL і запис у pg_settings скидають і їх. Не ставить він і session_replication_role: replica вимикає тригери платформи, у сесії пулу — і для чужих команд. Приберіть названий оператор з боргової одиниці; якщо поведінка потрібна, конвертуйте одиницю: виразіть її метаданими (властивість виду, EventSubscription) або функцією в закритій оболонці.",
 }
 /**
+ * `set_config` з обчисленою назвою в боргу: вихід — літерал, а не прибраний
+ * оператор, тож у цієї форми свій текст.
+ */
+const debtNonLiteral = (p: DiagnosticParams) =>
+  p.unit === "debt" && p.form === "nonLiteral"
+const DEBT_NON_LITERAL_HINT = {
+  en: "The compiler cannot see which setting a computed name changes, and debt SQL must not write the platform settings (simetra.*). Replace the name with a literal: set_config('<setting>', <value>, true); if the name is chosen from several, write one call with a literal per setting.",
+  uk: "Компілятор не бачить, яке налаштування змінює обчислена назва, а борговий SQL не пише налаштувань платформи (simetra.*). Замініть назву літералом: set_config('<налаштування>', <значення>, true); коли назву обирають з кількох, напишіть окремий виклик із літералом на кожне налаштування.",
+}
+/**
  * Конструкція SQL голови поза межею (`sql.head-not-allowed`): мапа повна за
  * типом, тож нова конструкція без тексту — помилка `tsc`.
  */
@@ -2280,22 +2290,30 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   // прибрати, і підказує конверсію.
   "sql.command-context-write": {
     en: (p) =>
-      p.unit === "debt"
-        ? `Debt SQL unit ${p.name} changes a platform session setting: remove ${debtRemoval(p, "en")}`
-        : `SQL unit ${p.name} changes a platform session setting (${commandContextForm(p.form)?.en ?? p.form})`,
+      debtNonLiteral(p)
+        ? `Debt SQL unit ${p.name} calls set_config with a setting name that is not a literal, so it can write a platform setting (simetra.*): write the name as a literal`
+        : p.unit === "debt"
+          ? `Debt SQL unit ${p.name} changes a platform session setting: remove ${debtRemoval(p, "en")}`
+          : `SQL unit ${p.name} changes a platform session setting (${commandContextForm(p.form)?.en ?? p.form})`,
     uk: (p) =>
-      p.unit === "debt"
-        ? `Одиниця боргового SQL ${p.name} змінює налаштування сесії платформи: приберіть ${debtRemoval(p, "uk")}`
-        : `Одиниця SQL ${p.name} змінює налаштування сесії платформи (${commandContextForm(p.form)?.uk ?? p.form})`,
+      debtNonLiteral(p)
+        ? `Одиниця боргового SQL ${p.name} кличе set_config з назвою налаштування, що не є літералом, тож може писати налаштування платформи (simetra.*): запишіть назву літералом`
+        : p.unit === "debt"
+          ? `Одиниця боргового SQL ${p.name} змінює налаштування сесії платформи: приберіть ${debtRemoval(p, "uk")}`
+          : `Одиниця SQL ${p.name} змінює налаштування сесії платформи (${commandContextForm(p.form)?.uk ?? p.form})`,
     hint: {
       en: (p) =>
-        p.unit === "debt"
-          ? DEBT_PLATFORM_WRITE_HINT.en
-          : COMMAND_CONTEXT_HINT.en,
+        debtNonLiteral(p)
+          ? DEBT_NON_LITERAL_HINT.en
+          : p.unit === "debt"
+            ? DEBT_PLATFORM_WRITE_HINT.en
+            : COMMAND_CONTEXT_HINT.en,
       uk: (p) =>
-        p.unit === "debt"
-          ? DEBT_PLATFORM_WRITE_HINT.uk
-          : COMMAND_CONTEXT_HINT.uk,
+        debtNonLiteral(p)
+          ? DEBT_NON_LITERAL_HINT.uk
+          : p.unit === "debt"
+            ? DEBT_PLATFORM_WRITE_HINT.uk
+            : COMMAND_CONTEXT_HINT.uk,
     },
   },
   "sql.head-not-allowed": {
@@ -2437,8 +2455,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Одиниця боргового SQL ${p.name} змінює захищене налаштування сесії: приберіть ${debtRemoval(p, "uk")}`,
     hint: {
-      en: "Debt SQL (of an adopted table or of a shared sql/ file, listed in sql-debt.json) may change the role or the request claims (request.jwt.*) while it stays debt, but in the middle of a command such a change would swap the user the rights policies see: code that runs inside a command (kind module functions, subscription handlers, scope set functions) calls only query functions, which have no such write (sql.head-not-allowed). A function in the closed shell is not debt, and there the same write is an error. Remove the named statement when you convert the unit; a set_config name built at run time counts as such a change, so write the name as a literal; so does a call of a function that executes SQL text.",
-      uk: "Борговий SQL (прийнятої таблиці чи спільного файлу sql/, перелічений у sql-debt.json) може змінювати роль чи claims запиту (request.jwt.*), поки лишається боргом, але посеред команди така зміна підмінила б користувача, якого бачать політики прав: код, що виконується посеред команди (функції модулів видів, обробники підписок, функції множини скоупу), кличе лише функції-запити, а в них такого запису немає (sql.head-not-allowed). Функція в закритій оболонці боргом не є, і там той самий запис — помилка. Приберіть названий оператор під час конверсії одиниці; ім'я set_config, зібране під час виконання, вважається такою зміною, тож пишіть ім'я літералом; так само — виклик функції, що виконує текст SQL.",
+      en: "Debt SQL (of an adopted table or of a shared sql/ file, listed in sql-debt.json) may change the role or the request claims (request.jwt.*) while it stays debt, but in the middle of a command such a change would swap the user the rights policies see: code that runs inside a command (kind module functions, subscription handlers, scope set functions) calls only query functions, which have no such write (sql.head-not-allowed). A function in the closed shell is not debt, and there the same write is an error. Remove the named statement when you convert the unit. A call of a function that executes SQL text counts as such a change.",
+      uk: "Борговий SQL (прийнятої таблиці чи спільного файлу sql/, перелічений у sql-debt.json) може змінювати роль чи claims запиту (request.jwt.*), поки лишається боргом, але посеред команди така зміна підмінила б користувача, якого бачать політики прав: код, що виконується посеред команди (функції модулів видів, обробники підписок, функції множини скоупу), кличе лише функції-запити, а в них такого запису немає (sql.head-not-allowed). Функція в закритій оболонці боргом не є, і там той самий запис — помилка. Приберіть названий оператор під час конверсії одиниці. Виклик функції, що виконує текст SQL, теж вважається такою зміною.",
     },
   },
   "sql.debt-extension-schema": {
@@ -4420,6 +4438,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Повні права — властивість глобальної ролі чи ролі рівня скоупу; перелічіть гранти цієї ролі.",
     },
   },
+  "rights.full-access-deny": {
+    en: (p) =>
+      `Role ${p.role} has fullAccess, so its deny cannot narrow it: full access is expanded after the denials`,
+    uk: (p) =>
+      `Роль ${p.role} має fullAccess, тож її deny не може його звузити: повні права розгортаються після заборон`,
+    hint: {
+      en: "Remove fullAccess and list the grants of the role, or remove the deny if the role should keep the right; a denied right that comes from an included set (create of a scope root) goes away only with that set or its grant. To narrow full access for some users only, assign them a custom role of this archetype whose delta denies the right.",
+      uk: "Приберіть fullAccess і перелічіть гранти ролі або приберіть deny, якщо право має лишитися; право з включеного набору (create кореня скоупу) зникає лише разом із цим набором чи його грантом. Щоб звузити повні права лише частині користувачів, призначте їм кастомну роль цього архетипу, чия дельта забороняє право.",
+    },
+  },
   "rights.root-creator-level": {
     en: (p) =>
       p.level === "global"
@@ -4755,12 +4783,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.system-catalog-scope": {
     en: (p) =>
-      `${p.name} is scoped by "${p.scopeKind}", which has no membership catalog`,
+      `${p.name} is scoped by "${p.scopeKind}", which has no membership`,
     uk: (p) =>
-      `${p.name} скоуплено видом "${p.scopeKind}", у якого немає довідника членства`,
+      `${p.name} скоуплено видом "${p.scopeKind}", у якого немає членства`,
     hint: {
-      en: "The assignment subject is a member of the scope kind: declare its membership catalog; members of an adopted membership source are not assignable yet.",
-      uk: "Суб'єкт призначення — учасник виду скоупу: оголосіть довідник членства виду; учасників прийнятого джерела членства поки призначати не можна.",
+      en: "The assignment subject is a member of the scope kind: declare a membership catalog of the kind or an adopted source in membershipSources of the project.",
+      uk: "Суб'єкт призначення — учасник виду скоупу: оголосіть довідник членства виду чи прийняте джерело в membershipSources проєкту.",
     },
   },
   "rights.system-catalog-description": {
