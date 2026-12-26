@@ -128,24 +128,36 @@ export function useNewRecordScope(
   entry: CatalogEntry,
   given?: string
 ): NewRecordScope {
+  const scopeOf = useNewRecordScopes()
+  return useMemo(() => scopeOf(entry, given), [scopeOf, entry, given])
+}
+
+/** {@link useNewRecordScope} as a function, for many objects at once. */
+export function useNewRecordScopes(): (
+  entry: CatalogEntry,
+  given?: string
+) => NewRecordScope {
   const selected = useSelectedScope()
   const { byRef } = useCatalogIndex()
-  return useMemo(() => {
-    const { scopeKindId, scopeKindName: kind } = entry
-    if (scopeKindId === undefined || scopeFieldOf(entry) === entry.keyName)
-      return { scope: undefined, missing: undefined }
-    if (given !== undefined) return { scope: given, missing: undefined }
-    // Власний ключ: `constructor` — допустиме ім'я виду.
-    const scope =
-      kind !== undefined && Object.hasOwn(selected, kind)
-        ? selected[kind]
-        : undefined
-    if (scope !== undefined) return { scope, missing: undefined }
-    const root = [...byRef.values()].find(
-      (one) =>
-        one.scopeKindId === scopeKindId && scopeFieldOf(one) === one.keyName
-    )
-    // Кореня немає в каталозі клієнта: називаємо сам об'єкт, а не мовчимо.
-    return { scope: undefined, missing: root ?? entry }
-  }, [entry, given, selected, byRef])
+  return useCallback(
+    (entry, given) => {
+      const { scopeKindId, scopeKindName: kind } = entry
+      if (scopeKindId === undefined || scopeFieldOf(entry) === entry.keyName)
+        return { scope: undefined, missing: undefined }
+      if (given !== undefined) return { scope: given, missing: undefined }
+      // Власний ключ: `constructor` — допустиме ім'я виду.
+      const scope =
+        kind !== undefined && Object.hasOwn(selected, kind)
+          ? selected[kind]
+          : undefined
+      if (scope !== undefined) return { scope, missing: undefined }
+      const root = [...byRef.values()].find(
+        (one) =>
+          one.scopeKindId === scopeKindId && scopeFieldOf(one) === one.keyName
+      )
+      // Кореня немає в каталозі клієнта: називаємо сам об'єкт, а не мовчимо.
+      return { scope: undefined, missing: root ?? entry }
+    },
+    [selected, byRef]
+  )
 }

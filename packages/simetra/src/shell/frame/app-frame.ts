@@ -10,13 +10,13 @@ import {
 } from "react"
 import { useDataRuntime } from "simetra/data/react"
 import { blockInput } from "simetra/ui"
-import { FrameBar } from "./bar"
+import { FrameBar, type FrameBarProps } from "./bar"
 import { FrameMenu, type FrameMenuProps } from "./menu"
 
-export interface AppFrameProps extends Pick<
-  FrameMenuProps,
-  "frame" | "user" | "onSignOut"
-> {
+export interface AppFrameProps
+  extends
+    Pick<FrameMenuProps, "frame" | "user" | "onSignOut">,
+    Pick<FrameBarProps, "search" | "create"> {
   /** A strip of the application over the bar, such as «an update is required»; it stays when there is no frame. */
   notice?: ReactNode
   children?: ReactNode
@@ -32,7 +32,7 @@ export interface AppFrameProps extends Pick<
  * takes no input while `onSignOut` runs.
  */
 export function AppFrame(props: AppFrameProps): ReactElement {
-  const { frame, user, onSignOut, notice, children } = props
+  const { frame, user, onSignOut, search, create, notice, children } = props
   // Живий тримач, а не контекст маршруту: сесія кінчається й без переходу.
   const runtime = useDataRuntime()
   const allowed = useRouterState({
@@ -80,6 +80,8 @@ export function AppFrame(props: AppFrameProps): ReactElement {
       framed
         ? createElement(FrameBar, {
             frame,
+            search,
+            create,
             menuOpen: open,
             onMenu: () => setOpen((now) => !now),
           })

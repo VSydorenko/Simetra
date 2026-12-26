@@ -1,4 +1,4 @@
-import { useCan, type CanAnswer } from "simetra/data/react"
+import { useCan, useCanEach, type CanAnswer } from "simetra/data/react"
 import type { CatalogEntry, CatalogOperationFacts } from "simetra/model"
 
 /**
@@ -13,8 +13,29 @@ export function useOperationRight(
   scope: string | null | undefined
 ): CanAnswer {
   return useCan(
-    entry.operationFacts?.[operation]?.right ?? operation,
+    rightOf(entry, operation),
     `${entry.kind}.${entry.name}`,
     scope === undefined ? {} : { scope }
+  )
+}
+
+const rightOf = (entry: CatalogEntry, operation: keyof CatalogOperationFacts) =>
+  entry.operationFacts?.[operation]?.right ?? operation
+
+/** {@link useOperationRight} of every target, in their order. */
+export function useOperationRightEach(
+  operation: keyof CatalogOperationFacts,
+  targets: readonly {
+    readonly entry: CatalogEntry
+    readonly scope: string | null | undefined
+  }[]
+): readonly CanAnswer[] {
+  return useCanEach(
+    operation,
+    targets.map(({ entry, scope }) => ({
+      object: `${entry.kind}.${entry.name}`,
+      action: rightOf(entry, operation),
+      ...(scope === undefined ? {} : { scope }),
+    }))
   )
 }

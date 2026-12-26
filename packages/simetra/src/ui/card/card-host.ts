@@ -88,7 +88,7 @@ import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import { useRelatedLists, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
-import { RecordHeading, RecordMarks, useSingularTitle } from "./record-heading"
+import { RecordHeading, RecordMarks, useSingularTitles } from "./record-heading"
 import { SectionBox, SectionTable, ReadLine } from "./section-frame"
 import {
   PostingNote,
@@ -1289,7 +1289,7 @@ export function CardScreen(props: {
     show
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
-  const objectTitle = useSingularTitle(entry)
+  const objectTitle = useSingularTitles()(entry)
   // Лише з `shown`: рядок закритого вигляду дав би значення.
   const titleOf = useRecordTitle()
   const name = creating ? message("card.new") : titleOf(shown, entry)

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useDataRuntime } from "simetra/data/react"
-import { HomeSections } from "simetra/shell"
+import { FrameHome } from "simetra/shell"
 import { PageTitle } from "simetra/ui"
 import { ApplicationName } from "../entry-page"
 import { frame } from "../frame"
@@ -17,7 +17,7 @@ function Home() {
           <h1>
             <ApplicationName />
           </h1>
-          <HomeSections frame={frame} />
+          <FrameHome frame={frame} />
         </>
       ) : (
         <Link to="/login">{texts.signIn}</Link>

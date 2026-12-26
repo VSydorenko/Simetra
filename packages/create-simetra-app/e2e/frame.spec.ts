@@ -458,3 +458,138 @@ test("a record window covers the bar and the menu", async ({
     await context.close()
   }
 })
+
+test("the open pages and the recent records outlive a reload; the page with an edit has a mark, and closing it asks once", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    const region = page.locator("[data-region=frame-open]")
+    const rows = region.locator("a")
+    const name = async (n: number) => {
+      await page.goto(`${app.origin}/clients`)
+      await page.waitForSelector("html[data-hydrated]")
+      await page.locator("[data-row-key]").nth(n).click()
+      const heading = page.locator(".simetra-card__name")
+      await expect(heading).not.toBeEmpty()
+      return heading.innerText()
+    }
+    const first = await name(0)
+    const second = await name(1)
+    await expect(rows).toHaveText([first, second])
+    await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    await expect(rows).toHaveText([first, second])
+    await expect(rows.nth(1)).toHaveAttribute("aria-current", "page")
+
+    const field = page.locator(
+      '[data-region=card] input[data-field="description"]'
+    )
+    await field.fill("never saved")
+    await expect(rows.nth(1).locator("[data-unsaved]")).toBeVisible()
+    // І в згорнутому меню: там лишаються самі іконки
+    const collapse = page.locator('[data-action="collapse-menu"]')
+    await collapse.click()
+    const mark = await rows.nth(1).locator("[data-unsaved]").boundingBox()
+    expect(mark!.width).toBeGreaterThan(4)
+    expect(
+      await rows
+        .nth(1)
+        .locator("[data-unsaved]")
+        .evaluate((node) => getComputedStyle(node).clipPath)
+    ).toBe("none")
+    await collapse.click()
+    await rows.nth(1).hover()
+    await region.locator('[data-action="remove-record"]').nth(1).click()
+    const question = page.getByRole("alertdialog")
+    await question.getByRole("button", { name: "Leave" }).click()
+    await expect(question).toHaveCount(0)
+    await expect(page.locator(".simetra-card__name")).toHaveText(first)
+    await expect(rows).toHaveText([first])
+
+    await page.goto(`${app.origin}/`)
+    const recent = page.locator(
+      "[data-region=recent] .simetra-frame-item__text"
+    )
+    await expect(recent).toHaveText([first, second])
+    await recent.nth(1).click()
+    await expect(page.locator(".simetra-card__name")).toHaveText(second)
+
+    // Телефон: перелік — у висувному меню, «закрити» видно без миші
+    await page.setViewportSize(PHONE)
+    await openMenu(page)
+    await expect(rows).toHaveText([first, second])
+    expect(await sideways(page)).toBe(0)
+    await rows.nth(0).click()
+    await expectClosed(page)
+    await expect(page.locator(".simetra-card__name")).toHaveText(first)
+  } finally {
+    await context.close()
+  }
+})
+
+test("the shown page is in view in a long list of open pages, and a finger closes one at 390 px", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.a.cookie, {
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    const keys = await page
+      .locator("[data-row-key]")
+      .evaluateAll((rows) =>
+        rows.slice(0, 10).map((row) => row.getAttribute("data-row-key")!)
+      )
+    expect(keys).toHaveLength(10)
+    const region = page.locator("[data-region=frame-open]")
+    /** Показаний рядок цілком у межах переліку, а документ стоїть. */
+    const expectInView = async (count: number) => {
+      await expect(region.locator("a")).toHaveCount(count)
+      await expect
+        .poll(() =>
+          region.evaluate((list) => {
+            const row = list.querySelector("a[aria-current]")!
+            const [a, b] = [list, row].map((node) =>
+              node.getBoundingClientRect()
+            )
+            return b!.top >= a!.top - 1 && b!.bottom <= a!.bottom + 1
+          })
+        )
+        .toBe(true)
+      expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    }
+    for (const [n, key] of keys.entries()) {
+      await page.goto(`${app.origin}/clients/${key}`)
+      await page.waitForSelector("html[data-hydrated]")
+      await expectInView(n + 1)
+    }
+    expect(
+      await region.evaluate((list) => list.scrollHeight - list.clientHeight)
+    ).toBeGreaterThan(0)
+    // Перехід усередині застосунку: перша сторінка — вгорі переліку
+    await region.locator("a").first().click()
+    await expect(region.locator("a").first()).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+    await expectInView(10)
+
+    await page.setViewportSize(PHONE)
+    await openMenu(page)
+    const close = region.locator('[data-action="remove-record"]').nth(1)
+    const box = (await close.boundingBox())!
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(40)
+    // У край кнопки: посилання поруч дотику не перехоплює
+    await close.tap({ position: { x: 2, y: box.height / 2 } })
+    await expect(region.locator("a")).toHaveCount(9)
+    await expect(page).toHaveURL(`${app.origin}/clients/${keys[0]!}`)
+  } finally {
+    await context.close()
+  }
+})

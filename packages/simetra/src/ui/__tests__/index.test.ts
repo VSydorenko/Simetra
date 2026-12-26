@@ -32,6 +32,8 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "CardWindowProps",
     "CatalogProvider",
     "CopyCodeButton",
+    "CreateMenu",
+    "CreateMenuProps",
     "DefaultVariant",
     "DefaultVariantChoice",
     "DefaultVariantProps",
@@ -65,6 +67,11 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "Notice",
     "NoticeProps",
     "PageTitle",
+    "Palette",
+    "PaletteGroup",
+    "PaletteItem",
+    "PaletteObject",
+    "PaletteProps",
     "PeriodPicker",
     "PeriodPickerProps",
     "ProceedExit",
@@ -116,7 +123,9 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "useRecordTitles",
     "useSettingsDocument",
     "useSettingsDocumentActions",
+    "useSingularTitles",
     "useTexts",
+    "useUnsaved",
   ])
 })
 
