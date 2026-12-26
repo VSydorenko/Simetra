@@ -1,4 +1,5 @@
 import { createContext, createElement, useContext, type ReactNode } from "react"
+import { UnsavedScreensProvider } from "./unsaved"
 
 /**
  * What moves away: `link` — a link or a redirect, a host may repeat it by
@@ -125,7 +126,7 @@ export function NavigationProvider(props: {
   return createElement(
     NavigationContext.Provider,
     { value: props.adapter },
-    props.children
+    createElement(UnsavedScreensProvider, null, props.children)
   )
 }
 

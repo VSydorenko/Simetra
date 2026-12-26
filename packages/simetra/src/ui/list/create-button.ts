@@ -2,10 +2,10 @@ import { Plus } from "lucide-react"
 import { createElement, useId, type ReactElement } from "react"
 import type { CatalogEntry } from "simetra/model"
 import { useTexts } from "../messages"
-import { useOperationRight } from "../operation-right"
+import { useOperationRightEach } from "../operation-right"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
-import { useNewRecordScope } from "../selected-scope"
+import { useNewRecordScopes } from "../selected-scope"
 
 /** «Create» of an object as {@link useCreateOffer} allows it now. */
 export interface CreateOffer {
@@ -24,29 +24,47 @@ export function useCreateOffer(
   entry: CatalogEntry,
   given: string | undefined
 ): CreateOffer | undefined {
+  return useCreateOffers([{ object, entry, scope: given }])[0]
+}
+
+/** {@link useCreateOffer} of every object, in their order. */
+export function useCreateOffers(
+  objects: readonly {
+    readonly object: string
+    readonly entry: CatalogEntry
+    readonly scope?: string | undefined
+  }[]
+): readonly (CreateOffer | undefined)[] {
   const { message, title } = useTexts()
-  const create = useNavigation().newCard(object)
-  const { scope, missing } = useNewRecordScope(entry, given)
-  const can = useOperationRight(entry, "create", scope ?? null)
-  if (create === undefined || entry.operationFacts?.create === undefined)
-    return undefined
-  // Без скоупу відповідь — «вирішить сервер», тож тут «ні» завжди про скоуп
-  // рядка.
-  if (can === "denied") return undefined
-  const reason =
-    missing !== undefined
-      ? {
-          hint: "scope-missing",
-          text: `${message("state.chooseScope")}: ${title(
-            `catalog.${missing.kind}.${missing.name}`,
-            missing.title,
-            missing.name
-          )}`,
-        }
-      : can === "awaiting-snapshot"
-        ? { hint: "rights-reading", text: message("state.checkingRights") }
-        : undefined
-  return { create, reason }
+  const navigation = useNavigation()
+  const scopeOf = useNewRecordScopes()
+  const asked = objects.map(({ object, entry, scope: given }) => {
+    const { scope, missing } = scopeOf(entry, given)
+    return { object, entry, scope: scope ?? null, missing }
+  })
+  const rights = useOperationRightEach("create", asked)
+  return asked.map(({ object, entry, missing }, i) => {
+    const create = navigation.newCard(object)
+    if (create === undefined || entry.operationFacts?.create === undefined)
+      return undefined
+    // Без скоупу відповідь — «вирішить сервер», тож тут «ні» завжди про скоуп
+    // рядка.
+    if (rights[i] === "denied") return undefined
+    const reason =
+      missing !== undefined
+        ? {
+            hint: "scope-missing",
+            text: `${message("state.chooseScope")}: ${title(
+              `catalog.${missing.kind}.${missing.name}`,
+              missing.title,
+              missing.name
+            )}`,
+          }
+        : rights[i] === "awaiting-snapshot"
+          ? { hint: "rights-reading", text: message("state.checkingRights") }
+          : undefined
+    return { create, reason }
+  })
 }
 
 /**
