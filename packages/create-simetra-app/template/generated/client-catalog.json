@@ -473,6 +473,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "attributes": [
         {
@@ -746,6 +753,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "attributes": [
         {
@@ -960,6 +974,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "attributes": [
         {
@@ -1109,6 +1130,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "attributes": [
@@ -1309,6 +1337,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "attributes": [
@@ -1856,6 +1891,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "attributes": [
         {
@@ -2021,6 +2063,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "attributes": [
@@ -2243,6 +2292,12 @@
       },
       "presentation": {
         "attribute": "number"
+      },
+      "search": {
+        "fields": [
+          "number"
+        ],
+        "mode": "contains"
       },
       "saveMode": "explicit",
       "attributes": [
@@ -2549,6 +2604,12 @@
       },
       "presentation": {
         "attribute": "number"
+      },
+      "search": {
+        "fields": [
+          "number"
+        ],
+        "mode": "contains"
       },
       "saveMode": "explicit",
       "attributes": [

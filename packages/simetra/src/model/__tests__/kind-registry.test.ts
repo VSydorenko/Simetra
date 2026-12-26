@@ -1470,7 +1470,7 @@ describe("catalog role personalVariants", () => {
     expect(def.mainAttribute!(variants)).toBe("description")
     expect(effectiveSearch("Catalog", variants)).toBeUndefined()
     expect(effectiveSearch("Catalog", plain)).toEqual({
-      fields: ["description"],
+      fields: ["description", "code"],
       mode: "contains",
     })
   })

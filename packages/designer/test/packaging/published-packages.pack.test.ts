@@ -706,6 +706,7 @@ describe("simetra/data", () => {
       "simetra/data/react",
       "simetra/model",
       "simetra/ui",
+      "simetra/ui/model",
     ])
     // `dist/shell/mcp` і `dist/shell/agent-oauth` — окремі входи зі своїми
     // перевірками

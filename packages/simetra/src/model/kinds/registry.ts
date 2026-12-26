@@ -171,8 +171,8 @@ export interface EffectiveSearch {
 
 /**
  * Effective search fields of an object, the single source for the compiler
- * and the client. Declared `fields` win; otherwise the object's main
- * attribute from the registry. `undefined` — the kind has no search
+ * and the client catalog. Declared `fields` win; otherwise the object's main
+ * attribute and the ones beside it from the registry. `undefined` — the kind has no search
  * or the object has no search fields at all.
  */
 export function effectiveSearch(
@@ -184,7 +184,12 @@ export function effectiveSearch(
     return undefined
   }
   const main = def.mainAttribute?.(obj)
-  const fields = obj.search?.fields ?? (main === undefined ? [] : [main])
+  const fields = obj.search?.fields ?? [
+    ...new Set([
+      ...(main === undefined ? [] : [main]),
+      ...(def.searchBeside?.(obj) ?? []),
+    ]),
+  ]
   if (fields.length === 0) return undefined
   return { fields, mode: obj.search?.mode ?? DEFAULT_SEARCH_MODE }
 }

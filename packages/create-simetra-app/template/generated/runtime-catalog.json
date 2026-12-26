@@ -507,6 +507,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "numbering": {
         "attribute": "code"
@@ -891,6 +898,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "numbering": {
         "attribute": "code"
@@ -1173,6 +1187,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "numbering": {
         "attribute": "code"
@@ -1380,6 +1401,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "role": "roleAssignments",
@@ -1687,6 +1715,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "role": "rightsRoles",
@@ -2456,6 +2491,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "numbering": {
         "attribute": "code"
@@ -2688,6 +2730,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "role": "users",
@@ -2958,6 +3007,12 @@
       },
       "presentation": {
         "attribute": "number"
+      },
+      "search": {
+        "fields": [
+          "number"
+        ],
+        "mode": "contains"
       },
       "saveMode": "explicit",
       "numbering": {
@@ -3449,6 +3504,12 @@
       },
       "presentation": {
         "attribute": "number"
+      },
+      "search": {
+        "fields": [
+          "number"
+        ],
+        "mode": "contains"
       },
       "saveMode": "explicit",
       "numbering": {
