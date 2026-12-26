@@ -145,13 +145,22 @@ async function opened(
   const catalog = {
     ...testCatalog(objects),
     // Картка бере з розділу лише форму.
-    interface: { objects: [{ id: task.id, form: { ...FORM, elements } }] },
+    interface: {
+      objects: [
+        {
+          id: task.id,
+          singularTitle: { en: "One task" },
+          form: { ...FORM, elements },
+        },
+      ],
+    },
   } as unknown as ClientCatalog
   const adapter = {
     openCard: () => {},
     list: () => undefined,
     newCard: () => undefined,
     useExitGuard: () => {},
+    leave: (proceed: () => void) => proceed(),
   }
   const { container: c } = render(
     createElement(
@@ -461,4 +470,23 @@ it("поле, якого не записано після перенесення
   act(() => void fireEvent.click(tabNamed("Main")!))
   expect(o.c.querySelector('[data-left-out="title"]')).not.toBeNull()
   expect(tabNamed("More")!.textContent).toBe(`More, ${UNDECIDED}`)
+})
+
+it("назва в однині стоїть над іменем запису, назва групи — над її полями", async () => {
+  await opened([
+    {
+      type: "group",
+      id: uuid(404),
+      title: { en: "Extra" },
+      children: [field(uuid(111))],
+      ...own,
+    },
+  ])
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+    "One task Untitled"
+  )
+  const extra = screen.getByRole("group", { name: "Extra" })
+  expect(extra.querySelector('[data-field="title"]')).not.toBeNull()
+  // Одна вкладка смуги не має
+  expect(screen.queryByRole("tablist")).toBeNull()
 })

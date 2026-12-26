@@ -66,7 +66,7 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await page.locator('[data-action="create"]').click()
     await expect(page).toHaveURL(`${app.origin}/goods-receipts/new`)
     await expect(page).toHaveTitle(
-      "New record — Goods receipts — Template application"
+      "New record — Goods receipt — Template application"
     )
 
     // Перший товар людина знаходить за кодом, без нулів попереду
@@ -81,7 +81,7 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await expect(page).toHaveURL(/\/goods-receipts\/[0-9a-f-]{36}$/)
 
     await expect(page).toHaveTitle(
-      /^No\. \d+ dated [\d-]{10} — Goods receipts — Template application$/
+      /^No\. \d+ dated [\d-]{10} — Goods receipt — Template application$/
     )
     const id = page.url().split("/").at(-1)!
     expect(

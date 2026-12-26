@@ -157,7 +157,7 @@ export function formLayout(
   ): FormNode[] => {
     switch (element.type) {
       case "group":
-        return group(element.id, element.children)
+        return group(element.id, element.children, element.title)
       case "tabs":
         // Другої смуги вкладок усередині картки немає: розділи йдуть підряд.
         return element.children.flatMap((tab) =>
@@ -206,14 +206,25 @@ export function formLayout(
       continue
     }
     // Розділ без назви вкладкою не стає: її не було б як підписати.
-    const [first] = byTabs && element.type === "table" ? table(element) : []
-    if (first?.type === "table")
-      tabs.push({
-        id: (element as Table).section,
-        name: { section: first.section },
-        nodes: [first],
-      })
-    else main.push(element)
+    if (byTabs && isSection(element)) {
+      if (element.type === "table") {
+        const [first] = table(element)
+        if (first?.type === "table")
+          tabs.push({
+            id: element.section,
+            name: { section: first.section },
+            nodes: [first],
+          })
+        continue
+      }
+      if (element.type === "group" && element.title !== undefined) {
+        const nodes = nodesOf(element.children)
+        if (nodes.length > 0)
+          tabs.push({ id: element.id, name: { title: element.title }, nodes })
+        continue
+      }
+    }
+    main.push(element)
   }
   return { main: nodesOf(main), tabs }
 }

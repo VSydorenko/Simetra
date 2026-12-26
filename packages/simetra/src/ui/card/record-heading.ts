@@ -6,12 +6,24 @@ import {
   type FormState,
   type ShownRow,
 } from "simetra/ui/model"
-import { useTimeZone } from "../catalog"
+import { useCatalogIndex, useTimeZone } from "../catalog"
 import { RefView, refPresentation } from "../fields"
 import { useTextOptions, useTexts } from "../messages"
 import { DELETION_MARK, MarkText, flagsOf } from "../record-flags"
 import { markOf } from "./mark-deletion"
 import { postingColumns } from "./posting"
+
+/** The object in the singular: the declared name of one record, else its title. */
+export function useSingularTitle(entry: CatalogEntry): string {
+  const { title } = useTexts()
+  const { presentationById } = useCatalogIndex()
+  const key = `catalog.${entry.kind}.${entry.name}`
+  return title(
+    `${key}.$singular`,
+    presentationById.get(entry.id)?.singularTitle,
+    title(key, entry.title, entry.name)
+  )
+}
 
 /**
  * The name of a record on its card: «№ 000123 від 21.12.2026» for a kind with a

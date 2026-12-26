@@ -82,7 +82,12 @@ import {
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import { Movements, useMovementRegisters } from "./movements"
-import { RecordHeading, RecordMarks, useRecordName } from "./record-heading"
+import {
+  RecordHeading,
+  RecordMarks,
+  useRecordName,
+  useSingularTitle,
+} from "./record-heading"
 import {
   SectionBox,
   SectionTable,
@@ -1196,7 +1201,7 @@ export function CardScreen(props: {
     show
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
-  const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
+  const objectTitle = useSingularTitle(entry)
   // Лише з `shown`: представлення схованого рядка дало б його ключ, а закритого
   // вигляду — значення.
   const recordName = useRecordName(entry, shown)

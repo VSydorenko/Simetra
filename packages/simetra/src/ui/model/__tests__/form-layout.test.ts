@@ -44,6 +44,10 @@ const table = (section: number, ...columns: number[]): CatalogFormElement => ({
 })
 const group = (id: number, ...children: CatalogFormElement[]) =>
   ({ type: "group", id: uuid(id), children, ...own }) as const
+const titled = (id: number, en: string, ...children: CatalogFormElement[]) => ({
+  ...group(id, ...children),
+  title: { en },
+})
 const tabs = (...children: [number, string, ...CatalogFormElement[]][]) =>
   ({
     type: "tabs",
@@ -174,6 +178,16 @@ it.each<Case>([
     "розділ без назви лишається в основному",
     { arrangement: "tabs", elements: [text(50), group(30, a, goods), notes] },
     { main: '"Note" (: a [goods:*])', tabs: ["notes = [notes:*]"] },
+  ],
+  [
+    "група полів із назвою — заголовок, а не вкладка",
+    { arrangement: "tabs", elements: [a, titled(30, "Extra", b)] },
+    { main: "a (Extra: b)", tabs: [] },
+  ],
+  [
+    "група з назвою й таблицею — вкладка",
+    { arrangement: "tabs", elements: [a, titled(30, "Extra", b, goods)] },
+    { main: "a", tabs: ["Extra = b [goods:*]"] },
   ],
   [
     "колонки таблиці — з форми, у її порядку",

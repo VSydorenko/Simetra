@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "35cc347201b0819f0f0a0c001da7055a57d739e720cf4bc3b1d4fcc4d43f9d87",
+  "snapshotHash": "aab9587dc74ad3a1b1fb5e441218cb0f4e5eca0ae02957612a96a66c6941f067",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -2842,6 +2842,11 @@
               "id": "aebc9056-48c8-49a6-af6a-c479b82f880a",
               "movable": true,
               "children": [
+                {
+                  "type": "field",
+                  "attribute": "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
+                  "movable": true
+                },
                 {
                   "type": "field",
                   "attribute": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
