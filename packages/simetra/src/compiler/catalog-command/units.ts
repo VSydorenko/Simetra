@@ -1486,17 +1486,14 @@ function saveFunction(
         contract,
         scope,
         ownScopeKind,
-        // Лише зміна: у створення наявних рядків немає, а хто має тільки
-        // `create`, дістав би зайву відмову.
-        ifThen(
-          `${EXPECTED_VERSION} IS NOT NULL`,
-          rightsIf(
-            contract.actions.update,
-            "update",
-            "v_new",
-            E.forbidden.noRight
-          )
-        )
+        // Шапку замкнено ще раз під RLS, а не пораховано право: рядки ТЧ
+        // ховають усі політики, зокрема межа читання «Користувачів», якої суд
+        // дії не знає. Лише зміна: у створення наявних рядків немає, а хто має
+        // тільки `create`, дістав би зайву відмову.
+        ifThen(`${EXPECTED_VERSION} IS NOT NULL`, [
+          `PERFORM FROM ${relation(contract.table)} r WHERE r.${q(key)} = ${root} FOR NO KEY UPDATE;`,
+          ...ifThen("NOT FOUND", [noRight]),
+        ])
       ),
       // Після DML шапки й ТЧ, з версією «після» (реалтайм «Ядро команди»).
       ...parts.signal(
@@ -1822,8 +1819,8 @@ function tabularLines(
   contract: CatalogCommandContract,
   scope: string | undefined,
   scopeKindId: string | undefined,
-  /** Суд права над шапкою, який кожна ТЧ повторює після замка своїх рядків. */
-  stillAllowed: readonly string[]
+  /** Чи шапка досі доступна для зміни: кожна ТЧ питає після свого замка. */
+  stillHeld: readonly string[]
 ): string[] {
   if (contract.tabularSections.length === 0) {
     return ifThen(`${ITEM} ? 'tabular'`, [
@@ -1840,7 +1837,7 @@ function tabularLines(
       invalid(`${sqlLiteral(`${E.invalid.tabular}.`)} || v_key`),
     ]),
     ...contract.tabularSections.flatMap((section) =>
-      sectionLines(contract, section, scope, scopeKindId, stillAllowed)
+      sectionLines(contract, section, scope, scopeKindId, stillHeld)
     ),
   ])
 }
@@ -1850,7 +1847,7 @@ function sectionLines(
   section: CatalogCommandSection,
   scope: string | undefined,
   scopeKindId: string | undefined,
-  stillAllowed: readonly string[]
+  stillHeld: readonly string[]
 ): string[] {
   const ts = relation(section.table)
   const name = section.table.name
@@ -1992,10 +1989,10 @@ function sectionLines(
     // (політика `DELETE`/`UPDATE` відсікла рядок, видимий замку), інакше
     // мовчки загубив би зміну — це відмова, як нуль рядків шапки.
     `SELECT count(*) FILTER (WHERE l.${key} <> ALL (${local("v_ids")})), count(*) FILTER (WHERE l.${key} = ANY (${local("v_ids")})) INTO v_ts_delete, v_ts_update FROM (SELECT r.${key} FROM ${ts} r WHERE r.${parent} = ${root} ORDER BY r.${key} FOR NO KEY UPDATE) AS l;`,
-    // Право, відкликане до замка, ховає рядки й від нього, і кількості
-    // зійшлися б. Знімок цього оператора не старіший за знімок замка, тож суд
+    // Доступ, утрачений до замка, ховає рядки й від нього, і кількості
+    // зійшлися б. Знімок цього оператора не старіший за знімок замка, тож він
     // саме тут, а не перед замком.
-    ...stillAllowed,
+    ...stillHeld,
     `DELETE FROM ${ts} r WHERE r.${parent} = ${root} AND r.${key} <> ALL (${local("v_ids")});`,
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifThen("v_count IS DISTINCT FROM v_ts_delete", [noRight]),
