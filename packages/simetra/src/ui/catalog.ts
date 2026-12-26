@@ -63,7 +63,8 @@ export function CatalogProvider(props: {
  * without `children` — the application alone. Render one per page, inside
  * `CatalogProvider`; the routes of `simetra/shell` render theirs. It reaches the
  * `<head>` from any place, also in the server HTML, so the page needs no other
- * `<title>`: the first one in the document wins.
+ * `<title>`: the first one in the document wins. `translate` gives the title of
+ * the application by the key `application`.
  */
 export function PageTitle(props: { children?: string }) {
   const application = useContext(ApplicationContext)

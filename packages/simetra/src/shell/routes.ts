@@ -42,7 +42,8 @@ export interface EntityListRouteOptions {
    * the list. That `listQuery` takes `selectedScope` of the router context and
    * `address` of the page too: the host has the first from
    * `SelectedScopeProvider` and the second from `search`, and a loader without
-   * them preloads another view.
+   * them preloads another view. `page: true` on the `ListHost` names the browser
+   * tab, as this route does.
    */
   where?: Filter
   orderBy?: OrderBy
