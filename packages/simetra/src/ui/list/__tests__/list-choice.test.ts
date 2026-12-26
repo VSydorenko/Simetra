@@ -192,6 +192,43 @@ describe("the columns a person chose", () => {
     expect(o.stored()).toEqual([chosen(id("title"), id("status"))])
   })
 
+  it("the usual columns are kept too when the page is left at once", async () => {
+    const o = await mount(chosen(id("status")))
+    await o.open()
+    act(() => o.button(en["columns.usual"]).click())
+    o.unmount()
+    await flush()
+    expect(o.stored()).toEqual([])
+  })
+
+  it("a late refusal of an older write does not bring the old choice back", async () => {
+    const o = await mount(chosen(id("title"), id("status"), id("subject")))
+    let refuse = () => {}
+    o.run.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () =>
+            reject(
+              new CommandFailure({
+                code: "command.forbidden",
+                fate: "not_applied",
+              })
+            )
+        })
+    )
+    await o.open()
+    await o.toggle("subject")
+    await o.close()
+    await o.open()
+    await o.toggle("status")
+    await o.close()
+    refuse()
+    await flush()
+    expect(o.stored()).toEqual([chosen(id("title"))])
+    expect(o.headers()).toEqual(["title"])
+    expect(o.problem()).toBeUndefined()
+  })
+
   it("the last one stays; the usual columns take the document out", async () => {
     const o = await mount(chosen(id("status")))
     await o.open()

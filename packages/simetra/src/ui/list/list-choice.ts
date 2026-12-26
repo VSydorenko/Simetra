@@ -75,27 +75,32 @@ export function useListChoice(
   const clear = available ? choice.clear : undefined
   /** Показане, але ще не записане. */
   const unsaved = useRef<readonly string[] | undefined>(undefined)
-  const save = useCallback(() => {
-    const columns = unsaved.current
-    if (columns === undefined || set === undefined) return
-    unsaved.current = undefined
-    setFailed(undefined)
-    const seen =
+  /** Номер останньої дії: збій старішої вже нічого не каже й не вертає. */
+  const turn = useRef(0)
+  const seen = useMemo(
+    () =>
       current.state === "ready"
         ? { id: current.id, base: current.base }
         : current.state === "none" && current.reason === undefined
           ? null
-          : undefined
+          : undefined,
+    [current]
+  )
+  const save = useCallback(() => {
+    const columns = unsaved.current
+    if (columns === undefined || set === undefined) return
+    const mine = ++turn.current
+    unsaved.current = undefined
+    setFailed(undefined)
     void set(
       { kind: "listVariant", format: 1, columns: [...columns] },
       seen
     ).then((done) => {
-      if (done.ok) return
-      // Пізніший вибір уже чекає свого запису: повтор старого затер би його.
-      if (unsaved.current === undefined) unsaved.current = columns
+      if (done.ok || mine !== turn.current) return
+      unsaved.current = columns
       setFailed({ error: done.error, retry: () => latest.current() })
     })
-  }, [set, current])
+  }, [set, seen])
   const latest = useRef(save)
   useEffect(() => {
     latest.current = save
@@ -103,19 +108,26 @@ export function useListChoice(
 
   const reset = useCallback(() => {
     if (clear === undefined) return
+    const mine = ++turn.current
     unsaved.current = undefined
     setOwn(null)
     setFailed(undefined)
-    void clear().then((done) => {
-      if (!done.ok) setFailed({ error: done.error, retry: reset })
+    void clear(seen).then((done) => {
+      if (!done.ok && mine === turn.current)
+        setFailed({ error: done.error, retry: () => resetLatest.current() })
     })
-  }, [clear])
+  }, [clear, seen])
+  const resetLatest = useRef(reset)
+  useEffect(() => {
+    resetLatest.current = reset
+  }, [reset])
 
   const show = useCallback(
     (next: readonly FieldColumn[]) => {
       const shown = next.flatMap(({ attribute }) => attribute.id ?? [])
       // Колонку, якої ця збірка не знає, зберігаємо: її може знати новіша.
       const { unknown } = chosenColumns(entry, presentation, stored ?? [])
+      turn.current++
       unsaved.current = [...shown, ...unknown]
       setOwn(unsaved.current)
     },

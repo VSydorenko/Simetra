@@ -29,9 +29,12 @@ export async function preloadChoice(
     if (status !== "ready" && status !== "refreshing") return
     const id = chosenDocuments(rows, fields, kind, target)[0]?.id
     if (id === undefined) return
-    // Рядок уже дав перелік, і `preload` картки взяв би його без лінивого тіла:
-    // він лише тримає вигляд для хоста, а тіло дочитує читач.
-    await runtime.preload({ kind: "card", object, key: id })
+    // Рядок уже дав перелік, і `preload` картки бере його без лінивого тіла:
+    // він лише тримає вигляд для хоста, а тіло, якого ще немає, дочитує читач.
+    const card = await runtime.preload({ kind: "card", object, key: id })
+    const row = card.rows[0]
+    if (row !== undefined && "values" in row && fields.body.name in row.values)
+      return
     await readCard((input) => cardReader(runtime, input), { object, id })
   } catch {
     // Межа виглядів кидає синхронно: список відкривається й без вибору.

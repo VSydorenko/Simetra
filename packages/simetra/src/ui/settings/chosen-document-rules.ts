@@ -137,7 +137,7 @@ export interface ChosenPorts<K extends DocumentKind> {
 
 export interface ChosenActions<K extends DocumentKind> {
   set(body: DocumentBody<K>, seen?: SeenChoice): Promise<ChosenAnswer>
-  clear(): Promise<ChosenAnswer>
+  clear(seen?: SeenChoice): Promise<ChosenAnswer>
 }
 
 /** Setting and clearing the choice, one at a time. */
@@ -149,6 +149,9 @@ export function chosenActions<K extends DocumentKind>(
   // Документ, який створив сам вибір: екран міг ще не прочитати його, і друга
   // дія від «нічого немає» створила б другий.
   let own: Exclude<SeenChoice, null> | undefined
+  // Ключ створення, про яке невідомо, чи воно записалось: повтор з іншим дав би
+  // другий документ.
+  let unsettled: string | undefined
 
   // Рішення беруть зі свіжого переліку, тож друге чекає записів першого: разом
   // вони створили б два документи.
@@ -159,7 +162,7 @@ export function chosenActions<K extends DocumentKind>(
   }
 
   async function create(body: DocumentBody<K>) {
-    const key = crypto.randomUUID()
+    const key = unsettled ?? crypto.randomUUID()
     const created = await actions.create({
       key,
       target,
@@ -167,6 +170,10 @@ export function chosenActions<K extends DocumentKind>(
       name: kind,
       body,
     })
+    unsettled =
+      !created.ok && "fate" in created.error && created.error.fate === "unknown"
+        ? key
+        : undefined
     if (created.ok && created.base !== undefined)
       own = { id: key, base: created.base }
     return created
@@ -244,9 +251,18 @@ export function chosenActions<K extends DocumentKind>(
           ? choose(body)
           : first
       }),
-    clear: () =>
+    clear: (seen) =>
       inTurn(async () => {
+        const at = seen === undefined ? undefined : (seen ?? own)
         own = undefined
+        unsettled = undefined
+        // Побачений — одразу, без переліку: сторінку могли вже залишити, а
+        // перелік читає її компонент. Решту, якщо вона є, прибирає він.
+        if (at !== undefined) {
+          const removed = await actions.remove({ id: at.id, base: at.base })
+          if (!removed.ok && removed.error.code !== "command.conflict")
+            return answerOf(removed)
+        }
         return clearAll()
       }),
   }
