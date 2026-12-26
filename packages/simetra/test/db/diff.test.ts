@@ -168,6 +168,44 @@ describe("scopeReplacementViolations", () => {
     ])
   })
 
+  // Літерали — тексти `pg_get_constraintdef`; одна мітка має кому й лапку.
+  const labels = (list: readonly string[], column = "kind") =>
+    `CHECK ((${column} = ANY (ARRAY[${list.map((l) => `'${l}'::text`).join(", ")}])))`
+  const ODD = "a, ''x''"
+  it.each<[string, string, boolean]>([
+    ["the same labels in another order", labels([ODD, "b"]), true],
+    ["another label", labels([ODD, "c"]), false],
+    ["one label more", labels([ODD, "b", "c"]), false],
+    ["another column", labels([ODD, "b"], "state"), false],
+    [
+      "a condition beside the list",
+      `CHECK (((kind = ANY (ARRAY['${ODD}'::text, 'b'::text])) OR (kind IS NULL)))`,
+      false,
+    ],
+  ])("a changed CHECK with %s (#1023, #1568)", (_, definition, allowed) => {
+    const of = (text: string) =>
+      catalog({ constraints: [check("doc_kind_check", text)], indexes: [] })
+    const result = violations(of(labels(["b", ODD])), of(definition))
+    expect(result.diff.map((entry) => entry.op)).toEqual(["alter"])
+    expect(result.violations).toEqual(
+      allowed ? [] : ["alter constraint doc.doc_kind_check"]
+    )
+  })
+
+  it("takes the reordered labels of an array of an enumeration too", () => {
+    const of = (list: string) =>
+      catalog({
+        constraints: [
+          check("doc_kinds_check", `CHECK ((kinds <@ ARRAY[${list}]))`),
+        ],
+        indexes: [],
+      })
+    expect(
+      violations(of("'b'::text, 'a'::text"), of("'a'::text, 'b'::text"))
+        .violations
+    ).toEqual([])
+  })
+
   it("reports an alter", () => {
     const result = violations(
       catalog({ constraints: [], indexes: [] }),
