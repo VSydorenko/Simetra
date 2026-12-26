@@ -381,7 +381,7 @@ describe("рядки збереженого документа", () => {
       server: { read: true, lines: [{}, {}, {}] },
     })
     expect(shown(o.form)).toEqual([5, 2])
-    // «Взяти серверне» відкриває чужі рядки для правки.
+    // «Відкинути всі мої зміни» відкриває чужі рядки для правки.
     expect(state.cancel!()).toBe(true)
     expect(shown(o.form)).toEqual([1, 2, 3])
     expect(change(o.form, qty(A, 5))).toEqual(["ok"])

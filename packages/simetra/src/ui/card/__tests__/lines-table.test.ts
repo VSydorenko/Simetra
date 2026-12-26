@@ -22,7 +22,7 @@ import {
   catalogEntrySection,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
-import { stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
 import {
   CLIENT,
   CLIENT_ID,
@@ -435,6 +435,51 @@ describe("таблиця рядків — збереження", () => {
   })
 })
 
+describe("введене не губиться мовчки", () => {
+  it("«Скасувати» на новому документі питає й береже шапку та рядки", async () => {
+    const o = await open()
+    o.add("5")
+    click(o, "action.cancel")
+    expect(o.shown("qty")).toEqual(["5"])
+    click(o, "exit.stay")
+    expect(o.shown("qty")).toEqual(["5"])
+    click(o, "action.cancel")
+    confirmDiscard()
+    expect(o.rows()).toEqual([])
+  })
+
+  it("набране в посиланні рядка без вибору лишається з відмовою, і запис не йде", async () => {
+    const o = await open()
+    o.add("5")
+    const field = o.at(0, "client")
+    act(() => field.focus())
+    act(
+      () =>
+        void fireEvent.input(field, {
+          target: { value: "Alp" },
+          inputType: "insertText",
+        })
+    )
+    // Перехід далі не блокується.
+    act(() => o.at(0, "qty").focus())
+    await flush()
+    expect(field.value).toBe("Alp")
+    expect(o.rows()[0]!.textContent).toContain(en["ref.notChosen"])
+    expect(o.enabled("action.save")).toBe(false)
+    click(o, "action.save")
+    await flush()
+    expect(o.server.runs()).toHaveLength(0)
+    act(() => field.focus())
+    await act(async () => void fireEvent.keyDown(field, { key: "ArrowDown" }))
+    // Пауза набору: перелік шукає за тим самим текстом.
+    await act(async () => void (await new Promise((r) => setTimeout(r, 300))))
+    await flush()
+    await choose("Alpha")
+    expect(o.rows()[0]!.textContent).not.toContain(en["ref.notChosen"])
+    expect(o.enabled("action.save")).toBe(true)
+  })
+})
+
 describe("таблиця рядків — документ на сервері інший, ніж введено", () => {
   /** Відповідь про запис загублено, і рядок змінено, доки документ читався. */
   const conflicted = async (
@@ -496,7 +541,7 @@ describe("таблиця рядків — документ на сервері �
       o.c.querySelectorAll("tr[data-server-line] td[data-differs]")
     ).toHaveLength(1)
     expect(o.text('[data-hidden-difference="batch"]')).toBe(
-      `${en["lines.line"]} 1, batch. ${en["lines.yours"]}: 1. ${en["lines.onServer"]}: 2`
+      `${en["lines.line"]} 1, batch. ${en["lines.sideMine"]}: 1; ${en["lines.sideServer"]}: 2`
     )
     expect(o.text('[data-hint="mine-price"]')).toBe(
       `${en["lines.mineDrops"]} 1`
@@ -522,7 +567,7 @@ describe("таблиця рядків — документ на сервері �
     const o = await conflicted()
     expect(
       o.text('[data-region="card-actions"] [data-hint="transfer-blocked"]')
-    ).toBe(`${en["lines.transferBlocked"]} lines`)
+    ).toBe(`${en["lines.transferBlocked"]}.`)
   })
 
   it("«Перенести» недоступне: натиск рядків не чіпає і нічого не шле", async () => {

@@ -2,8 +2,10 @@
   "$schema": "../node_modules/simetra/schemas/project.schema.json",
   "name": "TemplateApp",
   "title": {
+    "uk": "Застосунок із шаблону",
     "en": "Template application"
   },
+  "defaultLocale": "en",
   "defaultSchema": "app",
   "sortLanguage": "en-US",
   "selfSignUp": true,

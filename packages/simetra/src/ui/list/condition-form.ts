@@ -5,7 +5,6 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
-  type KeyboardEvent,
   type ReactElement,
   type ReactNode,
 } from "react"
@@ -23,7 +22,7 @@ import {
   labelBy,
   type FieldColumn,
 } from "../fields"
-import { dateRefusalText } from "../fields/date-time"
+import { inputRefusalText } from "../fields/input-refusal"
 import { pickableTarget, type RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -89,13 +88,6 @@ const isDay = ({ attribute }: FieldColumn) =>
   ["date", "dateTime"].includes(fieldKind(attribute))
 const isText = ({ attribute }: FieldColumn) =>
   ["text", "longText"].includes(fieldKind(attribute))
-
-/** Текст поля вибору набором; `undefined` — елемент не таке поле. */
-const pickerText = (element: EventTarget | null): string | undefined =>
-  element instanceof HTMLInputElement &&
-  element.getAttribute("role") === "combobox"
-    ? element.value
-    : undefined
 
 /** What the draft says; `undefined` — nothing is entered yet. */
 function conditionOf(
@@ -176,9 +168,6 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
   // Період віддає дати на виході з поля; доки набране не віддано, застосовувати
   // нічого: причину показує сам період.
   const periodReady = useRef(true)
-  // Поле посилання стирає набране, щойно фокус пішов, тож до «Застосувати» його
-  // вже не видно: пам'ятає форма.
-  const typed = useRef("")
   const change = (part: Partial<Draft>) => {
     setRefusal(undefined)
     setDraft((current) => ({ ...current, ...part }))
@@ -195,18 +184,9 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
     event.stopPropagation()
     if (column === undefined || chosen === undefined) return
     if (chosen === "range" && isDay(column) && !periodReady.current) return
-    if (chosen === "in" && typed.current !== "") {
-      setRefusal(`${message("filter.notChosen")}: «${typed.current}»`)
-      // Стерте полем названо раз; наступне «Застосувати» йде без нього.
-      const picker = (event.currentTarget as HTMLFormElement).querySelector(
-        "input[role=combobox]"
-      )
-      typed.current = pickerText(picker) ?? ""
-      return
-    }
     const [error] = refused.values()
     if (error !== undefined)
-      return setRefusal(message(dateRefusalText(error) ?? "filter.refused"))
+      return setRefusal(message(inputRefusalText(error) ?? "filter.refused"))
     const condition = conditionOf(column, chosen, draft, timezone)
     if (condition === undefined) return setRefusal(message("filter.noValue"))
     // Той самий суддя, що й адреси: застосоване не відпаде.
@@ -255,7 +235,6 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
               setKind(undefined)
               periodReady.current = true
               setRefused(new Map())
-              typed.current = ""
               change(draftOf(next && filter.get(next.name)))
             },
           })
@@ -301,9 +280,6 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
                 else next.set(editor, error)
                 return next
               }),
-            onTyped: (text: string) => {
-              typed.current = text
-            },
             onReady: (ready: boolean) => {
               periodReady.current = ready
             },
@@ -335,8 +311,6 @@ function ConditionValue(props: {
   change(part: Partial<Draft>): void
   refused: ReadonlyMap<string, CommandError>
   onRefused(editor: string, error?: CommandError): void
-  /** The text typed into a picker and not chosen from. */
-  onTyped(text: string): void
   onReady(ready: boolean): void
 }): ReactNode {
   const { column, title, kind, draft, rowScope, change } = props
@@ -371,14 +345,6 @@ function ConditionValue(props: {
       "div",
       {
         className: "simetra-condition__items",
-        onInput: (event: FormEvent) => {
-          const text = pickerText(event.target)
-          if (text !== undefined) props.onTyped(text)
-        },
-        // `Escape` повертає полю вибране: набраного вже немає.
-        onKeyDown: (event: KeyboardEvent) => {
-          if (event.key === "Escape") props.onTyped("")
-        },
       },
       draft.items.length === 0
         ? null
@@ -409,7 +375,6 @@ function ConditionValue(props: {
             )
           ),
       editor(title, null, (item) => {
-        props.onTyped("")
         if (item !== null && !draft.items.includes(item))
           change({ items: [...draft.items, item] })
       })

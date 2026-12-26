@@ -58,6 +58,8 @@ export interface VirtualListProps<Row extends VirtualListRow = RowView> {
   rowState?(row: Row): string
   /** Visible height of the scroll area, px; also the server-side viewport. */
   height: number
+  /** A CSS length the scroll area is never taller than: few rows leave no gap. */
+  maxHeight?: string
 }
 
 const OVERSCAN = 6
@@ -278,7 +280,7 @@ function Scroller<Row extends VirtualListRow>(
       ref: setEl,
       "data-scroll": "list",
       className: "simetra-virtual",
-      style: { height },
+      style: { height, maxHeight: props.maxHeight },
       // Типово поза порядком Tab: лише ціль для фокусу рядка, який пішов за
       // вікно.
       tabIndex: props.focusable === true ? 0 : -1,

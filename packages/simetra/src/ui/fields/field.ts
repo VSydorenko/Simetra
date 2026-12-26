@@ -26,7 +26,8 @@ import { TextArea, TextInput } from "../primitives/input"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
-import { DateField, DateTimeField, type DateReason } from "./date-time"
+import { DateField, DateTimeField } from "./date-time"
+import { inputRefusal, type InputReason } from "./input-refusal"
 import { NumberInput } from "./number"
 import { RefField, useRefLabel } from "./ref-field"
 import { refLabel, type HostTarget } from "./ref-label"
@@ -214,8 +215,9 @@ export interface FieldEditorProps extends FieldControl {
    * (`command.invalid`): of the T0 codec, or of a time the clock of the project
    * skipped (`reason` `time-nonexistent`); the value is then the raw text, so
    * the input keeps what the user typed. A date the user has not finished
-   * (`reason` `date-unfinished`) has no text: the value is then the one before
-   * it. Keep the refusal and pass `aria-invalid` while it stands: a value with a
+   * (`reason` `date-unfinished`) has no text, and a text typed into a reference
+   * without a choice (`ref-not-chosen`) is no value: the value is then the one
+   * before it, and the input keeps what was typed. Keep the refusal and pass `aria-invalid` while it stands: a value with a
    * refusal is not to be saved, and `aria-invalid` gone tells the input that the
    * host dropped the edit.
    */
@@ -296,6 +298,11 @@ export function HostFieldEditor({
     if ("error" in encoded) onChange(next, encoded.error)
     else onChange(next)
   }
+  /** The value of an input that may refuse what was typed itself. */
+  const given = (next: unknown, reason?: InputReason) =>
+    reason === undefined
+      ? emit(next)
+      : onChange(next, inputRefusal(attribute.name, reason))
   const common = {
     id: control.id,
     "aria-labelledby": control["aria-labelledby"],
@@ -313,7 +320,7 @@ export function HostFieldEditor({
         name,
         attribute,
         value,
-        onChange: emit,
+        onChange: given,
         disabled,
         rowScope,
         target,
@@ -347,15 +354,7 @@ export function HostFieldEditor({
       return createElement(kind === "date" ? DateField : DateTimeField, {
         ...common,
         value,
-        onChange: (next: unknown, reason?: DateReason) =>
-          reason === undefined
-            ? emit(next)
-            : onChange(next, {
-                code: "command.invalid",
-                reason,
-                path: attribute.name,
-                pathKind: "attribute",
-              }),
+        onChange: given,
       })
     case "integer":
     case "decimal":

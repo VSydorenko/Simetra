@@ -115,6 +115,8 @@ export async function openMoment(
       await act(() => events.foreignChange(TASK, K, values))
       await flush()
     },
+    /** The row the server holds now. */
+    stored: () => fake.row(TASK, K)?.values,
     /** The `at` of every `run` sent. */
     writes: () =>
       wire.calls.flatMap(({ request }) =>

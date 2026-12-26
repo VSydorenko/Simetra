@@ -1,4 +1,9 @@
-export { simetraApp, type EntityDescriptor, type SimetraApp } from "./app"
+export {
+  simetraApp,
+  type EntityDescriptor,
+  type SimetraApp,
+  type SimetraAppOptions,
+} from "./app"
 export type { SimetraRouterContext } from "./context"
 export {
   entityCardRoute,

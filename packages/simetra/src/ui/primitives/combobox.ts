@@ -17,7 +17,11 @@ export interface ComboboxProps extends FieldControl {
   /** What the input shows: the typed text or the label of the choice. */
   text: string
   open: boolean
-  onOpenChange(open: boolean): void
+  /**
+   * `by` — how the list closed: `"leave"` — the user went elsewhere, and what
+   * was typed is still in the input; `"done"` — by a choice or by `Escape`.
+   */
+  onOpenChange(open: boolean, by: "leave" | "done"): void
   /** The text the user typed. */
   onType(text: string): void
   /**
@@ -92,7 +96,12 @@ export function Combobox(props: ComboboxProps): ReactElement {
           return
         }
         opening.current = next && details.reason === "list-navigation"
-        onOpenChange(next)
+        onOpenChange(
+          next,
+          details.reason === "item-press" || details.reason === "escape-key"
+            ? "done"
+            : "leave"
+        )
       },
       name,
       disabled,
@@ -128,10 +137,10 @@ export function Combobox(props: ComboboxProps): ReactElement {
       // Стирання тексту переліку не відкриває, тож без цих двох відхилене
       // очищення лишило б поле порожнім і після виходу з нього.
       onBlur: () => {
-        if (!open) onOpenChange(false)
+        if (!open) onOpenChange(false, "leave")
       },
       onKeyDown: (event) => {
-        if (!open && event.key === "Escape") onOpenChange(false)
+        if (!open && event.key === "Escape") onOpenChange(false, "done")
       },
     }),
     createElement(

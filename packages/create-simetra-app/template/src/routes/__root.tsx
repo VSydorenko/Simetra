@@ -8,12 +8,13 @@ import type { ReactNode } from "react"
 import fontCss from "@fontsource-variable/geist/index.css?url"
 import platformCss from "simetra/ui/styles.css?url"
 import appCss from "../app.css?url"
+import { app } from "../app"
 import type { AppRouterContext } from "../host-scope"
 import { RootError, RootLayout } from "../root-view"
 
 function RootDocument({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang={app.locale}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />

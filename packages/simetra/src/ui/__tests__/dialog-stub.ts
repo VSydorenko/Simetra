@@ -1,3 +1,4 @@
+import { act, fireEvent } from "@testing-library/react"
 import { afterAll, beforeAll } from "vitest"
 
 /*
@@ -41,4 +42,13 @@ export function stubDialog() {
 export function pressEscape(dialog: HTMLDialogElement, silent = false) {
   if (silent || dialog.dispatchEvent(new Event("cancel", { cancelable: true })))
     dialog.close()
+}
+
+/** «Discard» in the question a card asks before the entered values go. */
+export function confirmDiscard() {
+  const buttons = document.querySelectorAll(
+    'dialog[data-region="exit-question"] button'
+  )
+  if (buttons.length !== 2) throw new Error("the card asks nothing")
+  act(() => void fireEvent.click(buttons[1]!))
 }

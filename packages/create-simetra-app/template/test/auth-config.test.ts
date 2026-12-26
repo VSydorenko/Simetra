@@ -175,7 +175,10 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
     })
     expect(sent).toHaveLength(1)
     expect(sent[0]?.to).toBe("a@b.test")
-    expect(sent[0]?.text).toContain("123456")
+    expect(sent[0]).toMatchObject({
+      subject: "Your sign-in code",
+      text: "Your sign-in code is 123456. It expires in 10 minutes.",
+    })
   })
 
   it("refuses email-code without a mail transport", () => {

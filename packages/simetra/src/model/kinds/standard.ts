@@ -631,6 +631,12 @@ export interface KindDefinition {
    * має.
    */
   commandKernel?(obj: unknown): CommandKernel | undefined
+  /**
+   * Порядок списку, який свого не оголосив: логічне ім'я стандартної колонки
+   * виду, лише `indexed`, бо сторінка читає за індексом. Без факту — за
+   * головним реквізитом (`mainAttribute`), без нього — за ключем.
+   */
+  listOrder?: { column: string; direction: "asc" | "desc" }
   materializes: "table" | "enumType" | "none"
   /**
    * Що приймає `<Ім'я>.sql` об'єкта (спека П2 §3, «Дослівний SQL»):

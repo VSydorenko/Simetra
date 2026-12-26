@@ -25,8 +25,6 @@ export function SelectionPanel(props: {
   view: SelectionPanelView
   /** Number of rows whose change is not saved: `failed` and `conflict`. */
   problemRows: number
-  /** The action that adds a row. */
-  create?: ReactElement
 }): ReactElement {
   const { view, problemRows } = props
   const { message } = useTexts()
@@ -60,8 +58,7 @@ export function SelectionPanel(props: {
               { onClick: view.showNew },
               message("action.showNew")
             )
-          : null,
-        props.create ?? null
+          : null
       ),
     })
   )

@@ -16,7 +16,11 @@ import { send } from "./http"
 import { decodeResponse, encodePayload } from "./serialization"
 
 const catalog = clientCatalogSchema.parse(clientCatalogJson)
-const index = catalogIndex(catalog.objects)
+const index = catalogIndex(
+  catalog.objects,
+  catalog.registers,
+  catalog.interface
+)
 
 /** Контекст браузера з cookie сесії (рядок заголовка `Cookie`). */
 export async function contextWithCookie(
