@@ -329,22 +329,32 @@ describe("nesting of subsystems", () => {
         ...Object.fromEntries(files),
       })
     )
-    return errors(result).map((d) => [d.code, d.file, d.params?.cycle])
+    return errors(result).map((d) => [
+      d.code,
+      d.file,
+      d.pointer,
+      d.params?.cycle,
+    ])
   }
-  const cycle = (name: string, chain: string) => [
+  const cycle = (name: string, item: number, chain: string) => [
     "interface.subsystem-cycle",
     `subsystems/${name}/${name}.meta.json`,
+    `/items/${item}/subsystem`,
     chain,
   ]
 
   it.each<[string, Record<string, string[]>, unknown[]]>([
-    ["itself", { A: ["A"] }, [cycle("A", '"A" → "A"')]],
-    ["each other", { A: ["B"], B: ["A"] }, [cycle("B", '"A" → "B" → "A"')]],
+    ["itself", { A: ["A"] }, [cycle("A", 0, '"A" → "A"')]],
+    [
+      "each other",
+      { A: ["B"], B: ["C", "A"], C: [] },
+      [cycle("B", 1, '"A" → "B" → "A"')],
+    ],
     ["two parents of one", { A: ["B", "C"], B: ["C"], C: [] }, []],
     [
       "a cycle under two parents, once",
       { A: ["B", "C"], B: ["C"], C: ["C"] },
-      [cycle("C", '"C" → "C"')],
+      [cycle("C", 0, '"C" → "C"')],
     ],
   ])("%s", async (_, graph, expected) => {
     expect(await nesting(graph)).toEqual(expected)
