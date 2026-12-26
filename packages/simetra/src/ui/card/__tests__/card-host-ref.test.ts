@@ -54,6 +54,7 @@ const contract = target(
   "Contract",
   catalogEntryAttribute({ name: "number", column: "number" })
 )
+contract.attributes.push(reference("client", CLIENT_ID))
 const invoice = target(
   INVOICE_ID,
   "Document",
@@ -73,6 +74,8 @@ interface Options {
   values?: Record<string, unknown>
   /** The clients the lines refer to, by the number of their key. */
   lines?: readonly number[]
+  /** Rows of the task beside the one of the card. */
+  others?: readonly Record<string, unknown>[]
 }
 
 const cleanups: (() => void)[] = []
@@ -111,8 +114,8 @@ async function opened(options: Options = {}) {
   fake.insert(CLIENT, { ref: key(11), org: S, title: "Alpha" })
   fake.insert(CLIENT, { ref: key(12), org: S, title: "Beta" })
   fake.insert(CLIENT, { ref: key(13), org: OTHER, title: "Foreign" })
-  fake.insert(CONTRACT, { ref: key(14), number: "INV-7" })
-  fake.insert(CONTRACT, { ref: key(15), number: "INV-8" })
+  fake.insert(CONTRACT, { ref: key(14), number: "INV-7", client: key(11) })
+  fake.insert(CONTRACT, { ref: key(15), number: "INV-8", client: key(12) })
   fake.insert(INVOICE, { ref: key(16), number: 42 })
   fake.insert(
     TASK,
@@ -123,6 +126,8 @@ async function opened(options: Options = {}) {
       ...options.values,
     })
   )
+  for (const [i, values] of (options.others ?? []).entries())
+    fake.insert(TASK, taskValues(i + 2, values))
   for (const n of options.lines ?? [])
     if (n >= 1000) fake.insert(CLIENT, { ref: key(n), org: S, title: `C${n}` })
   fake.setLines(
@@ -368,6 +373,91 @@ describe("CardHost — скоуп рядка в пошуку цілі", () => {
       "The scope of this row is not known yet, so no matches are offered"
     )
     expect(o.targetReads()).toEqual([])
+  })
+})
+
+describe("CardHost — перелік за полями запису", () => {
+  const choose = (name: string) =>
+    act(async () => void fireEvent.click(screen.getByRole("option", { name })))
+
+  it("another client: the contract and its label stay, the list is new, a late answer offers nothing", async () => {
+    const o = await opened({
+      task: {
+        attributes: [
+          ...task.attributes,
+          reference("client", CLIENT_ID),
+          reference("contract", CONTRACT_ID, {
+            choice: [{ attribute: "client", from: "client" }],
+          }),
+        ],
+      },
+    })
+    o.fake.hold = (read) => read.object === CONTRACT
+    const input = await open("contract")
+    expect(o.fake.pending).toHaveLength(1)
+    await act(async () => void fireEvent.keyDown(input, { key: "Escape" }))
+    await open("client")
+    await choose("Beta")
+    await flush()
+    // Правку ще не збережено: діє робоче значення.
+    expect(o.fake.row(TASK, key(1))!.values.client).toBe(key(11))
+    expect(combobox("contract").value).toBe("INV-7")
+
+    await open("contract")
+    const [late, current] = [...o.fake.pending]
+    expect(o.targetReads().slice(-1).map(whereOf)).toEqual([
+      { attribute: "client", op: "eq", value: key(12) },
+    ])
+    await act(async () => late!.answer())
+    await flush()
+    expect(offered()).toEqual([])
+    await act(async () => current!.answer())
+    await flush()
+    expect(offered()).toEqual(["INV-8"])
+
+    o.fake.hold = undefined
+    await act(
+      async () =>
+        void fireEvent.keyDown(combobox("contract"), { key: "Escape" })
+    )
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    )
+    await flush()
+    expect(o.fake.row(TASK, key(1))!.values).toMatchObject({
+      client: key(12),
+      contract: key(14),
+    })
+    expect(combobox("contract").value).toBe("INV-7")
+  })
+
+  it("a parent that is no folder stays; the list offers folders without the record", async () => {
+    await opened({
+      task: {
+        presentation: { attribute: "title" },
+        attributes: [
+          ...task.attributes,
+          reference("parent", task.id, { id: `${task.id}#parent` }),
+          catalogEntryAttribute({
+            id: `${task.id}#isFolder`,
+            name: "isFolder",
+            column: "is_folder",
+            type: "Boolean",
+            maxLength: undefined,
+          }),
+        ],
+      },
+      values: { title: "Self", parent: key(3), isFolder: true },
+      others: [
+        { title: "Folder", isFolder: true },
+        { title: "Item", isFolder: false },
+      ],
+    })
+    expect(combobox("parent").value).toBe("Item")
+    await open("parent")
+    expect(offered()).toEqual(["Folder"])
+    expect(combobox("parent").value).toBe("Item")
   })
 })
 

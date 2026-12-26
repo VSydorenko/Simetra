@@ -23,6 +23,7 @@ import {
   pickableTarget,
   refQuery,
   refRowTest,
+  type EditedRecord,
   type RefQuery,
   type RowScope,
 } from "./ref-search"
@@ -37,6 +38,8 @@ export interface RefFieldProps extends FieldControl {
   onChange(value: unknown, reason?: InputReason): void
   disabled?: boolean
   rowScope?: RowScope | null
+  /** The record the field fills; a condition of a list has none. */
+  record?: EditedRecord
   /** Under `"reading"` the field shows no key and reads nothing itself. */
   target?: HostTarget
   /** The name of the control in a form; the attribute name without it. */
@@ -60,6 +63,7 @@ function RefPicker({
   onChange,
   disabled,
   rowScope,
+  record,
   target,
   name = attribute.name,
   ...control
@@ -139,6 +143,7 @@ function RefPicker({
           attribute,
           entry,
           rowScope,
+          record,
           text: typed ?? "",
           right,
           input,
@@ -199,6 +204,7 @@ interface MatchesProps {
   attribute: CatalogEntryAttribute
   entry: CatalogEntry
   rowScope: RowScope | null | undefined
+  record: EditedRecord | undefined
   text: string
   /** The input of the field: the focus returns there from the list. */
   input: RefObject<HTMLInputElement | null>
@@ -214,7 +220,8 @@ function Matches({
     createElement(ComboboxStatus, null, createElement(Said, { said: key }))
   if (right === "denied") return said("ref.denied")
   if (right === "awaiting-snapshot") return said("state.loading")
-  const base = refQuery(props.attribute, props.entry, props.rowScope, "")
+  const { attribute, entry, rowScope, record } = props
+  const base = refQuery(attribute, entry, rowScope, "", record)
   return base.state === "query"
     ? createElement(Found, { ...props, base })
     : said("ref.unknownScope")
@@ -228,6 +235,7 @@ function Found({
   attribute,
   entry,
   rowScope,
+  record,
   text,
   input,
   retry,
@@ -237,8 +245,8 @@ function Found({
 }): ReactElement {
   /** Текст, який стоїть в умові вигляду; перший вигляд — без тексту. */
   const [sent, setSent] = useState("")
-  const judged = refQuery(attribute, entry, rowScope, text)
-  const asked = refQuery(attribute, entry, rowScope, sent)
+  const judged = refQuery(attribute, entry, rowScope, text, record)
+  const asked = refQuery(attribute, entry, rowScope, sent, record)
   const { where, orderBy } = asked.state === "query" ? asked : base
   // Шукає сервер, хоч яка стратегія довідника: стратегія в поля одна.
   const result = useRows({
@@ -260,7 +268,7 @@ function Found({
   const sending = judged.state === "query" && sent !== text
   // Складу вигляду поле не довіряє: рядок, що вийшов із фільтра, стоїть у
   // ньому й далі.
-  const offerable = refRowTest(attribute, entry, rowScope)
+  const offerable = refRowTest(attribute, entry, rowScope, record)
   // Місце пункту — місце рядка у вигляді, разом із відсіяними: підсвітка
   // тримає місце, тож зсув віддав би її й `Enter` іншому рядку.
   const rows =

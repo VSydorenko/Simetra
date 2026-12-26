@@ -28,6 +28,7 @@ import {
   CLIENT_ID,
   client,
   reference,
+  target,
 } from "../../__tests__/ref-targets"
 import { takeFocus } from "../focus-handover"
 import {
@@ -842,6 +843,62 @@ describe("таблиця рядків — посилання", () => {
 })
 
 describe("таблиця рядків — швидкодія", () => {
+  it("посилання рядка звужує шапка чи сам рядок; малює рядки лише потрібне їм поле шапки", async () => {
+    const CONTRACT = "Catalog.Contract"
+    const CONTRACT_ID = "00000000-0000-4000-8000-000000000302"
+    const title = catalogEntryAttribute({ name: "title", column: "title" })
+    const contracts = target(CONTRACT_ID, "Catalog", "Contract", title)
+    contracts.attributes.push(reference("client", CLIENT_ID))
+    const byClient = { attribute: "client", from: "client" }
+    const o = await open({
+      targets: [CLIENTS, contracts],
+      seed: (fake) => {
+        clients(fake)
+        NAMES.forEach((name, i) =>
+          fake.insert(CONTRACT, {
+            ...{ ref: key(21 + i), title: `${name} 1`, client: key(11 + i) },
+          })
+        )
+      },
+      entry: {
+        attributes: [...task.attributes, reference("client", CLIENT_ID)],
+        tabularSections: [
+          catalogEntrySection({
+            attributes: [
+              ...ATTRIBUTES,
+              reference("contract", CONTRACT_ID, {
+                choice: [{ ...byClient, header: true }],
+              }),
+              reference("own", CONTRACT_ID, { choice: [byClient] }),
+            ],
+          }),
+        ],
+      },
+    })
+    o.add("1")
+    o.add("2")
+    await o.pick(o.at(0, "client"), "Alpha")
+    drawn.length = 0
+    type(o, "title", "header")
+    expect(drawn).toEqual([])
+
+    await o.pick(o.input("client")!, "Beta")
+    expect(new Set(drawn.map((name) => name.split(".")[1]))).toEqual(
+      new Set(o.keys())
+    )
+    const list = async (name: string) => {
+      const field = o.at(0, name)
+      act(() => field.focus())
+      await act(async () => void fireEvent.keyDown(field, { key: "ArrowDown" }))
+      await flush()
+      const names = offered().map((one) => one.textContent)
+      await act(async () => void fireEvent.keyDown(field, { key: "Escape" }))
+      return names
+    }
+    expect(await list("contract")).toEqual(["Beta 1"])
+    expect(await list("own")).toEqual(["Alpha 1"])
+  })
+
   it("набір в одній клітинці серед 200 рядків малює один рядок", async () => {
     const o = await open()
     await fill(

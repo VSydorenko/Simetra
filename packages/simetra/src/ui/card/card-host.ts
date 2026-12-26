@@ -165,6 +165,8 @@ const hasEditor = (
 
 function Field(props: {
   object: string
+  /** The key of the record; none — a new one. */
+  id: string | undefined
   column: FieldColumn
   /** The row under the draft; a new record has none until it is read. */
   shown: ShownRow | undefined
@@ -229,6 +231,7 @@ function Field(props: {
                   attribute,
                   value,
                   rowScope,
+                  record: { key: props.id, values: draft.values },
                   target,
                   onChange: (next, codec) => onInput(name, next, codec),
                 })
@@ -1188,6 +1191,7 @@ export function CardScreen(props: {
             createElement(Field, {
               key: column.name,
               object,
+              id,
               column,
               shown,
               card,
@@ -1225,6 +1229,7 @@ export function CardScreen(props: {
                       }),
                 refusalLead: refusalLead(lines.error, draft),
                 rowScope,
+                header: draft.values,
                 change,
               }),
               lines.server === undefined

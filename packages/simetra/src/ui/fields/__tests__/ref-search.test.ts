@@ -16,6 +16,7 @@ import {
   refQuery,
   refRowTest,
   rowScopeOf,
+  type EditedRecord,
   type RowScope,
 } from "../ref-search"
 
@@ -326,6 +327,165 @@ describe("refRowTest", () => {
 
   it("невідомий скоуп, яким треба звузити, не пропонує нічого", () => {
     expect(rows.filter(refRowTest(plain, same, undefined))).toEqual([])
+  })
+})
+
+// Запит і суддя рядка — разом: шкода однакова, розійдеться котрийсь із них.
+describe("запис, який правлять: choice і групи", () => {
+  const label = target().attributes[1]!
+  const owner = catalogEntryAttribute({
+    ...{ id: `${TARGET_ID}#owner`, name: "owner", type: "Ref" },
+  })
+  const parent: CatalogEntryAttribute = {
+    ...plain,
+    ...{ id: `${TARGET_ID}#parent`, name: "parent_item" },
+  }
+  const isFolder = catalogEntryAttribute({
+    ...{ id: `${TARGET_ID}#isFolder`, name: "is_folder", type: "Boolean" },
+  })
+  const ofTarget = (...attributes: CatalogEntryAttribute[]) =>
+    target({ ...unscoped, attributes: [label, owner, ...attributes] })
+  const flat = ofTarget()
+  const folders = ofTarget(parent, isFolder)
+  const items = ofTarget(parent)
+
+  const own = { ...plain, choice: [{ attribute: "owner", from: "client" }] }
+  const byHeader = {
+    ...plain,
+    choice: [{ attribute: "owner", from: "client", header: true as const }],
+  }
+  const ofA = { attribute: "owner", op: "eq", value: A }
+  const ofB = { attribute: "owner", op: "eq", value: B }
+  const folder = (value: boolean) => ({
+    ...{ attribute: "is_folder", op: "eq", value },
+  })
+  const notSelf = { attribute: "ref", op: "ne", value: id(3) }
+
+  // 1 і 2 — елементи клієнтів A і B, 3 і 4 — групи.
+  const rows = [1, 2, 3, 4].map((n): RowView => ({
+    ...{ key: id(n), version: 1, state: "synced", stale: false },
+    ...{ staleFields: [], fields: {} },
+    values: {
+      ...{ ref: id(n), version: 1, label: `L${n}` },
+      ...{ owner: n % 2 === 1 ? A : B, is_folder: n > 2 },
+    },
+  }))
+
+  it.each<
+    [
+      string,
+      CatalogEntryAttribute,
+      CatalogEntry,
+      EditedRecord | undefined,
+      object[],
+      number[],
+    ]
+  >([
+    ["своє поле", own, flat, { values: { client: A } }, [ofA], [1, 3]],
+    [
+      "поля немає серед прочитаних",
+      own,
+      flat,
+      { values: {} },
+      [],
+      [1, 2, 3, 4],
+    ],
+    ["null", own, flat, { values: { client: null } }, [], [1, 2, 3, 4]],
+    ["порожній рядок", own, flat, { values: { client: "" } }, [], [1, 2, 3, 4]],
+    // Власний ключ із `undefined` — `isUnknownValue`.
+    [
+      "невідоме значення",
+      own,
+      flat,
+      { values: { client: undefined } },
+      [],
+      [1, 2, 3, 4],
+    ],
+    ["запису немає", own, flat, undefined, [], [1, 2, 3, 4]],
+    [
+      "рядок перед шапкою",
+      own,
+      flat,
+      { values: { client: B }, header: { client: A } },
+      [ofB],
+      [2, 4],
+    ],
+    [
+      "порожнє в рядку шапка не заступає",
+      own,
+      flat,
+      { values: { client: null }, header: { client: A } },
+      [],
+      [1, 2, 3, 4],
+    ],
+    [
+      "поле шапки",
+      byHeader,
+      flat,
+      { values: { client: B }, header: { client: A } },
+      [ofA],
+      [1, 3],
+    ],
+    [
+      "посилання груп не пропонує",
+      own,
+      folders,
+      { values: { client: A } },
+      [ofA, folder(false)],
+      [1],
+    ],
+    [
+      "батько — лише група, і не сам запис",
+      parent,
+      folders,
+      { key: id(3), values: {} },
+      [folder(true), notSelf],
+      [4],
+    ],
+    [
+      "батько нового запису",
+      parent,
+      folders,
+      { values: {} },
+      [folder(true)],
+      [3, 4],
+    ],
+    [
+      "батько без груп — елементи, без самого запису",
+      parent,
+      items,
+      { key: id(3), values: {} },
+      [notSelf],
+      [1, 2, 4],
+    ],
+    // Батька впізнають за id: власний реквізит з такою назвою — звичайний.
+    [
+      "власний реквізит із назвою батька",
+      { ...plain, name: "parent_item" },
+      folders,
+      { key: id(1), values: {} },
+      [folder(false)],
+      [1, 2],
+    ],
+    // Відбір списку має право назвати будь-який рядок.
+    ["групи у відборі списку", plain, folders, undefined, [], [1, 2, 3, 4]],
+    ["батько у відборі списку", parent, folders, undefined, [], [1, 2, 3, 4]],
+  ])("%s", (_, attribute, entry, record, conditions, offered) => {
+    const query = refQuery(attribute, entry, undefined, "", record)
+    expect(query).toStrictEqual({
+      state: "query",
+      orderBy,
+      ...(conditions.length === 0
+        ? {}
+        : {
+            where:
+              conditions.length === 1 ? conditions[0] : { and: conditions },
+          }),
+    })
+    const test = refRowTest(attribute, entry, undefined, record)
+    expect(rows.filter(test).map((row) => Number(row.key.slice(-2)))).toEqual(
+      offered
+    )
   })
 })
 
