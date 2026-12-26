@@ -24,6 +24,7 @@ import {
   catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
+import { takeFocus } from "../focus-handover"
 import {
   CREATE_RIGHTS,
   LOST,
@@ -248,6 +249,26 @@ describe("NewCardHost — доки картка запису вантажить�
     // Людина пішла сама: пізнє завантаження її не повертає.
     cleanup()
     expect(still()).toBe(false)
+  })
+
+  it("сторінка лишає картці місце фокусу", async () => {
+    const o = await opened()
+    type(o, "title", "first")
+    act(() => o.input("title")!.focus())
+    await save(o)
+    const [, id, { still }] = o.openCard.mock.lastCall as [
+      string,
+      string,
+      { still(): boolean },
+    ]
+    expect(still()).toBe(true)
+    cleanup()
+    const card = document.createElement("div")
+    card.tabIndex = -1
+    document.body.append(card)
+    takeFocus(TASK, id, card)
+    expect(document.activeElement).toBe(card)
+    card.remove()
   })
 })
 

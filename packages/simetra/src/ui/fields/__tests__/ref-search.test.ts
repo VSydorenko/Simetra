@@ -12,6 +12,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import { isEditableType } from "../field"
 import {
+  newTargetValues,
   pickableTarget,
   refQuery,
   refRowTest,
@@ -360,6 +361,19 @@ describe("запис, який правлять: choice і групи", () => {
     ...{ attribute: "is_folder", op: "eq", value },
   })
   const notSelf = { attribute: "ref", op: "ne", value: id(3) }
+
+  it("новий запис цілі дістає рівності умов і назву; «не сам запис» — ні", () => {
+    const record = { key: id(3), values: { client: A } }
+    expect(newTargetValues(own, folders, null, record, "New")).toEqual({
+      ...{ owner: A, is_folder: false, label: "New" },
+    })
+    expect(newTargetValues(parent, folders, null, record, "")).toEqual({
+      is_folder: true,
+    })
+    expect(newTargetValues(plain, same, inA, record, "New")).toEqual({
+      ...{ org: A, deletion_mark: false, label: "New" },
+    })
+  })
 
   // 1 і 2 — елементи клієнтів A і B, 3 і 4 — групи.
   const rows = [1, 2, 3, 4].map((n): RowView => ({

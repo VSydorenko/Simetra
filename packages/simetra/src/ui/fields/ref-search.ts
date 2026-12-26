@@ -99,6 +99,21 @@ export interface TargetCondition {
   readonly value: string | boolean
 }
 
+/**
+ * The scope the target shares with the edited row; `undefined` — the row does
+ * not say it.
+ */
+export function sharedScope(
+  attribute: CatalogEntryAttribute,
+  target: CatalogEntry,
+  rowScope: RowScope | null | undefined
+): string | undefined {
+  return attribute.ref?.crossScope !== true &&
+    rowScope?.kind === target.scopeKindName
+    ? rowScope?.value
+    : undefined
+}
+
 /** Звуження цілі скоупом рядка: умова, «не треба» чи «треба, а нічим». */
 function scopeCondition(
   attribute: CatalogEntryAttribute,
@@ -184,6 +199,26 @@ export function narrowing(
     )
   }
   return conditions
+}
+
+/**
+ * What a new row of `target` opens with so that the field may take it: the
+ * values of its {@link narrowing} and the typed `text` as its name.
+ */
+export function newTargetValues(
+  attribute: CatalogEntryAttribute,
+  target: CatalogEntry,
+  rowScope: RowScope | null | undefined,
+  record: EditedRecord,
+  text: string
+): Readonly<Record<string, unknown>> {
+  const shown = presentationOf(target)
+  return Object.fromEntries([
+    ...(narrowing(attribute, target, rowScope, record) ?? []).flatMap(
+      ({ attribute: name, op, value }) => (op === "eq" ? [[name, value]] : [])
+    ),
+    ...(shown === undefined || text === "" ? [] : [[shown.name, text]]),
+  ])
 }
 
 const DIGITS = /^\d+$/

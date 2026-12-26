@@ -121,16 +121,20 @@ export interface NewRecordScope {
 }
 
 /**
- * The scope a new record of `entry` would get now. A scope kind root and an
- * object without a scope need none.
+ * The scope a new record of `entry` would get now: `given` by the caller, or
+ * the selected one. A scope kind root and an object without a scope need none.
  */
-export function useNewRecordScope(entry: CatalogEntry): NewRecordScope {
+export function useNewRecordScope(
+  entry: CatalogEntry,
+  given?: string
+): NewRecordScope {
   const selected = useSelectedScope()
   const { byRef } = useCatalogIndex()
   return useMemo(() => {
     const { scopeKindId, scopeKindName: kind } = entry
     if (scopeKindId === undefined || scopeFieldOf(entry) === entry.keyName)
       return { scope: undefined, missing: undefined }
+    if (given !== undefined) return { scope: given, missing: undefined }
     // Власний ключ: `constructor` — допустиме ім'я виду.
     const scope =
       kind !== undefined && Object.hasOwn(selected, kind)
@@ -143,5 +147,5 @@ export function useNewRecordScope(entry: CatalogEntry): NewRecordScope {
     )
     // Кореня немає в каталозі клієнта: називаємо сам об'єкт, а не мовчимо.
     return { scope: undefined, missing: root ?? entry }
-  }, [entry, selected, byRef])
+  }, [entry, given, selected, byRef])
 }

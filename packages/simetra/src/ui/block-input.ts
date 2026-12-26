@@ -1,3 +1,5 @@
+import { useLayoutEffect, type RefObject } from "react"
+
 /** What speaks for itself: a screen reader hears nothing from an inert region. */
 const LIVE_REGIONS = [
   "[aria-live]",
@@ -66,4 +68,19 @@ export function blockInput(
     observer?.disconnect()
     hold(new Set())
   }
+}
+
+/**
+ * {@link blockInput} over everything inside `root`, the later content too, while
+ * `on`; not exported from `simetra/ui`.
+ */
+export function useBlockedInput(
+  root: RefObject<Element | null>,
+  on: boolean
+): void {
+  // У фазі коміту: кадр із живим полем устиг би взяти натиск.
+  useLayoutEffect(() => {
+    if (on && root.current !== null)
+      return blockInput(root.current, { follow: true })
+  }, [on, root])
 }
