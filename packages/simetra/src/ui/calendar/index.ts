@@ -1,8 +1,8 @@
 /**
  * The calendar of the date fields over `react-aria-components`. A separate
- * entry: an application gives it to `simetraApp` or `CatalogProvider` as
- * `calendar: () => import("simetra/ui/calendar")`, and only then needs the
- * packages `react-aria-components` and `@internationalized/date`.
+ * entry: an application gives a dynamic import of it to `simetraApp` or
+ * `CatalogProvider` as `calendar`, and only then needs the packages
+ * `react-aria-components` and `@internationalized/date`.
  */
 import { parseDate, today } from "@internationalized/date"
 import { createElement, useContext, type ReactElement } from "react"
