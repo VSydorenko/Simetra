@@ -2206,6 +2206,11 @@
     .simetra-command__line {
       min-height: var(--spacing-control-lg);
     }
+
+    /* Ім'я списку стоїть у кінці рядка: обрізане, воно нічого не каже */
+    .simetra-command__title {
+      white-space: normal;
+    }
   }
 
   .simetra-dialog__backdrop {

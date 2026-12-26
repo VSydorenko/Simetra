@@ -247,7 +247,7 @@ describe("the place and the current item", () => {
 
   it("a slow move to a card of another object: neither the old name nor a read of the old key", async () => {
     const o = await framed({ initial: `/tasks/${key(1)}` })
-    const bar = () => o.one('[data-region="frame-bar"]')!.textContent
+    const bar = () => o.one(".simetra-frame-bar__place")!.textContent
     expect(bar()).toContain("t1")
     o.fake.hold = () => true
     await act(async () => {
@@ -256,7 +256,7 @@ describe("the place and the current item", () => {
     })
     // Картка ще стара, а смуга вже каже нове місце.
     expect(o.one("[data-region=card]")!.dataset.object).toBe(TASK)
-    expect(bar()).toBe("MenuCompanies")
+    expect(bar()).toBe("Companies")
     const asked = o.events
       .viewRequests(ORG)
       .map(({ query }) => JSON.stringify(query))
@@ -597,7 +597,7 @@ describe("the frame in parts", () => {
       .map((link) => link.dataset.object)
     expect(home).toEqual([TASK, ORG])
     expect(home).toEqual(o.menu())
-    expect(o.one("[data-region=frame-bar]")!.textContent).toBe("Home")
+    expect(o.one(".simetra-frame-bar__place")!.textContent).toBe("Home")
     expect(o.one("[data-action=menu]")).toBeNull()
     // Без рантайму розділів немає: кожна відповідь була б «вирішить сервер».
     act(() => o.holder.replace(undefined))
