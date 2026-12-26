@@ -151,3 +151,58 @@ export function compareLines(
     reordered,
   }
 }
+
+/** The names a write of a line carries, the key included. */
+const writtenNames = (section: CatalogEntrySection): readonly string[] =>
+  sectionLineFields(section).map(({ name }) => name)
+
+/**
+ * Whether nobody changed the lines between two reads of the server: those the
+ * edit began from and those shown now. A value this version of the application
+ * does not know is absent on either side, and then the answer is no: whether it
+ * changed cannot be told.
+ */
+export function linesUntouched(
+  section: CatalogEntrySection,
+  base: readonly Line[],
+  server: readonly Line[]
+): boolean {
+  const names = writtenNames(section)
+  return (
+    base.every((line) =>
+      names.every((name) => valueOf(line, name) !== undefined)
+    ) && compareLines(section, base, server).equal
+  )
+}
+
+/**
+ * Whether saving the entered lines over the server ones would lose a value this
+ * version of the application does not know: it would be written over, or its
+ * line, removed by someone else, would come back without it. `base` — the lines
+ * the edit began from, when there were any.
+ */
+export function losesUnknown(
+  section: CatalogEntrySection,
+  { changed, enteredOnly }: LinesComparison,
+  base: readonly Line[] = []
+): boolean {
+  const names = writtenNames(section)
+  const began = byKey(section, base)
+  return (
+    changed.some(({ entered, fields }) =>
+      fields.some(
+        ({ name, serverUnknown }) =>
+          serverUnknown === true && valueOf(entered, name) !== undefined
+      )
+    ) ||
+    // Новий рядок людини має лише введене: пропуск у ньому — порожнє.
+    enteredOnly.some((line) => {
+      const key = keyOf(section, line)
+      return (
+        key !== undefined &&
+        began.has(key) &&
+        names.some((name) => valueOf(line, name) === undefined)
+      )
+    })
+  )
+}
