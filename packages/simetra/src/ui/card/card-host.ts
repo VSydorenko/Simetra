@@ -743,8 +743,11 @@ function itemsOf({
  * The record is not there: deleted or not readable, which the server does not
  * tell apart, and the card does not either.
  */
+// Перечитування (`refreshing`) відповіді не скасовує: перше читання — `loading`.
 const isGone = ({ row, status, isStale }: UseRowResult): boolean =>
-  row === undefined ? status === "ready" && !isStale : row.state === "removed"
+  row === undefined
+    ? (status === "ready" || status === "refreshing") && !isStale
+    : row.state === "removed"
 
 /** Whether the menu «…» stands on the card: the same states as the buttons. */
 const offersMenu = ({
@@ -898,7 +901,7 @@ function Status(
           : card.error,
         status:
           card.status === "refreshing" &&
-          (row?.state === "hidden" || unreadKey !== undefined)
+          (row?.state === "hidden" || unreadKey !== undefined || isGone(card))
             ? "ready"
             : card.status,
       } as const)

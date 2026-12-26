@@ -19,6 +19,8 @@ import {
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
+import { cardReader } from "../../../data/card-reader"
+import { catalogIndex } from "../../../model/runtime/mapping"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
@@ -71,7 +73,7 @@ import {
   settleFocus,
 } from "../../__tests__/dialog.support"
 import { installStyles } from "../../__tests__/stylesheet"
-import { CardHost } from "../card-host"
+import { CardHost, cardQuery } from "../card-host"
 import { useFormProbe, type FormProbe } from "./form-probe"
 
 // Картка тестується над справжнім рантаймом T4: читання — адаптером
@@ -1639,6 +1641,24 @@ describe("картка — закриття, сховування, несумі�
     act(() => gate.open())
     await flush()
     expect(status(o.c)).toBe(text("card.unavailable"))
+    // Перечитування нічого не міняє: кнопка з фокусом лишається.
+    const back = button(o.c, "action.openList")!
+    back.focus()
+    gate.held = true
+    act(() => {
+      // Той самий вигляд, що й у картки: перечитати його може й інший читач.
+      cardReader(o.runtime, {
+        ...{ object: TASK, id: K },
+        ...cardQuery(task, catalogIndex(OBJECTS)),
+      }).refresh()
+    })
+    await flush()
+    expect(card(o.c).getAttribute("data-view-state")).toBe("refreshing")
+    expect(status(o.c)).toBe(text("card.unavailable"))
+    expect(document.activeElement).toBe(back)
+    act(() => gate.open())
+    await flush()
+    expect(document.activeElement).toBe(back)
     click(o.c, "action.openList")
     expect(o.toList).toHaveBeenCalledExactlyOnceWith(TASK)
   })
