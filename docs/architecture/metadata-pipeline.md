@@ -139,6 +139,9 @@ T1 `buildRuntimeCatalog` (`packages/simetra/src/compiler/runtime-catalog.ts`).
 - `positive`, `nonNegative`, `minValue`, `maxValue`, `autonumber` — підказки вводу,
   лише в реквізитів об'єкта: міра регістра буває від'ємною. Правило тримають
   `CHECK` і тригер нумерації, тож суд сумісності підказок не порівнює.
+- `total` — підказка показу: колонку ТЧ підсумовують під рядками ([Хости
+  сторінок](page-hosts.md) «Підсумки ТЧ»). Лише в числового реквізиту ТЧ; сервер
+  її не читає, тож суд сумісності її не порівнює.
 - Переліку зміни колонок ТЧ не має (`SectionColumnLists`,
   `packages/simetra/src/model/runtime/columns.ts`): кожна дія пише рядок ТЧ
   заново за переліком вставки.
