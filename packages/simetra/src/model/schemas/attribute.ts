@@ -7,6 +7,7 @@ import {
   physicalNameSchema,
 } from "./identity"
 import {
+  NUMERIC_TYPES,
   defaultValueSchema,
   refineUnique,
   refineUniqueWithin,
@@ -278,6 +279,35 @@ function refineAttribute(
 export const attributeSchema = plainAttribute.superRefine(refineAttribute)
 
 /**
+ * Реквізит табличної частини: лише в рядків є що підсумувати на екрані. Окрема
+ * схема, щоб строга форма реквізиту шапки й регістра відкинула `total` сама.
+ */
+export const sectionAttributeSchema = z
+  .strictObject({
+    ...attributeShape,
+    total: z.literal(true).optional().meta({
+      description:
+        "Shows the sum of the column under the lines of the tabular section; scalar Integer, SmallInt, BigInt or Numeric.",
+    }),
+  })
+  .superRefine((value, ctx) => {
+    refineAttribute(value, ctx)
+    if (
+      value.total === undefined ||
+      (value.array !== true && NUMERIC_TYPES.includes(value.type))
+    ) {
+      return
+    }
+    ctx.addIssue({
+      code: "custom",
+      message:
+        "total applies only to a scalar Integer, SmallInt, BigInt or Numeric",
+      path: ["total"],
+      params: { rule: "attribute.total-type" satisfies SchemaRule },
+    })
+  })
+
+/**
  * Власний реквізит довідника: лише тут має сенс `uniqueWithin` (власник і
  * батько — стандартні реквізити довідника). Місце за налаштуваннями довідника
  * (є власники, є ієрархія) перевіряє стадія 4.
@@ -298,7 +328,7 @@ export const catalogAttributeSchema = z
 
 /**
  * Реквізит шапки документа: форма реквізиту з ознаками подання. Окрема схема,
- * бо `attributeSchema` обслуговує й ТЧ та регістри.
+ * бо `attributeSchema` обслуговує й регістри.
  */
 export const documentAttributeSchema = z
   .strictObject({ ...attributeShape, ...presentationFlagsShape })

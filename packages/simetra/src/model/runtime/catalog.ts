@@ -96,6 +96,12 @@ export const catalogEntryAttributeSchema = z.strictObject({
   nonNegative: z.literal(true).optional(),
   minValue: z.union([z.number(), z.string()]).optional(),
   maxValue: z.union([z.number(), z.string()]).optional(),
+  /**
+   * A numeric attribute of a tabular section whose sum the screen shows under
+   * the lines. Only a mark for the screen: the server neither reads the mark
+   * nor counts the sum.
+   */
+  total: z.literal(true).optional(),
   /** The system gives the value when the field is left empty: a number of a record. */
   autonumber: z.literal(true).optional(),
   maxLength: z.int().min(1).optional(),

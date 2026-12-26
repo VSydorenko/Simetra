@@ -1383,6 +1383,7 @@ function attributes(
               ? { autonumber: true as const }
               : {}),
           }),
+      ...present("total", field.element?.total),
       ...(value?.type === "String" && value.length !== undefined
         ? { maxLength: value.length }
         : {}),

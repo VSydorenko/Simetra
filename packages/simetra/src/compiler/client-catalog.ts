@@ -34,6 +34,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   ...present("nonNegative", a.nonNegative),
   ...present("minValue", a.minValue),
   ...present("maxValue", a.maxValue),
+  ...present("total", a.total),
   ...present("autonumber", a.autonumber),
   ...present("maxLength", a.maxLength),
   ...present("precision", a.precision),
