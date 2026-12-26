@@ -25,7 +25,7 @@ import { Combobox, ComboboxList, ComboboxStatus } from "../primitives/combobox"
 import type { FieldControl } from "../primitives/field"
 import { INPUT_REASONS, type InputReason } from "./input-refusal"
 import { useFoundByText } from "./found-by-text"
-import { joinMatches, useScans } from "./match-scans"
+import { isAnswered, joinMatches, useScans } from "./match-scans"
 import { refLabel, type HostTarget } from "./ref-label"
 import { refPresentation } from "./ref-presentation"
 import {
@@ -349,7 +349,7 @@ function Found({
   const isScanned =
     rest !== undefined && first.atEnd !== false && judged.state === "query"
   const scans = useScans(
-    isScanned && !sending && first.status === "ready" ? [reading(rest)] : []
+    isScanned && !sending && isAnswered(first) ? [reading(rest)] : []
   )
   const scan = scans?.[0]
   const result = joinMatches(first, isScanned ? scan : "needless")

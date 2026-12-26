@@ -933,6 +933,34 @@ describe("RefField — a match in any part", () => {
     expect(status()).toBe("")
   })
 
+  it("a failed re-read of the starts takes nothing away", async () => {
+    vi.useFakeTimers()
+    const o = await mount({
+      target: SEARCHED,
+      seed: [
+        [1, "Bolt M8"],
+        [2, "Big bolt"],
+      ],
+    })
+    await type(o, "bolt")
+    await pause()
+    expect(offered()).toEqual(["Bolt M8", "Big bolt"])
+    o.fake.mode = "manual"
+    await pause(70_000)
+    const failed = o.fake.log.length
+    await act(async () => {
+      for (;;)
+        try {
+          o.fake.take().fail("command.timeout")
+        } catch {
+          return
+        }
+    })
+    await flush()
+    expect(failed).toBeGreaterThan(3)
+    expect(offered()).toEqual(["Bolt M8", "Big bolt"])
+  })
+
   it("a failed scan leaves the starts and says they are not all", async () => {
     vi.useFakeTimers()
     const o = await mount({ target: SEARCHED })

@@ -395,9 +395,12 @@ function matchReads(
   )
   const rest = whereOf([...conditions, ...inside])!
   const fits = filterFitsPages(rest, orderBy, target.keyName)
-  // Перших не буває, коли назва не є полем пошуку: тоді шукає лише решта.
-  if (first === undefined) return fits ? { where: rest } : undefined
-  const where = whereOf([...conditions, first])!
+  // Перших не буває, коли назва не є полем пошуку. Скан на їхнє місце не
+  // ставимо: він пішов би повз чергу сканів і від першого знака.
+  const where: Filter =
+    first === undefined
+      ? { attribute: target.keyName, op: "isNull" }
+      : whereOf([...conditions, first])!
   if (!fits || (search.mode === "contains" && text.length < INSIDE_MIN))
     return { where, isPart: true }
   return JSON.stringify(where) === JSON.stringify(rest)

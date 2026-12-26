@@ -6,7 +6,7 @@ import {
   type UseRowsInput,
 } from "simetra/data/react"
 import type { CatalogEntry, Filter } from "simetra/model"
-import { joinMatches, useScans } from "../fields/match-scans"
+import { isAnswered, joinMatches, useScans } from "../fields/match-scans"
 import { TYPING_PAUSE_MS } from "../fields/ref-field"
 import { recordSearch } from "../fields/ref-search"
 import { useObjectScope } from "../selected-scope"
@@ -100,17 +100,17 @@ export function useRecordMatches<T extends SearchedObject>(
   })
   const firsts = useRowsEach(asked.map((one) => reading(one, one.search.where)))
   const isSent = sent === wanted
-  const isAnswered = firsts.every(({ status }) => status !== "loading")
+  const isRead = firsts.every(({ status }) => status !== "loading")
   // Скан — лише де збігів за індексом менше, ніж показуємо, і лише за чинним
   // текстом.
   const scanned = asked.filter(
     ({ search }, i) =>
-      search.rest !== undefined && firsts[i]!.rows.length < ROWS_MAX
+      search.rest !== undefined &&
+      firsts[i]!.rows.length < ROWS_MAX &&
+      isAnswered(firsts[i]!)
   )
   const scans = useScans(
-    isSent && isAnswered
-      ? scanned.map((one) => reading(one, one.search.rest))
-      : []
+    isSent && isRead ? scanned.map((one) => reading(one, one.search.rest)) : []
   )
   // Відповідь на попередній текст під новим показала б не той запис.
   const matched = isSent

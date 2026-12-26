@@ -39,6 +39,15 @@ export interface JoinedMatches {
 }
 
 /**
+ * Whether the first read has given its rows: a later re-read of them, a failed
+ * one too, takes neither them nor the scan away.
+ */
+export const isAnswered = ({ status, rows }: UseRowsResult): boolean =>
+  status === "ready" ||
+  status === "refreshing" ||
+  (status === "error" && rows.length > 0)
+
+/**
  * Joins the reads of one object. `scan`: `"needless"` — the first read gave
  * enough or there is nothing else to ask; `undefined` — not asked yet.
  */
@@ -46,31 +55,33 @@ export function joinMatches(
   first: UseRowsResult,
   scan: UseRowsResult | "needless" | undefined
 ): JoinedMatches {
-  if (scan === "needless" || first.status !== "ready")
+  if (scan === "needless" || !isAnswered(first))
     return {
       rows: first.rows,
-      status:
-        first.status === "ready" || first.status === "error"
-          ? first.status
+      status: isAnswered(first)
+        ? "ready"
+        : first.status === "error"
+          ? "error"
           : "loading",
-      isCut: first.atEnd === false,
+      // Перечитування не вдалося: чи це ще всі збіги, невідомо.
+      isCut: first.atEnd === false || first.status === "error",
     }
   const keys = new Set(first.rows.map(({ key }) => key))
   const rows = [
     ...first.rows,
     ...(scan?.rows.filter(({ key }) => !keys.has(key)) ?? []),
   ]
-  const isFailed = scan !== undefined && scan.status === "error"
+  const isFailed = scan?.status === "error"
   return {
     rows,
     status: isFailed
       ? rows.length === 0
         ? "error"
         : "ready"
-      : scan?.status === "ready"
+      : scan !== undefined && isAnswered(scan)
         ? "ready"
         : "loading",
     // Скан, що не вдався, збігів за початком не ховає: сказано, що це не всі.
-    isCut: isFailed || scan?.atEnd === false,
+    isCut: isFailed || first.status === "error" || scan?.atEnd === false,
   }
 }

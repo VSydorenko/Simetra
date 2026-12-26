@@ -363,6 +363,26 @@ describe("збіг за будь-якою частиною", () => {
     ).not.toContain('"contains"')
   })
 
+  // Скан у першому читанні пішов би повз чергу сканів, і від першого знака.
+  it.each([
+    ["один знак", "4", false],
+    ["частина", "40", true],
+    ["завеликий текст", words(70), false],
+  ])("назва не є полем пошуку, %s: скан лише другим", (_, typed, scans) => {
+    const entry = client({
+      search: { fields: ["tax_id"], mode: "contains" },
+    })
+    const query = refQuery(plain, entry, null, typed)
+    expect(query).toMatchObject({
+      where: { attribute: "ref", op: "isNull" },
+      ...(scans ? {} : { isPart: true }),
+    })
+    expect("rest" in query).toBe(scans)
+  })
+  function words(count: number) {
+    return Array.from({ length: count }, (_, i) => `w${i}`).join(" ")
+  }
+
   it("об'єкт без `search` — за початком назви, одним читанням", () => {
     const query = refQuery(plain, client({ search: undefined }), null, "Ac")
     expect(query).toStrictEqual({
