@@ -1806,6 +1806,8 @@
   }
 
   .simetra-card__table-box:not(:last-child) {
+    /* Місце для кільця фокуса останнього рядка: прокрутна рамка його обрізає */
+    padding-bottom: calc(var(--spacing) * 0.75);
     border-end-start-radius: 0;
     border-end-end-radius: 0;
   }
@@ -1814,7 +1816,7 @@
     border-top: 1px solid var(--color-line-subtle);
   }
 
-  .simetra-card__table-foot > .simetra-card__section-note {
+  .simetra-card__table-foot > .simetra-card__section-note:not(:empty) {
     margin: 0;
     padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5 + 1px);
   }
@@ -2107,6 +2109,14 @@
       background: var(--color-surface-hover);
     }
 
+    /* Тло закрило б смугу різниці, яку малює клітинка */
+    .simetra-card__table--entry
+      td[data-differs]
+      > .simetra-card__value:not(.simetra-card__value--view):hover {
+      border-radius: 0;
+      box-shadow: inset 2px 0 0 var(--color-tone-amber);
+    }
+
     /* Кільце фокуса стоїть над тлом сусідніх клітинок */
     .simetra-card__table--entry .simetra-card__value:focus-within {
       position: relative;
@@ -2178,7 +2188,8 @@
       :is(
         .simetra-select:not([data-popup-open]),
         .simetra-input[type="date"],
-        .simetra-input[type="datetime-local"]
+        .simetra-input[type="datetime-local"],
+        .simetra-date-time__zone
       ) {
       color: transparent;
     }
