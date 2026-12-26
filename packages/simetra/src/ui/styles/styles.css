@@ -3560,29 +3560,21 @@
     text-overflow: ellipsis;
   }
 
-  /* Поруч із довгою назвою запису перехід до списку лишається видимим */
+  /*
+   * Список і запис ділять місце 40 на 60, і кожен не ширший за свій текст:
+   * зайве одного дістає інший, тож різано лише те, чому місця справді бракує.
+   */
   .simetra-frame-bar__list {
-    flex-shrink: 0;
-    max-width: 40%;
+    flex: 1 1 40%;
+    max-width: max-content;
     border-radius: var(--radius-xs);
     color: inherit;
     text-decoration: none;
   }
 
-  .simetra-frame-bar__list:last-child {
-    max-width: 100%;
-  }
-
-  /* Вузька смуга: межа різала б назву списку, коли поруч є порожнє місце */
-  @media (max-width: 760px) {
-    .simetra-frame-bar__list {
-      flex-shrink: 1;
-      max-width: none;
-    }
-
-    .simetra-frame-bar__here {
-      flex-shrink: 3;
-    }
+  .simetra-frame-bar__list ~ .simetra-frame-bar__here {
+    flex: 1 1 60%;
+    max-width: max-content;
   }
 
   .simetra-frame-bar__list:hover {
