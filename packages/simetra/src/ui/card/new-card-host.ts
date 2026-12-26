@@ -24,6 +24,7 @@ import {
 } from "simetra/ui/model"
 import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, rowScopeOf } from "../fields"
+import { WithoutWindows } from "../fields/ref-windows"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
@@ -206,6 +207,16 @@ function NoForm(props: {
 const isSettled = ({ stage, state, unsent, leftOut }: FormState) =>
   stage === "existing" && state === "idle" && !unsent && leftOut.length === 0
 
+/**
+ * The page may become that of the card without the user: a save is under way,
+ * its outcome is being found out, or the card is opening.
+ */
+const isMoving = (state: FormState) =>
+  state.state === "saving" ||
+  state.state === "unknown" ||
+  state.stage === "checking" ||
+  isSettled(state)
+
 function NewCard(props: {
   object: string
   page: boolean | undefined
@@ -263,7 +274,7 @@ function NewCard(props: {
     }
   }, [settled, key, navigation, object, form, inWindow])
 
-  return createElement(RecordScreen, {
+  const screen = createElement(RecordScreen, {
     object,
     page: props.page,
     id: key,
@@ -274,6 +285,12 @@ function NewCard(props: {
     ...(scope === undefined
       ? {}
       : { scope: createElement(ScopeLine, { object, entry, scope }) }),
+  })
+  // Вікно поля зникло б разом зі сторінкою. У вікні сторінка лишається, а
+  // закриття чекає верхнього вікна (`HostWindow`).
+  return createElement(WithoutWindows, {
+    when: !inWindow && isMoving(state),
+    children: screen,
   })
 }
 

@@ -36,6 +36,22 @@ const WindowsBelow = createContext(0)
 export const useWindowsAllowed = (): boolean =>
   useContext(WindowsBelow) < MAX_WINDOWS
 
+/**
+ * The fields inside open no window while `when`: the page is about to change,
+ * and a window would go with it. Render it all the time and change `when`.
+ */
+export function WithoutWindows(props: {
+  when: boolean
+  children: ReactElement
+}): ReactElement {
+  const below = useContext(WindowsBelow)
+  return createElement(
+    WindowsBelow.Provider,
+    { value: props.when ? MAX_WINDOWS : below },
+    props.children
+  )
+}
+
 export const PICK: ComboboxAction = { action: "pick" }
 const CREATE: ComboboxAction = { action: "create" }
 
