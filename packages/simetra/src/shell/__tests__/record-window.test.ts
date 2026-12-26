@@ -57,7 +57,6 @@ beforeAll(() => {
 })
 
 let narrow = false
-let scrollTo: ReturnType<typeof vi.spyOn>
 const histories: RouterHistory[] = []
 beforeEach(() => {
   narrow = false
@@ -65,7 +64,13 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: narrow && query === "(max-width: 619.98px)",
   }))
-  scrollTo = vi.spyOn(window, "scrollTo").mockReturnValue()
+  // jsdom сторінки не прокручує: місце тримає підміна.
+  vi.stubGlobal("scrollX", 0)
+  vi.stubGlobal("scrollY", 0)
+  vi.spyOn(window, "scrollTo").mockImplementation(((to: ScrollToOptions) => {
+    vi.stubGlobal("scrollX", to.left)
+    vi.stubGlobal("scrollY", to.top)
+  }) as typeof window.scrollTo)
 })
 afterEach(async () => {
   cleanup()
@@ -232,7 +237,6 @@ describe("a record in a window over its list", () => {
     await drain()
     const pages = o.fake.log.filter(isPage).length
     expect(pages).toBeGreaterThan(0)
-    scrollTo.mockClear()
     await open(o, 14)
     expect(title().value).toBe("t14")
     expect(o.place()).toEqual(OPENED)
@@ -249,7 +253,6 @@ describe("a record in a window over its list", () => {
     expect(document.activeElement).toBe(theWindow())
     // Шлях до списку дає вікно, а не картка в ньому.
     expect(theWindow()!.querySelector('[data-action="list"]')).toBeNull()
-    expect(scrollTo).not.toHaveBeenCalled()
 
     await escape()
     expect(theWindow()).toBeNull()
@@ -273,6 +276,41 @@ describe("a record in a window over its list", () => {
       expect(o.place()).toEqual({ href: "/start", index: 0 })
     }
   )
+
+  it("the page stays where it is when a record opens, closes and comes back; another move goes to its top", async () => {
+    const o = await onList()
+    const scroll = (top: number) => window.scrollTo({ left: 7, top })
+    const place = () => [window.scrollX, window.scrollY]
+    scroll(120)
+    await open(o, 2)
+    expect(theWindow()).not.toBeNull()
+    expect(place()).toEqual([7, 120])
+    for (const [move, shown] of [
+      [escape, false],
+      [() => act(() => window.history.forward()), true],
+      [back, false],
+    ] as const) {
+      await move()
+      await drain()
+      expect(theWindow() !== null).toBe(shown)
+      expect(place()).toEqual([7, 120])
+    }
+    const record = { simetraRecord: { object: TASK, key: key(2) } }
+    for (const [name, to] of [
+      ["another state alone", { to: ".", search: true, state: { own: 1 } }],
+      [
+        "another address with a record",
+        { to: ".", search: { sort: "-title" }, state: record },
+      ],
+      ["another page", { to: "/start" }],
+    ] as const) {
+      scroll(120)
+      act(() => void o.router.navigate(to as never))
+      await drain()
+      expect(place(), name).toEqual([0, 0])
+    }
+    expect(o.place().href).toBe("/start")
+  })
 
   it("two presses on a row before the window stands make one history entry", async () => {
     const o = await onList()

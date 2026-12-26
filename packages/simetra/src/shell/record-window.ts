@@ -1,7 +1,12 @@
-import { useRouter, useRouterState } from "@tanstack/react-router"
+import {
+  useRouter,
+  useRouterState,
+  type RouterEvents,
+} from "@tanstack/react-router"
 import {
   Fragment,
   createElement,
+  useEffect,
   useMemo,
   useRef,
   type ReactElement,
@@ -49,6 +54,7 @@ export function RecordsOver(props: {
   const { entity, here, children } = props
   const router = useRouter()
   const outer = useNavigation()
+  useStillPage(entity.ref)
   const list = useMemo<NavigationAdapter>(() => {
     const { entry, catalog } = entryOf(entity)
     const declared = catalog.presentationById.get(entry.id)?.openMode
@@ -68,8 +74,6 @@ export function RecordsOver(props: {
           search: true,
           hash: true,
           state: { simetraRecord: { object, key } } satisfies RecordOver,
-          resetScroll: false,
-          hashScrollIntoView: false,
         } as never)
       },
     }
@@ -119,6 +123,37 @@ function RecordWindow(props: {
     finalFocus: () => placeInList(object, id),
   })
 }
+
+/**
+ * Keeps the page where it is when only the record over the list comes or goes:
+ * the router takes the page to the top after every transition, and «Back» and
+ * «Forward» cannot tell it not to.
+ */
+function useStillPage(object: string): void {
+  const router = useRouter()
+  useEffect(() => {
+    let place = { left: 0, top: 0 }
+    const isRecordOnly = ({ fromLocation: from, toLocation: to }: Move) =>
+      from?.href === to.href &&
+      recordOver(from.state, object) !== recordOver(to.state, object)
+    const stop = [
+      router.subscribe("onBeforeLoad", () => {
+        place = { left: window.scrollX, top: window.scrollY }
+      }),
+      // Роутер підписався раніше, тож місце вертається після нього в тому
+      // самому такті: стрибка не видно.
+      router.subscribe("onRendered", (move) => {
+        if (isRecordOnly(move))
+          window.scrollTo({ ...place, behavior: "instant" })
+      }),
+    ]
+    return () => {
+      for (const off of stop) off()
+    }
+  }, [router, object])
+}
+
+type Move = Pick<RouterEvents["onRendered"], "fromLocation" | "toLocation">
 
 /**
  * The row of the record in its list, else the list. By the key, not by what had
