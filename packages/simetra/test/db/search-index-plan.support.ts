@@ -284,48 +284,63 @@ export function defineSearchIndexPlanCases(): void {
 
     // Вибір посилання: початок назви або повний код. Без обох умов індексу «або»
     // став би сканом скоупу на кожну паузу набору.
-    it("a start or a whole code reads both indexes, not the scope", async () => {
-      const scope = own.at(-1)!
-      const where: Filter = {
-        and: [
-          { attribute: scopeAttribute, op: "eq", value: scope.id },
-          { attribute: "deletionMark", op: "eq", value: false },
+    // Посилання без звуження (`crossScope`) рівності скоупу не шле: ключ індексу
+    // коду тоді починає політика.
+    it.each([
+      { asked: "one scope", scopes: own.slice(-1) },
+      { asked: "every scope of the reader", scopes: own },
+    ])(
+      "a start or a whole code in $asked reads both indexes, not the rows",
+      async ({ scopes }) => {
+        const where: Filter = {
+          and: [
+            ...(scopes.length > 1
+              ? []
+              : [
+                  {
+                    attribute: scopeAttribute,
+                    op: "eq" as const,
+                    value: scopes[0]!.id,
+                  },
+                ]),
+            { attribute: "deletionMark", op: "eq", value: false },
+            {
+              or: [
+                {
+                  attribute: "description",
+                  op: "startsWith",
+                  value: PREFIXES[0],
+                },
+                { attribute: "code", op: "in", value: ["777", "000000777"] },
+              ],
+            },
+          ],
+        }
+        const { scans, ms } = await explain(where)
+        const arms = scans.flatMap((n) => n.arms)
+        const read = readRows(scans)
+        console.info(
+          `search-index-plan postgres start or code: ${ms} ms, read ${read}, ${JSON.stringify(scans.map((n) => ({ type: n.type, arms: n.arms })))}`
+        )
+        expect(scans.map((n) => n.type)).toEqual(["Bitmap Heap Scan"])
+        expect(arms).toEqual([
           {
-            or: [
-              {
-                attribute: "description",
-                op: "startsWith",
-                value: PREFIXES[0],
-              },
-              { attribute: "code", op: "in", value: ["777", "000000777"] },
-            ],
+            index: searchIndex,
+            condition: expect.stringContaining("description_search ~>=~"),
           },
-        ],
+          {
+            index: expect.stringContaining("code"),
+            condition: expect.stringMatching(/code\S* = ANY/),
+          },
+        ])
+        const keys = await expected(
+          `org_id = ANY($1::uuid[]) AND (description LIKE upper($2) || '%' OR code = '000000777')`,
+          [scopes.map((s) => s.id), PREFIXES[0]]
+        )
+        expect(await readKeys(where)).toEqual(keys)
+        expect(read).toBeLessThan(scopes.at(-1)!.size / 100)
       }
-      const { scans, ms } = await explain(where)
-      const arms = scans.flatMap((n) => n.arms)
-      const read = readRows(scans)
-      console.info(
-        `search-index-plan postgres start or code: ${ms} ms, read ${read}`
-      )
-      expect(scans.map((n) => n.type)).toEqual(["Bitmap Heap Scan"])
-      expect(arms).toEqual([
-        {
-          index: searchIndex,
-          condition: expect.stringContaining("description_search ~>=~"),
-        },
-        {
-          index: expect.stringContaining("code"),
-          condition: expect.stringMatching(/code\S* = ANY/),
-        },
-      ])
-      const keys = await expected(
-        `org_id = $1 AND (description LIKE upper($2) || '%' OR code = '000000777')`,
-        [scope.id, PREFIXES[0]]
-      )
-      expect(await readKeys(where)).toEqual(keys)
-      expect(read).toBeLessThan(scope.size / 100)
-    })
+    )
 
     it.each(own.map((scope) => ({ scope })))(
       "contains scans only its scope of $scope.size rows, without the search index",

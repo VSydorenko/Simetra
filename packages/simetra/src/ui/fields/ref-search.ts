@@ -11,6 +11,7 @@ import {
 } from "simetra/model"
 import type { RowView } from "simetra/data/react"
 import { scopeKeyCondition } from "../selected-scope"
+import { numberMatch } from "./number-match"
 
 /*
  * Правила швидкого вибору посилання (спека моделі інтерфейсу §5.10): чисті
@@ -139,13 +140,8 @@ function codeMatch(
   if (code === undefined || target.search?.fields.includes(code.name) !== true)
     return undefined
   const attribute = code.name
-  if (code.type !== "String") {
-    if (!DIGITS.test(text)) return undefined
-    const value = code.type === "Integer" ? Number(text) : text
-    return "error" in encodeFilterValue(code, value, "where", "structural")
-      ? undefined
-      : { attribute, op: "eq", value }
-  }
+  const number = numberMatch(code, text)
+  if (number !== "text") return number
   // Автоматичний код доповнено нулями до довжини, а людина пам'ятає «1».
   const padded = DIGITS.test(text)
     ? text.padStart(code.maxLength ?? 0, "0")
