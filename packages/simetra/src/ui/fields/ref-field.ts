@@ -381,7 +381,7 @@ function Found({
       },
       // Не раніше за відповідь: збіги, що стали над діями, зсунули б їх, і
       // натиск на дію вибрав би чужий рядок.
-      actions && said !== "state.purged" && said !== "state.loading"
+      actions && said !== "state.loading"
         ? createElement(RefActions, {
             ...{ attribute, entry, rowScope, text },
             from: places.length,

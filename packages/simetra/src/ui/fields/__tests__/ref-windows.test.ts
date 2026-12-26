@@ -31,6 +31,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
   catalogEntrySection,
+  catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import {
   CLOSE_WAYS,
@@ -128,6 +129,8 @@ interface Options {
   reference?: Partial<CatalogEntryAttribute>
   task?: Partial<CatalogEntry>
   lines?: readonly number[]
+  /** The application has selected no scope. */
+  noScope?: boolean
   /** No route of a new record. */
   noRoute?: boolean
   /** The field `client` alone, its changes written down, instead of the card. */
@@ -243,7 +246,7 @@ async function opened(options: Options = {}) {
         { catalog: made.catalog },
         createElement(
           SelectedScopeProvider,
-          { value: { org: S } },
+          { value: options.noScope === true ? {} : { org: S } },
           createElement(
             NavigationProvider,
             { adapter },
@@ -404,6 +407,32 @@ describe("дві дії під збігами", () => {
     expect(offered()).toEqual(["A one", "A two", PICK])
     await act_(PICK)
     expect(button(top(), CREATE)).toBeUndefined()
+  })
+
+  it("скоуп нового ще не вибрано — «Створити» лише у вікні, з причиною", async () => {
+    await opened({
+      client: SCOPED,
+      noScope: true,
+      reference: {
+        ref: { ...reference("client", CLIENT_ID).ref!, crossScope: true },
+      },
+    })
+    await open(field("client"))
+    expect(offered()).toEqual(["Alpha", "Beta", "Foreign", PICK])
+    await act_(PICK)
+    expect(button(top(), CREATE).getAttribute("aria-disabled")).toBe("true")
+    expect(top().textContent).toContain(en["state.chooseScope"])
+  })
+
+  it("доступ до цілі втрачено — жодної дії", async () => {
+    const o = await opened({
+      client: { ...SCOPED, rights: catalogRights() },
+    })
+    await open(field("client"))
+    expect(offered()).toContain(PICK)
+    await act(() => o.events.accessLost())
+    await flush()
+    expect(offered()).toEqual([])
   })
 
   it("скоуп рядка невідомий — жодної дії, причина та сама", async () => {

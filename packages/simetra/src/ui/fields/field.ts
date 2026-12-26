@@ -277,7 +277,7 @@ function read(kind: FieldKind, text: string): unknown {
  * Edits a value by the logical type; types the slice does not edit render
  * {@link FieldView}. A reference to one object with a text presentation is
  * picked by typing and needs `CatalogProvider` and `DataRuntimeProvider`
- * above it. A `DateTime` is entered in the time zone of the project and needs
+ * above it, with `record` also `NavigationProvider`. A `DateTime` is entered in the time zone of the project and needs
  * `CatalogProvider`. Validation is the T0 codec `encodeItemValue`, the same as
  * the core uses.
  */
