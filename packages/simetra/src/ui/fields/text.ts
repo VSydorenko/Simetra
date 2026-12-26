@@ -10,6 +10,10 @@ import { TextArea, TextInput } from "../primitives/input"
 
 const BREAK = /\r\n|\r|\n/
 
+/** Самотній `\r` перед `\n` злився б із ним в один перенос. */
+const joined = (a: string, b: string): string =>
+  a.endsWith("\r") && b.startsWith("\n") ? `${a}\n${b}` : a + b
+
 /**
  * Набране поверх значення. `<textarea>` віддає кожен перенос як `\n`, тож
  * правка однієї літери мовчки змінила б решту переносів тексту з Windows.
@@ -38,11 +42,8 @@ export function withBreaksOf(
     to -= isPair ? 2 : 1
     end--
   }
-  return (
-    before.slice(0, from) +
-    typed.slice(start, end).replaceAll("\n", eol) +
-    before.slice(to)
-  )
+  const added = typed.slice(start, end).replaceAll("\n", eol)
+  return joined(joined(before.slice(0, from), added), before.slice(to))
 }
 
 export interface TextEditorProps extends FieldControl {
@@ -65,6 +66,9 @@ export function TextEditor(props: TextEditorProps): ReactElement {
   // Стертий перенос поля не вертає: заміна посеред набору забрала б фокус.
   const [hadBreak, setHadBreak] = useState(false)
   if (!hadBreak && BREAK.test(value)) setHadBreak(true)
+  // Клітинка росте від першого фокуса й такою лишається: згорнувшись, вона
+  // зсунула б кнопку під таблицею з-під натиску, який забрав у неї фокус.
+  const [isEntered, setEntered] = useState(false)
   // Переживає стертий увесь текст: його ще можуть вернути скасуванням.
   const eol = useRef("\n")
   if (form === "line" || (form === "byValue" && !hadBreak))
@@ -77,7 +81,8 @@ export function TextEditor(props: TextEditorProps): ReactElement {
     })
   return createElement(TextArea, {
     ...control,
-    inRow: form === "byValue",
+    inRow: form === "byValue" && !isEntered,
+    onFocus: () => setEntered(true),
     value: value.replace(/\r\n?/g, "\n"),
     onChange: (e: ChangeEvent<HTMLTextAreaElement>) => {
       eol.current = BREAK.exec(value)?.[0] ?? eol.current

@@ -20,7 +20,7 @@ export function TextInput({
 
 /**
  * A native multi-line input with the look of a control. `inRow` keeps it as low
- * as a row of a table of lines until it has the focus.
+ * as a row of a table of lines.
  */
 export function TextArea({
   inRow,

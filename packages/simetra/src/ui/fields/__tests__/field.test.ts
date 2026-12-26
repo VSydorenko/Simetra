@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement, useState } from "react"
 import type { RowView } from "simetra/data/react"
 import type { CatalogEntryAttribute } from "simetra/model"
+import fc from "fast-check"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   catalogEntry,
@@ -17,6 +18,7 @@ import {
   HostFieldView,
   requiredFor,
 } from "../field"
+import { withBreaksOf } from "../text"
 
 afterEach(cleanup)
 
@@ -577,6 +579,31 @@ describe("FieldEditor — String із переносом рядка", () => {
     const long = held(attr({ type: "Text" }), "one")
     put(long.input, "one\ntwo")
     expect(long.onChange).toHaveBeenLastCalledWith("one\ntwo")
+  })
+
+  it("жоден набраний перенос не зникає й не зливається із сусіднім", () => {
+    const part = fc
+      .array(fc.constantFrom("a", "b", "\r", "\n", "\r\n"), { maxLength: 6 })
+      .map((parts) => parts.join(""))
+    const seen = (text: string) => text.replace(/\r\n?/g, "\n")
+    fc.assert(
+      fc.property(
+        fc.tuple(part, part, part, part),
+        fc.constantFrom("\n", "\r", "\r\n"),
+        ([head, cut, put, tail], eol) => {
+          const before = head + cut + tail
+          const typed = seen(head) + seen(put) + seen(tail)
+          expect(seen(withBreaksOf(before, typed, eol))).toBe(typed)
+          expect(withBreaksOf(before, seen(before), eol)).toBe(before)
+        }
+      ),
+      {
+        examples: [
+          [["x\ny", "", "\n", "\rz"], "\n"],
+          [["a\r", "b", "", "\nc"], "\r"],
+        ],
+      }
+    )
   })
 
   it("умова відбору лишається однорядковою", () => {

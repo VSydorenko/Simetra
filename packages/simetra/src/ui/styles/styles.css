@@ -2330,10 +2330,13 @@
       }
     }
 
-    /* Перенос у звичайному рядку: таблиця лишається рівною, доки його не правлять */
+    /*
+     * Перенос у звичайному рядку: таблиця рівна до першого фокуса. Не `:focus`:
+     * згортання з'їдало б натиск кнопки під клітинкою.
+     */
     .simetra-card__table--entry
       .simetra-card__value
-      .simetra-input--multiline[data-in-row]:not(:focus) {
+      .simetra-input--multiline[data-in-row] {
       height: var(--spacing-cell);
       overflow: hidden;
     }

@@ -6,7 +6,7 @@ import { expect, test } from "./fixtures"
 
 const NAME = "Breaks client"
 
-test("an edit keeps the line breaks of a field and of a cell, and a cell grows only in focus", async ({
+test("an edit keeps the line breaks of a field and of a cell; a cell grows from the first focus on and takes no press from the button below", async ({
   app,
   browser,
 }) => {
@@ -54,13 +54,18 @@ test("an edit keeps the line breaks of a field and of a cell, and a cell grows o
     await expect(
       page.locator('[data-section="contacts"] [data-line-key]')
     ).toHaveCount(1)
+    // Клітинка, що згорнулася б, забрала б натиск у кнопки під таблицею
+    await page.getByRole("button", { name: "Add a line" }).click()
+    await expect(
+      page.locator('[data-section="contacts"] [data-line-key]')
+    ).toHaveCount(2)
     await save.click()
     const saved = async () => [
       ...(await app.query("SELECT description FROM app.client WHERE id = $1", [
         id,
       ])),
       ...(await app.query(
-        "SELECT name FROM app.client_contacts WHERE parent_id = $1",
+        "SELECT name FROM app.client_contacts WHERE parent_id = $1 ORDER BY line_number LIMIT 1",
         [id]
       )),
     ]
