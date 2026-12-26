@@ -1907,6 +1907,7 @@
   }
 
   .simetra-card__line-refused {
+    display: block;
     color: var(--color-tone-red);
     font-size: var(--text-xs);
   }
@@ -2130,7 +2131,7 @@
     .simetra-card__table--entry
       > tbody
       > tr:not([data-open])
-      > td[data-empty]:not([data-summary], [data-required]) {
+      > td[data-empty]:not([data-summary], [data-required], [data-differs]) {
       display: none;
     }
 
@@ -2188,7 +2189,6 @@
      * полі, у фокусі й у показі. Рамку видно в режимі примусових кольорів.
      */
     .simetra-card__line-toggle,
-    .simetra-card__line-refused,
     .simetra-card__line-value {
       display: none;
     }

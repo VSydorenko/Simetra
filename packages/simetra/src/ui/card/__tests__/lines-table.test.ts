@@ -1339,6 +1339,12 @@ describe("таблиця рядків — згорнутий рядок", () => 
     expect(said()).toEqual([])
   })
 
+  it("рядок, у якому пишуть, відкрито й без натиску на підсумок: поворот поля не сховає", async () => {
+    const o = await lines()
+    act(() => o.at(0, "qty").focus())
+    expect(openRows(o)).toEqual([0])
+  })
+
   it("підсумок називає кнопку номером і першою колонкою; поля згорнутого лишаються в DOM", async () => {
     const o = await lines()
     const named = toggle(o, 1).getAttribute("aria-labelledby")!.split(" ")

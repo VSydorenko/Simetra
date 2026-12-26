@@ -101,6 +101,12 @@ export const cellProps = ({ name, attribute }: FieldColumn) => ({
   "data-numeric": isNumeric(attribute) ? "" : undefined,
 })
 
+/** The cell shows nothing: a narrow card leaves it out of the summary. */
+export const isEmptyValue = (
+  values: Readonly<Record<string, unknown>>,
+  name: string
+): boolean => !isUnknownValue(values, name) && (values[name] ?? "") === ""
+
 /**
  * The cells of one column in a line that a narrow card folds into a summary:
  * the first column leads it, the last number stands at its end.
@@ -278,6 +284,7 @@ export function ReadLine(props: {
           ...lineCellProps(columns, column),
           "data-label": titles?.[column.name],
           "data-differs": mark?.fields.has(column.name) ? "" : undefined,
+          "data-empty": isEmptyValue(line.values, column.name) ? "" : undefined,
         },
         createElement(RefView, {
           attribute: column.attribute,

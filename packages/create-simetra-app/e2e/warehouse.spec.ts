@@ -738,7 +738,11 @@ test("a phone: a line folds into a summary, and what is half-typed stays open", 
     await expect(summaryOf(page, 1)).toBeHidden()
     await expect(product(1)).toHaveValue("nobody")
     await expect(product(2)).toBeVisible()
+    // Пишуть на широкій: після повороту поле на екрані й тримає фокус
+    await quantityOf(page, 2).fill("4")
     await page.setViewportSize({ width: 390, height: 844 })
+    await expect(quantityOf(page, 2)).toBeFocused()
+    await expect(quantityOf(page, 2)).toHaveValue("4")
     await expect(product(1)).toHaveValue("nobody")
   } finally {
     await context.close()

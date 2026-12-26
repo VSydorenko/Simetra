@@ -55,6 +55,7 @@ import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
   SectionBox,
   SectionTable,
+  isEmptyValue,
   lineCellProps,
   columnId,
   requiredId,
@@ -200,19 +201,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
     createElement(
       "th",
       { role: "rowheader", scope: "row", "aria-labelledby": id },
-      createElement(
-        "span",
-        { id },
-        place,
-        createElement(MarkText, { mark }),
-        refused
-          ? createElement(
-              "span",
-              { "data-refused": "", className: "simetra-card__line-refused" },
-              ` ${message("lines.refusedLine")}`
-            )
-          : null
-      ),
+      createElement("span", { id }, place, createElement(MarkText, { mark })),
       // Лише вузька картка: на широкій кнопки немає ні на екрані, ні в Tab.
       createElement("button", {
         type: "button",
@@ -250,7 +239,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
           "data-differs": mark?.fields.has(name) ? "" : undefined,
           // Недописане й невибране мають відмову: їх порожніми не названо.
           "data-empty":
-            edits && error === undefined && (value ?? "") === ""
+            error === undefined && isEmptyValue(line.values, name)
               ? ""
               : undefined,
         },
@@ -297,7 +286,14 @@ const Line = memo(function Line(props: LineProps): ReactElement {
             unknown: isUnknownValue(line.values, name),
             rowScope,
             target,
-          })
+          }),
+          refused && column === lead
+            ? createElement(
+                "span",
+                { "data-refused": "", className: "simetra-card__line-refused" },
+                ` ${message("lines.refusedLine")}`
+              )
+            : null
         ),
         error === undefined
           ? null
@@ -495,13 +491,23 @@ export function LinesTable(props: {
     } else if (back !== undefined && document.activeElement === frame())
       elementAt(box.current, back)?.focus()
   })
-  const onFocus = useReturnFocus((focused) => {
+  const returnFocus = useReturnFocus((focused) => {
     const spot = spotOf(focused)
     return () => {
       left.current = spot
       return [frame()]
     }
   })
+
+  const onFocus = (event: FocusEvent) => {
+    returnFocus(event)
+    // Рядок, у якому пишуть, відкрито й на широкій картці: коли телефон
+    // повернуть, поле не сховається під рукою.
+    const { field } = (event.target as HTMLElement).dataset
+    const rowId = rowKeyOf(event.target)
+    if (field !== undefined && rowId !== undefined)
+      setOpened((before) => (before.has(rowId) ? before : new Set([rowId])))
+  }
 
   // Номер — нове місце рядка; `turn` дає новий вузол: однакове двічі підряд
   // диктор інакше промовчав би.
