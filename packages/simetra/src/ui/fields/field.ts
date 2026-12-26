@@ -232,14 +232,14 @@ export interface FieldEditorProps extends FieldControl {
   value: unknown
   /**
    * Called with the logical value read from the input. `error` is a refusal
-   * (`command.invalid`): of the T0 codec, or of a time the clock of the project
-   * skipped (`reason` `time-nonexistent`); the value is then the raw text, so
-   * the input keeps what the user typed. A date the user has not finished
-   * (`reason` `date-unfinished`) has no text, and a text typed into a reference
-   * without a choice (`ref-not-chosen`) is no value: the value is then the one
-   * before it, and the input keeps what was typed. Keep the refusal and pass `aria-invalid` while it stands: a value with a
-   * refusal is not to be saved, and `aria-invalid` gone tells the input that the
-   * host dropped the edit.
+   * (`command.invalid`): of the T0 codec, or of the input itself, such as a date
+   * that is not finished (`reason` `date-unfinished`) or a time the clock of the
+   * project skipped (`time-nonexistent`). The value is then the raw text, so
+   * nothing typed is lost. Only a text typed into a reference without a choice
+   * (`ref-not-chosen`) is no value: the value is the one before it, and the
+   * input keeps what was typed. Keep the refusal and pass `aria-invalid` while
+   * it stands: a value with a refusal is not to be saved, and `aria-invalid`
+   * gone tells the input that the host dropped the edit.
    */
   onChange(value: unknown, error?: CommandError): void
   disabled?: boolean

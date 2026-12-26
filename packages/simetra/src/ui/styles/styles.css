@@ -254,6 +254,17 @@
     cursor: pointer;
   }
 
+  /* Телефон: ціль дотику — як у решти контролів */
+  @media (max-width: 760px) {
+    .simetra-date__button {
+      width: var(--spacing-control-md);
+    }
+
+    .simetra-date__box > .simetra-input {
+      padding-inline-end: var(--spacing-control-md);
+    }
+  }
+
   .simetra-date__button:hover:not(:disabled) {
     background: var(--color-surface-hover);
     color: var(--color-text);

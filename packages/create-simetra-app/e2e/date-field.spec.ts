@@ -136,10 +136,11 @@ test("a phone: digits alone, the size of the field and of a day, the calendar in
     await date(page).pressSequentially("202612051430")
     await date(page).blur()
     await expect(date(page)).toHaveValue("2026-12-05 14:30")
-    await page
+    const button = page
       .locator('main .simetra-date [data-action="calendar"]')
       .first()
-      .click()
+    expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(40)
+    await button.click()
     const box = (await calendar(page).boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(390)

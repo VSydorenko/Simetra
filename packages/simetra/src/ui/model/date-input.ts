@@ -42,6 +42,16 @@ function readDay(
 const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,6}))?)?$/
 const SOLID_CLOCK = /^(\d{2})(\d{2})(\d{2})?$/
 
+// Час одразу за повною датою: на цифровій клавіатурі телефона пропуску немає.
+const GLUED = /^(\d{8}|\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2})(\d{4}|\d{6})$/
+
+/** Набране, поділене на дату, час і зайве. */
+function partsOf(text: string): (string | undefined)[] {
+  const typed = text.trim()
+  const glued = GLUED.exec(typed)
+  return glued === null ? typed.split(/[T\s]+/) : glued.slice(1)
+}
+
 /**
  * Reads what a person typed into a date input: the text of the interface
  * language, `YYYY-MM-DD`, or the digits alone in the order of the language.
@@ -52,12 +62,7 @@ export function readDateInput(
   withTime: boolean,
   options: Pick<TextOptions, "locale">
 ): DateReading {
-  const typed = text.trim()
-  // Дата й час підряд: 12 чи 14 цифр.
-  const solid = /^(\d{8})(\d{4}|\d{6})$/.exec(typed)
-  const [date = "", clock, ...rest] = solid
-    ? solid.slice(1)
-    : typed.split(/[T\s]+/)
+  const [date = "", clock, ...rest] = partsOf(text)
   const day = readDay(date, options)
   if (day === undefined || rest.length > 0) return UNFINISHED
   if (!isDate(day)) return NONEXISTENT
@@ -106,14 +111,12 @@ export function dayOfInput(
   text: string,
   options: Pick<TextOptions, "locale">
 ): string | undefined {
-  const [date = ""] = text.trim().split(/[T\s]+/)
-  const read = readDateInput(
-    /^\d{9,}$/.test(date) ? date.slice(0, 8) : date,
-    false,
-    options
-  )
+  const [date = ""] = partsOf(text)
+  const read = readDateInput(date, false, options)
   return read.kind === "read" ? read.local : undefined
 }
+
+const withColons = (digits: string) => digits.replace(/(\d{2})(?=\d)/g, "$1:")
 
 /** The typed text with another day: the clock stays. */
 export function withDay(
@@ -121,12 +124,9 @@ export function withDay(
   day: string,
   options: Pick<TextOptions, "locale">
 ): string {
-  const typed = text.trim()
-  const solid = /^\d{8}(\d{4}|\d{6})$/.exec(typed)?.[1]
-  const clock =
-    solid === undefined
-      ? /[T\s]+(.*)$/.exec(typed)?.[1]
-      : solid.replace(/(\d{2})(?=\d)/g, "$1:")
+  const [, clock = "", ...rest] = partsOf(text)
   const date = dateInputText(day, options)
-  return clock === undefined || clock === "" ? date : `${date} ${clock}`
+  return [date, clock.replace(SOLID_CLOCK, withColons), ...rest]
+    .join(" ")
+    .trimEnd()
 }

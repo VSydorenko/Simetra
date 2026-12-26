@@ -1186,6 +1186,24 @@ describe("таблиця рядків — клавіатура", () => {
     expect(due.getAttribute("aria-invalid")).toBe("true")
     expect(o.enabled("action.save")).toBe(false)
   })
+
+  // У чернетці стоїть набраний текст, а не попереднє значення.
+  it("недописана дата рядка не йде на сервер ні сама, ні з іншими правками, доки її не дописано", async () => {
+    const o = await open()
+    o.add("2")
+    o.enter(0, "due", "2026-1")
+    o.enter(0, "comment", "mine")
+    click(o, "action.save")
+    await flush()
+    await pressEnter()
+    expect(o.server.runs()).toHaveLength(0)
+    o.enter(0, "due", "2026-12-25")
+    click(o, "action.save")
+    await flush()
+    expect(o.server.sent()).toEqual([
+      [expect.objectContaining({ comment: "mine", due: "2026-12-25" })],
+    ])
+  })
 })
 
 describe("таблиця рядків — фокус після дії", () => {
