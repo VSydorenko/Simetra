@@ -3,7 +3,8 @@ import { ROW_HEIGHT } from "./geometry"
 /** What the virtualizer works with. */
 export interface RowHeightState {
   /**
-   * `false` after hydration until the first scroll: the server HTML stands as
+   * `false` after hydration until the first scroll, or until the list finds
+   * nothing to scroll: the server HTML stands as
    * it is, so neither the row number nor the visible range is applied yet.
    */
   readonly active: boolean

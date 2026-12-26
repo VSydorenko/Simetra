@@ -1,4 +1,4 @@
-import { createElement, type ReactElement } from "react"
+import { createElement, type ReactElement, type ReactNode } from "react"
 import type { RowView } from "simetra/data/react"
 import type { MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
@@ -42,6 +42,8 @@ export function StateCell(props: {
   named?: boolean
   /** `aria-colindex` of the cell in a row that has not all the cells. */
   colIndex?: number
+  /** The states of the record, for a narrow row: a wide one has columns. */
+  marks?: ReactNode
 }): ReactElement {
   const key = props.named === false ? undefined : stateMessageKey(props.state)
   const tone = stateTone(props.state)
@@ -61,6 +63,7 @@ export function StateCell(props: {
       className: "simetra-list__state",
       "data-error": props.errorCode,
     },
+    props.marks ?? null,
     key === undefined
       ? null
       : createElement(

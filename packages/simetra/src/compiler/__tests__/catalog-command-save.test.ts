@@ -313,7 +313,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
   // Рядки ТЧ — той самий механізм, що шапка (спека П4 §6.6): замок рядків власника
   // і звірка кількості рядків кожного DML, інакше рядок, який відсікла
   // політика `DELETE`/`UPDATE`, мовчки загубив би зміну.
-  it("ТЧ: замок шапки → UPDATE шапки → замок рядків ТЧ → DELETE → звірка → UPDATE → звірка → INSERT", () => {
+  it("ТЧ: замок шапки → UPDATE шапки → замок рядків ТЧ → ще раз замок шапки → DELETE → звірка → UPDATE → звірка → INSERT", () => {
     const shape = bodyShape(saveSql(domain, "ticket"))
     const ts = `public.${TICKET_CHECKLIST_TABLE}`
     const ofTs = (s: Shape[number]) =>
@@ -345,6 +345,24 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     expect(lockStrengths(shape[rowsLock]!.expressions[0]!.tree)).toEqual([
       "LCS_FORNOKEYUPDATE",
     ])
+    // Повторний замок шапки — перший оператор після замка рядків і лише для
+    // зміни: до нього він не побачив би втрати доступу між ними, а створенню
+    // відмовляв би тому, хто має тільки `create`. DB-кейс ні місця, ні умови
+    // не розрізняє.
+    expect(ifAt(shape, "$2 IS NOT NULL", rowsLock)).toBe(rowsLock + 1)
+    const held = at(
+      shape,
+      "perform",
+      "SELECT FROM public.ticket r WHERE r.id = v_in.id FOR NO KEY UPDATE"
+    )
+    expect(held).toBe(rowsLock + 2)
+    expect(ifAt(shape, "NOT FOUND", held)).toBe(held + 1)
+    expect(strings(shape[held + 2]!.expressions)).toEqual([
+      "42501",
+      "command.forbidden",
+      "no-right",
+    ])
+    expect(remove).toBeGreaterThan(held)
     // Кожен DML рядків ТЧ: одразу `GET DIAGNOSTICS`, звірка з очікуваною
     // кількістю й відмова `no-right`, як нуль рядків шапки.
     for (const [statement, expected] of [
@@ -1184,7 +1202,10 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
         same(s.expressions[0]?.tree, tree("SELECT v_count = 0"))
       )
     ).toHaveLength(1)
-    expect(ifAt(shape, "NOT FOUND", updates[0])).toBe(-1)
+    // Відмову `UPDATE` судить кількість, а не `NOT FOUND`: перший після нього
+    // — уже повторного замка шапки
+    const notFound = ifAt(shape, "NOT FOUND", updates[0])
+    expect(shape[notFound - 1]!.type).toBe("perform")
   })
 
   it("кожна перевірка — NULL-безпечна", () => {

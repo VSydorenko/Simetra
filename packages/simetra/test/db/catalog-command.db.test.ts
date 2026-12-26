@@ -977,6 +977,77 @@ describe("catalog command core", () => {
     })
   })
 
+  // Команда міняє носій права разом із рядками ТЧ: повторний замок шапки після
+  // замка рядків судить уже стан «після», і законна зміна не стає відмовою.
+  // DB, бо обидва замки проходять політики над щойно зміненими копіями носіїв.
+  describe("a carrier changes together with tabular rows", () => {
+    /** Рядок ТЧ `kept` і зайвий; команда лишає `kept` і додає новий. */
+    const move = async (
+      user: string,
+      row: string,
+      carrier: Record<string, unknown>
+    ) => {
+      const client = tx.client()
+      const [kept, dropped, added] = [fresh(), fresh(), fresh()]
+      await client.query("SAVEPOINT carrier_move")
+      try {
+        await insert(client, "member_region", {
+          org_id: key("A"),
+          member_id: key("tr@A"),
+          region_id: key("r2"),
+        })
+        await client.query(`DELETE FROM public.${LINES} WHERE parent_id = $1`, [
+          key(row),
+        ])
+        for (const [i, id] of [kept, dropped].entries())
+          await insert(client, LINES, {
+            id,
+            org_id: key("A"),
+            parent_id: key(row),
+            line_number: i + 1,
+          })
+        const result = await save({
+          user,
+          item: {
+            id: key(row),
+            ...carrier,
+            tabular: { [LINES]: [{ id: added }, { id: kept }] },
+          },
+          version: "current",
+          after: `SELECT id FROM public.${LINES} WHERE parent_id = '${key(row)}' ORDER BY line_number`,
+        })
+        return { result, lines: [{ id: added }, { id: kept }] }
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT carrier_move")
+      }
+    }
+
+    it.each<[string, string, string, () => Record<string, unknown>]>([
+      [
+        "a dimension value to another one the actor holds",
+        "tr",
+        "KR",
+        () => ({ region_id: key("r2") }),
+      ],
+      [
+        "a record handed to another person under update@any",
+        "tw",
+        "K2",
+        () => ({ assignee_id: key("tw@A") }),
+      ],
+    ])("%s passes", async (_, user, row, carrier) => {
+      const { result, lines } = await move(user, row, carrier())
+      expect(result).toEqual({ rows: [expect.anything()], after: lines })
+    })
+
+    it("a record handed to another person under update@own is refused as before", async () => {
+      const { result } = await move("to", "K2", {
+        assignee_id: key("tw@A"),
+      })
+      expect(result).toEqual(NEW_CARRIER)
+    })
+  })
+
   // Незмінене невидиме значення не перевіряється: `parent_id` K2 (K1) і
   // `related_id` рядка K2.l1 (K1) невидимі для `TicketOwnWriter`. Значення
   // порівнюється зі збереженим рядком, тож і передане знову — незмінене

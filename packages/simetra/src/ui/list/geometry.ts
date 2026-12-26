@@ -12,5 +12,15 @@ export const ROW_HEIGHT = 40
 /** Header height of a result table, px: `--spacing-table-head` of the theme. */
 export const TABLE_HEAD_HEIGHT = 34
 
-/** Visible height of the list scroll area, px: how many rows the server draws. */
+/**
+ * Height of the list scroll area, px, until the page gives another one: how
+ * many rows the server draws. A list that is the page takes the free height.
+ */
 export const LIST_HEIGHT = 600
+
+/**
+ * The least height the rows are drawn for when the list is the page, px: the
+ * server does not know the window, and a full HD one is higher than
+ * {@link LIST_HEIGHT}.
+ */
+export const PAGE_LIST_HEIGHT = 1200

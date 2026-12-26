@@ -14,6 +14,7 @@ import {
   ORG_KIND_ID,
   SUBJECT_PRICE_ID,
   SUBJECT_PRICE_TABLE,
+  unmarkedOrgScope,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
 import { REGISTER_WRITE_LOCK_SPACE } from "../../src/compiler/register-write-units"
@@ -1773,5 +1774,61 @@ describe("record set kernel of registers of other forms", () => {
         expect(await banner("replace", [], [{ text: "old" }])).toEqual([])
       })
     })
+  })
+})
+
+// Множину скоупів може давати функція застосунку, і тоді скоуп зникає, а право
+// в ньому лишається. DB, бо суд — політика й функція множини разом.
+describe("record set kernel under a verbatim scope set function", () => {
+  const tx = describeTransaction()
+  let ids: Seed = {}
+  beforeAll(async () => {
+    const client = await tx.open()
+    await deploy(client, await registerWriteModel("plain", unmarkedOrgScope()))
+    ids = await seedRegisterWrite(client)
+    await insert(client, LIMIT_TABLE, {
+      org_id: ids.A,
+      region_id: ids.r1,
+      amount: 7,
+    })
+  }, 120_000)
+  afterAll(() => tx.close())
+
+  it("a set hidden with its scope is refused, not reported as replaced", async () => {
+    const client = tx.client()
+    const replace = (records: object[]) =>
+      storedAfter(
+        client,
+        ids,
+        {
+          filter: { org_id: ids.A },
+          records,
+          mode: "replace",
+          table: LIMIT_TABLE,
+        },
+        "w"
+      )
+    // Контроль: доки скоуп є, той самий виклик законний і набір видаляє
+    expect(await replace([])).toEqual([])
+    await client.query(
+      "UPDATE public.organization SET deletion_mark = true WHERE id = $1",
+      [ids.A]
+    )
+    // Стан досягнуто: право `write` у скоупі лишилось
+    const { context } = kernelCall({
+      filter: {},
+      records: [],
+      mode: "replace",
+      table: LIMIT_TABLE,
+    })
+    expect(
+      await commandAs(
+        client,
+        claimsFor("user", ids.w!),
+        context,
+        `SELECT simetra.has_right('write', '${LIMIT_TABLE}', 'any', NULL::uuid) AS held`
+      )
+    ).toEqual({ rows: [{ held: true }] })
+    expect(await replace([])).toEqual(NO_RIGHT)
   })
 })

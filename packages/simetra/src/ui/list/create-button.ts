@@ -1,4 +1,5 @@
-import { createElement, Fragment, useId, type ReactElement } from "react"
+import { Plus } from "lucide-react"
+import { createElement, useId, type ReactElement } from "react"
 import type { CatalogEntry } from "simetra/model"
 import { useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
@@ -40,24 +41,30 @@ export function CreateButton(props: {
         ? { hint: "rights-reading", text: message("state.checkingRights") }
         : undefined
   return createElement(
-    Fragment,
-    null,
+    "div",
+    { className: "simetra-list__create" },
     createElement(
       Button,
       {
+        variant: "primary",
         "data-action": "create",
         disabled: reason !== undefined,
         // Вимкнена кнопка бере фокус, тож диктор каже й причину.
         "aria-describedby": reason && reasonId,
         onClick: create,
       },
+      createElement(Plus, { size: "1em", "aria-hidden": true }),
       message("action.create")
     ),
     reason === undefined
       ? null
       : createElement(
           "span",
-          { id: reasonId, "data-hint": reason.hint },
+          {
+            id: reasonId,
+            "data-hint": reason.hint,
+            className: "simetra-list__create-reason",
+          },
           reason.text
         )
   )

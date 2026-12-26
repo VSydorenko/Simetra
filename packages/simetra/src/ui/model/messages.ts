@@ -50,6 +50,7 @@ export const en = {
   "state.documentDamaged":
     "The document is damaged and cannot be shown. You can rename or delete it.",
   "posting.posted": "Posted",
+  "posting.notPosted": "Not posted",
   "posting.posting": "Posting…",
   "posting.unposting": "Undoing the posting…",
   "posting.notMarked":
@@ -334,6 +335,7 @@ export const uk: Record<MessageKey, string> = {
   "state.documentDamaged":
     "Документ пошкоджено: показати його не можна. Його можна перейменувати чи видалити.",
   "posting.posted": "Проведено",
+  "posting.notPosted": "Не проведено",
   "posting.posting": "Проводимо…",
   "posting.unposting": "Скасовуємо проведення…",
   "posting.notMarked":
