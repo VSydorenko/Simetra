@@ -25,6 +25,7 @@ export {
   type FormLayout,
   type FormNode,
   type FormTab,
+  type RelatedListNode,
 } from "./form-layout"
 export {
   resolveText,

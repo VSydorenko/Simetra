@@ -234,6 +234,9 @@ function sectionNeeds(
   }
 }
 
+// Список вкладки ще не збудовано: картка його не має.
+const NO_LISTS = () => false
+
 /** Why a closed tab with this field or table needs the person. */
 const tabMark = (needs: FieldNeeds | SectionNeeds): MessageKey | undefined => {
   if (needs.refused !== undefined && needs.refused !== false)
@@ -1158,7 +1161,7 @@ export function CardScreen(props: {
       ),
     [entry, creating]
   )
-  const layout = useFormLayout(entry, fields)
+  const layout = useFormLayout(entry, fields, NO_LISTS)
   const places = useMemo(() => placesOf(layout), [layout])
   const { open, setOpen, show } = useOpenTab(leftTab(object, id))
   const registers = useMovementRegisters(object)
@@ -1378,6 +1381,7 @@ export function CardScreen(props: {
           movements: withMovements
             ? createElement(Movements, { registers, object, id, draft })
             : null,
+          list: ({ id }) => createElement(Fragment, { key: id }),
           field: (name) =>
             createElement(Field, {
               key: name,

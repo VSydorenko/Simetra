@@ -2,6 +2,7 @@ import type {
   CatalogEntry,
   CatalogForm,
   CatalogFormElement,
+  CatalogRelatedList,
   LocalizedString,
 } from "simetra/model"
 
@@ -34,13 +35,25 @@ export type FormNode =
       readonly id: string
       readonly text: LocalizedString
     }
+  | RelatedListNode
 
-/** A tab of the card. `section` — the tab has the title of this section. */
+/** The rows of another object whose reference names the record of the card. */
+export interface RelatedListNode extends Readonly<CatalogRelatedList> {
+  readonly type: "relatedList"
+  readonly id: string
+}
+
+/**
+ * A tab of the card. `section` — the tab has the title of this section, `list` —
+ * that of the object of this list; `among` — another tab lists the same object,
+ * so the title names the reference too.
+ */
 export interface FormTab {
   readonly id: string
   readonly name:
-    | { readonly title: LocalizedString; readonly section?: undefined }
+    | { readonly title: LocalizedString }
     | { readonly section: string }
+    | { readonly list: RelatedListNode; readonly among: boolean }
   readonly nodes: readonly FormNode[]
 }
 
@@ -54,16 +67,17 @@ export interface FormLayout {
 export type FormSource = Pick<CatalogEntry, "attributes" | "tabularSections">
 
 type Table = Extract<CatalogFormElement, { type: "table" }>
+type RelatedList = Extract<CatalogFormElement, { type: "relatedList" }>
+
+const isList = (element: CatalogFormElement): element is RelatedList =>
+  element.type === "relatedList"
 
 /**
  * Whether the card has a view for the element. Nothing depends on the record:
  * a new one and a saved one have the same sections.
  */
-// Незбудований тип розділом не рахуємо: типова форма кладе пов'язані списки
-// сама, і картка дістала б вкладки через те, чого людина не бачить.
 function isDrawn(element: CatalogFormElement): boolean {
   switch (element.type) {
-    case "relatedList":
     case "slot":
     case "component":
       return false
@@ -77,23 +91,30 @@ function isDrawn(element: CatalogFormElement): boolean {
 }
 
 /** A section of the form (interface model spec §5.3 «Розміщення форми»). */
+// Пов'язаний список — вкладка за будь-якого розміщення, тож про решту розділів
+// він нічого не каже: типова форма кладе його сама.
 const isSection = (element: CatalogFormElement): boolean =>
   element.type !== "field" &&
+  !isList(element) &&
   !(
     element.type === "group" &&
-    element.children.filter(isDrawn).every(({ type }) => type === "field")
+    element.children
+      .filter((child) => isDrawn(child) && !isList(child))
+      .every(({ type }) => type === "field")
   )
 
 /**
  * The form of an object as the card draws it: what stands on the card and what
- * on its tabs. `shows` — the fields of the header this card has; a group or a
- * tab left empty is not there. Without a form (a catalog without the interface
+ * on its tabs. `shows` — the fields of the header this card has, `lists` — the
+ * related lists it has; a group or a tab left empty is not there. A related list
+ * is a tab of its own unless the form puts it on a declared one. Without a form (a catalog without the interface
  * section) — the fields and the tabular sections in catalog order.
  */
 export function formLayout(
   { attributes, tabularSections }: FormSource,
   form: Pick<CatalogForm, "arrangement" | "threshold" | "elements"> | undefined,
-  shows: (field: string) => boolean
+  shows: (field: string) => boolean,
+  lists: (list: CatalogRelatedList) => boolean
 ): FormLayout {
   const table = ({ section: id, children }: Table): FormNode[] => {
     const section = tabularSections.find((s) => s.id === id)
@@ -109,12 +130,17 @@ export function formLayout(
       },
     ]
   }
+  const listOf = ({ id, object, attribute }: RelatedList): RelatedListNode[] =>
+    lists({ object, attribute })
+      ? [{ type: "relatedList", id, object, attribute }]
+      : []
   const group = (
     id: string,
     children: readonly CatalogFormElement[],
+    onTab: boolean,
     title?: LocalizedString
   ): FormNode[] => {
-    const nodes = nodesOf(children)
+    const nodes = nodesOf(children, onTab)
     return nodes.length === 0
       ? []
       : [
@@ -128,7 +154,11 @@ export function formLayout(
   }
   // Межі смуги полів — з оголошення, до відсіву: поле, якого новий запис ще не
   // показує, інакше поділило б її після збереження, і набране в ній зникло б.
-  const nodesOf = (elements: readonly CatalogFormElement[]): FormNode[] => {
+  /** `onTab` — on a declared tab: only there a related list has its place. */
+  const nodesOf = (
+    elements: readonly CatalogFormElement[],
+    onTab: boolean
+  ): FormNode[] => {
     const nodes: FormNode[] = []
     let run: { id: string; names: string[] } | undefined
     const close = () => {
@@ -136,10 +166,13 @@ export function formLayout(
         nodes.push({ type: "fields", ...run })
       run = undefined
     }
-    elements.filter(isDrawn).forEach((element, index) => {
+    const drawn = elements.filter(
+      (element) => isDrawn(element) && (onTab || !isList(element))
+    )
+    drawn.forEach((element, index) => {
       if (element.type !== "field") {
         close()
-        nodes.push(...sectionOf(element))
+        nodes.push(...sectionOf(element, onTab))
         return
       }
       run ??= { id: String(index), names: [] }
@@ -153,20 +186,23 @@ export function formLayout(
     return nodes
   }
   const sectionOf = (
-    element: Exclude<CatalogFormElement, { type: "field" }>
+    element: Exclude<CatalogFormElement, { type: "field" }>,
+    onTab: boolean
   ): FormNode[] => {
     switch (element.type) {
       case "group":
-        return group(element.id, element.children, element.title)
+        return group(element.id, element.children, onTab, element.title)
       case "tabs":
         // Другої смуги вкладок усередині картки немає: розділи йдуть підряд.
         return element.children.flatMap((tab) =>
-          group(tab.id, tab.children, tab.title)
+          group(tab.id, tab.children, onTab, tab.title)
         )
       case "table":
         return table(element)
       case "text":
         return [{ type: "text", id: element.id, text: element.text }]
+      case "relatedList":
+        return listOf(element)
       default:
         return []
     }
@@ -196,11 +232,19 @@ export function formLayout(
       : arrangement !== "stream"
   const main: CatalogFormElement[] = []
   const tabs: FormTab[] = []
+  const listTabs = (element: CatalogFormElement): void => {
+    if (isList(element))
+      for (const list of listOf(element))
+        tabs.push({ id: list.id, name: { list, among: false }, nodes: [list] })
+    else if (element.type === "group") element.children.forEach(listTabs)
+    else if (element.type === "tabs")
+      for (const { children } of element.children) children.forEach(listTabs)
+  }
   for (const element of elements) {
     // Вкладки назвав сам застосунок: розміщення вирішує лише про решту.
     if (element.type === "tabs") {
       for (const { id, title, children } of element.children) {
-        const nodes = nodesOf(children)
+        const nodes = nodesOf(children, true)
         if (nodes.length > 0) tabs.push({ id, name: { title }, nodes })
       }
       continue
@@ -218,13 +262,33 @@ export function formLayout(
         continue
       }
       if (element.type === "group" && element.title !== undefined) {
-        const nodes = nodesOf(element.children)
+        const nodes = nodesOf(element.children, false)
         if (nodes.length > 0)
           tabs.push({ id: element.id, name: { title: element.title }, nodes })
+        listTabs(element)
         continue
       }
     }
     main.push(element)
+    listTabs(element)
   }
-  return { main: nodesOf(main), tabs }
+  const objects = tabs.flatMap(({ name }) =>
+    "list" in name ? [name.list.object] : []
+  )
+  return {
+    main: nodesOf(main, false),
+    tabs: tabs.map((tab) =>
+      "list" in tab.name
+        ? {
+            ...tab,
+            name: {
+              ...tab.name,
+              among:
+                objects.indexOf(tab.name.list.object) !==
+                objects.lastIndexOf(tab.name.list.object),
+            },
+          }
+        : tab
+    ),
+  }
 }
