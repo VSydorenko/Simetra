@@ -24,6 +24,7 @@ import {
   type KindDefinition,
   type NumberingAssignment,
   type StandardColumnDef,
+  choiceReferences,
   customActionReferences,
   numeratorReferences,
   accessDimensionReferences,
@@ -144,6 +145,7 @@ export const documentKind: KindDefinition = {
   elementReferences: (obj) => [
     ...presentationElementReferences(obj),
     ...customActionReferences(obj as Document),
+    ...choiceReferences(obj as Document),
     ...ownershipReferences(obj as Document, standardColumns(obj, undefined)),
     ...bindingReferences(obj as Document, standardColumns(obj, undefined)),
     ...accessReferences(obj as Document, standardColumns(obj, undefined)),

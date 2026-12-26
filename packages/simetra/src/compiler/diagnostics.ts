@@ -279,6 +279,8 @@ export const COMPILER_RULES = [
   "reference.default-unknown-value",
   "reference.polymorphic-target-kind",
   "attribute.unique-within-place",
+  "choice.target-mismatch",
+  "choice.attribute-lazy",
   "attribute.row-over-budget",
   "attribute.lazy-over-budget",
   "index.attribute-unknown",

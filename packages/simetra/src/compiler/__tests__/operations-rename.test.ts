@@ -551,10 +551,14 @@ const CASCADE_FIXTURES: [string, () => Map<string, string>][] = [
 const renameable = (references: readonly ResolvedReference[]) =>
   references.filter((r) => !r.to.id.includes("#"))
 
-/** Ролі, де ім'я цілі — ключ: поле регістра в `fields` руху й джерело в `from`. */
+/**
+ * Ролі, де ім'я цілі — ключ: поле регістра в `fields` руху, джерело в `from`,
+ * реквізит цілі в `choice`.
+ */
 const KEY_ROLES: ReadonlySet<string> = new Set([
   "posting.registerField",
   "report.fieldSource",
+  "choice.attribute",
 ])
 
 /** Форма місця з погляду тесту. */

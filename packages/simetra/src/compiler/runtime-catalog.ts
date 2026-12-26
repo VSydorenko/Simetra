@@ -2,6 +2,7 @@ import {
   CAST_TYPES,
   KIND_REGISTRY,
   PLATFORM_VERSION,
+  choiceConditions,
   effectiveMaxBytes,
   effectiveSaveMode,
   isObjectTable,
@@ -1288,6 +1289,10 @@ function attributes(
   facts: Facts
 ): RuntimeAttribute[] {
   const copies = facts.model.copyColumns.get(`${table.schema}.${table.name}`)
+  // Оголошені реквізити рядка: за ними `choice` розрізняє рядок і шапку.
+  const row = keys.header
+    ? undefined
+    : new Set(fields.flatMap((f) => f.element?.name ?? []))
   return fields.map((field): RuntimeAttribute => {
     // У пари значення несе колонка `_id`; `_type` — дискримінатор цілі.
     const column = must(
@@ -1355,6 +1360,7 @@ function attributes(
       field.columns.length === 1
         ? refOf(table, column.name, value?.crossScope, facts)
         : undefined
+    const choice = choiceConditions(field.element?.choice, row)
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
@@ -1406,6 +1412,7 @@ function attributes(
         ? { pair: pairOf(field.columns[0], keys.references, facts) }
         : {}),
       ...(ref === undefined ? {} : { ref }),
+      ...(choice.length === 0 ? {} : { choice }),
       ...(lazy ? { load: "lazy" as const } : {}),
       ...(maxBytes === undefined ? {} : { maxBytes }),
       ...(defaultValue === undefined ? {} : { defaultValue }),

@@ -79,7 +79,10 @@ function attributes(prefix: string, { register = false } = {}) {
       ...common(`${prefix}Item`, `${prefix}_item_id`),
       type: "Ref",
       ref: ref("Catalog", "Item"),
-      ...(register ? {} : { load: "eager" as const }),
+      // `choice` реквізиту регістра схема відхиляє (`attribute.choice-not-allowed`).
+      ...(register
+        ? {}
+        : { load: "eager" as const, choice: { itemOrg: `${prefix}Org` } }),
     },
     {
       ...common(`${prefix}Owner`, `${prefix}_owner`),
@@ -133,14 +136,17 @@ function attributes(prefix: string, { register = false } = {}) {
 
 /**
  * Поля виміру чи ресурсу регістра: набір реквізиту без `personalData`,
- * `load` і `maxBytes` — на вимірах і ресурсах цих властивостей немає.
+ * `load`, `maxBytes` і `choice` — на вимірах і ресурсах цих властивостей немає.
  */
 function registerFields(prefix: string) {
   return attributes(prefix).map((field) =>
     Object.fromEntries(
       Object.entries(field).filter(
         ([key]) =>
-          key !== "personalData" && key !== "load" && key !== "maxBytes"
+          key !== "personalData" &&
+          key !== "load" &&
+          key !== "maxBytes" &&
+          key !== "choice"
       )
     )
   )

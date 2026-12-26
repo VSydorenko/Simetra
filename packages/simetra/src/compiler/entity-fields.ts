@@ -41,6 +41,8 @@ export interface ValueSource {
 export interface ElementSource extends ValueSource {
   id?: string
   name: string
+  /** `choice` реквізиту з метаданих; у колонки `CustomTable` немає. */
+  choice?: Record<string, string>
   /** `load` реквізиту з метаданих; у колонки `CustomTable` немає. */
   load?: "eager" | "lazy"
   /** Явний `maxBytes` реквізиту; типове за типом дає `effectiveMaxBytes`. */

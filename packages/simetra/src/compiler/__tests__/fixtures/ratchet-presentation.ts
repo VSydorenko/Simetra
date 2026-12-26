@@ -243,6 +243,8 @@ export function graftPresentation(stage1: FilesStageResult): void {
     name: "saleBase",
     physicalName: "sale_base_id",
     ref: ref("Document", "Sale"),
+    // Скопійована умова називає реквізит товару, а ціль тут інша.
+    choice: { saleOrg: "saleOrg" },
   })
   sale.presentation = unshared(
     presentationFor(

@@ -1310,6 +1310,39 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Приберіть maxBytes: жоден вхід команди не несе рядків регістра, тож поле нічого б не робило.",
     },
   },
+  "attribute.choice-not-allowed": {
+    en: () => "A register attribute cannot set choice",
+    uk: () => "Реквізит регістра не може задавати choice",
+    hint: {
+      en: "Remove choice: it narrows the field of a card, and a register has none; set choice on the attribute of the catalog or document that gives the value.",
+      uk: "Приберіть choice: він звужує вибір у полі картки, а регістр її не має; задайте choice в реквізиті довідника чи документа, що дає значення.",
+    },
+  },
+  // Сама форма реквізиту (схема), вид його цілі або реквізит пари (стадія 4).
+  "choice.attribute-type": {
+    en: (p) =>
+      p.target !== undefined
+        ? `choice cannot narrow a reference to ${p.target}`
+        : p.name !== undefined
+          ? `choice compares "${p.name}" of ${p.object}, which is not a single Ref to one object`
+          : "choice applies only to a single Ref",
+    uk: (p) =>
+      p.target !== undefined
+        ? `choice не може звузити посилання на ${p.target}`
+        : p.name !== undefined
+          ? `choice порівнює "${p.name}" об'єкта ${p.object}, а це не одиночний Ref на один об'єкт`
+          : "choice можна задати лише одиночному Ref",
+    hint: {
+      en: (p) =>
+        p.name === undefined
+          ? "choice narrows the list a person chooses from, so the attribute is a Ref with one ref to a Catalog or a Document, without allowedTypes or array: change the attribute, or remove choice."
+          : "choice compares two references to the same object: name an attribute that is a Ref with one ref, without allowedTypes or array, or a standard reference with one target (owner, parent), or remove the pair.",
+      uk: (p) =>
+        p.name === undefined
+          ? "choice звужує перелік, з якого вибирає людина, тож реквізит — Ref з одним ref на Catalog чи Document, без allowedTypes і array: змініть реквізит або приберіть choice."
+          : "choice порівнює два посилання на той самий об'єкт: назвіть реквізит Ref з одним ref, без allowedTypes і array, або стандартне посилання з однією ціллю (owner, parent), чи приберіть пару.",
+    },
+  },
   "storage.incompatible": {
     en: (p) => `A catalog with storage cannot use ${p.field}`,
     uk: (p) => `Довідник зі storage не може мати ${p.field}`,
@@ -4954,6 +4987,29 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "owner needs catalog owners, parent needs a hierarchy.",
       uk: "owner потребує власників довідника, parent — ієрархії.",
+    },
+  },
+  "choice.target-mismatch": {
+    en: (p) =>
+      `choice compares "${p.name}" of ${p.object}, a reference to ${p.target}, with "${p.from}", a reference to ${p.fromTarget}`,
+    uk: (p) =>
+      `choice порівнює "${p.name}" об'єкта ${p.object}, посилання на ${p.target}, з "${p.from}", посиланням на ${p.fromTarget}`,
+    hint: {
+      en: (p) =>
+        `Both attributes must refer to the same object, or no record ever matches: name an own attribute that refers to ${p.target}, or an attribute of ${p.object} that refers to ${p.fromTarget}.`,
+      uk: (p) =>
+        `Обидва реквізити мусять посилатися на той самий об'єкт, інакше не підійде жоден запис: назвіть свій реквізит із посиланням на ${p.target} або реквізит об'єкта ${p.object} із посиланням на ${p.fromTarget}.`,
+    },
+  },
+  "choice.attribute-lazy": {
+    en: (p) => `choice compares the lazy attribute "${p.name}" of ${p.object}`,
+    uk: (p) =>
+      `choice порівнює лінивий реквізит "${p.name}" об'єкта ${p.object}`,
+    hint: {
+      en: (p) =>
+        `The rows of the list a person chooses from do not carry a lazy attribute, so none would match: remove load: "lazy" from "${p.name}" of ${p.object}, or remove the pair.`,
+      uk: (p) =>
+        `Рядки переліку, з якого вибирає людина, лінивого реквізиту не несуть, тож не підійшов би жоден: приберіть load: "lazy" у "${p.name}" об'єкта ${p.object} або приберіть пару.`,
     },
   },
   "attribute.row-over-budget": {
