@@ -39,6 +39,10 @@ export function HostStatus(props: {
   refusal?: Refusal
   /** The title of the field the refusal is about, when the field cannot say it. */
   refusalField?: string
+  /** What the refusal means here, said before it. */
+  refusalLead?: MessageKey
+  /** What exactly the refusal is about, said after it. */
+  refusalDetail?: ReactNode
   /** The host's own text of the state, said with it. */
   note?: ReactNode
   /**
@@ -143,10 +147,14 @@ export function HostStatus(props: {
           : createElement(
               "span",
               { "data-save-error": shownRefusal.code },
+              props.refusalLead === undefined
+                ? null
+                : `${message(props.refusalLead)} `,
               props.refusalField === undefined
                 ? null
                 : `${props.refusalField}: `,
-              createElement(RefusalText, { error: shownRefusal })
+              createElement(RefusalText, { error: shownRefusal }),
+              props.refusalDetail
             )
       ),
       actions: purged ? reload() : null,

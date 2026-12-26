@@ -3,14 +3,11 @@ import type { ServerPort } from "../source"
 import type { Mutation, MutationStatus, Values } from "../types"
 import { mutationStatus } from "../mutation-status"
 import {
-  ORG,
   POSTING_OBJECTS,
   S,
   TASK,
-  isCard,
   mutationOf,
   key,
-  readsOf,
   settle,
   taskValues,
   watch,
@@ -157,108 +154,24 @@ describe("post in the journal: one command, one run", () => {
 describe("the package is built at the start of the attempt", () => {
   // Перша мутація ще летить, коли користувач зберігає: рядок сховища каже
   // протилежне до того, що застане пакет.
-  it.each([
-    { own: "unpost", given: true, saved: ["update"] },
-    { own: "post", given: false, saved: ["update", "post"] },
-  ])("a save after an own $own sends $saved", async ({ own, given, saved }) => {
-    const t = await opened(given)
-    t.port.hold = true
-    void t.perform(own)
-    void t.perform("update", { title: "new" })
-    await settle()
-    t.port.release()
-    await settle()
-    t.port.release()
-    await settle()
-    expect(t.wire()).toEqual([[own], saved])
-  })
-
-  it("a save of a posted row posts it again; the method update does not", async () => {
+  // Проведений документ сервер проводить знову сам (ADR-0216): другий `post`
+  // дав би зайве проведення.
+  it("a save of a posted row is one update, whatever the row is", async () => {
     const t = await opened(true)
     expect(await codeOf(t.perform("update", { title: "new" }))).toBe("ok")
     await settle()
     expect(t.stored().values).toMatchObject({ title: "new", posted: true })
-    const { expectedVersion } = t.target()
-    t.core.update(TASK, K, { title: "typed" }, { expectedVersion })
-    await settle()
-    expect(t.wire()).toEqual([["update", "post"], ["update"]])
-  })
-
-  it("a row the store does not hold is read first and judged by the answer", async () => {
-    const h = harness({}, { objects: POSTING_OBJECTS })
-    h.fake.insert(TASK, taskValues(1, { posted: true, deletionMark: false }))
-    // Епоху сесії дає читання іншого об'єкта.
-    h.fake.insert(ORG, { ref: S, title: "org" })
-    watch(h.core.view({ kind: "full", object: ORG }))
-    await settle()
-    const { version } = h.fake.row(TASK, K)!
-    const save = h.core.perform(
-      TASK,
-      "update",
-      { key: K, expectedVersion: version },
-      { values: { title: "new" } }
-    )
-    expect(await codeOf(save)).toBe("ok")
-    expect(readsOf(h.fake, TASK).filter(isCard)).toHaveLength(1)
-    expect(h.port.requests.map(actionsOf)).toEqual([["update", "post"]])
-  })
-
-  // Сховище ще тримає проведений рядок, а викликач назвав новішу версію, де
-  // проведення вже скасовано: склад за старим рядком провів би документ знову.
-  it("a stored row older than the version of the caller is read again first", async () => {
-    const t = await opened(true)
-    const version = t.fake.edit(TASK, K, { posted: false })
-    const save = t.perform(
-      "update",
-      { title: "new" },
-      { key: K, expectedVersion: version }
-    )
-    expect(await codeOf(save)).toBe("ok")
     expect(t.wire()).toEqual([["update"]])
-    expect(t.stored().values).toMatchObject({ title: "new", posted: false })
   })
 
   // Після відновлення бази номери починаються спочатку: більший номер старої
-  // епохи не означає новішого рядка, і перечитування його ніколи не наздожене.
+  // епохи не означає новішого рядка.
   it("a higher version of another epoch is an honest conflict, not a missing row", async () => {
     const t = await opened(true)
     const at = { key: K, expectedVersion: 50, versionEpoch: OTHER_EPOCH }
     const save = t.perform("update", { title: "new" }, at)
     expect(await codeOf(save)).toBe("command.conflict")
     expect(t.stored().values).toMatchObject({ title: "t1", posted: true })
-  })
-
-  it("no row in the answer: failed without a run", async () => {
-    const h = harness({}, { objects: POSTING_OBJECTS })
-    h.fake.insert(ORG, { ref: S, title: "org" })
-    watch(h.core.view({ kind: "full", object: ORG }))
-    await settle()
-    const save = h.core.perform(
-      TASK,
-      "update",
-      { key: key(9), expectedVersion: 1 },
-      { values: { title: "new" } }
-    )
-    expect(await save.settled).toMatchObject({
-      ok: false,
-      error: { code: "command.unavailable", fate: "not_applied" },
-    })
-    expect(h.port.runs).toBe(0)
-  })
-
-  it("retry builds the package anew", async () => {
-    const t = await opened(true)
-    t.port.refuse = BUSY
-    const save = t.perform("update", { title: "new" })
-    expect(await codeOf(save)).toBe("command.busy")
-    await settle()
-    t.port.refuse = undefined
-    t.fake.edit(TASK, K, { posted: false })
-    t.card.refresh()
-    await settle()
-    retryOf(save)!()
-    await settle()
-    expect(t.wire()).toEqual([["update", "post"], ["update"]])
   })
 })
 

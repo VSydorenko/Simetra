@@ -72,6 +72,15 @@ describe("таблиця наслідків", () => {
     )
   })
 
+  it.each([
+    ["notNull", "outcome.fillIn"],
+    ["unique", "outcome.constraint"],
+  ] as const)("command.constraint %s → %s", (kind, expected) => {
+    expect(consequenceText({ code: "command.constraint", kind }).key).toBe(
+      expected
+    )
+  })
+
   it.each(["secret.code", "constructor", "data.foreign", 7, undefined])(
     "незнайоме значення з мережі %s — command.internal",
     (value) => {

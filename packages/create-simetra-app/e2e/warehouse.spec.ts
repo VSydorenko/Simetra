@@ -1,5 +1,6 @@
 // Приклад «Склад» у браузері: від меню до збереженої накладної з рядками.
-// Проведення й відмову за залишком доводить `template/test/warehouse.db.test.ts`.
+// Рухи й відмову за залишком у базі доводить `template/test/warehouse.db.test.ts`.
+import { randomUUID } from "node:crypto"
 import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
 import { contextWithCookie } from "./browser"
 import { expect, test, type App } from "./fixtures"
@@ -63,6 +64,110 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     ])
     await page.getByRole("link", { name: "Goods receipts" }).click()
     await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible()
+  } finally {
+    await context.close()
+  }
+})
+
+test("a person posts a receipt, reads the shortage, undoes the posting and posts again", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  // Товар свій: залишок інших випадків цього файлу сюди не заходить
+  const product = randomUUID()
+  const receipt = randomUUID()
+  const issue = randomUUID()
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Catalog", name: "Product" },
+    id: product,
+    values: { description: "Bolt" },
+  })
+  for (const [name, id] of [
+    ["GoodsReceipt", receipt],
+    ["GoodsIssue", issue],
+  ] as const)
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Document", name },
+      id,
+      values: { date: "2026-12-25T09:00:00Z" },
+      tabularSections: {
+        lines: [{ ref: randomUUID(), product, quantity: "5" }],
+      },
+    })
+  const stock = async () =>
+    (
+      await app.query(
+        "SELECT movement_type AS type, quantity::float8 AS quantity FROM app.stock WHERE product_id = $1 ORDER BY 1",
+        [product]
+      )
+    ).map(({ type, quantity }) => `${String(type)} ${String(quantity)}`)
+
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    const open = async (path: string) => {
+      await page.goto(`${app.origin}/${path}`)
+      await page.waitForSelector("html[data-hydrated]")
+    }
+    const press = (name: string) =>
+      page.getByRole("button", { name, exact: true }).click()
+    const posted = page.locator('[data-hint="posted"]')
+    const shortage = page.locator("[data-shortage]")
+
+    // Порожня дата називає себе біля поля, а не загальним текстом
+    await open("goods-receipts/new")
+    await press("Save")
+    await expect(page.locator('[data-field-slot="date"]')).toContainText(
+      "Fill in this field."
+    )
+
+    // Товару ще немає: картка каже, чого й де бракує, рухів немає
+    await open(`goods-issues/${issue}`)
+    await press("Post")
+    await expect(shortage).toHaveText(
+      " Not enough: Quantity, Stock; Product: Bolt"
+    )
+    expect(await stock()).toEqual([])
+
+    // З правками проводиться те, що видно
+    await open(`goods-receipts/${receipt}`)
+    await page.getByRole("textbox", { name: "Comment" }).fill("first")
+    await press("Save and post")
+    await expect(posted).toContainText("Posted")
+    const comment = "SELECT comment FROM app.goods_receipt WHERE id = $1"
+    expect(await app.query(comment, [receipt])).toEqual([{ comment: "first" }])
+    expect(await stock()).toEqual(["Receipt 5"])
+
+    await open(`goods-issues/${issue}`)
+    await press("Post")
+    await expect(posted).toContainText("Posted")
+
+    // Товар уже видано: ні скасувати прихід, ні загубити введене
+    await open(`goods-receipts/${receipt}`)
+    await press("Undo posting")
+    await expect(shortage).toContainText("Bolt")
+    await expect(posted).toBeVisible()
+    expect(await stock()).toEqual(["Expense 5", "Receipt 5"])
+
+    await open(`goods-issues/${issue}`)
+    await press("Undo posting")
+    await expect(posted).toHaveCount(0)
+    expect(await stock()).toEqual(["Receipt 5"])
+    await page.getByRole("textbox", { name: "Comment" }).fill("again")
+    await press("Save and post")
+    await expect(posted).toContainText("Posted")
+    // Проведений править та сама кнопка «Зберегти», і він лишається проведений
+    await page.getByRole("textbox", { name: "Comment" }).fill("fixed")
+    await press("Save")
+    await expect(page.locator('[data-region="card"]')).toHaveAttribute(
+      "data-draft",
+      "idle"
+    )
+    await expect(posted).toContainText("Posted")
+    expect(await stock()).toEqual(["Expense 5", "Receipt 5"])
   } finally {
     await context.close()
   }
