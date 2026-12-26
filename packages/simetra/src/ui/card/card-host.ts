@@ -883,7 +883,10 @@ function CardBody(props: CardHostProps): ReactElement {
   const catalog = useCatalogIndex()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const card = useRow({ object, id, ...query })
-  const { state: draft, form } = useCardForm({ object, id, ...query })
+  const { state: draft, form } = useCardForm(
+    { object, id, ...query },
+    canBePosted(entry)
+  )
   const screen = { object, id, card, draft, form }
   // Права питає лише документ, що проводиться: решті карток знімок не потрібен.
   return canBePosted(entry)

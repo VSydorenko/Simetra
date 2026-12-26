@@ -6,8 +6,6 @@ import {
   type FormController,
   type FormState,
 } from "simetra/ui/model"
-import { useCatalogEntry } from "../catalog"
-import { canBePosted } from "./posting"
 
 export interface CardForm {
   /**
@@ -26,13 +24,13 @@ export interface CardForm {
  * as the mounted component, so the owner of the draft (`draftOwner`) must be
  * the `key` of that component. `input` is that of the `useRow` beside it, whole:
  * another `include` is a second view, read twice, and without the tabular
- * sections the form would not hear that the row may be written again.
+ * sections the form would not hear that the row may be written again. `posts` —
+ * the object has the action «Post».
  */
-export function useCardForm(input: CardInput): CardForm {
+export function useCardForm(input: CardInput, posts = false): CardForm {
   const { object, id } = input
   const reader = useCardReader(input)
   const writer = useWriter()
-  const posts = canBePosted(useCatalogEntry(object))
   // `useState`, а не `useMemo`: скинутий кеш стер би введене. Порти першого
   // кадру чинні весь час життя: інший рантайм чи рядок — інший екземпляр.
   const [form] = useState(() =>
