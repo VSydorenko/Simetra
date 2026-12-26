@@ -87,7 +87,13 @@ import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import { Movements, useMovementRegisters } from "./movements"
 import { RecordHeading, RecordMarks, useSingularTitle } from "./record-heading"
-import { SectionBox, SectionTable, ReadLine } from "./section-frame"
+import {
+  SectionBox,
+  SectionTable,
+  ReadLine,
+  useColumnTitles,
+  useTotalsFoot,
+} from "./section-frame"
 import {
   PostingNote,
   canBePosted,
@@ -356,6 +362,9 @@ function isTooLarge(
   )
 }
 
+/** Прочитані рядки ніхто не вводив, тож відмов клітинок у них немає. */
+const NO_LINE_ERRORS: FormSection["lineErrors"] = {}
+
 function Section(props: {
   object: string
   section: CatalogEntrySection
@@ -373,7 +382,11 @@ function Section(props: {
     () => namedColumns(section, props.columns),
     [section, props.columns]
   )
-  const lines = linesInOrder(section, data?.lines)
+  // Сталий перелік: суми під рядками рахує лише нове читання.
+  const read = data?.lines
+  const lines = useMemo(() => linesInOrder(section, read), [section, read])
+  const titles = useColumnTitles(object, section, columns)
+  const foot = useTotalsFoot(lines, NO_LINE_ERRORS, columns, titles)
   const targetOf = useLineTargets(columns, lines)
   const error = card.error
   // Таблиця показує причину, а не неповні рядки.
@@ -397,7 +410,7 @@ function Section(props: {
     { object, section, headingId, alone },
     createElement(
       SectionTable,
-      { object, section, headingId, columns },
+      { object, section, headingId, columns, foot },
       ...lines.map((line) =>
         createElement(ReadLine, {
           key: line.key,

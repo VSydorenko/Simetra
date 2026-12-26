@@ -1851,6 +1851,43 @@
     border-end-end-radius: inherit;
   }
 
+  /* Низ рамки: заокруглення її ж, інакше тло вийшло б за кут */
+  .simetra-card__totals {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    column-gap: calc(var(--spacing) * 7);
+    box-sizing: border-box;
+    min-height: var(--spacing-table-row);
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5 + 1px);
+    border-radius: inherit;
+    background: var(--color-surface-sunken);
+    color: var(--color-text-secondary);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .simetra-card__totals:not(:first-child) {
+    border-top: 1px solid var(--color-line);
+  }
+
+  .simetra-card__table-foot:has(> .simetra-card__totals:first-child) {
+    border-top-color: var(--color-line);
+  }
+
+  .simetra-card__total {
+    min-width: 0;
+    text-align: end;
+    overflow-wrap: anywhere;
+  }
+
+  .simetra-card__total-value {
+    margin-inline-start: var(--spacing);
+    color: var(--color-text);
+    font-weight: var(--font-weight-semibold);
+  }
+
   /* Кнопка впритул до рамки: обведення — усередині */
   .simetra-card__table-foot > .simetra-button:focus-visible {
     outline-offset: -2px;
