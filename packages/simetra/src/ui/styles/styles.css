@@ -1069,6 +1069,12 @@
       display: none;
     }
 
+    /* Кнопки — в одному рядку, мітки — під ними: інакше перша мітка скидала б
+       «Колонки» і «Створити» в третій рядок */
+    .simetra-filter__row > .simetra-chip {
+      order: 1;
+    }
+
     .simetra-order:not([data-needed]) {
       display: inline-flex;
     }

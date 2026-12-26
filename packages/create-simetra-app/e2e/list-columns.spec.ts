@@ -14,7 +14,7 @@ test("the chosen columns are there after a reload, from the first paint", async 
   const context = await contextWithCookie(browser, app, app.users.b.cookie)
   try {
     const page = await context.newPage()
-    await page.goto(`${app.origin}/countries`)
+    await page.goto(`${app.origin}/clients`)
     await page.waitForSelector("html[data-hydrated]")
     const usual = await headers(page)
 
@@ -27,7 +27,7 @@ test("the chosen columns are there after a reload, from the first paint", async 
     // Відкрити картку одразу після вибору: він не губиться
     await page.keyboard.press("Escape")
     await page.locator("[data-row-key]").first().click()
-    await expect(page).toHaveURL(/\/countries\/[0-9a-f-]{36}$/)
+    await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
     await expect
       .poll(async () =>
         (
@@ -40,11 +40,11 @@ test("the chosen columns are there after a reload, from the first paint", async 
 
     // Перша розмітка — від сервера: скрипти ще не прийшли
     await page.route("**/*.js", (route) => route.abort())
-    await page.goto(`${app.origin}/countries`)
+    await page.goto(`${app.origin}/clients`)
     expect(await headers(page)).toEqual(chosen)
     await page.unroute("**/*.js")
 
-    await page.goto(`${app.origin}/countries`)
+    await page.goto(`${app.origin}/clients`)
     await page.waitForSelector("html[data-hydrated]")
     await page.getByRole("button", { name: "Columns", exact: true }).click()
     await page.getByRole("button", { name: "Usual columns" }).click()
