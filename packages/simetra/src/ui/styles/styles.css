@@ -498,7 +498,9 @@
    * Віртуальний список. Висоту слота дає одна змінна, від неї ж розмітка рахує
    * загальну висоту й зсув.
    */
+  /* `isolate`: липка шапка стоїть над рядками, а не над поповером сторінки */
   .simetra-virtual {
+    isolation: isolate;
     overflow-y: auto;
     overflow-anchor: none;
   }
@@ -554,12 +556,19 @@
     letter-spacing: var(--tracking-heading);
   }
 
+  .simetra-list__top {
+    display: flex;
+    align-items: center;
+  }
+
   /*
-   * Довша за слот смуга прокручується, а не обрізається: дії лишаються доступні
-   * за будь-якої ширини.
+   * Довший за слот текст прокручується, а не обрізається. Гортається саме текст:
+   * дія поруч видна завжди, за будь-якої ширини.
    */
   .simetra-list__panel {
     display: flex;
+    flex: 1;
+    min-width: 0;
     box-sizing: border-box;
     height: var(--spacing-panel);
     overflow-y: auto;
@@ -580,6 +589,11 @@
 
   .simetra-list__panel .simetra-notice[data-tone] {
     padding-block: var(--spacing);
+  }
+
+  .simetra-list__panel .simetra-notice__text {
+    max-height: calc(var(--spacing-panel) - 4 * var(--spacing));
+    overflow-y: auto;
   }
 
   .simetra-list__panel .simetra-button {
@@ -603,6 +617,11 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  /* Дія стоїть у кінці рядка, хоч скільки міток перед нею */
+  .simetra-filter__end {
+    margin-inline-start: auto;
   }
 
   .simetra-chip {
@@ -743,19 +762,15 @@
   .simetra-list__row {
     display: flex;
     align-items: center;
-    column-gap: calc(var(--spacing) * 5);
+    column-gap: var(--spacing-column-gap);
     box-sizing: border-box;
     padding-inline: var(--spacing-page-x);
   }
 
-  /*
-   * Місце смуги прокрутки зарезервоване і в заголовку: колонки стоять над
-   * своїми комірками.
-   */
+  /* Шапка їде вбік разом із рядками, а вниз лишається на місці */
   .simetra-list__head {
     height: var(--spacing-table-head);
-    overflow: hidden;
-    scrollbar-gutter: stable;
+    background: var(--color-surface);
     border-bottom: 1px solid var(--color-line);
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
@@ -767,6 +782,8 @@
   }
 
   .simetra-list__row {
+    /* Рядок із фокусом не стає під липку шапку */
+    scroll-margin-top: var(--spacing-table-head);
     height: 100%;
     box-shadow: inset 0 -1px 0 var(--color-line-subtle);
     cursor: pointer;
@@ -808,8 +825,16 @@
     box-shadow: inset 3px 0 0 var(--color-tone-red);
   }
 
+  /* Місце смуги прокрутки — як у рядків: колонки не рухаються, коли ті прийдуть */
+  .simetra-list__still {
+    box-sizing: border-box;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+
+  /* Ширину дає тип значення; вільне місце бере лише колонка, що називає рядок */
   .simetra-list__cell {
-    flex: 1;
+    flex: 0 0 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -821,14 +846,58 @@
     text-align: end;
   }
 
-  /* Назва рядка ширша за решту колонок, і заголовок стоїть над нею так само */
-  .simetra-list__head > .simetra-list__cell:first-child,
-  .simetra-list__row > .simetra-list__cell:first-child {
-    flex: 2;
+  .simetra-list__cell[data-lead] {
+    flex-grow: 1;
   }
 
-  .simetra-list__row > .simetra-list__cell:first-child {
+  .simetra-list__row > .simetra-list__cell[data-lead] {
     font-weight: var(--font-weight-medium);
+  }
+
+  .simetra-list__row[data-marked]
+    > .simetra-list__cell[data-lead]
+    > [data-field] {
+    color: var(--color-text-tertiary);
+    text-decoration: line-through;
+  }
+
+  /* Лише у вузькому рядку: у широкому стан каже колонка */
+  .simetra-list__word {
+    display: none;
+    flex: none;
+    margin-inline-start: calc(var(--spacing) * 2);
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    font-weight: var(--font-weight-normal);
+  }
+
+  /* Лише для диктора */
+  .simetra-hidden-text {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Порядок каже шапка; мітка потрібна там, де його в шапці не видно */
+  .simetra-order:not([data-needed]) {
+    display: none;
+  }
+
+  .simetra-order__glyph {
+    vertical-align: middle;
+  }
+
+  .simetra-order__columns {
+    display: grid;
+    gap: var(--spacing);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .simetra-order__columns .simetra-sort {
+    height: var(--spacing-control-md);
   }
 
   .simetra-list__row .simetra-button {
@@ -899,21 +968,50 @@
       --spacing-row: var(--spacing-row-narrow);
     }
 
-    .simetra-list__panel {
-      --spacing-panel: var(--spacing-panel-narrow);
-    }
-
-    .simetra-list__panel .simetra-notice {
-      flex-wrap: wrap;
-    }
-
-    /* Гліф лишається в рядку тексту, дії переходять під нього */
-    .simetra-list__panel .simetra-notice__text {
-      flex-basis: calc(100% - var(--spacing) * 8);
+    .simetra-list__top {
+      display: block;
     }
 
     .simetra-list__head {
       display: none;
+    }
+
+    .simetra-order:not([data-needed]) {
+      display: inline-flex;
+    }
+
+    /* Обрізається назва, а не слово стану після неї */
+    .simetra-list__row > .simetra-list__cell[data-bearer] {
+      display: flex;
+      align-items: baseline;
+    }
+
+    .simetra-list__cell[data-bearer] > [data-field] {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .simetra-list__word {
+      display: inline;
+    }
+
+    .simetra-list__row[data-marked]
+      > .simetra-list__cell[data-bearer]
+      > [data-field] {
+      color: var(--color-text-tertiary);
+      text-decoration: line-through;
+    }
+
+    .simetra-list__row {
+      scroll-margin-top: 0;
+    }
+
+    /* Колонок тут дві, одна під одною: вбік гортати нічого */
+    .simetra-list__wide,
+    .simetra-list__grid .simetra-virtual__rows,
+    .simetra-list__grid .simetra-virtual__header {
+      min-width: 0 !important;
     }
 
     .simetra-list__row:not(.simetra-list__row--closed) {

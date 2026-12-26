@@ -493,7 +493,7 @@ export const Route = createFileRoute("/clients/new")(entityNewRoute(Client))
   tabular sections for the `id` path parameter and renders `CardHost`. Both
   set `ssr: true`, so the first paint already carries the user's own rows.
 - `entityListRoute(entity, { where, orderBy, include })`: `where` is constant; one per user takes your own route: the same `where` and
-  the context `selectedScope` in `listQuery(entry, catalogIndex(catalog.objects), …)`, `where` in `ListHost`. The page address owns the filter and sort of the user (`sort`, `filter`):
+  the context `selectedScope` in `listQuery(entry, catalogIndex(catalog.objects, catalog.registers, catalog.interface), …)`, `where` in `ListHost`. The page address owns the filter and sort of the user (`sort`, `filter`):
   such a route gives them as `address` to `listQuery` and as `search`/`onSearch` to `ListHost`. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
 - Do not add a data-fetching loader, a query or a store by hand: the route
   helpers use the data runtime of the request in the router context.

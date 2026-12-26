@@ -36,7 +36,8 @@ export interface EntityListRouteOptions {
    * of the server. The options are read once, at module level, so the condition
    * is constant. For one that depends on the user, write your own route: the
    * same `where` in `listQuery` of its loader (it takes
-   * `catalogIndex(catalog.objects)`) and in `ListHost`, and the
+   * `catalogIndex(catalog.objects, catalog.registers, catalog.interface)`:
+   * the declared order comes from the last one) and in `ListHost`, and the
    * `staticData` of this one, without which the card does not find the way to
    * the list. That `listQuery` takes `selectedScope` of the router context and
    * `address` of the page too: the host has the first from

@@ -78,9 +78,9 @@ import {
 } from "./section-frame"
 import {
   PostingNote,
+  StateNote,
   canBePosted,
   closedByPosting,
-  fieldsBesidePosting,
   refusalLead,
   useRefusalPlace,
   useShortage,
@@ -776,6 +776,11 @@ function Status(
       key === undefined || told
         ? null
         : createElement("span", null, createElement(Text, { messageKey: key })),
+      createElement(StateNote, {
+        entry,
+        draft,
+        posting: props.posting !== undefined,
+      }),
       props.posting === undefined
         ? null
         : createElement(PostingNote, { entry, draft, rights: props.posting }),
@@ -950,16 +955,14 @@ export function CardScreen(props: {
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const creating = isNew(draft)
-  // Ознаку й момент ховає лише той, хто каже їх рядком «Проведено».
-  const saysPosted = posting !== undefined
   const fields = useMemo(
     () =>
       // Чого створення не пише, на новому записі не показуємо: значення в
       // такого поля ще немає.
-      (saysPosted ? fieldsBesidePosting(entry) : cardFields(entry)).filter(
+      cardFields(entry).filter(
         ({ attribute }) => !creating || attribute.insert
       ),
-    [entry, creating, saysPosted]
+    [entry, creating]
   )
   const question = useExitQuestion({
     atRisk: form.atRisk,
