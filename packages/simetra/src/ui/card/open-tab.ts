@@ -43,12 +43,12 @@ export function useOpenTab(
   }
   const keep = (tab: string) => {
     if (id === undefined) return
-    setKept((all) => {
-      const rest = all.filter((one) => one.object !== object || one.key !== id)
-      // Перша вкладка відкрилась би й без пам'яті.
-      if (tab === MAIN_TAB) return rest.length === all.length ? all : rest
-      return [{ object, key: id, tab }, ...rest].slice(0, RECORDS_MAX)
-    })
+    setKept((all) =>
+      [
+        { object, key: id, tab },
+        ...all.filter((one) => one.object !== object || one.key !== id),
+      ].slice(0, RECORDS_MAX)
+    )
   }
   // Сервер пам'яті пристрою не має, тож гідратована картка бере її тут, один
   // раз: далі вкладку вибирає людина, а не інша вкладка браузера.

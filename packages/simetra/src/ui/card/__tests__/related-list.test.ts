@@ -514,7 +514,7 @@ it("область рядків — за вмістом і лише частин
   expect([still.style.height, still.style.minHeight]).toEqual(["", height(3)])
 })
 
-it("картка пам'ятає вкладку свого запису; «Основне» її забуває", async () => {
+it("картка пам'ятає вкладку свого запису; «Основне» — теж вибір", async () => {
   const elements = [TITLE, NOTES, list(602, plan, 521)]
   const again = (id = K) => {
     cleanup()
