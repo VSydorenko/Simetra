@@ -1,6 +1,8 @@
 import {
+  defaultRangeExtractor,
   observeElementOffset,
   useVirtualizer,
+  type Range,
   type Virtualizer,
 } from "@tanstack/react-virtual"
 import {
@@ -182,6 +184,26 @@ function Scroller<Row extends VirtualListRow>(
     },
     [rowHeights]
   )
+  // Рядки, які намалював сервер, гідратований список не прибирає: область,
+  // нижча за `serverHeight`, інакше вилучила б їх одразу після заміру.
+  const served = useRef<number | undefined>(undefined)
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      served.current ??= range.endIndex
+      return defaultRangeExtractor(
+        active
+          ? range
+          : {
+              ...range,
+              endIndex: Math.min(
+                Math.max(range.endIndex, served.current),
+                range.count - 1
+              ),
+            }
+      )
+    },
+    [active]
+  )
   const startAt = props.startAt
   const initial =
     startAt === "end" ? Math.max(0, count * rowHeight - height) : 0
@@ -191,6 +213,7 @@ function Scroller<Row extends VirtualListRow>(
     estimateSize: () => rowHeight,
     getItemKey: keyAt,
     overscan: OVERSCAN,
+    rangeExtractor,
     // Рендер після прокрутки синхронний: асинхронний дав би порожню смугу.
     useFlushSync: true,
     // SSR і перший клієнтський рендер: той самий прямокутник — той самий

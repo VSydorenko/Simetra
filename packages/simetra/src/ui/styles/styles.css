@@ -1281,7 +1281,9 @@
 
     .simetra-list__row:not(.simetra-list__row--closed) {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) var(--spacing-state-narrow);
+      grid-template-columns: minmax(0, 1fr) fit-content(
+          var(--spacing-state-narrow)
+        );
       align-content: center;
     }
 
@@ -1301,10 +1303,6 @@
     }
 
     .simetra-list__state {
-      width: var(--spacing-state-narrow);
-    }
-
-    .simetra-list__state:only-child {
       width: auto;
     }
 

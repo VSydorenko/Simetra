@@ -208,6 +208,34 @@ describe("VirtualList", () => {
     expect(setVisibleRange).toHaveBeenCalledWith({ first: 0, last: 3 })
   })
 
+  // Спека якості клієнта §5.3: після гідратації — жодної мутації рядків.
+  it("hydration keeps the rows of the server in an area lower than its viewport", () => {
+    const ui = createElement(
+      VirtualList,
+      props(makeRows(100), { serverHeight: 1200 })
+    )
+    const host = document.createElement("div")
+    host.innerHTML = renderToString(ui)
+    document.body.append(host)
+    const keys = () =>
+      [...host.querySelectorAll<HTMLElement>("[data-row-key]")].map(
+        (slot) => slot.dataset.rowKey
+      )
+    const fromServer = keys()
+    expect(fromServer).toHaveLength(36)
+    let root!: Root
+    act(() => {
+      root = hydrateRoot(host, ui)
+    })
+    expect(keys()).toEqual(fromServer)
+    act(() => {
+      fireEvent.scroll(host.querySelector<HTMLElement>("[data-scroll]")!)
+    })
+    expect(keys().length).toBeLessThan(fromServer.length)
+    act(() => root.unmount())
+    host.remove()
+  })
+
   // Прокрутки не буде, тож і наступної сторінки список не дочитав би ніколи.
   it("a hydrated list with nothing to scroll reports the range at once", () => {
     const setVisibleRange = vi.fn()
