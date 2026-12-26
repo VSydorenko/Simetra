@@ -154,7 +154,8 @@ test("the project language is in the server HTML and in the first frame", async 
   const none = [await signedOut(false), await signedOut(true)] as const
   const pages = [
     [none, "/login", "[data-region=login]", "Увійти"],
-    [own, "/clients", "nav", "Клієнти"],
+    [none, "/", "nav a[href='/login']", "Увійти"],
+    [own, "/clients", "nav a[aria-current=page]", "Клієнти"],
     [own, "/clients", "[data-region=list]", "Створити"],
     [own, "/no-such-page", "[data-simetra-not-found]", "Такої сторінки немає"],
   ] as const

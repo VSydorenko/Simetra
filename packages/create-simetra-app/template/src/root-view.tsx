@@ -73,15 +73,15 @@ function StaleBanner({ scope }: { scope: HostScope }) {
   )
 }
 
-/** Вихід видно лише там, де є що закривати: поки тримач держить рантайм. */
-function SignOut({ scope }: { scope: HostScope }) {
+/** Вихід — поки тримач держить рантайм, тобто є що закривати; інакше вхід. */
+function SessionLink({ scope }: { scope: HostScope }) {
   const router = useRouter()
   const signedIn = useSyncExternalStore(
     scope.holder.subscribe,
     () => scope.holder.current() !== undefined,
     () => scope.holder.current() !== undefined
   )
-  if (!signedIn) return null
+  if (!signedIn) return <Link to="/login">{texts.signIn}</Link>
   return (
     <Button
       variant="ghost"
@@ -127,7 +127,7 @@ export function RootLayout({
                 <Link to={link.to}>{app.title(link.object)}</Link>{" "}
               </span>
             ))}
-            <SignOut scope={scope} />
+            <SessionLink scope={scope} />
           </nav>
           {/* Те саме значення, що в завантажувачів маршрутів: один вигляд */}
           <SelectedScopeProvider value={selectedScope}>
