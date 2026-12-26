@@ -360,6 +360,8 @@ describe("an author column", () => {
     [...o.container.querySelectorAll(`[role=row] [data-field="${name}"]`)].map(
       (cell) => cell.textContent
     )
+  // Без повторів: список з будь-яким `include` тут читає ту саму сторінку двічі
+  // тим самим запитом, хоч автора в об'єкті й немає. Цей блок судить склад.
   /** Різні `include`, з якими сервер читав сторінки списку. */
   const includes = (o: Awaited<ReturnType<typeof mount>>) => [
     ...new Map(
