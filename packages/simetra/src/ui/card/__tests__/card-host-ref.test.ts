@@ -144,7 +144,7 @@ async function opened(options: Options = {}) {
   const holder = createRuntimeHolder(runtime)
   const adapter = {
     openCard() {},
-    openList() {},
+    list: () => undefined,
     newCard: () => undefined,
     useExitGuard() {},
   }

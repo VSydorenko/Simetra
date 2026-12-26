@@ -27,6 +27,18 @@ export {
   type Translate,
 } from "./text"
 export {
+  fieldKind,
+  numberText,
+  parseNumber,
+  shortClock,
+  valueText,
+  zonedTimeOf,
+  type FieldKind,
+  type ValueAttribute,
+  type ValueText,
+  type ValueTextOptions,
+} from "./value-text"
+export {
   createFormController,
   type FormAction,
   type FormAnswer,

@@ -138,7 +138,7 @@ const overHost =
             {
               adapter: {
                 openCard: vi.fn(),
-                openList: vi.fn(),
+                list: vi.fn(),
                 newCard: () => undefined,
                 useExitGuard: () => {},
               },

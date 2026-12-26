@@ -21,11 +21,11 @@ import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, rowScopeOf } from "../fields"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
-import { Button } from "../primitives/button"
 import { HostStatus } from "../primitives/host-status"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
 import { useNewRecordScope } from "../selected-scope"
+import { BackToList } from "./back-to-list"
 import { RecordScreen, cardQuery } from "./card-host"
 import { leaveFocus } from "./focus-handover"
 import { useNewCardForm } from "./use-new-card-form"
@@ -113,7 +113,6 @@ function NoForm(props: {
 }): ReactElement {
   const { object, entry, status, reason, denied, missing } = props
   const { message, title } = useTexts()
-  const navigation = useNavigation()
   const headingId = useId()
   return createElement(
     "div",
@@ -125,6 +124,7 @@ function NoForm(props: {
       "data-object": object,
       "data-stage": "closed",
     },
+    createElement(BackToList, { object }),
     createElement(
       "h1",
       { id: headingId, className: "simetra-card__heading" },
@@ -157,14 +157,6 @@ function NoForm(props: {
                   missing.name
                 )}`
               ),
-      actions:
-        status === "ready"
-          ? createElement(
-              Button,
-              { onClick: () => navigation.openList(object) },
-              message("action.openList")
-            )
-          : null,
     }),
     status === "loading" ? createElement(Skeleton, { lines: 6 }) : null
   )

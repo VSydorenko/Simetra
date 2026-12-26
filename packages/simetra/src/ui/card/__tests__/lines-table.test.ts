@@ -214,7 +214,7 @@ describe("таблиця рядків — введення", () => {
     o.enter(0, "due", "2026-12-25")
     o.enter(0, "price", "10.50")
     await o.pick(o.at(0, "client"), "Beta")
-    await o.pickUnit(0, "box")
+    await o.pickUnit(0, "Box")
     const [a, b] = o.keys()
     await save(o)
     expect(o.server.rows()).toHaveLength(1)
@@ -917,9 +917,9 @@ describe("таблиця рядків — клавіатура", () => {
   it("Enter у відкритому переліку перерахування вибирає, а не додає", async () => {
     const o = await open()
     o.add("1")
-    await o.pickUnit(0, "box")
+    await o.pickUnit(0, "Box")
     expect(o.rows()).toHaveLength(1)
-    expect(o.rows()[0]!.textContent).toContain("box")
+    expect(o.rows()[0]!.textContent).toContain("Box")
   })
 
   it("недописана дата: Enter додає рядок, а поле тримає недописане й свою відмову", async () => {

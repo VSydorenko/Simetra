@@ -74,7 +74,7 @@ async function mount(
         {
           adapter: {
             openCard: vi.fn(),
-            openList: vi.fn(),
+            list: vi.fn(),
             newCard: () => undefined,
             useExitGuard: () => {},
           },
@@ -129,7 +129,7 @@ describe("показ значення, якого каталог клієнта 
     const trigger = at('[data-field-slot="status"] [role=combobox]')
     await act(async () => void fireEvent.click(trigger, { detail: 0 }))
     const closed = [...document.querySelectorAll("[role=option]")].find(
-      (option) => option.textContent === "closed"
+      (option) => option.textContent === "Closed"
     )!
     await act(async () => void fireEvent.keyDown(closed, { key: "Enter" }))
     fake.edit(TASK, K, { status: "Fresh" })
