@@ -2317,30 +2317,32 @@
       .simetra-card__value:not(:hover, :focus-within)
       :is(
         .simetra-combobox__glyph,
+        .simetra-date__button,
         .simetra-select:not([data-popup-open]) .simetra-select__glyph
       ) {
       opacity: 0;
     }
 
-    .simetra-card__table--entry
-      .simetra-card__value:not(:hover, :focus-within)
-      .simetra-input::-webkit-calendar-picker-indicator {
-      opacity: 0;
-    }
-
     /*
-     * Порожнє у спокої порожнє: «Не вибрано» й маска дати були б схожі на
-     * значення, а WebKit пише в масці сьогоднішнє число.
+     * Порожнє у спокої порожнє: «Не вибрано» й підказка дати були б схожі на
+     * значення.
      */
     .simetra-card__table--entry
       td[data-empty]
       > .simetra-card__value:not(:hover, :focus-within)
       :is(
         .simetra-select:not([data-popup-open]),
-        .simetra-input[type="date"],
-        .simetra-input[type="datetime-local"],
+        .simetra-date > .simetra-input,
         .simetra-date-time__zone
       ) {
+      color: transparent;
+    }
+
+    .simetra-card__table--entry
+      td[data-empty]
+      > .simetra-card__value:not(:hover, :focus-within)
+      .simetra-date
+      > .simetra-input::placeholder {
       color: transparent;
     }
 
