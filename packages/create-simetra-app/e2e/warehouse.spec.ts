@@ -21,7 +21,10 @@ test.afterAll(({ app }) => change(app, revokeRole))
 
 const quantityOf = (page: Page, line: number) =>
   page.getByRole("textbox", { name: `Quantity ${line}` })
-/** Набирає замість старого, як людина: клавіатурою в полі з фокусом. */
+/**
+ * Набирає замість старого клавішами, як людина: `fill` виділяє текст в одному
+ * ході з фокусом, а поле числа тоді ще ставить курсор за текстом без розрядів.
+ */
 async function retype(page: Page, line: number, quantity: string) {
   await quantityOf(page, line).click()
   await page.keyboard.press("ControlOrMeta+a")
@@ -230,6 +233,11 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     const page = await context.newPage()
     await page.goto(`${app.origin}/goods-issues`)
     await page.waitForSelector("html[data-hydrated]")
+    // Список людина вже впорядкувала: до нього ж вона має й повернутись
+    const header = page.getByRole("columnheader", { name: "Comment" })
+    await header.getByRole("button").click()
+    await expect(header).toHaveAttribute("aria-sort", "ascending")
+    const address = page.url()
     await page.locator('[data-action="create"]').click()
     await enter(page, [["Nut", "8"]])
     const post = page.getByRole("button", { name: "Save and post" })
@@ -246,7 +254,8 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
     const id = page.url().split("/").at(-1)!
     expect(await issues()).toEqual([{ id, posted: true, quantity: 5 }])
-    await page.getByRole("link", { name: "Goods issues" }).click()
+    await page.getByRole("button", { name: "To list" }).click()
+    await expect(page).toHaveURL(address)
     await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible()
   } finally {
     await context.close()

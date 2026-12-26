@@ -520,8 +520,8 @@ export const FILTER_REFUSALS: [name: string, filter: Filter, error: object][] =
       { code: "command.invalid", path: "where.value", pathKind: "structural" },
     ],
     [
-      "value over maxLength",
-      { attribute: "name", op: "contains", value: "x".repeat(21) },
+      "text the database cannot store",
+      { attribute: "name", op: "contains", value: "x\u0000" },
       { code: "command.invalid", path: "where.value", pathKind: "structural" },
     ],
   ]
