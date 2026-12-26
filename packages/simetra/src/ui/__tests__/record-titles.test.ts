@@ -5,9 +5,7 @@ import { afterEach, expect, it } from "vitest"
 import type { CatalogEntry } from "simetra/model"
 import { DataRuntimeProvider, type UseTargetsInput } from "simetra/data/react"
 import { createRuntimeHolder } from "../../data/runtime/holder"
-import { runtimeHandleOf } from "../../data/runtime/handle"
 import type { DataRuntime } from "../../data/runtime/runtime"
-import { inspectCore } from "../../data/store/core"
 import {
   OBJECTS,
   TASK,
@@ -118,10 +116,6 @@ function mount(first: readonly UseTargetsInput[], denied?: string) {
     frames,
     last: () => frames.at(-1)!,
     show: (input: readonly UseTargetsInput[]) => view.rerender(tree(input)),
-    views: () =>
-      inspectCore(runtimeHandleOf(runtime).core)
-        .sync()
-        .filter((s) => s.target.kind === "view").length,
     /** Скільки разів сервер питали про об'єкт. */
     asked: (name: string) =>
       fake.requestParts
@@ -143,7 +137,8 @@ it("a hundred titles take one view; a title follows the signal", async () => {
   await flush()
   expect(Object.keys(o.last())).toHaveLength(100)
   expect(o.last()[key(100)]).toBe("t100")
-  expect(o.views()).toBe(1)
+  // Набір ключів ділиться на порції запиту; сто виглядів дали б сто частин.
+  expect(o.asked("Task")).toBeLessThanOrEqual(2)
   await act(() => o.events.foreignChange(TASK, key(1), { title: "renamed" }))
   await flush()
   expect(o.last()[key(1)]).toBe("renamed")

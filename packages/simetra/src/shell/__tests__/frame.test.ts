@@ -9,8 +9,6 @@ import {
   settle,
   task,
 } from "../../data/store/__tests__/core-support"
-import { runtimeHandleOf } from "../../data/runtime/handle"
-import { inspectCore } from "../../data/store/core"
 import {
   answer as pressAnswer,
   askedQuestion,
@@ -231,12 +229,22 @@ describe("the place and the current item", () => {
       initial: `/tasks/${key(1)}`,
       frame: (_, page) => page,
     })
-    const views = (made: typeof o) =>
-      inspectCore(runtimeHandleOf(made.runtime).core)
-        .sync()
-        .filter((s) => s.target.kind === "view").length
-    expect(views(alone)).toBeGreaterThan(0)
-    expect(views(o)).toBe(views(alone))
+    // Повернення до вкладки перечитує кожен видимий вигляд, по частині на нього.
+    const views = async (made: typeof o) => {
+      const from = made.fake.requestParts.length
+      await act(async () => {
+        made.runtime.suspend()
+        made.runtime.resume()
+        await settle()
+      })
+      return made.fake.requestParts
+        .slice(from)
+        .flat()
+        .filter((part) => JSON.stringify(part).includes(key(1))).length
+    }
+    const shown = await views(alone)
+    expect(shown).toBeGreaterThan(0)
+    expect(await views(o)).toBe(shown)
     await act(() => o.events.accessLost())
     expect(o.one('[data-region="frame-bar"]')!.textContent).not.toContain("t1")
   })
