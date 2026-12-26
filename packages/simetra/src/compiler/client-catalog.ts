@@ -30,6 +30,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   required: a.required,
   ...present("notNull", a.notNull),
   ...present("requiredOnPost", a.requiredOnPost),
+  ...present("requiredForItem", a.requiredForItem),
   ...present("positive", a.positive),
   ...present("nonNegative", a.nonNegative),
   ...present("minValue", a.minValue),

@@ -372,6 +372,8 @@ describe("CustomTable physics round-trip", () => {
     // `description_search` таблиці `item`, решта знімка та сама.
     // Далі значення перерахувань ідуть у порядку оголошення: у знімку
     // інший лише порядок міток у `CHECK` переліку.
+    // Далі власні реквізити довідника з групами (`Item`) тримає CHECK
+    // `required` чи `folder` замість `NOT NULL` — решта таблиць та сама.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -399,7 +401,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "928150f0c569322b63ec52a43338f4448639edef0d2c686bb19485836ab80366"
+      "7bb1cfb29d409e7db39ab6829d399ff3f8b8c23e47eb06a8e9409934b63c600a"
     )
   })
 })

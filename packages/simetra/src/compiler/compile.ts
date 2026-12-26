@@ -10,6 +10,7 @@ import { sortDiagnostics, type Diagnostic } from "./diagnostics"
 import { withRanges } from "./locate"
 import type { CatalogCommandContract } from "./catalog-command/contracts"
 import type { Contracts } from "./contracts"
+import type { FolderContract } from "./folders"
 import type { Presentation } from "./presentation"
 import type { ResolvedReference } from "./stages/identity"
 import type { CheckColumn } from "./stages/model"
@@ -107,6 +108,11 @@ export interface CompiledModel {
    * його не читає і хеш від нього не залежить.
    */
   catalogCommands: CatalogCommandContract[]
+  /**
+   * Довідники з групами: чим тримається порожнеча реквізитів групи. Похідне від
+   * знімка, тож канонічний знімок його не читає і хеш від нього не залежить.
+   */
+  folders: FolderContract[]
   /**
    * Ефективний нумератор кожного об'єкта з нумерацією за id
    * (`docs/architecture/numbering.md` «Нумератор і призначення»): тип колонки

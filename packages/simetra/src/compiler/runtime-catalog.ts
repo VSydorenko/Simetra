@@ -749,6 +749,11 @@ function runtimeObject(
       references: contract.references,
       header: true,
       requiredOnPost: new Set(onPost?.header.flatMap((h) => h.columns)),
+      requiredForItem: new Set(
+        facts.model.folders
+          .find((f) => f.objectId === object.id)
+          ?.attributes.flatMap((a) => (a.requiredForItem ? a.columns : []))
+      ),
       hints: {
         numbered: facts.model.contracts.numbering.find(
           (n) => n.objectId === object.id && n.autonumber
@@ -1274,6 +1279,8 @@ function attributes(
     header: boolean
     /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
     requiredOnPost: ReadonlySet<string>
+    /** Колонки реквізитів, обов'язкових для елемента довідника з групами. */
+    requiredForItem?: ReadonlySet<string>
     /**
      * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
      * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
@@ -1374,6 +1381,13 @@ function attributes(
       ...(field.notNull ? { notNull: true as const } : {}),
       ...(field.columns.some((c) => keys.requiredOnPost.has(c))
         ? { requiredOnPost: true as const }
+        : {}),
+      // Те саме правило, що `required`: реквізит з типовим значенням команда
+      // може не давати.
+      ...(insert &&
+      !field.hasDefault &&
+      field.columns.some((c) => keys.requiredForItem?.has(c) === true)
+        ? { requiredForItem: true as const }
         : {}),
       ...(keys.hints === undefined
         ? {}

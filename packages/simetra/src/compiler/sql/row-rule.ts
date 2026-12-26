@@ -133,7 +133,9 @@ export function rowRuleExpression(expr: Node): string {
  * походженням (спека П2 §8.3): одна правда про таблицю для рендера, хешу й
  * `explain`. Правило — лише на таблиці свого об'єкта (`origin.objectId`) і
  * лише над її колонками; ім'я не може повторити обмеження таблиці, бо Postgres
- * тримає імена обмежень таблиці в одному просторі. `checkColumns` — колонки,
+ * тримає імена обмежень таблиці в одному просторі. Група довідника власних
+ * реквізитів не має, тож правило діє лише для елемента: `folderOf` — колонка
+ * «це група» об'єкта. `checkColumns` — колонки,
  * які читає кожне вкладене правило, у порядку колонок таблиці: за ними
  * каталог рантайму мапить `23514` на реквізити
  * (`docs/architecture/server-command.md` «Помилки»).
@@ -141,7 +143,8 @@ export function rowRuleExpression(expr: Node): string {
 export function embedRowRules(
   physical: PhysicalSnapshot,
   rules: readonly RowRule[],
-  ownerIdOf: (ownerFile: string) => string | undefined
+  ownerIdOf: (ownerFile: string) => string | undefined,
+  folderOf: (ownerFile: string) => string | undefined
 ): {
   physical: PhysicalSnapshot
   checkColumns: CheckColumn[]
@@ -195,9 +198,19 @@ export function embedRowRules(
       )
       continue
     }
+    // Рядок ТЧ — не група: правило лишається як є
+    const folder =
+      rule.ownerFile === undefined ||
+      table.origin.tabularSectionId !== undefined
+        ? undefined
+        : folderOf(rule.ownerFile)
+    const expression = rowRuleExpression(rule.expr)
     checks.push({
       name: rule.name,
-      expression: rowRuleExpression(rule.expr),
+      expression:
+        folder === undefined
+          ? expression
+          : `${quoteIdent(folder)} OR (${expression})`,
       origin: { rowRule: { file: rule.file } },
     })
     added.set(table, checks)

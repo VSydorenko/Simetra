@@ -464,6 +464,12 @@ describe("judgeCatalogCompatibility", () => {
       incompatible("objects", OBJECT_ID),
     ],
     [
+      "a new requiredForItem header attribute",
+      base,
+      addHeader(extra({ requiredForItem: true })),
+      incompatible("objects", OBJECT_ID),
+    ],
+    [
       "a new required attribute of a known section",
       base,
       addSectionAttribute(extra({ required: true })),
@@ -1019,6 +1025,7 @@ const ATTRIBUTE_CHANGES: {
   maxBytes: { maxBytes: 1024 },
   defaultValue: { defaultValue: "draft" },
   requiredOnPost: { requiredOnPost: true },
+  requiredForItem: { requiredForItem: true },
   pgType: { pgType: "character varying(20)" },
   castType: { castType: "character varying" },
   search: { search: "renamed_search" },

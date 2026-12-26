@@ -213,6 +213,7 @@ export type {
   VirtualTableColumn,
   VirtualTableContract,
 } from "./contracts"
+export type { FolderContract } from "./folders"
 export type { Presentation, PresentationBlock } from "./presentation"
 export { emitEntityTypes } from "./codegen"
 export { emitInterfaceNames } from "./interface/names"

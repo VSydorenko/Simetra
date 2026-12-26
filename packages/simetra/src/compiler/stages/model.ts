@@ -134,7 +134,8 @@ export interface ModelStageResult {
   /** Оголошені у файлах `physicalName` — для перевірки зарезервованих слів. */
   declaredNames: { file: string; pointer: string; name: string }[]
   /**
-   * CHECK реквізитів (обов'язковість шапки документа, непорожній рядок) з
+   * CHECK реквізитів (обов'язковість шапки документа чи елемента довідника з
+   * групами, порожнеча реквізиту в групи, непорожній рядок) з
    * ФАКТИЧНО призначеними іменами — контракт проведення бере `required` звідси,
    * а не перераховує вираз.
    */
@@ -143,8 +144,12 @@ export interface ModelStageResult {
     attributeId: string
     table: { schema: string; name: string }
     check: string
-    /** `required` — обов'язковість шапки документа; `nonempty` — непорожній рядок. */
-    label: "required" | "nonempty"
+    /**
+     * `required` — обов'язковість шапки документа чи елемента довідника з
+     * групами; `folder` — необов'язковий реквізит, порожній у групи;
+     * `nonempty` — непорожній рядок.
+     */
+    label: ElementCheckLabel
   }[]
   /**
    * Колонка кожного CHECK з однією колонкою виразу — за ФАКТИЧНО призначеним
@@ -160,6 +165,9 @@ export interface ModelStageResult {
    */
   bindings: ReadonlyMap<string, ObjectBinding>
 }
+
+/** Мітки CHECK, що виражають умову реквізиту. */
+export type ElementCheckLabel = "required" | "folder" | "nonempty"
 
 /**
  * CHECK таблиці та колонки, які читає його вираз, у порядку колонок таблиці:
@@ -670,6 +678,12 @@ class SnapshotBuilder {
     )
     const dimensionFields: Field[] = []
     const requiredHeader: Field[] = []
+    // Група має лише стандартні реквізити: умову кожного власного тримає
+    // CHECK, а не `NOT NULL`, бо група обов'язкового не має.
+    const folder = [...standardFields].find(
+      ([column]) => column.logicalName === FOLDER
+    )?.[1].name
+    const ownFields: { field: Field; required: boolean }[] = []
     // Логічне ім'я → поле таблиці для `indexes`: стандартні реквізити в обох
     // стилях імен і власні реквізити.
     const named = this.standardFieldsByName(standardFields)
@@ -683,9 +697,15 @@ class SnapshotBuilder {
           attribute,
           `/${field}/${index}`,
           scope,
-          def.requiredOnPost === true,
+          def.requiredOnPost === true || folder !== undefined,
           withinColumnsOf(standard, attribute)
         )
+        if (folder !== undefined) {
+          ownFields.push({
+            field: built,
+            required: attribute.required === true,
+          })
+        }
         if (def.requiredOnPost === true && attribute.required) {
           requiredHeader.push(built)
         }
@@ -734,6 +754,23 @@ class SnapshotBuilder {
             posted,
             columns,
             field.nonEmpty === true
+          ),
+        })
+      }
+    }
+    if (folder !== undefined) {
+      for (const { field, required } of ownFields) {
+        const columns = columnsOf.get(field)!
+        main.checks.push({
+          // Різні мітки: зняття `required` — зняття обмеження без заміни, і
+          // план просить на нього дозволу, як на `DROP NOT NULL`.
+          label: required ? REQUIRED_LABEL : FOLDER_LABEL,
+          column: columns[0]!,
+          elementId: field.origin.elementId,
+          expression: folderExpression(
+            folder,
+            columns,
+            required ? { nonEmpty: field.nonEmpty === true } : undefined
           ),
         })
       }
@@ -1854,7 +1891,7 @@ class SnapshotBuilder {
     attribute: ColumnElement,
     pointer: string,
     scope: TableScope | undefined,
-    requiredOnPost = false,
+    requiredByCheck = false,
     uniqueWithinColumns?: string[]
   ): Field {
     const resolved = this.resolveValue(attribute, scope)
@@ -1863,9 +1900,10 @@ class SnapshotBuilder {
     return {
       name: attribute.physicalName!,
       ...resolved,
-      // Вид з обов'язковістю при проведенні тримає її не в схемі, а в CHECK
-      // шапки й контракті: чернетка може бути неповною.
-      notNull: attribute.required === true && !requiredOnPost,
+      // Вид з обов'язковістю при проведенні й довідник з групами тримають її
+      // не в схемі, а в CHECK: чернетка може бути неповною, а група власних
+      // реквізитів не має.
+      notNull: attribute.required === true && !requiredByCheck,
       // `!~` над `text[]` — не SQL, тож масив порожності не перевіряє.
       nonEmpty:
         attribute.required === true &&
@@ -2266,6 +2304,9 @@ const NONE: Target = { form: "none" }
 /** Мітка в імені CHECK обов'язковості при проведенні (`<таблиця>_<колонка>_required`). */
 const REQUIRED_LABEL = "required"
 
+/** Мітка CHECK реквізиту, порожнього в групи (`<таблиця>_<колонка>_folder`). */
+const FOLDER_LABEL = "folder"
+
 /** Мітка CHECK непорожнього рядка (`<таблиця>_<колонка>_nonempty`). */
 const NONEMPTY_LABEL = "nonempty"
 
@@ -2389,15 +2430,40 @@ function requiredOnPostExpression(
   columns: readonly string[],
   nonEmpty: boolean
 ): string {
-  const filled = columns.map((c) => `${quoteIdent(c)} IS NOT NULL`)
-  // Лише скалярний рядок має одну колонку, тож `columns[0]` — сам реквізит.
-  if (nonEmpty) filled.push(nonEmptyExpression(columns[0]!))
+  const filled = filledParts(columns, nonEmpty)
   const body = filled.length > 1 ? `(${filled.join(" AND ")})` : filled[0]!
   return `NOT ${quoteIdent(posted)} OR ${body}`
 }
 
-/** Стандартні реквізити, що входять у ключі регістра (канонічні імена). */
+/** Умови «реквізит має значення»: кожна колонка пари й непорожній рядок. */
+function filledParts(columns: readonly string[], nonEmpty: boolean): string[] {
+  const filled = columns.map((c) => `${quoteIdent(c)} IS NOT NULL`)
+  // Лише скалярний рядок має одну колонку, тож `columns[0]` — сам реквізит.
+  if (nonEmpty) filled.push(nonEmptyExpression(columns[0]!))
+  return filled
+}
+
+/**
+ * Вираз CHECK власного реквізиту довідника з групами: у групи порожні всі
+ * колонки, а обов'язковий реквізит елемента (`required`) заповнений.
+ */
+function folderExpression(
+  folder: string,
+  columns: readonly string[],
+  required: { nonEmpty: boolean } | undefined
+): string {
+  const empty = columns.map((c) => `${quoteIdent(c)} IS NULL`)
+  if (required !== undefined) {
+    const filled = filledParts(columns, required.nonEmpty)
+    return `CASE WHEN ${quoteIdent(folder)} THEN ${empty.join(" AND ")} ELSE ${filled.join(" AND ")} END`
+  }
+  const body = empty.length > 1 ? `(${empty.join(" AND ")})` : empty[0]!
+  return `NOT ${quoteIdent(folder)} OR ${body}`
+}
+
+/** Стандартні реквізити, які читає стадія 3 (канонічні імена). */
 const PERIOD = "period"
+const FOLDER = "isFolder"
 const LINE_NUMBER = "lineNumber"
 
 /**
@@ -2640,6 +2706,16 @@ export function postedColumnOf(object: ParsedObject): string | undefined {
   return def
     .standardColumns(object.data, undefined)
     .find((column) => column.logicalName === transition)?.physicalName
+}
+
+/**
+ * Колонка «це група»; `undefined` — вид чи об'єкт груп не має. Факт — зі
+ * стандартних колонок реєстру, не з виду.
+ */
+export function folderColumnOf(object: ParsedObject): string | undefined {
+  return KIND_REGISTRY[object.kind]
+    .standardColumns(object.data, undefined)
+    .find((column) => column.logicalName === FOLDER)?.physicalName
 }
 
 /**
@@ -3065,6 +3141,17 @@ interface SchemaNames {
   both: Set<string>
 }
 
+/** Мітка CHECK реквізиту: елемент має лише CHECK з трьома мітками. */
+function elementLabel(label: string | undefined): ElementCheckLabel {
+  if (
+    label === REQUIRED_LABEL ||
+    label === FOLDER_LABEL ||
+    label === NONEMPTY_LABEL
+  )
+    return label
+  throw new Error(`internal: element check with label ${label}`)
+}
+
 function assignNames(pending: readonly PendingTable[]): {
   tables: PhysicalTable[]
   elementChecks: ModelStageResult["elementChecks"]
@@ -3155,7 +3242,7 @@ function assignNames(pending: readonly PendingTable[]): {
             attributeId: elementId,
             table: { schema: table.schema, name: table.name },
             check: assigned,
-            label: label === NONEMPTY_LABEL ? NONEMPTY_LABEL : REQUIRED_LABEL,
+            label: elementLabel(label),
           })
         }
         return { name: assigned, expression }

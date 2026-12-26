@@ -310,6 +310,7 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   title: "notJudged",
   description: "notJudged",
   requiredOnPost: "equal",
+  requiredForItem: "equal",
   // Підказки вводу: правило тримають CHECK і тригер нумерації.
   positive: "notJudged",
   nonNegative: "notJudged",
@@ -394,9 +395,12 @@ function contractFits(host: RuntimeObject, applied: RuntimeObject): boolean {
 }
 
 // Новий реквізит застосованого без значення в старому хості: `required` —
-// `create` старого хоста впав би `23502`, `requiredOnPost` — `post`.
+// `create` старого хоста впав би `23502`, `requiredOnPost` — `post`, а
+// `requiredForItem` — `create` елемента довідника з групами.
 const optionalForOldHost = (attribute: RuntimeAttribute): boolean =>
-  !attribute.required && attribute.requiredOnPost !== true
+  !attribute.required &&
+  attribute.requiredOnPost !== true &&
+  attribute.requiredForItem !== true
 
 /**
  * Реквізити (чи колонки джерела) хоста — у застосованому за іменем з рівним
