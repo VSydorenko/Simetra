@@ -240,7 +240,8 @@ export interface FieldEditorProps extends FieldControl {
    * `choice` of the attribute. In a target with folders a reference is offered
    * items and the parent folders; the parent is never the record itself. Absent
    * — none of these conditions. The value given is shown and kept whatever they
-   * are.
+   * are. With `record` the list also offers to pick the row in a window with the
+   * whole list and to create one, which needs `NavigationProvider` above.
    */
   record?: EditedRecord
   /**
