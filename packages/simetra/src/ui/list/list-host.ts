@@ -14,6 +14,7 @@ import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue } from "simetra/data"
 import {
   fieldOrderable,
+  postAction,
   standardAttribute,
   type CatalogEntry,
   type CatalogIndex,
@@ -194,6 +195,8 @@ export interface ListRowProps {
   lead?: FieldColumn | undefined
   /** The name of the deletion mark, if the object has one. */
   mark?: string | undefined
+  /** The name of the flag of a posted document, if the object has one. */
+  posted?: string | undefined
   catalog: CatalogIndex
   /** The targets of the view are not read yet: see `useRefsReading`. */
   refsReading?: boolean
@@ -266,7 +269,14 @@ export function ListRow(props: ListRowProps): ReactElement {
     )
   }
   const open = () => props.onOpen(row.key)
-  const marked = props.mark !== undefined && row.values[props.mark] === true
+  const is = (flag: string | undefined) =>
+    flag !== undefined && row.values[flag] === true
+  const marked = is(props.mark)
+  // Вузький рядок показує дві перші колонки: де серед них є ознака проведення,
+  // слова не треба.
+  const saysPosted =
+    is(props.posted) &&
+    props.columns.slice(0, 2).every(({ name }) => name !== props.posted)
   return createElement(
     "div",
     {
@@ -305,15 +315,29 @@ export function ListRow(props: ListRowProps): ReactElement {
               `${message("state.deletionMarked")}: `
             )
           : null,
-        createElement(HostFieldView, {
-          attribute: column.attribute,
-          value: row.values[column.name],
-          unknown: isUnknownValue(row.values, column.name),
-          target:
-            entry === undefined || target === undefined
-              ? undefined
-              : { row: target, entry },
-        })
+        // У списку документів впадають в око проведені: «Ні» чує лише диктор.
+        column.name === props.posted && row.values[column.name] === false
+          ? createElement(
+              "span",
+              { className: "simetra-hidden-text" },
+              message("value.no")
+            )
+          : createElement(HostFieldView, {
+              attribute: column.attribute,
+              value: row.values[column.name],
+              unknown: isUnknownValue(row.values, column.name),
+              target:
+                entry === undefined || target === undefined
+                  ? undefined
+                  : { row: target, entry },
+            }),
+        saysPosted && column === props.lead
+          ? createElement(
+              "span",
+              { className: "simetra-list__posted" },
+              message("posting.posted")
+            )
+          : null
       )
     }),
     createElement(StateCell, {
@@ -580,6 +604,7 @@ export function ListHost(props: ListHostProps): ReactElement {
     )
 
   const mark = standardAttribute(entry, "deletionMark")?.name
+  const posted = standardAttribute(entry, postAction.transition!.column)?.name
 
   // Порожньо — лише коли вибірку прочитано й рядків у ній немає. Судить стан
   // хука, а не `data-view-state`: той зводить помилку й виняток безпеки до
@@ -649,6 +674,7 @@ export function ListHost(props: ListHostProps): ReactElement {
                 columns,
                 lead,
                 mark,
+                posted,
                 catalog,
                 refsReading,
                 onOpen: openCard,

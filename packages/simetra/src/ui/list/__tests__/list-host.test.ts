@@ -1476,6 +1476,15 @@ describe("колонки списку", () => {
         insert: false,
         update: false,
       }),
+      catalogEntryAttribute({
+        id: standardElementId(task.id, { logicalName: "posted" }),
+        name: "is_posted",
+        column: "is_posted",
+        type: "Boolean",
+        maxLength: undefined,
+        insert: false,
+        update: false,
+      }),
     ],
   }
 
@@ -1487,6 +1496,7 @@ describe("колонки списку", () => {
       harness.fake.insert(TASK, {
         ...taskValues(n),
         deletion_mark: n === 2,
+        is_posted: n === 2,
       })
     const { container: c } = render(
       createElement(
@@ -1515,6 +1525,8 @@ describe("колонки списку", () => {
     expect(headers.map((h) => h.textContent)).not.toContain("deletion_mark")
     expect(rowOf(c, 1)).toBeNull()
     expect(rowOf(c, 2).textContent).toContain(text("state.deletionMarked"))
+    // Ознака проведення — теж за id: у вузькому рядку її каже слово.
+    expect(rowOf(c, 2).querySelector(".simetra-list__posted")).not.toBeNull()
     expect(c.querySelector('[data-filter="deletion_mark"]')).not.toBeNull()
     expect(
       c.querySelector('[data-region="order"][data-needed]')?.textContent

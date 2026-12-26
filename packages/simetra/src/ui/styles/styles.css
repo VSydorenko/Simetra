@@ -562,8 +562,8 @@
   }
 
   /*
-   * Довша за слот смуга прокручується, а не обрізається: дії лишаються доступні
-   * за будь-якої ширини.
+   * Довший за слот текст прокручується, а не обрізається. Гортається саме текст:
+   * дія поруч видна завжди, за будь-якої ширини.
    */
   .simetra-list__panel {
     display: flex;
@@ -589,6 +589,11 @@
 
   .simetra-list__panel .simetra-notice[data-tone] {
     padding-block: var(--spacing);
+  }
+
+  .simetra-list__panel .simetra-notice__text {
+    max-height: calc(var(--spacing-panel) - 4 * var(--spacing));
+    overflow-y: auto;
   }
 
   .simetra-list__panel .simetra-button {
@@ -851,6 +856,15 @@
     text-decoration: line-through;
   }
 
+  /* Лише у вузькому рядку: у широкому проведення каже колонка */
+  .simetra-list__posted {
+    display: none;
+    margin-inline-start: calc(var(--spacing) * 2);
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    font-weight: var(--font-weight-normal);
+  }
+
   /* Лише для диктора */
   .simetra-hidden-text {
     position: absolute;
@@ -952,25 +966,16 @@
       display: block;
     }
 
-    .simetra-list__panel {
-      --spacing-panel: var(--spacing-panel-narrow);
-    }
-
-    .simetra-list__panel .simetra-notice {
-      flex-wrap: wrap;
-    }
-
-    /* Гліф лишається в рядку тексту, дії переходять під нього */
-    .simetra-list__panel .simetra-notice__text {
-      flex-basis: calc(100% - var(--spacing) * 8);
-    }
-
     .simetra-list__head {
       display: none;
     }
 
     .simetra-order:not([data-needed]) {
       display: inline-flex;
+    }
+
+    .simetra-list__posted {
+      display: inline;
     }
 
     /* Колонок тут дві, одна під одною: вбік гортати нічого */
