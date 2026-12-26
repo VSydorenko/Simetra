@@ -298,9 +298,9 @@ export interface FormState extends Pick<
   /** The document is marked for deletion, which keeps {@link post} away: say so. */
   readonly postBlocked: "deletion-marked" | undefined
   /**
-   * «Post»: with edits it saves and posts them in one transaction, so what is
-   * posted is always what the user sees. A posted document has none: `save`
-   * posts it again.
+   * «Post»: with edits, and for a new record, it saves and posts them in one
+   * transaction, so what is posted is always what the user sees. A posted
+   * document has none: `save` posts it again.
    */
   readonly post: (() => boolean) | undefined
   /** «Undo posting»; only without edits. */

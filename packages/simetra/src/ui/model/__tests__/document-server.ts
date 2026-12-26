@@ -27,6 +27,15 @@ export const LOST: CommandError = {
   fate: "unknown",
 }
 
+/** Пакет дроту: запис документа першим, далі його проведення. */
+const operationsOf = (request: object) => {
+  const { batch, operation } = request as {
+    batch?: readonly [WrittenOperation, ...WrittenOperation[]]
+    operation: WrittenOperation
+  }
+  return batch ?? ([operation] as const)
+}
+
 export function documentServer(
   { fake, wire }: Pick<ReturnType<typeof createTestRuntime>, "fake" | "wire">,
   /** Логічне ім'я об'єкта, який створює форма. */
@@ -52,7 +61,7 @@ export function documentServer(
   let beforeWrite = (lines: readonly Line[]): readonly Line[] => lines
   const run: Run = async (request) => {
     // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
-    const { operation } = request as unknown as { operation: WrittenOperation }
+    const [operation, ...later] = operationsOf(request)
     const lines = beforeWrite(
       operation.tabularSections?.[SECTION_ID] ?? []
     ).map((line) => ({
@@ -60,24 +69,25 @@ export function documentServer(
       ...lineDefaults,
       ...line,
     }))
+    const filled =
+      operation.object === entry.id
+        ? {
+            ...operation,
+            values: {
+              // Зміна чужих колонок не чіпає.
+              ...(operation.action === "create" ? empty(entry.attributes) : {}),
+              ...operation.values,
+            },
+            ...(lines.length === 0
+              ? {}
+              : { tabularSections: { [SECTION_ID]: lines } }),
+          }
+        : operation
     const value = await served({
       ...request,
-      operation:
-        operation.object === entry.id
-          ? {
-              ...operation,
-              values: {
-                // Зміна чужих колонок не чіпає.
-                ...(operation.action === "create"
-                  ? empty(entry.attributes)
-                  : {}),
-                ...operation.values,
-              },
-              ...(lines.length === 0
-                ? {}
-                : { tabularSections: { [SECTION_ID]: lines } }),
-            }
-          : operation,
+      ...(later.length === 0
+        ? { operation: filled }
+        : { batch: [filled, ...later] }),
     } as unknown as Parameters<Run>[0])
     written++
     return value
@@ -87,9 +97,7 @@ export function documentServer(
     vi.spyOn(fake.server, "run").mockImplementationOnce(answer)
   const runs = () =>
     wire.calls.flatMap(({ request }) =>
-      request.type === "run"
-        ? [request.operation as unknown as WrittenOperation]
-        : []
+      request.type === "run" ? [operationsOf(request)[0]] : []
     )
   return {
     /** Що `beforeWrite` застосунку робить із рядками, колонками бази. */

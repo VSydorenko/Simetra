@@ -46,9 +46,11 @@ import {
   type FormSeed,
   type FormStage,
   type FormState,
+  type FormWriter,
   type LinesBlock,
   type LinesBySection,
 } from "./form-controller"
+import type { PostingColumns } from "./posting"
 import { compareLines, type Line } from "./lines"
 
 type Values = Readonly<Record<string, unknown>>
@@ -94,6 +96,19 @@ export interface NewRecordWriter {
   create(key: string | undefined, content: NewRecordContent): Mutation
   /** `defaults` of a data writer: the initial values. */
   defaults(): Values
+  /**
+   * Only for an object with posting: `perform` of a data writer with the actions
+   * `post` and `unpost`. `create` is `post` of a new row with the same `content`
+   * as the {@link NewRecordWriter.create} beside it: the row is created and
+   * posted in one transaction, and a refusal of either writes nothing. The rest
+   * is that of an existing row. A row whose key the server gives has no such
+   * action.
+   */
+  readonly posting?: PostingColumns & {
+    create(key: string, content: NewRecordContent): Mutation
+    post(key: string, values: Values | undefined, base: FormBase): Mutation
+    unpost(key: string, base: FormBase): Mutation
+  }
 }
 
 /** The ports of a new record. */
@@ -207,6 +222,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     lines: {},
   }
   let own: Mutation | undefined
+  let doing: "save" | "post" = "save"
   // Відповідь власної спроби вже розібрано; доти її стан показувати рано:
   // невідома відмова на мить виглядала б як звичайна.
   let judged = true
@@ -426,6 +442,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
             reader,
             writer: {
               update: (values, base) => writer.update(key, values, base),
+              ...postingOf(key),
             },
           },
           start
@@ -435,6 +452,20 @@ export function newRecord(ports: NewRecordPorts): FormController {
     })
     // Шапка працює й без рядків, тож форма спершу бере рядок.
     if (defect !== undefined) throw defect
+  }
+
+  /** The posting of the row of `key`, as the form of an existing row takes it. */
+  const postingOf = (key: string): Pick<FormWriter, "posting"> => {
+    const { posting } = writer
+    if (posting === undefined) return {}
+    return {
+      posting: {
+        posted: posting.posted,
+        marked: posting.marked,
+        post: (values, base) => posting.post(key, values, base),
+        unpost: (base) => posting.unpost(key, base),
+      },
+    }
   }
 
   const notRead = (untaken: readonly { readonly name: string }[]) =>
@@ -521,7 +552,12 @@ export function newRecord(ports: NewRecordPorts): FormController {
       Object.entries(draft.sections).map(([name, { lines }]) => [name, lines])
     )
 
-  function send() {
+  /** One attempt for both actions: the same key and the same content. */
+  function send(
+    action: "save" | "post",
+    write: (content: NewRecordContent) => Mutation
+  ): boolean {
+    doing = action
     const refused = statusNow()
     // Невідому заступає сама нова спроба з тим самим ключем.
     if (refused !== undefined && refused.state !== "unknown") forget()
@@ -533,7 +569,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     const carried = Object.entries(lines)
       .filter(([, given]) => given.length > 0)
       .map(([name, given]) => [name, given.map((line) => line.values)] as const)
-    const mutation = writer.create(key, {
+    const mutation = write({
       values,
       ...(carried.length === 0
         ? {}
@@ -575,6 +611,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         if (key !== undefined && (unsure || exists)) check(false)
       })
     })
+    return true
   }
 
   /** «Dismiss»: the user saw that the fate of the last attempt is not known. */
@@ -755,6 +792,9 @@ export function newRecord(ports: NewRecordPorts): FormController {
       now.stage !== "checking" && status !== undefined && "dismiss" in status
         ? status.dismiss
         : undefined
+    const { posting } = writer
+    const canSave =
+      now.stage === "new" && attempt !== "saving" && !problems.codec
     const state: FormState = Object.freeze({
       stage: now.stage satisfies FormStage,
       created: now.stage !== "new" && now.created,
@@ -783,7 +823,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       ...(hidden || problems.error === undefined
         ? {}
         : { error: problems.error }),
-      canSave: now.stage === "new" && attempt !== "saving" && !problems.codec,
+      canSave,
       storeAhead: false,
       serverRead: false,
       change,
@@ -801,12 +841,16 @@ export function newRecord(ports: NewRecordPorts): FormController {
       serverUnknown: NONE,
       leftOut: [],
       acknowledge: undefined,
-      action: status === undefined ? undefined : "save",
+      action: status === undefined ? undefined : doing,
       carried: status !== undefined,
-      // Проводить документ лише форма прочитаного рядка (#775).
       posted: undefined,
       postBlocked: undefined,
-      post: undefined,
+      post:
+        canSave && posting !== undefined && key !== undefined
+          ? consent(() =>
+              send("post", (content) => posting.create(key, content))
+            )
+          : undefined,
       unpost: undefined,
       reread:
         // Прочитане, а форма ще тут: рядок схований чи рядків ТЧ немає —
@@ -847,8 +891,9 @@ export function newRecord(ports: NewRecordPorts): FormController {
     save() {
       if (phase.stage === "existing") return phase.form.save()
       if (!getState().canSave) return false
-      transition(send)
-      return true
+      return transition(() =>
+        send("save", (content) => writer.create(key, content))
+      )
     },
     atRisk() {
       if (phase.stage === "existing") return phase.form.atRisk()
