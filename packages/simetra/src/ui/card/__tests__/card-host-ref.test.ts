@@ -4,6 +4,7 @@ import { createElement, Profiler } from "react"
 import { afterEach, describe, expect, it } from "vitest"
 import { DataRuntimeProvider } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
+import { en } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
   OBJECTS,
@@ -218,6 +219,8 @@ const open = async (name: string) => {
   await flush()
   return input
 }
+/** Маршруту нового запису тут немає, тож під збігами — лише вибір зі списку. */
+const PICK = en["ref.pickFromList"]
 const offered = () =>
   screen.queryAllByRole("option").map((option) => option.textContent)
 const listStatus = () =>
@@ -282,7 +285,7 @@ describe("CardHost — ціль посилання разом із рядком"
     )
     await act(() => new Promise((done) => setTimeout(done, 300)))
     await flush()
-    expect(offered()).toEqual(["INV-8"])
+    expect(offered()).toEqual(["INV-8", PICK])
   })
 
   it("the server value beside an edit is a presentation too", async () => {
@@ -361,7 +364,7 @@ describe("CardHost — скоуп рядка в пошуку цілі", () => {
     expect(o.targetReads().map(whereOf)).toEqual([
       { attribute: "org", op: "eq", value: S },
     ])
-    expect(offered()).toEqual(["Alpha", "Beta"])
+    expect(offered()).toEqual(["Alpha", "Beta", PICK])
   })
 
   it("an unknown scope of the row reads no target and says why", async () => {
@@ -415,7 +418,7 @@ describe("CardHost — перелік за полями запису", () => {
     expect(offered()).toEqual([])
     await act(async () => current!.answer())
     await flush()
-    expect(offered()).toEqual(["INV-8"])
+    expect(offered()).toEqual(["INV-8", PICK])
 
     o.fake.hold = undefined
     await act(
@@ -458,7 +461,7 @@ describe("CardHost — перелік за полями запису", () => {
     })
     expect(combobox("parent").value).toBe("Item")
     await open("parent")
-    expect(offered()).toEqual(["Folder"])
+    expect(offered()).toEqual(["Folder", PICK])
     expect(combobox("parent").value).toBe("Item")
   })
 })

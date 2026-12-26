@@ -3,7 +3,9 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import type { RouterHistory } from "@tanstack/react-router"
 import { createElement, useSyncExternalStore } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { DataRuntimeProvider } from "simetra/data/react"
 import { standardElementId } from "simetra/model"
+import { NavigationProvider } from "simetra/ui"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import {
@@ -33,6 +35,7 @@ import {
   pressEscape,
   settleFocus,
 } from "../../ui/__tests__/dialog.support"
+import { NewCardWindow } from "../../ui/card/new-card-window"
 import {
   OBJECT,
   documentsCatalog,
@@ -565,7 +568,7 @@ describe("сторож виходу на справжньому роутері",
    * `signedInOnly` — застосунок без сесії картки не малює.
    */
   async function onCard(signedInOnly = false) {
-    const made = harness()
+    const made = harness({ create: true })
     const { app, holder } = made
     const history = browserHistory("/a")
     histories.push(history)
@@ -579,7 +582,7 @@ describe("сторож виходу на справжньому роутері",
       )
         ? createElement(card.component)
         : createElement("p", { "data-screen": "signed-out" })
-    const { router, element } = memoryRouter({
+    const { router, navigation, element } = memoryRouter({
       app,
       data: holder,
       history,
@@ -597,7 +600,27 @@ describe("сторож виходу на справжньому роутері",
     })
     const { container } = render(element)
     await drain()
-    const o = { ...made, router, history, container, blocks }
+    /** The window of a new record over the card, under the same adapter. */
+    const over = (onClose: () => void) =>
+      createElement(
+        app.Provider,
+        null,
+        createElement(
+          DataRuntimeProvider,
+          { holder },
+          createElement(
+            NavigationProvider,
+            { adapter: navigation },
+            createElement(NewCardWindow, {
+              object: TASK,
+              scope: S,
+              onCreated: () => {},
+              onClose,
+            })
+          )
+        )
+      )
+    const o = { ...made, router, history, container, blocks, over }
     for (const to of ["/b", CARD, "/z"]) await go(o, to)
     await back()
     expect(where(o)).toEqual(at(CARD, 2))
@@ -1036,6 +1059,86 @@ describe("сторож виходу на справжньому роутері",
     await back()
     expect(where(o)).toEqual(target)
     expect(question()).not.toBeNull()
+  })
+
+  describe("над карткою стоїть вікно нового запису", () => {
+    const inWindow = () =>
+      document.querySelector<HTMLInputElement>(
+        '[role="dialog"] input[data-field="title"]'
+      )
+    /** Правка в картці, над нею вікно з набраним. */
+    async function both() {
+      const o = await onCard()
+      type(o, "mine")
+      const { unmount } = render(o.over(() => {}))
+      await drain()
+      act(
+        () =>
+          void fireEvent.change(inWindow()!, { target: { value: "in window" } })
+      )
+      return { ...o, closeWindow: () => act(unmount) }
+    }
+    const EXITS: [
+      string,
+      (o: OnCard) => Promise<void>,
+      ReturnType<typeof at>,
+    ][] = [
+      ["посилання", link, at("/o", 3)],
+      ["«Назад»", back, at("/b", 1)],
+      ["«Вперед»", forward, at("/z", 3)],
+    ]
+
+    it.each(EXITS)(
+      "%s: питає вікно, тоді картка; «Лишитися» береже обох",
+      async (_, exit, target) => {
+        const o = await both()
+        for (let times = 0; times < 2; times++) {
+          await exit(o)
+          await press(o, "Leave")
+          // Друге питання — вже картки: вікно свою відповідь дало.
+          expect(question()).not.toBeNull()
+          expect(where(o)).toEqual(at(CARD, 2))
+          await press(o, "Stay")
+          expect(question()).toBeNull()
+          expect(where(o)).toEqual(at(CARD, 2))
+          expect(title(o).value).toBe("mine")
+          expect(inWindow()?.value).toBe("in window")
+        }
+        await exit(o)
+        await press(o, "Leave")
+        await press(o, "Leave")
+        expect(where(o)).toEqual(target)
+      }
+    )
+
+    it("перше питання — вікна: власник його закрив, і питання немає", async () => {
+      const o = await both()
+      await link(o)
+      expect(question()).not.toBeNull()
+      o.closeWindow()
+      await drain()
+      expect(question()).toBeNull()
+      expect(where(o)).toEqual(at(CARD, 2))
+      expect(title(o).value).toBe("mine")
+    })
+
+    it("рантайм закрито за другого питання — лише вхід", async () => {
+      const o = await both()
+      await link(o)
+      await press(o, "Leave")
+      expect(question()).not.toBeNull()
+      await unscheduled(() => {
+        o.holder.replace(undefined, "signed-out")
+        // Шаблон після кінця сесії веде на вхід саме так, повз сторожів.
+        void o.router.navigate({
+          to: "/login",
+          replace: true,
+          ignoreBlocker: true,
+        })
+      })
+      await drain()
+      expect(where(o)).toEqual(at("/login", 2))
+    })
   })
 
   it("reloadDocument — питання є, «Вийти» лише закриває його", async () => {
