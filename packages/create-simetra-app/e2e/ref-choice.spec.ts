@@ -58,6 +58,10 @@ test("a goods issue offers the contracts of its client, and a contract is create
     const client = page.getByRole("combobox", { name: "Client" })
     const contract = page.getByRole("combobox", { name: "Contract" })
     const options = page.getByRole("option")
+    // Під збігами стоять дії поля; збіги звіряються окремо від них
+    const ACTION = /^(Pick from the list|Create «.*»)$/
+    const matches = options.filter({ hasNotText: ACTION })
+    const actions = options.filter({ hasText: ACTION })
     const choose = async (field: typeof client, name: string) => {
       await field.fill(name)
       await page.getByRole("option", { name, exact: true }).click()
@@ -66,7 +70,11 @@ test("a goods issue offers the contracts of its client, and a contract is create
     /** Увесь перелік договорів цього прогону, який пропонує поле. */
     const offered = async (names: readonly string[]) => {
       await contract.fill(`Deal ${tag}`)
-      await expect(options).toHaveText([...names])
+      await expect(matches).toHaveText([...names])
+      await expect(actions).toHaveText([
+        "Pick from the list",
+        `Create «Deal ${tag}»`,
+      ])
       // Закрити без вибору: набране не стає значенням
       await contract.press("Escape")
       await expect(options).toHaveCount(0)
