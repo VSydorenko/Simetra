@@ -45,7 +45,6 @@ function RegisterMovements(props: {
   const options = useTextOptions()
   const timezone = useTimeZone()
   const { message, title } = useTexts()
-  const headingId = useId()
   const columns = useMemo(() => shownColumns(register), [register])
   const include = useMemo(() => shownRefs(columns, catalog), [columns, catalog])
   const view = useResult({
@@ -61,17 +60,28 @@ function RegisterMovements(props: {
     include,
     limit: PAGE,
   })
-  // Власна команда вигляду регістра не зачіпає, а сигналів застосунок може не
-  // мати: перечитує нова версія документа. Монтування — теж, бо утриманий
-  // вигляд віддав би рухи попереднього проведення.
-  const read = useRef<number | undefined>(undefined)
+  // Утриманий вигляд віддав би рухи попереднього проведення. Перше читання вже
+  // в дорозі — друге поруч із ним зайве.
+  const opened = useRef(false)
   useEffect(() => {
-    const first = read.current === undefined
-    read.current = version
-    // Перше читання вже в дорозі — друге поруч із ним зайве.
-    if (!first || view.status !== "loading") view.refresh()
+    if (view.status !== "loading") view.refresh()
+    return () => {
+      opened.current = false
+    }
+  }, [])
+  // Власна команда вигляду регістра не зачіпає, а сигналів застосунок може не
+  // мати: перечитує нова версія документа.
+  useEffect(() => {
+    if (opened.current) view.refresh()
+    opened.current = true
     // `refresh` новий на кожен знімок: залежність від нього читала б без кінця.
   }, [version])
+  // Рухів поменшало, і сторінка спорожніла: «рухів немає» було б неправдою.
+  const beyond =
+    view.status === "ready" && view.rows.length === 0 && view.hasPrevious
+  useEffect(() => {
+    if (beyond) view.previousPage()
+  }, [beyond])
   const path = `catalog.${register.kind}.${register.name}`
   const name = title(path, register.title, register.name)
   const state = resultState(view, message)
@@ -88,11 +98,7 @@ function RegisterMovements(props: {
   return createElement(
     "div",
     { "data-movements": `${register.kind}.${register.name}` },
-    createElement(
-      "h3",
-      { id: headingId, className: "simetra-card__movements-title" },
-      name
-    ),
+    createElement("h3", { className: "simetra-card__movements-title" }, name),
     createElement(ResultTable, {
       label: name,
       groupColumns: [],

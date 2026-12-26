@@ -143,6 +143,7 @@ it("читає лише після натиску; порожній регіст
   )
   expect(card.reads()).toBe(0)
   await card.press("movements.title")
+  expect(card.reads()).toBe(1)
   expect(card.table("Stock")).toContain("Stock of goods")
   expect(card.table("Stock")).toContain(en["movements.receipt"])
   expect(card.table("Stock")).toContain("5.000")
@@ -172,6 +173,7 @@ it("нова версія проведеного документа перечи
   )
   await flush()
   expect(card.table("Stock")).toContain("9.000")
+  expect(card.reads()).toBe(2)
 })
 
 // Право на регістр зникло, а право на документ — ні: рядки йдуть до будь-якого
@@ -190,4 +192,23 @@ it("зміна прав прибирає рухи з екрана, доки їх
   })
   expect(card.table("Stock")).toContain("Stock of goods")
   expect(card.table("Stock")).not.toContain("5.000")
+})
+
+it("сторінка, що спорожніла, вертає до наявних рухів, а не каже, що їх немає", async () => {
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...movement("5"),
+      lineNumber: i + 1,
+    }))
+  const card = await opened(true)
+  card.fake.setRegisterRows(STOCK_NAME, "movements", lines(60))
+  await card.press("movements.title")
+  await card.press("result.next")
+  card.fake.setRegisterRows(STOCK_NAME, "movements", lines(40))
+  await act(() =>
+    serverEvents(card.runtime).foreignChange(TASK, K, { title: "other" })
+  )
+  await flush()
+  expect(card.table("Stock")).toContain("5.000")
+  expect(card.table("Stock")).not.toContain(en["movements.empty"])
 })

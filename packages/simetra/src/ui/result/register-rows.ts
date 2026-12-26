@@ -1,7 +1,6 @@
 import type { RowView, UseResultResult } from "simetra/data/react"
 import { isUnknownValue } from "simetra/data"
 import {
-  INCLUDE_MAX,
   standardElementId,
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
@@ -15,7 +14,7 @@ import {
   type MessageKey,
   type ValueTextOptions,
 } from "simetra/ui/model"
-import { isObjectRef } from "../fields"
+import { refInclude } from "../fields"
 import { refLabel } from "../fields/ref-label"
 import type { ResultCell, ResultTableRow, ResultTableState } from "./types"
 
@@ -79,10 +78,10 @@ export const shownRefs = (
   columns: readonly CatalogEntryAttribute[],
   catalog: CatalogIndex
 ): string[] =>
-  columns
-    .filter((c) => isObjectRef(c) && catalog.byId.has(c.ref!.object))
-    .slice(0, INCLUDE_MAX)
-    .map(({ name }) => name)
+  refInclude(
+    columns.map((attribute) => ({ name: attribute.name, attribute })),
+    catalog
+  )
 
 /** One value as a ready cell; `ref` — the row the read brought, `null` — not visible. */
 function cellOf(
