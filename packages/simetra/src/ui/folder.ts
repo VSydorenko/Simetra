@@ -57,6 +57,13 @@ export const folderValues = (
 }
 
 /**
+ * Whether the attribute of an item always has a value. The own attributes of a catalog with
+ * folders are empty in a folder, but its card does not show them.
+ */
+export const isFilled = (attribute: CatalogEntryAttribute): boolean =>
+  attribute.notNull === true || attribute.notNullForItem === true
+
+/**
  * The order with the folders before the items, whatever the rest of it is: a
  * list a person has sorted would mix them otherwise. The last member of an order
  * that is full gives its place.

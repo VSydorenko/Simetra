@@ -72,6 +72,10 @@ describe("таблиця наслідків", () => {
     ["predefined", "outcome.predefined"],
     ["subordinates-too-many", "outcome.subordinatesTooMany"],
     ["response-too-large", "outcome.dataTooLarge"],
+    ["folder.fixed", "outcome.folderFixed"],
+    ["folder.parent", "outcome.folderParent"],
+    ["folder.lines", "outcome.folderLines"],
+    ["folder.attribute", "outcome.folderAttribute"],
     // Завелике значення вводу виправляє людина.
     ["too-large", "outcome.invalid"],
     [undefined, "outcome.invalid"],

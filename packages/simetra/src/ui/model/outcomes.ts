@@ -101,13 +101,18 @@ export function isTabularTooLarge(error: {
   return sizeOutcome(error) === "outcome.tabularTooLarge"
 }
 
-// Стан документа, у якому дія неможлива: порада коду «виправте значення» хибна.
+// Стан запису, у якому дія неможлива, чи правило групи: загальна порада коду
+// «виправте значення» не каже, що саме робити.
 const STATE_OUTCOMES = new Map<string | undefined, OutcomeKey>([
   ["posted", "outcome.posted"],
   ["not-posted", "outcome.notPosted"],
   ["deletion-marked", "outcome.deletionMarked"],
   ["predefined", "outcome.predefined"],
   ["subordinates-too-many", "outcome.subordinatesTooMany"],
+  ["folder.fixed", "outcome.folderFixed"],
+  ["folder.parent", "outcome.folderParent"],
+  ["folder.lines", "outcome.folderLines"],
+  ["folder.attribute", "outcome.folderAttribute"],
 ])
 
 function codeOutcome(error: {
