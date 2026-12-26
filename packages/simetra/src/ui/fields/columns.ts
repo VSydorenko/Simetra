@@ -1,5 +1,6 @@
 import {
   INCLUDE_MAX,
+  isFormField,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntrySection,
@@ -57,13 +58,17 @@ export function headerColumns(entry: CatalogEntry): FieldColumn[] {
 }
 
 /**
- * Card fields of the header or of a tabular section: like
- * {@link headerColumns}, lazy attributes included.
+ * The fields of a card header a person fills, or every one of a tabular
+ * section; lazy attributes included.
  */
 export function cardFields(
   entry: CatalogEntry | CatalogEntrySection
 ): FieldColumn[] {
-  return columnsOf(entry, () => true)
+  // Час рядка й позначку видалення в шапці веде система: про них каже стан
+  // картки, а не поле.
+  return "tabularSections" in entry
+    ? columnsOf(entry, isFormField)
+    : columnsOf(entry, () => true)
 }
 
 /** A `Ref` column that points to objects of one catalog entry. */

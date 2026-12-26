@@ -97,7 +97,7 @@ describe("NewCardHost — створення", () => {
     { granted: ["create", "post"], offered: true },
     { granted: ["create"], offered: false },
   ])(
-    "новий документ, права $granted: «Записати й провести» — $offered",
+    "новий документ, права $granted: «Зберегти й провести» — $offered",
     async ({ granted, offered }) => {
       const actions = ["read", ...granted]
       const o = await opened({

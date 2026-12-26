@@ -522,7 +522,7 @@ export interface DraftView {
    */
   readonly canRetry: boolean
   /**
-   * «Cancel» and «Take server version» are allowed now: there are edits or a
+   * «Cancel» and «Discard all my changes» are allowed now: there are edits or a
    * refusal, and no write is in flight or of unknown fate.
    */
   readonly canCancel: boolean

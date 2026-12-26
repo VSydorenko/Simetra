@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { afterEach, beforeAll, describe, expect, it } from "vitest"
 import { en } from "simetra/ui/model"
 import type { DataRuntime } from "../../../data/runtime/runtime"
-import { stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
 import { useProcessZone } from "../../fields/__tests__/zone.support"
 import { ListHost } from "../../list/list-host"
 import { CardHost } from "../card-host"
@@ -101,6 +101,7 @@ describe("поле дати в картці", () => {
     expect(canSave(o)).toBe(false)
 
     await o.press("action.cancel")
+    confirmDiscard()
     expect(o.refusal()).toBeNull()
     expect(o.input().value).toBe("2026-12-31T23:30")
     expect(o.writes()).toEqual([])
@@ -111,6 +112,7 @@ describe("поле дати в картці", () => {
     partial(o.input())
     type(o, "")
     await o.press("action.cancel")
+    confirmDiscard()
     expect(o.input().value).toBe("2026-12-31T23:30")
     expect(o.refusal()).toBeNull()
   })
@@ -145,6 +147,16 @@ describe("поле дати в картці", () => {
     expect(o.writes()).toEqual(["2026-03-29T01:30:00Z"])
   })
 
+  it("правка іншого поля не обрізає збереженого моменту", async () => {
+    const saved = "2026-07-15T10:00:07.120456Z"
+    const o = await openMoment(CardHost, saved, runtimes)
+    fireEvent.change(o.c.querySelector('input[data-field="title"]')!, {
+      target: { value: "other" },
+    })
+    await o.press("action.save")
+    expect(o.stored()).toMatchObject({ title: "other", at: saved })
+  })
+
   it("«Взяти серверне», а тоді той самий час — новий момент цілим", async () => {
     const o = await openMoment(
       CardHost,
@@ -155,6 +167,7 @@ describe("поле дати в картці", () => {
     await o.foreign({ at: "2026-07-15T10:00:07.120999Z" })
     await o.press("action.save")
     await o.press("action.takeServer")
+    confirmDiscard()
     expect(o.input().value).toBe("2026-07-15T13:00:07.12")
     type(o, "2026-08-15T13:00")
     type(o, "2026-07-15T13:00:07.12")

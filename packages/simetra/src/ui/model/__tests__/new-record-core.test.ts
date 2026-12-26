@@ -49,7 +49,9 @@ afterEach(() => {
 async function opened(
   object = TASK,
   instead?: CatalogEntry,
-  lineDefaults?: Record<string, unknown>
+  lineDefaults?: Record<string, unknown>,
+  /** Людина прийшла зі списку: епоху версій сесія вже знає. */
+  visited = true
 ) {
   // Рядок кореня видно лише за правами на нього; тут їх не судимо.
   const objects = ROOT_OBJECTS.map((given) => {
@@ -60,10 +62,10 @@ async function opened(
   seed(fake, 1, 1)
   const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
   runtimes.push(made.runtime)
-  // Людина прийшла зі списку: епоху версій сесія вже знає.
-  releases.push(
-    cardReader(made.runtime, { object: TASK, id: key(1) }).subscribe(() => {})
-  )
+  if (visited)
+    releases.push(
+      cardReader(made.runtime, { object: TASK, id: key(1) }).subscribe(() => {})
+    )
   await settle()
   const cards = fake.log.filter(isCard).length
   const writer = writerOf(made.runtime)
@@ -1053,7 +1055,7 @@ describe("корінь скоупу", () => {
   })
 })
 
-describe("«Записати й провести» новий документ", () => {
+describe("«Зберегти й провести» новий документ", () => {
   const LINE = { qty: 3 }
   /** Новий документ із шапкою й рядком; що пішло на дріт — `sent`. */
   async function document() {
@@ -1124,5 +1126,59 @@ describe("«Записати й провести» новий документ",
       ...{ stage: "existing", state: "idle", posted: true },
       edited: new Set(),
     })
+  })
+})
+
+describe("форму відкрито за адресою: до створення сесія нічого не читала", () => {
+  const RESTORED = "f".repeat(64)
+  it.each<{
+    case: string
+    /** Що стається між створенням і читанням рядка. */
+    between?: (o: Awaited<ReturnType<typeof opened>>, id: string) => void
+    after: "idle" | "conflict"
+    notes: string | null
+  }>([
+    { case: "чужої зміни немає", after: "idle", notes: "later" },
+    {
+      case: "чужа зміна",
+      between: (o, id) => void o.fake.edit(TASK, id, { notes: "theirs" }),
+      after: "conflict",
+      notes: "theirs",
+    },
+    {
+      case: "читання принесло іншу епоху",
+      between: (o) => void (o.fake.epoch = RESTORED),
+      after: "conflict",
+      notes: null,
+    },
+  ])("набір під час «Зберегти», $case → $after", async (one) => {
+    const o = await opened(TASK, undefined, undefined, false)
+    type(o.form, "title", "first")
+    o.wire.hold = true
+    o.form.save()
+    type(o.form, "notes", "later")
+    await settle()
+    const id = o.runs()[0]!.id!
+    const run = o.fake.server.run
+    o.fake.server.run = async (request) => {
+      const value = await run.call(o.fake.server, request)
+      o.fake.server.run = run
+      one.between?.(o, id)
+      return value
+    }
+    o.wire.release()
+    await settle()
+    // Створення своє в кожному випадку: чуже судить лише збереження.
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+      canSave: true,
+      storeAhead: one.after === "conflict",
+      edited: new Set(["notes"]),
+    })
+    await o.save()
+    expect(o.form.getState().state).toBe(one.after)
+    expect(o.form.getState().values.notes).toBe("later")
+    expect(o.fake.row(TASK, id)!.values.notes).toBe(one.notes)
   })
 })

@@ -215,6 +215,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   storage: "equal",
   rights: "equal",
   presentation: "notJudged",
+  // Умову складає клієнт із реквізитів, яких і так суд вимагає рівними.
+  search: "notJudged",
   // T3 режим у SQL не кладе: старий хост лише покаже старий режим картки,
   // а повторне відкриття судить `operations`.
   saveMode: "notJudged",

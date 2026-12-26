@@ -23,6 +23,7 @@ import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import type { FakeSource } from "../testing/fake-source"
 import type {
   CoreLimits,
+  Mutation,
   MutationResult,
   RowView,
   Values,
@@ -32,6 +33,7 @@ import type {
 import {
   MEMBER,
   ORG,
+  POSTING_OBJECTS,
   S,
   TASK,
   isCard,
@@ -49,7 +51,13 @@ import {
   watch,
   type AnyMutationStatus,
 } from "./core-support"
-import { keyReads } from "./overlay-harness"
+import {
+  EPOCH as SERVER_EPOCH,
+  K,
+  OTHER_EPOCH,
+  harness as bare,
+  keyReads,
+} from "./overlay-harness"
 
 /*
  * Власне створення (`docs/architecture/client-write.md`, абзац «`create`»; `docs/architecture/client-data.md` «Стани рядка й правило
@@ -1231,5 +1239,79 @@ describe("defaults (client-write.md «create»)", () => {
     expect(() => h.core.defaults("Catalog.Nope")).toThrow(
       expect.objectContaining({ code: "data.unknown-object" })
     )
+  })
+})
+
+describe("the first act of a session: no read gave a version epoch yet (#1548)", () => {
+  const started = () => {
+    const h = bare({}, { objects: POSTING_OBJECTS })
+    h.fake.insert(TASK, taskValues(1, { posted: false, deletionMark: false }))
+    const epoch = () => h.inspect.versionEpochs().current
+    expect(epoch()).toBeNull()
+    return { ...h, epoch }
+  }
+  const over = (h: ReturnType<typeof started>) => ({
+    key: K,
+    expectedVersion: h.fake.row(TASK, K)!.version,
+  })
+
+  it.each<[string, (h: ReturnType<typeof started>) => Mutation]>([
+    [
+      "create",
+      (h) => h.core.create(TASK, { org: S, title: "new" }, { key: key(9) }),
+    ],
+    [
+      "update",
+      (h) =>
+        h.core.perform(TASK, "update", over(h), { values: { title: "n" } }),
+    ],
+    [
+      "post",
+      (h) => h.core.perform(TASK, "post", over(h), { values: { title: "n" } }),
+    ],
+  ])(
+    "%s knows the version it left with the epoch of the answer; the session takes neither the epoch nor the row",
+    async (_, act) => {
+      const h = started()
+      const result = await act(h).settled
+      if (!result.ok) throw new Error("refused")
+      expect(result.versionEpoch).toBe(SERVER_EPOCH)
+      expect(result.writtenVersions.at(-1)).toBe(
+        h.fake.row(TASK, result.key!)!.version
+      )
+      expect(h.epoch()).toBeNull()
+      expect(h.inspect.rowCount()).toBe(0)
+    }
+  )
+
+  it("a read that brings another epoch before the answer leaves no version", async () => {
+    const h = started()
+    h.port.hold = true
+    h.port.transform = (value) => ({ ...value, epoch: OTHER_EPOCH })
+    const m = h.core.create(TASK, { org: S, title: "new" }, { key: key(9) })
+    h.core.view({ kind: "card", object: TASK, key: K }).subscribe(() => {})
+    await settle()
+    expect(h.epoch()).toBe(SERVER_EPOCH)
+    h.port.release()
+    expect(await m.settled).toMatchObject({
+      ok: true,
+      writtenVersions: [undefined],
+      versionEpoch: undefined,
+    })
+  })
+
+  it("a mark waiting in the queue keeps the version of its caller", async () => {
+    const h = started()
+    const target = over(h)
+    h.port.hold = true
+    void h.core.perform(TASK, "update", target, { values: { title: "n" } })
+    void h.core.perform(TASK, "markDeletion", target, { mark: true })
+    await settle()
+    h.port.release()
+    await settle()
+    expect(h.port.requests.at(-1)!.operation).toMatchObject({
+      action: "markDeletion",
+      expectedVersion: target.expectedVersion,
+    })
   })
 })

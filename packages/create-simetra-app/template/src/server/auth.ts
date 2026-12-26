@@ -3,6 +3,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth"
 import { getEndpoints } from "better-auth/api"
 import { anonymous, emailOTP } from "better-auth/plugins"
 import type { Pool } from "pg"
+import { texts } from "../texts"
 import { getAuthPool } from "./auth-db"
 import {
   appOrigin,
@@ -54,8 +55,8 @@ function emailCodePlugin(
     sendVerificationOTP: ({ email, otp }) =>
       mail.send({
         to: email,
-        subject: "Your sign-in code",
-        text: `Your sign-in code is ${otp}. It expires in 10 minutes.`,
+        subject: texts.codeMailSubject,
+        text: texts.codeMailText(otp),
       }),
   })
 }

@@ -8,6 +8,7 @@ import {
 import {
   clientCatalogSchema,
   objectColumns,
+  projectSchema,
   runtimeCatalogSchema,
   type ClientCatalog,
   type RuntimeCatalog,
@@ -92,8 +93,6 @@ const SERVER_ONLY = [
   // Реквізит-номер для перевірки префікса в T3
   // (`docs/architecture/numbering.md` «Префікс»): клієнт його не бачить
   "numbering",
-  // Нормалізована колонка поля пошуку — лише для читання T3
-  "search",
   // Обов'язковість при проведенні — межа команди `post` у T3
   "requiredOnPost",
   // Опис з метаданих — для каталогу інструментів агента T3
@@ -101,11 +100,21 @@ const SERVER_ONLY = [
   "description",
 ]
 
+/**
+ * Нормалізована колонка поля пошуку — лише для читання T3. Те саме ім'я в
+ * записі об'єкта — поля пошуку для людини, тож судить не ключ, а його значення.
+ */
+const isSearchColumn = (key: string, value: unknown) =>
+  key === "search" && typeof value === "string"
+
 const keysOf = (value: unknown): string[] =>
   Array.isArray(value)
     ? value.flatMap(keysOf)
     : typeof value === "object" && value !== null
-      ? Object.entries(value).flatMap(([key, v]) => [key, ...keysOf(v)])
+      ? Object.entries(value).flatMap(([key, v]) => [
+          isSearchColumn(key, v) ? "searchColumn" : key,
+          ...keysOf(v),
+        ])
       : []
 
 const withoutServerOnly = (value: unknown): unknown =>
@@ -114,7 +123,10 @@ const withoutServerOnly = (value: unknown): unknown =>
     : typeof value === "object" && value !== null
       ? Object.fromEntries(
           Object.entries(value)
-            .filter(([key]) => !SERVER_ONLY.includes(key))
+            .filter(
+              ([key, v]) =>
+                !SERVER_ONLY.includes(key) && !isSearchColumn(key, v)
+            )
             .map(([key, v]) => [key, withoutServerOnly(v)])
         )
       : value
@@ -125,6 +137,20 @@ describe("buildClientCatalog", () => {
       expect(clientCatalogSchema.parse(client)).toEqual(client)
       expect(client.snapshotHash).toBe(runtimes[index]!.snapshotHash)
     })
+  })
+
+  // Без поля — типова мова схеми: без неї екран мовчки став би англійським.
+  it.each([
+    [undefined, "uk"],
+    ["en", "en"],
+  ])("defaultLocale %s of the project reads %s", (own, expected) => {
+    const model = models[0]!
+    const project = projectSchema.parse({
+      ...model.project,
+      defaultLocale: own,
+    })
+    const client = clientOf({ ...model, project } as CompiledModel)
+    expect(client.defaultLocale).toBe(expected)
   })
 
   it("is deterministic across compilations", async () => {
@@ -161,7 +187,10 @@ describe("buildClientCatalog", () => {
     expect(
       runtimes.some((r) => r.objects.some((o) => o.numbering !== undefined))
     ).toBe(true)
-    expect(SERVER_ONLY.filter((key) => keys.has(key))).toEqual([])
+    expect(new Set(runtimes.flatMap(keysOf)).has("searchColumn")).toBe(true)
+    expect(
+      [...SERVER_ONLY, "searchColumn"].filter((key) => keys.has(key))
+    ).toEqual([])
   })
 
   // Структурна рівність, а не перевірка форми: проєкція не сміє ні
@@ -185,6 +214,7 @@ describe("buildClientCatalog", () => {
         "rights",
         "binding",
         "root",
+        "search",
         "author",
         "subject",
         "scopeSet",
@@ -229,6 +259,44 @@ describe("buildClientCatalog", () => {
         )
       })
     })
+  })
+})
+
+// Екран складає умову з готового запису: чого читання в умові не бере, тут немає.
+describe("search of a client entry", () => {
+  const searchOf = async (project: Record<string, unknown>) =>
+    clientOf(
+      await compiled(policyDomain({ [PROJECT_CATALOG_FILE]: project }))
+    ).objects.find((o) => o.name === "Project")!.search
+
+  it("default fields: the main presentation and the code", async () => {
+    expect(await searchOf({ numbering: { numberLength: 5 } })).toEqual({
+      fields: ["description", "code"],
+      mode: "contains",
+    })
+  })
+
+  it("a lazy field and a field neither the mode nor a number can match are left out", async () => {
+    const own = (n: number, name: string, over: object) => ({
+      id: `00000000-0000-4000-8000-00000000710${n}`,
+      ...{ name, physicalName: `own_${n}`, ...over },
+    })
+    const attributes = [
+      own(1, "body", { type: "Text", load: "lazy" }),
+      own(2, "due", { type: "Date" }),
+      own(3, "floor", { type: "Integer" }),
+      own(4, "phone", { type: "String", length: 20 }),
+    ]
+    const names = attributes.map(({ name }) => name)
+    expect(
+      await searchOf({
+        attributes,
+        search: { fields: names, mode: "startsWith" },
+      })
+    ).toEqual({ fields: ["floor", "phone"], mode: "startsWith" })
+    expect(
+      await searchOf({ attributes, search: { fields: ["body", "due"] } })
+    ).toBeUndefined()
   })
 })
 

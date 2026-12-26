@@ -29,7 +29,10 @@ async function enter(
   page: Page,
   lines: readonly (readonly [product: string, quantity: string])[]
 ) {
-  await page.getByRole("textbox", { name: "date" }).click()
+  // Перша частина дати — ліворуч: у вузькому полі середина припадає на час
+  await page
+    .getByRole("textbox", { name: "date" })
+    .click({ position: { x: 14, y: 15 } })
   await page.keyboard.type("12252026")
   await page.keyboard.press("Tab")
   await page.keyboard.type("0900AM")
@@ -58,6 +61,9 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await page.getByRole("link", { name: "Goods receipts" }).click()
     await page.locator('[data-action="create"]').click()
     await expect(page).toHaveURL(`${app.origin}/goods-receipts/new`)
+    await expect(page).toHaveTitle(
+      "New record — Goods receipts — Template application"
+    )
 
     await enter(page, [
       ["Product 3", "3"],
@@ -66,6 +72,9 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect(page).toHaveURL(/\/goods-receipts\/[0-9a-f-]{36}$/)
 
+    await expect(page).toHaveTitle(
+      /^\d+ — Goods receipts — Template application$/
+    )
     const id = page.url().split("/").at(-1)!
     expect(
       await app.query(
@@ -142,7 +151,7 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await open(`goods-issues/${issue}`)
     await press("Post")
     await expect(shortage).toHaveText(
-      " Not enough: Quantity, Stock; Product: Bolt"
+      "Not enough left: Product — Bolt (Stock, Quantity)."
     )
     expect(await stock()).toEqual([])
 
@@ -173,15 +182,26 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await page.getByRole("textbox", { name: "Comment" }).fill("again")
     await press("Save and post")
     await expect(posted).toContainText("Posted")
+    // Що документ записав, видно на ньому самому
+    await press("Movements")
+    const movement = page.locator('[data-movements$=".Stock"] [data-row-key]')
+    await expect(movement).toHaveCount(1)
+    await expect(movement).toContainText("Expense")
+    await expect(movement).toContainText("Bolt")
+    await expect(movement).toContainText("5.000")
     // Проведений править та сама кнопка «Зберегти», і він лишається проведений
     await page.getByRole("textbox", { name: "Comment" }).fill("fixed")
+    await quantityOf(page, 1).fill("4")
+    await expect(page.locator("[data-hint=movements-of-saved]")).toBeVisible()
     await press("Save")
     await expect(page.locator('[data-region="card"]')).toHaveAttribute(
       "data-draft",
       "idle"
     )
     await expect(posted).toContainText("Posted")
-    expect(await stock()).toEqual(["Expense 5", "Receipt 5"])
+    // Правка рядків перепроводить його: відкриті рухи вже нові
+    await expect(movement).toContainText("4.000")
+    expect(await stock()).toEqual(["Expense 4", "Receipt 5"])
   } finally {
     await context.close()
   }
@@ -473,7 +493,10 @@ test("two people change one receipt: the second sees both sets of lines and keep
       .toEqual([7])
 
     await save(me)
-    const transfer = me.getByRole("button", { name: "Transfer my changes" })
+    // Та сама дія стоїть двічі: угорі картки й поруч із вибором рядків
+    const transfer = me
+      .getByRole("group", { name: "Lines" })
+      .getByRole("button", { name: "Transfer my changes" })
     await expect(
       me.getByRole("rowheader", { name: "1 only in yours" })
     ).toBeVisible()
@@ -494,5 +517,44 @@ test("two people change one receipt: the second sees both sets of lines and keep
   } finally {
     await mine.close()
     await theirs.close()
+  }
+})
+
+test("a phone: the line buttons are on the screen, and Cancel asks before the input goes", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`${app.origin}/goods-receipts/new`)
+    await page.waitForSelector("html[data-hydrated]")
+    await enter(page, [["Product 3", "3"]])
+    const quantity = page.getByRole("textbox", { name: "Quantity 1" })
+    const remove = page.locator('[data-do="removeLine"]')
+    // Без прокрутки рамки таблиці вбік
+    const box = (await remove.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    await expect(quantity).toBeInViewport({ ratio: 1 })
+
+    // Невибраний клієнт лишається з відмовою, а перший натиск під полем діє
+    const client = page.getByRole("combobox", { name: "Client" })
+    await client.click()
+    await page.keyboard.type("nobody")
+    await page.locator('[data-do="addLine"]').click()
+    await expect(client).toHaveValue("nobody")
+    await expect(page.getByRole("combobox", { name: "Product 2" })).toHaveCount(
+      1
+    )
+    await page.locator('[data-do="removeLine"]').last().click()
+
+    await page.getByRole("button", { name: "Cancel" }).click()
+    await page.getByRole("button", { name: "Stay" }).click()
+    await expect(quantity).toHaveValue("3.000")
+    await remove.click()
+    await expect(quantity).toHaveCount(0)
+  } finally {
+    await context.close()
   }
 })

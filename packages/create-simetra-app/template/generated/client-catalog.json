@@ -1,8 +1,16 @@
 {
   "format": 1,
-  "snapshotHash": "446968c1581670c0cc7fdae887c91a1624c802cf2f3bde4cf71413fb919acb48",
+  "snapshotHash": "fc03bd15b6fc807429350ccb6e8e0e32baf5b35bb1674cc9bdb5468fef905bb7",
   "sortLanguage": "en-US",
   "timezone": "UTC",
+  "defaultLocale": "en",
+  "application": {
+    "name": "TemplateApp",
+    "title": {
+      "uk": "Застосунок із шаблону",
+      "en": "Template application"
+    }
+  },
   "rightsSnapshot": true,
   "roles": [
     {
@@ -372,6 +380,7 @@
       "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
       "name": "Client",
       "title": {
+        "uk": "Клієнти",
         "en": "Clients"
       },
       "kind": "Catalog",
@@ -471,6 +480,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "attributes": [
         {
@@ -562,6 +578,7 @@
           "id": "2762a523-c604-4bbd-9971-bc6cc3cda241",
           "name": "country",
           "title": {
+            "uk": "Країна",
             "en": "Country"
           },
           "column": "country_id",
@@ -578,6 +595,7 @@
           "id": "af2bb168-ee0c-4b1d-9729-d48ce691300c",
           "name": "owner",
           "title": {
+            "uk": "Власник",
             "en": "Owner"
           },
           "column": "owner_id",
@@ -596,6 +614,7 @@
           "id": "1b5bd8cd-ee2a-4d70-8c46-e6c59ff58fd5",
           "name": "contacts",
           "title": {
+            "uk": "Контакти",
             "en": "Contacts"
           },
           "table": {
@@ -614,6 +633,7 @@
               "id": "1eab3c6f-ca51-4a70-99d3-49ca2b1446c1",
               "name": "name",
               "title": {
+                "uk": "Ім'я",
                 "en": "Name"
               },
               "column": "name",
@@ -627,6 +647,7 @@
               "id": "fe32a682-539e-4e93-9bed-e68c2cf9bae3",
               "name": "phone",
               "title": {
+                "uk": "Телефон",
                 "en": "Phone"
               },
               "column": "phone",
@@ -654,6 +675,7 @@
       "id": "0513fe36-2f37-4391-b46b-501e21bb5730",
       "name": "ClientFile",
       "title": {
+        "uk": "Файли клієнтів",
         "en": "Client files"
       },
       "kind": "Catalog",
@@ -736,6 +758,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "attributes": [
@@ -873,6 +902,7 @@
       "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5",
       "name": "Country",
       "title": {
+        "uk": "Країни",
         "en": "Countries"
       },
       "kind": "Catalog",
@@ -948,6 +978,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "attributes": [
@@ -1097,6 +1134,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "attributes": [
@@ -1296,6 +1340,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "attributes": [
@@ -1842,6 +1893,13 @@
       "presentation": {
         "attribute": "description"
       },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "autosave",
       "attributes": [
         {
@@ -1936,6 +1994,7 @@
       "id": "1220b990-252c-48c4-88e8-bc46b4f9344d",
       "name": "Users",
       "title": {
+        "uk": "Користувачі",
         "en": "Users"
       },
       "kind": "Catalog",
@@ -2005,6 +2064,13 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
       },
       "saveMode": "autosave",
       "attributes": [
@@ -2226,6 +2292,12 @@
       },
       "presentation": {
         "attribute": "number"
+      },
+      "search": {
+        "fields": [
+          "number"
+        ],
+        "mode": "contains"
       },
       "saveMode": "explicit",
       "attributes": [
@@ -2529,6 +2601,12 @@
       "presentation": {
         "attribute": "number"
       },
+      "search": {
+        "fields": [
+          "number"
+        ],
+        "mode": "contains"
+      },
       "saveMode": "explicit",
       "attributes": [
         {
@@ -2770,6 +2848,7 @@
                   "type": "tab",
                   "id": "62f5b63b-2b34-475f-a00a-473e68e3a5e9",
                   "title": {
+                    "uk": "Контакти",
                     "en": "Contacts"
                   },
                   "movable": true,
@@ -2800,8 +2879,7 @@
         "list": {
           "columns": [
             "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
-            "2762a523-c604-4bbd-9971-bc6cc3cda241",
-            "af2bb168-ee0c-4b1d-9729-d48ce691300c"
+            "2762a523-c604-4bbd-9971-bc6cc3cda241"
           ],
           "sort": [
             {
@@ -2817,6 +2895,7 @@
             "right": "create",
             "placement": "bar",
             "title": {
+              "uk": "Новий клієнт",
               "en": "New client"
             },
             "icon": "plus"
@@ -2883,6 +2962,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "0513fe36-2f37-4391-b46b-501e21bb5730#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "0513fe36-2f37-4391-b46b-501e21bb5730#command:create",
@@ -2939,6 +3026,14 @@
               "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
               "attribute": "2762a523-c604-4bbd-9971-bc6cc3cda241",
               "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
+              "direction": "asc"
             }
           ]
         },
@@ -3019,6 +3114,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "7539667a-7ed8-4438-bb93-2d6d847bb86e#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#command:create",
@@ -3096,6 +3199,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#command:create",
@@ -3167,6 +3278,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "b1746806-80e0-46ee-b321-d63aff891ec0#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "b1746806-80e0-46ee-b321-d63aff891ec0#command:create",
@@ -3223,6 +3342,14 @@
               "type": "field",
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
               "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
+              "direction": "asc"
             }
           ]
         },
@@ -3284,6 +3411,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "1220b990-252c-48c4-88e8-bc46b4f9344d#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#command:update",
@@ -3337,6 +3472,14 @@
               "section": "a50d4719-5941-42b9-889a-e877b54b5c40",
               "children": [],
               "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "f53156a9-403c-45a9-96c8-2abc32eea583#date",
+              "direction": "desc"
             }
           ]
         },
@@ -3417,6 +3560,14 @@
               "section": "1f09975c-02ac-4382-991e-fd9de09b5daf",
               "children": [],
               "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#date",
+              "direction": "desc"
             }
           ]
         },

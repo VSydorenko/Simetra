@@ -106,7 +106,9 @@ const ALLOWED: Record<string, string> = {
   // називає, а в сховище її пише `writeBack` за правилом епох.
   "overlay.ts resolve row-value attempt.result":
     "the result of a mutation, not state",
-  "overlay.ts resolve epoch-property attempt.result.versionEpoch":
+  "overlay.ts resolve row-spread attempt.result":
+    "the versions of the own write with the epoch the run answered in",
+  "overlay.ts writtenBy epoch-property return.versionEpoch":
     "the epoch the run answered in",
   "perform.ts run epoch-shorthand pair.versionEpoch":
     "passes the caller's epoch to the journal",

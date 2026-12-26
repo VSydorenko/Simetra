@@ -26,7 +26,11 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../model/runtime/__tests__/entries"
-import { pressEscape, stubDialog } from "../../ui/__tests__/dialog-stub"
+import {
+  confirmDiscard,
+  pressEscape,
+  stubDialog,
+} from "../../ui/__tests__/dialog-stub"
 import { simetraApp } from "../app"
 import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
@@ -629,6 +633,7 @@ describe("сторож виходу на справжньому роутері",
     type(o, "mine too")
     expect(closeTab()).toBe(true)
     await press(o, "Cancel")
+    confirmDiscard()
     expect(closeTab()).toBe(false)
     expect(o.blocks.mock.calls.length).toBe(mounted)
     await back()
@@ -1080,6 +1085,20 @@ describe("entityNewRoute", () => {
       at,
     }
   }
+
+  it("the list, a new record and a card name the browser tab", async () => {
+    const o = await opened()
+    expect(document.title).toBe("Task — TestApp")
+    act(() => void fireEvent.click(o.button(/^Create$/)!))
+    await flush()
+    expect(document.title).toBe("New record — Task — TestApp")
+    await act(() => o.router.navigate({ to: `/tasks/${key(1)}` } as never))
+    await flush()
+    const name = o.container.querySelector(".simetra-card__name")!.textContent
+    expect(name).not.toBe("")
+    expect(document.title).toBe(`${name} — Task — TestApp`)
+    expect(document.querySelectorAll("title")).toHaveLength(1)
+  })
 
   it("an application without the route offers no creation", async () => {
     const { container } = await opened(false)

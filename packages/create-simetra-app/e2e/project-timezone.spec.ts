@@ -12,6 +12,7 @@ test.use({ moment: true })
 const BROWSER_ZONE = "America/New_York"
 const SAVE = /Save|Зберегти/
 const CANCEL = /Cancel|Скасувати/
+const DISCARD = /^(Discard|Відкинути)$/
 
 const card = (id: string) => `/clients/${id}`
 const due = (page: Page) => page.locator('input[data-field="dueAt"]')
@@ -93,7 +94,7 @@ test("the same date in the server HTML, after hydration, after a save and a relo
       PROJECT_ZONE
     )
     await html.goto(`${app.origin}/clients`)
-    await expect(cell(html, id)).toHaveText("2026-12-31 23:30")
+    await expect(cell(html, id)).toHaveText("31.12.2026 23:30")
 
     const list = await context.newPage()
     const errors = recoverableErrors(list)
@@ -105,7 +106,7 @@ test("the same date in the server HTML, after hydration, after a save and a relo
         () => Intl.DateTimeFormat().resolvedOptions().timeZone
       )
     ).toBe(BROWSER_ZONE)
-    await expect(cell(list, id)).toHaveText("2026-12-31 23:30")
+    await expect(cell(list, id)).toHaveText("31.12.2026 23:30")
     await list.goto(app.origin + card(id))
     await list.waitForSelector("html[data-hydrated]")
     await expect(due(list)).toHaveValue("2026-12-31T23:30")
@@ -140,6 +141,45 @@ test("the same date in the server HTML, after hydration, after a save and a relo
   }
 })
 
+// Екран входу малюється без сесії й рантайму даних: мову там дає лише корінь.
+test("the project language is in the server HTML and in the first frame", async ({
+  app,
+  browser,
+}) => {
+  const signedOut = (javaScriptEnabled: boolean) =>
+    browser.newContext({ timezoneId: BROWSER_ZONE, javaScriptEnabled })
+  const own = [
+    await contextOfB(app, browser, false),
+    await contextOfB(app, browser),
+  ] as const
+  const none = [await signedOut(false), await signedOut(true)] as const
+  const pages = [
+    [none, "/login", "[data-region=login]", "Увійти"],
+    [none, "/", "nav a[href='/login']", "Увійти"],
+    [own, "/clients", "nav a[aria-current=page]", "Клієнти"],
+    [own, "/clients", "[data-region=list]", "Створити"],
+    [own, "/no-such-page", "[data-simetra-not-found]", "Такої сторінки немає"],
+  ] as const
+  try {
+    for (const [[server, context], path, region, text] of pages) {
+      const html = await server.newPage()
+      await html.goto(app.origin + path)
+      const page = await context.newPage()
+      const errors = recoverableErrors(page)
+      await page.goto(app.origin + path)
+      await page.waitForSelector("html[data-hydrated]")
+      for (const shown of [html, page]) {
+        await expect(shown.locator("html")).toHaveAttribute("lang", "uk")
+        await expect(shown.locator(region).first()).toContainText(text)
+        await expect(shown).toHaveTitle(/Застосунок із шаблону$/)
+      }
+      expect(errors).toEqual([])
+    }
+  } finally {
+    for (const context of [...own, ...none]) await context.close()
+  }
+})
+
 test("a control: another date in the server HTML is a hydration error", async ({
   app,
   browser,
@@ -153,7 +193,7 @@ test("a control: another date in the server HTML is a hydration error", async ({
     await page.route(`${app.origin}/clients`, async (route) => {
       const response = await route.fetch()
       const body = await response.text()
-      const other = body.replace(">2026-12-31 23:30<", ">2026-12-31 16:30<")
+      const other = body.replace(">31.12.2026 23:30<", ">31.12.2026 16:30<")
       if (other !== body) changed += 1
       await route.fulfill({ response, body: other })
     })
@@ -188,6 +228,8 @@ test("a cleared month of a saved date writes nothing and erases nothing", async 
     await page.keyboard.press("Backspace")
     await expect(refusal(page)).toBeVisible()
     await page.getByRole("button", { name: CANCEL }).click()
+    // Картка питає, перш ніж скинути введене
+    await page.getByRole("button", { name: DISCARD }).click()
     await expect(due(page)).toHaveValue("2026-12-31T23:30")
     await expect(refusal(page)).toHaveCount(0)
     expect((await stored(app, id)).due).toBe("2026-12-31T21:30:00.000Z")
@@ -246,6 +288,8 @@ test("a partly typed empty date is refused, not saved as empty", async ({
 
     // Без клавіші відмову дає втрата фокуса: ще до натискання «Зберегти»
     await page.getByRole("button", { name: CANCEL }).click()
+    // Картка питає, перш ніж скинути введене
+    await page.getByRole("button", { name: DISCARD }).click()
     await expect(refusal(page)).toHaveCount(0)
     expect(await badInput(page)).toBe(false)
     await description(page).fill("B-only 2 edited")

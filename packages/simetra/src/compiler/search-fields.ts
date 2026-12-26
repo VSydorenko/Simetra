@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SEARCH_MODE,
   KIND_REGISTRY,
   effectiveSearch,
   logicalElementName,
@@ -8,6 +9,7 @@ import {
   type EffectiveNumbering,
   type PhysicalColumn,
   type Search,
+  type SearchMode,
 } from "simetra/model"
 import type { ParsedObject } from "./stages/files"
 
@@ -23,11 +25,19 @@ export interface SearchField {
   name: string
   /** Походження колонки поля у знімку: стандартний реквізит чи елемент. */
   origin: { standard: string } | { elementId: string }
-  /** `String`/`Text`, не масив: лише таке поле має нормалізовану колонку. */
+  /** `String`/`Text`, не масив: лише таке поле може мати нормалізовану колонку. */
+  text: boolean
+  /**
+   * Поле має нормалізовану колонку й індекс: воно текстове (`text`), і є кому
+   * його читати за початком — вибір посилання читає так головний реквізит, а
+   * режим `startsWith` кожне поле. `contains` індексу не читає, тож колонка
+   * під ним лише дорожчала б запис.
+   */
   normalized: boolean
 }
 
 export interface ResolvedSearch {
+  mode: SearchMode
   fields: SearchField[]
   /** Помилки оголошених полів з місцем у `search.fields`. */
   problems: { problem: SearchFieldProblem; index: number; name: string }[]
@@ -47,7 +57,7 @@ interface HeaderElement {
  * Поле, що не знайдене чи заборонене, у `fields` не йде.
  */
 export function resolveSearch(
-  object: ParsedObject,
+  object: Pick<ParsedObject, "kind" | "data">,
   style: AttributeCase,
   numbering: EffectiveNumbering | undefined
 ): ResolvedSearch {
@@ -57,10 +67,15 @@ export function resolveSearch(
     tabularSections?: { name: string; attributes: { name: string }[] }[]
   } & Record<string, unknown>
   const search = effectiveSearch(object.kind, data)
-  const result: ResolvedSearch = { fields: [], problems: [] }
+  const result: ResolvedSearch = {
+    mode: search?.mode ?? DEFAULT_SEARCH_MODE,
+    fields: [],
+    problems: [],
+  }
   if (search === undefined) return result
+  const main = def.mainAttribute?.(object.data)
 
-  type Found = Omit<SearchField, "name"> & {
+  type Found = Omit<SearchField, "name" | "normalized"> & {
     canonical: string
     problem?: SearchFieldProblem
   }
@@ -71,7 +86,7 @@ export function resolveSearch(
     const found: Found = {
       canonical: `standard:${column.logicalName}`,
       origin: { standard: logical },
-      normalized:
+      text:
         (type?.type === "String" || type?.type === "Text") &&
         type.array !== true,
       ...(column.ref !== undefined || type?.type === "Ref"
@@ -87,7 +102,7 @@ export function resolveSearch(
       header.set(element.name, {
         canonical: `element:${element.id ?? element.name}`,
         origin: { elementId: element.id ?? "" },
-        normalized:
+        text:
           (element.type === "String" || element.type === "Text") &&
           element.array !== true,
         ...(element.type === "Ref"
@@ -128,7 +143,11 @@ export function resolveSearch(
     result.fields.push({
       name,
       origin: found!.origin,
-      normalized: found!.normalized,
+      text: found!.text,
+      normalized:
+        found!.text &&
+        (search.mode === "startsWith" ||
+          found!.canonical === `standard:${main}`),
     })
   })
   return result
@@ -152,6 +171,8 @@ export function searchFieldColumn<
  * немає, її виводить компілятор із `search`. Ім'я — як його пише зворотна
  * генерація з фізичного (`logicalElementName`), або саме фізичне. Одне
  * правило для стадії 2 (діагностика) і стадії 3 (ключ індексу у знімку).
+ * Режим пошуку тут не питають: теку з `contains`, чию колонку база ще має,
+ * інакше не було б чим відремонтувати.
  */
 export function derivedSearchColumn(
   object: ParsedObject,
@@ -165,7 +186,7 @@ export function derivedSearchColumn(
   ).columns
   if (columns === undefined) return undefined
   for (const field of resolveSearch(object, style, undefined).fields) {
-    if (!field.normalized || !("elementId" in field.origin)) continue
+    if (!field.text || !("elementId" in field.origin)) continue
     const { elementId } = field.origin
     const source = columns.find((c) => c.id === elementId)?.physicalName
     if (source === undefined) continue
@@ -174,4 +195,33 @@ export function derivedSearchColumn(
       return { field: field.name, column }
   }
   return undefined
+}
+
+/**
+ * Фізичні імена похідних колонок, над якими автор прийнятої таблиці побудував
+ * власний ключ. Це помилка ремонту, але до ремонту колонка мусить лишитись у
+ * моделі, хоч читача в неї вже немає: інакше ключ вказував би в порожнечу.
+ */
+export function keyedSearchColumns(
+  object: ParsedObject,
+  style: AttributeCase
+): ReadonlySet<string> {
+  // `indexes` інших видів має іншу форму, а власних ключів над похідною там немає.
+  if (object.kind !== "CustomTable") return new Set()
+  const { indexes = [], uniques = [] } = object.data as {
+    indexes?: { keys: { column?: string }[]; include?: string[] }[]
+    uniques?: { columns: string[] }[]
+  }
+  const names = [
+    ...indexes.flatMap(({ keys, include = [] }) => [
+      ...keys.flatMap(({ column }) => column ?? []),
+      ...include,
+    ]),
+    ...uniques.flatMap(({ columns }) => columns),
+  ]
+  return new Set(
+    names.flatMap(
+      (name) => derivedSearchColumn(object, style, name)?.column ?? []
+    )
+  )
 }

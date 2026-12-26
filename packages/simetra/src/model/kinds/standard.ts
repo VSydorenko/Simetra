@@ -631,6 +631,12 @@ export interface KindDefinition {
    * має.
    */
   commandKernel?(obj: unknown): CommandKernel | undefined
+  /**
+   * Порядок списку, який свого не оголосив: логічне ім'я стандартної колонки
+   * виду, лише `indexed`, бо сторінка читає за індексом. Без факту — за
+   * головним реквізитом (`mainAttribute`), без нього — за ключем.
+   */
+  listOrder?: { column: string; direction: "asc" | "desc" }
   materializes: "table" | "enumType" | "none"
   /**
    * Що приймає `<Ім'я>.sql` об'єкта (спека П2 §3, «Дослівний SQL»):
@@ -716,9 +722,14 @@ export interface KindDefinition {
   /**
    * Вид приймає `search` (спека П2 §5, «Поля пошуку»): поле є в схемі лише
    * там, де є цей факт. Без `search.fields` шукають за головним реквізитом
-   * (`mainAttribute`); немає його — лише оголошені поля.
+   * (`mainAttribute`) і за `searchBeside`; немає їх — лише оголошені поля.
    */
   search?: true
+  /**
+   * Standard attributes a person also searches by, beside the main one: logical
+   * names of those the object has.
+   */
+  searchBeside?(obj: unknown): readonly string[]
   /**
    * Object of a searchable kind that has no search all the same: neither the
    * default fields nor a normalised column and index.

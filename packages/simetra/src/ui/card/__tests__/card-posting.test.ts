@@ -177,6 +177,12 @@ it("snake_case: позначений документ не проводитьс�
               ...{ type: "DateTime" as const, required: false },
               ...{ insert: false, update: false },
             },
+            {
+              id: standardElementId(o.id, { logicalName: "published" }),
+              ...{ name: "is_published", column: "is_published" },
+              ...{ type: "Boolean" as const, required: false },
+              ...{ insert: false, update: false },
+            },
           ],
         }
   )
@@ -186,12 +192,13 @@ it("snake_case: позначений документ не проводитьс�
   })
   expect(marked.post?.getAttribute("aria-disabled")).toBe("true")
   expect(
-    marked.container.querySelector('[data-hint="post-blocked"]')?.textContent
+    marked.container.querySelector('[data-hint="deletion-marked"]')?.textContent
   ).toBe(en["outcome.deletionMarked"])
   cleanup()
   const posted = await opened(true, undefined, documents, {
     deletion_mark: false,
     posted_at: "2026-12-12T09:00:00Z",
+    is_published: true,
   })
   expect(
     posted.container.querySelector('[data-hint="posted"]')?.textContent
@@ -199,6 +206,12 @@ it("snake_case: позначений документ не проводитьс�
   expect(
     posted.container.querySelector('[data-field-slot="posted_at"]')
   ).toBeNull()
+  // Опубліковане бачить гість: редактор мусить це знати, хоч поля й немає.
+  expect(
+    [...posted.container.querySelectorAll("[data-flag]")].map(
+      (flag) => flag.textContent
+    )
+  ).toEqual([en["state.published"]])
 })
 
 it.each([

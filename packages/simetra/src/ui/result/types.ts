@@ -95,12 +95,14 @@ export interface ResultTableProps {
   /** A tree laid flat: a parent before its children, the grand total first. */
   readonly rows: readonly ResultTableRow[]
   readonly state: ResultTableState
+  /** Said when the rows are valid and there are none; «Nothing found» without it. */
+  readonly emptyText?: string
   /**
    * How many levels of groups show at first; all without it. The grand total
    * does not count: 1 shows the groups of the first level.
    */
   readonly openLevels?: number
   readonly paging?: ResultPaging
-  /** The visible height of the rows with the header, px. */
+  /** The most visible height of the rows with the header, px; few rows take less. */
   readonly height: number
 }

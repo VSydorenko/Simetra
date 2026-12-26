@@ -11,6 +11,7 @@ import {
   type CatalogIndex,
   type ClientCatalog,
 } from "simetra/model"
+import { useTexts } from "./messages"
 
 // Каталог — артефакт збірки, а не стан сесії: хости читають його з власного
 // контексту, тож колонки є й тоді, коли рантайму даних ще чи вже немає.
@@ -18,6 +19,11 @@ const CatalogContext = createContext<CatalogIndex | null>(null)
 
 // Пояс проєкту — окремим значенням: показ дати не потребує переліку об'єктів.
 const TimeZoneContext = createContext<string | null>(null)
+
+// Назва застосунку — окремо з тієї ж причини.
+const ApplicationContext = createContext<ClientCatalog["application"] | null>(
+  null
+)
 
 /**
  * Provides the client catalog (`client-catalog.json`) to T5 hosts, with the
@@ -29,7 +35,12 @@ export function CatalogProvider(props: {
 }) {
   const index = useMemo(
     // Регістри — для тексту браку: відмова називає регістр і його виміри.
-    () => catalogIndex(props.catalog.objects, props.catalog.registers),
+    () =>
+      catalogIndex(
+        props.catalog.objects,
+        props.catalog.registers,
+        props.catalog.interface
+      ),
     [props.catalog]
   )
   return createElement(
@@ -38,8 +49,33 @@ export function CatalogProvider(props: {
     createElement(
       TimeZoneContext.Provider,
       { value: props.catalog.timezone },
-      props.children
+      createElement(
+        ApplicationContext.Provider,
+        { value: props.catalog.application },
+        props.children
+      )
     )
+  )
+}
+
+/**
+ * The name of the browser tab: `children`, then the title of the application;
+ * without `children` — the application alone. Render one per page, inside
+ * `CatalogProvider`; the routes of `simetra/shell` render theirs. It reaches the
+ * `<head>` from any place, also in the server HTML, so the page needs no other
+ * `<title>`: the first one in the document wins. `translate` gives the title of
+ * the application by the key `application`.
+ */
+export function PageTitle(props: { children?: string }) {
+  const application = useContext(ApplicationContext)
+  const { title } = useTexts()
+  if (application === null) return null
+  const name = title("application", application.title, application.name)
+  return createElement(
+    "title",
+    null,
+    // Один рядок: кілька дітей `<title>` React у заголовок не складає.
+    props.children ? `${props.children} — ${name}` : name
   )
 }
 
