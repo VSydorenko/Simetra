@@ -143,6 +143,9 @@ test("a phone: digits alone, the size of the field and of a day, the calendar in
     const box = (await calendar(page).boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(390)
+    // Вікно — за вмістом, а не завширшки зі звичайний поповер
+    const popup = (await page.locator(".simetra-popover").boundingBox())!
+    expect(popup.width - box.width).toBeLessThan(40)
     const day = calendar(page).getByText("6", { exact: true }).first()
     expect((await day.boundingBox())!.width).toBeGreaterThanOrEqual(40)
     await day.click()

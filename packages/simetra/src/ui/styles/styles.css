@@ -284,7 +284,7 @@
     display: none;
   }
 
-  .simetra-popover--content {
+  .simetra-popover.simetra-popover--content {
     width: auto;
   }
 
