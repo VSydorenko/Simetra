@@ -125,6 +125,9 @@ export const en = {
   "ref.denied": "No right to read the list of choices",
   "ref.unknownScope":
     "The scope of this row is not known yet, so no matches are offered",
+  "ref.pickFromList": "Pick from the list",
+  "ref.notOffered":
+    "This record no longer fits the field: it is marked for deletion or does not meet the conditions of the field. Pick another one.",
   "action.post": "Post",
   "action.saveAndPost": "Save and post",
   "action.unpost": "Undo posting",
@@ -137,7 +140,8 @@ export const en = {
   "action.filter": "Filter",
   "action.columns": "Columns",
   "columns.usual": "Usual columns",
-  "columns.narrow": "A narrow screen shows the first two.",
+  "columns.narrow":
+    "A narrow screen shows the first two; a column with a coloured dot stands on the right.",
   "columns.up": "Move up",
   "columns.down": "Move down",
   "columns.notSaved": "The choice of columns is not saved.",
@@ -433,6 +437,9 @@ export const uk: Record<MessageKey, string> = {
   "ref.denied": "Немає права читати перелік для вибору",
   "ref.unknownScope":
     "Скоуп цього рядка ще невідомий, тому збігів не запропоновано",
+  "ref.pickFromList": "Вибрати зі списку",
+  "ref.notOffered":
+    "Цей запис уже не підходить полю: його позначено на видалення або він не відповідає умовам поля. Виберіть інший.",
   "action.post": "Провести",
   "action.saveAndPost": "Зберегти й провести",
   "action.unpost": "Скасувати проведення",
@@ -445,7 +452,8 @@ export const uk: Record<MessageKey, string> = {
   "action.filter": "Відбір",
   "action.columns": "Колонки",
   "columns.usual": "Типові колонки",
-  "columns.narrow": "На вузькому екрані видно дві перші.",
+  "columns.narrow":
+    "На вузькому екрані видно дві перші, а колонка з кольоровою крапкою стоїть праворуч.",
   "columns.up": "Вище",
   "columns.down": "Нижче",
   "columns.notSaved": "Вибір колонок не збережено.",

@@ -1,4 +1,9 @@
-import { createElement, Fragment, type ReactElement } from "react"
+import {
+  createElement,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 import type { UseRowsResult } from "simetra/data/react"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -28,8 +33,10 @@ export function SelectionPanel(props: {
   problemRows: number
   /** The rows are those of a searched text. */
   isSearched?: boolean
+  /** What the list says of the last action, with its state. */
+  note?: ReactNode
 }): ReactElement {
-  const { view, problemRows, isSearched = false } = props
+  const { view, problemRows, isSearched = false, note } = props
   const { message } = useTexts()
   return createElement(
     "div",
@@ -49,7 +56,9 @@ export function SelectionPanel(props: {
         : undefined,
       // Лише число: назви рядків чи станів у регіоні змінювали б текст і тоді,
       // коли рядків з проблемою стільки ж, і диктор повторював би його.
-      note:
+      note: createElement(
+        Fragment,
+        null,
         problemRows === 0
           ? null
           : createElement(
@@ -57,6 +66,8 @@ export function SelectionPanel(props: {
               null,
               `${message("state.problemRows")}: ${problemRows}`
             ),
+        note
+      ),
       actions: createElement(
         Fragment,
         null,

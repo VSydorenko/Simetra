@@ -601,7 +601,13 @@ export function kitchenSink(): Map<string, string> {
     ...header("Enumeration", "Color", "color"),
     scope: "none",
     values: [
-      { id: id(), name: "Red", physicalName: "red", title: text("Red") },
+      {
+        id: id(),
+        name: "Red",
+        physicalName: "red",
+        title: text("Red"),
+        tone: "danger",
+      },
       { id: id(), name: "Blue", physicalName: "blue", title: text("Blue") },
     ],
   }
@@ -1363,6 +1369,21 @@ export function kitchenSink(): Map<string, string> {
     ],
   }
 
+  // Тон значення читає лише каталог, а в нього перелік іде через реквізит. Стоїть
+  // у мовах: їхньої таблиці дайджест фізики не бере; `id` — останній.
+  const tonedLanguages = {
+    ...languages,
+    attributes: [
+      {
+        id: id(),
+        name: "languageColor",
+        physicalName: "language_color",
+        type: "Ref",
+        ref: ref("Enumeration", "Color"),
+      },
+    ],
+  }
+
   const entries: Record<string, unknown> = {
     "project.meta.json": project,
     "catalogs/Organization/Organization.meta.json": organization,
@@ -1371,7 +1392,7 @@ export function kitchenSink(): Map<string, string> {
     "catalogs/Attachment/Attachment.meta.json": attachment,
     "catalogs/Users/Users.meta.json": users,
     "catalogs/Member/Member.meta.json": member,
-    "catalogs/Languages/Languages.meta.json": languages,
+    "catalogs/Languages/Languages.meta.json": tonedLanguages,
     "catalogs/Label/Label.meta.json": label,
     "documents/Receipt/Receipt.meta.json": receipt,
     "numerators/Orders/Orders.meta.json": orders,
