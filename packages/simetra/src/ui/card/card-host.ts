@@ -69,6 +69,7 @@ import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
+import type { ListSearch } from "../list/list-address"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
@@ -85,6 +86,7 @@ import {
 } from "./form-body"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
+import { RelatedList, useRelatedLists } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
 import { RecordHeading, RecordMarks, useSingularTitle } from "./record-heading"
 import { SectionBox, SectionTable, ReadLine } from "./section-frame"
@@ -232,8 +234,7 @@ function sectionNeeds(
   }
 }
 
-// Список вкладки ще не збудовано: картка його не має.
-const NO_LISTS = () => false
+const NO_SEARCH: ListSearch = {}
 
 /** Why a closed tab with this field or table needs the person. */
 const tabMark = (needs: FieldNeeds | SectionNeeds): MessageKey | undefined => {
@@ -1159,7 +1160,17 @@ export function CardScreen(props: {
       ),
     [entry, creating]
   )
-  const layout = useFormLayout(entry, fields, NO_LISTS)
+  // Кореня скоупу без ключа ще немає, тож і його скоуп невідомий.
+  const rowScope = rowScopeOf(entry, id ?? "", draft.values)
+  const layout = useFormLayout(
+    entry,
+    fields,
+    useRelatedLists(entry, rowScope, creating)
+  )
+  /** Відбір кожного списку, за id елемента: закрита вкладка його не тримає. */
+  const [searches, setSearches] = useState<
+    Readonly<Record<string, ListSearch>>
+  >({})
   const places = useMemo(() => placesOf(layout), [layout])
   const { open, setOpen, show } = useOpenTab(leftTab(object, id))
   const registers = useMovementRegisters(object)
@@ -1185,8 +1196,6 @@ export function CardScreen(props: {
   const headingId = useId()
   const row = card.row
   const shown = draft.shown
-  // Кореня скоупу без ключа ще немає, тож і його скоуп невідомий.
-  const rowScope = rowScopeOf(entry, id ?? "", draft.values)
   const withFields =
     shown !== undefined ||
     (creating && draft.state !== "hidden" && draft.state !== "purged")
@@ -1388,7 +1397,17 @@ export function CardScreen(props: {
           movements: withMovements
             ? createElement(Movements, { registers, object, id, draft })
             : null,
-          list: ({ id }) => createElement(Fragment, { key: id }),
+          list: (node, alone) =>
+            createElement(RelatedList, {
+              key: node.id,
+              ...{ node, object, id: id!, rowScope, alone },
+              search: searches[node.id] ?? NO_SEARCH,
+              onSearch: (change) =>
+                setSearches((all) => ({
+                  ...all,
+                  [node.id]: change(all[node.id] ?? NO_SEARCH),
+                })),
+            }),
           field: (name) =>
             createElement(Field, {
               key: name,

@@ -96,8 +96,37 @@ export type RefQuery =
 export interface TargetCondition {
   readonly attribute: string
   readonly op: "eq" | "ne"
-  readonly value: string | boolean
+  /** `{ type, id }` — of a reference to several kinds. */
+  readonly value:
+    string | boolean | { readonly type: string; readonly id: string }
 }
+
+/** The filter of the conditions together; `undefined` — there are none. */
+export function whereOf(conditions: readonly Filter[]): Filter | undefined {
+  const [first, ...rest] = conditions
+  return rest.length === 0 ? first : { and: [...conditions] }
+}
+
+/** What a new row has to open with to meet the conditions. */
+export const valuesOf = (
+  conditions: readonly TargetCondition[]
+): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(
+    conditions.flatMap(({ attribute, op, value }) =>
+      op === "eq" ? [[attribute, value]] : []
+    )
+  )
+
+/** The rows whose reference `attribute` names the row `id` of `object`. */
+export const linkCondition = (
+  attribute: CatalogEntryAttribute,
+  object: string,
+  id: string
+): TargetCondition => ({
+  attribute: attribute.name,
+  op: "eq",
+  value: attribute.pair === undefined ? id : { type: object, id },
+})
 
 /**
  * The scope the target shares with the edited row; `undefined` — the row does
@@ -213,12 +242,10 @@ export function newTargetValues(
   text: string
 ): Readonly<Record<string, unknown>> {
   const shown = presentationOf(target)
-  return Object.fromEntries([
-    ...(narrowing(attribute, target, rowScope, record) ?? []).flatMap(
-      ({ attribute: name, op, value }) => (op === "eq" ? [[name, value]] : [])
-    ),
-    ...(shown === undefined || text === "" ? [] : [[shown.name, text]]),
-  ])
+  return {
+    ...valuesOf(narrowing(attribute, target, rowScope, record) ?? []),
+    ...(shown === undefined || text === "" ? {} : { [shown.name]: text }),
+  }
 }
 
 const DIGITS = /^\d+$/
@@ -282,12 +309,10 @@ export function refQuery(
     const byCode = codeMatch(target, shown, text)
     conditions.push(byCode === undefined ? starts : { or: [starts, byCode] })
   }
-  const [first, ...rest] = conditions
+  const where = whereOf(conditions)
   return {
     state: "query",
-    ...(first === undefined
-      ? {}
-      : { where: rest.length === 0 ? first : { and: conditions } }),
+    ...(where === undefined ? {} : { where }),
     orderBy: [{ attribute: shown.name, direction: "asc" }],
   }
 }

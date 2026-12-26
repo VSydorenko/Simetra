@@ -31,6 +31,9 @@ export const en = {
   "list.ascending": "ascending",
   "list.descending": "descending",
   "state.emptyFiltered": "Nothing matches the filter",
+  "list.created": "The record is saved",
+  "list.createdNotShown":
+    "The record is saved, but it is not among the rows shown",
   "state.emptySearch": "Nothing found for the search",
   "state.emptySearchFiltered": "Nothing found for the filter and the search",
   "state.created": "Saved. Reading the record…",
@@ -332,6 +335,9 @@ export const uk: Record<MessageKey, string> = {
   "list.ascending": "за зростанням",
   "list.descending": "за спаданням",
   "state.emptyFiltered": "За цим відбором нічого немає",
+  "list.created": "Запис збережено",
+  "list.createdNotShown":
+    "Запис збережено, але серед показаних рядків його немає",
   "state.emptySearch": "Нічого не знайдено за пошуком",
   "state.emptySearchFiltered": "Нічого не знайдено за відбором і пошуком",
   "state.created": "Збережено. Читаємо запис…",

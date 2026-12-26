@@ -8,6 +8,7 @@ import {
 } from "react"
 import type {
   CatalogEntry,
+  CatalogFormElement,
   CatalogRelatedList,
   LocalizedString,
 } from "simetra/model"
@@ -25,6 +26,26 @@ import { Tabs, type TabItem } from "../primitives/tabs"
 export const MAIN_TAB = "main"
 /** The tab of the platform with the movements of a document. */
 export const MOVEMENTS_TAB = "movements"
+
+/** The objects of the related lists the form names, each once. */
+export function relatedObjects(
+  elements: readonly CatalogFormElement[]
+): readonly string[] {
+  const inside = (list: readonly CatalogFormElement[]): string[] =>
+    list.flatMap((element) => {
+      switch (element.type) {
+        case "relatedList":
+          return [element.object]
+        case "group":
+          return inside(element.children)
+        case "tabs":
+          return element.children.flatMap(({ children }) => inside(children))
+        default:
+          return []
+      }
+    })
+  return [...new Set(inside(elements))]
+}
 
 /** The form of an object as this card draws it. */
 export function useFormLayout(

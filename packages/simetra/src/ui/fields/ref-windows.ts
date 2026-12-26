@@ -30,7 +30,7 @@ import {
 const MAX_WINDOWS = 2
 
 /** How many windows of reference fields the content already stands in. */
-const WindowsBelow = createContext(0)
+export const WindowsBelow = createContext(0)
 
 /** Whether a field here may open a window. */
 export const useWindowsAllowed = (): boolean =>

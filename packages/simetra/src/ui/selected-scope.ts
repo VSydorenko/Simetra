@@ -91,7 +91,7 @@ export function selectedScopeFilter(
 }
 
 /** Ключ вибраного скоупу, яким звужено `entry`; `undefined` — не звужено. */
-function selectedScopeOf(
+export function selectedScopeOf(
   entry: CatalogEntry,
   selected: SelectedScope
 ): string | undefined {
