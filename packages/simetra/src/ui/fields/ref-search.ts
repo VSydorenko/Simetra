@@ -146,8 +146,10 @@ function codeMatch(
   const padded = DIGITS.test(text)
     ? text.padStart(code.maxLength ?? 0, "0")
     : text
+  // Рівність розрізняє регістр, а артикули здебільшого пишуть великими.
   // Початок коду, який сам є представленням, уже шукають.
-  const values = [...new Set([...(code === shown ? [] : [text]), padded])]
+  const own = code === shown ? [] : [text, text.toUpperCase()]
+  const values = [...new Set([...own, padded])]
   return values.length === 1
     ? { attribute, op: "eq", value: values[0] }
     : { attribute, op: "in", value: values }
