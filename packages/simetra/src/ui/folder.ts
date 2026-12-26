@@ -60,7 +60,7 @@ export const folderValues = (
  * Whether the attribute of an item always has a value. The own attributes of a catalog with
  * folders are empty in a folder, but its card does not show them.
  */
-export const isFilled = (attribute: CatalogEntryAttribute): boolean =>
+export const neverEmpty = (attribute: CatalogEntryAttribute): boolean =>
   attribute.notNull === true || attribute.notNullForItem === true
 
 /**

@@ -22,7 +22,7 @@ import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Combobox, ComboboxList, ComboboxStatus } from "../primitives/combobox"
-import { isFilled } from "../folder"
+import { neverEmpty } from "../folder"
 import type { FieldControl } from "../primitives/field"
 import { INPUT_REASONS, type InputReason } from "./input-refusal"
 import { useFoundByText } from "./found-by-text"
@@ -166,7 +166,7 @@ function RefPicker({
     },
     onChoose: (next) => {
       // Порожнього сервер не прийме: вибір лишається.
-      if (next === null && isFilled(attribute)) return false
+      if (next === null && neverEmpty(attribute)) return false
       setTyped(null)
       chose.current = true
       onChange(next)
