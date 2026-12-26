@@ -34,6 +34,13 @@ export {
   type Translate,
 } from "./text"
 export {
+  dateInputText,
+  dayOfInput,
+  readDateInput,
+  withDay,
+  type DateReading,
+} from "./date-input"
+export {
   fieldKind,
   numberText,
   parseNumber,
@@ -84,6 +91,7 @@ export type {
   DraftBase,
   DraftLine,
 } from "./draft"
+export { lineTotals, type LineTotal, type NoTotalReason } from "./line-totals"
 // Сама `compareLines` лишається внутрішньою: відмінності вже несе стан форми.
 export {
   linesInOrder,

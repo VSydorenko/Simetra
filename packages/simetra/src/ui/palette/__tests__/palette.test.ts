@@ -213,6 +213,9 @@ async function opened(
           `[data-group="${group}"] .simetra-command__title`
         ),
       ].map((one) => one.textContent),
+    title: (group: string) =>
+      document.querySelector(`[data-group="${group}"] .simetra-command__group`)
+        ?.textContent,
     groups: () =>
       [...document.querySelectorAll<HTMLElement>("[data-group]")].map(
         (one) => one.dataset.group
@@ -252,6 +255,7 @@ describe("the groups", () => {
     ])
     expect(o.lines("open")).toEqual(many.slice(0, 5))
     expect(o.lines("records")).toEqual(["Vector recent"])
+    expect(o.title("records")).toBe("Opened recently")
 
     o.type("vector")
     await pause()
@@ -259,6 +263,7 @@ describe("the groups", () => {
     expect(o.groups()).toEqual(["open", "sections", "records", "lists"])
     expect(o.lines("open")).toEqual(many)
     expect(o.lines("records")).not.toContain("Vector recent")
+    expect(o.title("records")).toBe("Records")
     o.type("theme")
     expect(o.lines("commands")).toEqual(["Theme: Dark", "Theme: Light"])
   })

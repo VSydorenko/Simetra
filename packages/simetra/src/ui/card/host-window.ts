@@ -10,7 +10,7 @@ import {
 import { Dialog, type DialogProps } from "../primitives/dialog"
 
 /**
- * A modal window with a page host inside: `Esc`, a press outside and «Close» go
+ * A window or a panel with a page host inside: `Esc`, a press outside and «Close» go
  * through the exit guard of that host, and `onClose` follows once it lets go.
  * Not exported from `simetra/ui`.
  */

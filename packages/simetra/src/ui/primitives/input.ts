@@ -18,12 +18,19 @@ export function TextInput({
   })
 }
 
-/** A native multi-line input with the look of a control. */
-export function TextArea(
-  props: Omit<ComponentProps<"textarea">, "className">
-): ReactElement {
+/**
+ * A native multi-line input with the look of a control. `inRow` keeps it as low
+ * as a row of a table of lines.
+ */
+export function TextArea({
+  inRow,
+  ...props
+}: Omit<ComponentProps<"textarea">, "className"> & {
+  inRow?: boolean
+}): ReactElement {
   return createElement("textarea", {
     ...props,
+    "data-in-row": inRow ? "" : undefined,
     className: "simetra-input simetra-input--multiline",
   })
 }

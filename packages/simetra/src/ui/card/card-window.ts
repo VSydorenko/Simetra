@@ -9,8 +9,13 @@ import { HostWindow } from "./host-window"
 export interface CardWindowProps {
   /** Logical object name `"<kind>.<name>"`. */
   object: string
-  /** The row key. */
+  /** The row key; another one replaces the card in the window that stands. */
   id: string
+  /**
+   * `panel` — at the right edge and not modal: the page beside it stays alive.
+   * `window` by default.
+   */
+  view?: "window" | "panel"
   /**
    * The user closes the window and nothing entered is lost by it: the card has
    * asked, or a save in flight has succeeded. The owner stops rendering the
@@ -27,18 +32,20 @@ export interface CardWindowProps {
 }
 
 /**
- * The standard card of an existing row ({@link CardHost}) in a modal window,
- * open while it is rendered. `Esc`, a press outside and «Close» go through the
- * exit guard of the card. Needs what `CardHost` needs.
+ * The standard card of an existing row ({@link CardHost}) in a modal window or in
+ * a panel, open while it is rendered. `Esc`, a press outside the window and
+ * «Close» go through the exit guard of the card. Needs what `CardHost` needs.
  */
 export function CardWindow(props: CardWindowProps): ReactElement {
-  const { object, id, onClose, onOpenPage, finalFocus } = props
+  const { object, id, view, onClose, onOpenPage, finalFocus } = props
   const entry = useCatalogEntry(object)
   const { message, title } = useTexts()
   return createElement(
     HostWindow,
     {
       label: title(`catalog.${object}`, entry.title, entry.name),
+      view,
+      subject: id,
       onClose,
       finalFocus,
       actions: createElement(

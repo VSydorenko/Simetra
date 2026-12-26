@@ -11,6 +11,7 @@ import {
   type CatalogIndex,
   type ClientCatalog,
 } from "simetra/model"
+import type { CalendarSource } from "./calendar-source"
 import { useTexts } from "./messages"
 
 // Каталог — артефакт збірки, а не стан сесії: хости читають його з власного
@@ -19,6 +20,10 @@ const CatalogContext = createContext<CatalogIndex | null>(null)
 
 // Пояс проєкту — окремим значенням: показ дати не потребує переліку об'єктів.
 const TimeZoneContext = createContext<string | null>(null)
+
+// Календар дає застосунок: чи стоїть його бібліотека, платформа до натиску не
+// знає.
+const CalendarContext = createContext<CalendarSource | undefined>(undefined)
 
 // Назва застосунку — окремо з тієї ж причини.
 const ApplicationContext = createContext<ClientCatalog["application"] | null>(
@@ -31,6 +36,12 @@ const ApplicationContext = createContext<ClientCatalog["application"] | null>(
  */
 export function CatalogProvider(props: {
   catalog: ClientCatalog
+  /**
+   * Loads the calendar of the date fields, at the first press:
+   * `() => import("simetra/ui/calendar")`. Without it the fields take typed
+   * dates and have no calendar button.
+   */
+  calendar?: CalendarSource | undefined
   children?: ReactNode
 }) {
   const index = useMemo(
@@ -52,7 +63,11 @@ export function CatalogProvider(props: {
       createElement(
         ApplicationContext.Provider,
         { value: props.catalog.application },
-        props.children
+        createElement(
+          CalendarContext.Provider,
+          { value: props.calendar },
+          props.children
+        )
       )
     )
   )
@@ -78,6 +93,10 @@ export function PageTitle(props: { children?: string }) {
     props.children ? `${props.children} — ${name}` : name
   )
 }
+
+/** What loads the calendar of the date fields; не публічний API. */
+export const useCalendarSource = (): CalendarSource | undefined =>
+  useContext(CalendarContext)
 
 /** Пояс проєкту для дати з часом; не публічний API. */
 export function useTimeZone(): string {

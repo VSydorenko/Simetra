@@ -66,6 +66,8 @@ test("a client's contracts are a tab: create over the card, open, and leave with
       await page.setViewportSize({ width, height: 844 })
       await open()
       const description = page.locator('[data-field="description"]')
+      // Друге коло: картка пам'ятає вкладку з першого
+      await tab("Main").click()
       await description.fill(`Edited ${tag}`)
       await tab("Contracts").click()
       await expect(rows.first()).toContainText("Deal 000")
@@ -105,6 +107,17 @@ test("a client's contracts are a tab: create over the card, open, and leave with
       await question.getByRole("button", { name: "Leave" }).click()
       await expect(page).toHaveURL(/\/contracts\/[0-9a-f-]{36}$/)
       await expect(page.locator('[data-field="description"]')).toHaveValue(name)
+
+      // «Назад» і F5 вертають туди, де людина була
+      const contracts = async () => {
+        await expect(tab("Contracts")).toHaveAttribute("aria-selected", "true")
+        await expect(rows.first()).toContainText("Deal 000")
+      }
+      await page.goBack()
+      await contracts()
+      await page.reload()
+      await page.waitForSelector("html[data-hydrated]")
+      await contracts()
     }
     expect(errors).toEqual([])
   } finally {

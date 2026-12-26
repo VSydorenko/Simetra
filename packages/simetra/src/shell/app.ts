@@ -11,7 +11,11 @@ import {
   type ClientCatalog,
   type MetadataRef,
 } from "simetra/model"
-import { CatalogProvider, MessagesProvider } from "simetra/ui"
+import {
+  CatalogProvider,
+  MessagesProvider,
+  type CalendarSource,
+} from "simetra/ui"
 import { resolveTitle, type Translate } from "simetra/ui/model"
 
 /** An object of the catalog as routes take it (P4-D spec §6). */
@@ -49,6 +53,13 @@ export function entryOf(entity: EntityDescriptor): {
 export interface SimetraAppOptions {
   /** The text function of the application, before the platform texts and titles. */
   readonly translate?: Translate
+  /**
+   * The calendar of the date fields, loaded at the first press:
+   * `() => import("simetra/ui/calendar")`. It needs the packages
+   * `react-aria-components` and `@internationalized/date`; without it the
+   * fields take typed dates and have no calendar button.
+   */
+  readonly calendar?: CalendarSource
 }
 
 export interface SimetraApp {
@@ -81,7 +92,7 @@ export interface SimetraApp {
  */
 export function simetraApp(
   catalog: ClientCatalog,
-  { translate }: SimetraAppOptions = {}
+  { translate, calendar }: SimetraAppOptions = {}
 ): SimetraApp {
   const index = catalogIndex(
     catalog.objects,
@@ -121,7 +132,7 @@ export function simetraApp(
     Provider: (props) =>
       createElement(
         CatalogProvider,
-        { catalog },
+        { catalog, calendar },
         createElement(MessagesProvider, { locale, translate }, props.children)
       ),
   }

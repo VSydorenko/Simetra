@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { compositeIndexesSchema } from "./composite-index"
 import { localizedStringSchema } from "./localized-string"
-import { attributeSchema } from "./attribute"
+import { sectionAttributeSchema } from "./attribute"
 import {
   elementNameSchema,
   metadataIdSchema,
@@ -21,7 +21,7 @@ export const tabularSectionSchema = z
     }),
     standardAttributeOverrides: standardAttributeOverridesSchema,
     attributes: z
-      .array(attributeSchema)
+      .array(sectionAttributeSchema)
       .default([])
       .meta({ description: "Attributes of the section rows." }),
     indexes: compositeIndexesSchema.meta({

@@ -116,6 +116,12 @@ export const en = {
   "lines.mineDrops": "Lines you do not have will be removed:",
   "lines.mineBlocked":
     "Your lines cannot be kept: the server has a value this version of the app does not know. Reload the page.",
+  "totals.lines": "Lines",
+  "totals.sum": "Total",
+  "totals.refused": "a number is unfinished or was not accepted",
+  "totals.unreadable": "a value is not a number",
+  "totals.unknownValue":
+    "this version of the app does not know one of the values",
   "ref.noMatches": "Nothing found",
   "ref.part": "Not all matches are shown: refine the text",
   "ref.partOrPick":
@@ -215,7 +221,16 @@ export const en = {
   "value.notSelected": "Not selected",
   "value.notInSlice": "Not shown in this slice",
   "value.dateUnfinished":
-    "The date you entered is not finished, so it was not taken. If the field shows a whole date, that is the previous value. Finish the date or clear the field.",
+    "The date is not finished. Finish it or clear the field.",
+  "value.dateNonexistent": "There is no such day or time.",
+  "value.dayHint": "YYYY-MM-DD",
+  "value.clockHint": "hh:mm",
+  "calendar.open": "Open the calendar",
+  "calendar.key": "Alt+Down arrow opens the calendar.",
+  "calendar.label": "Calendar",
+  "calendar.previous": "Previous month",
+  "calendar.next": "Next month",
+  "calendar.failed": "The calendar could not be loaded.",
   "value.timeNonexistent":
     "There is no such time: the clock was set forward and skipped it. Enter another time.",
   "value.unknown": "Unknown to this version, reload the page",
@@ -454,6 +469,11 @@ export const uk: Record<MessageKey, string> = {
   "lines.mineDrops": "Рядки, яких у вас немає, буде видалено:",
   "lines.mineBlocked":
     "Лишити ваші рядки не можна: на сервері є значення, якого ця версія застосунку не знає. Перезавантажте сторінку.",
+  "totals.lines": "Рядків",
+  "totals.sum": "Разом",
+  "totals.refused": "є недописане або неприйняте число",
+  "totals.unreadable": "є значення, яке не є числом",
+  "totals.unknownValue": "є значення, якого ця версія застосунку не знає",
   "ref.noMatches": "Нічого не знайдено",
   "ref.part": "Показано не всі збіги: уточніть текст",
   "ref.partOrPick":
@@ -551,8 +571,16 @@ export const uk: Record<MessageKey, string> = {
   "value.no": "Ні",
   "value.notSelected": "Не вибрано",
   "value.notInSlice": "Не показується в зрізі",
-  "value.dateUnfinished":
-    "Введену дату не дописано, тож її не прийнято. Якщо в полі повна дата, це попереднє значення. Допишіть дату або очистьте поле.",
+  "value.dateUnfinished": "Дату не дописано. Допишіть її або очистьте поле.",
+  "value.dateNonexistent": "Такого дня чи часу немає.",
+  "value.dayHint": "ДД.ММ.РРРР",
+  "value.clockHint": "гг:хх",
+  "calendar.open": "Відкрити календар",
+  "calendar.key": "Alt+стрілка вниз відкриває календар.",
+  "calendar.label": "Календар",
+  "calendar.previous": "Попередній місяць",
+  "calendar.next": "Наступний місяць",
+  "calendar.failed": "Календар не завантажився.",
   "value.timeNonexistent":
     "Такого часу немає: годинник перевели вперед, і він його пропустив. Введіть інший час.",
   "value.unknown": "Невідоме цій версії, оновіть сторінку",

@@ -32,6 +32,7 @@ export const SCHEMA_RULES = [
   "attribute.load-not-allowed",
   "attribute.max-bytes-not-allowed",
   "attribute.choice-not-allowed",
+  "attribute.total-type",
   "choice.attribute-type",
   "type.bound-type",
   "type.bound-conflict",

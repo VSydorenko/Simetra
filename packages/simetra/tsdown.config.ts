@@ -15,6 +15,7 @@ export default defineConfig({
     "data/centrifugo/index": "src/data/centrifugo/index.ts",
     "ui/index": "src/ui/index.ts",
     "ui/model/index": "src/ui/model/index.ts",
+    "ui/calendar/index": "src/ui/calendar/index.ts",
     "shell/index": "src/shell/index.ts",
     "shell/mcp/index": "src/shell/mcp/index.ts",
     "shell/agent-oauth/index": "src/shell/agent-oauth/index.ts",

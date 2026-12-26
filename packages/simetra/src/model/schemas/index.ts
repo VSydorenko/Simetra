@@ -86,6 +86,7 @@ export {
 } from "./element-id"
 export {
   LOGICAL_TYPES,
+  NUMERIC_TYPES,
   UUID_TEXT,
   valueTypeShape,
   refineValueType,
@@ -93,6 +94,7 @@ export {
   defaultMayRepeat,
   defaultViolatesValueChecks,
   violatedBound,
+  sumDecimals,
   type NumberBound,
   isDate,
   isDateTime,

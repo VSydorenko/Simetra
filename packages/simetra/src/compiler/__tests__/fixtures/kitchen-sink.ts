@@ -29,7 +29,10 @@ const ref = (kind: string, name: string) => ({ kind, name })
  * Повний набір полів реквізиту: кожен тип з його параметрами — окремим
  * елементом, бо `length`, `precision` і цілі `Ref` взаємно виключні.
  */
-function attributes(prefix: string, { register = false } = {}) {
+function attributes(
+  prefix: string,
+  { register = false, section = false } = {}
+) {
   const common = (name: string, physicalName: string) => ({
     id: id(),
     name,
@@ -71,6 +74,8 @@ function attributes(prefix: string, { register = false } = {}) {
       defaultValue: 0,
       nonNegative: true,
       maxValue: "1000000",
+      // `total` поза ТЧ схема відхиляє як невідомий ключ.
+      ...(section ? { total: true as const } : {}),
     },
     // Носій прав (`access` товару й документа): правило лінивого носія читає
     // його `load`. `"lazy"` тут — помилка і в носії, і в ТЧ; реквізит регістра
@@ -450,7 +455,7 @@ export function kitchenSink(): Map<string, string> {
         physicalName: "item_barcodes",
         title: text("barcodes"),
         standardAttributeOverrides: overrides("lineNumber"),
-        attributes: attributes("barcode"),
+        attributes: attributes("barcode", { section: true }),
         indexes: [
           { attributes: ["barcodeSku", { name: "lineNumber", order: "desc" }] },
         ],
@@ -590,7 +595,7 @@ export function kitchenSink(): Map<string, string> {
             precision: 15,
             scale: 3,
           },
-          ...attributes("goods"),
+          ...attributes("goods", { section: true }),
         ],
         indexes: [{ attributes: ["item", { name: "qty", order: "desc" }] }],
       },
