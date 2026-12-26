@@ -5,6 +5,7 @@ import {
   useRef,
   type ReactElement,
 } from "react"
+import type { FormController } from "simetra/ui/model"
 import { useCatalogEntry } from "../catalog"
 import { useTexts } from "../messages"
 import { useNavigation, type NavigationAdapter } from "../navigation"
@@ -17,9 +18,10 @@ export interface NewCardWindowProps
     Pick<HostNewCardProps, "object" | "initial" | "scope">,
     Pick<DialogProps, "onClose" | "finalFocus"> {
   /**
-   * The record is created and its row is read: its key, at most once and never
-   * after `onClose`, also when a close waited for the save. The owner stops
-   * rendering the window.
+   * The key of the created record, once its row is read; a window closed after
+   * the server confirmed the create gives it too, instead of `onClose` and
+   * without waiting for the read. At most once and never after `onClose`. The
+   * owner stops rendering the window.
    */
   onCreated(this: void, key: string): void
 }
@@ -53,20 +55,40 @@ export function NewCardWindow(props: NewCardWindowProps): ReactElement {
     },
     [object, outer]
   )
+  const form = useRef<FormController | null>(null)
+  /**
+   * Запис уже є: закрите без ключа вікно лишило б поле з «не вибрано», і людина
+   * створила б той самий запис удруге. Чи він є, каже сама форма: стадія
+   * «перевірка» буває й за невідомої долі.
+   */
+  const giveCreated = () => {
+    const key = form.current?.getState().key
+    if (over.current || key === undefined) return
+    over.current = true
+    latest.current.onCreated(key)
+  }
   return createElement(
     HostWindow,
     {
       label: title(`catalog.${object}`, entry.title, entry.name),
       onClose() {
+        giveCreated()
+        if (over.current) return
         over.current = true
         onClose()
       },
       finalFocus,
       openCard,
-      // Запис уже є: закрите тут вікно не віддало б його ключа, і людина
-      // створила б той самий запис удруге.
-      staysOnceSaved: true,
+      // Без ключа (його дає сервер, а відповідь загубилась) вікно лишається й
+      // каже, що запис створено.
+      onSaved: giveCreated,
     },
-    createElement(HostNewCard, { object, initial, scope, inWindow: true })
+    createElement(HostNewCard, {
+      object,
+      initial,
+      scope,
+      inWindow: true,
+      formRef: form,
+    })
   )
 }

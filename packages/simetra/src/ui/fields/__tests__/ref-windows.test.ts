@@ -732,6 +732,106 @@ describe("новий запис", () => {
   })
 })
 
+describe("запис створено, а вікно закривають", () => {
+  it("читання ще в дорозі — створене в полі", async () => {
+    const o = await opened()
+    await type(field("contract"), "New")
+    await act_(`${CREATE} «New»`)
+    o.fake.hold = (read) => read.object === CONTRACT
+    await click(button(top(), en["action.save"]))
+    expect(dialogs()).toHaveLength(1)
+    act(pressEscape)
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) act(() => o.fake.take().answer())
+    await flush()
+    expect(dialogs()).toHaveLength(0)
+    expect(refusalOf(field("contract"))).toBeUndefined()
+    await click(button(doc(), en["action.save"]))
+    expect(o.created()).toHaveLength(1)
+    expect(o.saved().contract).toBe(o.created()[0]!.id)
+  })
+
+  it("літеру набрано, доки запис їхав, — створене в полі, правки немає", async () => {
+    const o = await opened()
+    await type(field("contract"), "New")
+    await act_(`${CREATE} «New»`)
+    o.wire.hold = true
+    await click(button(top(), en["action.save"]))
+    fireEvent.change(inTop("title"), { target: { value: "Newer" } })
+    o.wire.hold = false
+    await act(async () => o.wire.release())
+    await flush()
+    act(pressEscape)
+    act(confirmDiscard)
+    await flush()
+    expect(dialogs()).toHaveLength(0)
+    expect(field("contract").value).toBe("New")
+    expect(refusalOf(field("contract"))).toBeUndefined()
+  })
+})
+
+describe("нижнє вікно зберіглось, а над ним — друге з введеним", () => {
+  /** Two windows; the save of the lower one has just succeeded. */
+  const saved = async (whileSaving = () => {}) => {
+    const o = await opened()
+    await type(field("contract"), "New")
+    await act_(`${CREATE} «New»`)
+    o.wire.hold = true
+    await click(button(top(), en["action.save"]))
+    whileSaving()
+    await open(inTop("client"))
+    await act_(CREATE)
+    fireEvent.change(inTop("title"), { target: { value: "Upper" } })
+    o.wire.hold = false
+    await act(async () => o.wire.release())
+    await flush()
+    expect(o.created()).toHaveLength(1)
+    return o
+  }
+  const untouched = () => {
+    expect(dialogs()).toHaveLength(2)
+    expect(inTop("title").value).toBe("Upper")
+    expect(askedQuestion()).toBeNull()
+  }
+
+  it("верхнє стоїть, питання немає; закрите верхнє віддає ключ нижнього", async () => {
+    await saved()
+    untouched()
+    act(pressEscape)
+    act(confirmDiscard)
+    await flush()
+    expect(dialogs()).toHaveLength(0)
+    expect(field("contract").value).toBe("New")
+    expect(refusalOf(field("contract"))).toBeUndefined()
+  })
+
+  it("закриття нижнього, яке чекало збереження, верхнього теж не прибирає", async () => {
+    await saved(() => act(pressEscape))
+    untouched()
+    act(pressEscape)
+    act(confirmDiscard)
+    await flush()
+    expect(dialogs()).toHaveLength(0)
+    expect(field("contract").value).toBe("New")
+  })
+
+  it("створене верхнім — правка нижнього: воно лишається, а ключ віддає його закриття", async () => {
+    const o = await saved()
+    await click(button(top(), en["action.save"]))
+    expect(o.created()).toHaveLength(2)
+    expect(dialogs()).toHaveLength(1)
+    expect(inTop("client").value).toBe("Upper")
+    expect(field("contract").value).toBe("New")
+    act(pressEscape)
+    act(confirmDiscard)
+    await flush()
+    expect(dialogs()).toHaveLength(0)
+    expect(refusalOf(field("contract"))).toBeUndefined()
+    await click(button(doc(), en["action.save"]))
+    expect(o.saved().contract).toBe(o.created()[0]!.id)
+  })
+})
+
 describe("рядки документа", () => {
   it("вибране стає лише в той рядок, з якого відкрито вікно", async () => {
     const o = await opened({ lines: [21, 21, 21] })

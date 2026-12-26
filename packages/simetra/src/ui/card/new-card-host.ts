@@ -2,11 +2,13 @@ import {
   createElement,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactElement,
+  type RefObject,
 } from "react"
 import {
   useCardReaders,
@@ -15,7 +17,11 @@ import {
   type CardReaders,
 } from "simetra/data/react"
 import { scopeFieldOf, type CatalogEntry } from "simetra/model"
-import { draftOwner, type FormState } from "simetra/ui/model"
+import {
+  draftOwner,
+  type FormController,
+  type FormState,
+} from "simetra/ui/model"
 import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, rowScopeOf } from "../fields"
 import { useTexts } from "../messages"
@@ -51,6 +57,8 @@ export interface HostNewCardProps extends NewCardHostProps {
   scope?: string | undefined
   /** The card of the saved record does not come in the place of the form. */
   inWindow?: boolean
+  /** Gets the form while it stands: the window asks it for the key at a close. */
+  formRef?: RefObject<FormController | null>
 }
 
 /**
@@ -126,6 +134,7 @@ export function HostNewCard(props: HostNewCardProps): ReactElement {
     onReopen: setChosen,
     initial: props.initial,
     inWindow: props.inWindow === true,
+    formRef: props.formRef,
   })
 }
 
@@ -208,15 +217,17 @@ function NewCard(props: {
   onReopen(scope: string | undefined): void
   initial: InitialValues | undefined
   inWindow: boolean
+  formRef: HostNewCardProps["formRef"]
 }): ReactElement {
   const { object, entry, scope, selected, open, onReopen } = props
-  const { initial, inWindow } = props
+  const { initial, inWindow, formRef } = props
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const { state, form } = useNewCardForm({
     ...{ object, entry, scope, initial, query, open },
   })
+  useImperativeHandle(formRef, () => form, [form])
   // Доки ключа немає, читати нічого.
   const card = useRow({ object, id: state.key ?? null, ...query })
 

@@ -113,7 +113,7 @@ describe("ключ створеного", () => {
     expect(o.onCreated.mock.calls).toEqual([[lastId(o)]])
   })
 
-  it("створене прочитати не можна — ключа немає", async () => {
+  it("створене прочитати не можна — ключ іде лише із закриттям", async () => {
     const o = await inWindow()
     type(o, "title", "first")
     const { run } = o
@@ -125,6 +125,9 @@ describe("ключ створеного", () => {
     await save(o)
     expect(o.stage()).toBe("final")
     expect(o.onCreated).not.toHaveBeenCalled()
+    act(pressEscape)
+    expect(o.onCreated.mock.calls).toEqual([[lastId(o)]])
+    expect(o.onClose).not.toHaveBeenCalled()
   })
 
   it("Esc під час збереження чекає його: ключ іде раз, а вікно закриває власник", async () => {
@@ -162,6 +165,23 @@ describe("ключ створеного", () => {
     act(confirmDiscard)
     expect(o.onClose).toHaveBeenCalledTimes(1)
     expect(o.onCreated).not.toHaveBeenCalled()
+  })
+
+  it("Esc під час збереження: рядок записано — ключ іде, читання не чекає", async () => {
+    const o = await inWindow()
+    type(o, "title", "first")
+    o.wire.hold = true
+    o.fake.hold = isCard
+    click(o, "action.save")
+    await flush()
+    act(pressEscape)
+    expect(o.onCreated).not.toHaveBeenCalled()
+    o.wire.hold = false
+    act(() => o.wire.release())
+    await flush()
+    expect(o.stage()).toBe("checking")
+    expect(o.onCreated.mock.calls).toEqual([[lastId(o)]])
+    expect(o.onClose).not.toHaveBeenCalled()
   })
 
   it("вікна вже немає — пізня відповідь ключа не дає", async () => {
@@ -248,6 +268,58 @@ describe("ключ створеного", () => {
 })
 
 describe("закриття", () => {
+  it.each(CLOSE_WAYS)(
+    "%s: рядок записано, а читання в дорозі — ключ іде раз",
+    async (_, close) => {
+      const o = await inWindow()
+      type(o, "title", "first")
+      o.fake.hold = isCard
+      await save(o)
+      expect(o.stage()).toBe("checking")
+      act(close)
+      expect(askedQuestion()).toBeNull()
+      expect(o.onCreated.mock.calls).toEqual([[lastId(o)]])
+      o.fake.hold = undefined
+      while (o.fake.pending.length > 0) act(() => o.fake.take(isCard).answer())
+      await flush()
+      act(pressEscape)
+      expect(o.onCreated).toHaveBeenCalledTimes(1)
+      expect(o.onClose).not.toHaveBeenCalled()
+    }
+  )
+
+  it("набране, доки запис їхав: згода втрачає правку, а не створений запис", async () => {
+    const o = await inWindow()
+    type(o, "title", "first")
+    o.wire.hold = true
+    click(o, "action.save")
+    await flush()
+    type(o, "title", "later")
+    o.wire.hold = false
+    act(() => o.wire.release())
+    await flush()
+    expect(o.onCreated).not.toHaveBeenCalled()
+    act(pressEscape)
+    expect(askedQuestion()).not.toBeNull()
+    expect(o.onCreated).not.toHaveBeenCalled()
+    act(confirmDiscard)
+    expect(o.onCreated.mock.calls).toEqual([[lastId(o)]])
+    expect(o.onClose).not.toHaveBeenCalled()
+  })
+
+  it("доля невідома: згода закриває без ключа", async () => {
+    const o = await inWindow()
+    type(o, "title", "first")
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await save(o)
+    expect(o.stage()).toBe("checking")
+    act(pressEscape)
+    act(confirmDiscard)
+    expect(o.onClose).toHaveBeenCalledTimes(1)
+    expect(o.onCreated).not.toHaveBeenCalled()
+  })
+
   it.each(CLOSE_WAYS)(
     "%s: незаймана форма з початковими значеннями йде без питання",
     async (_, close) => {
