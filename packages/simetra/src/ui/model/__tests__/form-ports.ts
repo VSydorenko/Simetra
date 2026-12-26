@@ -77,7 +77,6 @@ export function fakeReader() {
   let full = false
   const listeners = new Set<() => void>()
   return {
-    object: "Catalog.Task",
     getSnapshot: () => now,
     subscribe(listener: () => void) {
       if (full) throw new DataError("data.views-limit", what`full`)

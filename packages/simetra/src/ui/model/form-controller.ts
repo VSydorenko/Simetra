@@ -48,10 +48,7 @@ import { postingFacts, type PostingColumns } from "./posting"
 type Snapshot = ReturnType<FormReader["getSnapshot"]>
 
 /** What a form reads: a `cardReader` of `simetra/data` for the same row. */
-export type FormReader = Pick<
-  CardReader,
-  "object" | "getSnapshot" | "subscribe" | "now"
->
+export type FormReader = Pick<CardReader, "getSnapshot" | "subscribe" | "now">
 
 /** The base of a save: pass both on, a number is comparable only within its epoch. */
 export interface FormBase {
