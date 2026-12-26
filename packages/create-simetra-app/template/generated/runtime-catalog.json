@@ -57,6 +57,10 @@
       "kind": "AccumulationRegister",
       "name": "Stock",
       "kindLabel": "stock",
+      "title": {
+        "uk": "Залишки товарів",
+        "en": "Stock"
+      },
       "registerType": "Balance",
       "fields": [
         {
@@ -3218,8 +3222,7 @@
           "right": "post"
         },
         "unpost": {
-          "right": "unpost",
-          "reopen": true
+          "right": "unpost"
         }
       },
       "kernelHash": "7113129331579a4c9e0da27271b15de326d8d53fd201714fbb5c4d01af520874",
@@ -3708,8 +3711,7 @@
           "right": "post"
         },
         "unpost": {
-          "right": "unpost",
-          "reopen": true
+          "right": "unpost"
         }
       },
       "kernelHash": "c1666b78e605b58f0370f535cb6f6ef483c10e246639abdef3eb6a073547c96c",
