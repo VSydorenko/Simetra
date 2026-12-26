@@ -251,7 +251,9 @@ gives a member. Both get an id from `fix` and have no physical name.
 A set has the same `include` and `grants`, without `assignedOn` and without
 `deny`. A role also takes `fullAccess`, `order`, `assignable`, `maxHolders`,
 `rootCreator` and `sourceKeys` (`[{ "source": "<assignment source>", "key": "<key>" }]`,
-the role's key in an adopted assignment table of the same level).
+the role's key in an adopted assignment table of the same level). `fullAccess`
+and `deny` exclude each other (`rights.full-access-deny`): list the grants
+instead, or deny in the delta of a custom role.
 
 **Levels** (`assignedOn`) decide which objects a role's grants may touch:
 

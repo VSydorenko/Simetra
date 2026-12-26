@@ -15,6 +15,8 @@ body {
   padding: calc(var(--spacing) * 2) var(--spacing-page-x);
   font-family: var(--font-sans);
   font-size: var(--text-base);
+  /* Рядок меню з самих посилань: без сталої висоти підміна шрифту зсуває екран */
+  line-height: var(--leading-text);
 }
 
 .app-page {

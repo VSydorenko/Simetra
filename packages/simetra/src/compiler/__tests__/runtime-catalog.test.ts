@@ -374,6 +374,18 @@ describe("buildRuntimeCatalog", () => {
     expect(attributeOf("Bulletin", "deletionMark").title).toEqual({
       en: "Withdrawn",
     })
+    // Без перевизначення — назва реєстру виду, у шапці й у стандартній колонці
+    // табличної частини.
+    expect(attributeOf("Bulletin", "createdAt").title).toEqual({
+      uk: "Дата створення",
+      en: "Created at",
+    })
+    expect(
+      objectOf("OrgRoles")
+        .tabularSections.flatMap((s) => s.attributes)
+        .filter((a) => a.title === undefined && a.service !== true)
+        .map((a) => a.name)
+    ).toEqual([])
     // Без міток у метаданих ключа немає, а не `undefined`.
     expect("title" in attributeOf("Bulletin", "status")).toBe(false)
     expect("title" in objectOf("Ticket")).toBe(false)

@@ -21,9 +21,11 @@ import {
   PROJECT_LEAD_ID,
   REGION_FILE,
   ROLE_FILE,
+  SET_FILE,
   USERS_FILE,
   adoptedMembership,
   compileRights,
+  deny,
   globalGrantsSource,
   grant,
   grantAll,
@@ -31,6 +33,8 @@ import {
   grantsSource,
   membersSource,
   objects,
+  refAttribute,
+  regionDimension,
   singleTenantRights,
   systemCatalog,
   teamScopeKind,
@@ -40,7 +44,7 @@ import {
 } from "./fixtures/rights"
 import { uuid } from "./helpers"
 import { rightsLevelOf } from "../rights/system-catalogs"
-import { expandedProjection } from "../rights/functions"
+import { expandedProjection, rightsDomainRows } from "../rights/functions"
 
 /** Роль `OrgMember` лише з власними грантами, без включень. */
 const member = (...grants: unknown[]): Layer => ({
@@ -224,6 +228,98 @@ describe("system rights catalogs", () => {
     expect(full).toEqual(["OrgRoleAssignments", "OrgRoles"])
   })
 
+  // Перевірка `administerRights` обсягу не читає (`administerRightsArm`), тож
+  // вужчий за `any` обсяг діяв би в ній як `any`. Довідники тут мають власність
+  // і вимір: без них вужчого обсягу немає й без факту ролі.
+  const narrowable: Layer = {
+    [PROJECT_FILE]: { accessDimensions: [regionDimension()] },
+    ...Object.fromEntries(
+      [ORG_ROLES_FILE, ORG_ASSIGNMENTS_FILE].map((file, index) => [
+        file,
+        {
+          trackAuthor: true,
+          ownership: ["createdBy"],
+          access: [{ attribute: "region", dimension: "region" }],
+          attributes: [
+            refAttribute(6240 + index, "region", "region_id", {
+              kind: "Catalog",
+              name: "Region",
+            }),
+          ],
+        },
+      ])
+    ),
+  }
+
+  it.each(
+    ["OrgRoles", "OrgRoleAssignments"].flatMap((name) =>
+      [
+        { extent: "own", named: "own" },
+        { extent: { dimension: "region" }, named: "region" },
+      ].map((e) => ({ name, ...e }))
+    )
+  )("$name refuses the extent $named", async ({ name, extent, named }) => {
+    const narrow = [
+      grant(objects(["Catalog", name]), ["read", "administerRights"], extent),
+    ]
+    for (const [file, layer] of [
+      [ROLE_FILE("OrgMember"), member(...narrow)],
+      [
+        SET_FILE("TaskReaders"),
+        { [SET_FILE("TaskReaders")]: { grants: narrow } },
+      ],
+    ] as const) {
+      const result = await compileRights(withRoles(narrowable, layer))
+      expect(
+        result.diagnostics
+          .filter((d) => d.severity === "error")
+          .map(({ code, file, pointer, params }) => ({
+            code,
+            file,
+            pointer,
+            params,
+          }))
+      ).toEqual([
+        {
+          code: "rights.extent-unsupported",
+          file,
+          pointer: "/grants/0/grant/extent",
+          params: { object: name, extent: named, roleExtents: "any" },
+        },
+      ])
+    }
+  })
+
+  it("the delta domain of the rights catalogs has the any extent only", async () => {
+    const model = await compiled(narrowable)
+    const domain = rightsDomainRows(model.contracts)
+      .filter((row) => row.roleId === ORG_ADMIN_ID)
+      .filter((row) => /^org_role/.test(row.object))
+      .map((row) => [row.object, row.action, row.extent])
+      .sort()
+    expect(domain).toEqual([
+      ["org_role_assignments", "administerRights", "any"],
+      ["org_role_assignments", "read", "any"],
+      ["org_roles", "administerRights", "any"],
+      ["org_roles", "read", "any"],
+    ])
+  })
+
+  it("deny at any leaves no dimension row of a rights catalog", async () => {
+    const catalogs = objects(
+      ["Catalog", "OrgRoles"],
+      ["Catalog", "OrgRoleAssignments"]
+    )
+    const actions = ["read", "administerRights"]
+    const rowsOf = async (...grants: unknown[]) =>
+      (await compiled(narrowable, member(...grants))).contracts.rightsProjection
+        .filter((r) => [ORG_ROLES_ID, ORG_ASSIGNMENTS_ID].includes(r.objectId))
+        .map((r) => r.extent)
+    const granted = grant(catalogs, actions, "any")
+    expect(await rowsOf(granted)).toEqual(["any", "any", "any", "any"])
+    expect(await rowsOf(granted, deny(catalogs, actions, "any"))).toEqual([])
+  })
+
   it("rejects administerRights as a withAction selector", async () => {
     const result = await compileRights(
       withRoles(
@@ -290,42 +386,37 @@ describe("system rights catalogs", () => {
   // Контейнерний рівень — не рівень довідника: контейнерні призначення лише
   // лежать у довіднику виду скоупу контейнера
   // (`docs/architecture/rights-administration.md` «Системні об'єкти прав»).
-  // «Кожен користувач» має лише вужчі обсяги, тож глобальні «Ролі» отримують
-  // власність.
+  // «Кожного користувача» тут немає: він має лише вужчі обсяги, а їх довідник
+  // прав не підтримує, тож відмова приходить раніше за рівень.
   it.each([
-    { role: "Support", target: "GlobalRoles", extent: "any" },
-    { role: "Support", target: "OrgRoles", extent: "any" },
-    { role: "Everyone", target: "GlobalRoles", extent: "own" },
-    { role: "ProjectLead", target: "GlobalRoleAssignments", extent: "any" },
-    { role: "ProjectLead", target: "OrgRoleAssignments", extent: "any" },
-  ])(
-    "$role reads $target only on its own level",
-    async ({ role, target, extent }) => {
-      const result = await compileRights(
-        withRoles({
-          [GLOBAL_ROLES_FILE]: { trackAuthor: true, ownership: ["createdBy"] },
-          [ROLE_FILE(role)]: {
-            grants: [grant(objects(["Catalog", target]), ["read"], extent)],
-          },
-        })
-      )
-      const errors = result.diagnostics
-        .filter((d) => d.severity === "error")
-        .map(({ code, file, pointer }) => ({ code, file, pointer }))
-      // Глобальна роль на глобальних «Ролях» — свій рівень, без помилки.
-      expect(errors).toEqual(
-        role === "Support" && target === "GlobalRoles"
-          ? []
-          : [
-              {
-                code: "rights.grant-level",
-                file: ROLE_FILE(role),
-                pointer: "/grants/0/grant/actions/0",
-              },
-            ]
-      )
-    }
-  )
+    { role: "Support", target: "GlobalRoles" },
+    { role: "Support", target: "OrgRoles" },
+    { role: "ProjectLead", target: "GlobalRoleAssignments" },
+    { role: "ProjectLead", target: "OrgRoleAssignments" },
+  ])("$role reads $target only on its own level", async ({ role, target }) => {
+    const result = await compileRights(
+      withRoles({
+        [ROLE_FILE(role)]: {
+          grants: [grant(objects(["Catalog", target]), ["read"], "any")],
+        },
+      })
+    )
+    const errors = result.diagnostics
+      .filter((d) => d.severity === "error")
+      .map(({ code, file, pointer }) => ({ code, file, pointer }))
+    // Глобальна роль на глобальних «Ролях» — свій рівень, без помилки.
+    expect(errors).toEqual(
+      role === "Support" && target === "GlobalRoles"
+        ? []
+        : [
+            {
+              code: "rights.grant-level",
+              file: ROLE_FILE(role),
+              pointer: "/grants/0/grant/actions/0",
+            },
+          ]
+    )
+  })
 
   it("keeps generated constraint names of a long catalog within 63 bytes", async () => {
     const long = (base: string) => base.padEnd(60, "x")

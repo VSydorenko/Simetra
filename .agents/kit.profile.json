@@ -3,8 +3,7 @@
     "base": "main",
     "mergeMethod": "merge",
     "waitTimeout": 3600,
-    "land": "approved",
-    "manualWorkflows": ["Model search"]
+    "land": "approved"
   },
   "tests": {
     "default": "unit",
@@ -103,10 +102,10 @@
     "fullJobs": ["test", "db", "packaging", "windows-init", "host-template"],
     "docsOnly": {
       "skipJobs": ["test", "db", "packaging", "windows-init", "host-template"],
-      "docs": ["docs/**", "**/*.md", ".claude/skills/**"]
+      "docs": ["docs/**", "**/*.md", ".agents/**", ".claude/skills/**"]
     }
   },
   "kit": {
-    "version": "0.37.0"
+    "version": "0.42.0"
   }
 }

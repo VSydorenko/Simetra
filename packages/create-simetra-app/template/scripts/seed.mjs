@@ -1,5 +1,6 @@
 // Дані розробника: `Country` і `Client` у заданій кількості (типово 250 —
-// дві повні сторінки по 100 і неповна). Пише від `simetra_owner` напряму в
+// дві повні сторінки по 100 і неповна) та кілька `Product`. Залишку немає:
+// його робить проведена прибуткова, а не рядок у таблиці регістра. Пише від `simetra_owner` напряму в
 // таблиці виду, повз рантайм: сід — інструмент бази розробника, а не команда.
 // Запуск: `node scripts/seed.mjs [кількість] [owner-uuid]`; без власника рядки
 // `Client` без `owner`, і роль з обсягом `own` їх не бачить.
@@ -9,7 +10,9 @@ import { fileURLToPath } from "node:url"
 import pg from "pg"
 import { runSimetra } from "./run-process.mjs"
 
-/** Рядки `Country` і `Client`; `code` — унікальний `varchar(9)`. */
+const PRODUCTS = 5
+
+/** Рядки `Country`, `Client` і `Product 1…5`; `code` — унікальний `varchar(9)`. */
 export async function seed(client, { count, owner }) {
   const countries = []
   for (let i = 0; i < count; i++) {
@@ -30,6 +33,11 @@ export async function seed(client, { count, owner }) {
         countries[i % countries.length],
         owner ?? null,
       ]
+    )
+  for (let i = 1; i <= PRODUCTS; i++)
+    await client.query(
+      "INSERT INTO app.product (id, code, description) VALUES ($1, $2, $3)",
+      [randomUUID(), `P${String(i).padStart(8, "0")}`, `Product ${i}`]
     )
 }
 
@@ -71,7 +79,9 @@ if (invokedAsCommand()) {
     await client.query("BEGIN")
     await seed(client, { count, owner })
     await client.query("COMMIT")
-    console.log(`seeded ${count} Country and ${count} Client rows`)
+    console.log(
+      `seeded ${count} Country, ${count} Client and ${PRODUCTS} Product rows`
+    )
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {})
     console.error(error instanceof Error ? error.message : String(error))
