@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement, useEffect } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { en } from "simetra/ui/model"
+import { failedWrite } from "../../../data/__tests__/support"
 import {
   S,
   TASK,
@@ -126,7 +127,7 @@ describe("ключ створеного", () => {
     expect(o.onCreated).not.toHaveBeenCalled()
   })
 
-  it("Esc під час збереження чекає його, закриває раз, і ключа вже немає", async () => {
+  it("Esc під час збереження чекає його: ключ іде раз, а вікно закриває власник", async () => {
     const o = await inWindow()
     type(o, "title", "first")
     o.wire.hold = true
@@ -138,9 +139,27 @@ describe("ключ створеного", () => {
     o.wire.hold = false
     act(() => o.wire.release())
     await flush()
-    // Форма дочитала рядок, бо власник вікна ще не прибрав: етапу нового
-    // запису в неї вже немає.
-    expect(o.stage()).toBeUndefined()
+    expect(o.onCreated.mock.calls).toEqual([[lastId(o)]])
+    expect(o.onClose).not.toHaveBeenCalled()
+  })
+
+  it("Esc під час збереження, а сервер відмовив: питання, і закриває лише згода", async () => {
+    const o = await inWindow()
+    type(o, "title", "first")
+    o.wire.hold = true
+    click(o, "action.save")
+    await flush()
+    act(pressEscape)
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    o.wire.hold = false
+    act(() => o.wire.release())
+    await flush()
+    expect(askedQuestion()).not.toBeNull()
+    expect(o.input("title")!.value).toBe("first")
+    expect(o.onClose).not.toHaveBeenCalled()
+    act(confirmDiscard)
     expect(o.onClose).toHaveBeenCalledTimes(1)
     expect(o.onCreated).not.toHaveBeenCalled()
   })

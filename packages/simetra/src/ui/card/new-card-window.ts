@@ -18,7 +18,8 @@ export interface NewCardWindowProps
     Pick<DialogProps, "onClose" | "finalFocus"> {
   /**
    * The record is created and its row is read: its key, at most once and never
-   * after `onClose`. The owner stops rendering the window.
+   * after `onClose`, also when a close waited for the save. The owner stops
+   * rendering the window.
    */
   onCreated(this: void, key: string): void
 }
@@ -62,6 +63,9 @@ export function NewCardWindow(props: NewCardWindowProps): ReactElement {
       },
       finalFocus,
       openCard,
+      // Запис уже є: закрите тут вікно не віддало б його ключа, і людина
+      // створила б той самий запис удруге.
+      staysOnceSaved: true,
     },
     createElement(HostNewCard, { object, initial, scope, inWindow: true })
   )
