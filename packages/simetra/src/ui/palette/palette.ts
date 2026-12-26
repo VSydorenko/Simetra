@@ -9,6 +9,7 @@ import {
 } from "react"
 import { useCatalogIndex } from "../catalog"
 import { useSingularTitles } from "../card/record-heading"
+import { useFoundByText } from "../fields/found-by-text"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import {
@@ -97,6 +98,7 @@ function OpenPalette(
   const { byRef } = useCatalogIndex()
   const recordTitle = useRecordTitle()
   const singular = useSingularTitles()
+  const foundByText = useFoundByText()
   const creates = useOfferedCreates(objects)
   const [typed, setTyped] = useState("")
   const text = typed.trim()
@@ -110,15 +112,13 @@ function OpenPalette(
     text
   )
 
-  const created = creates.map(
-    ({ object, title, reason, create }): PaletteItem => ({
-      id: `create:${object}`,
-      title: `${message("action.create")}: ${title}`,
-      icon: Plus,
-      disabled: reason,
-      run: create,
-    })
-  )
+  const created = creates.map(({ id, title, reason, create }): PaletteItem => ({
+    id: `create:${id}`,
+    title: `${message("action.create")}: ${title}`,
+    icon: Plus,
+    disabled: reason,
+    run: create,
+  }))
   const records = matches.found.flatMap(({ target, row }): PaletteItem[] => {
     const title = recordTitle(row, target.entry)
     return title === undefined
@@ -127,7 +127,9 @@ function OpenPalette(
           {
             id: `record:${target.object}:${row.key}`,
             title,
-            note: singular(target.entry),
+            note: [foundByText(target.entry, text)(row), singular(target.entry)]
+              .filter((one) => one !== undefined)
+              .join(" · "),
             icon: target.icon,
             run: () => target.openCard?.(row.key),
           },
@@ -142,21 +144,12 @@ function OpenPalette(
               openList !== undefined && entry.search !== undefined
           )
           .slice(0, LISTS_MAX)
-  const isInside = searchable.some(
-    ({ entry }) => entry.search?.mode === "contains"
-  )
-  const lists = searchable.map(
-    ({ object, title, entry, openList }): PaletteItem => ({
-      id: `list:${object}`,
-      title: `${message("palette.searchFor")} «${text}» ${message("palette.inList")}: ${title}`,
-      note:
-        entry.search?.mode === "contains"
-          ? message("palette.inside")
-          : undefined,
-      icon: Search,
-      run: () => openList?.(text),
-    })
-  )
+  const lists = searchable.map(({ object, title, openList }): PaletteItem => ({
+    id: `list:${object}`,
+    title: `${message("palette.searchFor")} «${text}» ${message("palette.inList")}: ${title}`,
+    icon: Search,
+    run: () => openList?.(text),
+  }))
   const recordsGroup: PaletteGroup = {
     id: "records",
     title: message(text === "" ? "frame.recent" : "palette.records"),
@@ -212,7 +205,7 @@ function OpenPalette(
                 ? message("palette.tooShort")
                 : // Прочитане могло відсіятися все: «нічого» — неправда.
                   isEmpty && !matches.isCut
-                  ? message(isInside ? "palette.onlyStart" : "ref.noMatches")
+                  ? message("ref.noMatches")
                   : undefined,
             matches.isPart ? message("palette.rest") : undefined,
           ]

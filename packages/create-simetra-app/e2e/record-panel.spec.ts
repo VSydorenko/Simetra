@@ -24,7 +24,8 @@ test("a contract opens in a panel beside the live list: search, another row, F5 
   browser,
 }) => {
   const { runtime, claims } = app.runtimeAdmin
-  const tag = randomUUID().slice(0, 8)
+  // Літера першою: самі цифри роутер узяв би в адресі в лапки
+  const tag = `t${randomUUID().slice(0, 8)}`
   const create = async (name: string, values: Record<string, unknown>) => {
     const id = randomUUID()
     await runtime.run(claims, {

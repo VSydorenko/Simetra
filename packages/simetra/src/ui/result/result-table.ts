@@ -91,9 +91,24 @@ const pinnedAt = (index: number) => ({
   insetInlineStart: `calc(${index} * var(--spacing-result-group))`,
 })
 
+type Narrow = ResultTableProps["narrow"]
+
+/** Місце клітинки у вузькому рядку; порожня другу лінію лише роздвоювала б. */
+const narrowPlace = (narrow: Narrow, id: string, isEmpty = false) =>
+  narrow === undefined
+    ? undefined
+    : id === narrow.lead
+      ? "lead"
+      : id === narrow.value
+        ? "value"
+        : isEmpty
+          ? "none"
+          : "rest"
+
 function HeaderRow(props: {
   groupColumns: readonly ResultColumn[]
   columns: readonly ResultColumn[]
+  narrow: Narrow
 }) {
   const cell = (column: ResultColumn, group?: number) =>
     createElement(
@@ -104,6 +119,10 @@ function HeaderRow(props: {
         className: "simetra-result__cell",
         "data-align": column.align,
         "data-group": group === undefined ? undefined : "",
+        "data-narrow":
+          group === undefined
+            ? narrowPlace(props.narrow, column.id)
+            : undefined,
         style: group === undefined ? undefined : pinnedAt(group),
       },
       createElement(
@@ -125,6 +144,7 @@ function ResultRow(props: {
   index: number
   groupColumns: readonly ResultColumn[]
   columns: readonly ResultColumn[]
+  narrow: Narrow
   /** `undefined` — за рядком немає глибших. */
   open: boolean | undefined
   onToggle(): void
@@ -197,6 +217,11 @@ function ResultRow(props: {
           role: "gridcell",
           className: "simetra-result__cell",
           "data-align": column.align,
+          "data-narrow": narrowPlace(
+            props.narrow,
+            column.id,
+            cell === undefined || cell.type === "empty"
+          ),
         },
         cell === undefined
           ? null
@@ -276,6 +301,7 @@ function Pages({ paging }: { paging: ResultPaging }) {
  */
 export function ResultTable(props: ResultTableProps): ReactElement {
   const { groupColumns, columns, rows, state, openLevels, paging } = props
+  const { narrow } = props
   const { message } = useTexts()
   // Лише те, що змінила людина; решту дає `openLevels`.
   const [changed, setChanged] = useState<ReadonlyMap<string, boolean>>(
@@ -327,7 +353,7 @@ export function ResultTable(props: ResultTableProps): ReactElement {
     }
   })
 
-  const header = createElement(HeaderRow, { groupColumns, columns })
+  const header = createElement(HeaderRow, { groupColumns, columns, narrow })
   const body =
     rows.length > 0
       ? createElement(VirtualList<ResultTableRow>, {
@@ -341,7 +367,7 @@ export function ResultTable(props: ResultTableProps): ReactElement {
           target: "start",
           renderRow: (row, index) =>
             createElement(ResultRow, {
-              ...{ row, index, groupColumns, columns },
+              ...{ row, index, groupColumns, columns, narrow },
               open: parents.has(row.key) ? isOpen(row) : undefined,
               onToggle: () =>
                 setChanged((map) => new Map(map).set(row.key, !isOpen(row))),
@@ -385,6 +411,7 @@ export function ResultTable(props: ResultTableProps): ReactElement {
         role: groupColumns.length === 0 ? "grid" : "treegrid",
         "aria-label": props.label,
         "data-groups": groupColumns.length,
+        "data-narrow": narrow === undefined ? undefined : "",
         "aria-busy": state.type === "reading" || undefined,
         // У DOM лише вікно рядків, тож число каже сітка.
         "aria-rowcount": rows.length === 0 ? undefined : shown.length + 1,

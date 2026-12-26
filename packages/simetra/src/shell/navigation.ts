@@ -21,6 +21,7 @@ function go(
   options: {
     to: string
     params?: Record<string, string>
+    search?: NewRecordSearch
     state?: ListBehind
     replace?: boolean
   }
@@ -39,6 +40,12 @@ export function findRoute(
     const data = route.options.staticData
     return data?.[field] !== undefined && data.simetraObject === object
   })
+}
+
+/** The address of a new record: what kind it is and the folder it goes into. */
+export interface NewRecordSearch {
+  folder?: true
+  parent?: string
 }
 
 /**
@@ -229,7 +236,7 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
           if (router.latestLocation === from && still()) go(router, to)
         })
     },
-    newCard(object) {
+    newCard(object, { folder, parent } = {}) {
       const route = findRoute(router, "simetraNew", object)
       if (route === undefined) return undefined
       if (findRoute(router, "simetraCard", object) === undefined)
@@ -239,7 +246,15 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
             "Add a route with entityCardRoute of the object, or remove the one with entityNewRoute. (shell.card-route-missing)"
         )
       return () =>
-        go(router, { to: route.fullPath, state: listBehind(router, object) })
+        go(router, {
+          to: route.fullPath,
+          // Без попередніх параметрів: вони інакше зробили б групою й елемент.
+          search: {
+            ...(folder === true ? { folder } : {}),
+            ...(parent === undefined ? {} : { parent }),
+          },
+          state: listBehind(router, object),
+        })
     },
     list(object) {
       const route = findRoute(router, "simetraList", object)

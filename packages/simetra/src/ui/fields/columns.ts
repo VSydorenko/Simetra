@@ -6,6 +6,7 @@ import {
   type CatalogEntrySection,
   type CatalogIndex,
 } from "simetra/model"
+import { folderFlag } from "../folder"
 
 /**
  * A column of a list or a field of a card: the catalog attribute. A host shows
@@ -65,9 +66,10 @@ export function cardFields(
   entry: CatalogEntry | CatalogEntrySection
 ): FieldColumn[] {
   // Час рядка й позначку видалення в шапці веде система: про них каже стан
-  // картки, а не поле.
+  // картки, а не поле. Групу від елемента відрізняє команда створення.
+  const flag = "tabularSections" in entry ? folderFlag(entry) : undefined
   return "tabularSections" in entry
-    ? columnsOf(entry, isFormField)
+    ? columnsOf(entry, (one) => isFormField(one) && one !== flag)
     : columnsOf(entry, () => true)
 }
 

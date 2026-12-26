@@ -1,7 +1,7 @@
-import { ChevronDown, Plus, type LucideIcon } from "lucide-react"
+import { ChevronDown, Folder, Plus, type LucideIcon } from "lucide-react"
 import { createElement, type ReactElement } from "react"
 import type { CatalogEntry } from "simetra/model"
-import { useSingularTitles } from "../card/record-heading"
+import { useObjectTitles } from "../card/record-heading"
 import { useCatalogIndex } from "../catalog"
 import { useCreateOffers } from "../list/create-button"
 import { useTexts } from "../messages"
@@ -16,6 +16,8 @@ export interface OfferedObject {
 
 /** A new record of one object, as the rule of «Create» allows it now. */
 export interface OfferedCreate {
+  /** One for each kind of a record: the object and whether it is a folder. */
+  readonly id: string
   readonly object: string
   /** One record of the object. */
   readonly title: string
@@ -30,21 +32,29 @@ export function useOfferedCreates(
   objects: readonly OfferedObject[]
 ): readonly OfferedCreate[] {
   const { byRef } = useCatalogIndex()
-  const singular = useSingularTitles()
+  const titleOf = useObjectTitles()
   const known = objects.flatMap(({ object, icon }) => {
     const entry: CatalogEntry | undefined = byRef.get(object)
-    return entry === undefined ? [] : [{ object, icon, entry }]
+    return entry === undefined
+      ? []
+      : [false, true].map((folder) => ({
+          object,
+          icon,
+          entry,
+          options: { folder },
+        }))
   })
   const offers = useCreateOffers(known)
-  return known.flatMap(({ object, icon, entry }, i) => {
+  return known.flatMap(({ object, icon, entry, options: { folder } }, i) => {
     const offer = offers[i]
     return offer === undefined
       ? []
       : [
           {
+            id: folder ? `${object}:folder` : object,
             object,
-            title: singular(entry),
-            icon,
+            title: titleOf(entry, folder),
+            icon: folder ? Folder : icon,
             reason: offer.reason?.text,
             create: offer.create,
           },
@@ -71,8 +81,8 @@ export function CreateMenu(props: CreateMenuProps): ReactElement | null {
     {
       label,
       action: "create-menu",
-      items: creates.map(({ object, title, icon, reason, create }) => ({
-        id: object,
+      items: creates.map(({ id, title, icon, reason, create }) => ({
+        id,
         label: title,
         icon,
         disabled: reason !== undefined,

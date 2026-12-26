@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { CatalogEntry } from "simetra/model"
+import type { CatalogEntry, CatalogEntryAttribute, Filter } from "simetra/model"
 import { en } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
@@ -12,6 +12,7 @@ import {
   ORG,
   S,
   TASK,
+  key,
   org,
   seed,
   settle,
@@ -28,7 +29,10 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
-import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import {
+  catalogEntryAttribute,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
@@ -67,6 +71,7 @@ async function opened(
     holdRights?: boolean
     /** Право, яким каталог обмежує створення. */
     right?: "create" | "administerRights"
+    list?: { where: Filter }
   } = {}
 ) {
   const { object = TASK, rows = 1, route = true, mayCreate } = options
@@ -113,7 +118,8 @@ async function opened(
               adapter: {
                 openCard: vi.fn(),
                 list: vi.fn(),
-                newCard: () => (route ? open : undefined),
+                newCard: (_, options) =>
+                  route ? () => void open(options) : undefined,
                 useExitGuard: () => {},
                 leave: (proceed: () => void) => proceed(),
                 useLeaving: () => false,
@@ -122,7 +128,7 @@ async function opened(
             createElement(
               DataRuntimeProvider,
               { holder: createRuntimeHolder(runtime) },
-              createElement(ListHost, { object })
+              createElement(ListHost, { object, ...options.list })
             )
           )
         )
@@ -133,6 +139,9 @@ async function opened(
   const button = container.querySelector<HTMLElement>('[data-action="create"]')
   return {
     button,
+    folder: container.querySelector<HTMLElement>(
+      '[data-action="create-folder"]'
+    ),
     open,
     disabled: button?.getAttribute("aria-disabled") === "true",
     // Причину диктор читає з опису самої кнопки, а не з сусіднього тексту.
@@ -208,5 +217,49 @@ describe("«Створити» у списку", () => {
     const o = await opened({ object: ORG, scope: {} })
     expect(o.disabled).toBe(false)
     expect(o.reason).toBeNull()
+  })
+})
+
+describe("«Створити групу»", () => {
+  const standard = (name: string, extra: object) =>
+    catalogEntryAttribute({
+      ...{ id: `${task.id}#${name}`, name, column: name },
+      ...extra,
+    })
+  const parent = standard("parent", {
+    ...{ type: "Ref", ref: { object: task.id, constraint: "self_fk" } },
+  })
+  const flag = (insert = true) =>
+    standard("isFolder", { type: "Boolean", maxLength: undefined, insert })
+  const entry = (...more: CatalogEntryAttribute[]) => ({
+    entry: { attributes: [...task.attributes, ...more] },
+  })
+
+  it("поруч зі «Створити»; обидві дістають групу, якою звужено список", async () => {
+    const o = await opened({
+      ...entry(parent, flag()),
+      list: { where: { attribute: "parent", op: "eq", value: key(7) } },
+    })
+    expect(o.folder!.textContent).toBe(en["action.createFolder"])
+    o.press()
+    act(() => void fireEvent.click(o.folder!))
+    expect(o.open.mock.calls).toEqual([
+      [{ folder: false, parent: key(7) }],
+      [{ folder: true, parent: key(7) }],
+    ])
+  })
+
+  it.each<[string, Parameters<typeof opened>[0], boolean]>([
+    ["довідник без груп", entry(parent), true],
+    ["ознаки групи створення не пише", entry(parent, flag(false)), true],
+    [
+      "права створювати немає",
+      { ...entry(parent, flag()), mayCreate: [] },
+      false,
+    ],
+  ])("%s: команди немає", async (_, options, creates) => {
+    const o = await opened(options)
+    expect(o.button !== null).toBe(creates)
+    expect(o.folder).toBeNull()
   })
 })

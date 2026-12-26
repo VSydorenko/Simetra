@@ -9,6 +9,7 @@ import {
 } from "simetra/model"
 import { fieldKind } from "simetra/ui/model"
 import { headerColumns, type FieldColumn } from "../fields/columns"
+import { folderFlag } from "../folder"
 
 /*
  * Які колонки має список (спека моделі інтерфейсу §5.5): чисті функції над
@@ -66,7 +67,10 @@ export function usualColumns(
   const available = availableColumns(entry, presentation)
   const flags = recordFlags(entry).map(({ attribute }) => attribute)
   const usual = available.filter(
-    ({ attribute }) => isFormField(attribute) || flags.includes(attribute)
+    // Групу видно зі знака перед назвою.
+    ({ attribute }) =>
+      (isFormField(attribute) && attribute !== folderFlag(entry)) ||
+      flags.includes(attribute)
   )
   return usual.length > 0 ? usual : available
 }

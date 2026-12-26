@@ -372,6 +372,8 @@ describe("CustomTable physics round-trip", () => {
     // `description_search` таблиці `item`, решта знімка та сама.
     // Далі значення перерахувань ідуть у порядку оголошення: у знімку
     // інший лише порядок міток у `CHECK` переліку.
+    // Далі індекс назви довідника з групами починається з `is_folder DESC`:
+    // інший лише він.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -399,7 +401,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "928150f0c569322b63ec52a43338f4448639edef0d2c686bb19485836ab80366"
+      "f2114893a7d702a795a22bc9a914c502a1c4144e82708da6ea70408b6a445107"
     )
   })
 })

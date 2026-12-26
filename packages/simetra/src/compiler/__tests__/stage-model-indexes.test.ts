@@ -116,6 +116,28 @@ describe("stage 3: list-order search indexes end with the row key", () => {
         "(description_search text_pattern_ops)",
       ],
     },
+    ...(["org", "none"] as const).flatMap((scope) =>
+      (["FoldersAndItems", "ItemsOnly", "None"] as const).map(
+        (hierarchyType) => {
+          const lead = scope === "org" ? "org_id, " : ""
+          return {
+            name: `${hierarchyType} catalog, scope ${scope}: one index of the order by the name`,
+            entries: {
+              [CP]: catalog("Counterparty", { scope, hierarchyType }),
+            },
+            table: "counterparty",
+            expected: [
+              ...(hierarchyType === "FoldersAndItems"
+                ? [`(${lead}is_folder DESC, description, id)`]
+                : [`(${lead}description, id)`]),
+              `(${lead}code, id)`,
+              ...(hierarchyType === "None" ? [] : [`(${lead}parent_id)`]),
+              "(description_search text_pattern_ops)",
+            ].sort(),
+          }
+        }
+      )
+    ),
     {
       name: "indexed attribute of the scope root",
       entries: { [ORG]: organization({ attributes: [indexedInt("a")] }) },

@@ -53,7 +53,10 @@ async function enter(
     // Доступна назва поля рядка — назва колонки й номер рядка
     const field = page.getByRole("combobox", { name: `Product ${i + 1}` })
     await field.fill(typed)
-    await page.getByRole("option", { name: product, exact: true }).click()
+    // Знайдений за кодом варіант каже й код
+    await page
+      .getByRole("option", { name: new RegExp(`^${product}(?: Code: .+)?$`) })
+      .click()
     await expect(field).toHaveValue(product)
     await page
       .getByRole("textbox", { name: `Quantity ${i + 1}` })
