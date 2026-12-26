@@ -22,7 +22,7 @@ import {
   type ViewSpec,
   type Writer,
 } from "../types"
-import { ORG, S, TASK, key, org, rankAttribute, task } from "./core-support"
+import { ORG, S, TASK, key, org, task } from "./core-support"
 import {
   writeCounters,
   type ArrivedRun,
@@ -36,8 +36,9 @@ export const KEYS = [key(1), key(2), key(3), key(4), key(5)]
 export const [K1, K2, K3, K4, K5] = KEYS as [Key, Key, Key, Key, Key]
 export const ORG_KEYS = [S, T]
 export const TITLES = ["a", "m", "t", "z"]
-// Значення `rank` задачі (поле сортування профілю ширини).
-export const RANKS = [null, 2, 1] as const
+// Значення `rank` задачі (поле сортування профілю ширини): перелік, оголошений
+// проти абетки й імен, і міток.
+export const RANKS = [null, "Able", "Zulu"] as const
 
 // Розкид перечитування після перемикання епохи — у межах кроків `time`.
 export const REVALIDATE_MS = 2_000
@@ -184,12 +185,20 @@ export const ORG_ENTRY: CatalogEntry = {
   ...org,
   attributes: [catalogEntryAttribute({ name: "name", column: "name" })],
 }
-// Задача моделі замість переліку `status` має числове поле сортування `rank`:
-// порядок переліку судить рівність із базою (`filter-equivalence.db.test.ts`).
 const TASK_ENTRY: CatalogEntry = {
   ...task,
   attributes: task.attributes.map((a) =>
-    a.name === "status" ? rankAttribute : a
+    a.name === "status"
+      ? catalogEntryAttribute({
+          name: "rank",
+          column: "rank",
+          type: "Ref",
+          enumValues: [
+            { name: "Zulu", label: "zulu" },
+            { name: "Able", label: "able" },
+          ],
+        })
+      : a
   ),
 }
 export const OBJECTS: readonly CatalogEntry[] = [TASK_ENTRY, ORG_ENTRY]

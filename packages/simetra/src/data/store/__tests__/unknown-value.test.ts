@@ -615,6 +615,26 @@ describe("a page past an unknown value of the sort", () => {
     expect(shown(list)).not.toContain(7)
   })
 
+  it("a full list keeps the order of an unknown value through the SSR snapshot", async () => {
+    const { fake, core } = started({})
+    const spec = byStatus("full", "asc")
+    const list = core.view(spec)
+    watch(list)
+    await settle()
+    // Open, Closed, невідоме, порожнє.
+    expect(shown(list)).toEqual([1, 6, 2, 3, 4, 5])
+    const snapshot = JSON.parse(
+      JSON.stringify(core.dehydrate())
+    ) as CoreSnapshot
+    fake.hold = () => true
+    const next = coreOver(fake, OLD_OBJECTS)
+    next.core.hydrate(snapshot)
+    const held = next.core.view(spec)
+    watch(held)
+    await settle()
+    expect(shown(held)).toEqual([1, 6, 2, 3, 4, 5])
+  })
+
   it("the window goes on once the row has a known value again", async () => {
     const { fake, core, list } = await stuck()
     list.loadAfter()
