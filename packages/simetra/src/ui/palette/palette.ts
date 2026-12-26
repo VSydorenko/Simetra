@@ -49,8 +49,8 @@ export interface PaletteProps {
   objects: readonly PaletteObject[]
 }
 
-/** Скільки рядків групи видно без тексту й за текстом: решту знаходить набір. */
-const LINES_MAX = { idle: 5, typed: 7 }
+/** Скільки рядків групи видно без тексту; за текстом — усі збіги. */
+const LINES_IDLE_MAX = 5
 /** Скільки списків пропонують пошук. */
 const LISTS_MAX = 5
 
@@ -178,13 +178,13 @@ function OpenPalette(
             )
           )
         : [
-            isEmpty && text !== ""
-              ? message(
-                  isInside && matches.state === "ready"
-                    ? "palette.onlyStart"
-                    : "ref.noMatches"
-                )
-              : undefined,
+            text === ""
+              ? undefined
+              : matches.state === "idle"
+                ? message("palette.tooShort")
+                : isEmpty
+                  ? message(isInside ? "palette.onlyStart" : "ref.noMatches")
+                  : undefined,
             matches.isPart ? message("palette.rest") : undefined,
           ]
             .filter((one) => one !== undefined)
@@ -224,9 +224,7 @@ function named(
   lines: readonly PaletteItem[],
   text: string
 ): readonly PaletteItem[] {
-  if (text === "") return lines.slice(0, LINES_MAX.idle)
+  if (text === "") return lines.slice(0, LINES_IDLE_MAX)
   const wanted = text.toLowerCase()
-  return lines
-    .filter(({ title }) => title.toLowerCase().includes(wanted))
-    .slice(0, LINES_MAX.typed)
+  return lines.filter(({ title }) => title.toLowerCase().includes(wanted))
 }

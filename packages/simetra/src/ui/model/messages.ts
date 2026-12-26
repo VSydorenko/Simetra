@@ -253,6 +253,7 @@ export const en = {
   "palette.inside": "also inside the name",
   "palette.onlyStart":
     "Nothing starts with this. The list also searches inside the name.",
+  "palette.tooShort": "Type at least two characters to find records",
   "palette.rest": "Look for the rest in their own lists",
   "action.signOut": "Sign out",
   "app.updateRequired": "An app update is required",
@@ -564,6 +565,7 @@ export const uk: Record<MessageKey, string> = {
   "palette.inside": "і всередині назви",
   "palette.onlyStart":
     "За початком назви нічого немає. Список шукає й усередині назви.",
+  "palette.tooShort": "Щоб знайти записи, введіть щонайменше два знаки",
   "palette.rest": "Решту шукайте у своїх списках",
   "action.signOut": "Вийти",
   "app.updateRequired": "Потрібне оновлення застосунку",
