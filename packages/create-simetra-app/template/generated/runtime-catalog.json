@@ -1472,11 +1472,15 @@
           "column": "subject",
           "pgType": "uuid",
           "castType": "uuid",
-          "type": "UUID",
+          "type": "Ref",
           "required": true,
           "notNull": true,
           "insert": true,
           "update": true,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "global_role_assignments_subject_fkey"
+          },
           "title": {
             "uk": "Користувач",
             "en": "User"
@@ -1503,10 +1507,14 @@
           "column": "custom_role",
           "pgType": "uuid",
           "castType": "uuid",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": true,
           "update": true,
+          "ref": {
+            "object": "212f0a7e-14da-420e-9791-3efb9931b2f0",
+            "constraint": "global_role_assignments_custom_role_fkey"
+          },
           "title": {
             "uk": "Кастомна роль",
             "en": "Custom role"
@@ -2300,10 +2308,14 @@
           "column": "created_by_id",
           "pgType": "uuid",
           "castType": "uuid",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
           "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "personal_variants_created_by_id_fkey"
+          },
           "title": {
             "uk": "Автор",
             "en": "Created by"
@@ -2315,10 +2327,14 @@
           "column": "updated_by_id",
           "pgType": "uuid",
           "castType": "uuid",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
           "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "personal_variants_updated_by_id_fkey"
+          },
           "title": {
             "uk": "Автор зміни",
             "en": "Updated by"
@@ -3090,10 +3106,14 @@
           "column": "posted_by_id",
           "pgType": "uuid",
           "castType": "uuid",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
           "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "goods_issue_posted_by_id_fkey"
+          },
           "title": {
             "uk": "Провів",
             "en": "Posted by"
@@ -3587,10 +3607,14 @@
           "column": "posted_by_id",
           "pgType": "uuid",
           "castType": "uuid",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
           "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "goods_receipt_posted_by_id_fkey"
+          },
           "title": {
             "uk": "Провів",
             "en": "Posted by"

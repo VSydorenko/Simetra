@@ -1199,11 +1199,15 @@
             "en": "User"
           },
           "column": "subject",
-          "type": "UUID",
+          "type": "Ref",
           "required": true,
           "notNull": true,
           "insert": true,
-          "update": true
+          "update": true,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "global_role_assignments_subject_fkey"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#archetype",
@@ -1226,10 +1230,14 @@
             "en": "Custom role"
           },
           "column": "custom_role",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": true,
-          "update": true
+          "update": true,
+          "ref": {
+            "object": "212f0a7e-14da-420e-9791-3efb9931b2f0",
+            "constraint": "global_role_assignments_custom_role_fkey"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#container",
@@ -1796,10 +1804,14 @@
             "en": "Created by"
           },
           "column": "created_by_id",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "personal_variants_created_by_id_fkey"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedBy",
@@ -1809,10 +1821,14 @@
             "en": "Updated by"
           },
           "column": "updated_by_id",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "personal_variants_updated_by_id_fkey"
+          }
         }
       ],
       "tabularSections": []
@@ -2372,10 +2388,14 @@
             "en": "Posted by"
           },
           "column": "posted_by_id",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "goods_issue_posted_by_id_fkey"
+          }
         },
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#deletionMark",
@@ -2684,10 +2704,14 @@
             "en": "Posted by"
           },
           "column": "posted_by_id",
-          "type": "UUID",
+          "type": "Ref",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "goods_receipt_posted_by_id_fkey"
+          }
         },
         {
           "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#deletionMark",

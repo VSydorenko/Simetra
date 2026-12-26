@@ -1269,7 +1269,10 @@ function attributes(
     insert: ReadonlySet<string>
     update: ReadonlySet<string>
     references: readonly CommandReference[]
-    /** Шапка, а не ТЧ: лише в шапці реквізит буває лінивим. */
+    /**
+     * Шапка, а не ТЧ чи регістр: лише в шапці реквізит буває лінивим, а
+     * стандартне посилання — `Ref`.
+     */
     header: boolean
     /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
     requiredOnPost: ReadonlySet<string>
@@ -1341,12 +1344,16 @@ function attributes(
     const declared = field.standard?.defaultValue ?? field.element?.defaultValue
     const defaultValue =
       typeof declared === "object" && "fill" in declared ? undefined : declared
+    // Стандартне посилання шапки реєстр описує типом ключа (`UUID`) і фактом
+    // `ref`: без цілі в каталозі екран показав би ключ і не дав би її вибрати.
+    // Рядок ТЧ і регістр лишаються як є, тому — лише `header`.
+    const standardRef = keys.header && field.standard?.ref !== undefined
     const ref =
-      value?.type === "Ref" &&
+      (value?.type === "Ref" || standardRef) &&
       enumValues === undefined &&
-      value.array !== true &&
+      value?.array !== true &&
       field.columns.length === 1
-        ? refOf(table, column.name, value.crossScope, facts)
+        ? refOf(table, column.name, value?.crossScope, facts)
         : undefined
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
@@ -1354,7 +1361,8 @@ function attributes(
       column: column.name,
       pgType: column.type,
       castType: castTypeOf(column.type),
-      type: value?.type ?? "Raw",
+      // Без FK (`refOf` цілі не знайшов) стандартне посилання лишається `UUID`.
+      type: standardRef && ref !== undefined ? "Ref" : (value?.type ?? "Raw"),
       ...(value?.array === true ? { array: true as const } : {}),
       // Обов'язковість — лише для того, що команда сама вставляє: решту
       // заповнює база чи платформа.
