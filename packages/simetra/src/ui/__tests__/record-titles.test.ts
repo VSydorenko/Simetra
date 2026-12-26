@@ -177,6 +177,30 @@ it("while the core confirms the rows after a change of rights they are read, not
   expect(o.last()).toEqual({ [key(1)]: "<reading>" })
 })
 
+it("the set grew while the rows are confirmed, and its read failed: unreadable, not «reading» for ever", async () => {
+  const o = mount(tasks(key(1)))
+  await flush()
+  await act(() => o.events.rightsNarrowed({ hold: true }))
+  await flush()
+  expect(o.last()).toEqual({ [key(1)]: "<reading>" })
+  o.fake.hold = () => true
+  o.show(tasks(key(1), key(2)))
+  await flush()
+  expect(o.last()).toEqual({ [key(1)]: "<reading>", [key(2)]: "<reading>" })
+  let failed = 0
+  await act(async () => {
+    for (; o.fake.pending.length > 0; failed++) {
+      o.fake.take().fail("command.unavailable")
+      await settle()
+    }
+  })
+  expect(failed).toBeGreaterThan(0)
+  expect(o.last()).toEqual({
+    [key(1)]: "<unreadable>",
+    [key(2)]: "<unreadable>",
+  })
+})
+
 it("all access is lost in a live runtime: unavailable, not a failure", async () => {
   const o = mount(tasks(key(1)))
   await flush()
