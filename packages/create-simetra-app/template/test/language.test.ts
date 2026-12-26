@@ -1,6 +1,11 @@
 // Застосунок українською: шаблон комітиться з `defaultLocale: "en"`, тож мову
 // тут підмінює сам каталог — той самий шлях, яким її дає `generate`.
-import { createElement, type ComponentType, type ReactNode } from "react"
+import {
+  createMemoryHistory,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router"
+import { createElement } from "react"
 import { renderToString } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
@@ -10,6 +15,7 @@ vi.mock("../generated/client-catalog.json", async (importOriginal) => {
 })
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  // Екрани входу тут стоять без роутера: переходів вони не роблять
   useRouter: () => ({}),
   HeadContent: () => null,
   Scripts: () => null,
@@ -21,7 +27,6 @@ import { app } from "../src/app"
 import { frame } from "../src/frame"
 import type { HostScope } from "../src/host-scope"
 import { LoginView } from "../src/login-view"
-import { RootError } from "../src/root-view"
 import { Route } from "../src/routes/__root"
 
 describe('an application with defaultLocale "uk"', () => {
@@ -52,22 +57,23 @@ describe('an application with defaultLocale "uk"', () => {
     )
   })
 
-  it("says the language in <html lang> and speaks it in the root error", () => {
-    const { shellComponent } = Route.options as unknown as {
-      shellComponent: ComponentType<{
-        children: ReactNode
-      }>
-    }
+  it("says the language in <html lang> and speaks it in the root error", async () => {
+    // Справжній корінь, чий `beforeLoad` упав: документ і текст відмови малює він
+    const router = createRouter({
+      routeTree: Route,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      context: {
+        host: {
+          establish: () => Promise.reject(new Error("command.unauthenticated")),
+        },
+      } as never,
+    })
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    await router.load()
     const html = renderToString(
-      createElement(
-        shellComponent,
-        null,
-        createElement(RootError, {
-          error: new Error("command.unauthenticated"),
-          reset: () => undefined,
-        })
-      )
+      createElement(RouterProvider, { router: router as never })
     )
+    error.mockRestore()
     expect(html).toContain('<html lang="uk">')
     expect(html).toContain(uk["outcome.unauthenticated"])
   })

@@ -45,6 +45,8 @@ function SectionItem({ item }: { item: SectionObject }) {
         className: "simetra-frame-item",
         current: item.current,
         "data-object": item.object,
+        // Згорнуте меню показує лише іконку.
+        title: item.title,
       },
       createElement(item.icon, { size: 16, "aria-hidden": true }),
       createElement("span", null, item.title)

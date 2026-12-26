@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent } from "@testing-library/react"
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react"
 import { createElement, type ComponentProps } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CatalogEntryAttribute } from "simetra/model"
@@ -123,6 +123,17 @@ const choose = (name: string) =>
     fireEvent.click(option)
   })
 
+const menuItem = (name: string) =>
+  document.querySelector<HTMLElement>(`[role="menuitem"][data-do="${name}"]`)
+/** Тисне пункт відкритого меню й чекає, доки меню зникне. */
+async function runItem(name: string) {
+  await waitFor(() => expect(menuItem(name)).not.toBeNull())
+  act(() => void fireEvent.click(menuItem(name)!))
+  if (menuItem(name)?.getAttribute("aria-disabled") !== "true")
+    await waitFor(() => expect(menuItem(name)).toBeNull())
+  await flush()
+}
+
 async function open(options: Parameters<typeof opened>[0] = {}) {
   const o = await opened({
     targets: [CLIENTS],
@@ -151,6 +162,16 @@ async function open(options: Parameters<typeof opened>[0] = {}) {
           )!
         )
     )
+  /** Відкриває «…» рядка й тисне пункт; дія йде, коли меню вже зникло. */
+  const lineAct = async (name: string, row: number) => {
+    act(
+      () =>
+        void fireEvent.click(
+          rows()[row]!.querySelector('[data-action="more"]')!
+        )
+    )
+    await runItem(name)
+  }
   const enter = (row: number, name: string, value: string) =>
     act(() => void fireEvent.change(at(row, name), { target: { value } }))
   return {
@@ -158,6 +179,7 @@ async function open(options: Parameters<typeof opened>[0] = {}) {
     rows,
     at,
     press,
+    lineAct,
     enter,
     keys: () => rows().map((row) => row.dataset.lineKey),
     /** Що стоїть у клітинці: у полі чи в показі. */
@@ -185,7 +207,7 @@ async function open(options: Parameters<typeof opened>[0] = {}) {
     },
     editors: () =>
       o.c.querySelectorAll(
-        '[data-section="lines"] :is(input, textarea, [role="combobox"]), [data-do]'
+        '[data-section="lines"] :is(input, textarea, [role="combobox"], [data-action="more"]), [data-do]'
       ).length,
     text: (selector: string) => o.c.querySelector(selector)?.textContent,
   }
@@ -252,11 +274,11 @@ describe("таблиця рядків — введення", () => {
     o.enter(1, "comment", "mine")
     type(o, "title", "header")
     o.enter(0, "comment", "neighbour")
-    o.press("lineUp", 2)
+    await o.lineAct("lineUp", 2)
     expect(o.keys()).toEqual([a, c, b])
     // Той самий елемент: набране в полі, але ще не віддане, живе в ньому.
     expect(o.at(2, "comment")).toBe(field)
-    o.press("removeLine", 0)
+    await o.lineAct("removeLine", 0)
     expect(o.keys()).toEqual([c, b])
     expect(o.shown("comment")).toEqual(["new", "mine"])
     expect(o.at(1, "comment")).toBe(field)
@@ -265,21 +287,33 @@ describe("таблиця рядків — введення", () => {
   it("дії рядка: порядок іде на сервер; з краю рядок не зрушити", async () => {
     const o = await open()
     for (const qty of ["1", "2", "3"]) o.add(qty)
-    const button = (row: number, name: string) =>
-      o.rows()[row]!.querySelector(`[data-do="${name}"]`)!
-    expect(button(0, "lineUp").getAttribute("aria-disabled")).toBe("true")
-    expect(button(2, "lineDown").getAttribute("aria-disabled")).toBe("true")
-    expect(button(1, "lineUp").getAttribute("aria-disabled")).not.toBe("true")
-    expect(button(1, "removeLine").textContent).toBe(
-      `${en["action.removeLine"]} 2`
+    expect(
+      o.rows().map((row) => row.querySelector("button[aria-haspopup=menu]")!)
+    ).toMatchObject(
+      [1, 2, 3].map((n) => ({ ariaLabel: `${en["lines.actions"]} ${n}` }))
     )
-    o.press("lineUp", 0)
-    o.press("lineDown", 2)
+    /** Пункти, яких меню рядка не дає натиснути. */
+    const closed = async (row: number) => {
+      act(() => focusMenu(o, row).click())
+      await waitFor(() => expect(menuItem("removeLine")).not.toBeNull())
+      const names = ["lineUp", "lineDown", "removeLine"].filter(
+        (name) => menuItem(name)!.getAttribute("aria-disabled") === "true"
+      )
+      for (const name of names) act(() => void fireEvent.click(menuItem(name)!))
+      act(
+        () => void fireEvent.keyDown(menuItem("removeLine")!, { key: "Escape" })
+      )
+      await waitFor(() => expect(menuItem("removeLine")).toBeNull())
+      return names
+    }
+    expect(await closed(0)).toEqual(["lineUp"])
+    expect(await closed(1)).toEqual([])
+    expect(await closed(2)).toEqual(["lineDown"])
     expect(o.shown("qty")).toEqual(["1", "2", "3"])
-    o.press("lineDown", 0)
-    o.press("lineDown", 1)
+    await o.lineAct("lineDown", 0)
+    await o.lineAct("lineDown", 1)
     expect(o.shown("qty")).toEqual(["2", "3", "1"])
-    o.press("removeLine", 1)
+    await o.lineAct("removeLine", 1)
     await save(o)
     expect(o.server.lines()).toMatchObject([{ qty: 2 }, { qty: 1 }])
   })
@@ -941,7 +975,8 @@ const focused = () => {
   if (at.getAttribute("role") === "region") return "table"
   if (at.dataset.region === "card") return "card"
   const row = at.closest("tr")
-  const name = at.dataset.field ?? at.dataset.do ?? at.textContent
+  const name =
+    at.dataset.field ?? at.dataset.do ?? at.dataset.action ?? at.textContent
   return row === null
     ? name
     : `${[...row.parentElement!.children].indexOf(row)}.${name}`
@@ -951,6 +986,13 @@ const focus = (element: HTMLElement, where: string) => {
   expect(focused()).toBe(where)
 }
 const active = () => document.activeElement as HTMLElement
+/** Кнопка «…» рядка, з фокусом, як після натиску. */
+const focusMenu = (o: { rows(): HTMLElement[] }, row: number) => {
+  const line = o.rows()[row]!
+  const button = line.querySelector<HTMLElement>('[data-action="more"]')!
+  button.focus()
+  return button
+}
 /** Зупинки Tab у порядку DOM: jsdom фокуса клавішею не рухає. */
 const stops = (root: ParentNode = document) =>
   [
@@ -996,13 +1038,15 @@ describe("таблиця рядків — клавіатура", () => {
     await pressEnter()
     expect(focused()).toBe("2.qty")
     write("3")
-    tabTo("0.lineDown")
+    tabTo("0.more")
     await pressEnter()
-    expect(focused()).toBe("1.lineDown")
+    await runItem("lineDown")
+    expect(focused()).toBe("1.more")
     expect(o.shown("qty")).toEqual(["2", "1", "3"])
-    tabTo("2.removeLine")
+    tabTo("2.more")
     await pressEnter()
-    expect(focused()).toBe("1.removeLine")
+    await runItem("removeLine")
+    expect(focused()).toBe("1.more")
     tabTo(en["action.save"])
     await pressEnter()
     await flush()
@@ -1026,7 +1070,7 @@ describe("таблиця рядків — клавіатура", () => {
     o.add("2")
     const parts = [
       ...["qty", "client", "due", "price", "unit", "comment"],
-      ...["lineUp", "lineDown", "removeLine"],
+      "more",
     ]
     expect(order()).toEqual([
       ...parts.map((part) => `0.${part}`),
@@ -1063,7 +1107,7 @@ describe("таблиця рядків — клавіатура", () => {
     ["багаторядковий текст", "1.note", {}],
     ["перемикач", "1.done", {}],
     ["кнопка переліку", "1.unit", {}],
-    ["кнопка дії", "1.lineDown", {}],
+    ["кнопка дій", "1.more", {}],
   ])("Enter рядка не додає: %s", async (_, where, init) => {
     const o = await wide()
     o.add("1")
@@ -1131,8 +1175,12 @@ describe("таблиця рядків — клавіатура", () => {
     const due = o.at(0, "due")
     // jsdom не знає недописаного: `badInput` ставить тест.
     Object.defineProperty(due, "validity", { value: { badInput: true } })
+    // Порожню дату рядок у спокої не показує, недописану — мусить.
+    const cell = due.closest("td")!
+    expect(cell.hasAttribute("data-empty")).toBe(true)
     focus(due, "0.due")
     await pressEnter()
+    expect(cell.hasAttribute("data-empty")).toBe(false)
     expect(focused()).toBe("1.qty")
     expect(o.at(0, "due")).toBe(due)
     expect(due.getAttribute("aria-invalid")).toBe("true")
@@ -1175,52 +1223,37 @@ describe("таблиця рядків — фокус після дії", () => {
     })
     expect(focused()).toBe("body")
     o.press("addLine")
-    expect(focused()).toBe("0.removeLine")
+    expect(focused()).toBe("0.more")
   })
 
-  it("видалений рядок: те саме місце наступного, інакше попереднього, інакше «Додати»", async () => {
+  it("видалений рядок: меню наступного, інакше попереднього, інакше «Додати»", async () => {
     const o = await open()
-    for (const qty of ["1", "2", "3", "4"]) o.add(qty)
-    expect(focused()).toBe("3.qty")
-    o.press("removeLine", 1)
-    expect(o.shown("qty")).toEqual(["1", "3", "4"])
-    expect(focused()).toBe("1.removeLine")
-    // Диктор тисне кнопку, а фокус лишається в полі того самого рядка.
-    focus(o.at(1, "price"), "1.price")
-    o.press("removeLine", 1)
-    expect(o.shown("qty")).toEqual(["1", "4"])
-    expect(focused()).toBe("1.price")
-    o.press("removeLine", 1)
-    expect(focused()).toBe("0.price")
-    // Поле іншого рядка місця видаленого не каже.
-    o.add("5")
-    focus(o.at(0, "price"), "0.price")
-    o.press("removeLine", 1)
-    expect(focused()).toBe("0.removeLine")
-    o.press("removeLine", 0)
+    for (const qty of ["1", "2", "3"]) o.add(qty)
+    await o.lineAct("removeLine", 1)
+    expect(o.shown("qty")).toEqual(["1", "3"])
+    expect(focused()).toBe("1.more")
+    await o.lineAct("removeLine", 1)
+    expect(o.shown("qty")).toEqual(["1"])
+    expect(focused()).toBe("0.more")
+    await o.lineAct("removeLine", 0)
     expect(o.rows()).toEqual([])
     expect(focused()).toBe("addLine")
   })
 
-  it("пересунутий рядок: та сама його кнопка, і на краю теж; край натиску не бере", async () => {
+  it("пересунутий рядок: його ж меню, і Enter відкриває його знову", async () => {
     const o = await open()
     for (const qty of ["1", "2", "3"]) o.add(qty)
-    focus(o.at(0, "price"), "0.price")
-    o.press("lineDown", 0)
-    expect(focused()).toBe("1.lineDown")
-    o.press("lineDown", 1)
-    expect(o.shown("qty")).toEqual(["2", "3", "1"])
-    expect(focused()).toBe("2.lineDown")
-    const edge = active()
-    expect(edge.getAttribute("aria-disabled")).toBe("true")
-    expect(edge.hasAttribute("disabled")).toBe(false)
-    await pressEnter()
-    expect(o.shown("qty")).toEqual(["2", "3", "1"])
-    expect(focused()).toBe("2.lineDown")
-    focus(o.at(0, "price"), "0.price")
-    o.press("lineUp", 2)
+    await o.lineAct("lineDown", 0)
     expect(o.shown("qty")).toEqual(["2", "1", "3"])
-    expect(focused()).toBe("1.lineUp")
+    expect(focused()).toBe("1.more")
+    await pressEnter()
+    await runItem("lineDown")
+    expect(o.shown("qty")).toEqual(["2", "3", "1"])
+    expect(focused()).toBe("2.more")
+    await pressEnter()
+    await runItem("lineUp")
+    expect(o.shown("qty")).toEqual(["2", "1", "3"])
+    expect(focused()).toBe("1.more")
   })
 })
 
@@ -1244,7 +1277,7 @@ describe("таблиця рядків — фокус під час збереж�
   const refuse = (o: Opened) =>
     o.server.refuse({ code: "command.rejected", fate: "not_applied" })
 
-  it.each(["1.price", "0.unit", "1.removeLine", "addLine"])(
+  it.each(["1.price", "0.unit", "1.more", "addLine"])(
     "%s: на час збереження — таблиця, після відмови — назад",
     async (part) => {
       const o = await saving(part)
@@ -1259,6 +1292,28 @@ describe("таблиця рядків — фокус під час збереж�
       expect(focused()).toBe("table")
     }
   )
+
+  it("збереження з відкритим меню рядка: меню зникає, дії немає, рядки цілі", async () => {
+    const o = await open()
+    o.add("1")
+    o.add("2")
+    act(() => focusMenu(o, 1).click())
+    await waitFor(() => expect(menuItem("removeLine")).not.toBeNull())
+    o.wire.hold = true
+    act(() => {
+      fireEvent.click(menuItem("removeLine")!)
+      fireEvent.click(o.button("action.save")!)
+    })
+    await flush()
+    expect(menuItem("removeLine")).toBeNull()
+    refuse(o)
+    await answer(o)
+    expect(o.stage()).toBe("new")
+    expect(o.shown("qty")).toEqual(["1", "2"])
+    // Після відмови меню знову відкривається на своєму рядку.
+    await o.lineAct("removeLine", 0)
+    expect(o.shown("qty")).toEqual(["2"])
+  })
 
   it("людина пішла в шапку: після відмови фокус лишається там", async () => {
     const o = await saving("1.price")
@@ -1321,23 +1376,23 @@ describe("таблиця рядків — диктор", () => {
     o.press("addLine")
     o.press("addLine")
     told("Added line 3")
-    o.press("lineUp", 2)
+    await o.lineAct("lineUp", 2)
     told("Moved, now line 2")
-    o.press("lineDown", 0)
+    await o.lineAct("lineDown", 0)
     told("Moved, now line 2")
-    o.press("removeLine", 2)
+    await o.lineAct("removeLine", 2)
     told("Removed line 3")
   })
 
   it("однакове підряд — новий вузол, а набір у клітинці його не міняє", async () => {
     const o = await open()
     for (const qty of ["1", "2", "3"]) o.add(qty)
-    o.press("removeLine", 0)
+    await o.lineAct("removeLine", 0)
     const first = said(o)!
     expect(first.textContent).toBe("Removed line 1")
     o.enter(0, "qty", "9")
     expect(said(o)).toBe(first)
-    o.press("removeLine", 0)
+    await o.lineAct("removeLine", 0)
     expect(said(o)!.textContent).toBe("Removed line 1")
     expect(said(o)).not.toBe(first)
   })
