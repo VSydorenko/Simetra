@@ -67,6 +67,7 @@ import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
 import { takeFocus } from "./focus-handover"
+import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import {
   SectionBox,
@@ -454,8 +455,8 @@ const item = (messageKey: MessageKey, props: ButtonProps) =>
   createElement(Button, props, createElement(Text, { messageKey }))
 
 /**
- * Why the changes cannot be transferred, and the sections whose entered lines
- * «Take server version» would drop: said before the user chooses.
+ * What the user has to do before the transfer: the sections whose lines wait
+ * for the choice of a side.
  */
 function TransferBlocked(props: {
   object: string
@@ -1131,15 +1132,33 @@ export function CardScreen(props: {
       : entry.tabularSections.map((section) => {
           const lines = entryLines(section, { draft, card, posting })
           if (lines !== undefined)
-            return createElement(LinesTable, {
-              key: section.name,
-              object,
-              section,
-              shown: lines,
-              refusalLead: refusalLead(lines.error, draft),
-              rowScope,
-              change,
-            })
+            // Місця сталі: таблиця введених рядків конфлікту не помічає й
+            // фокуса не губить.
+            return createElement(
+              Fragment,
+              { key: section.name },
+              lines.choice === undefined
+                ? null
+                : createElement(LinesChoiceBar, {
+                    ...{ object, section, choice: lines.choice },
+                    dropped: lines.server?.read
+                      ? lines.server.differences.serverOnly.length
+                      : 0,
+                  }),
+              createElement(LinesTable, {
+                object,
+                section,
+                shown: lines,
+                refusalLead: refusalLead(lines.error, draft),
+                rowScope,
+                change,
+              }),
+              lines.server === undefined
+                ? null
+                : createElement(ServerLinesTable, {
+                    ...{ object, section, server: lines.server, rowScope },
+                  })
+            )
           // Кінцева форма рядків не показує: читати їх не можна.
           if (creating) return null
           return createElement(Section, {

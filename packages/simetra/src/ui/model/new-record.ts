@@ -704,6 +704,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         lineErrors: held?.errors ?? {},
         error: entryOf(problems.sectionErrors, name),
         server: undefined,
+        choice: undefined,
       }
     }
     // Створений рядок читати не можна: і його рядки ТЧ — чужі дані.

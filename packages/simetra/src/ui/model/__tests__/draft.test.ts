@@ -802,6 +802,7 @@ describe("рядки ТЧ у чернетці", () => {
         lines: [{ key: named, values: { ref: named, qty: 1, [named]: "x" } }],
         errors: { [named]: { [named]: codec } },
         revision: 1,
+        began: [line(named)],
       })
     }
   )

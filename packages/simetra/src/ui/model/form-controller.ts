@@ -38,6 +38,8 @@ import { atRisk, type ExitRisk } from "./exit"
 import { checkSections, lineEdit, sentLines } from "./line-changes"
 import {
   compareLines,
+  linesUntouched,
+  losesUnknown,
   linesInOrder,
   type Line,
   type LinesComparison,
@@ -207,6 +209,33 @@ export interface FormSection {
    * the server ones.
    */
   readonly server: ServerLines | undefined
+  /**
+   * `conflict`: someone else changed the lines too, so the user has to choose a
+   * side for the whole section before {@link FormState.transfer}. `undefined` —
+   * nothing to choose: the server lines are not read yet, or nobody else
+   * touched them.
+   */
+  readonly choice: LinesChoice | undefined
+}
+
+/** Whose lines of a section stay after the transfer. */
+export type LinesSide = "mine" | "server"
+
+/** The choice between the entered and the server lines of one section. */
+export interface LinesChoice {
+  /** There is no default. A newer server version drops the choice. */
+  readonly chosen: LinesSide | undefined
+  /**
+   * `"mine"` is not available: saving the entered lines would lose a value this
+   * version of the application does not know. Only a reload of the page helps;
+   * `"server"` stays available.
+   */
+  readonly mineBlocked: boolean
+  /**
+   * Chooses for the version this state shows; writes nothing. With `"mine"` the
+   * lines of `differences.serverOnly` go away on save: say how many.
+   */
+  choose(side: LinesSide): boolean
 }
 
 /**
@@ -244,10 +273,10 @@ export interface FormState extends Pick<
    */
   readonly sections: Readonly<Record<string, FormSection>>
   /**
-   * `conflict`: the sections whose entered lines keep {@link transfer} away,
-   * and which {@link cancel}, «Take server version», would drop. Say so before
-   * the user chooses (`lines.transferBlocked` of the platform messages). A
-   * section nobody touched is never among them.
+   * `conflict`: the sections that keep {@link transfer} away until the user
+   * chooses a side ({@link FormSection.choice}) or their server lines are read.
+   * Say so (`lines.transferBlocked` of the platform messages). A section nobody
+   * else changed is never among them.
    */
   readonly transferBlockedBy: ReadonlySet<string>
   /**
@@ -271,9 +300,9 @@ export interface FormState extends Pick<
    * it. The fields of {@link notTransferable} do not go along: say so before
    * the user presses it, and show {@link leftOut} after. Not available until the server value of every edited field is read in
    * this version. Show both values of each field of `edited`: the server one
-   * is in `shown.values`, the entered one in `values`. Never while the draft
-   * holds a section: the server lines may have changed too, and a save over the
-   * new base would drop that change, see {@link transferBlockedBy}.
+   * is in `shown.values`, the entered one in `values`. Never while
+   * {@link transferBlockedBy} names a section: a save over the new base would
+   * drop the lines of someone else.
    */
   readonly transfer: (() => boolean) | undefined
   /** Drops the shown refusal of unknown fate, or one outside the journal; the edits stay. */
@@ -422,6 +451,9 @@ function contentOf(
   }
 }
 
+const valuesOf = (lines: readonly DraftLine[]): readonly Line[] =>
+  lines.map(({ values }) => values)
+
 /** Neither base is newer: an edit made while the attempt flew stands over what it sent. */
 const sameBase = (a: DraftBase | undefined, b: DraftBase): boolean =>
   a === undefined || (!rowNewerThanBase(a, b) && !rowNewerThanBase(b, a))
@@ -464,6 +496,13 @@ export function existingForm(
   const { fixed } = seed
   const sections = entry.tabularSections
   let { draft, clash, unread } = seed
+  /** The chosen sides, for the server version they were chosen over. */
+  let choices:
+    | {
+        readonly at: DraftBase
+        readonly sides: Readonly<Record<string, LinesSide>>
+      }
+    | undefined
   let leftOut: readonly LeftOut[] = []
   // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
   let own: OwnAttempt | undefined
@@ -488,6 +527,7 @@ export function existingForm(
         readonly clash: boolean
         readonly leftOut: readonly LeftOut[]
         readonly unread: UnreadLines | undefined
+        readonly choices: typeof choices
         readonly snapshot: Snapshot
         readonly status: MutationStatus | undefined
         readonly state: FormState
@@ -502,6 +542,7 @@ export function existingForm(
       last.clash !== clash ||
       last.leftOut !== leftOut ||
       last.unread !== unread ||
+      last.choices !== choices ||
       last.snapshot !== snapshot ||
       last.status !== status
     )
@@ -510,6 +551,7 @@ export function existingForm(
         clash,
         leftOut,
         unread,
+        choices,
         snapshot,
         status,
         state: stateOf(snapshot, status),
@@ -544,6 +586,7 @@ export function existingForm(
     apply({ type: "reset" })
     clash = false
     leftOut = []
+    choices = undefined
     hold(undefined)
   }
 
@@ -633,15 +676,19 @@ export function existingForm(
     section: CatalogEntrySection,
     view: DraftView,
     snapshot: Snapshot
-  ): FormSection {
+  ): Omit<FormSection, "choice"> & {
+    readonly choice: Omit<LinesChoice, "choose"> | undefined
+  } {
     const { name } = section
     const held = entryOf(view.sections, name)
     const server = entryOf(snapshot.tabularSections, name)
     const stored = linesInOrder(section, server?.lines)
-    const complete = server?.complete === true && readAfterWrite(snapshot)
+    const complete = linesComplete(name, snapshot)
     const sent = complete ? undefined : entryOf(unread?.sent ?? {}, name)
-    const valuesOf = (lines: readonly DraftLine[]) =>
-      lines.map(({ values }) => values)
+    const differences =
+      held === undefined || view.state !== "conflict" || !complete
+        ? undefined
+        : compareLines(section, valuesOf(held.lines), valuesOf(stored))
     return {
       lines: held?.lines ?? sent ?? stored,
       edited: held !== undefined,
@@ -651,17 +698,49 @@ export function existingForm(
       server:
         held === undefined || view.state !== "conflict"
           ? undefined
-          : server === undefined || !complete
+          : differences === undefined
             ? { read: false }
-            : {
-                read: true,
-                lines: stored,
-                differences: compareLines(
-                  section,
-                  valuesOf(held.lines),
-                  valuesOf(stored)
-                ),
-              },
+            : { read: true, lines: stored, differences },
+      choice:
+        held === undefined || differences === undefined
+          ? undefined
+          : choiceOf(section, held, stored, differences, snapshot),
+    }
+  }
+
+  const linesComplete = (name: string, snapshot: Snapshot) =>
+    entryOf(snapshot.tabularSections, name)?.complete === true &&
+    readAfterWrite(snapshot)
+
+  /** The choice of the section, when someone else changed its lines too. */
+  function choiceOf(
+    section: CatalogEntrySection,
+    { began }: DraftSection,
+    stored: readonly DraftLine[],
+    differences: LinesComparison,
+    { version, versionEpoch }: Snapshot
+  ): Omit<LinesChoice, "choose"> | undefined {
+    if (
+      differences.equal ||
+      (began !== undefined &&
+        linesUntouched(section, valuesOf(began), valuesOf(stored)))
+    )
+      return undefined
+    const mineBlocked = losesUnknown(
+      section,
+      differences,
+      began && valuesOf(began)
+    )
+    // Вибір належить показаній версії: у новішій могли з'явитись чужі рядки,
+    // яких людина не бачила.
+    const seen = draftBase(version, versionEpoch)
+    const chosen =
+      choices !== undefined && seen !== undefined && sameBase(choices.at, seen)
+        ? entryOf(choices.sides, section.name)
+        : undefined
+    return {
+      mineBlocked,
+      chosen: chosen === "mine" && mineBlocked ? undefined : chosen,
     }
   }
 
@@ -693,15 +772,54 @@ export function existingForm(
           isUnknownValue(shown.values, field)
       )
     )
-    const heldLines = Object.keys(view.sections)
+    const shownSections =
+      shown === undefined
+        ? []
+        : sections.map((section) => {
+            const { choice, ...rest } = sectionOf(section, view, snapshot)
+            return {
+              section,
+              shown: {
+                ...rest,
+                choice:
+                  choice === undefined
+                    ? undefined
+                    : {
+                        ...choice,
+                        choose: (side: LinesSide) =>
+                          choose(section.name, side, choice.mineBlocked),
+                      },
+              } satisfies FormSection,
+            }
+          })
+    const choose = (name: string, side: LinesSide, mineBlocked: boolean) =>
+      (side === "server" || !mineBlocked) &&
+      seen !== undefined &&
+      consent(() => {
+        const before =
+          choices !== undefined && sameBase(choices.at, seen)
+            ? choices.sides
+            : {}
+        choices = { at: seen, sides: { ...before, [name]: side } }
+        return true
+      })()
+    const held = shownSections.filter(({ shown }) => shown.edited)
+    // Без вибору нова база мовчки затерла б чужі рядки.
+    const undecided =
+      view.state !== "conflict"
+        ? []
+        : held.filter(
+            ({ shown: { server, choice } }) =>
+              server?.read !== true ||
+              (choice !== undefined && choice.chosen === undefined)
+          )
     const transfer =
       view.serverRead &&
-      // Чужої зміни рядків перенесення ще не судить (#1386): нова база затерла
-      // б її мовчки.
-      heldLines.length === 0 &&
+      undecided.length === 0 &&
       serverUnknown.size === 0 &&
-      view.edited.size > 0 &&
+      (view.edited.size > 0 || held.length > 0) &&
       seen !== undefined &&
+      (held.length === 0 || snapshot.writable === "ok") &&
       [...view.edited].every((field) => snapshot.fieldWritable(field) === "ok")
         ? () => {
             // Розбіжність без відмови в журналі знімати нічого.
@@ -712,7 +830,20 @@ export function existingForm(
               value: view.values[field],
               server: shown?.values[field],
             }))
-            apply({ type: "rebase", base: seen, drop: fixed })
+            apply({
+              type: "rebase",
+              base: seen,
+              drop: fixed,
+              lines: Object.fromEntries(
+                held.map(({ section, shown: { server, choice } }) => [
+                  section.name,
+                  choice?.chosen === "server" || server?.read !== true
+                    ? undefined
+                    : server.lines,
+                ])
+              ),
+            })
+            choices = undefined
             hold(undefined)
             return true
           }
@@ -736,16 +867,10 @@ export function existingForm(
       base: view.base,
       shown,
       values: view.values,
-      sections:
-        shown === undefined
-          ? {}
-          : Object.fromEntries(
-              sections.map((section) => [
-                section.name,
-                sectionOf(section, view, snapshot),
-              ])
-            ),
-      transferBlockedBy: new Set(view.state === "conflict" ? heldLines : []),
+      sections: Object.fromEntries(
+        shownSections.map(({ section, shown }) => [section.name, shown])
+      ),
+      transferBlockedBy: new Set(undecided.map(({ section }) => section.name)),
       edited: view.edited,
       fieldErrors: view.fieldErrors,
       ...(view.error === undefined ? {} : { error: view.error }),

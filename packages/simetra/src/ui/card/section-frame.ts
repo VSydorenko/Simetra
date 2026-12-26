@@ -28,6 +28,8 @@ export function SectionBox(props: {
   section: CatalogEntrySection
   /** The id of the heading: it names the table. */
   headingId: string
+  /** What the heading says after the title, when two tables show the section. */
+  side?: string
   /** Gets the element of the section. */
   place?: Ref<HTMLDivElement>
   onFocus?(event: FocusEvent): void
@@ -47,7 +49,8 @@ export function SectionBox(props: {
     createElement(
       "h2",
       { id: headingId, className: "simetra-card__section-title" },
-      title(`catalog.${object}.${section.name}`, section.title, section.name)
+      title(`catalog.${object}.${section.name}`, section.title, section.name),
+      props.side === undefined ? null : `: ${props.side}`
     ),
     props.children
   )

@@ -155,3 +155,42 @@ describe("вміст запису", () => {
     }
   )
 })
+
+describe("вибір рядків у conflict", () => {
+  async function conflicted(theirs: ReturnType<typeof card>) {
+    const o = opened()
+    o.form.getState().change([cell(5)])
+    o.form.save()
+    await o.writer.attempts[0]!.refuse("conflict", {
+      code: "command.conflict",
+      fate: "not_applied",
+    })
+    o.reader.show(theirs)
+    return o
+  }
+
+  it("чужих рядків ще не прочитано: ні вибору, ні перенесення", async () => {
+    const o = await conflicted(card(2, { complete: false }))
+    expect(o.lines()).toMatchObject({ server: { read: false } })
+    expect(o.lines().choice).toBeUndefined()
+    const { transfer, transferBlockedBy } = o.form.getState()
+    expect(transfer).toBeUndefined()
+    expect(transferBlockedBy).toEqual(new Set(["lines"]))
+  })
+
+  it("значення, якого ця версія не знає: «мої» затерли б його, лишається «серверна»", async () => {
+    const o = await conflicted(
+      card(2, {
+        lines: [
+          // Декодер викидає значення, якого каталог не знає.
+          { ...line(A, 1), values: frozenValues({ ref: A, lineNumber: 1 }) },
+        ] as never,
+      })
+    )
+    expect(o.lines().choice!.mineBlocked).toBe(true)
+    expect(o.lines().choice!.choose("mine")).toBe(false)
+    expect(o.form.getState().transfer).toBeUndefined()
+    expect(o.lines().choice!.choose("server")).toBe(true)
+    expect(o.form.getState().transfer).toBeDefined()
+  })
+})

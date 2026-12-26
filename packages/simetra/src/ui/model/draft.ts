@@ -59,6 +59,12 @@ export interface DraftSection {
   readonly errors: Readonly<
     Record<string, Readonly<Record<string, CommandError>>>
   >
+  /**
+   * The server lines the edit began from: against them the transfer tells
+   * whether someone else changed the section. `undefined` — not known: the
+   * document was found after a lost answer, or an attempt has replaced them.
+   */
+  readonly began: readonly DraftLine[] | undefined
 }
 
 /** One edit of the lines of a section; a line is named by its key, never by its place. */
@@ -156,6 +162,14 @@ export type DraftEvent =
       readonly base: DraftBase
       /** The fields nothing can write any more: the user saw their difference. */
       readonly drop?: ReadonlySet<string>
+      /**
+       * What becomes of the held sections: the server lines the kept one stands
+       * over from now on; `undefined` — the user took the server lines, the
+       * section is dropped. A section not named stays as it is.
+       */
+      readonly lines?: Readonly<
+        Record<string, readonly DraftLine[] | undefined>
+      >
     }
   /** Drops every edit and starts a new generation. */
   | { readonly type: "reset" }
@@ -316,7 +330,11 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
         revision,
         sections: {
           ...draft.sections,
-          [event.section]: { ...after, revision },
+          [event.section]: {
+            ...after,
+            revision,
+            began: held === undefined ? event.lines : held.began,
+          },
         },
       }
     }
@@ -326,7 +344,10 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
       return {
         ...draft,
         revision,
-        sections: { ...draft.sections, [section]: { lines, errors, revision } },
+        sections: {
+          ...draft.sections,
+          [section]: { lines, errors, revision, began: undefined },
+        },
       }
     }
     case "sent":
@@ -340,19 +361,31 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
         {
           ...draft,
           fields: editedAfter(draft.fields, event.sent),
-          sections: editedAfter(draft.sections, event.sent),
+          // Рядки, з яких почалась правка, замінив власний запис.
+          sections: Object.fromEntries(
+            Object.entries(editedAfter(draft.sections, event.sent)).map(
+              ([name, section]) => [name, { ...section, began: undefined }]
+            )
+          ),
         },
         event.base ?? draft.base
       )
     }
     case "rebase": {
-      const { base, drop } = event
+      const { base, drop, lines = {} } = event
       const fields = Object.fromEntries(
         Object.entries(draft.fields).filter(
           ([name]) => drop?.has(name) !== true
         )
       )
-      return withBase({ ...draft, fields }, base)
+      const sections = Object.fromEntries(
+        Object.entries(draft.sections).flatMap(([name, section]) => {
+          if (!Object.hasOwn(lines, name)) return [[name, section]]
+          const began = lines[name]
+          return began === undefined ? [] : [[name, { ...section, began }]]
+        })
+      )
+      return withBase({ ...draft, fields, sections }, base)
     }
     case "reset":
       return freshDraft(draft.generation + 1)

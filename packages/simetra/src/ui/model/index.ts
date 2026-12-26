@@ -56,6 +56,8 @@ export {
   type FormWriter,
   type LeftOut,
   type LinesBlock,
+  type LinesChoice,
+  type LinesSide,
   type ServerLines,
 } from "./form-controller"
 export {

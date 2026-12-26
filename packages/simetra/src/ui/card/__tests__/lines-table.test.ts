@@ -135,7 +135,10 @@ async function open(options: Parameters<typeof opened>[0] = {}) {
     ...options,
   })
   const rows = () => [
-    ...o.c.querySelectorAll<HTMLElement>('[data-section="lines"] tbody tr'),
+    // Лише введені: у розбіжності під ними стоять і рядки сервера.
+    ...o.c.querySelectorAll<HTMLElement>(
+      '[data-section="lines"] tr[data-line-key]'
+    ),
   ]
   const at = (row: number, name: string) =>
     rows()[row]!.querySelector<HTMLInputElement>(`[data-field="${name}"]`)!
@@ -434,13 +437,20 @@ describe("таблиця рядків — збереження", () => {
 
 describe("таблиця рядків — документ на сервері інший, ніж введено", () => {
   /** Відповідь про запис загублено, і рядок змінено, доки документ читався. */
-  const conflicted = async () => {
-    const o = await open()
+  const conflicted = async (
+    options?: Parameters<typeof open>[0],
+    theirs: (
+      lines: readonly Record<string, unknown>[]
+    ) => readonly Record<string, unknown>[] = (lines) => lines
+  ) => {
+    const o = await open(options)
     o.add("1")
     o.add("2")
     o.server.loseAnswer()
     o.fake.hold = isCard
     await save(o)
+    const { id } = o.server.runs()[0]!
+    o.fake.setLines(TASK, id!, "lines", theirs(o.server.lines()))
     o.enter(0, "qty", "5")
     o.enter(1, "comment", "mine")
     o.fake.hold = undefined
@@ -451,12 +461,56 @@ describe("таблиця рядків — документ на сервері �
     expect(
       o.c.querySelector<HTMLElement>('[data-region="card"]')!.dataset.draft
     ).toBe("conflict")
-    expect(o.server.lines()).toMatchObject([
-      { qty: 1, comment: "new" },
-      { qty: 2, comment: "new" },
-    ])
     return o
   }
+
+  it("різниця — словом біля рядка в обох таблицях, реквізит без колонки названо, ціну сказано до вибору", async () => {
+    // `batch` пише запис, а колонки в таблиці він не має.
+    const batch = plain("batch", {
+      ...{ type: "Integer", service: true, defaultValue: 1 },
+    })
+    const added = { ref: key(77), qty: 9, comment: "theirs", batch: 1 }
+    const o = await conflicted(
+      {
+        entry: {
+          tabularSections: [
+            catalogEntrySection({ attributes: [...ATTRIBUTES, batch] }),
+          ],
+        },
+      },
+      ([first]) => [{ ...first, batch: 2 }, added]
+    )
+    const marks = (rows: string) =>
+      [...o.c.querySelectorAll(`${rows} th[scope="row"]`)].map(
+        (th) => th.textContent
+      )
+    expect(marks("tr[data-line-key]")).toEqual([
+      `1 ${en["lines.changed"]}`,
+      `2 ${en["lines.onlyMine"]}`,
+    ])
+    expect(marks("tr[data-server-line]")).toEqual([
+      `1 ${en["lines.changed"]}`,
+      `2 ${en["lines.onlyServer"]}`,
+    ])
+    expect(
+      o.c.querySelectorAll("tr[data-server-line] td[data-differs]")
+    ).toHaveLength(1)
+    expect(o.text('[data-hidden-difference="batch"]')).toBe(
+      `${en["lines.line"]} 1, batch. ${en["lines.yours"]}: 1. ${en["lines.onServer"]}: 2`
+    )
+    expect(o.text('[data-hint="mine-price"]')).toBe(
+      `${en["lines.mineDrops"]} 1`
+    )
+
+    click(o, "lines.keepMine")
+    expect(o.button("lines.keepMine")!.getAttribute("aria-pressed")).toBe(
+      "true"
+    )
+    click(o, "action.transfer")
+    await flush()
+    expect(o.shown("qty")).toEqual(["5", "2"])
+    expect(o.c.querySelector("tr[data-server-line]")).toBeNull()
+  })
 
   it("введені рядки лишаються в таблиці, а не заміняються серверними", async () => {
     const o = await conflicted()
