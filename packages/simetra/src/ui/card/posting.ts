@@ -1,4 +1,5 @@
 import { createElement, Fragment, type ReactElement } from "react"
+import type { DataWriter } from "simetra/data"
 import { useCan, type CanAnswer } from "simetra/data/react"
 import {
   markDeletionAction,
@@ -12,6 +13,7 @@ import {
   refusalPlaces,
   type FormState,
   type MessageKey,
+  type NewRecordWriter,
 } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { RefView, cardFields, type RowScope } from "../fields"
@@ -77,6 +79,34 @@ export function postingColumns(entry: CatalogEntry) {
     at: (Array.isArray(header) ? header : [])
       .map(named)
       .find((attribute) => attribute?.type === "DateTime"),
+  }
+}
+
+/**
+ * How both cards write a saved row, and a new document posts itself: the one
+ * place that hands the content of a form over to `perform`, lines included.
+ */
+export function postingPorts(
+  writer: Pick<DataWriter, "perform">,
+  entry: CatalogEntry
+): Pick<NewRecordWriter, "update" | "posting"> {
+  const object = `${entry.kind}.${entry.name}`
+  return {
+    update: (key, content, base) =>
+      writer.perform(object, "update", { key, ...base }, content),
+    ...(canBePosted(entry)
+      ? {
+          posting: {
+            ...postingColumns(entry),
+            create: (key, content) =>
+              writer.perform(object, "post", { new: true, key }, content),
+            post: (key, content, base) =>
+              writer.perform(object, "post", { key, ...base }, content),
+            unpost: (key, base) =>
+              writer.perform(object, "unpost", { key, ...base }),
+          },
+        }
+      : {}),
   }
 }
 

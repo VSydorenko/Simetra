@@ -96,6 +96,27 @@ export interface NewRecordWriter {
   }
 }
 
+/** The writer of the one row of `key`, as the form of an existing row takes it. */
+export function rowWriter(
+  writer: Pick<NewRecordWriter, "update" | "posting">,
+  key: string
+): FormWriter {
+  const { posting } = writer
+  return {
+    update: (content, base) => writer.update(key, content, base),
+    ...(posting === undefined
+      ? {}
+      : {
+          posting: {
+            posted: posting.posted,
+            marked: posting.marked,
+            post: (content, base) => posting.post(key, content, base),
+            unpost: (base) => posting.unpost(key, base),
+          },
+        }),
+  }
+}
+
 /** The ports of a new record. */
 export interface NewRecordPorts {
   readonly target: NewRecordTarget
@@ -389,10 +410,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
           {
             entry,
             reader,
-            writer: {
-              update: (content, base) => writer.update(key, content, base),
-              ...postingOf(key),
-            },
+            writer: rowWriter(writer, key),
           },
           start
         ),
@@ -401,20 +419,6 @@ export function newRecord(ports: NewRecordPorts): FormController {
     })
     // Шапка працює й без рядків, тож форма спершу бере рядок.
     if (defect !== undefined) throw defect
-  }
-
-  /** The posting of the row of `key`, as the form of an existing row takes it. */
-  const postingOf = (key: string): Pick<FormWriter, "posting"> => {
-    const { posting } = writer
-    if (posting === undefined) return {}
-    return {
-      posting: {
-        posted: posting.posted,
-        marked: posting.marked,
-        post: (content, base) => posting.post(key, content, base),
-        unpost: (base) => posting.unpost(key, base),
-      },
-    }
   }
 
   const notRead = (untaken: readonly { readonly name: string }[]) =>

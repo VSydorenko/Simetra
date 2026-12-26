@@ -4,10 +4,11 @@ import { useCardReader, useWriter } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
 import {
   createFormController,
+  rowWriter,
   type FormController,
   type FormState,
-  type PostingColumns,
 } from "simetra/ui/model"
+import { postingPorts } from "./posting"
 
 export interface CardForm {
   /**
@@ -26,16 +27,11 @@ export interface CardForm {
  * as the mounted component, so the owner of the draft (`draftOwner`) must be
  * the `key` of that component. `input` is that of the `useRow` beside it, whole:
  * another `include` is a second view, read twice, and without the tabular
- * sections the form would not hear that the row may be written again. `entry` —
- * the object, `posting` —
- * the columns of an object with the action «Post».
+ * sections the form would not hear that the row may be written again. `entry` is
+ * the object of `input`.
  */
-export function useCardForm(
-  input: CardInput,
-  entry: CatalogEntry,
-  posting?: PostingColumns
-): CardForm {
-  const { object, id } = input
+export function useCardForm(input: CardInput, entry: CatalogEntry): CardForm {
+  const { id } = input
   const reader = useCardReader(input)
   const writer = useWriter()
   // `useState`, а не `useMemo`: скинутий кеш стер би введене. Порти першого
@@ -44,21 +40,7 @@ export function useCardForm(
     createFormController({
       entry,
       reader,
-      writer: {
-        update: (content, base) =>
-          writer.perform(object, "update", { key: id, ...base }, content),
-        ...(posting !== undefined
-          ? {
-              posting: {
-                ...posting,
-                post: (content, base) =>
-                  writer.perform(object, "post", { key: id, ...base }, content),
-                unpost: (base) =>
-                  writer.perform(object, "unpost", { key: id, ...base }),
-              },
-            }
-          : {}),
-      },
+      writer: rowWriter(postingPorts(writer, entry), id),
     })
   )
   const state = useSyncExternalStore(
