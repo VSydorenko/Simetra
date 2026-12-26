@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { appSchemaNameSchema } from "./pg-schema"
 import { localizedStringSchema } from "./localized-string"
+import { interfaceLocaleSchema } from "./interface-locale"
 import { LANGUAGE_CODE_PATTERN, canonicalSortLanguage } from "./language-code"
 import type { SchemaRule } from "./rules"
 import { ATTRIBUTE_CASES, codeNameSchema, elementNameSchema } from "./identity"
@@ -527,10 +528,10 @@ export const projectSchema = z
     title: localizedStringSchema.optional().meta({
       description: "Human-readable title of the application.",
     }),
-    defaultLocale: z
-      .enum(["uk", "en"])
-      .default("uk")
-      .meta({ description: "Locale used when none is requested." }),
+    defaultLocale: interfaceLocaleSchema.default("uk").meta({
+      description:
+        "Interface language of the application, the same for every person.",
+    }),
     /**
      * Основна мова даних (Р-B2-6): код довідника «Мови» з основним рядком.
      * Окрема від `defaultLocale` (мова інтерфейсу, ADR-0113); призначається

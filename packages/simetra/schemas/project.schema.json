@@ -27,7 +27,7 @@
     },
     "defaultLocale": {
       "default": "uk",
-      "description": "Locale used when none is requested.",
+      "description": "Interface language of the application, the same for every person.",
       "type": "string",
       "enum": [
         "uk",
