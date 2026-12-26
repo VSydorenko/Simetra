@@ -14,7 +14,6 @@ import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue, type DataRuntime } from "simetra/data"
 import {
   fieldOrderable,
-  postAction,
   standardAttribute,
   type CatalogEntry,
   type CatalogIndex,
@@ -44,7 +43,13 @@ import { Button } from "../primitives/button"
 import { EmptyState } from "../primitives/empty-state"
 import { stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
-import { flagsOf, type RecordFlag } from "../record-flags"
+import {
+  DELETION_MARK,
+  flagsOf,
+  MarkText,
+  type RecordFlag,
+  type RecordMark,
+} from "../record-flags"
 import { useReturnFocus } from "../return-focus"
 import { preloadChoice } from "../settings/preload-choice"
 import {
@@ -56,7 +61,7 @@ import {
   useSelectedScope,
   type SelectedScope,
 } from "../selected-scope"
-import { LIST_HEIGHT } from "./geometry"
+import { LIST_HEIGHT, PAGE_LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
 import {
@@ -227,8 +232,6 @@ export interface ListRowProps {
   mark?: string | undefined
   /** The state flags of the object. */
   flags?: readonly RecordFlag[]
-  /** The name of the flag of a posted document, if the object has one. */
-  posted?: string | undefined
   catalog: CatalogIndex
   /** The targets of the view are not read yet: see `useRefsReading`. */
   refsReading?: boolean
@@ -304,13 +307,42 @@ export function ListRow(props: ListRowProps): ReactElement {
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
-  // Вузький рядок показує дві перші колонки. Позначку й слова стану несе назва
-  // рядка, а коли її серед них немає — перша: інакше їх не було б видно.
+  // Вузький рядок показує дві перші колонки. Закреслення несе назва рядка, а
+  // коли її серед них немає — перша: інакше його не було б видно.
   const visible = props.columns.slice(0, 2)
   const bearer = visible.find((column) => column === props.lead) ?? visible[0]
-  const words = (props.flags ?? []).filter(
-    ({ name }) => is(name) && visible.every((column) => column.name !== name)
-  )
+  const flags = props.flags ?? []
+  const lookOf = (name: string): RecordMark | undefined => {
+    if (name === props.mark) return is(name) ? DELETION_MARK : undefined
+    const flag = flags.find((one) => one.name === name)
+    return is(name) ? flag : flag?.without
+  }
+  // Стан, якого не каже жодна з двох показаних колонок, стоїть праворуч.
+  // Позначений запис проведеним не буває, тож «Не проведено» там зайве.
+  const marks = [
+    ...(props.mark === undefined ? [] : [props.mark]),
+    ...flags
+      .filter(({ name }) => is(name) || (row.values[name] === false && !marked))
+      .map(({ name }) => name),
+  ].flatMap((name) => {
+    const look = lookOf(name)
+    return look === undefined || visible.some((one) => one.name === name)
+      ? []
+      : [{ name, look }]
+  })
+  const isFlag = (name: string) =>
+    name === props.mark || flags.some((one) => one.name === name)
+  // Звичайний стан місця для ока не займає: «Ні» чує лише диктор.
+  const flagText = (name: string) => {
+    const look = lookOf(name)
+    return look === undefined
+      ? createElement(
+          "span",
+          { className: "simetra-hidden-text" },
+          message("value.no")
+        )
+      : createElement(MarkText, look)
+  }
   return createElement(
     "div",
     {
@@ -350,13 +382,8 @@ export function ListRow(props: ListRowProps): ReactElement {
               `${message("state.deletionMarked")}: `
             )
           : null,
-        // У списку документів впадають в око проведені: «Ні» чує лише диктор.
-        column.name === props.posted && row.values[column.name] === false
-          ? createElement(
-              "span",
-              { className: "simetra-hidden-text" },
-              message("value.no")
-            )
+        isFlag(column.name) && typeof row.values[column.name] === "boolean"
+          ? flagText(column.name)
           : createElement(HostFieldView, {
               attribute: column.attribute,
               value: row.values[column.name],
@@ -365,27 +392,23 @@ export function ListRow(props: ListRowProps): ReactElement {
                 entry === undefined || target === undefined
                   ? undefined
                   : { row: target, entry },
-            }),
-        column === bearer
-          ? words.map(({ name, word, glyph }) =>
-              createElement(
-                "span",
-                { key: name, className: "simetra-list__flag" },
-                createElement(glyph, { size: "1em", "aria-hidden": true }),
-                createElement(
-                  "span",
-                  { className: "simetra-hidden-text" },
-                  message(word)
-                )
-              )
-            )
-          : null
+            })
       )
     }),
     createElement(StateCell, {
       state,
       errorCode: row.state === "failed" ? row.mutation.error.code : undefined,
       stale: row.stale,
+      marks:
+        marks.length === 0
+          ? null
+          : createElement(
+              "span",
+              { className: "simetra-list__marks" },
+              marks.map(({ name, look }) =>
+                createElement(MarkText, { key: name, ...look })
+              )
+            ),
     })
   )
 }
@@ -709,7 +732,6 @@ function ListScreen(
 
   const mark = standardAttribute(entry, "deletionMark")?.name
   const flags = flagsOf(entry)
-  const posted = standardAttribute(entry, postAction.transition!.column)?.name
 
   // Порожньо — лише коли вибірку прочитано й рядків у ній немає. Судить стан
   // хука, а не `data-view-state`: той зводить помилку й виняток безпеки до
@@ -763,6 +785,7 @@ function ListScreen(
             setVisibleRange: onRange,
             rowState: (row: RowView) => row.state,
             height: LIST_HEIGHT,
+            drawnHeight: props.page ? PAGE_LIST_HEIGHT : undefined,
             header,
             contentWidth,
             renderRow: (row: RowView, index: number) =>
@@ -773,7 +796,6 @@ function ListScreen(
                 lead,
                 mark,
                 flags,
-                posted,
                 catalog,
                 refsReading,
                 onOpen: openCard,
@@ -786,7 +808,9 @@ function ListScreen(
     {
       "data-region": "list",
       "data-object": object,
-      className: "simetra-list",
+      className: props.page
+        ? "simetra-list simetra-list--page"
+        : "simetra-list",
       onFocus,
       ...viewMarkers(view.status, rows),
     },
@@ -803,7 +827,8 @@ function ListScreen(
         view,
         problemRows: rows.filter(isProblem).length,
         isSearched: address.text !== undefined,
-      })
+      }),
+      createElement(CreateButton, { object, entry })
     ),
     createElement(FilterBar, {
       columns: available,
@@ -840,7 +865,6 @@ function ListScreen(
             },
           })
         : null,
-      create: createElement(CreateButton, { object, entry }),
       order: createElement(OrderLabel, {
         shown: ordered && {
           title: titleOf(ordered),

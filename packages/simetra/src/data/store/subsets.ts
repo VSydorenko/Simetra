@@ -105,6 +105,7 @@ import type {
   RowState,
   RowView,
   SectionLine,
+  Values,
   ViewHandle,
   PreloadedView,
   ViewSnapshot,
@@ -268,6 +269,11 @@ export interface Subset extends ReaderTarget, HeldView {
    * subset until the first subscription or `endHydration` (`client-data.md` «SSR-гідратація»).
    */
   hydrated: boolean
+  /**
+   * A card shown from the store without its own read, so nobody has asked the
+   * server for its `include` targets. A hydrated card was read on the server.
+   */
+  shownFromStore: boolean
   /** The standing `error` is the one of a page: only such one a page success lifts. */
   errorOfPage: boolean
 }
@@ -1314,7 +1320,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     void attempt(admitted)
   }
 
-  /** Mounted card: lazy fields absent or read with an older row version. */
+  /**
+   * Mounted card: lazy fields absent or read with an older row version, or an
+   * `include` target of the row the card does not hold.
+   */
   function cardStale(s: Subset): boolean {
     const o = s.form.object
     const key = s.form.keys[0]!
@@ -1323,10 +1332,24 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       return false
     if (e.stale.hidden !== undefined) return false
     const values = e.row.values
-    return o.lazyFields.some(
-      (f) => !Object.hasOwn(values, f) || lazyFieldStale(e, f)
+    return (
+      o.lazyFields.some(
+        (f) => !Object.hasOwn(values, f) || lazyFieldStale(e, f)
+      ) || lacksTarget(s, values)
     )
   }
+
+  /**
+   * The row refers to a target the card shown from the store does not hold.
+   * Only before the first load of the card: its answer settles the targets, and
+   * one without a row (deleted, or the reader has no right) must not ask again.
+   */
+  const lacksTarget = (s: Subset, values: Values): boolean =>
+    s.shownFromStore &&
+    s.targetState.gen === 0 &&
+    [...includeKeys(s.form.include, [values])].some(([name, keys]) =>
+      keys.some((key) => s.included.get(name)?.has(key) !== true)
+    )
 
   /**
    * The owner of a section was hidden by `hide` after `epoch`; `evicted` — or
@@ -1543,6 +1566,27 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
+   * A view shown without its own read (a card over a stored row, a hydrated
+   * view) owns the `include` targets of its rows the store has: the view that
+   * brought them may go first.
+   */
+  function ownStoredTargets(scope: Scope, s: Subset) {
+    const { object: o, include } = s.form
+    const wanted = includeKeys(
+      include,
+      s.layout.flatMap((key) => {
+        const e = o.rows.get(key)
+        const values = e === undefined ? undefined : visibleRow(e)
+        return values === undefined ? [] : [values]
+      })
+    )
+    for (const [name, keys] of wanted) {
+      const held = s.included.get(name) ?? new Set<Key>()
+      s.included.set(name, diffOwn(ops, scope, ctx.objectOf(name), held, keys))
+    }
+  }
+
+  /**
    * The first hold starts the subset; a card with a stored row shows it
    * without a read and takes its due time from this moment. A held subset is checked on mount, and a section on
    * `preload` too: a stale section (`sectionStale`) is re-read once observed.
@@ -1562,6 +1606,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       session.commit(
         (scope) => {
           s.owned = diffOwn(ops, scope, s.form.object, s.owned, [spec.key])
+          ownStoredTargets(scope, s)
+          s.shownFromStore = true
           s.loaded = true
           s.status = "ready"
           // Власний строк — із миті показу: тримач рядка може піти чи не
@@ -1779,6 +1825,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         checkHeld: false,
         purged: false,
         hydrated: false,
+        shownFromStore: false,
         errorOfPage: false,
         headerState: undefined,
         answerRejected: false,
@@ -2381,22 +2428,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         // знімка несе видимі значення, а не ті, за якими ключ поставлено.
         for (const key of s.layout)
           if (!state.misplaced.has(key)) recordPlacement(s, key)
-      if (form.include.length > 0) {
-        const wanted = includeKeys(
-          form.include,
-          s.layout.flatMap((key) => {
-            const e = o.rows.get(key)
-            const values = e === undefined ? undefined : visibleRow(e)
-            return values === undefined ? [] : [values]
-          })
-        )
-        s.included = new Map(
-          [...wanted].map(([name, keys]) => [
-            name,
-            diffOwn(ops, scope, ctx.objectOf(name), new Set(), keys),
-          ])
-        )
-      }
+      ownStoredTargets(scope, s)
       if (spec.kind === "full" || spec.kind === "window") {
         s.window = state.window
         s.strategy = state.window === undefined ? "full" : "window"

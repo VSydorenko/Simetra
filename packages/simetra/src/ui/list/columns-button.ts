@@ -44,16 +44,13 @@ export function ColumnsButton(props: ColumnsButtonProps): ReactElement | null {
   if (useCan("create", store) === "denied") return null
   const face = [
     createElement(Columns3, { key: "glyph", size: "1em", "aria-hidden": true }),
-    createElement(
-      "span",
-      { key: "word", className: "simetra-filter__word" },
-      message("action.columns")
-    ),
+    message("action.columns"),
   ]
   return edit === undefined
     ? createElement(
         Button,
         {
+          variant: "ghost",
           disabled: true,
           "aria-describedby": props.reasonId,
           "data-action": "columns",
@@ -61,6 +58,7 @@ export function ColumnsButton(props: ColumnsButtonProps): ReactElement | null {
         face
       )
     : createElement(Popover, {
+        look: "ghost",
         trigger: face,
         "data-action": "columns",
         label: message("action.columns"),

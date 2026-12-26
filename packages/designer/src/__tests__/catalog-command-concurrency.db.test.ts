@@ -8,6 +8,12 @@ import {
   type CompiledModel,
 } from "simetra/compiler"
 import {
+  ROLE_FILE,
+  grant,
+  objects,
+  role,
+} from "../../../simetra/src/compiler/__tests__/fixtures/rights"
+import {
   TICKET_CHECKLIST_TABLE,
   TICKET_TABLE,
   TICKET_TARGETS_READER_ID,
@@ -29,7 +35,9 @@ import {
 } from "./command-sessions.support"
 import {
   committed,
+  seedMember,
   seedRuntimeActor,
+  seedUnderMaintenance,
   withModelTarget,
   type RuntimeActor,
 } from "./support/db"
@@ -648,6 +656,237 @@ describe("catalog command core: concurrency and hierarchy", () => {
         await two.query("ROLLBACK").catch(() => undefined)
         await one.end()
         await two.end()
+      }
+    })
+  }, 180_000)
+
+  // Право відкликано між `UPDATE` шапки й замком рядків ТЧ
+  // (`docs/architecture/write-core.md` «Рядок не губиться мовчки»). DB, бо
+  // доказ — що бачить оператор після чужого `COMMIT`. Пауза — перевірка FK
+  // `parent_id`: ціль тримає сесія, яка відкликає право. `parent_id`, а не
+  // посилання носія: рядок носія ядро читає ще до `UPDATE`.
+  it("refuses a save whose right is revoked before the tabular lock", async () => {
+    const model = await compiled(
+      compile(policyDomain(writeRoles(), commandCoreLayer(), profileLayer()))
+    )
+    await withCommandTarget(model, async (url, owner) => {
+      const save = async (linesOf: (line: string) => { id: string }[]) => {
+        const actor = await seedRuntimeActor(owner, [
+          TICKET_WRITER_ID,
+          TICKET_TARGETS_READER_ID,
+        ])
+        const t = await seedTickets(owner, actor, [
+          ["ROOT", null],
+          ["PARENT", null],
+        ])
+        const line = randomUUID()
+        await committed(owner, async () => {
+          await owner.query(
+            `INSERT INTO public.${LINES} (id, org_id, parent_id, line_number) VALUES ($1, $2, $3, 7)`,
+            [line, actor.org, t.ROOT]
+          )
+        })
+        const version = await versionOf(owner, t.ROOT!)
+        const saver = await session(url)
+        let pending: Promise<unknown> | undefined
+        try {
+          const pidOf = async (client: pg.Client) =>
+            (
+              await client.query<{ pid: number }>(
+                "SELECT pg_backend_pid() AS pid"
+              )
+            ).rows[0]!.pid
+          const saverPid = await pidOf(saver)
+          const ownerPid = await pidOf(owner)
+          await seedUnderMaintenance(owner, async () => {
+            await owner.query(
+              `SELECT 1 FROM public.${TICKET_TABLE} WHERE id = $1 FOR UPDATE`,
+              [t.PARENT]
+            )
+            await openUpdate(saver, actor, t.ROOT!)
+            pending = failureOf(
+              (async () => {
+                await saver.query(
+                  saveSql,
+                  saveParams(
+                    {
+                      id: t.ROOT,
+                      parent_id: t.PARENT,
+                      tabular: { [LINES]: linesOf(line) },
+                    },
+                    version
+                  )
+                )
+                await saver.query("COMMIT")
+              })()
+            )
+            await withObserver(async (observer) => {
+              await waitForLock(observer, saverPid)
+              const { rows } = await observer.query<{ blockers: number[] }>(
+                "SELECT pg_blocking_pids($1) AS blockers",
+                [saverPid]
+              )
+              expect(rows[0]!.blockers).toEqual([ownerPid])
+            })
+            // Стан досягнуто: `UPDATE` шапки вже йде, замка рядків ТЧ ще немає
+            const { rows: held } = await owner.query<{
+              header: boolean
+              lines: boolean
+            }>(
+              `SELECT coalesce(bool_or(l.relation = 'public.${TICKET_TABLE}'::regclass AND l.mode = 'RowExclusiveLock'), false) AS header,
+                coalesce(bool_or(l.relation = 'public.${LINES}'::regclass AND l.mode <> 'AccessShareLock'), false) AS lines
+              FROM pg_locks l WHERE l.pid = $1 AND l.granted
+                AND l.database = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())`,
+              [saverPid]
+            )
+            expect(held).toEqual([{ header: true, lines: false }])
+            await owner.query(
+              "DELETE FROM public.org_role_assignments WHERE subject = $1 AND archetype = $2",
+              [actor.member, TICKET_WRITER_ID]
+            )
+          })
+          const error = await pending
+          const { rows: lines } = await owner.query<{
+            id: string
+            n: number
+          }>(
+            `SELECT id, line_number AS n FROM public.${LINES} WHERE parent_id = $1`,
+            [t.ROOT]
+          )
+          return {
+            refusal:
+              error instanceof pg.DatabaseError
+                ? [error.code, error.message, error.detail]
+                : "saved",
+            sameVersion: (await versionOf(owner, t.ROOT!)) === version,
+            sameLines:
+              lines.length === 1 && lines[0]!.id === line && lines[0]!.n === 7,
+          }
+        } finally {
+          await pending?.catch(() => undefined)
+          await saver.query("ROLLBACK").catch(() => undefined)
+          await saver.end()
+        }
+      }
+      const refused = {
+        refusal: ["42501", "command.forbidden", "no-right"],
+        sameVersion: true,
+        sameLines: true,
+      }
+      expect({
+        emptied: await save(() => []),
+        changed: await save((line) => [{ id: line }]),
+      }).toEqual({ emptied: refused, changed: refused })
+    })
+  }, 180_000)
+
+  // Рядки ТЧ ховає не лише відкликане право, а й межа читання: «Користувача»
+  // видно, доки є спільний з ним скоуп. Право `update` при цьому лишається.
+  // Пауза — замок таблиці ТЧ: перший оператор, якому вона потрібна, стоїть
+  // після `UPDATE` шапки.
+  it("refuses a save whose row leaves the read boundary before the tabular lock", async () => {
+    const editor = "00000000-0000-4000-8000-000000009981"
+    const model = await compiled(
+      compile(
+        policyDomain(writeRoles(), commandCoreLayer(), profileLayer(), {
+          [ROLE_FILE("UsersEditor")]: role(editor, "UsersEditor", "global", {
+            grants: [
+              grant(objects(["Catalog", "Users"]), ["read", "update"], "any"),
+            ],
+          }),
+        })
+      )
+    )
+    await withCommandTarget(model, async (url, owner, actor) => {
+      const target = await seedMember(owner, [actor.org], [])
+      const device = randomUUID()
+      await seedUnderMaintenance(owner, async () => {
+        await owner.query(
+          "INSERT INTO public.global_role_assignments (id, subject, archetype) VALUES ($1, $2, $3)",
+          [randomUUID(), actor.user, editor]
+        )
+        await owner.query(
+          "INSERT INTO public.users_devices (id, parent_id, line_number, label) VALUES ($1, $2, 1, 'phone')",
+          [device, target.user]
+        )
+      })
+      const version = async () =>
+        (
+          await owner.query<{ v: string }>(
+            "SELECT version::text AS v FROM public.users WHERE id = $1",
+            [target.user]
+          )
+        ).rows[0]!.v
+      const before = await version()
+      const saver = await session(url)
+      let pending: Promise<unknown> | undefined
+      try {
+        const { rows } = await saver.query<{ pid: number }>(
+          "SELECT pg_backend_pid() AS pid"
+        )
+        const pid = rows[0]!.pid
+        await seedUnderMaintenance(owner, async () => {
+          await owner.query(
+            "LOCK TABLE public.users_devices IN ACCESS EXCLUSIVE MODE"
+          )
+          await openCommand(saver, actor.user, {
+            action: "update",
+            object: "users",
+            root: target.user,
+          })
+          pending = failureOf(
+            (async () => {
+              await saver.query(
+                "SELECT public.users_save($1::jsonb, $2::bigint, NULL)",
+                [
+                  JSON.stringify({
+                    id: target.user,
+                    tabular: { users_devices: [] },
+                  }),
+                  before,
+                ]
+              )
+              await saver.query("COMMIT")
+            })()
+          )
+          await withObserver((observer) => waitForLock(observer, pid))
+          // Стан досягнуто: `UPDATE` шапки виконано, команда чекає таблицю ТЧ
+          const { rows: locks } = await owner.query(
+            `SELECT l.relation::regclass::text AS name, l.granted FROM pg_locks l
+             WHERE l.pid = $1 AND ((l.relation = 'public.users'::regclass AND l.mode = 'RowExclusiveLock') OR NOT l.granted)
+             ORDER BY l.granted`,
+            [pid]
+          )
+          expect(locks).toEqual([
+            { name: "users_devices", granted: false },
+            { name: "users", granted: true },
+          ])
+          await owner.query("DELETE FROM public.org_member WHERE id = $1", [
+            target.members[0],
+          ])
+        })
+        const error = await pending
+        const left = await owner.query(
+          "SELECT id FROM public.users_devices WHERE parent_id = $1",
+          [target.user]
+        )
+        expect({
+          error,
+          version: await version(),
+          left: left.rows,
+        }).toMatchObject({
+          error: {
+            code: "42501",
+            message: "command.forbidden",
+            detail: "no-right",
+          },
+          version: before,
+          left: [{ id: device }],
+        })
+      } finally {
+        await pending?.catch(() => undefined)
+        await saver.query("ROLLBACK").catch(() => undefined)
+        await saver.end()
       }
     })
   }, 180_000)

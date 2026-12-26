@@ -19,7 +19,8 @@ export type SelectionPanelView = Pick<
 
 /**
  * The selection panel over a list (P4-D spec §5.1): the read state of the host
- * in a slot of one height for every state, so the rows never move.
+ * in a slot of one height for every state, so the rows never move. In a narrow
+ * container there is no slot: a band or an action takes a row of its own.
  */
 export function SelectionPanel(props: {
   view: SelectionPanelView
