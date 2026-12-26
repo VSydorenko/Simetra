@@ -2129,7 +2129,8 @@
   }
 
   /* Відступ згори вже дала шапка вікна */
-  .simetra-dialog__body :is(.simetra-card__heading, .simetra-card__head) {
+  .simetra-dialog__body
+    :is(.simetra-card__heading, .simetra-card__head, .simetra-list__top) {
     padding-top: 0;
   }
 
