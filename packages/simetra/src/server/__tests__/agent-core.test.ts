@@ -6,13 +6,16 @@ import {
   type ServerReadQuery,
   type SessionClaims,
 } from "simetra/model"
-import { describe, expect, it } from "vitest"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
+import { beforeAll, describe, expect, it } from "vitest"
+import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import {
   AgentUnknownObject,
   AgentWriteRefused,
   agentWriteRefusal,
   createAgentCore,
   toJson,
+  type AgentAttributeDescription,
   type AgentColumnDescription,
   type AgentRegisterDescription,
   type AgentRegisterSource,
@@ -483,6 +486,79 @@ describe("agent core describe allow-list", () => {
       "type",
       "update",
     ])
+  })
+})
+
+describe("agent core describe: limits of an object (#1617)", () => {
+  let cat: RuntimeCatalog
+  beforeAll(async () => {
+    const { model } = await compile(kitchenSink())
+    cat = buildRuntimeCatalog(model!)
+  })
+
+  const LIMITS = [
+    "requiredOnPost",
+    "positive",
+    "nonNegative",
+    "minValue",
+    "maxValue",
+    "autonumber",
+  ] as const
+  /** Обмеження кожного реквізиту, що має хоч одне: зайве поле теж видно. */
+  const limitsOf = (attributes: AgentAttributeDescription[]) =>
+    Object.fromEntries(
+      attributes.flatMap((a) => {
+        const own = LIMITS.filter((key) => key in a)
+        return own.length === 0
+          ? []
+          : [[a.name, Object.fromEntries(own.map((key) => [key, a[key]]))]]
+      })
+    )
+  const describeOf = async (kind: "Catalog" | "Document", name: string) =>
+    (await core(undefined, cat)).core.describe({ kind, name })
+
+  it("шапка й рядок ТЧ називають обмеження лише там, де їх оголошено", async () => {
+    const d = await describeOf("Document", "Sale")
+    const declared = (prefix: string) => ({
+      [`${prefix}Rating`]: { positive: true, minValue: 1, maxValue: 5 },
+      [`${prefix}Note`]: { requiredOnPost: true },
+      [`${prefix}Amount`]: { nonNegative: true, maxValue: "1000000" },
+    })
+    expect(limitsOf(d.attributes)).toEqual(declared("sale"))
+    const goods = d.tabularSections.find((s) => s.name === "goods")!
+    expect(limitsOf(goods.attributes)).toEqual(declared("goods"))
+  })
+
+  it("автоматичний номер — лише за `autonumber`", async () => {
+    const receipt = await describeOf("Document", "Receipt")
+    expect(limitsOf(receipt.attributes)).toEqual({
+      number: { autonumber: true },
+    })
+  })
+
+  // Проводиться кожен документ, тож без `post` — інший вид: той самий
+  // обов'язковий реквізит у довіднику при проведенні не питають.
+  it("об'єкт без `post` не каже про обов'язкове для проведення", async () => {
+    const item = await describeOf("Catalog", "Item")
+    expect(item.operations).not.toContain("post")
+    expect(limitsOf(item.attributes)).toEqual({
+      itemRating: { positive: true, minValue: 1, maxValue: 5 },
+      itemAmount: { nonNegative: true, maxValue: "1000000" },
+    })
+  })
+
+  it("об'єкт називає поля й режим пошуку, а перелік — ні", async () => {
+    expect((await describeOf("Document", "Sale")).search).toEqual({
+      fields: ["number"],
+      mode: "startsWith",
+    })
+    expect((await describeOf("Catalog", "Item")).search).toEqual({
+      fields: ["code", "description"],
+      mode: "contains",
+    })
+    const { core: c } = await core(undefined, cat)
+    for (const entry of c.describe().objects)
+      expect(entry).not.toHaveProperty("search")
   })
 })
 

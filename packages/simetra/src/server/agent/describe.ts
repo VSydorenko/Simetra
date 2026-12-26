@@ -7,6 +7,7 @@ import {
   type RuntimeCatalog,
   type RuntimeObject,
   type RuntimeRegister,
+  type SearchMode,
 } from "simetra/model"
 import { operationsOf, verbsOf, type AgentVerb } from "./verbs"
 
@@ -25,7 +26,16 @@ export interface AgentColumnDescription {
 /** An attribute in a description: what an agent needs to build a query and values. */
 export interface AgentAttributeDescription extends AgentColumnDescription {
   required: boolean
+  /** Posting refuses an empty value; a draft may lack it. */
+  requiredOnPost?: true
   maxLength?: number
+  /** The bounds of a number; the write refuses a value outside them. */
+  positive?: true
+  nonNegative?: true
+  minValue?: number | string
+  maxValue?: number | string
+  /** The system gives the value when the attribute is empty. */
+  autonumber?: true
   /** May be set on create / on update. */
   insert: boolean
   update: boolean
@@ -42,6 +52,11 @@ export interface AgentObjectDescription {
   /** The logical name of the row key and the presentation attribute. */
   key: string
   presentation?: string
+  /**
+   * What to search the object by: names of `attributes`, and the mode. A text
+   * attribute takes the operator of the mode, a number only `eq`.
+   */
+  search?: { fields: string[]; mode: SearchMode }
   attributes: AgentAttributeDescription[]
   tabularSections: {
     name: string
@@ -143,7 +158,15 @@ function attributeOf(
   return {
     ...columnOf(catalog, a),
     required: a.required,
+    ...(a.requiredOnPost === undefined
+      ? {}
+      : { requiredOnPost: a.requiredOnPost }),
     ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
+    ...(a.positive === undefined ? {} : { positive: a.positive }),
+    ...(a.nonNegative === undefined ? {} : { nonNegative: a.nonNegative }),
+    ...(a.minValue === undefined ? {} : { minValue: a.minValue }),
+    ...(a.maxValue === undefined ? {} : { maxValue: a.maxValue }),
+    ...(a.autonumber === undefined ? {} : { autonumber: a.autonumber }),
     insert: a.insert,
     update: a.update,
     ...(a.generated === undefined ? {} : { generated: a.generated }),
@@ -164,6 +187,9 @@ export function describeObject(
     ...(o.presentation === undefined
       ? {}
       : { presentation: o.presentation.attribute }),
+    ...(o.search === undefined
+      ? {}
+      : { search: { fields: o.search.fields, mode: o.search.mode } }),
     attributes: o.attributes.map((a) => attributeOf(catalog, a)),
     tabularSections: o.tabularSections.map((s) => ({
       name: s.name,
