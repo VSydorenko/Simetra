@@ -608,7 +608,7 @@ describe("FieldEditor — String із переносом рядка", () => {
 
   it("умова відбору лишається однорядковою", () => {
     const { container } = render(
-      createElement(FieldEditor, {
+      createElement(HostFieldEditor, {
         attribute: STRING,
         value: "one\ntwo",
         onChange: vi.fn(),
