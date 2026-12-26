@@ -93,6 +93,7 @@ export const en = {
   "lines.ahead":
     "The record has changed since you started editing. Cancel your changes to edit the lines.",
   "lines.refused": "The reason stands above the table:",
+  "lines.refusedLine": "see the reason above",
   "lines.added": "Added line",
   "lines.removed": "Removed line",
   "lines.moved": "Moved, now line",
@@ -401,6 +402,7 @@ export const uk: Record<MessageKey, string> = {
   "lines.ahead":
     "Запис змінився, відколи ви почали правку. Щоб правити рядки, скасуйте свої зміни.",
   "lines.refused": "Причину сказано над таблицею:",
+  "lines.refusedLine": "причина над таблицею",
   "lines.added": "Додано рядок",
   "lines.removed": "Видалено рядок",
   "lines.moved": "Пересунуто, тепер рядок",

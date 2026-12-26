@@ -24,6 +24,13 @@ const quantityOf = (page: Page, line: number) =>
 /** Кількість у спокої має масштаб реквізиту: `7.000`. */
 const shown = (quantity: number) => quantity.toFixed(3)
 
+/** Кнопка підсумка рядка `line` на вузькій картці: номер і перша колонка. */
+const summaryOf = (page: Page, line: number) =>
+  page
+    .locator("tr[data-line-key]")
+    .nth(line - 1)
+    .locator("[data-line-toggle]")
+
 /** Дія рядка `line` (від 1) з його меню «…». */
 async function lineAction(page: Page, line: number, name: string) {
   await page.getByRole("button", { name: `Actions for line ${line}` }).click()
@@ -619,6 +626,8 @@ test("a phone: the line buttons are on the screen, and Cancel asks before the in
 
     await page.getByRole("button", { name: "Cancel" }).click()
     await page.getByRole("button", { name: "Stay" }).click()
+    // Другий рядок, доки його не видалили, згорнув перший
+    await summaryOf(page, 1).click()
     await expect(quantity).toHaveValue("3.000")
     await lineAction(page, 1, "Remove line")
     await expect(quantity).toHaveCount(0)
@@ -682,6 +691,59 @@ test("a line reads as text and does not move: at rest, in focus and while it is 
     release()
     await expect(quantity).toHaveValue("7.000")
     expect(await rows()).toEqual(still)
+  } finally {
+    await context.close()
+  }
+})
+
+test("a phone: a line folds into a summary, and what is half-typed stays open", async ({
+  app,
+  browser,
+}) => {
+  const o = await given(
+    app,
+    ["Flat washer", "Cap nut"],
+    [
+      [0, "5"],
+      [1, "1"],
+    ]
+  )
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await openCard(page, app, `goods-receipts/${o.receipt}`)
+    const product = (line: number) =>
+      page.getByRole("combobox", { name: `Product ${line}` })
+    // Згорнуті поля не доступні ні клавіатурі, ні диктору
+    await expect(summaryOf(page, 1)).toHaveAccessibleName("1 Flat washer")
+    await expect(product(1)).toHaveCount(0)
+    const row = page.locator("tr[data-line-key]").first()
+    await expect(row).toContainText("5.000")
+    expect((await row.boundingBox())!.height).toBeLessThanOrEqual(85)
+
+    await summaryOf(page, 1).click()
+    await expect(summaryOf(page, 1)).toHaveAttribute("aria-expanded", "true")
+    await product(1).click()
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.type("nobody")
+    // Натиск на інший рядок: перший каже відмову й лишається
+    await summaryOf(page, 2).click()
+    await expect(quantityOf(page, 2)).toBeVisible()
+    await expect(product(1)).toHaveValue("nobody")
+    await expect(product(1)).toHaveAttribute("aria-invalid", "true")
+
+    // Поворот: на широкій картці видно всі поля, кнопок підсумка немає
+    await page.setViewportSize({ width: 1100, height: 800 })
+    await expect(summaryOf(page, 1)).toBeHidden()
+    await expect(product(1)).toHaveValue("nobody")
+    await expect(product(2)).toBeVisible()
+    // Пишуть на широкій: після повороту поле на екрані й тримає фокус
+    await quantityOf(page, 2).fill("4")
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(quantityOf(page, 2)).toBeFocused()
+    await expect(quantityOf(page, 2)).toHaveValue("4")
+    await expect(product(1)).toHaveValue("nobody")
   } finally {
     await context.close()
   }
