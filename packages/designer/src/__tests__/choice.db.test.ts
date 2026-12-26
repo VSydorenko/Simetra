@@ -70,7 +70,7 @@ const orgRole = (id: string, name: string, catalogs: string[]) => ({
       grants: [
         grant(
           objects(...catalogs.map((c): [string, string] => ["Catalog", c])),
-          ["read"],
+          ["read", "update"],
           "any"
         ),
         grant(
@@ -93,7 +93,10 @@ const layer = {
   "catalogs/Pact/Pact.meta.json": catalog(uuid(8701), "Pact", "pact", {
     numbering: { autonumber: false },
     owners: [CUSTOMER],
-    attributes: [refAttribute(8702, "payer", "payer_id", CUSTOMER)],
+    attributes: [
+      refAttribute(8702, "payer", "payer_id", CUSTOMER),
+      pact(8703, "main", { payer: "payer" }),
+    ],
   }),
   "documents/Sale/Sale.meta.json": {
     id: uuid(8710),
@@ -534,6 +537,26 @@ describe("choice on the server (#1262)", () => {
         )
       )
     ).toEqual(unseen("parts.pact"))
+  })
+
+  // Ціль — сам запис: судить його новий рядок, а не той, що до запису
+  it("a reference to the record itself is judged by its new row", async () => {
+    const id = randomUUID()
+    await env.owner.query(
+      "INSERT INTO public.pact (id, org_id, owner_id, payer_id, main_id) VALUES ($1, $2, $3, $3, $1)",
+      [id, env.org, env.id.c1]
+    )
+    const { rows } = await env.owner.query<{ v: number }>(
+      "SELECT version::int AS v FROM public.pact WHERE id = $1",
+      [id]
+    )
+    await run({
+      action: "update",
+      object: { kind: "Catalog", name: "Pact" },
+      id,
+      expectedVersion: rows[0]!.v,
+      values: idsOf({ payer: "c2" }),
+    } as Operation)
   })
 
   it("clearing the condition does not read a target the user does not see", async () => {

@@ -1179,36 +1179,43 @@ export function actBranches(
 export function referenceChecks(
   references: readonly CommandReference[],
   row: ReferenceRow,
+  fail: (detail: string) => string
+): string[] {
+  return references.flatMap((reference) =>
+    actBranches(reference, (hidden) =>
+      referenceViolations(reference, { ...row, hidden }).flatMap(
+        ({ column, condition }) => ifThen(condition, [fail(sqlLiteral(column))])
+      )
+    )
+  )
+}
+
+/**
+ * Суд `choice` посилань одного рядка — після `referenceChecks` усіх посилань:
+ * свої реквізити умов уже видимі.
+ */
+export function choiceChecks(
+  references: readonly CommandReference[],
+  row: ReferenceRow,
   fail: (detail: string) => string,
   mismatch: (column: string) => string
 ): string[] {
-  return [
-    ...references.flatMap((reference) =>
-      actBranches(reference, (hidden) =>
-        referenceViolations(reference, { ...row, hidden }).flatMap(
-          ({ column, condition }) =>
-            ifThen(condition, [fail(sqlLiteral(column))])
-        )
-      )
-    ),
-    // Після всіх посилань: свої реквізити умов уже видимі.
-    ...withChoice(references).flatMap((reference) => {
-      const { judged, changed, fits } = choiceVerdict(reference, row)
-      return ifThen(
-        changed === undefined ? judged : `${judged} AND (${changed})`,
-        [
-          "DECLARE",
-          `  v_fits boolean := ${fits};`,
-          "BEGIN",
-          ...indent([
-            ...ifThen("v_fits IS NULL", [fail(sqlLiteral(reference.column))]),
-            ...ifThen("NOT v_fits", [mismatch(reference.column)]),
-          ]),
-          "END;",
-        ]
-      )
-    }),
-  ]
+  return withChoice(references).flatMap((reference) => {
+    const { judged, changed, fits } = choiceVerdict(reference, row)
+    return ifThen(
+      changed === undefined ? judged : `${judged} AND (${changed})`,
+      [
+        "DECLARE",
+        `  v_fits boolean := ${fits};`,
+        "BEGIN",
+        ...indent([
+          ...ifThen("v_fits IS NULL", [fail(sqlLiteral(reference.column))]),
+          ...ifThen("NOT v_fits", [mismatch(reference.column)]),
+        ]),
+        "END;",
+      ]
+    )
+  })
 }
 
 type ChoiceReference = Extract<CommandReference, { form: "single" }> & {
@@ -1535,15 +1542,15 @@ function saveFunction(
   const { scope, ownScopeKind, updatedBy, lock, rightsIf } = parts
   const root = `v_in.${q(key)}`
   const context = (action: string) => parts.context(action, root)
+  const after = (old: boolean): ReferenceRow => ({
+    ...newRow(parts),
+    ...(old ? { old: (c: string) => `v_old.${q(c)}` } : {}),
+  })
   const references = (old: boolean) =>
-    referenceChecks(
-      contract.references,
-      {
-        ...newRow(parts),
-        ...(old ? { old: (c: string) => `v_old.${q(c)}` } : {}),
-      },
-      invalid,
-      (column) => choiceMismatch(contract.table, column)
+    referenceChecks(contract.references, after(old), invalid)
+  const choices = (old: boolean) =>
+    choiceChecks(contract.references, after(old), invalid, (column) =>
+      choiceMismatch(contract.table, column)
     )
 
   const createBranch: string[] =
@@ -1551,7 +1558,7 @@ function saveFunction(
       ? [invalid(sqlLiteral(E.invalid.create))]
       : createLines(contract, {
           ...createParts(contract, parts, contract.actions.create, root),
-          references: references(false),
+          references: [...references(false), ...choices(false)],
           returning: true,
         })
 
@@ -1595,6 +1602,8 @@ function saveFunction(
     ...headerUpdate(contract),
     // Нуль рядків після `UPDATE` будь-якої форми — відмова, не успіх.
     ...ifThen("v_count = 0", [noRight]),
+    // Після `UPDATE`: посилання запису на самого себе судить його новий рядок.
+    ...choices(true),
   ]
 
   return coreFunction(
@@ -2352,12 +2361,12 @@ function createRootFunction(
         ]),
     ...createLines(contract, {
       ...createParts(contract, parts, action, root),
-      references: referenceChecks(
-        contract.references,
-        newRow(parts),
-        invalid,
-        (column) => choiceMismatch(table, column)
-      ),
+      references: [
+        ...referenceChecks(contract.references, newRow(parts), invalid),
+        ...choiceChecks(contract.references, newRow(parts), invalid, (column) =>
+          choiceMismatch(table, column)
+        ),
+      ],
       returning: false,
     }),
     insertedVersion(contract, "v_root_version"),
