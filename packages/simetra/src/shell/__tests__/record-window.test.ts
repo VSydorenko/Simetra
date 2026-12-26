@@ -331,6 +331,16 @@ describe("a record in a window over its list", () => {
     expect(o.place()).toEqual(CLOSED)
   })
 
+  it("a record that is gone says so, and «Back to list» closes the window", async () => {
+    const o = await onRecord()
+    await act(() => o.events.rowRemoved(TASK, key(2)))
+    await drain()
+    expect(theWindow()!.textContent).toContain(en["card.unavailable"])
+    await press(en["action.openList"])
+    expect(theWindow()).toBeNull()
+    expect(o.place()).toEqual(CLOSED)
+  })
+
   // jsdom зливає два кроки назад в один, браузер іде на обидва: рахуються кроки.
   it("closing twice at once goes back once", async () => {
     const o = await onRecord()

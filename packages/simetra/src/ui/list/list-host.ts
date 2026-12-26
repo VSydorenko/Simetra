@@ -10,6 +10,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactElement,
+  type ReactNode,
   type UIEvent,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
@@ -147,6 +148,16 @@ export interface ListPick {
    * Judged at the press, and again while the text is shown.
    */
   refusal(this: void, row: RowView): string | undefined
+}
+
+/** The title with «Create» and the filter: one row when no title is on the screen. */
+function Bars(props: {
+  untitled: boolean
+  children?: ReactNode
+}): ReactElement {
+  return props.untitled
+    ? createElement("div", { className: "simetra-list__bars" }, props.children)
+    : createElement(Fragment, null, props.children)
 }
 
 /** «Create» that does not open the route of a new record; internal. */
@@ -1072,108 +1083,112 @@ function ListScreen(
       ...viewMarkers(view.status, rows),
     },
     createElement(
-      "div",
-      { className: "simetra-list__top" },
+      Bars,
+      { untitled: part?.titled === false },
       createElement(
-        part === undefined ? "h1" : "h2",
-        {
-          id: titleId,
-          className:
-            part?.titled === false
-              ? "simetra-hidden-text"
-              : "simetra-list__title",
-        },
-        objectTitle
+        "div",
+        { className: "simetra-list__top" },
+        createElement(
+          part === undefined ? "h1" : "h2",
+          {
+            id: titleId,
+            className:
+              part?.titled === false
+                ? "simetra-hidden-text"
+                : "simetra-list__title",
+          },
+          objectTitle
+        ),
+        props.page ? createElement(PageTitle, null, objectTitle) : null,
+        createElement(SelectionPanel, {
+          view,
+          problemRows: rows.filter(isProblem).length,
+          isSearched: address.text !== undefined,
+          // Новий ключ — новий вузол живого регіону: диктор каже причину й
+          // удруге, коли натиснуто інший рядок із тією самою.
+          note:
+            refusal === undefined
+              ? created
+              : createElement(
+                  "span",
+                  { key: refused?.at, "data-hint": "not-pickable" },
+                  refusal
+                ),
+        }),
+        create === null
+          ? null
+          : createElement(CreateButton, {
+              object,
+              entry,
+              scope: create?.scope,
+              folder: create?.folder,
+              parent: folderOf(entry, [props.where, ...address.conditions]),
+              onCreate:
+                create && (() => create.onCreate(typedNow.current.trim())),
+            })
       ),
-      props.page ? createElement(PageTitle, null, objectTitle) : null,
-      createElement(SelectionPanel, {
-        view,
-        problemRows: rows.filter(isProblem).length,
-        isSearched: address.text !== undefined,
-        // Новий ключ — новий вузол живого регіону: диктор каже причину й
-        // удруге, коли натиснуто інший рядок із тією самою.
-        note:
-          refusal === undefined
-            ? created
-            : createElement(
-                "span",
-                { key: refused?.at, "data-hint": "not-pickable" },
-                refusal
-              ),
-      }),
-      create === null
-        ? null
-        : createElement(CreateButton, {
-            object,
-            entry,
-            scope: create?.scope,
-            folder: create?.folder,
-            parent: folderOf(entry, [props.where, ...address.conditions]),
-            onCreate:
-              create && (() => create.onCreate(typedNow.current.trim())),
-          })
-    ),
-    createElement(FilterBar, {
-      columns: available,
-      known,
-      titleOf,
-      filter: address.filter,
-      rowScope,
-      onFilter,
-      search:
-        entry.search === undefined
-          ? undefined
-          : createElement(SearchField, {
-              text: searchText(search?.q),
-              hint: entry.search.fields
-                .flatMap((name) => {
-                  const column = known.find((one) => one.name === name)
-                  return column === undefined ? [] : [titleOf(column)]
-                })
-                .join(", "),
-              onSearch: onSearchText,
-              typedNow,
-            }),
-      columnsButton: choice.available
-        ? createElement(ColumnsButton, {
-            store: choice.object,
-            available,
-            shown: columns,
-            titleOf,
-            edit: chosen.edit,
-            reasonId,
-            // Вузький список шапки не має: інших ознак ширини тут не треба.
-            isNarrow: () => {
-              const head = grid.current?.querySelector(".simetra-list__head")
-              return head != null && getComputedStyle(head).display === "none"
-            },
-          })
-        : null,
-      order: createElement(OrderLabel, {
-        shown: ordered && {
-          title: titleOf(ordered),
-          direction: directionOf(order, ordered.name)!,
-        },
-        needed:
-          ordered !== undefined &&
-          !columns.some(({ name }) => name === ordered.name),
-        columns: sortable.map((column) => ({
-          name: column.name,
-          title: titleOf(column),
-          direction: directionOf(order, column.name),
-        })),
-        onSort,
-        onClear:
-          address.sort === undefined
+      createElement(FilterBar, {
+        columns: available,
+        known,
+        titleOf,
+        filter: address.filter,
+        rowScope,
+        onFilter,
+        search:
+          entry.search === undefined
             ? undefined
-            : () =>
-                go((latest) => ({ ...latest, sort: undefined }), {
-                  replace: true,
-                }),
-      }),
-      dropped: address.dropped,
-      onForget: () => go((latest) => latest, { replace: true }),
-    }),
+            : createElement(SearchField, {
+                text: searchText(search?.q),
+                hint: entry.search.fields
+                  .flatMap((name) => {
+                    const column = known.find((one) => one.name === name)
+                    return column === undefined ? [] : [titleOf(column)]
+                  })
+                  .join(", "),
+                onSearch: onSearchText,
+                typedNow,
+              }),
+        columnsButton: choice.available
+          ? createElement(ColumnsButton, {
+              store: choice.object,
+              available,
+              shown: columns,
+              titleOf,
+              edit: chosen.edit,
+              reasonId,
+              // Вузький список шапки не має: інших ознак ширини тут не треба.
+              isNarrow: () => {
+                const head = grid.current?.querySelector(".simetra-list__head")
+                return head != null && getComputedStyle(head).display === "none"
+              },
+            })
+          : null,
+        order: createElement(OrderLabel, {
+          shown: ordered && {
+            title: titleOf(ordered),
+            direction: directionOf(order, ordered.name)!,
+          },
+          needed:
+            ordered !== undefined &&
+            !columns.some(({ name }) => name === ordered.name),
+          columns: sortable.map((column) => ({
+            name: column.name,
+            title: titleOf(column),
+            direction: directionOf(order, column.name),
+          })),
+          onSort,
+          onClear:
+            address.sort === undefined
+              ? undefined
+              : () =>
+                  go((latest) => ({ ...latest, sort: undefined }), {
+                    replace: true,
+                  }),
+        }),
+        dropped: address.dropped,
+        onForget: () => go((latest) => latest, { replace: true }),
+      })
+    ),
     choice.available
       ? createElement(ChoiceNotice, {
           store: choice.object,

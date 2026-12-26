@@ -53,6 +53,7 @@ import { useReturnFocus } from "../return-focus"
 import { useRefusalPlace } from "./posting"
 import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
+  NoLines,
   SectionBox,
   SectionTable,
   isEmptyValue,
@@ -610,17 +611,7 @@ export function LinesTable(props: {
   }
 
   const foot = [
-    lines.length > 0
-      ? null
-      : createElement(
-          "p",
-          {
-            key: "empty",
-            "data-hint": "no-lines",
-            className: "simetra-card__section-note",
-          },
-          message("lines.empty")
-        ),
+    lines.length > 0 ? null : createElement(NoLines, { key: "empty" }),
     blocked === undefined
       ? createElement(
           Button,

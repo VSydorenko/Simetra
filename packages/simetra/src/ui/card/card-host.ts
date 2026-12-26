@@ -92,6 +92,7 @@ import { useRelatedLists, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
 import { RecordHeading, RecordMarks, useObjectTitles } from "./record-heading"
 import {
+  NoLines,
   SectionBox,
   SectionTable,
   ReadLine,
@@ -494,7 +495,14 @@ function Section(props: {
     { object, section, headingId, alone },
     createElement(
       SectionTable,
-      { object, section, headingId, columns, foot },
+      {
+        ...{ object, section, headingId, columns },
+        // Доки рядки читаються, «немає» було б неправдою.
+        foot:
+          data?.complete === true && lines.length === 0
+            ? [createElement(NoLines, { key: "empty" })]
+            : foot,
+      },
       ...lines.map((line) =>
         createElement(ReadLine, {
           key: line.key,
@@ -727,10 +735,20 @@ function itemsOf({
   if (card.row === undefined) return []
   // `removed` — стан рядка, а не чернетки: її `purged` ділить із винятком
   // безпеки, чию дію дає смуга стану. Лишається тільки піти до списку.
-  if (card.row.state === "removed") return []
+  if (isGone(card)) return []
   const { items }: CardStateEntry = CARD_STATES[draft.state]
   return acts.acknowledge === undefined ? items : [...items, "acknowledge"]
 }
+
+/**
+ * The record is not there: deleted or not readable, which the server does not
+ * tell apart, and the card does not either.
+ */
+// Перечитування (`refreshing`) відповіді не скасовує: перше читання — `loading`.
+const isGone = ({ row, status, isStale }: UseRowResult): boolean =>
+  row === undefined
+    ? (status === "ready" || status === "refreshing") && !isStale
+    : row.state === "removed"
 
 /** Whether the menu «…» stands on the card: the same states as the buttons. */
 const offersMenu = ({
@@ -835,13 +853,15 @@ function Status(
   const unreadKey = draft.serverRead ? undefined : state.unreadKey
   const key = isNew(draft)
     ? newRecordKey(draft)
-    : row === undefined
-      ? undefined
-      : (unreadKey ??
-        (draft.state === "saving"
-          ? ACTION_TEXTS[draft.action ?? "save"]
-          : null) ??
-        stateMessageKey(state.label ?? row.state))
+    : isGone(card)
+      ? "card.unavailable"
+      : row === undefined
+        ? undefined
+        : (unreadKey ??
+          (draft.state === "saving"
+            ? ACTION_TEXTS[draft.action ?? "save"]
+            : null) ??
+          stateMessageKey(state.label ?? row.state))
   const place = useRefusalPlace(props.object, entry, refusal)
   const shortage = useShortage(refusal, props.rowScope)
   // Причину каже смуга відмови: назва стану поруч повторила б її.
@@ -855,7 +875,9 @@ function Status(
   // поруч із діями: смуга на мить зсунула б форму. Про конфлікт власного запису
   // каже смуга його відмови.
   const tone =
-    draft.storeAhead || row?.state === "hidden" || row?.state === "removed"
+    draft.storeAhead ||
+    row?.state === "hidden" ||
+    (!isNew(draft) && isGone(card))
       ? "warning"
       : key === "state.conflict" && refusal === undefined
         ? stateTone("conflict")
@@ -880,7 +902,7 @@ function Status(
           : card.error,
         status:
           card.status === "refreshing" &&
-          (row?.state === "hidden" || unreadKey !== undefined)
+          (row?.state === "hidden" || unreadKey !== undefined || isGone(card))
             ? "ready"
             : card.status,
       } as const)
@@ -1191,6 +1213,7 @@ export function CardScreen(props: {
   const { message, title } = useTexts()
   const headingId = useId()
   const row = card.row
+  const gone = !creating && isGone(card)
   const shown = draft.shown
   const withFields =
     shown !== undefined ||
@@ -1311,7 +1334,7 @@ export function CardScreen(props: {
       "data-stage": creating ? draft.stage : undefined,
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
-    props.page ? createElement(BackToList, { object }) : null,
+    props.page || gone ? createElement(BackToList, { object, gone }) : null,
     createElement(RecordHeading, {
       id: headingId,
       over: objectTitle,
