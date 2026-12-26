@@ -366,7 +366,7 @@ export function ResultTable(props: ResultTableProps): ReactElement {
                     "div",
                     { role: "gridcell" },
                     createElement(EmptyState, {
-                      title: message("result.empty"),
+                      title: props.emptyText ?? message("result.empty"),
                     })
                   )
                 )

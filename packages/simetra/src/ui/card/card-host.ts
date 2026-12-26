@@ -66,6 +66,7 @@ import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
 import { takeFocus } from "./focus-handover"
 import { LinesTable } from "./lines-table"
+import { Movements } from "./movements"
 import {
   SectionBox,
   SectionTable,
@@ -1118,6 +1119,9 @@ export function CardScreen(props: {
             rowScope,
           })
         }),
+    posting === undefined || id === undefined || !withFields
+      ? null
+      : createElement(Movements, { object, id, draft }),
     question.asking
       ? createElement(ExitDialog, {
           onStay: question.stay,

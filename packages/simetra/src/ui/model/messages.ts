@@ -51,6 +51,12 @@ export const en = {
   "posting.notReopened":
     "Nothing was saved, because the posting could not be undone.",
   "posting.shortage": "Not enough:",
+  "movements.title": "Movements",
+  "movements.receipt": "Receipt",
+  "movements.expense": "Expense",
+  "movements.empty":
+    "No movements to show: there are none, or you have no right to read this register.",
+  "movements.ofSaved": "The movements are of the saved document.",
   "lines.line": "line",
   "lines.root": "Save the new record first: it takes no lines before that.",
   "lines.saving":
@@ -253,6 +259,12 @@ export const uk: Record<MessageKey, string> = {
   "posting.notReopened":
     "Не збережено нічого, бо проведення не вдалося скасувати.",
   "posting.shortage": "Бракує:",
+  "movements.title": "Рухи",
+  "movements.receipt": "Прихід",
+  "movements.expense": "Витрата",
+  "movements.empty":
+    "Рухів не видно: їх немає або бракує права читати цей регістр.",
+  "movements.ofSaved": "Рухи показано за збереженим документом.",
   "lines.line": "рядок",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
   "lines.saving":

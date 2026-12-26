@@ -1467,6 +1467,17 @@
     min-height: var(--spacing-control-lg);
   }
 
+  .simetra-card__movements {
+    display: grid;
+    gap: calc(var(--spacing) * 5);
+  }
+
+  .simetra-card__movements-title {
+    margin: 0 0 calc(var(--spacing) * 2);
+    font-size: var(--text-sm);
+    font-weight: var(--font-weight-medium);
+  }
+
   .simetra-card__section-note {
     margin: 0;
     color: var(--color-text-secondary);
