@@ -99,6 +99,7 @@ async function open(count = 3) {
     newCard: () => undefined,
     useExitGuard: () => {},
     leave: (proceed: () => void) => proceed(),
+    useLeaving: () => false,
   }
   const frames: string[] = []
   const ui = (object: string) =>

@@ -14,6 +14,7 @@ import { useDataRuntime } from "simetra/data/react"
 import {
   Button,
   RefusalText,
+  blockInput,
   useDeviceSetting,
   useNavigation,
   useTexts,
@@ -23,7 +24,7 @@ import { errorCodeOf } from "simetra/ui/model"
 import type { Frame } from "./define"
 import { usePlace, useSections } from "./hooks"
 import { FrameLink, SectionList } from "./links"
-import { DIALOG, inertOutside } from "./outside"
+import { DIALOG, KEPT_BESIDE_MENU } from "./outside"
 
 /** The user the application names in the frame. */
 export interface FrameUser {
@@ -182,7 +183,7 @@ function useFocusInside(
         element.querySelector<HTMLElement>("a[aria-current]") ??
         element.querySelector<HTMLElement>("a")
       link?.focus({ preventScroll: true })
-      return inertOutside(element)
+      return blockInput(document.body, { keep: KEPT_BESIDE_MENU })
     }
     // Не в прибиранні ефекту: там React після зміни DOM ставить фокус назад.
     const before = opener.current
@@ -244,15 +245,6 @@ function UserRow(props: Pick<FrameMenuProps, "user" | "onSignOut">) {
   const { user, onSignOut } = props
   const { message } = useTexts()
   const { leave } = useNavigation()
-  // Тип цього не пустить, а адаптер, зібраний раніше, мовчав би до натиску.
-  if (typeof leave !== "function") {
-    throw new TypeError(
-      "FrameMenu: the navigation adapter has no leave. " +
-        "Sign-out asks every screen with unsaved edits first, and only the adapter knows them. " +
-        "Use routerNavigation of simetra/shell, or add leave(proceed) to your NavigationAdapter: ask each guard of useExitGuard and call proceed when none objects. " +
-        "(shell.navigation-leave-missing)"
-    )
-  }
   const runtime = useDataRuntime()
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<{ code: string | undefined }>()

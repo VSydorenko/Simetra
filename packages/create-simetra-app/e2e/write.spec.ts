@@ -452,6 +452,10 @@ test.describe("a new record", () => {
       await page.getByRole("button", { name: SAVE }).click()
       await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
       await expect(editor(page, "description")).toHaveValue(NAME)
+      // Картка бере фокус форми: `inert` сторінки, яку покидають, її не чіпає
+      await expect(page.locator("[data-region=card]:focus-within")).toHaveCount(
+        1
+      )
       expect(await countOf(app, NAME)).toBe(1)
       await page.goBack()
       await expect(page).toHaveURL(/\/clients\/?$/)
