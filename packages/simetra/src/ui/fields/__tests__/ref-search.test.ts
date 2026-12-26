@@ -265,6 +265,28 @@ describe("refQuery: повний код", () => {
       "A-7",
       starts("A-7"),
     ],
+    // Номер — і назва документа, і те, що людина пам'ятає без нулів.
+    [
+      "короткий номер документа",
+      target({
+        ...unscoped,
+        attributes: [
+          catalogEntryAttribute({
+            id: `${TARGET_ID}#number`,
+            ...{ name: "doc_number", column: "doc_number", maxLength: 11 },
+          }),
+        ],
+        presentation: { attribute: "doc_number" },
+        search: { fields: ["doc_number"], mode: "contains" },
+      }),
+      "123",
+      {
+        or: [
+          starts("123", "doc_number"),
+          { attribute: "doc_number", op: "eq", value: "00000000123" },
+        ],
+      },
+    ],
     // Поля пошуку оголошує застосунок: код поза ними не шукають.
     [
       "код поза полями пошуку",

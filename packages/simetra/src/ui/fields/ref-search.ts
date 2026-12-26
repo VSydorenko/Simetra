@@ -224,7 +224,7 @@ export function newTargetValues(
 const DIGITS = /^\d+$/
 
 /**
- * Збіг за повним кодом: людина в накладній часто знає саме його. Лише рівність —
+ * Збіг за повним кодом чи номером: людина в накладній часто знає саме його. Лише рівність —
  * її читає звичайний індекс коду, а початок коду без власної колонки пошуку
  * звів би й пошук за назвою до скану скоупу.
  */
@@ -233,13 +233,15 @@ function codeMatch(
   shown: CatalogEntryAttribute,
   text: string
 ): Filter | undefined {
-  const code = standardAttribute(target, "code")
+  // Обох разом вид не має: код — у довідника, номер — у документа.
+  const code =
+    standardAttribute(target, "code") ?? standardAttribute(target, "number")
   if (code === undefined || target.search?.fields.includes(code.name) !== true)
     return undefined
   const attribute = code.name
   const number = numberMatch(code, text)
   if (number !== "text") return number
-  // Автоматичний код доповнено нулями до довжини, а людина пам'ятає «1».
+  // Автоматичні код і номер доповнено нулями до довжини, а людина пам'ятає «1».
   const padded = DIGITS.test(text)
     ? text.padStart(code.maxLength ?? 0, "0")
     : text
