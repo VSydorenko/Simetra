@@ -108,4 +108,5 @@ it("a stale object closes its own cards, not the card of a target it includes", 
   core.staleClient(TASK)
   expect(task.getSnapshot().writable).toBe("stale-client")
   expect(core.writable(ORG, S)).toBe("ok")
+  expect(target.getSnapshot().writable).toBe("ok")
 })
