@@ -391,6 +391,39 @@ describe("T4 filter evaluator against the T3 read builder", () => {
     budgetFor(5_000, 200)
   )
 
+  // Збережене значення займає всю колонку, а операнд довший на символ: обрізання
+  // параметра до довжини колонки дало б тут хибний збіг.
+  it("takes a text longer than the column as a value no row equals", async () => {
+    await withRollback(async (client) => {
+      const full = "abcdefghijklmnopqrst"
+      const rows = await seeded(client, [
+        ...named([full, "zz"]),
+        fixtureRow(3, { name: null }),
+      ])
+      const value = `${full}u`
+      for (const [op, expected] of [
+        ["eq", []],
+        ["in", []],
+        ["contains", []],
+        ["startsWith", []],
+        ["ne", [1, 2]],
+        ["lt", [1]],
+        ["lte", [1]],
+        ["gt", [2]],
+        ["gte", [2]],
+      ] as const) {
+        const where: Filter = {
+          attribute: "name",
+          op,
+          value: op === "in" ? [value] : value,
+        }
+        const server = await serverKeys(client, where)
+        expect(server, op).toEqual({ keys: expected.map(key) })
+        expect(clientKeys(rows, where), op).toEqual(server)
+      }
+    })
+  })
+
   // Перебір, а не вибірка: генератор вище клітинку може й не витягти.
   it("judges every attribute × operator cell as the builder does", async () => {
     await withRollback(async (client) => {

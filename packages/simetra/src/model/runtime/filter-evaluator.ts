@@ -1,6 +1,6 @@
 import { UUID_TEXT } from "../schemas/value-type"
 import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
-import { CommandFailure, type CommandError } from "./errors"
+import { CommandFailure, type CommandError, type ErrorPathKind } from "./errors"
 import {
   fieldOrderRefusal,
   filterOperatorRefusal,
@@ -15,7 +15,7 @@ import {
   type OrderBy,
 } from "./read"
 import { canonical, compareForms, kindOf, type Kind } from "./same-field-value"
-import { encodeItemValue, encodePair } from "./values"
+import { encodeItemValue, encodePair, type Encoded } from "./values"
 
 /*
  * Обчислювач фільтра в JS (`docs/architecture/client-data.md` «Сесія й рантайм»,
@@ -139,8 +139,24 @@ type Truth = boolean | undefined
 type Predicate = (row: Row) => Truth
 
 /**
+ * A filter value in the form the read builder binds: the codec of a write
+ * ({@link encodeItemValue}) without the length of the column.
+ */
+// Довжина — межа запису. Умову вводить людина, і довший текст має визначену
+// відповідь: такого значення не має жоден рядок.
+export function encodeFilterValue(
+  attribute: CatalogEntryAttribute,
+  value: unknown,
+  path: string,
+  pathKind: ErrorPathKind
+): Encoded<unknown> {
+  const unbounded = { ...attribute, maxLength: undefined }
+  return encodeItemValue(unbounded, value, path, pathKind)
+}
+
+/**
  * Одне не-NULL значення фільтра в канонічній формі; кодування — те саме, що
- * в будівника (`encodeItemValue` і правила ключа та версії), тож значення,
+ * в будівника (`encodeFilterValue` і правила ключа та версії), тож значення,
  * яке відхилив би сервер, відхиляє й обчислювач.
  */
 function operand(
@@ -162,7 +178,7 @@ function operand(
     const pair = encodePair(attribute, value, path, "structural")
     return "error" in pair ? refuse(path) : canonical(kind, value)
   }
-  const encoded = encodeItemValue(attribute, value, path, "structural")
+  const encoded = encodeFilterValue(attribute, value, path, "structural")
   if ("error" in encoded || encoded.value === null) return refuse(path)
   // Перерахування кодується міткою бази, а порівнюється іменем.
   return canonical(kind, kind === "name" ? value : encoded.value)

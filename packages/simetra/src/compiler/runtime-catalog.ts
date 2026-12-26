@@ -1473,8 +1473,9 @@ const CASTS = new Set<string>(CAST_TYPES)
 
 /**
  * Тип приведення параметра: базовий тип колонки без typmod
- * (`character varying(10)` → `character varying`) — довжину й точність
- * перевіряє T3 до бази, а приведення з typmod мовчки обрізало б значення.
+ * (`character varying(10)` → `character varying`): приведення з typmod мовчки
+ * обрізало б значення. Запису довжину й точність перевіряє T3 до бази; текст
+ * умови довжини не має, і обрізаний дав би хибний збіг.
  */
 function castTypeOf(pgType: string): string {
   const array = pgType.endsWith("[]") ? "[]" : ""

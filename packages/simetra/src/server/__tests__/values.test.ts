@@ -175,9 +175,6 @@ describe("encodeParam", () => {
 
   it("applies the same value rules", () => {
     expect(
-      encodeParam(attributeOf("code"), "abcd", "code", "structural")
-    ).toEqual(invalid("code", "structural"))
-    expect(
       encodeParam(attributeOf("amount"), 1.5, "amount", "structural")
     ).toEqual(invalid("amount", "structural"))
     expect(

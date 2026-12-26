@@ -808,10 +808,10 @@ describe("RefField — states of the list", () => {
     expect(offered()).toEqual([])
   })
 
-  it("a text the column cannot hold finds nothing without a read", async () => {
+  it("a text the database cannot store finds nothing without a read", async () => {
     vi.useFakeTimers()
     const o = await mount({ target: client(UNSCOPED) })
-    await type(o, "Alpha beta gamma")
+    await type(o, "Al\u0000")
     await pause()
     expect(status()).toBe("Nothing found")
     expect(o.reads()).toEqual([marked])
