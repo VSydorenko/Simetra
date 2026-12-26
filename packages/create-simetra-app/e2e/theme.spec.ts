@@ -239,16 +239,26 @@ for (const { name, viewport, density, height } of [
     try {
       const url = `${app.origin}/countries`
       if (density !== undefined) {
-        // Щільність — у самому HTML сервера, тож діє з першого кадру
-        await page.route(url, async (route) => {
-          const response = await route.fetch()
-          const body = await response.text()
-          expect(body).toContain("<html")
-          await route.fulfill({
-            response,
-            body: body.replace("<html", `<html data-density="${density}"`),
-          })
-        })
+        // Вибір людини з минулого разу: cookie дає його серверу, тож щільність
+        // діє з першого кадру, а сховище — браузеру після гідратації
+        const subject = app.users.a.id
+        const look = { theme: "system", density, menuCollapsed: false }
+        await context.addCookies([
+          {
+            name: "simetra-interface",
+            value: encodeURIComponent(
+              JSON.stringify({ format: 1, subject, ...look })
+            ),
+            url: app.origin,
+          },
+        ])
+        await page.addInitScript(
+          ([key, value]) => localStorage.setItem(key!, value!),
+          [
+            `simetra:density:${subject}`,
+            JSON.stringify({ format: 1, value: density }),
+          ]
+        )
       }
       // Скрипти чекають, доки кадр сервера записано: інакше гідратація могла б
       // випередити перший кадр і порівнювати було б нічого

@@ -169,6 +169,7 @@ export async function opened(
                 newCard: () => undefined,
                 useExitGuard: (guard: ExitGuard) => void guards.push(guard),
                 leave: (proceed: () => void) => proceed(),
+                useLeaving: () => false,
               },
             },
             createElement(

@@ -4,9 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const pageSession = vi.hoisted(() => vi.fn())
 const ssrTransport = vi.hoisted(() => vi.fn())
+const request = vi.hoisted(() => ({ cookie: "" }))
 
 vi.mock("../src/server/data-fn", () => ({ dataFn: vi.fn() }))
-vi.mock("../src/server/session", () => ({ pageSession }))
+vi.mock("../src/server/session", async () => {
+  const { firstFrameSettings } = await import("simetra/ui")
+  return {
+    pageSession,
+    pageSettings: (subject: string) =>
+      firstFrameSettings(request.cookie, subject),
+  }
+})
 vi.mock("../src/server/ssr-transport", () => ({ ssrTransport }))
 vi.mock("../src/server/invitation-fn", () => ({ acceptInvitationFn: vi.fn() }))
 vi.mock("../src/server/login-methods-fn", () => ({
@@ -89,6 +97,7 @@ const answer = (user: object) => () =>
 
 beforeEach(() => {
   batches.length = 0
+  request.cookie = ""
   pageSession.mockReset().mockImplementation(answer({ name: "Ann Lee" }))
   ssrTransport.mockReset().mockReturnValue(server)
 })
@@ -240,4 +249,84 @@ describe("the name of the user", () => {
       expect(scope.user).toBeUndefined()
     }
   )
+})
+
+describe("the look of the first frame", () => {
+  const cookieOf = (subject: string, theme = "dark") =>
+    `simetra-interface=${encodeURIComponent(
+      JSON.stringify({
+        format: 1,
+        subject,
+        theme,
+        density: "compact",
+        menuCollapsed: true,
+      })
+    )}`
+  const rootTag = (html: string) => /<html[^>]*>/.exec(html)![0]
+  const collapsed = (html: string) =>
+    /data-region="frame-menu"[^>]*data-collapsed/.test(html)
+
+  it("the server HTML has the theme, the density and the collapsed menu of the user", async () => {
+    request.cookie = cookieOf(A)
+    const { router, html } = await served("/")
+    expect(rootTag(html)).toContain('data-theme="dark"')
+    expect(rootTag(html)).toContain('data-density="compact"')
+    expect(collapsed(html)).toBe(true)
+    // Те саме значення доходить до клієнта: його перший кадр повторює HTML.
+    const state = JSON.parse(JSON.stringify(await router.options.dehydrate?.()))
+    const client = getRouter()
+    vi.stubGlobal("document", { hidden: true })
+    await client.options.hydrate?.(state)
+    const { host } = client.options.context
+    expect(host.settings).toEqual({
+      theme: "dark",
+      density: "compact",
+      menuCollapsed: true,
+    })
+    host.holder.current()?.dispose()
+  })
+
+  it.each([
+    ["of another user", cookieOf(B)],
+    ["with a raw value", cookieOf(A, '"><script>')],
+    ["absent", ""],
+  ])("a cookie %s gives no theme", async (_, cookie) => {
+    request.cookie = cookie
+    const { html } = await served("/")
+    expect(rootTag(html)).not.toContain("data-theme")
+    expect(html).not.toContain('"><script>')
+  })
+
+  it("without a session the page has the look of the system", async () => {
+    pageSession.mockResolvedValue(null)
+    request.cookie = cookieOf(A)
+    const { html } = await served("/login")
+    expect(rootTag(html)).not.toMatch(/data-(theme|density)/)
+  })
+
+  // `<html>` малює корінь і тоді, коли сторінки немає: вигляду може не бути, а
+  // винятку — ні.
+  it.each<[string, () => unknown, string]>([
+    [
+      "the session read fails",
+      () => pageSession.mockRejectedValue(new Error("no database")),
+      "/clients",
+    ],
+    [
+      "the runtime fails",
+      () =>
+        ssrTransport.mockImplementation(() => {
+          throw new Error("no transport")
+        }),
+      "/clients",
+    ],
+    ["the address is unknown", () => undefined, "/nowhere"],
+  ])("%s: there is still a document in the language", async (_, fail, path) => {
+    request.cookie = cookieOf(A)
+    fail()
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const { html } = await served(path)
+    expect(rootTag(html)).toContain('lang="')
+    error.mockRestore()
+  })
 })

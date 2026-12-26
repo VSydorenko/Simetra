@@ -2407,6 +2407,46 @@
     padding: 0;
   }
 
+  /* Рядок на всю ширину: кнопка меню користувача */
+  .simetra-menu__wide {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: calc(var(--spacing) * 2.25);
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: var(--spacing-control-md);
+    padding: 0 calc(var(--spacing) * 2);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+  }
+
+  .simetra-menu__wide:hover,
+  .simetra-menu__wide[data-popup-open] {
+    background: var(--color-surface-muted);
+  }
+
+  .simetra-menu__wide:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: var(--outline-focus-offset);
+  }
+
+  .simetra-menu__choice {
+    padding-bottom: var(--spacing);
+    margin-bottom: var(--spacing);
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .simetra-menu__label {
+    padding: var(--spacing) calc(var(--spacing) * 2);
+    color: var(--color-text-tertiary);
+    font-size: var(--text-xs);
+  }
+
   .simetra-menu__item {
     min-height: var(--spacing-control-md);
   }
@@ -2529,6 +2569,8 @@
   }
 
   .simetra-frame-menu__sections {
+    /* Схований текст згорнутого меню лишається всередині прокрутки */
+    position: relative;
     flex: 1;
     min-height: 0;
     padding: var(--spacing) calc(var(--spacing) * 2) calc(var(--spacing) * 2);
@@ -2541,14 +2583,9 @@
     flex-wrap: wrap;
     align-items: center;
     gap: calc(var(--spacing) * 2.25);
-    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2)
-      calc(var(--spacing) * 2) calc(var(--spacing) * 4);
+    padding: calc(var(--spacing) * 2);
     border-top: 1px solid var(--color-line);
     font-weight: var(--font-weight-medium);
-  }
-
-  .simetra-frame-menu__user > .simetra-button {
-    margin-inline-start: auto;
   }
 
   .simetra-frame-menu__refusal {
@@ -2694,7 +2731,10 @@
     text-overflow: ellipsis;
   }
 
+  /* Поруч із довгою назвою запису перехід до списку лишається видимим */
   .simetra-frame-bar__list {
+    flex-shrink: 0;
+    max-width: 40%;
     border-radius: var(--radius-xs);
     color: inherit;
     text-decoration: none;
@@ -2742,6 +2782,59 @@
   .simetra-frame-home .simetra-frame-section__name {
     height: var(--spacing-control-lg);
     margin-inline-start: calc(var(--spacing) * -2);
+  }
+
+  /*
+   * Згорнуте меню: лише іконки. Текст лишається для диктора, тож його сховано з
+   * очей, а не з розмітки.
+   */
+  @media (min-width: 760.02px) {
+    .simetra-frame:has(> .simetra-frame-menu[data-collapsed]) {
+      grid-template-columns: var(--spacing-sidebar-collapsed) minmax(0, 1fr);
+    }
+
+    .simetra-frame-menu[data-collapsed] {
+      & .simetra-frame-menu__application {
+        justify-content: center;
+        padding: 0;
+      }
+
+      & .simetra-frame-menu__logo {
+        display: none;
+      }
+
+      & .simetra-frame-item,
+      & .simetra-menu__wide {
+        justify-content: center;
+      }
+
+      & .simetra-frame-menu__name,
+      & .simetra-frame-item > span,
+      & .simetra-frame-section__title,
+      & .simetra-frame-section__name {
+        position: absolute;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      /* У 56 px відмова не читалась би: вона стає поруч */
+      & .simetra-frame-menu__refusal:not(:empty) {
+        position: absolute;
+        bottom: calc(var(--spacing) * 2);
+        inset-inline-start: 100%;
+        box-sizing: border-box;
+        width: var(--spacing-sidebar);
+        padding: calc(var(--spacing) * 2);
+        border: 1px solid var(--color-line);
+        border-radius: var(--radius-md);
+        background: var(--color-surface);
+      }
+
+      & .simetra-frame-section {
+        margin-top: calc(var(--spacing) * 3);
+      }
+    }
   }
 
   /*
@@ -2810,6 +2903,10 @@
     .simetra-frame [data-frame-notice] {
       position: relative;
       z-index: 3;
+    }
+
+    .simetra-frame-menu__collapse {
+      display: none;
     }
 
     .simetra-frame-menu .simetra-frame-item,

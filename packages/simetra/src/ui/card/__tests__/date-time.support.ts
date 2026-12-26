@@ -76,6 +76,7 @@ export async function openMoment(
     newCard: () => undefined,
     useExitGuard: () => {},
     leave: (proceed: () => void) => proceed(),
+    useLeaving: () => false,
   }
   const holder = createRuntimeHolder(runtime)
   const ui = (shown: boolean) =>

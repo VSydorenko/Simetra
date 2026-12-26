@@ -3,8 +3,10 @@
 // доводить: справжній натиск, фокус, `inert` і розкладка.
 import type { Browser, Page } from "@playwright/test"
 import {
+  pressSignOut,
   contextWithCookie,
   freshSession,
+  holdDataFn,
   menuLink,
   watchSignOut,
 } from "./browser"
@@ -82,6 +84,96 @@ const sideways = (page: Page) =>
     return root.scrollWidth - root.clientWidth
   })
 
+test("the collapsed menu and the theme stay after a reload, already in the server HTML; a phone shows the whole one", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    const width = () => menu(page).evaluate((node) => node.clientWidth)
+    const wide = await width()
+    const userMenu = page.locator('[data-action="user-menu"]')
+    await userMenu.click()
+    await page.locator('[role=menuitemradio][data-value="dark"]').click()
+    const ground = () =>
+      page.evaluate(() => getComputedStyle(document.body).colorScheme)
+    expect(await ground()).toBe("dark")
+    await page.keyboard.press("Escape")
+    await expect(userMenu).toBeFocused()
+    await page.locator('[data-action="collapse-menu"]').click()
+    expect(await width()).toBeLessThan(wide / 3)
+    const response = await page.reload()
+    const html = await response!.text()
+    expect(html).toMatch(/<html[^>]*data-theme="dark"/)
+    expect(html).toMatch(/data-region="frame-menu"[^>]*data-collapsed/)
+    await page.waitForSelector("html[data-hydrated]")
+    expect(await width()).toBeLessThan(wide / 3)
+    expect(await sideways(page)).toBe(0)
+
+    // Пункти, що не вміщуються, прокручує саме меню, а не документ
+    await page.goto(`${app.origin}/`)
+    await page.setViewportSize({ width: 1280, height: 160 })
+    const over = await menu(page).evaluate((node) => {
+      const nav = node.querySelector("nav")!
+      const before = document.documentElement.scrollHeight
+      const link = nav.querySelector("a")!
+      for (let n = 0; n < 40; n++) nav.append(link.cloneNode(true))
+      return {
+        inside: nav.scrollHeight - nav.clientHeight,
+        document: document.documentElement.scrollHeight - before,
+      }
+    })
+    expect(over.inside).toBeGreaterThan(0)
+    expect(over.document).toBe(0)
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+
+    await page.setViewportSize(PHONE)
+    await openMenu(page)
+    expect(await width()).toBeGreaterThan(wide - 5)
+    await expect(menuLink(page, "Countries")).toBeVisible()
+    // Список людини закривається сам, висувне меню лишається
+    await userMenu.click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await expect(menu(page)).toBeVisible()
+    await expect(userMenu).toBeFocused()
+  } finally {
+    await context.close()
+  }
+})
+
+test("a reload of a card: the bar of the server HTML names the record, and hydration keeps it", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    await page.locator("[data-row-key]").first().click()
+    const heading = page.locator(".simetra-card__name")
+    await expect(heading).not.toBeEmpty()
+    const name = await heading.innerText()
+    const response = await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    const raw = await page.evaluate(
+      (html) =>
+        new DOMParser()
+          .parseFromString(html, "text/html")
+          .querySelector("[data-region=frame-bar]")?.textContent,
+      await response!.text()
+    )
+    expect(raw).toContain(name)
+    expect(
+      await page
+        .locator("[data-region=frame-bar]")
+        .evaluate((b) => b.textContent)
+    ).toBe(raw)
+  } finally {
+    await context.close()
+  }
+})
+
 test("at 390 px the menu slides in and closes by Esc, a press outside and a link", async ({
   app,
   browser,
@@ -152,21 +244,77 @@ test("sign-out with an unsaved edit asks first; staying keeps the session and th
       '[data-region=card] input[data-field="description"]'
     )
     await field.fill("never saved")
-    const signOut = page.getByRole("button", { name: "Sign out" })
     const question = page.getByRole("alertdialog")
 
-    await signOut.click()
+    await pressSignOut(page)
     await question.getByRole("button", { name: "Stay" }).click()
     await expect(question).toHaveCount(0)
     await expect(field).toHaveValue("never saved")
     expect(sent()).toBe(0)
 
-    await signOut.click()
+    await pressSignOut(page)
     await question.getByRole("button", { name: "Leave" }).click()
     await expect(page).toHaveURL(`${app.origin}/login`)
     await expect(page.locator("[data-region=login]")).toBeVisible()
     await expect(menu(page)).toHaveCount(0)
     expect(sent()).toBe(1)
+  } finally {
+    await context.close()
+  }
+})
+
+test("a slow move: the menu is already on the new item, the card takes no typing; «Back» returns it alive", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    await page.locator("[data-row-key]").first().click()
+    const card = page.locator("[data-region=card]")
+    const field = card.locator('input[data-field="description"]')
+    await expect(field).toBeEditable()
+    const value = await field.inputValue()
+    expect(value).not.toBe("")
+    // Той самий вузол: перемонтована картка мітки не має
+    await field.evaluate((node) => node.setAttribute("data-probe", ""))
+    const address = page.url()
+    await page.waitForLoadState("networkidle")
+
+    let release = () => {}
+    const released = new Promise<void>((go) => (release = go))
+    await holdDataFn(page, app, () => released)
+    await field.focus()
+    await menuLink(page, "Products").click()
+    await expect(page).toHaveURL(`${app.origin}/products`)
+    await expect(menuLink(page, "Products")).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+    await expect(menuLink(page, "Clients")).not.toHaveAttribute(
+      "aria-current",
+      /.*/
+    )
+    await expect(card.locator("[inert] [data-probe]")).toHaveCount(1)
+    // Натиск у поле й набір: ні фокуса, ні літер
+    const box = (await field.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.keyboard.type("lost")
+    await expect(field).toHaveValue(value)
+
+    await page.goBack()
+    await expect(page).toHaveURL(address)
+    await expect(inert(page)).toHaveCount(0)
+    await expect(card.locator("[data-probe]")).toHaveValue(value)
+    await field.press("End")
+    await page.keyboard.type(" kept")
+    await expect(field).toHaveValue(`${value} kept`)
+
+    release()
+    await page.waitForLoadState("networkidle")
+    await expect(card.locator("[data-probe]")).toHaveValue(`${value} kept`)
+    expect(errors).toEqual([])
   } finally {
     await context.close()
   }
@@ -206,16 +354,29 @@ test("at 390 px a long title does not widen the page, and the application notice
   const { context, page } = await opened(app, browser, "/clients/new", PHONE)
   try {
     const place = page.locator('[data-region=frame-bar] [data-place="list"]')
-    // Назви прикладу короткі, тож довгу ставимо самі
+    const here = page.locator(
+      "[data-region=frame-bar] .simetra-frame-bar__here"
+    )
+    // Назви прикладу короткі, тож довгу ставимо самі. Спершу — назву запису:
+    // дорога до списку поруч із нею лишається цілою
+    const record = await here.evaluate((node) => {
+      const before = node.textContent
+      node.textContent = "Replace the pump in the north building before winter"
+      return before
+    })
+    expect(await sideways(page)).toBe(0)
+    expect(
+      await place.evaluate((node) => node.scrollWidth - node.clientWidth)
+    ).toBe(0)
+    await here.evaluate((node, text) => {
+      node.textContent = text
+    }, record)
     await place.evaluate((node) => {
       node.textContent =
         "Requests for reimbursement of travel expenses of employees"
     })
     expect(await sideways(page)).toBe(0)
     // Місце, де людина зараз, стискається останнім
-    const here = page.locator(
-      "[data-region=frame-bar] .simetra-frame-bar__here"
-    )
     expect(
       await here.evaluate((node) => node.scrollWidth - node.clientWidth)
     ).toBe(0)
@@ -258,7 +419,7 @@ test("at 390 px the question of «Sign out» stands over the open menu: Esc clos
     await field.fill("never saved")
     const question = page.getByRole("alertdialog")
     await openMenu(page)
-    await menu(page).locator('[data-action="sign-out"]').click()
+    await pressSignOut(page)
     await expect(question).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(question).toHaveCount(0)
@@ -267,7 +428,7 @@ test("at 390 px the question of «Sign out» stands over the open menu: Esc clos
     expect(sent()).toBe(0)
 
     // Справжній натиск: під меню чи тлом він не дійшов би до кнопки
-    await menu(page).locator('[data-action="sign-out"]').click()
+    await pressSignOut(page)
     await question.getByRole("button", { name: "Leave" }).click()
     await expect(page).toHaveURL(`${app.origin}/login`)
     expect(sent()).toBe(1)

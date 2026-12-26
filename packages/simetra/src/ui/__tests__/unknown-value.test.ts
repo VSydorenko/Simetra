@@ -76,6 +76,7 @@ async function mount(
             newCard: () => undefined,
             useExitGuard: () => {},
             leave: (proceed: () => void) => proceed(),
+            useLeaving: () => false,
           },
         },
         child

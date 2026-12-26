@@ -25,6 +25,7 @@ export type { ListSearch } from "./list/list-address"
 export { CardHost, cardQuery, type CardHostProps } from "./card/card-host"
 export { CardWindow, type CardWindowProps } from "./card/card-window"
 export { NewCardHost, type NewCardHostProps } from "./card/new-card-host"
+export { blockInput } from "./block-input"
 export { CatalogProvider, PageTitle, useCatalogEntry } from "./catalog"
 export { MessagesProvider, useTexts } from "./messages"
 export {
@@ -32,6 +33,8 @@ export {
   useObjectScope,
   type SelectedScope,
 } from "./selected-scope"
+export { useCardTitle } from "./card/card-title"
+export { useRecordTitles, type RecordTitle } from "./record-title"
 export { LiveUpdatesNotice } from "./live-updates-notice"
 export { Button, type ButtonProps } from "./primitives/button"
 export { Notice, type NoticeProps } from "./primitives/notice"
@@ -89,4 +92,16 @@ export {
   type DefaultVariantChoice,
   type DefaultVariantProps,
 } from "./settings/default-variant"
+export {
+  DeviceSettingsProvider,
+  appearanceAttributes,
+  useDeviceSetting,
+} from "./settings/device-settings"
+export {
+  firstFrameSettings,
+  type DeviceSettingKey,
+  type DeviceSettings,
+  type FirstFrameSettings,
+} from "./settings/device-store"
+export { UserMenu, type UserMenuProps } from "./user-menu"
 export { UnreadableText } from "./settings/unreadable-text"

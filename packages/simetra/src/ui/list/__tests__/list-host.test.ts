@@ -164,6 +164,7 @@ function navigation() {
     newCard: () => undefined,
     useExitGuard: () => {},
     leave: (proceed: () => void) => proceed(),
+    useLeaving: () => false,
   }
   return adapter satisfies NavigationAdapter
 }

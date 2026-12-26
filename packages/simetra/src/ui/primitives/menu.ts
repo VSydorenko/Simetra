@@ -1,5 +1,5 @@
 import { Menu as BaseMenu } from "@base-ui/react/menu"
-import { Ellipsis } from "lucide-react"
+import { Check, Ellipsis } from "lucide-react"
 import {
   createElement,
   Fragment,
@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type ReactElement,
+  type ReactNode,
 } from "react"
 
 export interface MenuItem {
@@ -22,6 +23,18 @@ export interface MenuItem {
    * menu again as it is now.
    */
   readonly onSelect: (this: void) => void
+}
+
+/** One of several values, chosen in the menu; the menu stays open. */
+export interface MenuChoice {
+  readonly id: string
+  readonly label: string
+  readonly value: string
+  readonly options: readonly {
+    readonly value: string
+    readonly label: string
+  }[]
+  readonly onChange: (this: void, value: string) => void
 }
 
 /** What a button tells the menu it opens. */
@@ -46,22 +59,31 @@ export function MenuButton(props: {
   of: string
   /** The accessible name of the button. */
   label: string
+  /** `data-action` of the button; default `more`. */
+  action?: string | undefined
+  /** A button of the full width with this content instead of «…». */
+  children?: ReactNode
   /** The action in flight belongs to the menu. */
-  busy?: boolean
+  busy?: boolean | undefined
 }): ReactElement {
-  const { handle, of, label, busy = false } = props
+  const { handle, of, label, action = "more", children, busy = false } = props
   const triggerId = useId()
   const payload = useMemo(() => ({ of, triggerId }), [of, triggerId])
   return createElement(
     BaseMenu.Trigger<Opener>,
     {
       ...{ handle, payload, id: triggerId },
-      ...{ "data-variant": "ghost", "data-action": "more" },
-      className: "simetra-button simetra-menu__button",
+      ...{ "data-action": action },
+      ...(children === undefined
+        ? {
+            ...{ "data-variant": "ghost" },
+            className: "simetra-button simetra-menu__button",
+          }
+        : { className: "simetra-menu__wide" }),
       "aria-label": label,
       "aria-busy": busy || undefined,
     },
-    createElement(Ellipsis, { size: "1.25em", "aria-hidden": true })
+    children ?? createElement(Ellipsis, { size: "1.25em", "aria-hidden": true })
   )
 }
 
@@ -73,8 +95,12 @@ export function MenuButton(props: {
 export function MenuList(props: {
   handle: MenuHandle
   itemsOf(this: void, of: string): readonly MenuItem[]
+  /** The choices over the items. */
+  choices?: readonly MenuChoice[] | undefined
+  /** The side of the button the menu keeps to. */
+  align?: "start" | "end"
 }): ReactElement {
-  const { handle, itemsOf } = props
+  const { handle, itemsOf, choices = [], align = "end" } = props
   const chosen = useRef<Opener & { readonly id: string }>(undefined)
   const [closed, setClosed] = useState(0)
   const now = useRef(itemsOf)
@@ -111,12 +137,15 @@ export function MenuList(props: {
           BaseMenu.Positioner,
           {
             className: "simetra-select__positioner",
-            align: "end",
+            align,
             sideOffset: OFFSET,
           },
           createElement(
             BaseMenu.Popup,
             { className: "simetra-select__popup" },
+            choices.map((choice) =>
+              createElement(Choice, { key: choice.id, choice })
+            ),
             payload === undefined
               ? null
               : itemsOf(payload.of).map(
@@ -151,16 +180,71 @@ export function Menu(props: {
   label: string
   /** Without items there is no button. */
   items: readonly MenuItem[]
+  /** The choices over the items. */
+  choices?: readonly MenuChoice[]
+  /** `data-action` of the button; default `more`. */
+  action?: string
+  /** A button of the full width with this content instead of «…». */
+  children?: ReactNode
   /** The action in flight belongs to the menu. */
   busy?: boolean
 }): ReactElement | null {
-  const { label, items, busy } = props
+  const { label, items, choices, action, children, busy } = props
   const handle = useMenuHandle()
   if (items.length === 0) return null
   return createElement(
     Fragment,
     null,
-    createElement(MenuButton, { handle, of: "", label, busy }),
-    createElement(MenuList, { handle, itemsOf: () => items })
+    createElement(
+      MenuButton,
+      { handle, of: "", label, action, busy },
+      children
+    ),
+    createElement(MenuList, {
+      ...{ handle, choices },
+      itemsOf: () => items,
+      align: children === undefined ? "end" : "start",
+    })
+  )
+}
+
+function Choice({ choice }: { choice: MenuChoice }) {
+  const { id, label, value, options, onChange } = choice
+  return createElement(
+    BaseMenu.RadioGroup,
+    {
+      ...{ "data-choice": id },
+      className: "simetra-menu__choice",
+      "aria-label": label,
+      value,
+      onValueChange: (next: unknown) => onChange(String(next)),
+    },
+    // Назву групи диктор чує від самої групи.
+    createElement(
+      "div",
+      { className: "simetra-menu__label", "aria-hidden": true },
+      label
+    ),
+    options.map((option) =>
+      createElement(
+        BaseMenu.RadioItem,
+        {
+          key: option.value,
+          ...{ "data-value": option.value },
+          className: "simetra-select__item simetra-menu__item",
+          value: option.value,
+        },
+        createElement(
+          "span",
+          { className: "simetra-select__text" },
+          option.label
+        ),
+        createElement(
+          BaseMenu.RadioItemIndicator,
+          null,
+          createElement(Check, { size: 14, "aria-hidden": true })
+        )
+      )
+    )
   )
 }
