@@ -39,11 +39,13 @@ export async function seed(client, { count, owner }) {
   for (let i = 0; i < count; i++) {
     const id = randomUUID()
     await client.query(
-      "INSERT INTO app.client (id, code, description, status, country_id, owner_id) VALUES ($1, $2, $3, $4, $5, $6)",
+      "INSERT INTO app.client (id, code, description, edrpou, status, country_id, owner_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
       [
         id,
         `C${String(i).padStart(8, "0")}`,
         `Client ${i}`,
+        // Вигадане число з восьми цифр, а не код справжньої установи
+        String(99000000 + i),
         CLIENT_STATUSES[i % CLIENT_STATUSES.length],
         countries[i % countries.length],
         owner ?? null,

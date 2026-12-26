@@ -52,6 +52,8 @@ export declare namespace Catalogs {
     createdAt: string
     /** Updated at */
     updatedAt: string
+    /** EDRPOU code */
+    edrpou: string | null
     /** Status */
     status: Enumerations_ClientStatus | null
     /** Country */

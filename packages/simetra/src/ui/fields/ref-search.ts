@@ -1,5 +1,9 @@
 import {
+  compileFilter,
   encodeFilterValue,
+  fieldInfoOf,
+  filterCollator,
+  filterFitsPages,
   filterOperatorAllowed,
   scopeFieldOf,
   standardAttribute,
@@ -11,7 +15,13 @@ import {
 } from "simetra/model"
 import type { RowView } from "simetra/data/react"
 import { scopeKeyCondition } from "../selected-scope"
+import type { FieldColumn } from "./columns"
 import { numberMatch } from "./number-match"
+import {
+  searchConditions,
+  searchedWords,
+  type SearchFields,
+} from "./search-conditions"
 
 /*
  * Правила швидкого вибору посилання (спека моделі інтерфейсу §5.10): чисті
@@ -74,7 +84,7 @@ export function pickableTarget(
   return target !== undefined && foundByTyping(target) ? target : undefined
 }
 
-/** Whether the rows of `target` have a name {@link textMatch} can search. */
+/** Whether the rows of `target` have a name that can be searched by a text. */
 export function foundByTyping(target: CatalogEntry): boolean {
   const shown = presentationOf(target)
   return (
@@ -84,18 +94,27 @@ export function foundByTyping(target: CatalogEntry): boolean {
   )
 }
 
+/** The reads of one text: `rest` is asked where `where` gives too few rows. */
+export interface MatchReads {
+  /** The matches by an index: they stand first. */
+  readonly where?: Filter
+  /**
+   * The matches in any part of the search fields, those of `where` among them:
+   * a scan of the scope under `mode: "contains"`.
+   */
+  readonly rest?: Filter
+  /** The text is too short or too long for `rest`: not all can be found. */
+  readonly isPart?: true
+}
+
 /**
  * What to read of the target. `unknownScope` — the target must be narrowed by
  * the scope of the row, and that scope or the scope field of the target is not
- * known; `noMatches` — no stored value can start with the text. Neither sends
+ * known; `noMatches` — no stored value can match the text. Neither sends
  * a request.
  */
 export type RefQuery =
-  | {
-      readonly state: "query"
-      readonly where?: Filter
-      readonly orderBy: OrderBy
-    }
+  | ({ readonly state: "query"; readonly orderBy: OrderBy } & MatchReads)
   | { readonly state: "unknownScope" }
   | { readonly state: "noMatches" }
 
@@ -314,31 +333,137 @@ function codeMatch(
     : { attribute, op: "in", value: values }
 }
 
+/** Скільки знаків треба, щоб шукати всередині: один знак перебрав би весь скоуп. */
+const INSIDE_MIN = 2
+
 /**
- * The one match of a typed text, for a reference field and for the search over
- * all objects: the presentation starts with it, or it is the whole code, or a
- * document number short of its zeros. `undefined` — no stored value can.
+ * By what the rows of the target are searched: as in its list. An object
+ * without search fields is still picked by the start of its name.
  */
-export function textMatch(
+const searchOf = (
   target: CatalogEntry,
+  shown: CatalogEntryAttribute
+): SearchFields => target.search ?? { fields: [shown.name], mode: "startsWith" }
+
+const columnsOf = (target: CatalogEntry): FieldColumn[] =>
+  target.attributes.map((attribute) => ({ name: attribute.name, attribute }))
+
+/**
+ * Збіги, які віддає індекс: початок назви, повний код чи номер без нулів. Це
+ * порядок, а не друге правило пошуку: вони стоять першими, і скану не треба,
+ * коли їх досить. Умови `contains` тут не місце: одна така гілка в «або»
+ * забрала б індекс у решти.
+ */
+function firstMatch(
+  target: CatalogEntry,
+  shown: CatalogEntryAttribute,
   text: string
 ): Filter | undefined {
-  const shown = presentationOf(target)
-  // Текст, якого база не зберігає, відхиляють і сервер, і обчислювач.
-  if (
-    shown === undefined ||
-    "error" in encodeFilterValue(shown, text, "where", "structural")
-  )
-    return undefined
-  const starts: Filter = {
-    attribute: shown.name,
-    op: "startsWith",
-    value: text,
-  }
+  // Колонку з індексом має лише назва, яка є полем пошуку.
+  const starts: Filter[] = searchOf(target, shown).fields.includes(shown.name)
+    ? [{ attribute: shown.name, op: "startsWith", value: text }]
+    : []
   // Обох разом вид не має: код — у довідника, номер — у документа.
   const byCode =
     codeMatch(target, shown, text) ?? numberByPadding(target, shown, text)
-  return byCode === undefined ? starts : { or: [starts, byCode] }
+  const [first, ...rest] = byCode === undefined ? starts : [...starts, byCode]
+  return first === undefined || rest.length === 0
+    ? first
+    : { or: [first, ...rest] }
+}
+
+/** Текст, якого база не зберігає, відхиляють і сервер, і обчислювач. */
+const isStorable = (shown: CatalogEntryAttribute, text: string): boolean =>
+  !("error" in encodeFilterValue(shown, text, "where", "structural"))
+
+/** The reads of a typed text among the rows that meet `conditions`. */
+function matchReads(
+  target: CatalogEntry,
+  text: string,
+  conditions: readonly Filter[],
+  orderBy: OrderBy
+): MatchReads | undefined {
+  const shown = presentationOf(target)
+  if (shown === undefined || !isStorable(shown, text)) return undefined
+  const search = searchOf(target, shown)
+  const first = firstMatch(target, shown, text)
+  const inside = searchConditions(
+    text,
+    search,
+    columnsOf(target),
+    target.keyName
+  )
+  const rest = whereOf([...conditions, ...inside])!
+  const fits = filterFitsPages(rest, orderBy, target.keyName)
+  // Перших не буває, коли назва не є полем пошуку. Скан на їхнє місце не
+  // ставимо: він пішов би повз чергу сканів і від першого знака.
+  const where: Filter =
+    first === undefined
+      ? { attribute: target.keyName, op: "isNull" }
+      : whereOf([...conditions, first])!
+  if (!fits || (search.mode === "contains" && text.length < INSIDE_MIN))
+    return { where, isPart: true }
+  return JSON.stringify(where) === JSON.stringify(rest)
+    ? { where }
+    : { where, rest }
+}
+
+// Мова згортає регістр лише інакше в `tr`, `az`, `lt`: там рядок лишиться без
+// пояснення, а знайшов його однаково сервер.
+const JUDGE = filterCollator("en")
+
+/** A field of a row by which a text found it, with the value of the row. */
+export interface FoundBy {
+  readonly attribute: CatalogEntryAttribute
+  readonly value: string
+}
+
+/**
+ * Why a row stands among the matches of `text`: the fields besides the name
+ * that hold what the name does not. A value the row does not have is not named.
+ */
+export function foundBy(
+  target: CatalogEntry,
+  text: string
+): (row: RowView) => FoundBy[] {
+  const shown = presentationOf(target)
+  if (shown === undefined || text === "" || !isStorable(shown, text))
+    return () => []
+  const info = fieldInfoOf(target)
+  const code = codeMatch(target, shown, text)
+  const codeAttribute = standardAttribute(target, "code")
+  const words = searchedWords(
+    text,
+    searchOf(target, shown),
+    columnsOf(target)
+  ).map(({ matches }) => [
+    ...matches.map(({ column, filter }) => ({
+      attribute: column.attribute,
+      test: compileFilter(filter, info, JUDGE),
+    })),
+    // Під `startsWith` код без нулів знаходить лише рівність.
+    ...(code === undefined || codeAttribute === undefined
+      ? []
+      : [
+          {
+            attribute: codeAttribute,
+            test: compileFilter(code, info, JUDGE),
+          },
+        ]),
+  ])
+  return (row) => {
+    if (row.state === "hidden" || row.state === "removed") return []
+    const { values } = row
+    const found = words.flatMap((fields) => {
+      const held = fields.filter(({ test }) => test(values))
+      return held.some(({ attribute }) => attribute.name === shown.name)
+        ? []
+        : held.slice(0, 1)
+    })
+    return [...new Set(found.map(({ attribute }) => attribute))].map(
+      (attribute) => ({ attribute, value: String(values[attribute.name]) })
+    )
+  }
 }
 
 /** The usual order of matches: by the name of the row. */
@@ -366,36 +491,31 @@ export function recordSearch(
   scope: string | undefined,
   text: string
 ):
-  | {
-      readonly where: Filter
+  | (MatchReads & {
       readonly orderBy: OrderBy
       readonly test: (row: RowView) => boolean
-    }
+    })
   | undefined {
-  const match = foundByTyping(target) ? textMatch(target, text) : undefined
   const orderBy = byName(target)
   const inScope = scope === undefined ? [] : [scopeKeyCondition(target, scope)]
   const conditions = [...inScope, notMarked(target)].filter(
     (one) => one !== undefined
   )
   if (
-    match === undefined ||
+    !foundByTyping(target) ||
     orderBy === undefined ||
     // Скоуп вибрано, а звузити ним нічим: чуже не показуємо.
     inScope.includes(undefined)
   )
     return undefined
-  return {
-    where: { and: [...conditions, match] },
-    orderBy,
-    test: (row) => meets(row, conditions),
-  }
+  const reads = matchReads(target, text, conditions, orderBy)
+  return reads && { ...reads, orderBy, test: (row) => meets(row, conditions) }
 }
 
 /**
- * The query of the matches of `text` among the rows of `target`, a target
- * {@link pickableTarget} gave for `attribute`: the presentation starts with it,
- * or it is the whole code. An empty text narrows nothing.
+ * The reads of the matches of `text` among the rows of `target`, a target
+ * {@link pickableTarget} gave for `attribute`: by the rule of its list, the
+ * starts of the name and a whole code first. An empty text narrows nothing.
  */
 export function refQuery(
   attribute: CatalogEntryAttribute,
@@ -406,13 +526,13 @@ export function refQuery(
 ): RefQuery {
   const orderBy = byName(target)
   if (orderBy === undefined) return { state: "noMatches" }
-  const narrowed = narrowing(attribute, target, rowScope, record)
-  if (narrowed === undefined) return { state: "unknownScope" }
-  const conditions: Filter[] = [...narrowed]
+  const conditions = narrowing(attribute, target, rowScope, record)
+  if (conditions === undefined) return { state: "unknownScope" }
   if (text !== "") {
-    const match = textMatch(target, text)
-    if (match === undefined) return { state: "noMatches" }
-    conditions.push(match)
+    const reads = matchReads(target, text, conditions, orderBy)
+    return reads === undefined
+      ? { state: "noMatches" }
+      : { state: "query", orderBy, ...reads }
   }
   const where = whereOf(conditions)
   return {
