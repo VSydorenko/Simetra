@@ -70,6 +70,8 @@ export async function opened(
     root?: Partial<CatalogEntry>
     scope?: SelectedScope
     object?: string
+    /** Форма — сторінка, а не вбудований хост. */
+    page?: boolean
     strict?: boolean
     /** Знімок прав людини; без нього прав не судимо. */
     rights?: RightsSnapshot
@@ -145,7 +147,10 @@ export async function opened(
             createElement(
               DataRuntimeProvider,
               { holder },
-              createElement(NewCardHost, { object: options.object ?? TASK })
+              createElement(NewCardHost, {
+                object: options.object ?? TASK,
+                ...(options.page === undefined ? {} : { page: options.page }),
+              })
             )
           )
         )

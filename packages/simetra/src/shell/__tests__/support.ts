@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-router"
 import { createElement, type ReactElement } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { ClientCatalog } from "simetra/model"
+import type { CatalogInterfaceObject, ClientCatalog } from "simetra/model"
 import {
   NavigationProvider,
   SelectedScopeProvider,
@@ -36,7 +36,12 @@ export const catalog: ClientCatalog = testCatalog(OBJECTS)
 
 /** An app and a runtime over the fake server. */
 export function harness(
-  options: { create?: boolean; objects?: typeof OBJECTS } = {}
+  options: {
+    create?: boolean
+    objects?: typeof OBJECTS
+    /** `presentation.openMode` of every object. */
+    openMode?: CatalogInterfaceObject["openMode"]
+  } = {}
 ) {
   const own = options.objects ?? OBJECTS
   const objects = options.create
@@ -45,7 +50,30 @@ export function harness(
         operationFacts: { create: { right: "create" as const } },
       }))
     : own
-  const catalog = testCatalog(objects)
+  const { openMode } = options
+  const catalog: ClientCatalog = {
+    ...testCatalog(objects),
+    ...(openMode === undefined
+      ? {}
+      : {
+          interface: {
+            objects: objects.map(({ id }) => ({
+              id,
+              form: {
+                arrangement: "auto" as const,
+                threshold: 1,
+                customizable: false,
+                elements: [],
+              },
+              commands: [],
+              openMode,
+              elements: { attributes: [], relatedLists: [] },
+            })),
+            components: [],
+            subsystems: [],
+          },
+        }),
+  }
   const app = simetraApp(catalog)
   // Епоха — умова підтвердження запису: без неї відповідь не має рядка.
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })

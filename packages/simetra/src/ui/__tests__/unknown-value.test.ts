@@ -23,7 +23,6 @@ import { CatalogProvider } from "../catalog"
 import { ListHost } from "../list/list-host"
 import { MessagesProvider } from "../messages"
 import { NavigationProvider } from "../navigation"
-import { stubDialog } from "./dialog-stub"
 
 // Картка й список над справжнім рантаймом, чий каталог старший за сервер
 // (#1467): невідоме значення назване, а не порожнє й не старе.
@@ -31,7 +30,6 @@ import { stubDialog } from "./dialog-stub"
 const K = key(1)
 const FIELDS = Object.keys(UNKNOWN)
 
-stubDialog()
 // jsdom не має розкладки: без висоти віртуальний список не малює рядків.
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "clientHeight", {

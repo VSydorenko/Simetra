@@ -28,10 +28,11 @@ import {
   catalogEntryAttribute,
 } from "../../model/runtime/__tests__/entries"
 import {
+  askedQuestion as question,
   confirmDiscard,
   pressEscape,
-  stubDialog,
-} from "../../ui/__tests__/dialog-stub"
+  settleFocus,
+} from "../../ui/__tests__/dialog.support"
 import {
   OBJECT,
   documentsCatalog,
@@ -525,7 +526,6 @@ describe("routerNavigation", () => {
 })
 
 describe("сторож виходу на справжньому роутері", () => {
-  stubDialog()
   const histories: RouterHistory[] = []
   afterEach(async () => {
     cleanup()
@@ -645,10 +645,10 @@ describe("сторож виходу на справжньому роутері",
     await drain()
   }
 
-  const question = (o: OnCard) =>
-    o.container.querySelector<HTMLDialogElement>("dialog[open]")
+  // Питання модальне: поки воно є, натиснути можна лише його кнопки.
   const press = async (o: OnCard, name: string) => {
-    const button = [...o.container.querySelectorAll("button")].find(
+    const scope = question() ?? o.container
+    const button = [...scope.querySelectorAll("button")].find(
       (b) => b.textContent === name
     )
     expect(button, name).toBeDefined()
@@ -704,7 +704,7 @@ describe("сторож виходу на справжньому роутері",
       for (const move of moves) {
         await move(o)
         expect(where(o)).toEqual(at(CARD, 2))
-        expect(question(o)).not.toBeNull()
+        expect(question()).not.toBeNull()
       }
       return o
     }
@@ -713,21 +713,21 @@ describe("сторож виходу на справжньому роутері",
       const o = await stopped()
       await press(o, "Leave")
       expect(where(o)).toEqual(target)
-      expect(question(o)).toBeNull()
+      expect(question()).toBeNull()
 
       await go(o, `/tasks/${key(3)}`)
       type(o, "again")
       await back()
       expect(screen(o)).toBe(`/tasks/${key(3)}`)
-      expect(question(o)).not.toBeNull()
+      expect(question()).not.toBeNull()
     })
 
     it.each<[string, (o: OnCard) => Promise<void>]>([
       ["«Лишитися»", (o) => press(o, "Stay")],
       [
         "Esc",
-        async (o) => {
-          act(() => pressEscape(question(o)!))
+        async () => {
+          pressEscape()
           await drain()
         },
       ],
@@ -737,12 +737,13 @@ describe("сторож виходу на справжньому роутері",
         const o = await stopped()
         await stay(o)
         expect(where(o)).toEqual(at(CARD, 2))
-        expect(question(o)).toBeNull()
+        expect(question()).toBeNull()
         expect(title(o).value).toBe("mine")
+        await settleFocus()
         expect(document.activeElement).toBe(title(o))
         await back()
         expect(where(o)).toEqual(at(CARD, 2))
-        expect(question(o)).not.toBeNull()
+        expect(question()).not.toBeNull()
       }
     )
   })
@@ -779,7 +780,7 @@ describe("сторож виходу на справжньому роутері",
     expect(draft?.getAttribute("data-draft")).toBe("failed")
     await link(o)
     expect(where(o)).toEqual(at(CARD, 2))
-    expect(question(o)).not.toBeNull()
+    expect(question()).not.toBeNull()
     expect(closeTab()).toBe(true)
   })
 
@@ -800,7 +801,7 @@ describe("сторож виходу на справжньому роутері",
     await press(o, "Save")
     await link(o)
     expect(where(o)).toEqual(at(CARD, 2))
-    expect(question(o)).toBeNull()
+    expect(question()).toBeNull()
     expect(closeTab()).toBe(true)
     act(() => o.wire.release())
     await drain()
@@ -842,7 +843,7 @@ describe("сторож виходу на справжньому роутері",
     type(o, "newer")
     await back()
     expect(where(o)).toEqual(at(CARD, 2))
-    expect(question(o)).not.toBeNull()
+    expect(question()).not.toBeNull()
   })
 
   it.each<[string, (o: OnCard) => Promise<void>]>([
@@ -880,10 +881,10 @@ describe("сторож виходу на справжньому роутері",
       const o = await onCard()
       type(o, "mine")
       if (asked) await back()
-      expect(question(o) !== null).toBe(asked)
+      expect(question() !== null).toBe(asked)
       await leaveSession(o)
       expect(where(o)).toEqual(at("/login", 2))
-      expect(o.container.querySelector("dialog")).toBeNull()
+      expect(question()).toBeNull()
       cleanup()
       o.history.destroy()
     }
@@ -913,7 +914,7 @@ describe("сторож виходу на справжньому роутері",
     /** Вхід на місці картки, а під ним — запис, що був під нею. */
     const expectLogin = async (o: OnCard) => {
       expect(where(o)).toEqual(at("/login", 2))
-      expect(o.container.querySelector("dialog")).toBeNull()
+      expect(question()).toBeNull()
       await back()
       expect(where(o)).toEqual(at("/b", 1))
     }
@@ -926,7 +927,7 @@ describe("сторож виходу на справжньому роутері",
       const o = await onCard(only)
       type(o, "mine")
       await link(o)
-      expect(question(o)).not.toBeNull()
+      expect(question()).not.toBeNull()
       await leave(o)
       await expectLogin(o)
     })
@@ -943,7 +944,7 @@ describe("сторож виходу на справжньому роутері",
         await press(o, "Save")
         await link(o)
         expect(where(o)).toEqual(at(CARD, 2))
-        expect(question(o)).toBeNull()
+        expect(question()).toBeNull()
         await leave(o)
         await expectLogin(o)
       }
@@ -960,42 +961,42 @@ describe("сторож виходу на справжньому роутері",
       await expectLogin(o)
     })
 
-    it("вихід у кадрі питання, до ефекту цього кадру — вхід, а не зависання", async () => {
+    it("вихід у мить, коли питання з'явилось, — вхід, а не зависання", async () => {
       const o = await onCard()
       type(o, "mine")
       let left = 0
-      // Мікрозадача між комітом питання й ефектом кадру: перехід на вхід
-      // зупинено раніше, ніж кадр посилання дійшов до своєї мітки.
+      // Мікрозадача після коміту, що поставив питання на сторінку, раніше за
+      // таймери й кадр: посилання ще зупинене.
       const observer = new MutationObserver(() => {
-        if (question(o) === null) return
+        if (question() === null) return
         observer.disconnect()
         left++
         o.holder.replace(undefined, "signed-out")
         toLogin(o)
       })
-      observer.observe(o.container, { childList: true, subtree: true })
+      observer.observe(document.body, { childList: true, subtree: true })
       await unscheduled(() => void o.router.navigate({ to: "/o" }))
       await drain()
       expect(left).toBe(1)
       await expectLogin(o)
     })
 
-    it("закриття між кадром питання і його ефектом забуває зупинене посилання", async () => {
+    it("закриття в мить, коли питання з'явилось, забуває зупинене посилання", async () => {
       const o = await onCard()
       type(o, "mine")
       const at = o.router.state.location.href
       let closed = 0
       const observer = new MutationObserver(() => {
-        if (question(o) === null) return
+        if (question() === null) return
         observer.disconnect()
         closed++
         o.runtime.dispose()
       })
-      observer.observe(o.container, { childList: true, subtree: true })
+      observer.observe(document.body, { childList: true, subtree: true })
       await unscheduled(() => void o.router.navigate({ to: "/o" }))
       await drain()
       expect(closed).toBe(1)
-      expect(question(o)).toBeNull()
+      expect(question()).toBeNull()
       expect(o.router.state.location.href).toBe(at)
     })
 
@@ -1003,7 +1004,7 @@ describe("сторож виходу на справжньому роутері",
       const o = await onCard()
       type(o, "mine")
       await link(o)
-      expect(question(o)).not.toBeNull()
+      expect(question()).not.toBeNull()
       await unscheduled(() => toLogin(o, true))
       await drain()
       await expectLogin(o)
@@ -1013,7 +1014,7 @@ describe("сторож виходу на справжньому роутері",
       const o = await onCard()
       type(o, "mine")
       await link(o)
-      expect(question(o)).not.toBeNull()
+      expect(question()).not.toBeNull()
       await act(() => o.events.rowRemoved(TASK, key(1)))
       await drain()
       expect(where(o)).toEqual(at("/o", 3))
@@ -1034,7 +1035,7 @@ describe("сторож виходу на справжньому роутері",
     type(o, "newer")
     await back()
     expect(where(o)).toEqual(target)
-    expect(question(o)).not.toBeNull()
+    expect(question()).not.toBeNull()
   })
 
   it("reloadDocument — питання є, «Вийти» лише закриває його", async () => {
@@ -1042,10 +1043,10 @@ describe("сторож виходу на справжньому роутері",
     type(o, "mine")
     act(() => void o.router.navigate({ to: "/o", reloadDocument: true }))
     await drain()
-    expect(question(o)).not.toBeNull()
+    expect(question()).not.toBeNull()
     const length = window.history.length
     await press(o, "Leave")
-    expect(question(o)).toBeNull()
+    expect(question()).toBeNull()
     expect(where(o)).toEqual(at(CARD, 2))
     expect(window.history.length).toBe(length)
   })
@@ -1056,7 +1057,7 @@ describe("сторож виходу на справжньому роутері",
     const rollback = vi.spyOn(window.history, "go")
     act(() => void window.dispatchEvent(new PopStateEvent("popstate")))
     await drain()
-    expect(question(o)).toBeNull()
+    expect(question()).toBeNull()
     expect(rollback).not.toHaveBeenCalled()
     rollback.mockRestore()
   })

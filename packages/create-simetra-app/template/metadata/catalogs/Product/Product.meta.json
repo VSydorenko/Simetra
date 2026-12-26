@@ -10,5 +10,8 @@
     "uk": "Товари",
     "en": "Products"
   },
-  "publicRead": "authenticated"
+  "publicRead": "authenticated",
+  "presentation": {
+    "openMode": "window"
+  }
 }
