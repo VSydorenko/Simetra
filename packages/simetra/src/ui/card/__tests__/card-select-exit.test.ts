@@ -158,6 +158,7 @@ async function opened() {
     list: () => undefined,
     newCard: () => undefined,
     useExitGuard() {},
+    leave: (proceed: () => void) => proceed(),
   }
   const frames: string[] = []
   // Новий елемент щоразу: той самий React не перемалював би.

@@ -122,6 +122,7 @@ async function opened() {
     list: () => undefined,
     newCard: () => undefined,
     useExitGuard() {},
+    leave: (proceed: () => void) => proceed(),
   }
   const frames: string[] = []
   const view = render(

@@ -162,6 +162,7 @@ async function opened(
       guards.push(guard)
       useEffect(() => void committedBlocks.push(asks))
     },
+    leave: (proceed: () => void) => proceed(),
   }
   // Кадр — commit піддерева картки (як у тесті списку): DOM уже змінено.
   const frames: string[] = []

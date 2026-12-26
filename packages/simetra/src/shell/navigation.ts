@@ -24,7 +24,7 @@ function go(
 
 // Маршрути знаходить застосунок-власник дерева, а шляху T6 не вигадує
 // (спека П4-D §6): шукаємо в дереві роутера за `staticData`.
-function findRoute(
+export function findRoute(
   router: AnyRouter,
   field: "simetraCard" | "simetraList" | "simetraNew",
   object: string
@@ -98,6 +98,11 @@ function blockExits(router: AnyRouter, guard: ExitGuard): () => void {
  * `simetraNew`; the path comes from the app's route tree.
  */
 export function routerNavigation(router: AnyRouter): NavigationAdapter {
+  // Сторожі змонтованих екранів, у порядку появи: `leave` питає їх без
+  // переходу, тож черги блокувальників історії йому мало.
+  const guards = new Set<ExitGuard>()
+  // Останній вихід: новий натиск замінює попередній, де б той не чекав.
+  let latest: object | undefined
   return {
     openCard(object, key, { replace = false, still } = {}) {
       const route = findRoute(router, "simetraCard", object)
@@ -150,7 +155,36 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
     useExitGuard(guard) {
       // Блокувальник ставиться раз на картку: відповідь дає сторож у мить
       // переходу, а не останній кадр.
-      useEffect(() => blockExits(router, guard), [guard])
+      useEffect(() => {
+        const unblock = blockExits(router, guard)
+        guards.add(guard)
+        return () => {
+          guards.delete(guard)
+          unblock()
+        }
+      }, [guard])
+    },
+    leave(proceed) {
+      const exit = {}
+      latest = exit
+      const released = new Set<ExitGuard>()
+      const ask = () => {
+        if (latest !== exit) return
+        // Щоразу всіх: доки один екран зберігав, у чистому могла з'явитися
+        // правка. Хто вже відпустив цей вихід, того вдруге не питаємо, інакше
+        // два екрани з правками питали б по колу.
+        for (const guard of guards) {
+          if (released.has(guard)) continue
+          const resume = () => {
+            released.add(guard)
+            ask()
+          }
+          if (guard.inApp(resume, "link") === "stay") return
+        }
+        latest = undefined
+        proceed()
+      }
+      ask()
     },
   }
 }
