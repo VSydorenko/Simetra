@@ -216,6 +216,7 @@
     --spacing-topbar: 46px;
     --spacing-sidebar-row: 30px;
     --spacing-sidebar: 252px;
+    --spacing-sidebar-collapsed: 56px;
     --spacing-page-x: 24px;
     --spacing-card: 10px;
     --spacing-spinner: 14px;
@@ -335,6 +336,7 @@
   :root[data-density="compact"] {
     --spacing-row: 34px;
     --spacing-card: 8px;
+    --spacing-sidebar-row: 26px;
   }
 
   /*
@@ -353,6 +355,7 @@
     :root,
     :root[data-density="compact"] {
       --spacing-row: var(--spacing-row-narrow);
+      --spacing-sidebar-row: 30px;
     }
   }
 

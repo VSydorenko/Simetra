@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  createDeviceStore,
+  firstFrameSettings,
+  INITIAL_SETTINGS,
+} from "../device-store"
+
+const A = "user-a"
+const B = "user-b"
+
+beforeEach(() => localStorage.clear())
+afterEach(() => {
+  vi.restoreAllMocks()
+  document.cookie = "simetra-interface=; Path=/; Max-Age=0"
+})
+
+describe("the store of a user", () => {
+  it("keeps a value for this user alone", () => {
+    const a = createDeviceStore(window, A)
+    a.write("theme", "dark")
+    a.write("menuCollapsed", true)
+    expect(createDeviceStore(window, A).read("theme")).toBe("dark")
+    expect(createDeviceStore(window, B).read("theme")).toBe("system")
+    expect(createDeviceStore(window, B).read("menuCollapsed")).toBe(false)
+  })
+
+  it.each([
+    ["not JSON", "{"],
+    ["a later format", '{"format":2,"value":"dark"}'],
+    ["a value out of the list", '{"format":1,"value":"\\"><script>"}'],
+    ["no record", "null"],
+  ])("%s: the initial value, and the text survives a new choice", (_, raw) => {
+    localStorage.setItem(`simetra:theme:${A}`, raw)
+    const store = createDeviceStore(window, A)
+    expect(store.read("theme")).toBe("system")
+    store.write("theme", "light")
+    expect(store.read("theme")).toBe("light")
+    expect(localStorage.getItem(`simetra:theme:${A}:unread`)).toBe(raw)
+  })
+
+  it("one change — one notice, in this tab and from another; an equal value — none", () => {
+    const store = createDeviceStore(window, A)
+    const heard = vi.fn()
+    const stop = store.subscribe(heard)
+    store.write("theme", "dark")
+    store.write("theme", "dark")
+    expect(heard).toHaveBeenCalledTimes(1)
+    const from = (key: string | null) =>
+      window.dispatchEvent(new StorageEvent("storage", { key }))
+    from(`simetra:theme:${A}`)
+    expect(heard).toHaveBeenCalledTimes(2)
+    from(`simetra:theme:${B}`)
+    from("another")
+    expect(heard).toHaveBeenCalledTimes(2)
+    from(null)
+    expect(heard).toHaveBeenCalledTimes(3)
+    stop()
+    from(null)
+    expect(heard).toHaveBeenCalledTimes(3)
+  })
+
+  it("a full or closed storage: the choice lives in the tab", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError")
+    })
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("closed", "SecurityError")
+    })
+    const store = createDeviceStore(window, A)
+    expect(store.read("theme")).toBe("system")
+    store.write("theme", "dark")
+    expect(store.read("theme")).toBe("dark")
+    // Після виходу й нового входу у вкладці — теж, а іншій людині — ні.
+    expect(createDeviceStore(window, A).read("theme")).toBe("dark")
+    expect(createDeviceStore(window, B).read("theme")).toBe("system")
+
+    // Місце звільнилось, і новіше вибрала інша вкладка.
+    vi.restoreAllMocks()
+    const key = `simetra:theme:${A}`
+    localStorage.setItem(key, '{"format":1,"value":"light"}')
+    store.subscribe(() => {})
+    window.dispatchEvent(new StorageEvent("storage", { key }))
+    expect(store.read("theme")).toBe("light")
+  })
+
+  it("a key out of the table is refused", () => {
+    expect(() =>
+      createDeviceStore(window, A).read("openPages" as never)
+    ).toThrow("ui.device-setting-unknown")
+  })
+})
+
+describe("the copy for the server", () => {
+  it("holds the first-frame keys and whose they are, nothing else", () => {
+    const store = createDeviceStore(window, A)
+    store.write("theme", "dark")
+    const [, text] = document.cookie.split("=")
+    expect(JSON.parse(decodeURIComponent(text!))).toEqual({
+      format: 1,
+      subject: A,
+      theme: "dark",
+      density: "regular",
+      menuCollapsed: false,
+    })
+    expect(firstFrameSettings(`x=1; ${document.cookie}`, A)).toEqual({
+      ...INITIAL_SETTINGS,
+      theme: "dark",
+    })
+    // Інша людина цього браузера свого ще не вибирала.
+    expect(firstFrameSettings(document.cookie, B)).toEqual(INITIAL_SETTINGS)
+  })
+
+  it("a user who comes after another writes the own copy at once", () => {
+    createDeviceStore(window, A).write("theme", "dark")
+    createDeviceStore(window, B).subscribe(() => {})
+    expect(document.cookie).toContain(B)
+    expect(document.cookie).not.toContain(A)
+  })
+
+  it.each([
+    [null],
+    [""],
+    ["simetra-interface=%"],
+    ["simetra-interface=null"],
+    [
+      `simetra-interface=${encodeURIComponent('{"format":2,"subject":"user-a","theme":"dark"}')}`,
+    ],
+  ])("%s: the initial settings", (cookies) => {
+    expect(firstFrameSettings(cookies, A)).toEqual(INITIAL_SETTINGS)
+  })
+
+  it("a raw value never comes out, and the others stay", () => {
+    const text = JSON.stringify({
+      format: 1,
+      subject: A,
+      theme: '"><script>',
+      density: "compact",
+      menuCollapsed: "yes",
+    })
+    expect(
+      firstFrameSettings(`simetra-interface=${encodeURIComponent(text)}`, A)
+    ).toEqual({ theme: "system", density: "compact", menuCollapsed: false })
+  })
+})

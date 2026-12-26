@@ -1,14 +1,9 @@
 import { createElement, type ReactElement, type ReactNode } from "react"
-import { standardAttribute, type CatalogEntry } from "simetra/model"
-import {
-  valueText,
-  zonedTimeOf,
-  type FormState,
-  type ShownRow,
-} from "simetra/ui/model"
-import { useCatalogIndex, useTimeZone } from "../catalog"
-import { RefView, refPresentation } from "../fields"
-import { useTextOptions, useTexts } from "../messages"
+import type { CatalogEntry } from "simetra/model"
+import type { FormState } from "simetra/ui/model"
+import { useCatalogIndex } from "../catalog"
+import { RefView } from "../fields"
+import { useTexts } from "../messages"
 import { DELETION_MARK, MarkText, flagsOf } from "../record-flags"
 import { markOf } from "./mark-deletion"
 import { postingColumns } from "./posting"
@@ -23,52 +18,6 @@ export function useSingularTitle(entry: CatalogEntry): string {
     presentationById.get(entry.id)?.singularTitle,
     title(key, entry.title, entry.name)
   )
-}
-
-/**
- * The name of a record on its card: «№ 000123 від 21.12.2026» for a kind with a
- * number and a date, else the presentation of the row. `undefined` — the row is
- * not shown: its key would say nothing.
- */
-export function useRecordName(
-  entry: CatalogEntry,
-  shown: ShownRow | undefined
-): string | undefined {
-  const { message } = useTexts()
-  const options = useTextOptions()
-  const timezone = useTimeZone()
-  if (shown === undefined) return undefined
-  const number = standardAttribute(entry, "number")
-  const date = standardAttribute(entry, "date")
-  if (
-    number !== undefined &&
-    date !== undefined &&
-    // Застосунок назвав записи інакше: його назва старша.
-    entry.presentation?.attribute === number.name
-  ) {
-    const own = shown.values[number.name]
-    const moment = shown.values[date.name]
-    // Час у назві зайвий: у полі він є.
-    const day =
-      zonedTimeOf(moment, timezone)?.local.split("T")[0] ?? moment ?? undefined
-    // Непрочитаного номера «Без номера» не називаємо.
-    if (own !== undefined && day !== undefined) {
-      const text = valueText({ ...date, type: "Date" }, day, {
-        ...options,
-        timezone,
-      })
-      const digits =
-        own === null || own === ""
-          ? message("card.noNumber")
-          : `${message("card.number")} ${String(own as string | number | bigint)}`
-      return text.type === "text"
-        ? `${digits} ${message("card.dated")} ${text.text}`
-        : digits
-    }
-  }
-  const presentation = refPresentation(shown, entry)
-  // Ключ людині нічого не каже: запис без представлення — «Без назви».
-  return presentation === shown.key ? message("card.unnamed") : presentation
 }
 
 /**
