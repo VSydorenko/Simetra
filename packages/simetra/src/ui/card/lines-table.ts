@@ -2,6 +2,7 @@ import { Plus } from "lucide-react"
 import {
   createElement,
   memo,
+  useCallback,
   useId,
   useLayoutEffect,
   useMemo,
@@ -54,7 +55,8 @@ import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
   SectionBox,
   SectionTable,
-  cellProps,
+  isEmptyValue,
+  lineCellProps,
   columnId,
   requiredId,
   useColumnTitles,
@@ -153,6 +155,12 @@ interface LineProps {
   acts: LineActs
   /** The menu with the actions of a line, one for the table. */
   menu: MenuHandle
+  /** A narrow card shows the fields of the line, not its summary. */
+  open: boolean
+  /** Opens the line of a narrow card, or closes the open one. */
+  toggle(this: void, rowId: string): void
+  /** The refusal above the table is about this line. */
+  refused: boolean
   /** How the line differs from the one on the server, in a conflict. */
   mark: LineMark | undefined
   titles: ColumnTitles
@@ -179,17 +187,35 @@ const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, menu } = props
   const { errors, blocked, rowScope, header, targets, acts, mark, titles } =
     props
-  const { required } = props
+  const { required, open, toggle, refused } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
+  const lead = columns[0]
   return createElement(
     "tr",
-    { role: "row", "data-line-key": line.key },
+    {
+      role: "row",
+      "data-line-key": line.key,
+      "data-open": open ? "" : undefined,
+    },
     createElement(
       "th",
-      { id, role: "rowheader", scope: "row" },
-      place,
-      createElement(MarkText, { mark })
+      { role: "rowheader", scope: "row", "aria-labelledby": id },
+      createElement("span", { id }, place, createElement(MarkText, { mark })),
+      // Лише вузька картка: на широкій кнопки немає ні на екрані, ні в Tab.
+      createElement("button", {
+        type: "button",
+        "data-line-toggle": "",
+        className: "simetra-card__line-toggle",
+        "aria-expanded": open,
+        "aria-labelledby": lead === undefined ? id : `${id} ${id}-lead`,
+        onClick: ({ currentTarget }) => {
+          // WebKit натиснутій кнопці фокуса не дає, а поле каже про недописане
+          // лише тоді, коли фокус його лишив.
+          currentTarget.focus()
+          toggle(line.key)
+        },
+      })
     ),
     ...columns.map((column) => {
       const { name, attribute } = column
@@ -203,17 +229,24 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         (error !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
+      const view = createElement(RefView, {
+        attribute,
+        value,
+        unknown: isUnknownValue(line.values, name),
+        rowScope,
+        target,
+      })
       return createElement(
         "td",
         {
-          ...cellProps(column),
-          role: "cell",
-          "data-label":
-            required[name] === undefined ? titles[name] : `${titles[name]} *`,
+          ...lineCellProps(columns, column),
+          id: column === lead ? `${id}-lead` : undefined,
+          "data-label": titles[name],
+          "data-required": required[name] === undefined ? undefined : "",
           "data-differs": mark?.fields.has(name) ? "" : undefined,
           // Недописане й невибране мають відмову: їх порожніми не названо.
           "data-empty":
-            edits && error === undefined && (value ?? "") === ""
+            error === undefined && isEmptyValue(line.values, name)
               ? ""
               : undefined,
         },
@@ -242,14 +275,24 @@ const Line = memo(function Line(props: LineProps): ReactElement {
                 onChange: (next, refused) =>
                   acts.enter(line.key, name, next, refused),
               })
-            : createElement(RefView, {
-                attribute,
-                value,
-                unknown: isUnknownValue(line.values, name),
-                rowScope,
-                target,
-              })
+            : view
         ),
+        // Підсумок згорнутого рядка. Поле лишається поруч: воно тримає
+        // недописане. Показ стоїть у підсумку сам.
+        edits
+          ? createElement(
+              "span",
+              { className: "simetra-card__line-value" },
+              view
+            )
+          : null,
+        refused && column === lead
+          ? createElement(
+              "span",
+              { "data-refused": "", className: "simetra-card__line-refused" },
+              message("lines.refusedLine")
+            )
+          : null,
         error === undefined
           ? null
           : createElement(
@@ -375,6 +418,33 @@ export function LinesTable(props: {
     now.current = { change, lines, name: section.name }
   })
 
+  /**
+   * The open lines of a narrow card. A press leaves one; a line with a refused
+   * cell stays open beside it, and stays so once corrected, until the next
+   * press: a field must not vanish under the hand.
+   */
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  const refusedCells = Object.keys(lineErrors).filter(
+    (rowId) => !opened.has(rowId)
+  )
+  // Рядки стоять, як їх послано: будь-яка правка знімає відмову.
+  const refusedAt = refusalPlaces(error, entry).find(
+    (at) => at.section === section.name && at.line !== undefined
+  )?.line
+  const refusedLine =
+    refusedAt === undefined ? undefined : lines[refusedAt]?.key
+  const [seen, setSeen] = useState<typeof error>(undefined)
+  if (error !== seen) {
+    setSeen(error)
+    if (refusedLine !== undefined) setOpened(new Set([...opened, refusedLine]))
+  } else if (refusedCells.length > 0)
+    setOpened(new Set([...opened, ...refusedCells]))
+  const pressed = useRef<string>(undefined)
+  const toggle = useCallback((rowId: string) => {
+    pressed.current = rowId
+    setOpened((before) => new Set(before.has(rowId) ? [] : [rowId]))
+  }, [])
+
   const box = useRef<HTMLDivElement>(null)
   /** Куди стане фокус після дії над рядками; `added` — у новий рядок. */
   const next = useRef<Spot | "added">(undefined)
@@ -385,7 +455,21 @@ export function LinesTable(props: {
   useLayoutEffect(() => {
     const goal = next.current
     next.current = undefined
+    const at = pressed.current
+    pressed.current = undefined
+    // Рядок вище згорнувся: натиснутий лишається на екрані.
+    if (at !== undefined)
+      [...(box.current?.querySelectorAll<HTMLElement>("[data-line-key]") ?? [])]
+        .find((row) => row.dataset.lineKey === at)
+        ?.scrollIntoView?.({ block: "nearest" })
     if (blocked !== undefined) return
+    const added = goal === "added" ? lines.at(-1)?.key : undefined
+    if (added !== undefined && !opened.has(added)) {
+      // Поле згорнутого рядка фокуса не візьме: спершу відкрити, тоді стати.
+      next.current = goal
+      setOpened(new Set([added]))
+      return
+    }
     const back = left.current
     left.current = undefined
     if (goal !== undefined) {
@@ -405,13 +489,23 @@ export function LinesTable(props: {
     } else if (back !== undefined && document.activeElement === frame())
       elementAt(box.current, back)?.focus()
   })
-  const onFocus = useReturnFocus((focused) => {
+  const returnFocus = useReturnFocus((focused) => {
     const spot = spotOf(focused)
     return () => {
       left.current = spot
       return [frame()]
     }
   })
+
+  const onFocus = (event: FocusEvent) => {
+    returnFocus(event)
+    // Рядок, у якому пишуть, відкрито й на широкій картці: коли телефон
+    // повернуть, поле не сховається під рукою.
+    const { field } = (event.target as HTMLElement).dataset
+    const rowId = rowKeyOf(event.target)
+    if (field !== undefined && rowId !== undefined)
+      setOpened((before) => (before.has(rowId) ? before : new Set([rowId])))
+  }
 
   // Номер — нове місце рядка; `turn` дає новий вузол: однакове двічі підряд
   // диктор інакше промовчав би.
@@ -609,6 +703,9 @@ export function LinesTable(props: {
           line,
           place: index + 1,
           menu,
+          open: opened.has(line.key),
+          toggle,
+          refused: line.key === refusedLine,
           errors: lineErrors[line.key],
           mark: marks?.get(line.key),
           titles,

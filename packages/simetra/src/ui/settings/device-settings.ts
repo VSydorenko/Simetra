@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react"
 import { useDataRuntime } from "simetra/data/react"
+import { useSelectedScope, type SelectedScope } from "../selected-scope"
 import {
   createDeviceStore,
   formOf,
@@ -87,15 +88,24 @@ function RootAppearance() {
   return null
 }
 
+/** A new value, or what makes it of the value stored now. */
+type Change<T> = T | ((now: T) => T)
+
+/** Усі вибрані види в сталому порядку; нічого не вибрано — порожньо. */
+const scopePart = (selected: SelectedScope): string => {
+  const kinds = Object.entries(selected).sort(([a], [b]) => (a < b ? -1 : 1))
+  return kinds.length === 0 ? "" : JSON.stringify(kinds)
+}
+
 /**
  * One value of the interface state and its setter, as `useState` gives them. The
  * value belongs to the signed-in user and lives in this browser; another tab
- * sees a change at once. Throws `TypeError` `ui.device-setting-unknown` for a key
+ * sees a change at once. The lists of records are kept for each selected scope. Throws `TypeError` `ui.device-setting-unknown` for a key
  * out of the table.
  */
 export function useDeviceSetting<K extends DeviceSettingKey>(
   key: K
-): readonly [DeviceSettings[K], (value: DeviceSettings[K]) => void] {
+): readonly [DeviceSettings[K], (next: Change<DeviceSettings[K]>) => void] {
   const port = useContext(PortContext)
   if (port === null) {
     throw new Error(
@@ -105,15 +115,18 @@ export function useDeviceSetting<K extends DeviceSettingKey>(
     )
   }
   const { store, first } = port
-  const { initial } = formOf(key)
+  const { initial, scoped } = formOf(key)
+  const selected = useSelectedScope()
+  const part = scoped === true ? scopePart(selected) : undefined
   const value = useSyncExternalStore(
     store?.subscribe ?? noStore,
-    () => (store === undefined ? initial : store.read(key)),
-    () => first[key]
+    () => (store === undefined ? initial : store.read(key, part)),
+    () => (Object.hasOwn(first, key) ? (first as DeviceSettings)[key] : initial)
   )
   const set = useCallback(
-    (next: DeviceSettings[K]) => store?.write(key, next),
-    [store, key]
+    (next: Change<DeviceSettings[K]>) =>
+      store?.write(key, typeof next === "function" ? next : () => next, part),
+    [store, key, part]
   )
   return [value, set]
 }

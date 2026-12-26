@@ -143,6 +143,11 @@ export const DATA_ERROR_TEXT = {
     rule: "A view takes a ViewSpec of one of the kinds keys, card, section, full or window.",
     fix: "Build the spec through the ViewSpec type of simetra/data, with one of those kinds.",
   },
+  "data.page-size-invalid": {
+    channel: "caller",
+    rule: "pageSize is an integer from 1 to READ_LIMIT_MAX of simetra/model, and only a window view takes it.",
+    fix: 'Give such an integer together with kind: "window" of a view spec or residency: "window" of useRows and useRowsEach, or leave pageSize out.',
+  },
   "data.unknown-attribute": {
     channel: "caller",
     rule: "A field in values is an attribute the object declares; a line of tabularSections carries only its key and the attributes of its section that the write takes.",

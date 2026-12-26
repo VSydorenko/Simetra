@@ -43,6 +43,8 @@ export interface Frame {
   readonly sections: readonly FrameSubsystem[]
   /** The objects of the catalog by the logical name, also those outside the menu. */
   readonly objects: ReadonlyMap<string, CatalogEntry>
+  /** The icons of the objects by the logical name. */
+  readonly icons: ReadonlyMap<string, LucideIcon>
 }
 
 /**
@@ -85,6 +87,12 @@ export function defineFrame<Names extends FrameNames>(
     application: catalog.application,
     sections: sectionsOf(subsystems, options.menu).map(nested),
     objects: byRef,
+    icons: new Map(
+      [...byRef].flatMap(([name, { id }]) => {
+        const icon = icons.get(id)
+        return icon === undefined ? [] : [[name, icon] as const]
+      })
+    ),
   }
 }
 

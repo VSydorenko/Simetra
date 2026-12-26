@@ -435,7 +435,7 @@ test.describe("a new record", () => {
     const page = await context.newPage()
     await page.goto(`${app.origin}/clients`)
     await page.waitForSelector("html[data-hydrated]")
-    await page.getByRole("button", { name: /^(Create|Створити)$/ }).click()
+    await page.locator('[data-action="create"]').click()
     await expect(page).toHaveURL(`${app.origin}/clients/new`)
     await expect(editor(page, "description")).toHaveValue("")
     return { context, page }
@@ -459,7 +459,10 @@ test.describe("a new record", () => {
       expect(await countOf(app, NAME)).toBe(1)
       await page.goBack()
       await expect(page).toHaveURL(/\/clients\/?$/)
-      await expect(page.getByText(NAME)).toBeVisible()
+      // Меню теж має цю назву — серед «Відкритих»
+      await expect(
+        page.locator("[data-region=list]").getByText(NAME)
+      ).toBeVisible()
     } finally {
       await context.close()
       await app.query("DELETE FROM app.client WHERE description = $1", [NAME])

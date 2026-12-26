@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react"
 import { useTexts } from "../messages"
+import { areaHeight } from "../list/geometry"
 import { VirtualList } from "../list/virtual-list"
 import { Button } from "../primitives/button"
 import { EmptyState } from "../primitives/empty-state"
@@ -332,7 +333,7 @@ export function ResultTable(props: ResultTableProps): ReactElement {
       ? createElement(VirtualList<ResultTableRow>, {
           rows: shown,
           height: props.height,
-          maxHeight: `calc(var(--spacing-table-head) + ${shown.length} * var(--spacing-row))`,
+          maxHeight: areaHeight(shown.length),
           header,
           contentWidth: `calc(${groupColumns.length} * var(--spacing-result-group) + ${columns.length} * var(--spacing-result-cell))`,
           focusable: true,

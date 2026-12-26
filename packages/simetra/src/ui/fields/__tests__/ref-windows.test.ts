@@ -588,6 +588,22 @@ describe("вибір зі списку", () => {
     expect(changes).toEqual([key(12)])
   })
 
+  it("збігів більше, ніж показано: поле з діями радить і список", async () => {
+    const o = await opened({ alone: [] })
+    for (let n = 100; n < 121; n++)
+      o.fake.insert(CLIENT, { ref: key(n), org: S, title: `Many ${n}` })
+    await open(only())
+    expect(
+      document.querySelector(".simetra-combobox__status")!.textContent
+    ).toContain(en["ref.partOrPick"])
+    // Дії — одразу за показаними місцями, а не за прочитаними.
+    expect(offered().slice(19)).toEqual([
+      expect.stringContaining("Many"),
+      en["ref.pickFromList"],
+      en["action.create"],
+    ])
+  })
+
   it("скоуп рядка став невідомий — вікна зі списком немає, поле працює далі", async () => {
     const changes: unknown[] = []
     const o = await opened({ alone: changes, client: SCOPED })

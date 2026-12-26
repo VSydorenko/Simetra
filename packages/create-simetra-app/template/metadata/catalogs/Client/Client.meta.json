@@ -160,6 +160,33 @@
             }
           ],
           "id": "4db6ec34-1d28-4d7b-8722-79d0a24efad9"
+        },
+        {
+          "type": "relatedList",
+          "object": {
+            "kind": "Catalog",
+            "name": "Contract"
+          },
+          "attribute": "owner",
+          "id": "100c5f5f-249b-4e71-888c-201cd5817d4a"
+        },
+        {
+          "type": "relatedList",
+          "object": {
+            "kind": "Document",
+            "name": "GoodsIssue"
+          },
+          "attribute": "client",
+          "id": "4537d1fa-2a89-4eda-89a9-f7b60a2657ea"
+        },
+        {
+          "type": "relatedList",
+          "object": {
+            "kind": "Document",
+            "name": "GoodsReceipt"
+          },
+          "attribute": "client",
+          "id": "901db748-a39d-4890-a2b4-6ea12c39a524"
         }
       ]
     },

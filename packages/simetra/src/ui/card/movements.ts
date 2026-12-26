@@ -10,7 +10,12 @@ import type { CatalogEntryRegister } from "simetra/model"
 import type { FormState } from "simetra/ui/model"
 import { useCatalogEntry, useCatalogIndex, useTimeZone } from "../catalog"
 import { RefView, isNumeric } from "../fields"
-import { ROW_HEIGHT, TABLE_HEAD_HEIGHT } from "../list/geometry"
+import {
+  PART_ROWS_EMPTY,
+  PART_ROWS_MAX,
+  ROW_HEIGHT,
+  TABLE_HEAD_HEIGHT,
+} from "../list/geometry"
 import { useTextOptions, useTexts } from "../messages"
 import {
   movementColumn,
@@ -26,10 +31,6 @@ import { postingColumns } from "./posting"
 
 /** Рядків на сторінку; рухів документа — стільки, скільки в нього рядків. */
 const PAGE = 50
-/** Більше рядків таблиця гортає у своїй області. */
-const ROWS_MAX = 10
-/** Місце під скелетон чи слова, коли рядків немає. */
-const ROWS_EMPTY = 3
 
 /** The movements of one document in one register. */
 function RegisterMovements(props: {
@@ -92,7 +93,7 @@ function RegisterMovements(props: {
           timezone,
         })
   // Менше рядків таблиця займає сама.
-  const lines = rows.length === 0 ? ROWS_EMPTY : ROWS_MAX
+  const lines = rows.length === 0 ? PART_ROWS_EMPTY : PART_ROWS_MAX
   return createElement(
     "div",
     { "data-movements": `${register.kind}.${register.name}` },

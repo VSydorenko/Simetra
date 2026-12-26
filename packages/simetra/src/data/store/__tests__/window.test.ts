@@ -4,6 +4,7 @@ import {
   filterWithinLimits,
   keysetFilter,
   nullableOf,
+  READ_LIMIT_MAX,
   type ReadQuery,
 } from "simetra/model"
 import { coreInternals } from "../core"
@@ -57,6 +58,119 @@ const subsetOf = (core: Parameters<typeof coreInternals>[0]) =>
 
 const pageReads = (fake: ReturnType<typeof setup>["fake"]) =>
   fake.log.filter(isPage)
+
+describe("a window with a page size of its own", () => {
+  const five: ViewSpec = { ...win, pageSize: 5 }
+  const limits = (fake: ReturnType<typeof setup>["fake"]) =>
+    pageReads(fake).map(({ query }) => (query as { limit?: number }).limit)
+
+  it("two sizes of one query are two views, each with its whole page", async () => {
+    const { core, fake, inspect } = setup()
+    seed(fake, 1, 150)
+    const small = core.view(five)
+    const usual = core.view(win)
+    watch(small)
+    watch(usual)
+    await settle()
+    expect(keysIn(small.getSnapshot())).toEqual(range(1, 5))
+    expect(keysIn(usual.getSnapshot())).toEqual(range(1, 100))
+    expect(limits(fake)).toEqual([5, 100])
+    expect(inspect.violations()).toEqual([])
+  })
+
+  it("the usual size, written or not, is one view and one read", async () => {
+    const { core, fake } = setup()
+    seed(fake, 1, 3)
+    watch(core.view(win))
+    watch(core.view({ ...win, pageSize: WINDOW_PAGE }))
+    await settle()
+    expect(limits(fake)).toEqual([WINDOW_PAGE])
+  })
+
+  it("loadAfter reads the next page of the same size, and the end is the end of the order", async () => {
+    const { core, fake, inspect } = setup()
+    seed(fake, 1, 12)
+    const handle = core.view(five)
+    watch(handle)
+    await settle()
+    expect(handle.getSnapshot().atEnd).toBe(false)
+    handle.loadAfter()
+    await settle()
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 10))
+    expect(handle.getSnapshot().atEnd).toBe(false)
+    handle.loadAfter()
+    await settle()
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 12))
+    expect(handle.getSnapshot().atEnd).toBe(true)
+    expect(limits(fake)).toEqual([5, 5, 5])
+    expect(inspect.violations()).toEqual([])
+  })
+
+  it("loadBefore reads a page of the same size", async () => {
+    const { core, fake } = setup()
+    seed(fake, 1, 15)
+    const handle = core.view(five)
+    watch(handle)
+    await settle()
+    handle.loadAfter()
+    await settle()
+    handle.loadAfter()
+    await settle()
+    // Вікно, що почалося посеред порядку.
+    const s = subsetOf(core)
+    const last = s.window!.pages.at(-1)!
+    s.window = { ...s.window!, pages: [last], atStart: false }
+    s.layout = [...last.keys]
+    s.layoutSet = new Set(s.layout)
+    s.targetState = derivedInputChanged(s.targetState, "affected")
+    handle.loadBefore()
+    await settle()
+    expect(keysIn(handle.getSnapshot())).toEqual(range(6, 15))
+    expect(limits(fake).at(-1)).toBe(5)
+  })
+
+  it("a system re-read asks for its own page, and a row past it is not new", async () => {
+    const { core, fake } = setup()
+    seed(fake, 1, 12)
+    const handle = core.view(five)
+    watch(handle)
+    await settle()
+    await core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect(limits(fake)).toEqual([5, 5])
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 5))
+    expect(handle.getSnapshot().hasNewRows).toBe(false)
+  })
+
+  it("comes back from a snapshot as the same view, without a read of the first page", async () => {
+    const { core, fake } = setup()
+    seed(fake, 1, 12)
+    watch(core.view(five))
+    await settle()
+    const next = setup()
+    seed(next.fake, 1, 12)
+    next.core.hydrate(core.dehydrate())
+    const handle = next.core.view(five)
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 5))
+    expect(handle.getSnapshot().status).toBe("ready")
+    expect(pageReads(next.fake)).toEqual([])
+  })
+
+  it.each<[string, object]>([
+    ["zero", { pageSize: 0 }],
+    ["not an integer", { pageSize: 2.5 }],
+    ["over the maximum of a read", { pageSize: READ_LIMIT_MAX + 1 }],
+    ["text", { pageSize: "5" }],
+    ["a view that is no window", { kind: "full", pageSize: 5 }],
+  ])("refuses %s before a request", async (_, over) => {
+    const { core, fake } = setup()
+    expect(() => core.view({ ...win, ...over } as ViewSpec)).toThrow(
+      expect.objectContaining({ code: "data.page-size-invalid" })
+    )
+    await settle()
+    expect(fake.log).toEqual([])
+  })
+})
 
 describe("window", () => {
   it("reads the first page from the start of the order", async () => {

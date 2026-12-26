@@ -101,6 +101,31 @@ export const cellProps = ({ name, attribute }: FieldColumn) => ({
   "data-numeric": isNumeric(attribute) ? "" : undefined,
 })
 
+/** The cell shows nothing: a narrow card leaves it out of the summary. */
+export const isEmptyValue = (
+  values: Readonly<Record<string, unknown>>,
+  name: string
+): boolean => !isUnknownValue(values, name) && (values[name] ?? "") === ""
+
+/**
+ * The cells of one column in a line that a narrow card folds into a summary:
+ * the first column leads it, the last number stands at its end.
+ */
+export const lineCellProps = (
+  columns: readonly FieldColumn[],
+  column: FieldColumn
+) => ({
+  ...cellProps(column),
+  role: "cell",
+  "data-summary":
+    column === columns[0]
+      ? "lead"
+      : column ===
+          columns.filter(({ attribute }) => isNumeric(attribute)).at(-1)
+        ? "total"
+        : undefined,
+})
+
 /** The titles of the columns by name, as the header says them. */
 export type ColumnTitles = Readonly<Record<string, string>>
 
@@ -256,10 +281,10 @@ export function ReadLine(props: {
       createElement(
         "td",
         {
-          ...cellProps(column),
-          role: "cell",
+          ...lineCellProps(columns, column),
           "data-label": titles?.[column.name],
           "data-differs": mark?.fields.has(column.name) ? "" : undefined,
+          "data-empty": isEmptyValue(line.values, column.name) ? "" : undefined,
         },
         createElement(RefView, {
           attribute: column.attribute,
