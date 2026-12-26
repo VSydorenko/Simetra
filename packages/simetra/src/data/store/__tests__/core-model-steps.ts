@@ -116,6 +116,9 @@ export const SPECS: readonly ViewSpec[] = [
       { attribute: "rank", direction: "asc" },
       { attribute: "title", direction: "desc" },
     ],
+    // Власний розмір, відмінний від `LIMITS.windowPage`: читання за межею ядра
+    // замість розміру вигляду оракул бачить.
+    pageSize: 3,
   },
 ]
 /**
@@ -1187,6 +1190,12 @@ export const grewAtEdge = (
       now.slice(grown).join() === old.join())
   )
 }
+
+// Сторінка вікна у два рядки: п'ять задач дають кілька сторінок.
+export const WINDOW_PAGE = 2
+/** The page size of a view: its own, else the one of the model's limits. */
+export const pageSizeOf = (spec: ViewSpec): number =>
+  (spec.kind === "window" ? spec.pageSize : undefined) ?? WINDOW_PAGE
 
 /** Дає дійти всім мікрозадачам: ядро не ставить макрозадач, крім таймерів. */
 export const flush = () => new Promise<void>((resolve) => setImmediate(resolve))

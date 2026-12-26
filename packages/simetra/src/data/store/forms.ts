@@ -4,6 +4,7 @@ import {
   compileFilter,
   filterFitsPages,
   filterWithinLimits,
+  READ_LIMIT_MAX,
   type CatalogEntry,
   type CatalogIndex,
   type Filter,
@@ -11,12 +12,12 @@ import {
   type FieldInfo,
   type MetadataRef,
 } from "simetra/model"
-import { DataError, ident, namesOf, what } from "../errors"
+import { count, DataError, ident, namesOf, what } from "../errors"
 import { includeSteps, type IncludeStep } from "./include"
 import type { ObjectStore } from "./object-store"
 import type { SectionStore } from "./section-store"
 import type { KeyQueue } from "./sync/key-queue"
-import type { Key, ObjectName, Values, ViewSpec } from "./types"
+import type { CoreLimits, Key, ObjectName, Values, ViewSpec } from "./types"
 
 /*
  * Форми виглядів (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Сховища»): перевірка
@@ -54,12 +55,18 @@ export interface Form {
    */
   readonly placeFields: readonly string[]
   readonly include: readonly IncludeStep[]
+  /**
+   * The rows of one page of the list: of a `window`, and of a `full` over its
+   * limit. Every read of a page takes it from here.
+   */
+  readonly pageSize: number
 }
 
 /** What form validation needs from the core. */
 export interface FormContext {
   readonly index: CatalogIndex
   readonly filterCollator: FilterCollator
+  readonly limits: Pick<CoreLimits, "windowPage">
   objectOf(name: ObjectName): ObjectState
 }
 
@@ -127,6 +134,25 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null"
 }
 
+/** The page size of a view; a size the view cannot have is a caller error. */
+function pageSizeOf(ctx: FormContext, spec: ViewSpec): number {
+  // Вигляд із JS чи через каст міг дати розмір і не вікну: мовчки прочитати
+  // все було б гірше за відмову.
+  const { pageSize } = spec as { pageSize?: unknown }
+  if (pageSize === undefined) return ctx.limits.windowPage
+  if (
+    spec.kind !== "window" ||
+    !Number.isInteger(pageSize) ||
+    (pageSize as number) < 1 ||
+    (pageSize as number) > READ_LIMIT_MAX
+  )
+    throw new DataError(
+      "data.page-size-invalid",
+      what`pageSize: only a window view takes it, an integer from 1 to ${count(READ_LIMIT_MAX)}`
+    )
+  return pageSize as number
+}
+
 /**
  * Validates a view spec and gives its form. Every refusal comes here, before
  * any request: an unknown object or section, a bad `include` and a `kind`
@@ -138,6 +164,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
   const object = ctx.objectOf(spec.object)
   const { entry } = object
   const all = () => true
+  const pageSize = pageSizeOf(ctx, spec)
   switch (spec.kind) {
     case "keys": {
       const keys = [...new Set(spec.keys)]
@@ -150,6 +177,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         compare: undefined,
         placeFields: [],
         include: [],
+        pageSize,
       }
     }
     case "card": {
@@ -168,6 +196,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         compare: undefined,
         placeFields: [],
         include,
+        pageSize,
       }
     }
     case "section":
@@ -186,6 +215,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         compare: undefined,
         placeFields: [],
         include: [],
+        pageSize,
       }
     case "full":
     case "window": {
@@ -227,6 +257,9 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
           plain.where ?? null,
           orderBy,
           include.map((s) => s.attribute).sort(),
+          // Число, а не те, що написав викликач: без розміру й із типовим —
+          // один вигляд.
+          ...(plain.kind === "window" ? [pageSize] : []),
         ]),
         object,
         keys: [],
@@ -240,6 +273,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
           ]),
         ],
         include,
+        pageSize,
       }
     }
     // Вигляд із JS чи через каст: `kind` поза набором. Значення `kind` у
