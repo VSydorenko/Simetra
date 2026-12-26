@@ -232,9 +232,13 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     // Відмова не лишила документа, а введене — на місці
     expect(await issues()).toEqual([])
     const quantity = page.getByRole("textbox", { name: "Quantity 1" })
-    await expect(quantity).toHaveValue("8")
+    await expect(quantity).toHaveValue("8.000")
 
-    await quantity.fill("5")
+    // Клавішами, як людина: `fill` виділяє текст в одному ході з фокусом, а поле
+    // числа тоді ще ставить курсор за текстом без розрядів
+    await quantity.click()
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.type("5")
     await post.click()
     // Далі це звичайна картка за своєю адресою
     await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
