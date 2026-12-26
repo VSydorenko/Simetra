@@ -19,7 +19,6 @@ import {
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
-import { cardReader } from "../../../data/card-reader"
 import { catalogIndex } from "../../../model/runtime/mapping"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"

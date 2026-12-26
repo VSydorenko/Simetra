@@ -637,7 +637,11 @@ describe("запис, який правлять: choice і групи", () => {
     const query = refQuery(attribute, entry, undefined, "", record)
     expect(query).toStrictEqual({
       state: "query",
-      orderBy,
+      // Порядок індексу виду: без групи попереду база сортувала б весь скоуп.
+      orderBy:
+        entry === folders
+          ? [{ attribute: "is_folder", direction: "desc" }, ...orderBy]
+          : orderBy,
       ...(conditions.length === 0
         ? {}
         : {

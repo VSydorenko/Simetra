@@ -14,6 +14,7 @@ import {
   type OrderBy,
 } from "simetra/model"
 import type { RowView } from "simetra/data/react"
+import { folderFlag, foldersFirst } from "../folder"
 import { scopeKeyCondition } from "../selected-scope"
 import type { FieldColumn } from "./columns"
 import { numberMatch } from "./number-match"
@@ -212,7 +213,7 @@ function hierarchyConditions(
 ): TargetCondition[] {
   const parent = standardAttribute(target, "parent")
   const isParent = parent !== undefined && parent.id === attribute.id
-  const folder = standardAttribute(target, "isFolder")
+  const folder = folderFlag(target)
   const conditions: TargetCondition[] = []
   if (folder !== undefined) {
     conditions.push({ attribute: folder.name, op: "eq", value: isParent })
@@ -466,10 +467,16 @@ export function foundBy(
   }
 }
 
-/** The usual order of matches: by the name of the row. */
+/**
+ * The usual order of matches: by the name of the row, the folders first. It is
+ * the order of the index the kind gives: without the folders a catalog that has
+ * them would sort its whole scope.
+ */
 const byName = (target: CatalogEntry): OrderBy | undefined => {
   const shown = presentationOf(target)
-  return shown && [{ attribute: shown.name, direction: "asc" }]
+  return (
+    shown && foldersFirst(target, [{ attribute: shown.name, direction: "asc" }])
+  )
 }
 
 /** Whether the row has values and they meet every condition. */
