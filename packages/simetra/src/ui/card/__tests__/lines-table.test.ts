@@ -988,9 +988,8 @@ const focus = (element: HTMLElement, where: string) => {
 const active = () => document.activeElement as HTMLElement
 /** Кнопка «…» рядка, з фокусом, як після натиску. */
 const focusMenu = (o: { rows(): HTMLElement[] }, row: number) => {
-  const button = o
-    .rows()
-    [row]!.querySelector<HTMLElement>('[data-action="more"]')!
+  const line = o.rows()[row]!
+  const button = line.querySelector<HTMLElement>('[data-action="more"]')!
   button.focus()
   return button
 }

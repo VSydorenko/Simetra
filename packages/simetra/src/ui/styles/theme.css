@@ -235,6 +235,8 @@
     --spacing-panel: calc(var(--spacing-control-md) + 14px);
     --spacing-table-head: 34px;
     --spacing-table-row: 36px;
+    /* Клітинка введення: разом із лінією під рядком — висота контрола */
+    --spacing-cell: calc(var(--spacing-control-lg) - 1px);
     --spacing-state: 160px;
     --spacing-state-narrow: 168px;
 
