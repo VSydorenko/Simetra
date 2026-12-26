@@ -84,9 +84,9 @@ describe("mainAttribute", () => {
 })
 
 describe("effectiveSearch", () => {
-  it("catalog defaults to the mainPresentation attribute, mode contains", () => {
+  it("catalog defaults to the mainPresentation attribute and the code, mode contains", () => {
     expect(effectiveSearch("Catalog", catalog())).toEqual({
-      fields: ["description"],
+      fields: ["description", "code"],
       mode: "contains",
     })
     expect(
@@ -96,8 +96,11 @@ describe("effectiveSearch", () => {
 
   it("drops a default field the catalog does not have", () => {
     expect(
-      effectiveSearch("Catalog", catalog({ descriptionLength: 0 }))
-    ).toBeUndefined()
+      effectiveSearch("Catalog", catalog({ descriptionLength: 0 }))?.fields
+    ).toEqual(["code"])
+    expect(
+      effectiveSearch("Catalog", catalog({ numbering: false }))?.fields
+    ).toEqual(["description"])
     expect(
       effectiveSearch(
         "Catalog",
@@ -137,7 +140,7 @@ describe("effectiveSearch", () => {
     ).toEqual({ fields: ["code"], mode: "contains" })
     expect(
       effectiveSearch("Catalog", catalog({ search: { mode: "startsWith" } }))
-    ).toEqual({ fields: ["description"], mode: "startsWith" })
+    ).toEqual({ fields: ["description", "code"], mode: "startsWith" })
   })
 
   it("is undefined for a kind without the search fact", () => {

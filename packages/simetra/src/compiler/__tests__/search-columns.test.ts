@@ -26,9 +26,10 @@ import {
 } from "./helpers"
 
 /**
- * Поля пошуку (спека П2 §5, «Поля пошуку», ADR-0097): кожне поле
- * `String`/`Text` дає збережену згенеровану нормалізовану колонку й
- * одноколонковий індекс `text_pattern_ops`; колонка не поле сутності.
+ * Поля пошуку (спека П2 §5, «Поля пошуку», ADR-0097): поле `String`/`Text`,
+ * яке читають за початком (головне представлення або режим `startsWith`), дає
+ * збережену згенеровану нормалізовану колонку й одноколонковий індекс
+ * `text_pattern_ops`; колонка не поле сутності.
  */
 
 const PARTY = "catalogs/Party/Party.meta.json"
@@ -169,6 +170,21 @@ describe("search fields: normalized column and prefix index", () => {
     ])
   })
 
+  it("under contains only the main presentation has the column", async () => {
+    const table = tableOf(
+      await modelOf({
+        [PARTY]: catalog("Party", {
+          attributes: [attribute("taxId", { type: "String", length: 20 })],
+          search: { fields: ["taxId", "code", "description"] },
+        }),
+      }),
+      "party"
+    )
+    expect(searchColumns(table).map((c) => c.name)).toEqual([
+      "description_search",
+    ])
+  })
+
   it("declared empty fields mean no search", async () => {
     const table = tableOf(
       await modelOf({ [PARTY]: catalog("Party", { search: { fields: [] } }) }),
@@ -198,7 +214,7 @@ describe("search fields: normalized column and prefix index", () => {
             },
           ],
           primaryKey: { columns: ["id"] },
-          search: { fields: ["title"] },
+          search: { fields: ["title"], mode: "startsWith" },
         }),
       }),
       "log"

@@ -313,7 +313,9 @@ export function derivedSearchColumns(
 
 /**
  * Поля пошуку опису: наявні оголошені поля, чиї колонки лишились, і джерела
- * похідних колонок бази; режим — з наявного опису.
+ * похідних колонок бази. Режим — з наявного опису; без нього колонка в базі
+ * означає `startsWith`: під типовим `contains` її не має ніхто, і перший же план
+ * зняв би те, що introspect щойно описав.
  */
 function searchOf(
   existing: Json | undefined,
@@ -329,12 +331,8 @@ function searchOf(
     if (!fields.includes(name)) fields.push(name)
   }
   if (declared === undefined && fields.length === 0) return {}
-  return {
-    search: {
-      fields,
-      ...(declared?.mode !== undefined ? { mode: declared.mode } : {}),
-    },
-  }
+  const mode = declared === undefined ? "startsWith" : declared.mode
+  return { search: { fields, ...(mode === undefined ? {} : { mode }) } }
 }
 
 /**

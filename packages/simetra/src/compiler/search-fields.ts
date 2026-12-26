@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SEARCH_MODE,
   KIND_REGISTRY,
   effectiveSearch,
   logicalElementName,
@@ -8,6 +9,7 @@ import {
   type EffectiveNumbering,
   type PhysicalColumn,
   type Search,
+  type SearchMode,
 } from "simetra/model"
 import type { ParsedObject } from "./stages/files"
 
@@ -23,11 +25,17 @@ export interface SearchField {
   name: string
   /** Походження колонки поля у знімку: стандартний реквізит чи елемент. */
   origin: { standard: string } | { elementId: string }
-  /** `String`/`Text`, не масив: лише таке поле має нормалізовану колонку. */
+  /**
+   * Поле має нормалізовану колонку й індекс: `String`/`Text`, не масив, і є кому
+   * його читати за початком — вибір посилання читає так головний реквізит, а
+   * режим `startsWith` кожне поле. `contains` індексу не читає, тож колонка
+   * під ним лише дорожчала б запис.
+   */
   normalized: boolean
 }
 
 export interface ResolvedSearch {
+  mode: SearchMode
   fields: SearchField[]
   /** Помилки оголошених полів з місцем у `search.fields`. */
   problems: { problem: SearchFieldProblem; index: number; name: string }[]
@@ -47,7 +55,7 @@ interface HeaderElement {
  * Поле, що не знайдене чи заборонене, у `fields` не йде.
  */
 export function resolveSearch(
-  object: ParsedObject,
+  object: Pick<ParsedObject, "kind" | "data">,
   style: AttributeCase,
   numbering: EffectiveNumbering | undefined
 ): ResolvedSearch {
@@ -57,8 +65,13 @@ export function resolveSearch(
     tabularSections?: { name: string; attributes: { name: string }[] }[]
   } & Record<string, unknown>
   const search = effectiveSearch(object.kind, data)
-  const result: ResolvedSearch = { fields: [], problems: [] }
+  const result: ResolvedSearch = {
+    mode: search?.mode ?? DEFAULT_SEARCH_MODE,
+    fields: [],
+    problems: [],
+  }
   if (search === undefined) return result
+  const main = def.mainAttribute?.(object.data)
 
   type Found = Omit<SearchField, "name"> & {
     canonical: string
@@ -128,7 +141,10 @@ export function resolveSearch(
     result.fields.push({
       name,
       origin: found!.origin,
-      normalized: found!.normalized,
+      normalized:
+        found!.normalized &&
+        (search.mode === "startsWith" ||
+          found!.canonical === `standard:${main}`),
     })
   })
   return result

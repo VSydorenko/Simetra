@@ -724,6 +724,14 @@ describe("judgeCatalogCompatibility", () => {
       })),
     ],
     [
+      "other search fields of an object",
+      base,
+      withObject((o) => ({
+        ...o,
+        search: { fields: ["title"], mode: "contains" },
+      })),
+    ],
+    [
       "another title of an enumeration value",
       base,
       withHeader("status", (a) => ({

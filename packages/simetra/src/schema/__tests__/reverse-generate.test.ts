@@ -3154,7 +3154,7 @@ describe("reverseGenerate: the normalized search column", () => {
     const first = await reverseGenerate(live, options())
     expect(first.diagnostics).toEqual([])
     const data = json(first, FILE)
-    expect(data.search).toEqual({ fields: ["note"] })
+    expect(data.search).toEqual({ fields: ["note"], mode: "startsWith" })
     expect((data.columns as Json[]).map((c) => c.physicalName)).toEqual([
       "id",
       "note",

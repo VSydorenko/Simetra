@@ -160,7 +160,7 @@ const FOLDERS: Record<string, () => Files | Promise<Files>> = {
             type: "Text",
           },
         ],
-        search: { fields: ["note"] },
+        search: { fields: ["note"], mode: "startsWith" },
         indexes: [
           { name: "notes_by_search", keys: [{ column: "noteSearch" }] },
         ],

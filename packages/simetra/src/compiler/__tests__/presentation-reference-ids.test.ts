@@ -94,7 +94,7 @@ function domain(): Record<string, unknown> {
         attribute("title", { type: "String", length: 50 }),
         attribute("notes"),
       ],
-      search: { fields: ["title"] },
+      search: { fields: ["title"], mode: "startsWith" },
       tabularSections: [
         {
           id: uuid(9001),
