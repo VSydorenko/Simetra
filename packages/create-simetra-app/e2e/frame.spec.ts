@@ -3,6 +3,7 @@
 // доводить: справжній натиск, фокус, `inert` і розкладка.
 import type { Browser, Page } from "@playwright/test"
 import {
+  pressSignOut,
   contextWithCookie,
   freshSession,
   holdDataFn,
@@ -82,6 +83,66 @@ const sideways = (page: Page) =>
     const root = document.documentElement
     return root.scrollWidth - root.clientWidth
   })
+
+test("the collapsed menu and the theme stay after a reload, already in the server HTML; a phone shows the whole one", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    const width = () => menu(page).evaluate((node) => node.clientWidth)
+    const wide = await width()
+    const userMenu = page.locator('[data-action="user-menu"]')
+    await userMenu.click()
+    await page.locator('[role=menuitemradio][data-value="dark"]').click()
+    const ground = () =>
+      page.evaluate(() => getComputedStyle(document.body).colorScheme)
+    expect(await ground()).toBe("dark")
+    await page.keyboard.press("Escape")
+    await expect(userMenu).toBeFocused()
+    await page.locator('[data-action="collapse-menu"]').click()
+    expect(await width()).toBeLessThan(wide / 3)
+    const response = await page.reload()
+    const html = await response!.text()
+    expect(html).toMatch(/<html[^>]*data-theme="dark"/)
+    expect(html).toMatch(/data-region="frame-menu"[^>]*data-collapsed/)
+    await page.waitForSelector("html[data-hydrated]")
+    expect(await width()).toBeLessThan(wide / 3)
+    expect(await sideways(page)).toBe(0)
+
+    // Пункти, що не вміщуються, прокручує саме меню, а не документ
+    await page.goto(`${app.origin}/`)
+    await page.setViewportSize({ width: 1280, height: 160 })
+    const over = await menu(page).evaluate((node) => {
+      const nav = node.querySelector("nav")!
+      const before = document.documentElement.scrollHeight
+      const link = nav.querySelector("a")!
+      for (let n = 0; n < 40; n++) nav.append(link.cloneNode(true))
+      return {
+        inside: nav.scrollHeight - nav.clientHeight,
+        document: document.documentElement.scrollHeight - before,
+      }
+    })
+    expect(over.inside).toBeGreaterThan(0)
+    expect(over.document).toBe(0)
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+
+    await page.setViewportSize(PHONE)
+    await openMenu(page)
+    expect(await width()).toBeGreaterThan(wide - 5)
+    await expect(menuLink(page, "Countries")).toBeVisible()
+    // Список людини закривається сам, висувне меню лишається
+    await userMenu.click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await expect(menu(page)).toBeVisible()
+    await expect(userMenu).toBeFocused()
+  } finally {
+    await context.close()
+  }
+})
 
 test("a reload of a card: the bar of the server HTML names the record, and hydration keeps it", async ({
   app,
@@ -183,16 +244,15 @@ test("sign-out with an unsaved edit asks first; staying keeps the session and th
       '[data-region=card] input[data-field="description"]'
     )
     await field.fill("never saved")
-    const signOut = page.getByRole("button", { name: "Sign out" })
     const question = page.getByRole("alertdialog")
 
-    await signOut.click()
+    await pressSignOut(page)
     await question.getByRole("button", { name: "Stay" }).click()
     await expect(question).toHaveCount(0)
     await expect(field).toHaveValue("never saved")
     expect(sent()).toBe(0)
 
-    await signOut.click()
+    await pressSignOut(page)
     await question.getByRole("button", { name: "Leave" }).click()
     await expect(page).toHaveURL(`${app.origin}/login`)
     await expect(page.locator("[data-region=login]")).toBeVisible()
@@ -359,7 +419,7 @@ test("at 390 px the question of «Sign out» stands over the open menu: Esc clos
     await field.fill("never saved")
     const question = page.getByRole("alertdialog")
     await openMenu(page)
-    await menu(page).locator('[data-action="sign-out"]').click()
+    await pressSignOut(page)
     await expect(question).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(question).toHaveCount(0)
@@ -368,7 +428,7 @@ test("at 390 px the question of «Sign out» stands over the open menu: Esc clos
     expect(sent()).toBe(0)
 
     // Справжній натиск: під меню чи тлом він не дійшов би до кнопки
-    await menu(page).locator('[data-action="sign-out"]').click()
+    await pressSignOut(page)
     await question.getByRole("button", { name: "Leave" }).click()
     await expect(page).toHaveURL(`${app.origin}/login`)
     expect(sent()).toBe(1)
