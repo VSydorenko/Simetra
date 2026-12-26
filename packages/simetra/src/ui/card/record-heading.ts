@@ -34,6 +34,26 @@ export function useSingularTitles(): (entry: CatalogEntry) => string {
 }
 
 /**
+ * What one record is: the object in the singular ({@link useSingularTitles}); a
+ * folder is not one of them, so it is called by the title of the object. The
+ * function is stable.
+ */
+export function useObjectTitles(): (
+  entry: CatalogEntry,
+  folder: boolean
+) => string {
+  const singular = useSingularTitles()
+  const { message, title } = useTexts()
+  return useCallback(
+    (entry, folder) =>
+      folder
+        ? `${title(`catalog.${entry.kind}.${entry.name}`, entry.title, entry.name)} — ${message("record.folder")}`
+        : singular(entry),
+    [singular, message, title]
+  )
+}
+
+/**
  * The states of the saved record, a dot and a word each, as in the list:
  * marked for deletion, posted or not, published, an invalid user.
  */

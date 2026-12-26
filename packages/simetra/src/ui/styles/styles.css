@@ -795,6 +795,12 @@
       calc(var(--spacing) * 3);
   }
 
+  .simetra-list__folder {
+    margin-inline-end: calc(var(--spacing) * 2);
+    color: var(--color-text-tertiary);
+    vertical-align: text-bottom;
+  }
+
   .simetra-list__create {
     display: flex;
     flex: none;

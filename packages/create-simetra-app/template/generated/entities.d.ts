@@ -267,6 +267,10 @@ export declare namespace Catalogs {
     description: string
     /** Deletion mark */
     deletionMark: boolean
+    /** Parent item */
+    parent: string | null
+    /** Is folder */
+    isFolder: boolean
     /** Predefined name */
     predefinedName: string | null
     /** Version */

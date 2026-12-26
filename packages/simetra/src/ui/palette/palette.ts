@@ -110,15 +110,13 @@ function OpenPalette(
     text
   )
 
-  const created = creates.map(
-    ({ object, title, reason, create }): PaletteItem => ({
-      id: `create:${object}`,
-      title: `${message("action.create")}: ${title}`,
-      icon: Plus,
-      disabled: reason,
-      run: create,
-    })
-  )
+  const created = creates.map(({ id, title, reason, create }): PaletteItem => ({
+    id: `create:${id}`,
+    title: `${message("action.create")}: ${title}`,
+    icon: Plus,
+    disabled: reason,
+    run: create,
+  }))
   const records = matches.found.flatMap(({ target, row }): PaletteItem[] => {
     const title = recordTitle(row, target.entry)
     return title === undefined

@@ -16,7 +16,11 @@ import {
   useWriter,
   type CardReaders,
 } from "simetra/data/react"
-import { scopeFieldOf, type CatalogEntry } from "simetra/model"
+import {
+  scopeFieldOf,
+  standardAttribute,
+  type CatalogEntry,
+} from "simetra/model"
 import {
   draftOwner,
   type FormController,
@@ -24,7 +28,9 @@ import {
 } from "simetra/ui/model"
 import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, rowScopeOf } from "../fields"
+import { refRowTest } from "../fields/ref-search"
 import { WithoutWindows } from "../fields/ref-windows"
+import { folderFlag, isFolder } from "../folder"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
@@ -35,7 +41,7 @@ import { BackToList } from "./back-to-list"
 import { RecordScreen, cardQuery } from "./card-host"
 import { useOperationRight } from "../operation-right"
 import { leaveFocus } from "./focus-handover"
-import { useSingularTitles } from "./record-heading"
+import { useObjectTitles } from "./record-heading"
 import { useNewCardForm, type InitialValues } from "./use-new-card-form"
 
 export interface NewCardHostProps {
@@ -43,10 +49,20 @@ export interface NewCardHostProps {
   object: string
   /** The host is the page: it names the browser tab (`PageTitle`) and offers the way to the list. An embedded host does neither. */
   page?: boolean
+  /** A folder of a catalog that has them, not an item; elsewhere it means nothing. */
+  folder?: boolean | undefined
+  /**
+   * The key of the folder the record goes into. One the user cannot pick in the
+   * field leaves the field empty.
+   */
+  parent?: string | undefined
 }
 
 /** What only a window of the platform gives the host; not public. */
-export interface HostNewCardProps extends NewCardHostProps {
+export interface HostNewCardProps extends Omit<
+  NewCardHostProps,
+  "folder" | "parent"
+> {
   /**
    * Values the form opens with, by attribute, read once: they go with the save,
    * yet the user has not entered them, so an untouched form is left without a
@@ -54,6 +70,10 @@ export interface HostNewCardProps extends NewCardHostProps {
    * out.
    */
   initial?: InitialValues | undefined
+  /** `initial` is being read: the form waits for it. */
+  waits?: boolean
+  /** What `initial` was asked by: another one is another form. */
+  asked?: string
   /** The scope of the record, over the selected one. */
   scope?: string | undefined
   /** The card of the saved record does not come in the place of the form. */
@@ -72,19 +92,50 @@ export interface HostNewCardProps extends NewCardHostProps {
  * Needs the providers of `CardHost`, and `SelectedScopeProvider` for an object
  * that belongs to a scope.
  */
-export const NewCardHost: (props: NewCardHostProps) => ReactElement =
-  HostNewCard
+export function NewCardHost(props: NewCardHostProps): ReactElement {
+  const { object, page, folder = false, parent } = props
+  const entry = useCatalogEntry(object)
+  const { scope } = useNewRecordScope(entry)
+  const flag = folder ? folderFlag(entry) : undefined
+  const field = standardAttribute(entry, "parent")
+  const asked = field === undefined ? undefined : parent
+  const read = useRow({ object, id: asked ?? null })
+  const kind = entry.scopeKindName
+  const fits =
+    field !== undefined &&
+    read.row !== undefined &&
+    refRowTest(
+      field,
+      entry,
+      kind === undefined || scope === undefined ? null : { kind, value: scope },
+      { values: {} }
+    )(read.row)
+  return createElement(HostNewCard, {
+    object,
+    page,
+    waits:
+      asked !== undefined &&
+      read.row === undefined &&
+      read.status === "loading",
+    asked: JSON.stringify([flag !== undefined, asked]),
+    initial: {
+      ...(flag === undefined ? {} : { [flag.name]: true }),
+      ...(fits ? { [field.name]: asked } : {}),
+    },
+  })
+}
 
-/** {@link NewCardHost} for a window of the platform. */
+/** {@link NewCardHost} for a window of the platform, with any initial values. */
 export function HostNewCard(props: HostNewCardProps): ReactElement {
-  const { object, page } = props
+  const { object, page, waits = false, asked = "" } = props
   const entry = useCatalogEntry(object)
   const writer = useWriter()
   const { open, reason } = useCardReaders()
   const selected = useNewRecordScope(entry, props.scope)
   const [chosen, setChosen] = useState(selected.scope)
   const can = useOperationRight(entry, "create", chosen ?? null)
-  const owner = draftOwner(writer, object, `new ${chosen ?? ""}`)
+  const owner = draftOwner(writer, object, `new ${chosen ?? ""} ${asked}`)
+  const folder = isFolder(entry, props.initial)
   // Право судить відкриття форми, а не її життя: перечитані права не сміють
   // прибрати введене з екрана. Збереження без права відмовить сервер.
   const [opened, setOpened] = useState<string>()
@@ -96,6 +147,7 @@ export function HostNewCard(props: HostNewCardProps): ReactElement {
     open !== undefined &&
     allowed &&
     selected.missing === undefined &&
+    !waits &&
     opened !== owner
   )
     setOpened(owner)
@@ -103,6 +155,7 @@ export function HostNewCard(props: HostNewCardProps): ReactElement {
   if (open === undefined)
     return createElement(NoForm, {
       entry,
+      folder,
       object,
       page,
       status: reason === undefined ? "loading" : "purged",
@@ -111,6 +164,7 @@ export function HostNewCard(props: HostNewCardProps): ReactElement {
   if (selected.missing && chosen === undefined)
     return createElement(NoForm, {
       entry,
+      folder,
       object,
       page,
       status: "ready",
@@ -119,6 +173,7 @@ export function HostNewCard(props: HostNewCardProps): ReactElement {
   if (opened !== owner)
     return createElement(NoForm, {
       entry,
+      folder,
       object,
       page,
       status: can === "denied" ? "ready" : "loading",
@@ -144,6 +199,7 @@ function NoForm(props: {
   object: string
   page: boolean | undefined
   entry: CatalogEntry
+  folder: boolean
   status: "loading" | "ready" | "purged"
   reason?: CardReaders["reason"]
   denied?: boolean
@@ -152,7 +208,7 @@ function NoForm(props: {
 }): ReactElement {
   const { object, entry, status, reason, denied, missing } = props
   const { message, title } = useTexts()
-  const objectTitle = useSingularTitles()(entry)
+  const objectTitle = useObjectTitles()(entry, props.folder)
   const headingId = useId()
   return createElement(
     "div",

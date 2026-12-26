@@ -1,9 +1,10 @@
-import { Plus } from "lucide-react"
+import { FolderPlus, Plus } from "lucide-react"
 import { createElement, useId, type ReactElement } from "react"
 import type { CatalogEntry } from "simetra/model"
 import { useTexts } from "../messages"
 import { useOperationRightEach } from "../operation-right"
-import { useNavigation } from "../navigation"
+import { takesFolders } from "../folder"
+import { useNavigation, type NewCardOptions } from "../navigation"
 import { Button } from "../primitives/button"
 import { useNewRecordScopes } from "../selected-scope"
 
@@ -22,9 +23,10 @@ export interface CreateOffer {
 export function useCreateOffer(
   object: string,
   entry: CatalogEntry,
-  given: string | undefined
+  given: string | undefined,
+  options: NewCardOptions = {}
 ): CreateOffer | undefined {
-  return useCreateOffers([{ object, entry, scope: given }])[0]
+  return useCreateOffers([{ object, entry, scope: given, options }])[0]
 }
 
 /** {@link useCreateOffer} of every object, in their order. */
@@ -33,18 +35,21 @@ export function useCreateOffers(
     readonly object: string
     readonly entry: CatalogEntry
     readonly scope?: string | undefined
+    readonly options?: NewCardOptions
   }[]
 ): readonly (CreateOffer | undefined)[] {
   const { message, title } = useTexts()
   const navigation = useNavigation()
   const scopeOf = useNewRecordScopes()
-  const asked = objects.map(({ object, entry, scope: given }) => {
+  const asked = objects.map(({ object, entry, scope: given, options }) => {
     const { scope, missing } = scopeOf(entry, given)
-    return { object, entry, scope: scope ?? null, missing }
+    return { object, entry, scope: scope ?? null, missing, options }
   })
   const rights = useOperationRightEach("create", asked)
-  return asked.map(({ object, entry, missing }, i) => {
-    const create = navigation.newCard(object)
+  return asked.map(({ object, entry, missing, options }, i) => {
+    // Групу, якої створення не запише, база зберегла б елементом.
+    if (options?.folder === true && !takesFolders(entry)) return undefined
+    const create = navigation.newCard(object, options)
     if (create === undefined || entry.operationFacts?.create === undefined)
       return undefined
     // Без скоупу відповідь — «вирішить сервер», тож тут «ні» завжди про скоуп
@@ -68,39 +73,64 @@ export function useCreateOffers(
 }
 
 /**
- * «Create» of a list. Not offered without a route of a new record or without
- * the right; disabled with the reason while the scope of the record is not
- * chosen. The right is asked for the scope the record would get.
+ * «Create» of a list, and «Create folder» beside it where the object has
+ * folders. Not offered without a route of a new record or without the right;
+ * disabled with the reason while the scope of the record is not chosen. The
+ * right is asked for the scope the record would get.
  */
 export function CreateButton(props: {
   object: string
   entry: CatalogEntry
   /** The scope the record would get, over the selected one. */
   scope?: string | undefined
+  /** The folder a new record goes into. */
+  parent?: string | undefined
   /** What a press does instead of opening the route of a new record. */
   onCreate?: (() => void) | undefined
+  /** With `onCreate`: it makes a folder. */
+  folder?: boolean | undefined
 }): ReactElement | null {
-  const { object, entry, onCreate } = props
+  const { object, entry, scope, parent, onCreate, folder = false } = props
   const { message } = useTexts()
   const reasonId = useId()
-  const offer = useCreateOffer(object, entry, props.scope)
-  if (offer === undefined) return null
-  const { create, reason } = offer
+  // Власна дія робить одне: групу чи елемент.
+  const kinds = onCreate === undefined ? [false, true] : [folder]
+  const offers = useCreateOffers(
+    kinds.map((folder) => ({
+      object,
+      entry,
+      scope,
+      options: { folder, parent },
+    }))
+  )
+  const shown = kinds.flatMap((folder, i) => {
+    const offer = offers[i]
+    return offer === undefined ? [] : [{ folder, ...offer }]
+  })
+  // Право й скоуп у команд ті самі, тож і причина одна.
+  const reason = shown[0]?.reason
+  if (shown.length === 0) return null
   return createElement(
     "div",
     { className: "simetra-list__create" },
-    createElement(
-      Button,
-      {
-        variant: "primary",
-        "data-action": "create",
-        disabled: reason !== undefined,
-        // Вимкнена кнопка бере фокус, тож диктор каже й причину.
-        "aria-describedby": reason && reasonId,
-        onClick: onCreate ?? create,
-      },
-      createElement(Plus, { size: "1em", "aria-hidden": true }),
-      message("action.create")
+    shown.map(({ folder, create }, i) =>
+      createElement(
+        Button,
+        {
+          key: String(folder),
+          ...(i === 0 ? { variant: "primary" as const } : {}),
+          "data-action": folder ? "create-folder" : "create",
+          disabled: reason !== undefined,
+          // Вимкнена кнопка бере фокус, тож диктор каже й причину.
+          "aria-describedby": reason && reasonId,
+          onClick: onCreate ?? create,
+        },
+        createElement(folder ? FolderPlus : Plus, {
+          size: "1em",
+          "aria-hidden": true,
+        }),
+        message(folder ? "action.createFolder" : "action.create")
+      )
     ),
     reason === undefined
       ? null

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "5ee025df0e6edc85f36224d193a77b86139aa00c66d7d8d6206dd42917c5b6fe",
+  "snapshotHash": "88c416bf32e521d331d1739882c8c8b3fde5e621099f6c45a55db4ea356d4ae9",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -2097,10 +2097,11 @@
           "right": "update"
         },
         "markDeletion": {
-          "right": "markDeletion"
+          "right": "markDeletion",
+          "subordinates": true
         }
       },
-      "kernelHash": "8885a27edf36e1c72395a10600c8aef9ae4505facbf1a98436c836281d4c3de6",
+      "kernelHash": "5bb8eff61ebbe1a003d592a5c19e7253492563667885f752ec0fe56e37a82d6f",
       "signal": true,
       "publicRead": "authenticated",
       "rights": {
@@ -2205,6 +2206,37 @@
           "notNull": true,
           "insert": false,
           "update": false
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
+          "name": "parent",
+          "title": {
+            "uk": "Батьківський елемент",
+            "en": "Parent item"
+          },
+          "column": "parent_id",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+            "constraint": "product_parent_id_fkey"
+          }
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder",
+          "name": "isFolder",
+          "title": {
+            "uk": "Це група",
+            "en": "Is folder"
+          },
+          "column": "is_folder",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": true,
+          "update": true
         },
         {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#predefinedName",
@@ -3783,6 +3815,16 @@
               "type": "field",
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
               "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder",
+              "movable": true
             }
           ]
         },
@@ -3822,7 +3864,9 @@
         "elements": {
           "attributes": [
             "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",
-            "2baca0ba-56dd-462e-9cc0-9d46359effbb#description"
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder"
           ],
           "relatedLists": []
         }

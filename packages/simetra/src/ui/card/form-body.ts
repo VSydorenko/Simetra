@@ -70,14 +70,15 @@ export function useFormLayout(
   /** The names of the header fields this card has. */
   fields: readonly { readonly name: string }[],
   /** Whether this card has the related list; stable between frames. */
-  lists: (list: CatalogRelatedList) => boolean
+  lists: (list: CatalogRelatedList) => boolean,
+  folder: boolean
 ): FormLayout {
   const { presentationById } = useCatalogIndex()
   const form = presentationById.get(entry.id)?.form
   return useMemo(() => {
     const shown = new Set(fields.map(({ name }) => name))
-    return formLayout(entry, form, (name) => shown.has(name), lists)
-  }, [entry, form, fields, lists])
+    return formLayout(entry, form, (name) => shown.has(name), lists, folder)
+  }, [entry, form, fields, lists, folder])
 }
 
 /** Where the form puts a field of the header or a tabular section. */

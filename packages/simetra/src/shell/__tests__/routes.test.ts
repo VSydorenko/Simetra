@@ -528,11 +528,36 @@ describe("routerNavigation", () => {
       vi.waitFor(() => expect(router.state.location.pathname).toBe(path))
     navigation.newCard(TASK)!()
     await at("/tasks/new")
+    navigation.newCard(TASK, { folder: true, parent: key(3) })!()
+    await vi.waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        ...{ folder: true, parent: key(3) },
+      })
+    )
+    navigation.newCard(TASK, { folder: false })!()
+    await vi.waitFor(() => expect(router.state.location.search).toEqual({}))
     navigation.openCard(TASK, key(1), { replace: true })
     await at(`/tasks/${key(1)}`)
     navigation.list(TASK)!()
     await at("/tasks/mine")
     expect(router.state.location.href).toBe(LIST)
+  })
+})
+
+describe("адреса нового запису", () => {
+  it.each([
+    [
+      { folder: true, parent: key(3) },
+      { folder: true, parent: key(3) },
+    ],
+    [{ folder: "true", parent: "x", tab: 1 }, {}],
+    [{ folder: false, parent: 7 }, {}],
+  ])("%j — %j", (address, taken) => {
+    const { app } = harness()
+    const { validateSearch } = entityNewRoute(
+      app.object({ kind: "Catalog", name: "Task" })
+    )
+    expect(validateSearch(address)).toEqual(taken)
   })
 })
 

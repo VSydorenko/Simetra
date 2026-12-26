@@ -1,5 +1,7 @@
+import { Folder } from "lucide-react"
 import {
   createElement,
+  Fragment,
   useCallback,
   useId,
   useLayoutEffect,
@@ -41,6 +43,7 @@ import {
   type FieldColumn,
 } from "../fields"
 import type { MessageKey } from "simetra/ui/model"
+import { folderFlag, foldersFirst } from "../folder"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
@@ -152,6 +155,8 @@ export interface ListCreate {
   onCreate(this: void, text: string): void
   /** The scope the record would get, over the selected one. */
   scope?: string | undefined
+  /** It makes a folder. */
+  folder?: boolean | undefined
 }
 
 /** The list stands inside a card, not on a page of its own; internal. */
@@ -214,6 +219,8 @@ export function resolveList(
 ): {
   query: { where?: Filter; orderBy: OrderBy; include?: readonly string[] }
   address: ListAddress
+  /** The order as a person knows it: without the folders before the items. */
+  order: OrderBy
 } {
   const columns = headerColumns(entry)
   const include =
@@ -228,20 +235,42 @@ export function resolveList(
     timezone: options.address?.timezone ?? "UTC",
     fixed,
     usual,
+    asRead: (one) => foldersFirst(entry, one),
     keyName: entry.keyName,
     fields: entry.search,
   })
+  const order = address.orderBy ?? usual
   const [first, ...rest] = [...fixed, ...address.conditions]
   return {
     query: {
       ...(first === undefined
         ? {}
         : { where: rest.length === 0 ? first : { and: [first, ...rest] } }),
-      orderBy: address.orderBy ?? usual,
+      orderBy: foldersFirst(entry, order),
       ...(include.length === 0 ? {} : { include }),
     },
     address,
+    order,
   }
+}
+
+/** The one folder the conditions narrow the list to. */
+function folderOf(
+  entry: CatalogEntry,
+  conditions: readonly (Filter | undefined)[]
+): string | undefined {
+  const parent = standardAttribute(entry, "parent")
+  for (const one of conditions) {
+    if (one === undefined || !("attribute" in one)) continue
+    if (one.attribute !== parent?.name) continue
+    const { op, value } = one
+    const only =
+      op === "in" && Array.isArray(value) && value.length === 1
+        ? (value[0] as unknown)
+        : value
+    if ((op === "eq" || op === "in") && typeof only === "string") return only
+  }
+  return undefined
 }
 
 /**
@@ -301,6 +330,8 @@ export interface ListRowProps {
   lead?: FieldColumn | undefined
   /** The name of the deletion mark, if the object has one. */
   mark?: string | undefined
+  /** The name of the flag of a folder, if the object has one. */
+  folder?: string | undefined
   /** The state flags of the object. */
   flags?: readonly RecordFlag[]
   catalog: CatalogIndex
@@ -384,6 +415,7 @@ export function ListRow(props: ListRowProps): ReactElement {
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
+  const folder = is(props.folder)
   // Вузький рядок показує дві перші колонки. Перелік із тонами — стан запису,
   // тож стоїть праворуч серед ознак; єдина колонка лишається: рядок без назви
   // нічого не каже. Закреслення несе назва рядка, а коли її серед двох немає —
@@ -490,6 +522,22 @@ export function ListRow(props: ListRowProps): ReactElement {
               "span",
               { className: "simetra-hidden-text" },
               `${message("state.deletionMarked")}: `
+            )
+          : null,
+        folder && column === bearer
+          ? createElement(
+              Fragment,
+              null,
+              createElement(Folder, {
+                size: 16,
+                "aria-hidden": true,
+                className: "simetra-list__folder",
+              }),
+              createElement(
+                "span",
+                { className: "simetra-hidden-text" },
+                `${message("record.folder")}: `
+              )
             )
           : null,
         isFlag(column.name) && typeof row.values[column.name] === "boolean"
@@ -668,7 +716,7 @@ function ListScreen(
       : { q: props.text }
   )
   const search = props.onSearch === undefined ? ownSearch : props.search
-  const { query, address } = useMemo(
+  const { query, address, order } = useMemo(
     () =>
       resolveList(entry, catalog, {
         where: props.where,
@@ -869,7 +917,7 @@ function ListScreen(
     if (now !== null) now.scrollLeft = left.current
   })
 
-  const ordered = known.find(({ name }) => name === query.orderBy[0]?.attribute)
+  const ordered = known.find(({ name }) => name === order[0]?.attribute)
   const sortable = columns.filter(({ attribute }) => fieldOrderable(attribute))
   const lead = leadColumn(entry, columns)
   const contentWidth = rowWidth(columns)
@@ -877,7 +925,7 @@ function ListScreen(
     "div",
     { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
     ...columns.map((column) => {
-      const direction = directionOf(query.orderBy, column.name)
+      const direction = directionOf(order, column.name)
       return createElement(
         "span",
         {
@@ -995,6 +1043,7 @@ function ListScreen(
                 columns,
                 lead,
                 mark,
+                folder: folderFlag(entry)?.name,
                 flags,
                 catalog,
                 refsReading,
@@ -1058,6 +1107,8 @@ function ListScreen(
             object,
             entry,
             scope: create?.scope,
+            folder: create?.folder,
+            parent: folderOf(entry, [props.where, ...address.conditions]),
             onCreate:
               create && (() => create.onCreate(typedNow.current.trim())),
           })
@@ -1101,7 +1152,7 @@ function ListScreen(
       order: createElement(OrderLabel, {
         shown: ordered && {
           title: titleOf(ordered),
-          direction: directionOf(query.orderBy, ordered.name)!,
+          direction: directionOf(order, ordered.name)!,
         },
         needed:
           ordered !== undefined &&
@@ -1109,7 +1160,7 @@ function ListScreen(
         columns: sortable.map((column) => ({
           name: column.name,
           title: titleOf(column),
-          direction: directionOf(query.orderBy, column.name),
+          direction: directionOf(order, column.name),
         })),
         onSort,
         onClear:

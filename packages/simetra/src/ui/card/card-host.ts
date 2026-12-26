@@ -67,6 +67,7 @@ import { HostStatus } from "../primitives/host-status"
 import { Notice, stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
+import { isFolder } from "../folder"
 import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
@@ -89,7 +90,7 @@ import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import { useRelatedLists, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
-import { RecordHeading, RecordMarks, useSingularTitles } from "./record-heading"
+import { RecordHeading, RecordMarks, useObjectTitles } from "./record-heading"
 import {
   SectionBox,
   SectionTable,
@@ -1157,7 +1158,8 @@ export function CardScreen(props: {
   const root = props.place ?? ownRoot
   const { open, setOpen, show, choose } = useOpenTab(object, id, root)
   const lists = useRelatedLists(entry, rowScope, creating, open)
-  const layout = useFormLayout(entry, fields, lists.has)
+  const folder = isFolder(entry, draft.values)
+  const layout = useFormLayout(entry, fields, lists.has, folder)
   const places = useMemo(() => placesOf(layout), [layout])
   const registers = useMovementRegisters(object)
   // «Основного» новий запис може ще не мати: тоді відкрито першу вкладку, і вона
@@ -1279,7 +1281,7 @@ export function CardScreen(props: {
     show
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
-  const objectTitle = useSingularTitles()(entry)
+  const objectTitle = useObjectTitles()(entry, folder)
   // Лише з `shown`: рядок закритого вигляду дав би значення.
   const titleOf = useRecordTitle()
   const name = creating ? message("card.new") : titleOf(shown, entry)

@@ -1,3 +1,4 @@
+import type { CompositeIndexes } from "../schemas/composite-index"
 import type { KindAction, RightsExtentForm, StandardAction } from "./actions"
 import type { z } from "zod"
 import { choiceConditions, type Attribute } from "../schemas/attribute"
@@ -637,7 +638,7 @@ export interface KindDefinition {
   commandKernel?(obj: unknown): CommandKernel | undefined
   /**
    * Порядок списку, який свого не оголосив: логічне ім'я стандартної колонки
-   * виду, лише `indexed`, бо сторінка читає за індексом. Без факту — за
+   * виду, яку індексує вид, бо сторінка читає за індексом. Без факту — за
    * головним реквізитом (`mainAttribute`), без нього — за ключем.
    */
   listOrder?: { column: string; direction: "asc" | "desc" }
@@ -723,6 +724,11 @@ export interface KindDefinition {
    * в схемі лише там, де є цей факт, а компілятор читає його звідси.
    */
   compositeIndexes?: true
+  /**
+   * Складені індекси, які дає сам вид; лише разом із `compositeIndexes`. Форма
+   * та сама, що в `indexes` автора, з логічними іменами стандартних колонок.
+   */
+  standardIndexes?(obj: unknown): CompositeIndexes
   /**
    * Вид приймає `search` (спека П2 §5, «Поля пошуку»): поле є в схемі лише
    * там, де є цей факт. Без `search.fields` шукають за головним реквізитом

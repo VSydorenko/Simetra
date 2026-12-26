@@ -18,7 +18,7 @@ import {
 } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
-import { isSamePath, recordOver } from "./navigation"
+import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
 import { RecordsOver } from "./record-window"
 
 declare module "@tanstack/react-router" {
@@ -60,6 +60,9 @@ export interface EntityListRouteOptions {
   orderBy?: OrderBy
   include?: readonly string[]
 }
+
+// Адреса — чужий вхід: текст, що не є ключем, до читання не доходить.
+const KEY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** Частина адреси, якою володіє список; решта параметрів — застосунку. */
 const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
@@ -228,14 +231,28 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * An application without this route offers no creation of the object. Needs the
  * card route of the object: a saved record opens there. Use it as
  * `createFileRoute("/clients/new")(entityNewRoute(Client))`. The lines of the
- * tabular sections are entered in the same form and saved with the record.
+ * tabular sections are entered in the same form and saved with the record. For
+ * a catalog with folders the address says what is created: `folder=true` — a
+ * folder, `parent` — the key of the folder it goes into. Anything else there
+ * means nothing.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
   entryOf(entity)
   const object = entity.ref
   return {
-    component: (): ReactElement =>
-      createElement(NewCardHost, { object, page: true }),
+    validateSearch: ({
+      folder,
+      parent,
+    }: Record<string, unknown>): NewRecordSearch => ({
+      ...(folder === true ? { folder } : {}),
+      ...(typeof parent === "string" && KEY.test(parent) ? { parent } : {}),
+    }),
+    component: function EntityNew(): ReactElement {
+      const { folder, parent } = useSearch({
+        strict: false,
+      }) as NewRecordSearch
+      return createElement(NewCardHost, { object, page: true, folder, parent })
+    },
     ssr: true as const,
     staticData: { simetraNew: entity.id, simetraObject: object },
   }

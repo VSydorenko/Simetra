@@ -95,8 +95,11 @@ function standardColumns(
       notNull: true,
       default: "''",
       // Список довідника впорядковують і шукають за найменуванням, тож
-      // індекс походить від виду, а не від налаштувань кожного довідника.
-      indexed: true,
+      // індекс походить від виду, а не від налаштувань кожного довідника. З
+      // групами порядок починають вони, і його дає `standardIndexes`.
+      ...(catalog.hierarchyType === "FoldersAndItems"
+        ? {}
+        : { indexed: true as const }),
       title: { uk: "Найменування", en: "Description" },
     })
   }
@@ -761,6 +764,16 @@ export const catalogKind: KindDefinition = {
   keyOrder: keyOrderOf(catalogSchema),
   referenceable: true,
   compositeIndexes: true,
+  standardIndexes(obj) {
+    const { hierarchyType, descriptionLength } = obj as Catalog
+    return hierarchyType === "FoldersAndItems" && descriptionLength > 0
+      ? [
+          {
+            attributes: [{ name: "isFolder", order: "desc" }, "description"],
+          },
+        ]
+      : []
+  },
   saveMode: "autosave",
   presentation: true,
   defaultIcon: "book",

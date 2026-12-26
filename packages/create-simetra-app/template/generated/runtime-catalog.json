@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "5ee025df0e6edc85f36224d193a77b86139aa00c66d7d8d6206dd42917c5b6fe",
+  "snapshotHash": "88c416bf32e521d331d1739882c8c8b3fde5e621099f6c45a55db4ea356d4ae9",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2897,6 +2897,41 @@
           }
         },
         {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
+          "name": "parent",
+          "column": "parent_id",
+          "pgType": "uuid",
+          "castType": "uuid",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+            "constraint": "product_parent_id_fkey"
+          },
+          "title": {
+            "uk": "Батьківський елемент",
+            "en": "Parent item"
+          }
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder",
+          "name": "isFolder",
+          "column": "is_folder",
+          "pgType": "boolean",
+          "castType": "boolean",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Це група",
+            "en": "Is folder"
+          }
+        },
+        {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
@@ -2954,10 +2989,11 @@
           "right": "update"
         },
         "markDeletion": {
-          "right": "markDeletion"
+          "right": "markDeletion",
+          "subordinates": true
         }
       },
-      "kernelHash": "8885a27edf36e1c72395a10600c8aef9ae4505facbf1a98436c836281d4c3de6",
+      "kernelHash": "5bb8eff61ebbe1a003d592a5c19e7253492563667885f752ec0fe56e37a82d6f",
       "operations": {
         "create": {
           "function": {
@@ -2978,7 +3014,11 @@
             "schema": "app",
             "name": "product_mark_deletion"
           },
-          "context": "markDeletion"
+          "context": "markDeletion",
+          "targets": {
+            "schema": "app",
+            "name": "product_mark_targets"
+          }
         }
       },
       "constraints": [
@@ -3001,6 +3041,16 @@
           "kind": "unique",
           "columns": [
             "code"
+          ]
+        },
+        {
+          "name": "product_parent_id_fkey",
+          "kind": "foreignKey",
+          "columns": [
+            "parent_id"
+          ],
+          "references": [
+            "id"
           ]
         }
       ]

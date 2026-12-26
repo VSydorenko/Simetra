@@ -1,9 +1,10 @@
-import type {
-  CatalogEntry,
-  CatalogForm,
-  CatalogFormElement,
-  CatalogRelatedList,
-  LocalizedString,
+import {
+  isStandardField,
+  type CatalogEntry,
+  type CatalogForm,
+  type CatalogFormElement,
+  type CatalogRelatedList,
+  type LocalizedString,
 } from "simetra/model"
 
 /** What the card draws, in order; every name is a logical one. */
@@ -90,6 +91,21 @@ function isDrawn(element: CatalogFormElement): boolean {
   }
 }
 
+/** The fields of the header the form names, however deep, in its order. */
+const fieldIds = (elements: readonly CatalogFormElement[]): string[] =>
+  elements.flatMap((element) => {
+    switch (element.type) {
+      case "field":
+        return [element.attribute]
+      case "group":
+        return fieldIds(element.children)
+      case "tabs":
+        return element.children.flatMap(({ children }) => fieldIds(children))
+      default:
+        return []
+    }
+  })
+
 /** A section of the form (interface model spec §5.3 «Розміщення форми»). */
 // Пов'язаний список — вкладка за будь-якого розміщення, тож про решту розділів
 // він нічого не каже: типова форма кладе його сама.
@@ -108,14 +124,31 @@ const isSection = (element: CatalogFormElement): boolean =>
  * on its tabs. `shows` — the fields of the header this card has, `lists` — the
  * related lists it has; a group or a tab left empty is not there. A related list
  * is a tab of its own unless the form puts it on a declared one. Without a form (a catalog without the interface
- * section) — the fields and the tabular sections in catalog order.
+ * section) — the fields and the tabular sections in catalog order. The form of a
+ * `folder` is the standard fields among them, in one run: the attributes, the
+ * sections and the texts the application declared are about an item.
  */
 export function formLayout(
   { attributes, tabularSections }: FormSource,
   form: Pick<CatalogForm, "arrangement" | "threshold" | "elements"> | undefined,
   shows: (field: string) => boolean,
-  lists: (list: CatalogRelatedList) => boolean
+  lists: (list: CatalogRelatedList) => boolean,
+  folder = false
 ): FormLayout {
+  if (folder) {
+    const names = (
+      form === undefined
+        ? attributes.map(({ id }) => id)
+        : fieldIds(form.elements)
+    ).flatMap((of) =>
+      attributes
+        .filter(
+          (one) => one.id === of && isStandardField(one) && shows(one.name)
+        )
+        .map(({ name }) => name)
+    )
+    return { main: [{ type: "fields", id: "0", names }], tabs: [] }
+  }
   const table = ({ section: id, children }: Table): FormNode[] => {
     const section = tabularSections.find((s) => s.id === id)
     if (section === undefined) return []
