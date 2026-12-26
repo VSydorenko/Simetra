@@ -184,7 +184,7 @@ function Choice({ choice }: { choice: MenuChoice }) {
         ),
         createElement(
           BaseMenu.RadioItemIndicator,
-          null,
+          { className: "simetra-menu__mark" },
           createElement(Check, { size: 14, "aria-hidden": true })
         )
       )

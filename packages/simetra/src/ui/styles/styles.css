@@ -2252,6 +2252,16 @@
     outline-offset: var(--outline-focus-offset);
   }
 
+  .simetra-frame-menu__collapse > .simetra-button {
+    width: var(--spacing-control-md);
+    padding: 0;
+  }
+
+  /* Інакше галочка стоїть на лінії шрифту, вище за середину рядка */
+  .simetra-menu__mark {
+    display: flex;
+  }
+
   .simetra-menu__choice {
     padding-bottom: var(--spacing);
     margin-bottom: var(--spacing);
@@ -2347,7 +2357,8 @@
     gap: calc(var(--spacing) * 2.25);
     box-sizing: border-box;
     height: var(--spacing-topbar);
-    padding: 0 calc(var(--spacing) * 3.5);
+    /* Кнопка згортання кінчається там, де й пункти меню */
+    padding: 0 calc(var(--spacing) * 2) 0 calc(var(--spacing) * 3.5);
     font-weight: var(--font-weight-semibold);
   }
 

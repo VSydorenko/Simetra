@@ -18,8 +18,8 @@ afterEach(() => {
 describe("the store of a user", () => {
   it("keeps a value for this user alone", () => {
     const a = createDeviceStore(window, A)
-    a.write("theme", "dark")
-    a.write("menuCollapsed", true)
+    a.write("theme", () => "dark")
+    a.write("menuCollapsed", () => true)
     expect(createDeviceStore(window, A).read("theme")).toBe("dark")
     expect(createDeviceStore(window, B).read("theme")).toBe("system")
     expect(createDeviceStore(window, B).read("menuCollapsed")).toBe(false)
@@ -34,7 +34,7 @@ describe("the store of a user", () => {
     localStorage.setItem(`simetra:theme:${A}`, raw)
     const store = createDeviceStore(window, A)
     expect(store.read("theme")).toBe("system")
-    store.write("theme", "light")
+    store.write("theme", () => "light")
     expect(store.read("theme")).toBe("light")
     expect(localStorage.getItem(`simetra:theme:${A}:unread`)).toBe(raw)
   })
@@ -43,8 +43,8 @@ describe("the store of a user", () => {
     const store = createDeviceStore(window, A)
     const heard = vi.fn()
     const stop = store.subscribe(heard)
-    store.write("theme", "dark")
-    store.write("theme", "dark")
+    store.write("theme", () => "dark")
+    store.write("theme", () => "dark")
     expect(heard).toHaveBeenCalledTimes(1)
     const from = (key: string | null) =>
       window.dispatchEvent(new StorageEvent("storage", { key }))
@@ -69,7 +69,7 @@ describe("the store of a user", () => {
     })
     const store = createDeviceStore(window, A)
     expect(store.read("theme")).toBe("system")
-    store.write("theme", "dark")
+    store.write("theme", () => "dark")
     expect(store.read("theme")).toBe("dark")
     // Після виходу й нового входу у вкладці — теж, а іншій людині — ні.
     expect(createDeviceStore(window, A).read("theme")).toBe("dark")
@@ -85,16 +85,78 @@ describe("the store of a user", () => {
   })
 
   it("a key out of the table is refused", () => {
-    expect(() =>
-      createDeviceStore(window, A).read("openPages" as never)
-    ).toThrow("ui.device-setting-unknown")
+    expect(() => createDeviceStore(window, A).read("tabs" as never)).toThrow(
+      "ui.device-setting-unknown"
+    )
+  })
+})
+
+describe("the lists of records", () => {
+  const page = { object: "Catalog.Task", key: "k1", used: 1 }
+
+  it("of a scope: another scope and another user have their own", () => {
+    const store = createDeviceStore(window, A)
+    store.write("openPages", () => [page], "s1")
+    expect(store.read("openPages", "s1")).toEqual([page])
+    expect(store.read("openPages", "s2")).toEqual([])
+    expect(store.read("openPages")).toEqual([])
+    expect(createDeviceStore(window, B).read("openPages", "s1")).toEqual([])
+    // Записи людини — не для сервера.
+    expect(document.cookie).not.toContain("Catalog.Task")
+  })
+
+  it("the same object until the text changes; a change starts from what another tab wrote", () => {
+    const store = createDeviceStore(window, A)
+    const other = createDeviceStore(window, A)
+    store.write("recentRecords", () => [{ object: "a", key: "1" }])
+    expect(store.read("recentRecords")).toBe(store.read("recentRecords"))
+    other.write("recentRecords", (now) => [{ object: "a", key: "2" }, ...now])
+    expect(store.read("recentRecords").map(({ key }) => key)).toEqual([
+      "2",
+      "1",
+    ])
+  })
+
+  it("one notice for a list of any scope", () => {
+    const store = createDeviceStore(window, A)
+    const heard = vi.fn()
+    store.subscribe(heard)
+    for (const key of [
+      `simetra:openPages:${A}:s1`,
+      `simetra:openPages:${A}:s1:unread`,
+      `simetra:openPages:${A}2:s1`,
+    ])
+      window.dispatchEvent(new StorageEvent("storage", { key }))
+    expect(heard).toHaveBeenCalledTimes(1)
+  })
+
+  it("only an object and a key come out; what is not a record is left out, the rest stays", () => {
+    const value = [
+      { ...page, name: "Secret" },
+      page,
+      { object: "Catalog.Task", key: "" },
+      { object: 7, key: "k" },
+      { object: "Catalog.Task", key: "k".repeat(201), used: 1 },
+      { object: "Catalog.Task", key: "k2", used: "1" },
+      null,
+      "x",
+      ...Array.from({ length: 30 }, (_, n) => ({ ...page, key: `n${n}` })),
+    ]
+    localStorage.setItem(
+      `simetra:openPages:${A}`,
+      JSON.stringify({ format: 1, value })
+    )
+    const read = createDeviceStore(window, A).read("openPages")
+    expect(read).toHaveLength(20)
+    expect(read[0]).toEqual(page)
+    expect(read[1]!.key).toBe("n0")
   })
 })
 
 describe("the copy for the server", () => {
   it("holds the first-frame keys and whose they are, nothing else", () => {
     const store = createDeviceStore(window, A)
-    store.write("theme", "dark")
+    store.write("theme", () => "dark")
     const [, text] = document.cookie.split("=")
     expect(JSON.parse(decodeURIComponent(text!))).toEqual({
       format: 1,
@@ -112,7 +174,7 @@ describe("the copy for the server", () => {
   })
 
   it("a user who comes after another writes the own copy at once", () => {
-    createDeviceStore(window, A).write("theme", "dark")
+    createDeviceStore(window, A).write("theme", () => "dark")
     createDeviceStore(window, B).subscribe(() => {})
     expect(document.cookie).toContain(B)
     expect(document.cookie).not.toContain(A)
