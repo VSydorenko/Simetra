@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { createElement, useEffect } from "react"
+import { createElement, useEffect, useState } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
@@ -53,6 +53,7 @@ import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type ExitGuard } from "../../navigation"
 import { SelectedScopeProvider } from "../../selected-scope"
 import { FieldEditor } from "../field"
+import type { RowScope } from "../ref-search"
 
 /*
  * Поле посилання в справжній картці над фейковим сервером: дві дії під збігами,
@@ -129,8 +130,13 @@ interface Options {
   lines?: readonly number[]
   /** No route of a new record. */
   noRoute?: boolean
-  /** The field alone, with its changes written down, instead of the card. */
-  alone?: { changes: unknown[] }
+  /** The field `client` alone, its changes written down, instead of the card. */
+  alone?: unknown[]
+}
+
+interface AloneState {
+  value: string | null
+  rowScope: RowScope | undefined
 }
 
 async function opened(options: Options = {}) {
@@ -212,6 +218,22 @@ async function opened(options: Options = {}) {
     leave: (proceed: () => void) => proceed(),
   }
   const { alone } = options
+  const host: { set?: (next: Partial<AloneState>) => void } = {}
+  function Alone() {
+    const [state, setState] = useState<AloneState>({
+      value: null,
+      rowScope: { kind: "org", value: S },
+    })
+    host.set = (next) => setState((last) => ({ ...last, ...next }))
+    return createElement(FieldEditor, {
+      ...state,
+      "aria-labelledby": "client",
+      attribute: reference("client", CLIENT_ID),
+      record: { values: {} },
+      onChange: (next, error) =>
+        void alone!.push(error === undefined ? next : [next, error.reason]),
+    })
+  }
   render(
     createElement(
       MessagesProvider,
@@ -230,17 +252,7 @@ async function opened(options: Options = {}) {
               { holder: createRuntimeHolder(made.runtime) },
               alone === undefined
                 ? createElement(CardHost, { object: TASK, id: key(1) })
-                : createElement(FieldEditor, {
-                    "aria-labelledby": "contract",
-                    attribute: byClient,
-                    value: null,
-                    rowScope: null,
-                    record: { values: { client: key(11) } },
-                    onChange: (next, error) =>
-                      void alone.changes.push(
-                        error === undefined ? next : [next, error.reason]
-                      ),
-                  })
+                : createElement(Alone)
             )
           )
         )
@@ -251,6 +263,11 @@ async function opened(options: Options = {}) {
   return {
     fake,
     newCard,
+    /** The host gives the field alone another value or scope. */
+    set: async (next: Partial<AloneState>) => {
+      act(() => host.set!(next))
+      await flush()
+    },
     wire: made.wire,
     events: serverEvents(made.runtime),
     /** «Назад»: сторожів питають згори, перший «лишитись» спиняє. */
@@ -281,6 +298,9 @@ const field = (name: string) =>
   doc().querySelector<HTMLInputElement>(
     `[data-field-slot="${name}"] input[data-field="${name}"]`
   )!
+/** The field that stands without a card. */
+const only = () =>
+  document.querySelector<HTMLInputElement>('input[role="combobox"]')!
 const lineFields = (name = "contract") => [
   ...doc().querySelectorAll<HTMLInputElement>(
     `[data-section="lines"] tbody input[data-field="${name}"]`
@@ -507,19 +527,47 @@ describe("вибір зі списку", () => {
 
   it("два натиски в одну мить дають одне значення", async () => {
     const changes: unknown[] = []
-    await opened({ alone: { changes } })
-    const input = document.querySelector<HTMLInputElement>(
-      'input[role="combobox"]'
-    )!
-    await open(input)
+    await opened({ alone: changes })
+    await open(only())
     await act_(PICK)
-    const [one, two] = [row(21), row(22)]
+    const [one, two] = [row(11), row(12)]
     act(() => {
       fireEvent.click(two)
       fireEvent.click(one)
     })
     await flush()
-    expect(changes).toEqual([key(22)])
+    expect(changes).toEqual([key(12)])
+  })
+
+  it("скоуп рядка став невідомий — вікна зі списком немає, поле працює далі", async () => {
+    const changes: unknown[] = []
+    const o = await opened({ alone: changes, client: SCOPED })
+    await type(only(), "Al")
+    await act_(PICK)
+    expect(listed()).toEqual(["Alpha"])
+    await o.set({ rowScope: undefined })
+    expect(dialogs()).toHaveLength(0)
+    expect(only().value).toBe("Al")
+    expect(changes).toEqual([[null, "ref-not-chosen"]])
+    await open(only())
+    expect(
+      document.querySelector(".simetra-combobox__status")!.textContent
+    ).toContain(en["ref.unknownScope"])
+  })
+
+  it("збіги не прочитано, і фокус стояв на «Повторити» — після вікна він у полі", async () => {
+    const o = await opened()
+    o.fake.hold = (read) => read.object === CONTRACT
+    await open(field("contract"))
+    act(() => o.fake.take().fail("command.internal"))
+    await flush()
+    o.fake.hold = undefined
+    act(() => screen.getByRole("button", { name: en["action.retry"] }).focus())
+    await act_(PICK)
+    expect(listed()).toEqual(["A one", "A two"])
+    act(pressEscape)
+    await flush()
+    expect(document.activeElement).toBe(field("contract"))
   })
 })
 
@@ -613,6 +661,21 @@ describe("новий запис", () => {
     expect(field("contract").value).toBe("New")
     expect(refusalOf(field("contract"))).toBe(NOT_CHOSEN)
     expect(o.created()).toHaveLength(0)
+  })
+
+  it("поки питання чекало, поле дістало інше значення — воно й лишається", async () => {
+    const changes: unknown[] = []
+    const o = await opened({ alone: changes })
+    await type(only(), "New")
+    await act_(`${CREATE} «New»`)
+    fireEvent.change(inTop("title"), { target: { value: "Newest" } })
+    act(pressEscape)
+    expect(askedQuestion()).not.toBeNull()
+    await o.set({ value: key(12) })
+    act(confirmDiscard)
+    await flush()
+    expect(dialogs()).toHaveLength(0)
+    expect(changes).toEqual([[key(12), "ref-not-chosen"]])
   })
 
   it.each<[string, true | undefined, string]>([

@@ -267,6 +267,18 @@ describe("Combobox", () => {
     expect(onChoose).not.toHaveBeenCalled()
   })
 
+  it("Enter does not take an action that slid under the highlight", async () => {
+    const { input, onChoose, onAction, setItems } = mount(null, true, true)
+    await key(input, "ArrowDown")
+    await key(input, "ArrowDown")
+    expect(highlighted(input)).toBe("Beta")
+    await setItems([ITEMS[0]!])
+    expect(highlighted(input)).toBe("Act")
+    await key(input, "Enter")
+    expect(onAction).not.toHaveBeenCalled()
+    expect(onChoose).not.toHaveBeenCalled()
+  })
+
   it("Enter with nothing highlighted takes no action", async () => {
     const { input, onAction } = mount(null, true, true)
     await type(input, "Be")

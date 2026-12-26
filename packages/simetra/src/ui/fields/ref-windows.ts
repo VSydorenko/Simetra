@@ -4,7 +4,6 @@ import {
   useContext,
   useEffect,
   type ReactElement,
-  type RefObject,
 } from "react"
 import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
 import { NewCardWindow } from "../card/new-card-window"
@@ -103,11 +102,9 @@ export function RefWindows(
     onKey(key: string): void
     /** The last window is closed without a key. */
     onClose(): void
-    /** The input of the field: the focus returns there. */
-    input: RefObject<HTMLInputElement | null>
   }
 ): ReactElement | null {
-  const { attribute, entry, rowScope, record, current, input } = props
+  const { attribute, entry, rowScope, record, current } = props
   const { onOpened, onKey, onClose } = props
   const { pick, create } = props.opened
   const { message } = useTexts()
@@ -126,7 +123,6 @@ export function RefWindows(
     if (lost) onClose()
   })
   if (rows.state !== "query" && pick !== undefined) return null
-  const finalFocus = () => input.current
   const form =
     create === undefined
       ? null
@@ -145,7 +141,6 @@ export function RefWindows(
             scope,
             onCreated: onKey,
             onClose: pick === undefined ? onClose : () => onOpened({ pick }),
-            finalFocus: pick === undefined ? finalFocus : undefined,
           })
         )
   if (pick === undefined) return form
@@ -167,7 +162,6 @@ export function RefWindows(
             : (text) => onOpened({ pick, create: text }),
         scope,
         onClose,
-        finalFocus,
       },
       form
     )

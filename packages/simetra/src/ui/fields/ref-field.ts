@@ -181,31 +181,33 @@ function RefPicker({
         })
       : null,
   })
-  if (windows === undefined || record === undefined) return field
   return createElement(
     Fragment,
     null,
     field,
-    createElement(RefWindows, {
-      ...{ attribute, entry, rowScope, record, input },
-      current: key,
-      opened: windows,
-      onOpened: setWindows,
-      onKey: (next) => {
-        if (!awaited.current) return
-        awaited.current = false
-        setWindows(undefined)
-        setTyped(null)
-        onChange(next)
-      },
-      onClose: () => {
-        if (!awaited.current) return
-        awaited.current = false
-        setWindows(undefined)
-        // Вікно могло чекати відповіді людини, а поле — дістати інше значення.
-        latest.current("leave")
-      },
-    })
+    windows === undefined || record === undefined
+      ? null
+      : createElement(RefWindows, {
+          ...{ attribute, entry, rowScope, record },
+          current: key,
+          opened: windows,
+          onOpened: setWindows,
+          onKey: (next) => {
+            if (!awaited.current) return
+            awaited.current = false
+            setWindows(undefined)
+            setTyped(null)
+            onChange(next)
+          },
+          onClose: () => {
+            if (!awaited.current) return
+            awaited.current = false
+            setWindows(undefined)
+            // Вікно могло чекати відповіді людини, а поле — дістати інше
+            // значення.
+            latest.current("leave")
+          },
+        })
   )
 }
 
