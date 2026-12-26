@@ -433,6 +433,28 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
     }
   )
 
+  // Інакше список-сторінка на високому вікні не дочитав би наступної сторінки.
+  it("CSS розтягнув область: у кінці видимим є останній рядок", () => {
+    const setVisibleRange = vi.fn()
+    const style = document.createElement("style")
+    style.textContent = "[data-scroll] { height: 900px !important; }"
+    document.head.append(style)
+    try {
+      const host = mount(
+        "40px",
+        createElement(
+          VirtualList,
+          props(makeRows(100), { height: 600, setVisibleRange })
+        )
+      )
+      scrollTo(host, 100 * 40)
+      expect(scroller(host).scrollTop).toBe(100 * 40 - 900)
+      expect(setVisibleRange.mock.lastCall![0]).toMatchObject({ last: 99 })
+    } finally {
+      style.remove()
+    }
+  })
+
   it("висота змінилась, поки список сховано: показаний стоїть на тому самому рядку", () => {
     const host = mount("40px", createElement(VirtualList, props(many)))
     scrollTo(host, 500 * 40)

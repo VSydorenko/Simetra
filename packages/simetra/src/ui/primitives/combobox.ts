@@ -1,5 +1,5 @@
 import { Combobox as BaseCombobox } from "@base-ui/react/combobox"
-import { Check } from "lucide-react"
+import { Check, ChevronDown } from "lucide-react"
 import {
   createContext,
   createElement,
@@ -129,20 +129,30 @@ export function Combobox(props: ComboboxProps): ReactElement {
         if (next !== value && (slid || !onChoose(next))) details.cancel()
       },
     },
-    createElement(BaseCombobox.Input, {
-      ...input,
-      ref: inputRef,
-      id,
-      className: "simetra-input",
-      // Стирання тексту переліку не відкриває, тож без цих двох відхилене
-      // очищення лишило б поле порожнім і після виходу з нього.
-      onBlur: () => {
-        if (!open) onOpenChange(false, "leave")
-      },
-      onKeyDown: (event) => {
-        if (!open && event.key === "Escape") onOpenChange(false, "done")
-      },
-    }),
+    createElement(
+      "span",
+      { className: "simetra-combobox" },
+      createElement(BaseCombobox.Input, {
+        ...input,
+        ref: inputRef,
+        id,
+        className: "simetra-input",
+        // Стирання тексту переліку не відкриває, тож без цих двох відхилене
+        // очищення лишило б поле порожнім і після виходу з нього.
+        onBlur: () => {
+          if (!open) onOpenChange(false, "leave")
+        },
+        onKeyDown: (event) => {
+          if (!open && event.key === "Escape") onOpenChange(false, "done")
+        },
+      }),
+      // Лише знак: перелік відкриває саме поле.
+      createElement(ChevronDown, {
+        className: "simetra-combobox__glyph",
+        size: "1em",
+        "aria-hidden": true,
+      })
+    ),
     createElement(
       BaseCombobox.Portal,
       null,

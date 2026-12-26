@@ -56,7 +56,10 @@ export interface VirtualListProps<Row extends VirtualListRow = RowView> {
   focusable?: boolean
   /** The `data-state` of a row slot (P4-D spec §5.5: on the `[data-row-key]` element). */
   rowState?(row: Row): string
-  /** Visible height of the scroll area, px; also the server-side viewport. */
+  /**
+   * Height of the scroll area, px, and the server-side viewport. CSS of the
+   * host may stretch the area: the visible range reads the real height.
+   */
   height: number
   /** A CSS length the scroll area is never taller than: few rows leave no gap. */
   maxHeight?: string
@@ -227,10 +230,13 @@ function Scroller<Row extends VirtualListRow>(
 
   // Видимий діапазон — індекси в `rows` (без слотів країв).
   const offset = virtualizer.scrollOffset ?? initial
+  // Область буває вища за `height`: за тим числом останній рядок видимим не
+  // став би, і наступна сторінка не дочитувалась би. Схована має нуль.
+  const visible = virtualizer.scrollRect?.height || height
   let first: number | undefined
   let last: number | undefined
   for (const it of items) {
-    if (it.end <= offset || it.start >= offset + height) continue
+    if (it.end <= offset || it.start >= offset + visible) continue
     const i = it.index - before
     if (i < 0 || i >= rows.length) continue
     first ??= i
