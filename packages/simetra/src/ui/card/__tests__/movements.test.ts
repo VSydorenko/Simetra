@@ -109,6 +109,7 @@ async function opened(posted: boolean) {
     )
   return {
     ...{ fake, runtime, button },
+    text: () => container.textContent,
     reads: () => registerReads(fake, STOCK_NAME).length,
     press: async (k: MessageKey) => {
       fireEvent.click(button(k)!)
@@ -120,16 +121,17 @@ async function opened(posted: boolean) {
   }
 }
 
-it("непроведений документ рухів не показує й не читає", async () => {
-  const { button, reads } = await opened(false)
-  expect(button("action.post")).toBeDefined()
-  expect(button("movements.title")).toBeUndefined()
-  expect(reads()).toBe(0)
+it("непроведений документ каже, що рухів немає, і не читає", async () => {
+  const card = await opened(false)
+  expect(card.button("action.post")).toBeDefined()
+  await card.press("movements.title")
+  expect(card.text()).toContain(en["movements.notPosted"])
+  expect(card.reads()).toBe(0)
 })
 
 it("читає лише після натиску; порожній регістр каже своє поруч із повним", async () => {
   const card = await opened(true)
-  expect(card.button("movements.title")?.getAttribute("aria-expanded")).toBe(
+  expect(card.button("movements.title")?.getAttribute("aria-selected")).toBe(
     "false"
   )
   expect(card.reads()).toBe(0)

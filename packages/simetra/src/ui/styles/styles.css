@@ -2146,6 +2146,32 @@
     content: "";
   }
 
+  .simetra-tabs__strip ~ .simetra-tabs__panel {
+    padding-top: calc(var(--spacing) * 4.5);
+  }
+
+  .simetra-tabs__strip
+    ~ .simetra-tabs__panel
+    > .simetra-card__section:first-child {
+    margin-top: 0;
+  }
+
+  /* Групи й поля форми: заголовок групи — як у табличної частини */
+  .simetra-card__group:not(:first-child),
+  .simetra-card__group + .simetra-card__fields {
+    margin-top: calc(var(--spacing) * 5.5);
+  }
+
+  .simetra-card__group > .simetra-card__section-title,
+  .simetra-card__text {
+    padding-inline: var(--spacing-page-x);
+  }
+
+  .simetra-card__text {
+    margin-block: calc(var(--spacing) * 3.5);
+    color: var(--color-text-secondary);
+  }
+
   .simetra-menu__button {
     flex: none;
     padding: 0;

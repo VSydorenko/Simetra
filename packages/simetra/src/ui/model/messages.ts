@@ -43,6 +43,10 @@ export const en = {
   "state.notWritten": "Not saved. You entered:",
   "card.new": "New record",
   "card.unnamed": "Untitled",
+  "card.main": "Main",
+  "card.tabs": "Parts of the record",
+  "card.tabRefused": "needs a correction",
+  "card.tabUndecided": "needs your decision",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
   "state.documentNewer":
@@ -71,6 +75,7 @@ export const en = {
   "movements.expense": "Expense",
   "movements.empty":
     "No movements to show: there are none, or you have no right to read this register.",
+  "movements.notPosted": "The document is not posted: it has no movements.",
   "movements.ofSaved": "The movements are of the saved document.",
   "lines.line": "line",
   "lines.empty": "No lines yet",
@@ -328,6 +333,10 @@ export const uk: Record<MessageKey, string> = {
   "state.notWritten": "Не записано. Ви ввели:",
   "card.new": "Новий запис",
   "card.unnamed": "Без назви",
+  "card.main": "Основне",
+  "card.tabs": "Частини запису",
+  "card.tabRefused": "потребує виправлення",
+  "card.tabUndecided": "чекає вашого рішення",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
   "state.documentNewer":
@@ -356,6 +365,7 @@ export const uk: Record<MessageKey, string> = {
   "movements.expense": "Витрата",
   "movements.empty":
     "Рухів не видно: їх немає або бракує права читати цей регістр.",
+  "movements.notPosted": "Документ не проведено, рухів немає.",
   "movements.ofSaved": "Рухи показано за збереженим документом.",
   "lines.line": "рядок",
   "lines.empty": "Рядків ще немає",

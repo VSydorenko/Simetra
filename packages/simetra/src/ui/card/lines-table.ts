@@ -29,7 +29,7 @@ import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   HostFieldEditor,
   RefView,
-  cardFields,
+  namedColumns,
   isEditableType,
   requiredFor,
   type FieldColumn,
@@ -295,6 +295,10 @@ export function LinesTable(props: {
   object: string
   section: CatalogEntrySection
   shown: FormSection
+  /** The columns the form names; without them — every one. */
+  columns?: readonly string[] | undefined
+  /** The tab says the title of the section: the heading is for a reader only. */
+  alone?: boolean
   /** What the user has to decide about the section, under its heading. */
   decision?: ReactNode
   /** What the refusal in `shown` left undone, said before it. */
@@ -325,7 +329,10 @@ export function LinesTable(props: {
   const inside = refusalPlaces(error, entry).some(
     (at) => at.section !== undefined && (at.line ?? at.field) !== undefined
   )
-  const columns = useMemo(() => cardFields(section), [section])
+  const columns = useMemo(
+    () => namedColumns(section, props.columns),
+    [section, props.columns]
+  )
   // Поля поза цим переліком запис не бере: редактор обіцяв би зайве.
   const editable = useMemo(() => {
     const written = new Set(sectionLineFields(section).map(({ name }) => name))
@@ -484,6 +491,7 @@ export function LinesTable(props: {
     SectionBox,
     {
       ...{ object, section, headingId, place: box },
+      alone: props.alone,
       ...{ onFocus, onBlur, onKeyDown },
       ...(server === undefined ? {} : { side: "mine" as const }),
     },

@@ -1,5 +1,6 @@
 export {
   cardFields,
+  namedColumns,
   headerColumns,
   isObjectRef,
   refInclude,

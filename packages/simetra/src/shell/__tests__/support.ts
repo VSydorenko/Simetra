@@ -57,13 +57,25 @@ export function harness(
       ? {}
       : {
           interface: {
-            objects: objects.map(({ id }) => ({
+            objects: objects.map(({ id, attributes, tabularSections }) => ({
               id,
               form: {
                 arrangement: "auto" as const,
                 threshold: 1,
                 customizable: false,
-                elements: [],
+                elements: [
+                  ...attributes.flatMap(({ id: attribute }) =>
+                    attribute === undefined
+                      ? []
+                      : [{ type: "field" as const, attribute, movable: true }]
+                  ),
+                  ...tabularSections.map((section) => ({
+                    type: "table" as const,
+                    section: section.id,
+                    children: [],
+                    movable: true,
+                  })),
+                ],
               },
               commands: [],
               openMode,

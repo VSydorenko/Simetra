@@ -79,6 +79,7 @@ export function Tabs(props: TabsProps): ReactElement {
           // Той самий елемент з іншими вкладками чи без смуги: монтування
           // наново губило б недописане в полі.
           key: `panel:${id}`,
+          className: "simetra-tabs__panel",
           value: id,
           keepMounted: !whileOpen,
           // Base UI ховає закриту панель кадром пізніше: на мить стояли б обидві.
