@@ -231,7 +231,12 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await expect(marked).toBeVisible()
     await expect(posted).toHaveCount(0)
     expect(await stock()).toEqual(["Receipt 5"])
-    await page.getByRole("link", { name: "To list" }).click()
+    // Без перезавантаження: та сама кнопка знімає й знову ставить, уже без питання
+    await press("Remove the deletion mark")
+    await expect(marked).toHaveCount(0)
+    await press("Mark for deletion")
+    await expect(marked).toBeVisible()
+    await page.getByRole("button", { name: "To list" }).click()
     const row = page.locator(`[data-row-key="${issue}"]`)
     await expect(row).toContainText("Marked for deletion")
     // Зняття питання не має й проведення не повертає

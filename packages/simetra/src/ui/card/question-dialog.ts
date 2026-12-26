@@ -17,6 +17,8 @@ const TEXTS = {
   unmark: ["unmark.title", "unmark.stay", "unmark.confirm"],
 } as const satisfies Record<string, readonly MessageKey[]>
 
+const MARKS: ReadonlySet<keyof typeof TEXTS> = new Set(["mark", "unmark"])
+
 /**
  * The question before the card does what cannot be taken back; not exported
  * from `simetra/ui`.
@@ -45,7 +47,7 @@ export function QuestionDialog(props: {
     {
       ref,
       className: "simetra-dialog",
-      "data-region": "exit-question",
+      "data-region": MARKS.has(props.about) ? "mark-question" : "exit-question",
       "aria-labelledby": `${id}-title`,
       "aria-describedby": `${id}-text`,
       onCancel: onStay,

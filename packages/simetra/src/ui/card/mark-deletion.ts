@@ -87,17 +87,24 @@ export function MarkDeletion(props: {
 }): ReactElement | null {
   const { object, entry, draft, rowScope, onRun } = props
   const options = rowScope ? { scope: rowScope.value } : {}
-  const mark = useCan("markDeletion", object, options)
-  const unpost = useCan("unpost", object, options)
+  // Право називає факт: у довідників прав це `administerRights`, а не дія.
+  const { markDeletion, unpost } = entry.operationFacts ?? {}
+  const mark = useCan(markDeletion?.right ?? "markDeletion", object, options)
+  const undo = useCan(unpost?.right ?? "unpost", object, options)
   const { message } = useTexts()
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState<"mark" | "unmark">()
   const run = draft.marked === true ? draft.unmark : draft.mark
-  // Дія зникла (хтось інший змінив запис): питати вже нема про що.
-  if (asking && run === undefined) setAsking(false)
-  const rights = draft.posted === true ? [mark, unpost] : [mark]
-  if (draft.marked === undefined || rights.includes("denied")) return null
+  const about = draft.marked === true ? "unmark" : "mark"
   const reasons = markReasons(entry, draft)
-  const about = draft.marked ? "unmark" : "mark"
+  // Запис змінив хтось інший: згоду на одну дію не можна віддати протилежній,
+  // а без причин питати нема про що.
+  if (
+    asking !== undefined &&
+    (asking !== about || run === undefined || reasons.length === 0)
+  )
+    setAsking(undefined)
+  const rights = draft.posted === true ? [mark, undo] : [mark]
+  if (draft.marked === undefined || rights.includes("denied")) return null
   const button: ReactNode = createElement(
     Button,
     {
@@ -106,7 +113,7 @@ export function MarkDeletion(props: {
         draft.state === "saving" &&
         (draft.action === "mark" || draft.action === "unmark"),
       disabled: run === undefined || rights.includes("awaiting-snapshot"),
-      onClick: reasons.length === 0 ? onRun : () => setAsking(true),
+      onClick: reasons.length === 0 ? onRun : () => setAsking(about),
     },
     message(draft.marked ? "action.unmarkDeletion" : "action.markDeletion")
   )
@@ -114,13 +121,13 @@ export function MarkDeletion(props: {
     Fragment,
     null,
     button,
-    asking
+    asking !== undefined
       ? createElement(QuestionDialog, {
           about,
           text: reasons,
-          onStay: () => setAsking(false),
+          onStay: () => setAsking(undefined),
           onLeave: () => {
-            setAsking(false)
+            setAsking(undefined)
             onRun()
           },
         })

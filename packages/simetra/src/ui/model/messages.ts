@@ -246,7 +246,7 @@ export const en = {
   "outcome.predefined":
     "The application defines this record or a subordinate one, so it cannot be marked for deletion.",
   "outcome.subordinatesTooMany":
-    "There are too many subordinate records for one action. Mark them in parts, from the lowest level up.",
+    "There are too many subordinate records for one action. Go in parts, from the lowest level up.",
   "outcome.subordinateForbidden":
     "You have no right to do this with one of the subordinate records.",
   "outcome.fillIn": "Fill in this field.",
@@ -524,7 +524,7 @@ export const uk: Record<MessageKey, string> = {
   "outcome.predefined":
     "Цей або підлеглий запис визначено застосунком, тож позначити його на видалення не можна.",
   "outcome.subordinatesTooMany":
-    "Підлеглих записів забагато для однієї дії. Позначайте частинами, починаючи з найнижчого рівня.",
+    "Підлеглих записів забагато для однієї дії. Дійте частинами, починаючи з найнижчого рівня.",
   "outcome.subordinateForbidden":
     "Немає права зробити це з одним із підлеглих записів.",
   "outcome.fillIn": "Заповніть це поле.",

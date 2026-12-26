@@ -20,6 +20,7 @@ import {
   snapshotOf,
 } from "../../../data/store/__tests__/rights-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
+import { serverEvents } from "../../../data/store/testing/server-events"
 import {
   createTestRuntime,
   testCatalog,
@@ -39,7 +40,14 @@ stubDialog()
  */
 
 const K = key(1)
-const ACTIONS = ["read", "update", "post", "unpost", "markDeletion"] as const
+const ACTIONS = [
+  "read",
+  "update",
+  "post",
+  "unpost",
+  "markDeletion",
+  "administerRights",
+] as const
 type Right = (typeof ACTIONS)[number]
 
 const runtimes: DataRuntime[] = []
@@ -114,6 +122,13 @@ async function opened(
         await settle()
       }),
     has: (k: MessageKey) => button(k) !== undefined,
+    disabled: (k: MessageKey) => button(k)?.getAttribute("aria-disabled"),
+    /** Рядок змінив хтось інший. */
+    foreign: (changed: Record<string, unknown>) =>
+      act(async () => {
+        await serverEvents(runtime).foreignChange(TASK, K, changed)
+        await settle()
+      }),
     post: button("action.post"),
     unpost: button("action.unpost"),
     editable:
@@ -306,6 +321,24 @@ describe("позначка на видалення", () => {
     }
   )
 
+  it.each([
+    ["markDeletion", true],
+    ["administerRights", false],
+  ] as const)(
+    "право називає факт каталогу: бракує %s — кнопка: %s",
+    async (without, offered) => {
+      const objects = withMark().map((o) => ({
+        ...o,
+        operationFacts: {
+          ...o.operationFacts,
+          markDeletion: { right: "administerRights" as const },
+        },
+      }))
+      const o = await opened(false, without, objects)
+      expect(o.has("action.markDeletion")).toBe(offered)
+    }
+  )
+
   it("об'єкт без дії кнопки не має", async () => {
     const bare = POSTING_OBJECTS.map((o) => ({
       ...o,
@@ -317,8 +350,15 @@ describe("позначка на видалення", () => {
 
   it("звичайний запис: без питання в обидва боки, фокус лишається на кнопці", async () => {
     const o = await opened(false, undefined, withMark())
+    const button = [...o.container.querySelectorAll("button")].find(
+      (b) => b.textContent === en["action.markDeletion"]
+    )!
+    button.focus()
     await o.press("action.markDeletion")
     expect(question()).toBeNull()
+    expect(document.activeElement?.textContent).toBe(
+      en["action.unmarkDeletion"]
+    )
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ deletionMark: true })
     expect(
       o.container.querySelector('[data-hint="deletion-marked"]')
@@ -374,6 +414,48 @@ describe("позначка на видалення", () => {
       })
     }
   )
+
+  it.each([
+    // Згода позначити не сміє зняти чужу позначку, також із підлеглих.
+    ["позначив", { posted: false, deletionMark: true }, true],
+    ["скасував проведення", { posted: false }, false],
+  ])(
+    "доки вікно відкрите, хтось %s: вікно зникає, нічого не послано",
+    async (_, changed, subordinates) => {
+      const o = await opened(true, undefined, withMark(subordinates))
+      await o.press("action.markDeletion")
+      expect(question()).not.toBeNull()
+      await o.foreign(changed)
+      expect(question()).toBeNull()
+      expect(o.fake.row(TASK, K)!.values).toMatchObject(changed)
+    }
+  )
+
+  it("наслідок запису невідомий: кнопки немає", async () => {
+    const o = await opened(false, undefined, withMark())
+    o.fake.afterWrite = "unknown"
+    act(
+      () =>
+        void fireEvent.change(
+          o.container.querySelector('[data-field-slot="title"] input')!,
+          { target: { value: "mine" } }
+        )
+    )
+    expect(o.disabled("action.markDeletion")).toBe("true")
+    await o.press("action.save")
+    expect(o.has("action.markDeletion")).toBe(false)
+  })
+
+  it("позначка є, а дії немає: кнопки немає, «Провести» каже чому не можна", async () => {
+    const bare = withMark().map((o) => ({
+      ...o,
+      operationFacts: { ...o.operationFacts, markDeletion: undefined },
+    }))
+    const o = await opened(false, undefined, bare, { deletionMark: true })
+    expect(o.has("action.unmarkDeletion")).toBe(false)
+    expect(o.post?.getAttribute("aria-disabled")).toBe("true")
+    expect(o.container.textContent).toContain(en["outcome.deletionMarked"])
+  })
 
   it("проведений, опублікований, з підлеглими: одне вікно, три речення", async () => {
     const documents = withMark(true).map((o) => ({
