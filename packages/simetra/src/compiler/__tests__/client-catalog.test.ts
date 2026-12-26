@@ -8,6 +8,7 @@ import {
 import {
   clientCatalogSchema,
   objectColumns,
+  projectSchema,
   runtimeCatalogSchema,
   type ClientCatalog,
   type RuntimeCatalog,
@@ -125,6 +126,20 @@ describe("buildClientCatalog", () => {
       expect(clientCatalogSchema.parse(client)).toEqual(client)
       expect(client.snapshotHash).toBe(runtimes[index]!.snapshotHash)
     })
+  })
+
+  // Без поля — типова мова схеми: без неї екран мовчки став би англійським.
+  it.each([
+    [undefined, "uk"],
+    ["en", "en"],
+  ])("defaultLocale %s of the project reads %s", (own, expected) => {
+    const model = models[0]!
+    const project = projectSchema.parse({
+      ...model.project,
+      defaultLocale: own,
+    })
+    const client = clientOf({ ...model, project } as CompiledModel)
+    expect(client.defaultLocale).toBe(expected)
   })
 
   it("is deterministic across compilations", async () => {

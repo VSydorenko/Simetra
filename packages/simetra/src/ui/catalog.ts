@@ -29,7 +29,12 @@ export function CatalogProvider(props: {
 }) {
   const index = useMemo(
     // Регістри — для тексту браку: відмова називає регістр і його виміри.
-    () => catalogIndex(props.catalog.objects, props.catalog.registers),
+    () =>
+      catalogIndex(
+        props.catalog.objects,
+        props.catalog.registers,
+        props.catalog.interface
+      ),
     [props.catalog]
   )
   return createElement(

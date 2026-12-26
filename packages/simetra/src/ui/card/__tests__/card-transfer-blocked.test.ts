@@ -145,16 +145,16 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
 
 describe("стандартна картка: чому введених рядків не перенести", () => {
   it.each([
-    ["en", en, "Goods"],
-    ["uk", uk, "Товари"],
+    ["en", en],
+    ["uk", uk],
   ] as const)(
-    "%s: причина й назва ТЧ стоять при діях до натискання",
-    async (locale, texts, title) => {
+    "%s: причина стоїть при діях до натискання, єдиної ТЧ не названо",
+    async (locale, texts) => {
       const { server, button, reason, state } = await conflicted(
         locale,
         "lines"
       )
-      const text = `${texts["lines.transferBlocked"]} ${title}`
+      const text = `${texts["lines.transferBlocked"]}.`
       expect(reason()?.textContent).toBe(text)
       expect(button(texts["action.transfer"]).ariaDisabled).toBe("true")
       expect(server.runs()).toHaveLength(1)

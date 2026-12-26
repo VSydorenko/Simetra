@@ -190,6 +190,14 @@ export function serverEvents(runtime: DataRuntime) {
     },
 
     /**
+     * The server gives another rights snapshot with the same rights to the
+     * objects: their rows stay, and every result of a register is read again.
+     */
+    async rightsReissued() {
+      await signalRights({ ...fake.rightsSnapshot })
+    },
+
+    /**
      * The user lost the access to every scope: the rows are purged, a card or
      * section of them is `purged`. The returned function gives the access
      * back by one more snapshot; a purged view waits for a user action.

@@ -18,6 +18,10 @@ import type {
   WireServerReadQuery,
 } from "./envelope"
 import type { CommandError, ErrorPathKind, WriteFate } from "./errors"
+import type {
+  CatalogInterfaceObject,
+  InterfaceCatalog,
+} from "./interface-catalog"
 import type { Shortage } from "./module"
 import type { Operation } from "./operation"
 import { pathFromWire, pathToWire } from "./path"
@@ -102,6 +106,8 @@ export interface CatalogIndex {
   readonly registerByRef: ReadonlyMap<string, CatalogEntryRegister>
   readonly targetById: ReadonlyMap<string, CatalogTarget>
   readonly targetByName: ReadonlyMap<string, CatalogTarget>
+  /** How the objects are shown, by the object id; empty without the section. */
+  readonly presentationById: ReadonlyMap<string, CatalogInterfaceObject>
 }
 
 // Вид — закритий перелік без крапки, тож ключ однозначний.
@@ -119,12 +125,14 @@ export function scopeFieldOf(entry: CatalogEntry): string | undefined {
 
 /**
  * Indexes catalog entries (runtime or client) and, when the catalog has the
- * section, its registers for the mapping functions. Throws
+ * section, its registers for the mapping functions. The screens also need the
+ * `interface` section of the client catalog. Throws
  * `catalog.duplicate-target` when two of them share a UUID or a name.
  */
 export function catalogIndex(
   objects: readonly CatalogEntry[],
-  registers: readonly CatalogEntryRegister[] = []
+  registers: readonly CatalogEntryRegister[] = [],
+  presentation?: Pick<InterfaceCatalog, "objects">
 ): CatalogIndex {
   const targetById = new Map<string, CatalogTarget>()
   const targetByName = new Map<string, CatalogTarget>()
@@ -181,6 +189,9 @@ export function catalogIndex(
     byRef: new Map(objects.map((o) => [refKey(o), o])),
     registerById: new Map(registers.map((r) => [r.id, r])),
     registerByRef: new Map(registers.map((r) => [refKey(r), r])),
+    presentationById: new Map(
+      (presentation?.objects ?? []).map((o) => [o.id, o])
+    ),
   }
 }
 

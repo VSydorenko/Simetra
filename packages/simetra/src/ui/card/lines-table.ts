@@ -10,6 +10,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactElement,
+  type ReactNode,
 } from "react"
 import { isUnknownValue } from "simetra/data"
 import {
@@ -281,6 +282,8 @@ export function LinesTable(props: {
   object: string
   section: CatalogEntrySection
   shown: FormSection
+  /** What the user has to decide about the section, under its heading. */
+  decision?: ReactNode
   /** What the refusal in `shown` left undone, said before it. */
   refusalLead: MessageKey | undefined
   /** The scope of the record: it narrows the targets of the references. */
@@ -460,8 +463,9 @@ export function LinesTable(props: {
     {
       ...{ object, section, headingId, place: box },
       ...{ onFocus, onBlur, onKeyDown },
-      ...(server === undefined ? {} : { side: message("lines.yours") }),
+      ...(server === undefined ? {} : { side: "mine" as const }),
     },
+    props.decision ?? null,
     createElement(NoticeBand, {
       tone: error === undefined ? undefined : stateTone("failed"),
       code: error?.code,

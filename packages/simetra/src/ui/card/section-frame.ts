@@ -10,7 +10,8 @@ import {
 import { isUnknownValue } from "simetra/data"
 import { useTargets, type RowView } from "simetra/data/react"
 import type { CatalogEntrySection } from "simetra/model"
-import { useCatalogIndex } from "../catalog"
+import type { LinesSide, MessageKey } from "simetra/ui/model"
+import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   RefView,
   isNumeric,
@@ -27,14 +28,20 @@ import { MarkText, type LineMark } from "./line-marks"
  * які вводять (`lines-table.ts`).
  */
 
+/** The heading of a side: alone, and after the title of one of many sections. */
+const SIDES = {
+  mine: ["lines.yours", "lines.sideMine"],
+  server: ["lines.onServer", "lines.sideServer"],
+} as const satisfies Record<LinesSide, readonly [MessageKey, MessageKey]>
+
 /** The heading of a section with its place in the card. */
 export function SectionBox(props: {
   object: string
   section: CatalogEntrySection
   /** The id of the heading: it names the table. */
   headingId: string
-  /** What the heading says after the title, when two tables show the section. */
-  side?: string
+  /** Whose lines the table shows, when two tables show the section. */
+  side?: LinesSide
   /** Gets the element of the section. */
   place?: Ref<HTMLDivElement>
   onFocus?(event: FocusEvent): void
@@ -44,7 +51,14 @@ export function SectionBox(props: {
 }): ReactElement {
   const { object, section, headingId, place } = props
   const { onFocus, onBlur, onKeyDown } = props
-  const { title } = useTexts()
+  const { message, title } = useTexts()
+  // Єдиної ТЧ не називаємо: «Рядки: ваші рядки» було б повтором.
+  const single = useCatalogEntry(object).tabularSections.length === 1
+  const name = title(
+    `catalog.${object}.${section.name}`,
+    section.title,
+    section.name
+  )
   return createElement(
     "div",
     {
@@ -54,8 +68,11 @@ export function SectionBox(props: {
     createElement(
       "h2",
       { id: headingId, className: "simetra-card__section-title" },
-      title(`catalog.${object}.${section.name}`, section.title, section.name),
-      props.side === undefined ? null : `: ${props.side}`
+      props.side === undefined
+        ? name
+        : single
+          ? message(SIDES[props.side][0])
+          : `${name}: ${message(SIDES[props.side][1])}`
     ),
     props.children
   )

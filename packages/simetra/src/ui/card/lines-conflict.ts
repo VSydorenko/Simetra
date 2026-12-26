@@ -114,7 +114,7 @@ export function ServerLinesTable(props: {
   const titles = useColumnTitles(object, section, columns)
   const lines = server.read ? server.lines : []
   const targetOf = useLineTargets(columns, lines)
-  const box = { object, section, headingId, side: message("lines.onServer") }
+  const box = { object, section, headingId, side: "server" as const }
   const note = (props: object, ...children: ReactNode[]) =>
     createElement(
       "p",
@@ -170,9 +170,9 @@ export function ServerLinesTable(props: {
               `catalog.${object}.${section.name}.${name}`,
               section.attributes.find((a) => a.name === name)?.title,
               name
-            )}. ${message("lines.yours")}: `,
+            )}. ${message("lines.sideMine")}: `,
             value(name, entered),
-            `. ${message("lines.onServer")}: `,
+            `; ${message("lines.sideServer")}: `,
             value(name, stored)
           )
         )

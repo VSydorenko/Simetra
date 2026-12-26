@@ -71,6 +71,7 @@ import { ExitDialog } from "./exit-dialog"
 import { takeFocus } from "./focus-handover"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
+import { Movements } from "./movements"
 import {
   SectionBox,
   SectionTable,
@@ -79,12 +80,12 @@ import {
 } from "./section-frame"
 import {
   PostingNote,
-  ShortageDetail,
+  StateNote,
   canBePosted,
   closedByPosting,
-  fieldsBesidePosting,
   refusalLead,
   useRefusalPlace,
+  useShortage,
   usePostingRights,
   type PostingRights,
 } from "./posting"
@@ -454,8 +455,9 @@ function TransferBlocked(props: {
 }): ReactElement {
   const { object, sections } = props
   const { message, title } = useTexts()
-  const names = useCatalogEntry(object)
-    .tabularSections.filter(({ name }) => sections.has(name))
+  const entry = useCatalogEntry(object)
+  const names = entry.tabularSections
+    .filter(({ name }) => sections.has(name))
     .map((s) => title(`catalog.${object}.${s.name}`, s.title, s.name))
   return createElement(
     Notice,
@@ -463,7 +465,9 @@ function TransferBlocked(props: {
     createElement(
       "span",
       { "data-hint": "transfer-blocked" },
-      `${message("lines.transferBlocked")} ${names.join(", ")}`
+      entry.tabularSections.length === 1
+        ? `${message("lines.transferBlocked")}.`
+        : `${message("lines.transferBlocked")}: ${names.join(", ")}`
     )
   )
 }
@@ -693,6 +697,7 @@ function Status(
           : null) ??
         stateMessageKey(state.label ?? row.state))
   const place = useRefusalPlace(props.object, entry, refusal)
+  const shortage = useShortage(refusal, props.rowScope)
   // Причину каже смуга відмови: назва стану поруч повторила б її.
   const told =
     refusal !== undefined &&
@@ -750,13 +755,8 @@ function Status(
     refusal: said,
     refusalField: refusalField ?? place,
     refusalLead: refusalLead(refusal, draft),
-    refusalDetail:
-      refusal !== undefined && "shortage" in refusal && refusal.shortage
-        ? createElement(ShortageDetail, {
-            shortage: refusal.shortage,
-            rowScope: props.rowScope,
-          })
-        : null,
+    refusalDetail: shortage?.detail,
+    refusalDetailAlone: shortage?.alone,
     tone,
     // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
     dataRefresh:
@@ -769,6 +769,11 @@ function Status(
       key === undefined || told
         ? null
         : createElement("span", null, createElement(Text, { messageKey: key })),
+      createElement(StateNote, {
+        entry,
+        draft,
+        posting: props.posting !== undefined,
+      }),
       props.posting === undefined
         ? null
         : createElement(PostingNote, { entry, draft, rights: props.posting }),
@@ -986,16 +991,14 @@ export function CardScreen(props: {
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const creating = isNew(draft)
-  // Ознаку й момент ховає лише той, хто каже їх рядком «Проведено».
-  const saysPosted = posting !== undefined
   const fields = useMemo(
     () =>
       // Чого створення не пише, на новому записі не показуємо: значення в
       // такого поля ще немає.
-      (saysPosted ? fieldsBesidePosting(entry) : cardFields(entry)).filter(
+      cardFields(entry).filter(
         ({ attribute }) => !creating || attribute.insert
       ),
-    [entry, creating, saysPosted]
+    [entry, creating]
   )
   const question = useExitQuestion({
     atRisk: form.atRisk,
@@ -1181,19 +1184,20 @@ export function CardScreen(props: {
             return createElement(
               Fragment,
               { key: section.name },
-              lines.choice === undefined
-                ? null
-                : createElement(LinesChoiceBar, {
-                    ...{ object, section, choice: lines.choice },
-                    transfer: acts.transfer,
-                    dropped: lines.server?.read
-                      ? lines.server.differences.serverOnly.length
-                      : 0,
-                  }),
               createElement(LinesTable, {
                 object,
                 section,
                 shown: lines,
+                decision:
+                  lines.choice === undefined
+                    ? null
+                    : createElement(LinesChoiceBar, {
+                        ...{ object, section, choice: lines.choice },
+                        transfer: acts.transfer,
+                        dropped: lines.server?.read
+                          ? lines.server.differences.serverOnly.length
+                          : 0,
+                      }),
                 refusalLead: refusalLead(lines.error, draft),
                 rowScope,
                 change,
@@ -1215,6 +1219,9 @@ export function CardScreen(props: {
             rowScope,
           })
         }),
+    posting === undefined || id === undefined || !withFields
+      ? null
+      : createElement(Movements, { object, id, draft }),
     question.asking
       ? createElement(ExitDialog, {
           about: "exit",

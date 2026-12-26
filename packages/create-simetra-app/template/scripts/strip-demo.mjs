@@ -35,7 +35,9 @@ const DEMO_PATHS = [
   "scripts/seed.mjs",
 ]
 
-export const EMPTY_DEMO_CONFIG = `// Демо-об'єктів немає (\`scripts/strip-demo.mjs\`): додайте власні маршрути й
+export const EMPTY_DEMO_CONFIG = `import type { MetadataRef } from "simetra/model"
+
+// Демо-об'єктів немає (\`scripts/strip-demo.mjs\`): додайте власні маршрути й
 // заповніть ці значення за потреби.
 
 /** Стратегія резидентності за об'єктом; решта об'єктів — вікном. */
@@ -44,8 +46,8 @@ export const RESIDENCY: Readonly<Record<string, "full" | "window">> = {}
 /** Куди йде користувач після входу. */
 export const HOME_PATH: string = "/"
 
-/** Посилання шапки. */
-export const NAV_LINKS: readonly { to: string; label: string }[] = []
+/** Посилання шапки; підпис — назва об'єкта мовою застосунку. */
+export const NAV_LINKS: readonly { to: string; object: MetadataRef }[] = []
 `
 
 export const EMPTY_OBJECT_MODULES = `import type { ObjectModule } from "simetra/model"

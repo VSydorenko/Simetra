@@ -228,12 +228,10 @@
      * Слоти списку. Вузький контейнер має рядок із двох ліній тексту: 13.5 і
      * 12 px з висотою рядка 1.45 — це 37 px, у компактні 34 вони не вміщаються,
      * тож його висота стала. Панель: смуга з дією або двома лініями тексту
-     * (36 px) і відступами 4 + 4; у вузькому контейнері дія стоїть під текстом
-     * через 6 px. Запас — 6 і 2 px.
+     * (36 px) і відступами 4 + 4, запас 6 px; довший текст гортається в ній.
      */
     --spacing-row-narrow: 48px;
     --spacing-panel: calc(var(--spacing-control-md) + 14px);
-    --spacing-panel-narrow: calc(var(--spacing-control-md) + 52px);
     --spacing-table-head: 34px;
     --spacing-table-row: 36px;
     --spacing-state: 160px;
@@ -243,6 +241,18 @@
      * Таблиця результату. Ширина колонок стала: шапка й рядки — різні
      * контейнери, а закріплена колонка стоїть на відстані попередніх.
      */
+    /*
+     * Найменша ширина колонки списку за типом значення. Дата, момент і число
+     * вміщаються цілком; текст, довший за колонку, обрізається.
+     */
+    --spacing-column-text: 200px;
+    --spacing-column-choice: 140px;
+    --spacing-column-number: 120px;
+    --spacing-column-date: 110px;
+    --spacing-column-moment: 150px;
+    --spacing-column-flag: 120px;
+    --spacing-column-gap: 20px;
+
     --spacing-result-group: 200px;
     --spacing-result-cell: 150px;
 

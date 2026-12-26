@@ -541,7 +541,7 @@ describe("таблиця рядків — документ на сервері �
       o.c.querySelectorAll("tr[data-server-line] td[data-differs]")
     ).toHaveLength(1)
     expect(o.text('[data-hidden-difference="batch"]')).toBe(
-      `${en["lines.line"]} 1, batch. ${en["lines.yours"]}: 1. ${en["lines.onServer"]}: 2`
+      `${en["lines.line"]} 1, batch. ${en["lines.sideMine"]}: 1; ${en["lines.sideServer"]}: 2`
     )
     expect(o.text('[data-hint="mine-price"]')).toBe(
       `${en["lines.mineDrops"]} 1`
@@ -567,7 +567,7 @@ describe("таблиця рядків — документ на сервері �
     const o = await conflicted()
     expect(
       o.text('[data-region="card-actions"] [data-hint="transfer-blocked"]')
-    ).toBe(`${en["lines.transferBlocked"]} lines`)
+    ).toBe(`${en["lines.transferBlocked"]}.`)
   })
 
   it("«Перенести» недоступне: натиск рядків не чіпає і нічого не шле", async () => {

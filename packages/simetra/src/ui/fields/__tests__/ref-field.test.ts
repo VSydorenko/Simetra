@@ -161,7 +161,9 @@ async function mount(options: Options = {}) {
     reset?: () => void
   } = {}
   function Host() {
-    const [value, setValue] = useState<unknown>(options.value ?? null)
+    const [value, setValue] = useState<unknown>(
+      "value" in options ? options.value : null
+    )
     const [refusal, setRefusal] = useState<string>()
     host.reset = () => setRefusal(undefined)
     const [rowScope, setRowScope] = useState(
@@ -468,6 +470,38 @@ describe("RefField — choosing", () => {
     await flush()
     expect(refusal()).toBeUndefined()
     expect(o.input.value).toBe(shown)
+  })
+
+  it.each<[string, (o: Mounted) => Promise<void>]>([
+    ["Escape", (o) => press(o, "Escape")],
+    [
+      "the erased text",
+      async (o) => {
+        act(() => o.input.focus())
+        await type(o, "")
+        await goOn()
+      },
+    ],
+  ])("%s takes the refusal of a field never filled away", async (_, answer) => {
+    // У новому записі поля без типового значення немає зовсім.
+    const o = await mount({ value: undefined, target: client(UNSCOPED) })
+    await type(o, "Al")
+    await goOn()
+    expect(refusal()).toBe("ref-not-chosen")
+    await answer(o)
+    await flush()
+    expect(refusal()).toBeUndefined()
+    expect(o.changes.at(-1)).toBeNull()
+  })
+
+  it("Enter with a typed text submits no form around the field", async () => {
+    const o = await mount({ value: key(3), target: client(UNSCOPED) })
+    await type(o, "Al")
+    let allowed = true
+    await act(async () => {
+      allowed = fireEvent.keyDown(o.input, { key: "Enter" })
+    })
+    expect(allowed).toBe(false)
   })
 
   it("erased text clears a column that takes an empty value", async () => {

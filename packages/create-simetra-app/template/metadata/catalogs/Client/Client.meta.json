@@ -7,6 +7,7 @@
   "kindLabel": "client",
   "scope": "none",
   "title": {
+    "uk": "Клієнти",
     "en": "Clients"
   },
   "ownership": ["owner"],
@@ -16,6 +17,7 @@
       "name": "country",
       "physicalName": "country_id",
       "title": {
+        "uk": "Країна",
         "en": "Country"
       },
       "type": "Ref",
@@ -29,6 +31,7 @@
       "name": "owner",
       "physicalName": "owner_id",
       "title": {
+        "uk": "Власник",
         "en": "Owner"
       },
       "type": "Ref",
@@ -44,6 +47,7 @@
       "name": "contacts",
       "physicalName": "client_contacts",
       "title": {
+        "uk": "Контакти",
         "en": "Contacts"
       },
       "attributes": [
@@ -52,6 +56,7 @@
           "name": "name",
           "physicalName": "name",
           "title": {
+            "uk": "Ім'я",
             "en": "Name"
           },
           "type": "String",
@@ -62,6 +67,7 @@
           "name": "phone",
           "physicalName": "phone",
           "title": {
+            "uk": "Телефон",
             "en": "Phone"
           },
           "type": "String",
@@ -103,6 +109,7 @@
             {
               "type": "tab",
               "title": {
+                "uk": "Контакти",
                 "en": "Contacts"
               },
               "children": [
@@ -142,6 +149,7 @@
         "standard": "create",
         "placement": "bar",
         "title": {
+          "uk": "Новий клієнт",
           "en": "New client"
         },
         "icon": "plus"
