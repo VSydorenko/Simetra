@@ -33,7 +33,12 @@ function card(id: string, kept = true) {
     return createElement(
       "div",
       { ref: root },
-      createElement("input", { name: "title" })
+      createElement("button", null, "Lines"),
+      createElement(
+        "div",
+        { className: "simetra-tabs__panel" },
+        createElement("input", { name: "title" })
+      )
     )
   }
   const inside = createElement(Card)
@@ -103,6 +108,31 @@ it("людина вже стоїть у полі до гідратації — �
     root.querySelector("input")!.focus()
   )
   expect(after.open).toBe("main")
+  // Натиск на саму вкладку до гідратації пропав: поля він не тримає.
+  const pressed = await hydrated("1", (root) =>
+    root.querySelector("button")!.focus()
+  )
+  expect(pressed.open).toBe("lines")
+})
+
+it("«Основне» місця в пам'яті не займає, а запис, до якого вертаються, не випадає", () => {
+  const visit = (id: string, tab?: string) => {
+    const one = card(id)
+    render(one.element)
+    const open = one.open()
+    if (tab !== undefined) one.choose(tab)
+    cleanup()
+    return open
+  }
+  visit("a", "lines")
+  for (let n = 0; n < 25; n++) visit(`main ${n}`, "main")
+  expect(visit("a")).toBe("lines")
+  for (let n = 0; n < 15; n++) visit(`x${n}`, "lines")
+  expect(visit("a")).toBe("lines")
+  for (let n = 0; n < 15; n++) visit(`y${n}`, "lines")
+  expect(visit("a")).toBe("lines")
+  visit("a", "main")
+  expect(visit("a")).toBe("main")
 })
 
 it("збережений новий запис пам'ятає вкладку своєї форми", () => {

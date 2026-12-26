@@ -514,7 +514,7 @@ it("область рядків — за вмістом і лише частин
   expect([still.style.height, still.style.minHeight]).toEqual(["", height(3)])
 })
 
-it("картка пам'ятає вкладку свого запису; «Основне» — теж вибір", async () => {
+it("картка пам'ятає вкладку свого запису; «Основне» її забуває", async () => {
   const elements = [TITLE, NOTES, list(602, plan, 521)]
   const again = (id = K) => {
     cleanup()
@@ -548,7 +548,17 @@ it("запам'ятованої вкладки вже немає — відкр�
 })
 
 it("доки права читаються, запам'ятована вкладка чекає: рядків не читає, іншої не відкриває", async () => {
-  const elements = [TITLE, NOTES, list(602, plan, 521)]
+  // Другий список — на оголошеній вкладці: чекає вона, а не він сам.
+  const declared: CatalogFormElement = {
+    ...{ type: "tabs", id: uuid(620), movable: true },
+    children: [
+      {
+        ...{ type: "tab", id: uuid(621), title: { en: "Own" }, movable: true },
+        children: [list(602, plan, 521)],
+      },
+    ],
+  }
+  const elements = [TITLE, NOTES, declared]
   await (await opened(elements)).go("Notes")
   cleanup()
   // Знімка прав немає, а картку вже прочитано: сервер відмовляє саме в ньому.
@@ -577,6 +587,12 @@ it("доки права читаються, запам'ятована вклад
   const chosen = await opened(elements, undefined, fail)
   await chosen.go(en["card.main"])
   await answered(chosen)
-  expect(chosen.tabs()).toEqual([en["card.main"], "Notes", "Plans"])
+  expect(chosen.tabs()).toEqual([en["card.main"], "Notes", "Own"])
   expect(chosen.active()).toBe(en["card.main"])
+
+  await chosen.go("Own")
+  cleanup()
+  const own = await opened(elements, undefined, fail)
+  expect(own.tabs()).toEqual([en["card.main"], "Own"])
+  expect(own.active()).toBe("Own")
 })

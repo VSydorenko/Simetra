@@ -100,7 +100,7 @@ const scopePart = (selected: SelectedScope): string => {
 /**
  * One value of the interface state and its setter, as `useState` gives them. The
  * value belongs to the signed-in user and lives in this browser; another tab
- * sees a change at once. The lists of records are kept for each selected scope. Throws `TypeError` `ui.device-setting-unknown` for a key
+ * sees a change at once. `openPages` and `recentRecords` are kept for each selected scope. Throws `TypeError` `ui.device-setting-unknown` for a key
  * out of the table.
  */
 export function useDeviceSetting<K extends DeviceSettingKey>(

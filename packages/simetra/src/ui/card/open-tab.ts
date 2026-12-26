@@ -43,12 +43,13 @@ export function useOpenTab(
   }
   const keep = (tab: string) => {
     if (id === undefined) return
-    setKept((all) =>
-      [
-        { object, key: id, tab },
-        ...all.filter((one) => one.object !== object || one.key !== id),
-      ].slice(0, RECORDS_MAX)
-    )
+    setKept((all) => {
+      const rest = all.filter((one) => one.object !== object || one.key !== id)
+      // Перша вкладка відкрилась би й без пам'яті, а місце забрала б в іншої.
+      return tab === MAIN_TAB
+        ? rest
+        : [{ object, key: id, tab }, ...rest].slice(0, RECORDS_MAX)
+    })
   }
   // Сервер пам'яті пристрою не має, тож гідратована картка бере її тут, один
   // раз: далі вкладку вибирає людина, а не інша вкладка браузера.
@@ -60,11 +61,14 @@ export function useOpenTab(
   useLayoutEffect(() => {
     if (!hydrated) return
     if (left !== undefined) return keep(left)
+    if (remembered === undefined) return
+    // Запис, до якого вертаються, з пам'яті не випадає.
+    keep(remembered)
     // Людина встигла стати в полі ще до гідратації: лишається, де працює.
     const active = document.activeElement
     if (
-      remembered !== undefined &&
-      (active === card.current || !card.current?.contains(active))
+      !card.current?.contains(active) ||
+      active?.closest(".simetra-tabs__panel") == null
     )
       setOpen(remembered)
   }, [hydrated])
