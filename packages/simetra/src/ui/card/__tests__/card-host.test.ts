@@ -118,6 +118,8 @@ async function opened(
     objects?: ClientCatalog["objects"]
     limits?: TestRuntimeInit["limits"]
     lines?: Parameters<FakeSource["setLines"]>[3]
+    /** The card is the page, not an embedded host. */
+    page?: boolean
     /** Mounts the bare hook instead of the host, to call its functions. */
     probe?: boolean
     /** Runs over the live runtime before the card is mounted. */
@@ -222,7 +224,13 @@ async function opened(
                 { fallback: null },
                 options.probe === true
                   ? createElement(OwnedProbe, { id })
-                  : createElement(CardHost, { object, id }),
+                  : createElement(CardHost, {
+                      object,
+                      id,
+                      ...(options.page === undefined
+                        ? {}
+                        : { page: options.page }),
+                    }),
                 createElement(Sibling, { id })
               )
             )
@@ -1615,8 +1623,13 @@ describe("картка — закриття, сховування, несумі�
     expect(button(o.c, "action.save")).toBeUndefined()
   })
 
-  it("removed: єдина дія «До списку» відкриває список, у DOM немає значень, сторож не питає", async () => {
+  it("вбудована картка шляху до списку не дає: вихід каже той, хто її вбудував", async () => {
     const o = await opened()
+    expect(button(o.c, "action.openList")).toBeUndefined()
+  })
+
+  it("removed: єдина дія «До списку» відкриває список, у DOM немає значень, сторож не питає", async () => {
+    const o = await opened({ page: true })
     // Контроль: до видалення значення видно, а з правкою вихід сторож тримає
     for (const value of ["t1", "body 1"])
       expect(card(o.c).outerHTML).toContain(value)
