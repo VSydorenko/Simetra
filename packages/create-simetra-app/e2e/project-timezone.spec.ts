@@ -12,6 +12,7 @@ test.use({ moment: true })
 const BROWSER_ZONE = "America/New_York"
 const SAVE = /Save|Зберегти/
 const CANCEL = /Cancel|Скасувати/
+const DISCARD = /^(Discard|Відкинути)$/
 
 const card = (id: string) => `/clients/${id}`
 const due = (page: Page) => page.locator('input[data-field="dueAt"]')
@@ -227,6 +228,8 @@ test("a cleared month of a saved date writes nothing and erases nothing", async 
     await page.keyboard.press("Backspace")
     await expect(refusal(page)).toBeVisible()
     await page.getByRole("button", { name: CANCEL }).click()
+    // Картка питає, перш ніж скинути введене
+    await page.getByRole("button", { name: DISCARD }).click()
     await expect(due(page)).toHaveValue("2026-12-31T23:30")
     await expect(refusal(page)).toHaveCount(0)
     expect((await stored(app, id)).due).toBe("2026-12-31T21:30:00.000Z")
@@ -285,6 +288,8 @@ test("a partly typed empty date is refused, not saved as empty", async ({
 
     // Без клавіші відмову дає втрата фокуса: ще до натискання «Зберегти»
     await page.getByRole("button", { name: CANCEL }).click()
+    // Картка питає, перш ніж скинути введене
+    await page.getByRole("button", { name: DISCARD }).click()
     await expect(refusal(page)).toHaveCount(0)
     expect(await badInput(page)).toBe(false)
     await description(page).fill("B-only 2 edited")
