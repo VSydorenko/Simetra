@@ -77,6 +77,7 @@ async function build(patch: (input: Input) => Input = (i) => i) {
         rights: model.contracts.rights,
         physical: model.physical,
         objects: model.objects,
+        folders: model.folders,
         attributeCase,
         owners: ownerGraphOf(model.objects, model.project.defaultSchema),
         scopeRootIds: new Set(

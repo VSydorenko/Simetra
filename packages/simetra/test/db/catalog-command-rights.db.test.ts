@@ -12,6 +12,7 @@ import {
   TICKET_TABLE,
   TICKET_WRITER_ID,
   commandCoreLayer,
+  ticketTree,
   compileRights,
   policyDomain,
   writeRoles,
@@ -201,7 +202,12 @@ describe("catalog command core: rights check ≡ RLS", () => {
 
   beforeAll(async () => {
     const result = await compileRights(
-      policyDomain(writeRoles(), commandCoreLayer(), profileLayer())
+      policyDomain(
+        writeRoles(),
+        commandCoreLayer(),
+        ticketTree(),
+        profileLayer()
+      )
     )
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()

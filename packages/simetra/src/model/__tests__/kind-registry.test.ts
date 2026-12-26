@@ -1334,6 +1334,21 @@ describe("catalog role languages", () => {
     }
   })
 
+  it("keeps the folder flag out of the update of any catalog with folders", () => {
+    const fixed = (obj: Record<string, unknown>) =>
+      KIND_REGISTRY.Catalog.fixedColumns!({ ...obj })
+    const folders = { hierarchyType: "FoldersAndItems" }
+    expect(fixed({ ...plain, ...folders })).toEqual({
+      insert: [],
+      update: ["isFolder"],
+    })
+    expect(fixed({ ...languages, ...folders })).toEqual({
+      insert: ["isPrimary", "state", "deletionMark"],
+      update: ["isPrimary", "code", "deletionMark", "isFolder"],
+    })
+    expect(fixed({ ...plain, hierarchyType: "ItemsOnly" })).toBeUndefined()
+  })
+
   it("gives read, create and update without markDeletion and delete", () => {
     expect(KIND_REGISTRY.Catalog.actions(languages).map((a) => a.name)).toEqual(
       ["read", "create", "update"]

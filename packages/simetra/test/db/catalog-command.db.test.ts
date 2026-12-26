@@ -19,6 +19,7 @@ import {
   adminRoles,
   authorCarrier,
   commandCoreLayer,
+  ticketTree,
   compileRights,
   noteOwnCreator,
   policyDomain,
@@ -109,6 +110,7 @@ describe("catalog command core", () => {
           writeRoles(),
           adminRoles(),
           commandCoreLayer(),
+          ticketTree(),
           ticketNoticeHandler().layer,
           profileLayer()
         ),
@@ -615,10 +617,10 @@ describe("catalog command core", () => {
       () =>
         run({
           user: "tw",
-          item: newTicket({ is_folder: "maybe" }),
+          item: newTicket({ watchers: "maybe" }),
           version: null,
         }),
-      async () => INVALID("is_folder"),
+      async () => INVALID("watchers"),
     ],
     // Позначка видалення
     [

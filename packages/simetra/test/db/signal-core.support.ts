@@ -20,6 +20,7 @@ import {
   TICKET_TABLE,
   adminRoles,
   commandCoreLayer,
+  ticketTree,
   compileRights,
   policyDomain,
   tenantSelfService,
@@ -269,6 +270,7 @@ export function defineSignalCoreCases(): void {
           writeRoles(),
           adminRoles(),
           commandCoreLayer(),
+          ticketTree(),
           profileLayer()
         )
       )

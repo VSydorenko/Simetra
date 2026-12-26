@@ -838,7 +838,15 @@ export const catalogKind: KindDefinition = {
   provisioned: (obj) => roleOf(obj).provisioned === true,
   requiredScope: (obj) => roleOf(obj).requiredScope,
   codeForm: (obj) => roleOf(obj).codeForm,
-  fixedColumns: (obj) => roleOf(obj).fixedColumns,
+  fixedColumns(obj) {
+    const role = roleOf(obj).fixedColumns
+    if ((obj as Catalog).hierarchyType !== "FoldersAndItems") return role
+    // Група чи елемент — вибір під час створення.
+    return {
+      insert: role?.insert ?? [],
+      update: [...(role?.update ?? []), "isFolder"],
+    }
+  },
   roleOwnership: (obj) => roleOf(obj).ownership,
   roleExtents: (obj) => roleOf(obj).extents,
   closedToAct: (obj) => roleOf(obj).closedToAct === true,

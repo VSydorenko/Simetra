@@ -1184,8 +1184,15 @@ export async function runStages(
   // (`docs/architecture/write-core.md` «Ієрархія»). Контракти ядра — рівно той
   // набір, з якого генерується SQL: без функцій прав ядра немає, тож і каталог
   // рантайму не обіцяє жодної команди.
+  const folders = folderContracts(
+    stage1.objects,
+    physical,
+    stage3.elementChecks,
+    stage1.project.naming.attributeCase
+  )
   const catalogCommands = rightsFunctions
     ? catalogCommandContracts({
+        folders,
         access,
         rights,
         physical,
@@ -1564,12 +1571,7 @@ export async function runStages(
     physical,
     sqlUnits,
     catalogCommands,
-    folders: folderContracts(
-      stage1.objects,
-      physical,
-      stage3.elementChecks,
-      stage1.project.naming.attributeCase
-    ),
+    folders,
     numberings,
     checkColumns: [...stage3.checkColumns, ...embedded.checkColumns],
     copyColumns: new Map(

@@ -101,6 +101,15 @@ const PHASE_REFUSALS = [
   E.principalOwnSessionKey,
 ] as const
 
+// Правила групи довідника: `MESSAGE` — публічна причина. Решту їхніх відмов дає
+// `CHECK` і `23502`, які мають свої гілки.
+const FOLDER_RULES = [
+  E.folderFixed,
+  E.folderParent,
+  E.folderLines,
+  E.folderAttribute,
+] as const
+
 /** Таблиця каталогу: основна об'єкта чи ТЧ (тоді шляхи — `<ТЧ>.<реквізит>`). */
 interface Table {
   object: RuntimeObject
@@ -337,6 +346,32 @@ export function mapDatabaseError(
   for (const refusal of [E.posted, E.notPosted, E.deletionMarked]) {
     if (code === refusal.errcode && message === refusal.message) {
       return { code: "command.invalid", reason: refusal.reason }
+    }
+  }
+  // Правила групи довідника: той самий `P0001`, тож лише за парою. Чого каталог
+  // не знає (чужі `TABLE` і `COLUMN` з SQL застосунку), те лишається без шляху.
+  for (const rule of FOLDER_RULES) {
+    if (code === rule.errcode && message === rule.message) {
+      const table = tableOf(catalog, phase, error.table)
+      // Рядки групи — вада ТЧ, а не колонки власника в ній.
+      const path =
+        table === undefined || error.column === undefined
+          ? undefined
+          : rule === E.folderLines
+            ? table.prefix.slice(0, -1) || undefined
+            : pathOf(table, error.column)
+      const refusal = {
+        code: "command.invalid" as const,
+        reason: rule.message,
+      }
+      return path === undefined
+        ? refusal
+        : {
+            ...refusal,
+            path,
+            pathKind: "attribute",
+            object: refOf(table!.object),
+          }
     }
   }
   switch (code) {

@@ -35,6 +35,7 @@ import {
   type TableRightsContract,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
+import type { FolderContract } from "../folders"
 import { carrierLinks, type CarrierLink } from "../rights/carrier-units"
 import { isUsers } from "../rights/facts"
 import { generatedTableFunctionName } from "../rights/generated-names"
@@ -143,6 +144,8 @@ export interface CatalogCommandContract {
     requiredHeader: ReturnType<typeof requiredOnPostHeader>
     requiredSections: ReturnType<typeof requiredOnPostSections>
   }
+  /** Лише довідник з групами: чого група не має, а елемент мусить мати. */
+  folders?: Pick<FolderContract, "folder" | "attributes">
   /** `lockAlways` — обробник `beforeWrite` може присвоїти батька (спека П4 §6.6). */
   hierarchy?: { parent: string; lockAlways: boolean }
 }
@@ -239,6 +242,7 @@ export function catalogCommandContracts(input: {
   rights: readonly RightsContract[]
   physical: PhysicalSnapshot
   objects: readonly ParsedObject[]
+  folders: readonly FolderContract[]
   attributeCase: AttributeCase
   /** Замикання `owners` проєкту — одне для всіх контрактів. */
   owners: OwnerGraph
@@ -315,6 +319,7 @@ export function catalogCommandContracts(input: {
       // «Системні об'єкти прав»). Ключ — серед колонок вставки, тож порожній
       // список — лише запобіжник.
       const { createRoot, ...rest } = found
+      const folders = input.folders.find((f) => f.objectId === access.objectId)
       const actions: CatalogCommandContract["actions"] =
         createRoot === undefined || createKeys.length === 0
           ? rest
@@ -427,6 +432,14 @@ export function catalogCommandContracts(input: {
                 },
               }
             : {}),
+          ...(folders === undefined
+            ? {}
+            : {
+                folders: {
+                  folder: folders.folder,
+                  attributes: folders.attributes,
+                },
+              }),
           ...(parent === undefined
             ? {}
             : {

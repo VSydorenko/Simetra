@@ -66,6 +66,7 @@ function contractsOf(
     rights,
     physical: model.physical,
     objects: model.objects,
+    folders: model.folders,
     attributeCase: model.project.naming.attributeCase,
     owners: ownerGraphOf(model.objects, model.project.defaultSchema),
     scopeRootIds: new Set(
@@ -610,6 +611,7 @@ describe("обидва стилі: контракт за origin, не за ім�
     expect(model.project.naming.attributeCase).toBe(attributeCase)
     const ticket = contractOf(contractsOf(model), "ticket")
     const [section] = ticket.tabularSections
+    // `is_folder` — лише у вставці: група чи елемент — вибір під час створення
     expect({
       grant: grantOf(model, "ticket"),
       createKeys: ticket.createKeys,
@@ -642,7 +644,6 @@ describe("обидва стилі: контракт за origin, не за ім�
           "description",
           "deletion_mark",
           "parent_id",
-          "is_folder",
           "assignee_id",
           "region_id",
           "project_id",
@@ -672,7 +673,6 @@ describe("обидва стилі: контракт за origin, не за ім�
         "code",
         "description",
         "parent_id",
-        "is_folder",
         "assignee_id",
         "region_id",
         "project_id",

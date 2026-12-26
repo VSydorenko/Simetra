@@ -8,6 +8,7 @@ import {
   TICKET_FILE,
   adminRoles,
   commandCoreLayer,
+  ticketTree,
   compileRights,
   policyDomain,
   writeRoles,
@@ -45,6 +46,7 @@ function files(): Map<string, string> {
     writeRoles(),
     adminRoles(),
     commandCoreLayer(),
+    ticketTree(),
     profileLayer(),
     { [ORG_ASSIGNMENTS_FILE]: { attributes: fields(["l", "o", "n"], 98800) } }
   )

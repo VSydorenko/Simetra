@@ -19,6 +19,7 @@ import {
   TICKET_TARGETS_READER_ID,
   TICKET_WRITER_ID,
   commandCoreLayer,
+  ticketTree,
   policyDomain,
   profileLayer,
   ticketMoveToHandler,
@@ -253,6 +254,7 @@ describe("catalog command core: concurrency and hierarchy", () => {
           policyDomain(
             writeRoles(),
             commandCoreLayer(),
+            ticketTree(),
             handler.layer,
             profileLayer()
           ),
@@ -489,6 +491,7 @@ describe("catalog command core: concurrency and hierarchy", () => {
           policyDomain(
             writeRoles(),
             commandCoreLayer(),
+            ticketTree(),
             derived.layer,
             profileLayer()
           ),
@@ -595,7 +598,14 @@ describe("catalog command core: concurrency and hierarchy", () => {
   // advisory-замок ієрархії першими й серіалізувалися б і під `FOR UPDATE`
   it("does not deadlock on mutually new references", async () => {
     const model = await compiled(
-      compile(policyDomain(writeRoles(), commandCoreLayer(), profileLayer()))
+      compile(
+        policyDomain(
+          writeRoles(),
+          commandCoreLayer(),
+          ticketTree(),
+          profileLayer()
+        )
+      )
     )
     await withCommandTarget(model, async (url, owner, actor) => {
       const t = await seedTickets(owner, actor, [
@@ -667,7 +677,14 @@ describe("catalog command core: concurrency and hierarchy", () => {
   // посилання носія: рядок носія ядро читає ще до `UPDATE`.
   it("refuses a save whose right is revoked before the tabular lock", async () => {
     const model = await compiled(
-      compile(policyDomain(writeRoles(), commandCoreLayer(), profileLayer()))
+      compile(
+        policyDomain(
+          writeRoles(),
+          commandCoreLayer(),
+          ticketTree(),
+          profileLayer()
+        )
+      )
     )
     await withCommandTarget(model, async (url, owner) => {
       const save = async (linesOf: (line: string) => { id: string }[]) => {
@@ -788,13 +805,19 @@ describe("catalog command core: concurrency and hierarchy", () => {
     const editor = "00000000-0000-4000-8000-000000009981"
     const model = await compiled(
       compile(
-        policyDomain(writeRoles(), commandCoreLayer(), profileLayer(), {
-          [ROLE_FILE("UsersEditor")]: role(editor, "UsersEditor", "global", {
-            grants: [
-              grant(objects(["Catalog", "Users"]), ["read", "update"], "any"),
-            ],
-          }),
-        })
+        policyDomain(
+          writeRoles(),
+          commandCoreLayer(),
+          ticketTree(),
+          profileLayer(),
+          {
+            [ROLE_FILE("UsersEditor")]: role(editor, "UsersEditor", "global", {
+              grants: [
+                grant(objects(["Catalog", "Users"]), ["read", "update"], "any"),
+              ],
+            }),
+          }
+        )
       )
     )
     await withCommandTarget(model, async (url, owner, actor) => {
