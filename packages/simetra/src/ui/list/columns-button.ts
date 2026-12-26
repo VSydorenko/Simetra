@@ -30,7 +30,7 @@ export interface ColumnsButtonProps {
   edit: ListChoice["edit"]
   /** The id of the text that says why the button is disabled. */
   reasonId: string
-  /** Whether the list shows two columns only, one under the other. */
+  /** Whether the list shows two lines of text, with the state on the right. */
   isNarrow(): boolean
 }
 

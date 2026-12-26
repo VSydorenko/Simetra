@@ -22,7 +22,11 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
-import { pressEscape, settleFocus } from "../../__tests__/dialog.support"
+import {
+  newPress,
+  pressEscape,
+  settleFocus,
+} from "../../__tests__/dialog.support"
 import { HostWindow } from "../../card/host-window"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
@@ -44,6 +48,7 @@ beforeAll(() => {
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
+  newPress()
   for (const runtime of runtimes.splice(0)) runtime.dispose()
 })
 const flush = () => act(async () => void (await settle()))
@@ -91,6 +96,7 @@ async function opened(
   const openCard = vi.fn()
   const newCard = vi.fn()
   const holder = createRuntimeHolder(made.runtime)
+  let leaving = false
   const tree = (children?: ReactNode) =>
     createElement(
       MessagesProvider,
@@ -111,7 +117,7 @@ async function opened(
                 newCard: () => (options.route === false ? undefined : newCard),
                 useExitGuard: () => {},
                 leave: (proceed: () => void) => proceed(),
-                useLeaving: () => false,
+                useLeaving: () => leaving,
               },
             },
             createElement(
@@ -156,6 +162,11 @@ async function opened(
     input: () => c.querySelector<HTMLInputElement>('[role="search"] input')!,
     create: () => c.querySelector<HTMLElement>('[data-action="create"]'),
     over: (children: ReactNode) => view.rerender(tree(children)),
+    /** Сторінку покидають, або «Назад» її повернуло. */
+    leaving(next: boolean) {
+      leaving = next
+      view.rerender(tree())
+    },
   }
 }
 
@@ -304,6 +315,32 @@ describe("вікно вибору", () => {
     await settleFocus()
     act(pressEscape)
     expect(o.onClose).toHaveBeenCalledOnce()
+  })
+
+  it("сторінку покидають — список натисків не бере; «Назад» вертає живий", async () => {
+    const o = await opened({ beside: true })
+    const inert = () => o.row(1).closest("[inert]")
+    expect(inert()).toBeNull()
+    o.leaving(true)
+    expect(inert()).not.toBeNull()
+    expect(o.create()!.closest("[inert]")).not.toBeNull()
+    // Живий регіон стану й «Закрити» — поза міткою, список поза вікном теж.
+    expect(o.status().closest("[inert]")).toBeNull()
+    const grids = [...document.querySelectorAll('[role="grid"]')]
+    expect(
+      grids.map((one) => [o.c.contains(one), one.closest("[inert]") !== null])
+    ).toEqual([
+      [false, false],
+      [true, true],
+    ])
+    // `fireEvent` натискає й під `inert`: рядок мовчить і тоді.
+    act(() => void fireEvent.click(o.row(1)))
+    act(() => void fireEvent.keyDown(o.row(1), { key: "Enter" }))
+    expect(o.onPick).not.toHaveBeenCalled()
+    o.leaving(false)
+    expect(inert()).toBeNull()
+    act(() => void fireEvent.click(o.row(1)))
+    expect(o.onPick.mock.calls).toEqual([[key(1)]])
   })
 
   it("назва вікна — назва об'єкта", async () => {

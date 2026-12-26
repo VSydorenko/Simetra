@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type MouseEvent,
   type ReactElement,
   type UIEvent,
 } from "react"
@@ -22,6 +21,7 @@ import {
   type Filter,
   type OrderBy,
 } from "simetra/model"
+import { useBlockedInput } from "../block-input"
 import {
   PageTitle,
   useTimeZone,
@@ -29,6 +29,7 @@ import {
   useCatalogIndex,
 } from "../catalog"
 import {
+  EnumText,
   HostFieldView,
   headerColumns,
   includedTarget,
@@ -363,9 +364,13 @@ export function ListRow(props: ListRowProps): ReactElement {
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
-  // Вузький рядок показує дві перші колонки. Закреслення несе назва рядка, а
-  // коли її серед них немає — перша: інакше його не було б видно.
-  const visible = props.columns.slice(0, 2)
+  // Вузький рядок показує дві перші колонки. Перелік із тонами — стан запису,
+  // тож стоїть праворуч серед ознак; єдина колонка лишається: рядок без назви
+  // нічого не каже. Закреслення несе назва рядка, а коли її серед двох немає —
+  // перша: інакше його не було б видно.
+  const toned =
+    props.columns.length < 2 ? undefined : props.columns.find(hasTones)
+  const visible = props.columns.filter((column) => column !== toned).slice(0, 2)
   const bearer = visible.find((column) => column === props.lead) ?? visible[0]
   const flags = props.flags ?? []
   const lookOf = (name: string): RecordMark | undefined => {
@@ -386,6 +391,28 @@ export function ListRow(props: ListRowProps): ReactElement {
       ? []
       : [{ name, look }]
   })
+  const tonedValue = toned && row.values[toned.name]
+  const tonedUnknown =
+    toned !== undefined && isUnknownValue(row.values, toned.name)
+  const states = [
+    ...marks.map(({ name, look }) =>
+      createElement(MarkText, { key: name, ...look })
+    ),
+    ...(toned === undefined ||
+    (!tonedUnknown && (tonedValue === null || tonedValue === undefined))
+      ? []
+      : [
+          createElement(
+            "span",
+            { key: "value" },
+            createElement(EnumText, {
+              attribute: toned.attribute,
+              value: tonedValue,
+              unknown: tonedUnknown,
+            })
+          ),
+        ]),
+  ]
   const isFlag = (name: string) =>
     name === props.mark || flags.some((one) => one.name === name)
   // Звичайний стан місця для ока не займає: «Ні» чує лише диктор.
@@ -408,12 +435,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       tabIndex: 0,
       className: "simetra-list__row",
       "data-marked": marked ? "" : undefined,
-      onClick: (event: MouseEvent) => {
-        // Другий натиск подвійного, що відкрив вікно вибору, припадає вже на
-        // рядок: людина його не вибирала.
-        if (props.selected !== undefined && event.detail > 1) return
-        open(event)
-      },
+      onClick: open,
       onKeyDown: (event: KeyboardEvent) => {
         if (event.key === "Enter") open(event)
       },
@@ -438,6 +460,10 @@ export function ListRow(props: ListRowProps): ReactElement {
           role: "gridcell",
           ...cellProps(column, column === props.lead),
           "data-bearer": column === bearer ? "" : undefined,
+          // Лінія вузького рядка; решту колонок він ховає.
+          "data-line": visible.includes(column)
+            ? visible.indexOf(column) + 1
+            : undefined,
         },
         marked && column === bearer
           ? createElement(
@@ -464,15 +490,9 @@ export function ListRow(props: ListRowProps): ReactElement {
       errorCode: row.state === "failed" ? row.mutation.error.code : undefined,
       stale: row.stale,
       marks:
-        marks.length === 0
+        states.length === 0
           ? null
-          : createElement(
-              "span",
-              { className: "simetra-list__marks" },
-              marks.map(({ name, look }) =>
-                createElement(MarkText, { key: name, ...look })
-              )
-            ),
+          : createElement("span", { className: "simetra-list__marks" }, states),
     })
   )
 }
@@ -484,6 +504,11 @@ const cellProps = (column: FieldColumn, lead: boolean) => ({
   "data-lead": lead ? "" : undefined,
   style: { flexBasis: columnWidth(column) },
 })
+
+/** The enumeration of the column gives a tone to a value of its own. */
+const hasTones = ({ attribute }: FieldColumn): boolean =>
+  attribute.array !== true &&
+  attribute.enumValues?.some(({ tone }) => tone !== undefined) === true
 
 /** The column that names a row: the presentation, else the first one. */
 const leadColumn = (
@@ -723,7 +748,13 @@ function ListScreen(
         : navigation.openCard(object, key),
     [navigation, object]
   )
+  // Вибране тепер зникло б разом із документом і без питання.
+  const leaving = navigation.useLeaving() && pick !== undefined
+  const root = useRef<HTMLDivElement | null>(null)
+  useBlockedInput(root, leaving)
   const pickRow = (key: string) => {
+    // Рядок міг мати фокус: до наступного кадру клавіша ще дійде.
+    if (leaving) return
     // Рядок показаного вигляду: його людина й натиснула.
     const row = latest.current.rows.find((one) => one.key === key)
     if (pick === undefined || row === undefined) return
@@ -923,6 +954,7 @@ function ListScreen(
   return createElement(
     "div",
     {
+      ref: root,
       "data-region": "list",
       "data-object": object,
       className: fillsHeight

@@ -140,7 +140,8 @@ export const en = {
   "action.filter": "Filter",
   "action.columns": "Columns",
   "columns.usual": "Usual columns",
-  "columns.narrow": "A narrow screen shows the first two.",
+  "columns.narrow":
+    "A narrow screen shows the first two; a column with a coloured dot stands on the right.",
   "columns.up": "Move up",
   "columns.down": "Move down",
   "columns.notSaved": "The choice of columns is not saved.",
@@ -465,7 +466,8 @@ export const uk: Record<MessageKey, string> = {
   "action.filter": "Відбір",
   "action.columns": "Колонки",
   "columns.usual": "Типові колонки",
-  "columns.narrow": "На вузькому екрані видно дві перші.",
+  "columns.narrow":
+    "На вузькому екрані видно дві перші, а колонка з кольоровою крапкою стоїть праворуч.",
   "columns.up": "Вище",
   "columns.down": "Нижче",
   "columns.notSaved": "Вибір колонок не збережено.",
