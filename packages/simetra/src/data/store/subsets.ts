@@ -269,6 +269,11 @@ export interface Subset extends ReaderTarget, HeldView {
    * subset until the first subscription or `endHydration` (`client-data.md` «SSR-гідратація»).
    */
   hydrated: boolean
+  /**
+   * A card shown from the store without its own read, so nobody has asked the
+   * server for its `include` targets. A hydrated card was read on the server.
+   */
+  shownFromStore: boolean
   /** The standing `error` is the one of a page: only such one a page success lifts. */
   errorOfPage: boolean
 }
@@ -1340,6 +1345,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    * one without a row (deleted, or the reader has no right) must not ask again.
    */
   const lacksTarget = (s: Subset, values: Values): boolean =>
+    s.shownFromStore &&
     s.targetState.gen === 0 &&
     [...includeKeys(s.form.include, [values])].some(([name, keys]) =>
       keys.some((key) => s.included.get(name)?.has(key) !== true)
@@ -1602,6 +1608,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         (scope) => {
           s.owned = diffOwn(ops, scope, s.form.object, s.owned, [spec.key])
           ownStoredTargets(scope, s)
+          s.shownFromStore = true
           s.loaded = true
           s.status = "ready"
           // Власний строк — із миті показу: тримач рядка може піти чи не
@@ -1819,6 +1826,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         checkHeld: false,
         purged: false,
         hydrated: false,
+        shownFromStore: false,
         errorOfPage: false,
         headerState: undefined,
         answerRejected: false,
