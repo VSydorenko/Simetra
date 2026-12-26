@@ -28,7 +28,7 @@ import {
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
-import { SelectedScopeProvider } from "../../selected-scope"
+import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
 import { Palette, type PaletteObject } from "../palette"
 
 // Правила палітри, від яких залежать чужі дані, зайві запити й «не той запис».
@@ -81,14 +81,17 @@ const pause = async () => {
   await flush()
 }
 
-function rightsFor(fake: FakeSource, numbers: number[], scope = S) {
+// Право є в обох скоупах: чужий рядок прибирає умова запиту, а не права.
+function rightsFor(fake: FakeSource, numbers: number[]) {
   grant(
     fake,
     snapshotOf(
-      numbers.flatMap((n) => [
-        readRow(scope, { object: label(n) }),
-        readRow(scope, { object: label(n), action: "create" }),
-      ])
+      numbers.flatMap((n) =>
+        [S, T].flatMap((scope) => [
+          readRow(scope, { object: label(n) }),
+          readRow(scope, { object: label(n), action: "create" }),
+        ])
+      )
     )
   )
 }
@@ -97,7 +100,7 @@ async function opened(
   count: number,
   options: {
     readable?: number[]
-    objects?: (n: number) => Partial<PaletteObject>
+    scope?: SelectedScope
   } = {}
 ) {
   vi.useFakeTimers()
@@ -133,7 +136,6 @@ async function opened(
     title: `Things ${n}`,
     openCard: (key) => void calls.push(`card ${n} ${key}`),
     openList: (text) => void calls.push(`list ${n} ${text}`),
-    ...options.objects?.(n),
   }))
   const element = (open: boolean) =>
     createElement(
@@ -144,7 +146,7 @@ async function opened(
         { catalog },
         createElement(
           SelectedScopeProvider,
-          { value: { org: S } },
+          { value: options.scope ?? { org: S } },
           createElement(
             NavigationProvider,
             {
@@ -296,6 +298,16 @@ describe("the keyboard", () => {
     await o.press("Enter")
     expect(o.onClose).toHaveBeenCalledTimes(1)
     expect(o.calls).toEqual([`new ${ref(1)}`])
+  })
+
+  it("a line that cannot run says why, and Enter leaves the palette as it is", async () => {
+    const o = await opened(1, { scope: {} })
+    expect(document.querySelector("[data-line]")!.textContent).toContain(
+      "first choose"
+    )
+    await o.press("Enter")
+    expect(o.onClose).toHaveBeenCalledTimes(0)
+    expect(o.calls).toEqual([])
   })
 
   it("Esc closes and runs nothing", async () => {
