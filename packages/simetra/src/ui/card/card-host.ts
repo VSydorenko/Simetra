@@ -176,6 +176,86 @@ const hasEditor = (
       isEditableType(column.attribute, catalog) &&
       !isUnread(column, draft)
 
+/** What waits for the person at a field of the header. */
+interface FieldNeeds {
+  readonly refused: CommandError | undefined
+  /** The row of the server beside the edit, while they are in conflict. */
+  readonly server: ShownRow | undefined
+  /** What the transfer has not written. */
+  readonly left: FormState["leftOut"][number] | undefined
+}
+
+/** What waits for the person at the table of a section. */
+interface SectionNeeds {
+  /** The refusal stands over the table or in a cell of it. */
+  readonly refused: boolean
+  /** The lines are not shown: there are too many of them. */
+  readonly unread: TooLarge | undefined
+  /** The lines of the person or of the server: the side is not chosen. */
+  readonly undecided: boolean
+}
+
+// Єдиний перелік причин: поле й таблиця показують саме їх, і з них же
+// складається позначка закритої вкладки. Нову причину додають сюди.
+function fieldNeeds(
+  column: FieldColumn,
+  { draft, card, posting }: Pick<ItemProps, "draft" | "card" | "posting">,
+  catalog: CatalogIndex
+): FieldNeeds {
+  const { name } = column
+  return {
+    // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
+    refused: hasEditor(column, card, draft, catalog, posting)
+      ? draft.fieldErrors[name]
+      : undefined,
+    // Лише перечитаний: до того сховище показує базу користувача.
+    server:
+      draft.serverRead && draft.edited.has(name) ? draft.shown : undefined,
+    left: draft.leftOut.find(({ field }) => field === name),
+  }
+}
+
+function sectionNeeds(
+  section: CatalogEntrySection,
+  props: Pick<ItemProps, "draft" | "card" | "posting">
+): SectionNeeds {
+  const lines = entryLines(section, props)
+  const { error } = props.card
+  return {
+    refused:
+      lines !== undefined &&
+      (lines.error !== undefined ||
+        Object.values(lines.lineErrors).some(
+          (cells) => Object.keys(cells ?? {}).length > 0
+        )),
+    unread:
+      lines === undefined && isTooLarge(error, section) ? error : undefined,
+    undecided: props.draft.transferBlockedBy.has(section.name),
+  }
+}
+
+/** Why a closed tab with this field or table needs the person. */
+const tabMark = (needs: FieldNeeds | SectionNeeds): MessageKey | undefined => {
+  if (needs.refused !== undefined && needs.refused !== false)
+    return "card.tabRefused"
+  if ("undecided" in needs)
+    return needs.unread !== undefined
+      ? "card.tabUnread"
+      : needs.undecided
+        ? "card.tabUndecided"
+        : undefined
+  return needs.server !== undefined || needs.left !== undefined
+    ? "card.tabUndecided"
+    : undefined
+}
+
+/** Найважливіша причина вкладки — остання: вона заступає решту. */
+const TAB_MARKS = [
+  "card.tabUndecided",
+  "card.tabUnread",
+  "card.tabRefused",
+] as const satisfies readonly MessageKey[]
+
 function Field(props: {
   object: string
   /** The key of the record; none — a new one. */
@@ -191,6 +271,7 @@ function Field(props: {
   /** The targets of the card are not read yet: see `useRefsReading`. */
   refsReading: boolean
   posting: PostingRights | undefined
+  needs: FieldNeeds
 }): ReactElement {
   const { object, column, shown, card, draft, onInput, rowScope, refsReading } =
     props
@@ -205,9 +286,7 @@ function Field(props: {
     props.posting
   )
   const value = draft.values[name]
-  const left = draft.leftOut.find(({ field }) => field === name)
-  // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
-  const error = editable ? draft.fieldErrors[name] : undefined
+  const { refused: error, server, left } = props.needs
   const long = isLongText(attribute)
   // Ціль читається разом із рядком; щойно вибраний ключ поле читає саме.
   const target = includedTarget(shown?.refs?.[name], refsReading)
@@ -266,9 +345,7 @@ function Field(props: {
           createElement(Text, { messageKey: "state.stale" })
         )
       : null,
-    // `conflict`: поточний серверний рядок поруч із правкою — лише
-    // перечитаний, бо до того сховище показує базу користувача.
-    shown !== undefined && draft.serverRead && draft.edited.has(name)
+    server !== undefined
       ? createElement(
           "div",
           { className: "simetra-card__server" },
@@ -280,15 +357,16 @@ function Field(props: {
           " ",
           // Ліниве поле приходить пізніше за шапку: до того сховище тримає
           // старе значення або нічого, а підпис обіцяє поточне.
-          shown.staleFields.includes(name) || !Object.hasOwn(shown.values, name)
+          server.staleFields.includes(name) ||
+            !Object.hasOwn(server.values, name)
             ? createElement(Skeleton, { lines: 1 })
             : createElement(
                 "span",
                 { "data-server": name },
                 createElement(RefView, {
                   attribute,
-                  value: shown.values[name],
-                  unknown: isUnknownValue(shown.values, name),
+                  value: server.values[name],
+                  unknown: isUnknownValue(server.values, name),
                   rowScope,
                   // Рядок цілі з іншим ключем поле відкидає саме.
                   target,
@@ -341,6 +419,8 @@ function Field(props: {
   )
 }
 
+type TooLarge = NonNullable<UseRowResult["error"]> & { reason?: string }
+
 /**
  * Whether the read error is about this section: over `TABULAR_LINES_MAX` the
  * server does not cut the lines but refuses (P4-D spec §5.2).
@@ -348,7 +428,7 @@ function Field(props: {
 function isTooLarge(
   error: UseRowResult["error"],
   section: CatalogEntrySection
-): error is NonNullable<UseRowResult["error"]> & { reason?: string } {
+): error is TooLarge {
   return (
     error !== undefined &&
     "reason" in error &&
@@ -362,14 +442,15 @@ function Section(props: {
   object: string
   section: CatalogEntrySection
   data: CardSection | undefined
-  card: UseRowResult
+  /** Why the lines are not shown. */
+  unread: TooLarge | undefined
   /** The columns the form names; without them — every one. */
   columns: readonly string[] | undefined
   /** The tab says the title of the section. */
   alone: boolean
   rowScope: RowScope | null | undefined
 }): ReactElement {
-  const { object, section, data, card, rowScope, alone } = props
+  const { object, section, data, unread, rowScope, alone } = props
   const headingId = useId()
   const columns = useMemo(
     () => namedColumns(section, props.columns),
@@ -377,19 +458,18 @@ function Section(props: {
   )
   const lines = linesInOrder(section, data?.lines)
   const targetOf = useLineTargets(columns, lines)
-  const error = card.error
   // Таблиця показує причину, а не неповні рядки.
-  if (isTooLarge(error, section)) {
+  if (unread !== undefined) {
     return createElement(
       SectionBox,
       { object, section, headingId, alone },
       createElement(
         "div",
-        { "data-section": section.name, "data-section-state": error.reason },
+        { "data-section": section.name, "data-section-state": unread.reason },
         createElement(
           Notice,
-          { tone: "warning", code: error.code },
-          createElement(RefusalText, { error })
+          { tone: "warning", code: unread.code },
+          createElement(RefusalText, { error: unread })
         )
       )
     )
@@ -1121,12 +1201,18 @@ export function CardScreen(props: {
     change([{ field, value, ...(error === undefined ? {} : { error }) }])
   const { error, fieldErrors } = draft
   const columnOf = (field: string) => fields.find(({ name }) => name === field)!
+  const sectionNamed = (section: string) =>
+    entry.tabularSections.find(({ name }) => name === section)!
+  const waiting = { draft, card, posting }
+  const needsOf = ({ type, name }: Pick<FormPlace, "type" | "name">) =>
+    type === "field"
+      ? fieldNeeds(columnOf(name), waiting, catalog)
+      : sectionNeeds(sectionNamed(name), waiting)
   // У порядку форми: на першому стане фокус.
   const refusedFields = places.filter(
     ({ type, name }) =>
       type === "field" &&
-      fieldErrors[name] !== undefined &&
-      hasEditor(columnOf(name), card, draft, catalog, posting)
+      fieldNeeds(columnOf(name), waiting, catalog).refused !== undefined
   )
   const atField =
     error !== undefined &&
@@ -1149,32 +1235,17 @@ export function CardScreen(props: {
         )
 
   // Чого людина на закритій вкладці не бачить, а без того далі не піде.
-  const marks = new Map<string, string>()
-  const mark = (tab: string, key: MessageKey) => {
-    if (!marks.has(tab)) marks.set(tab, message(key))
-  }
-  for (const { tab } of refusedFields) mark(tab, "card.tabRefused")
-  for (const { place, section } of shownSections) {
-    const lines = entryLines(section, { draft, card, posting })
-    if (
-      lines?.error !== undefined ||
-      Object.values(lines?.lineErrors ?? {}).some(
-        (cells) => Object.keys(cells ?? {}).length > 0
+  const reasons = places.map((place) => ({
+    tab: place.tab,
+    mark: tabMark(needsOf(place)),
+  }))
+  const marks = new Map<string, string>(
+    TAB_MARKS.flatMap((key) =>
+      reasons.flatMap(({ tab, mark }): [string, string][] =>
+        mark === key ? [[tab, message(key)]] : []
       )
     )
-      mark(place.tab, "card.tabRefused")
-    // Смуга про завелику таблицю мовчить: причину каже сама таблиця.
-    if (lines === undefined && isTooLarge(card.error, section))
-      mark(place.tab, "card.tabUnread")
-  }
-  for (const { type, name, tab } of places)
-    if (
-      type === "section"
-        ? draft.transferBlockedBy.has(name)
-        : draft.leftOut.some(({ field }) => field === name) ||
-          (shown !== undefined && draft.serverRead && draft.edited.has(name))
-    )
-      mark(tab, "card.tabUndecided")
+  )
 
   // Поле видно, а редактора немає: відмову каже смуга, тож вона називає й поле.
   const refusedView =
@@ -1320,9 +1391,10 @@ export function CardScreen(props: {
               rowScope,
               refsReading,
               posting,
+              needs: fieldNeeds(columnOf(name), waiting, catalog),
             }),
           table: (name, columns, alone) => {
-            const section = entry.tabularSections.find((s) => s.name === name)!
+            const section = sectionNamed(name)
             const lines = entryLines(section, { draft, card, posting })
             if (lines !== undefined)
               // Місця сталі: таблиця введених рядків конфлікту не помічає й
@@ -1367,7 +1439,7 @@ export function CardScreen(props: {
               columns,
               alone,
               data: card.tabularSections[name],
-              card,
+              unread: sectionNeeds(section, waiting).unread,
               rowScope,
             })
           },
