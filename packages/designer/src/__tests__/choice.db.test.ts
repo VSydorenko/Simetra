@@ -145,7 +145,7 @@ interface Env {
   org: string
   writer: string
   blind: string
-  /** Клієнти `c1`, `c2`, `c3`; договори `p1`, `p2` — перших двох. */
+  /** Клієнти `c1`, `c2`, `c3`; договори `p1`, `p2` — перших двох, платник `p2` — `c3`. */
   id: Record<string, string>
 }
 
@@ -171,13 +171,13 @@ const target = heldResource<Env>(async (use) => {
             "INSERT INTO public.customer (id, org_id) VALUES ($1, $2)",
             [id[key], org]
           )
-        for (const [key, customer] of [
-          ["p1", "c1"],
-          ["p2", "c2"],
+        for (const [key, customer, payer] of [
+          ["p1", "c1", null],
+          ["p2", "c2", "c3"],
         ] as const)
           await owner.query(
-            "INSERT INTO public.pact (id, org_id, owner_id) VALUES ($1, $2, $3)",
-            [id[key], org, id[customer]]
+            "INSERT INTO public.pact (id, org_id, owner_id, payer_id) VALUES ($1, $2, $3, $4)",
+            [id[key], org, id[customer], payer === null ? null : id[payer]]
           )
       })
       await withRuntimeLogin(
@@ -344,7 +344,7 @@ describe("choice on the server (#1262)", () => {
     ],
     [
       "two conditions, one without a value",
-      { customer: "c1", both: "p1" },
+      { customer: "c2", both: "p2" },
       undefined,
       undefined,
     ],
