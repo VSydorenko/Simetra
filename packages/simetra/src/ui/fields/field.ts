@@ -185,10 +185,20 @@ export function RefView(props: RefViewProps): ReactElement {
     fieldKind(attribute) === "object" && attribute.ref !== undefined
       ? catalog.byId.get(attribute.ref.object)
       : undefined
-  return entry?.presentation === undefined ||
+  if (
+    entry?.presentation === undefined ||
     typeof value !== "string" ||
     value === ""
-    ? createElement(FieldView, { attribute, value, unknown })
+  )
+    return createElement(FieldView, { attribute, value, unknown })
+  // Рядок цілі вже дав хост: підпис той самий, а підписок на право й на рядок
+  // не треба. У документі на сотні рядків їх було б стільки ж.
+  const { target } = props
+  return typeof target === "object" && target?.key === value
+    ? createElement(HostFieldView, {
+        ...{ attribute, value },
+        target: { row: target, entry },
+      })
     : createElement(RefLabel, { ...props, entry })
 }
 

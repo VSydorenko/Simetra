@@ -208,8 +208,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         "data-line-toggle": "",
         className: "simetra-card__line-toggle",
         "aria-expanded": open,
-        "aria-labelledby":
-          lead === undefined ? id : `${id} ${id}-${lead.name}-value`,
+        "aria-labelledby": lead === undefined ? id : `${id} ${id}-lead`,
         onClick: ({ currentTarget }) => {
           // WebKit натиснутій кнопці фокуса не дає, а поле каже про недописане
           // лише тоді, коли фокус його лишив.
@@ -230,10 +229,18 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         (error !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
+      const view = createElement(RefView, {
+        attribute,
+        value,
+        unknown: isUnknownValue(line.values, name),
+        rowScope,
+        target,
+      })
       return createElement(
         "td",
         {
           ...lineCellProps(columns, column),
+          id: column === lead ? `${id}-lead` : undefined,
           "data-label": titles[name],
           "data-required": required[name] === undefined ? undefined : "",
           "data-differs": mark?.fields.has(name) ? "" : undefined,
@@ -268,33 +275,24 @@ const Line = memo(function Line(props: LineProps): ReactElement {
                 onChange: (next, refused) =>
                   acts.enter(line.key, name, next, refused),
               })
-            : createElement(RefView, {
-                attribute,
-                value,
-                unknown: isUnknownValue(line.values, name),
-                rowScope,
-                target,
-              })
+            : view
         ),
-        // Підсумок згорнутого рядка. Поле лишається поруч: воно тримає недописане.
-        createElement(
-          "span",
-          { id: `${id}-${name}-value`, className: "simetra-card__line-value" },
-          createElement(RefView, {
-            attribute,
-            value,
-            unknown: isUnknownValue(line.values, name),
-            rowScope,
-            target,
-          }),
-          refused && column === lead
-            ? createElement(
-                "span",
-                { "data-refused": "", className: "simetra-card__line-refused" },
-                ` ${message("lines.refusedLine")}`
-              )
-            : null
-        ),
+        // Підсумок згорнутого рядка. Поле лишається поруч: воно тримає
+        // недописане. Показ стоїть у підсумку сам.
+        edits
+          ? createElement(
+              "span",
+              { className: "simetra-card__line-value" },
+              view
+            )
+          : null,
+        refused && column === lead
+          ? createElement(
+              "span",
+              { "data-refused": "", className: "simetra-card__line-refused" },
+              message("lines.refusedLine")
+            )
+          : null,
         error === undefined
           ? null
           : createElement(

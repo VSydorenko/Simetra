@@ -2138,12 +2138,22 @@
     .simetra-card__table--entry
       > tbody
       > tr:not([data-open])
-      .simetra-card__value,
+      .simetra-card__value:not(.simetra-card__value--view),
     .simetra-card__table--entry
       > tbody
       > tr[data-open]
-      .simetra-card__line-value {
+      :is(.simetra-card__line-value, .simetra-card__line-refused) {
       display: none;
+    }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      .simetra-card__value--view {
+      display: inline;
+      padding: 0;
+      border: 0;
+      font-size: inherit;
     }
 
     .simetra-card__table--entry
@@ -2189,6 +2199,7 @@
      * полі, у фокусі й у показі. Рамку видно в режимі примусових кольорів.
      */
     .simetra-card__line-toggle,
+    .simetra-card__line-refused,
     .simetra-card__line-value {
       display: none;
     }
