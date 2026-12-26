@@ -16,7 +16,7 @@ import { errorCodeOf } from "simetra/ui/model"
 import type { Frame } from "./define"
 import { usePlace, useSections } from "./hooks"
 import { FrameLink, SectionList } from "./links"
-import { inertOutside } from "./outside"
+import { DIALOG, inertOutside } from "./outside"
 
 /** The user the application names in the frame. */
 export interface FrameUser {
@@ -186,7 +186,7 @@ function useClosing(
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
       // Esc у вікні питання поверх меню закриває лише його.
-      if ((event.target as Element).closest?.("dialog")) return
+      if ((event.target as Element).closest?.(DIALOG)) return
       onClose()
     }
     // Екран став широким: меню стоїть на місці, а сторінка лишилась би

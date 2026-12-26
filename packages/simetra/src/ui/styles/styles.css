@@ -2054,22 +2054,31 @@
     scroll-padding-top: var(--spacing-topbar);
   }
 
+  /*
+   * Власний контекст шарів: вікна й поповери стоять у `body` без `z-index`, і
+   * смуга чи висувне меню інакше лягали б поверх них.
+   */
   .simetra-frame {
+    isolation: isolate;
     display: grid;
     grid-template-columns: var(--spacing-sidebar) minmax(0, 1fr);
     background: var(--color-surface);
   }
 
+  /* Смуга застосунку теж забирає висоту: сторінці дістається решта вікна */
   .simetra-frame__body {
+    display: flex;
     grid-column: 2;
+    flex-direction: column;
     min-width: 0;
+    min-height: 100dvh;
   }
 
   .simetra-frame__page {
     display: flex;
     flex-direction: column;
+    flex: 1 0 auto;
     min-width: 0;
-    min-height: calc(100dvh - var(--spacing-topbar));
   }
 
   /* Шлях до списку каже смуга; на телефоні лишається й кнопка картки */
