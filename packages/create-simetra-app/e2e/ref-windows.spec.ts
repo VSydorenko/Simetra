@@ -84,14 +84,17 @@ async function pass(
       page.getByRole("option", { name, exact: true })
     await comment.fill("Kept note")
 
-    // Вибір мишею за серединою назви: швидкий перелік шукає з початку
+    // Вибір мишею за серединою назви: перелік і вікно знаходять те саме
     await addLine.click()
     const first = products.nth(0)
     await first.fill(`M10 ${tag}`)
     await expect(page.getByRole("option")).toHaveText([
+      pickedName,
+      ...others,
       "Pick from the list",
       `Create «M10 ${tag}»`,
     ])
+    await option("Pick from the list").scrollIntoViewIfNeeded()
     // Подвійний натиск відкриває вікно й нічого в ньому не вибирає
     const at = await option("Pick from the list").boundingBox()
     const [x, y] = [at!.x + at!.width / 2, at!.y + at!.height / 2]
