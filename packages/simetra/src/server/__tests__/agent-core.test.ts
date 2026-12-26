@@ -468,6 +468,33 @@ describe("agent core describe allow-list", () => {
     ])
   })
 
+  it("умова вибору йде в опис реквізиту", () => {
+    const choice = [
+      { attribute: "owner", from: "client", header: true as const },
+    ]
+    const [object, ...rest] = labelled.objects
+    const [attribute, ...others] = object!.attributes
+    const core = createAgentCore({
+      runtime: {
+        catalog: {
+          ...labelled,
+          objects: [
+            { ...object!, attributes: [{ ...attribute!, choice }, ...others] },
+            ...rest,
+          ],
+        },
+        read: async () => ({ rows: [] }),
+        run: async () => ({ operations: [], changes: [], epoch: "e" }),
+      },
+    })
+    const { attributes } = core.describe({
+      kind: object!.kind,
+      name: object!.name,
+    })
+    expect(attributes[0]!.choice).toEqual(choice)
+    expect(attributes.slice(1).some((a) => "choice" in a)).toBe(false)
+  })
+
   it("ТЧ і її реквізит мають рівно свої поля", () => {
     const d = labelledCore().describe({ kind: "Catalog", name: "Sample" })
     const [section] = d.tabularSections

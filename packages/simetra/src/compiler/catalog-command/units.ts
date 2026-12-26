@@ -99,6 +99,7 @@ import {
   memberCheckFunctionName,
   type CatalogCommandContract,
   type CatalogCommandSection,
+  type CommandChoice,
   type CommandReference,
 } from "./contracts"
 import { memberCheckFunction } from "./member-check"
@@ -134,6 +135,12 @@ export const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errc
 export const conflict = (detail: string, hint?: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${detail}'` +
   (hint === undefined ? "" : `, HINT = ${hint}`) +
+  ";"
+
+/** Відмова `choice.mismatch`: колонка реквізиту, у ТЧ ще й номер рядка від 1. */
+const choiceMismatch = (table: PhysicalTable, column: string, line?: string) =>
+  `RAISE EXCEPTION USING ERRCODE = '${E.choiceMismatch.errcode}', MESSAGE = '${E.choiceMismatch.message}', TABLE = ${sqlLiteral(table.name)}, COLUMN = ${sqlLiteral(column)}` +
+  (line === undefined ? "" : `, DETAIL = ${line}::text`) +
   ";"
 
 const textArray = (values: readonly string[]) =>
@@ -1172,15 +1179,148 @@ export function actBranches(
 export function referenceChecks(
   references: readonly CommandReference[],
   row: ReferenceRow,
-  fail: (detail: string) => string
+  fail: (detail: string) => string,
+  mismatch: (column: string) => string
 ): string[] {
-  return references.flatMap((reference) =>
-    actBranches(reference, (hidden) =>
-      referenceViolations(reference, { ...row, hidden }).flatMap(
-        ({ column, condition }) => ifThen(condition, [fail(sqlLiteral(column))])
+  return [
+    ...references.flatMap((reference) =>
+      actBranches(reference, (hidden) =>
+        referenceViolations(reference, { ...row, hidden }).flatMap(
+          ({ column, condition }) =>
+            ifThen(condition, [fail(sqlLiteral(column))])
+        )
       )
-    )
+    ),
+    // Після всіх посилань: свої реквізити умов уже видимі.
+    ...withChoice(references).flatMap((reference) => {
+      const { judged, changed, fits } = choiceVerdict(reference, row)
+      return ifThen(
+        changed === undefined ? judged : `${judged} AND (${changed})`,
+        [
+          "DECLARE",
+          `  v_fits boolean := ${fits};`,
+          "BEGIN",
+          ...indent([
+            ...ifThen("v_fits IS NULL", [fail(sqlLiteral(reference.column))]),
+            ...ifThen("NOT v_fits", [mismatch(reference.column)]),
+          ]),
+          "END;",
+        ]
+      )
+    }),
+  ]
+}
+
+type ChoiceReference = Extract<CommandReference, { form: "single" }> & {
+  choice: CommandChoice[]
+}
+
+const withChoice = (references: readonly CommandReference[]) =>
+  references.filter(
+    (r): r is ChoiceReference => r.form === "single" && r.choice !== undefined
   )
+
+/**
+ * Суд `choice` одного рядка (§5.6 спеки серверного життєвого циклу).
+ * `judged` — є що судити: посилання й хоч одне своє значення не порожні;
+ * `changed` — змінено саме посилання чи свій реквізит рядка (зміну умови в
+ * шапці для ТЧ судить `headerChoiceLines`). `fits` — `NULL`, коли цілі під RLS
+ * не видно: відмова тоді та сама, що й посилання, і не каже, чи ціль підійшла б.
+ */
+function choiceVerdict(
+  { column, target, targetKey, choice }: ChoiceReference,
+  row: Pick<ReferenceRow, "value" | "old">
+): { judged: string; changed?: string; fits: string } {
+  const value = row.value(column)
+  const own = ({ from, header }: CommandChoice) =>
+    header === true ? `v_new.${q(from)}` : row.value(from)
+  const { old } = row
+  const ofRow = [
+    column,
+    ...choice.flatMap((c) => (c.header === true ? [] : [c.from])),
+  ]
+  return {
+    judged: `${value} IS NOT NULL AND (${choice.map((c) => `${own(c)} IS NOT NULL`).join(" OR ")})`,
+    ...(old === undefined
+      ? {}
+      : {
+          changed: ofRow
+            .map((c) => `${row.value(c)} IS DISTINCT FROM ${old(c)}`)
+            .join(" OR "),
+        }),
+    fits: `(SELECT ${choice.map((c) => `(${own(c)} IS NULL OR g.${q(c.column)} IS NOT DISTINCT FROM ${own(c)})`).join(" AND ")} FROM ${relation(target)} g WHERE g.${q(targetKey)} = ${value})`,
+  }
+}
+
+/** Чи змінилась у шапці умова `choice` реквізиту ТЧ; немає таких — `undefined`. */
+function headerChoiceMoved({ choice }: ChoiceReference): string | undefined {
+  const moved = choice.flatMap(({ from, header }) =>
+    header === true
+      ? [`v_new.${q(from)} IS DISTINCT FROM v_old.${q(from)}`]
+      : []
+  )
+  return moved.length === 0 ? undefined : moved.join(" OR ")
+}
+
+/** Перший рядок ТЧ, чия ціль не відповідає `choice`: один запит на реквізит. */
+function sectionChoiceLines(
+  section: CatalogCommandSection,
+  reference: ChoiceReference,
+  rows: { ord: string; from: string; where: string; fits: string }
+): string[] {
+  const { table } = section
+  return [
+    "DECLARE",
+    "  v_choice_line bigint;",
+    "  v_fits boolean;",
+    "BEGIN",
+    ...indent([
+      `SELECT l.ord, l.fits INTO v_choice_line, v_fits FROM (SELECT ${rows.ord} AS ord, ${rows.fits} AS fits FROM ${rows.from} WHERE ${rows.where}) AS l WHERE l.fits IS NOT TRUE ORDER BY l.ord LIMIT 1;`,
+      ...ifThen("FOUND", [
+        ...ifThen("v_fits IS NULL", [
+          invalid(
+            sqlLiteral(`${E.invalid.tabular}.${table.name}.${reference.column}`)
+          ),
+        ]),
+        choiceMismatch(table, reference.column, "v_choice_line"),
+      ]),
+    ]),
+    "END;",
+  ]
+}
+
+/**
+ * Умова `choice` у шапці змінилась — судяться всі збережені рядки ТЧ, також
+ * коли ТЧ у вході немає (§5.6). Після запису ТЧ, тож вилучених рядків уже немає.
+ * Номер — місце рядка: записані повз ядро мають у `line_number` пропуски.
+ */
+function headerChoiceLines(
+  contract: CatalogCommandContract,
+  root: string
+): string[] {
+  const lines = contract.tabularSections.flatMap((section) =>
+    withChoice(section.references).flatMap((reference) => {
+      const moved = headerChoiceMoved(reference)
+      if (moved === undefined) return []
+      const { judged, fits } = choiceVerdict(reference, {
+        value: (c) => `r.${q(c)}`,
+      })
+      const order = `r.${q(section.lineNumber)}, r.${q(section.key)}`
+      return ifThen(
+        moved,
+        sectionChoiceLines(section, reference, {
+          ord: "r.ord",
+          from: `(SELECT r.*, row_number() OVER (ORDER BY ${order}) AS ord FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}) AS r`,
+          where: judged,
+          fits,
+        })
+      )
+    })
+  )
+  // Гілка, а не умова поруч: у створенні `v_old` не присвоєний.
+  return lines.length === 0
+    ? []
+    : ifThen(`${EXPECTED_VERSION} IS NOT NULL`, lines)
 }
 
 /**
@@ -1398,7 +1538,8 @@ function saveFunction(
         ...newRow(parts),
         ...(old ? { old: (c: string) => `v_old.${q(c)}` } : {}),
       },
-      invalid
+      invalid,
+      (column) => choiceMismatch(contract.table, column)
     )
 
   const createBranch: string[] =
@@ -1495,6 +1636,7 @@ function saveFunction(
           ...ifThen("NOT FOUND", [noRight]),
         ])
       ),
+      ...headerChoiceLines(contract, root),
       // Після DML шапки й ТЧ, з версією «після» (реалтайм «Ядро команди»).
       ...parts.signal(
         "v_row",
@@ -1870,7 +2012,14 @@ function sectionLines(
   const afterColumns = [
     ...new Set(
       section.references.flatMap((r) =>
-        r.form === "single" ? [r.column] : [r.typeColumn, r.idColumn]
+        r.form === "single"
+          ? [
+              r.column,
+              ...(r.choice ?? []).flatMap((c) =>
+                c.header === true ? [] : [c.from]
+              ),
+            ]
+          : [r.typeColumn, r.idColumn]
       )
     ),
   ]
@@ -1917,6 +2066,31 @@ function sectionLines(
       )
     )
   )
+  const choices = withChoice(section.references).flatMap((reference) => {
+    const { judged, changed, fits } = choiceVerdict(reference, {
+      value: (c) => `n.${q(c)}`,
+      old: (c) => `o.${q(c)}`,
+    })
+    const lines = sectionChoiceLines(section, reference, {
+      ord: "x.ord",
+      from: afterRows,
+      where: `${judged} AND (${changed})`,
+      fits,
+    })
+    const moved = headerChoiceMoved(reference)
+    if (moved === undefined) return lines
+    // Умова в шапці змінилась — ті самі рядки судить `headerChoiceLines`.
+    return [
+      "DECLARE",
+      "  v_moved boolean := false;",
+      "BEGIN",
+      ...indent([
+        ...ifThen(`${EXPECTED_VERSION} IS NOT NULL`, [`v_moved := ${moved};`]),
+        ...ifThen("NOT v_moved", lines),
+      ]),
+      "END;",
+    ]
+  })
   const insertColumns = [
     section.key,
     section.parent,
@@ -1983,6 +2157,7 @@ function sectionLines(
     ),
     ...materialize,
     ...references,
+    ...choices,
     // Рядки ТЧ — той самий механізм, що шапка (спека П4 §6.6): замок рядків цього
     // власника в сталому порядку ключа (дві команди не замкнуть їх навхрест)
     // і очікувані кількості. `DELETE` чи `UPDATE`, що зачепив менше рядків
@@ -2173,7 +2348,12 @@ function createRootFunction(
         ]),
     ...createLines(contract, {
       ...createParts(contract, parts, action, root),
-      references: referenceChecks(contract.references, newRow(parts), invalid),
+      references: referenceChecks(
+        contract.references,
+        newRow(parts),
+        invalid,
+        (column) => choiceMismatch(table, column)
+      ),
       returning: false,
     }),
     insertedVersion(contract, "v_root_version"),

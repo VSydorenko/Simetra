@@ -77,7 +77,9 @@ export function memberCheckFunction(
             (c) => c.name === membership.scopeColumn
           )?.origin.scopeKindId,
         }),
-        fail
+        fail,
+        // Перевірка відповідає колонкою, тож причини `choice.mismatch` не несе.
+        (column) => fail(sqlLiteral(column))
       ),
       "RETURN NULL;",
     ]

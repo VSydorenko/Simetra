@@ -20,6 +20,13 @@ export interface AgentColumnDescription {
   ref?: MetadataRef
   /** The targets of a polymorphic `Ref` (`allowedTypes`). */
   allowedTypes?: MetadataRef[]
+  /**
+   * The condition on the target of `ref`: `attribute` of the target equals the
+   * own `from`, otherwise the write is refused `choice.mismatch`. `header` —
+   * `from` of a tabular section attribute is in the header, not in the row. An
+   * empty `from` sets no condition.
+   */
+  choice?: RuntimeAttribute["choice"]
 }
 
 /** An attribute in a description: what an agent needs to build a query and values. */
@@ -128,6 +135,7 @@ function columnOf(
     ...(a.pair === undefined
       ? {}
       : { allowedTypes: a.pair.targets.map((t) => t.object) }),
+    ...(a.choice === undefined ? {} : { choice: a.choice }),
   }
 }
 

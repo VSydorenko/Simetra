@@ -587,6 +587,10 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 - FK реєстратора передує цим правилам: `reopen-without-post`
   ([posting.md](posting.md) «Інваріант реєстратора»).
 
+**`command.rejected` від ядра** — лише `choice.mismatch`: `reason`, `object` і `path`
+реквізиту, у ТЧ — з місцем рядка (`choiceMismatchOf`). Решта `command.rejected` — від
+коду застосунку.
+
 **`command.constraint`** — `23502`, `23505` і `23514` з `kind` та логічними
 реквізитами.
 

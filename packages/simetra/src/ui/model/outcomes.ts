@@ -110,6 +110,9 @@ const STATE_OUTCOMES = new Map<string | undefined, OutcomeKey>([
   ["subordinates-too-many", "outcome.subordinatesTooMany"],
 ])
 
+// Правило платформи, а не застосунку: порада коду «бізнес-правило» хибна.
+const CHOICE_MISMATCH = "choice.mismatch"
+
 function codeOutcome(error: {
   readonly code: CommandErrorCode | DataErrorCode
   readonly reason?: string
@@ -121,10 +124,12 @@ function codeOutcome(error: {
       ? STATE_OUTCOMES.get(error.reason)
       : error.code === "command.constraint" && error.kind === "notNull"
         ? "outcome.fillIn"
-        : // Права бракує не на цей запис, а на підлеглий.
-          error.code === "command.forbidden" && error.reason === "subordinate"
-          ? "outcome.subordinateForbidden"
-          : undefined)
+        : error.code === "command.rejected" && error.reason === CHOICE_MISMATCH
+          ? "outcome.choiceMismatch"
+          : // Права бракує не на цей запис, а на підлеглий.
+            error.code === "command.forbidden" && error.reason === "subordinate"
+            ? "outcome.subordinateForbidden"
+            : undefined)
   if (named !== undefined) return named
   const { code } = error
   // Поза таблицею за типом — лише код викликача; незнайомий рядок із мережі
