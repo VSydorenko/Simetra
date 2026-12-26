@@ -117,9 +117,11 @@ describe("columns of a list", () => {
     const sort = [
       { attribute: uuid(9), direction: "asc" as const },
       { attribute: standard("createdAt"), direction: "desc" as const },
+      { attribute: standard("ref"), direction: "desc" as const },
     ]
     expect(declaredOrder(entry, shown({ sort }))).toEqual([
       { attribute: "created_at", direction: "desc" },
+      { attribute: entry.keyName, direction: "desc" },
     ])
     expect(declaredOrder(entry, shown())).toBeUndefined()
   })

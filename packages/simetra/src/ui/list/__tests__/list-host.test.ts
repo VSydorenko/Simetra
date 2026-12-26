@@ -1520,4 +1520,30 @@ describe("колонки списку", () => {
       c.querySelector('[data-region="order"][data-needed]')?.textContent
     ).toContain("deletion_mark")
   })
+
+  // Шапка їде в області рядків, а інший порядок монтує її наново.
+  it("сортування з клавіатури лишає фокус на колонці й місце вбік; мітки порядку немає", async () => {
+    const { view } = await ready()
+    const c = view.container
+    const header = () =>
+      c.querySelector<HTMLElement>('[data-column="title"] button')!
+    const area = () => c.querySelector<HTMLElement>("[data-scroll]")!
+    for (const sorted of ["ascending", "descending"]) {
+      const before = area()
+      act(() => {
+        before.scrollLeft = 120
+        fireEvent.scroll(before)
+        header().focus()
+      })
+      act(() => header().click())
+      await flush()
+      expect(area()).not.toBe(before)
+      expect(area().scrollLeft).toBe(120)
+      expect(document.activeElement).toBe(header())
+      expect(header().closest("[aria-sort]")?.getAttribute("aria-sort")).toBe(
+        sorted
+      )
+    }
+    expect(c.querySelector('[data-region="order"][data-needed]')).toBeNull()
+  })
 })

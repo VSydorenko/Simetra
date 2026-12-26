@@ -956,6 +956,7 @@
     }
 
     /* Колонок тут дві, одна під одною: вбік гортати нічого */
+    .simetra-list__wide,
     .simetra-list__grid .simetra-virtual__rows,
     .simetra-list__grid .simetra-virtual__header {
       min-width: 0 !important;

@@ -1,7 +1,9 @@
 import {
   isFormField,
+  keyColumn,
   postAction,
   standardAttribute,
+  standardElementId,
   type CatalogEntry,
   type CatalogInterfaceObject,
   type OrderBy,
@@ -71,12 +73,14 @@ export function declaredOrder(
   entry: CatalogEntry,
   presentation: CatalogInterfaceObject | undefined
 ): OrderBy | undefined {
+  // Ключ — не реквізит, а сортувати за ним можна: останнім або єдиним полем.
+  const keyId = standardElementId(entry.id, keyColumn(false))
   const order = (presentation?.list?.sort ?? []).flatMap(
-    ({ attribute, direction }) =>
-      byIds(entry, [attribute]).map(({ name }) => ({
-        attribute: name,
-        direction,
-      }))
+    ({ attribute, direction }) => {
+      const name =
+        attribute === keyId ? entry.keyName : byIds(entry, [attribute])[0]?.name
+      return name === undefined ? [] : [{ attribute: name, direction }]
+    }
   )
   return order.length === 0 ? undefined : order
 }

@@ -8,6 +8,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactElement,
+  type UIEvent,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue } from "simetra/data"
@@ -499,15 +500,35 @@ export function ListHost(props: ListHostProps): ReactElement {
     )
     const near =
       at === -1 ? [] : [...keys.slice(at), ...keys.slice(0, at).reverse()]
+    // Інший порядок — інший список, і шапка монтується з ним: фокус лишається
+    // на кнопці тієї самої колонки, щоб її можна було натиснути ще раз.
+    const column = focused.closest<HTMLElement>("[data-column]")?.dataset.column
     return () => {
       const byKey = new Map(slots().map((slot) => [slot.dataset.rowKey, slot]))
       return [
+        [
+          ...(grid.current?.querySelectorAll<HTMLElement>("[data-column]") ??
+            []),
+        ]
+          .find((header) => header.dataset.column === column)
+          ?.querySelector<HTMLElement>("button"),
         ...near.map((key) =>
           byKey.get(key)?.querySelector<HTMLElement>('[role="row"]')
         ),
         grid.current,
       ]
     }
+  })
+
+  // Так само місце вбік: колонка, за якою впорядкували, лишається на екрані.
+  const left = useRef(0)
+  const scroller = useRef<Element | null>(null)
+  useLayoutEffect(() => {
+    const now =
+      grid.current?.querySelector("[data-scroll], .simetra-list__still") ?? null
+    if (now === scroller.current) return
+    scroller.current = now
+    if (now !== null) now.scrollLeft = left.current
   })
 
   const ordered = known.find(({ name }) => name === query.orderBy[0]?.attribute)
@@ -524,6 +545,7 @@ export function ListHost(props: ListHostProps): ReactElement {
         {
           key: column.name,
           role: "columnheader",
+          "data-column": column.name,
           ...cellProps(column, column === lead),
           "aria-sort": ariaSort(direction),
         },
@@ -546,7 +568,14 @@ export function ListHost(props: ListHostProps): ReactElement {
     createElement(
       "div",
       { className: "simetra-list__still" },
-      createElement("div", { style: { minWidth: contentWidth } }, header),
+      createElement(
+        "div",
+        {
+          className: "simetra-list__wide",
+          style: { minWidth: contentWidth },
+        },
+        header
+      ),
       content
     )
 
@@ -653,7 +682,9 @@ export function ListHost(props: ListHostProps): ReactElement {
           title: titleOf(ordered),
           direction: directionOf(query.orderBy, ordered.name)!,
         },
-        needed: address.sort !== undefined && !columns.includes(ordered!),
+        needed:
+          ordered !== undefined &&
+          !columns.some(({ name }) => name === ordered.name),
         columns: sortable.map((column) => ({
           name: column.name,
           title: titleOf(column),
@@ -681,6 +712,11 @@ export function ListHost(props: ListHostProps): ReactElement {
       {
         ref: grid,
         role: "grid",
+        // Прокрутка не спливає, тож ловимо її на шляху вниз.
+        onScrollCapture: (event: UIEvent) => {
+          if (event.target === scroller.current)
+            left.current = scroller.current.scrollLeft
+        },
         "aria-labelledby": titleId,
         // У DOM лише вікно рядків, тож число каже сітка: `-1`, доки край не
         // досягнуто. Порожній стан увесь у DOM — рахує браузер.
