@@ -63,10 +63,11 @@ export function localizedText(
 }
 
 /**
- * The name of an object, attribute or tabular section: `translate`, else the
+ * The name of an object, attribute, tabular section or the application: `translate`, else the
  * metadata `title` in the interface language, else `title.en`, else the logical
  * name. `key` is `catalog.<kind>.<name>`, then `.<attribute>`, or `.<section>`
- * and `.<attribute>` for a column of a section.
+ * and `.<attribute>` for a column of a section; `application` — the application
+ * itself (its `title` and `name` of the project).
  */
 export function resolveTitle(
   key: string,

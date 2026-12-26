@@ -33,7 +33,7 @@
 
 Дріт має `post` і `unpost` без значень (`operationSchema`,
 `packages/simetra/src/model/runtime/operation.ts`; варіанти позиційні, новий —
-лише в кінець). «Записати й провести» — пакет `[update, post]` чи `[create,
+лише в кінець). «Зберегти й провести» — пакет `[update, post]` чи `[create,
 post]`; позначка проведеного — одна операція `markDeletion`.
 
 **Версія в пакеті** (`packages/simetra/src/server/batch-version.ts`): один носій

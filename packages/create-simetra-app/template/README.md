@@ -52,6 +52,9 @@ language for every screen. A project without it is in Ukrainian. Run `pnpm gener
 after a change. The texts of the application's own screens are in `src/texts.ts`;
 the menu shows the `title` of each object.
 
+The browser tab ends with the `title` of the project. The platform routes name
+their tab themselves; put `<PageTitle>` of `simetra/ui` on a page of your own.
+
 ## Styles and theme
 
 The root route (`src/routes/__root.tsx`) links the platform stylesheet, the

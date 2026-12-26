@@ -1577,9 +1577,16 @@
   }
 
   .simetra-card__movements-title {
-    margin: 0 0 calc(var(--spacing) * 2);
+    margin: 0;
     font-size: var(--text-sm);
     font-weight: var(--font-weight-medium);
+  }
+
+  /* Один рядок тексту: перечитування стає сюди без стрибка, а порожнє місце мале */
+  .simetra-card__movements .simetra-result__state {
+    min-height: calc(var(--text-sm) * var(--leading-text));
+    padding-block: 0;
+    font-size: var(--text-sm);
   }
 
   .simetra-card__section-note {

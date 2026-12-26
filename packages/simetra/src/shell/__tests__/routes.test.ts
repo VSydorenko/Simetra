@@ -1086,6 +1086,20 @@ describe("entityNewRoute", () => {
     }
   }
 
+  it("the list, a new record and a card name the browser tab", async () => {
+    const o = await opened()
+    expect(document.title).toBe("Task — TestApp")
+    act(() => void fireEvent.click(o.button(/^Create$/)!))
+    await flush()
+    expect(document.title).toBe("New record — Task — TestApp")
+    await act(() => o.router.navigate({ to: `/tasks/${key(1)}` } as never))
+    await flush()
+    const name = o.container.querySelector(".simetra-card__name")!.textContent
+    expect(name).not.toBe("")
+    expect(document.title).toBe(`${name} — Task — TestApp`)
+    expect(document.querySelectorAll("title")).toHaveLength(1)
+  })
+
   it("an application without the route offers no creation", async () => {
     const { container } = await opened(false)
     expect(container.querySelector('[data-action="create"]')).toBeNull()

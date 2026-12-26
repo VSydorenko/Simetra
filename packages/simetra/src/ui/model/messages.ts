@@ -37,7 +37,8 @@ export const en = {
   "state.notTransferable":
     "This field is written only when the record is created. The entered value will not be transferred.",
   "state.notWritten": "Not saved. You entered:",
-  "card.new": "new record",
+  "card.new": "New record",
+  "card.unnamed": "Untitled",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
   "state.documentNewer":
@@ -65,6 +66,7 @@ export const en = {
     "No movements to show: there are none, or you have no right to read this register.",
   "movements.ofSaved": "The movements are of the saved document.",
   "lines.line": "line",
+  "lines.empty": "No lines yet",
   "lines.root": "Save the new record first: it takes no lines before that.",
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
@@ -280,7 +282,8 @@ export const uk: Record<MessageKey, string> = {
   "state.notTransferable":
     "Це поле записують лише під час створення. Введене не перенесеться.",
   "state.notWritten": "Не записано. Ви ввели:",
-  "card.new": "новий запис",
+  "card.new": "Новий запис",
+  "card.unnamed": "Без назви",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
   "state.documentNewer":
@@ -308,6 +311,7 @@ export const uk: Record<MessageKey, string> = {
     "Рухів не видно: їх немає або бракує права читати цей регістр.",
   "movements.ofSaved": "Рухи показано за збереженим документом.",
   "lines.line": "рядок",
+  "lines.empty": "Рядків ще немає",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
@@ -348,7 +352,7 @@ export const uk: Record<MessageKey, string> = {
   "ref.unknownScope":
     "Скоуп цього рядка ще невідомий, тому збігів не запропоновано",
   "action.post": "Провести",
-  "action.saveAndPost": "Записати й провести",
+  "action.saveAndPost": "Зберегти й провести",
   "action.unpost": "Скасувати проведення",
   "action.open": "Відкрити",
   "action.openList": "До списку",

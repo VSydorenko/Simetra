@@ -1,9 +1,16 @@
 {
   "format": 1,
-  "snapshotHash": "7c4c5783a3390514d5d936dc774e766e23292546526f753b931c3a882145202c",
+  "snapshotHash": "fc03bd15b6fc807429350ccb6e8e0e32baf5b35bb1674cc9bdb5468fef905bb7",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
+  "application": {
+    "name": "TemplateApp",
+    "title": {
+      "uk": "Застосунок із шаблону",
+      "en": "Template application"
+    }
+  },
   "rightsSnapshot": true,
   "roles": [
     {
@@ -2887,8 +2894,7 @@
         "list": {
           "columns": [
             "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
-            "2762a523-c604-4bbd-9971-bc6cc3cda241",
-            "af2bb168-ee0c-4b1d-9729-d48ce691300c"
+            "2762a523-c604-4bbd-9971-bc6cc3cda241"
           ],
           "sort": [
             {
