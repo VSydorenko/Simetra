@@ -21,15 +21,6 @@ test.afterAll(({ app }) => change(app, revokeRole))
 
 const quantityOf = (page: Page, line: number) =>
   page.getByRole("textbox", { name: `Quantity ${line}` })
-/**
- * Набирає замість старого клавішами, як людина: `fill` виділяє текст в одному
- * ході з фокусом, а поле числа тоді ще ставить курсор за текстом без розрядів.
- */
-async function retype(page: Page, line: number, quantity: string) {
-  await quantityOf(page, line).click()
-  await page.keyboard.press("ControlOrMeta+a")
-  await page.keyboard.type(quantity)
-}
 /** Кількість у спокої має масштаб реквізиту: `7.000`. */
 const shown = (quantity: number) => quantity.toFixed(3)
 
@@ -247,7 +238,7 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     expect(await issues()).toEqual([])
     await expect(quantityOf(page, 1)).toHaveValue(shown(8))
 
-    await retype(page, 1, "5")
+    await quantityOf(page, 1).fill("5")
     await post.click()
     // Далі це звичайна картка за своєю адресою
     await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
@@ -351,13 +342,13 @@ test("the lines of a saved receipt are changed, added and removed, also once it 
   try {
     const page = await context.newPage()
     await openCard(page, app, `goods-receipts/${o.receipt}`)
-    await retype(page, 1, "7")
+    await quantityOf(page, 1).fill("7")
     await page.locator('[data-do="removeLine"]').nth(1).click()
     await page.locator('[data-do="addLine"]').click()
     const product = page.getByRole("combobox", { name: "Product 2" })
     await product.fill("Hinge")
     await page.getByRole("option", { name: "Hinge", exact: true }).click()
-    await retype(page, 2, "4")
+    await quantityOf(page, 2).fill("4")
     await press(page, "Save")
     await expect.poll(o.stored).toEqual(["Washer 7", "Hinge 4"])
 
@@ -371,14 +362,14 @@ test("the lines of a saved receipt are changed, added and removed, also once it 
     // Проведений править та сама таблиця, і рухи йдуть за рядками
     await press(page, "Post")
     await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
-    await retype(page, 1, "10")
+    await quantityOf(page, 1).fill("10")
     await press(page, "Save")
     await expect.poll(o.stock).toEqual(["Hinge Receipt 4", "Washer Receipt 10"])
 
     // Брак називає товар; введене на місці, на сервері нічого не змінилось
     const issue = await o.issued([[0, "3"]])
     await openCard(page, app, `goods-issues/${issue}`)
-    await retype(page, 1, "99")
+    await quantityOf(page, 1).fill("99")
     await press(page, "Save")
     await expect(page.locator("[data-shortage]")).toContainText("Washer")
     await expect(quantityOf(page, 1)).toHaveValue(shown(99))
@@ -402,12 +393,12 @@ test("a line added in another window is not lost: the save is a conflict", async
     const [mine, theirs] = [await context.newPage(), await context.newPage()]
     for (const page of [mine, theirs])
       await openCard(page, app, `goods-receipts/${o.receipt}`)
-    await retype(mine, 1, "6")
+    await quantityOf(mine, 1).fill("6")
 
     await theirs.locator('[data-do="addLine"]').click()
     await theirs.getByRole("combobox", { name: "Product 2" }).fill("Clamp")
     await theirs.getByRole("option", { name: "Clamp", exact: true }).click()
-    await retype(theirs, 2, "2")
+    await quantityOf(theirs, 2).fill("2")
     await press(theirs, "Save")
     await expect.poll(o.stored).toEqual(["Rivet 5", "Clamp 2"])
 
