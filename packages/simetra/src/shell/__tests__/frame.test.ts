@@ -340,6 +340,22 @@ describe("AppFrame", () => {
       }
     )
 
+    // На телефоні до кнопки дістаються лише через відкрите меню.
+    it("from the open menu: the question can be answered, «Stay» keeps the edit and sends nothing", async () => {
+      const onSignOut = vi.fn(() => Promise.resolve({ ok: true }))
+      const o = await framed({ initial: CARD, props: { onSignOut } })
+      act(() => void fireEvent.change(field(o), { target: { value: "mine" } }))
+      await press(o, "[data-action=menu]")
+      expect(o.one("[data-region=frame-menu]")!.dataset.state).toBe("open")
+      await press(o, "[data-action=sign-out]")
+      expect(asked(o)).toBe(true)
+      expect(o.one("dialog[open]")!.closest("[inert]")).toBeNull()
+      await answer(o, "Stay")
+      expect(asked(o)).toBe(false)
+      expect(field(o).value).toBe("mine")
+      expect(onSignOut).toHaveBeenCalledTimes(0)
+    })
+
     it("the button is busy while the request runs and takes no second press", async () => {
       let finish: (result: SignOutResult) => void = () => {}
       const onSignOut = vi.fn(
@@ -387,6 +403,8 @@ describe("AppFrame", () => {
         "[data-strip]",
         "[data-action=menu]",
         "[data-region=frame-menu]",
+        // `inert` не дає елементові натисків, а натиск поза меню його закриває.
+        ".simetra-frame-scrim",
       ])
         expect(inert(o, kept), kept).toBe(false)
     })
