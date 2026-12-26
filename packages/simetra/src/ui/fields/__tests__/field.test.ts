@@ -228,13 +228,28 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     })
   })
 
-  it("число мовою інтерфейсу: розряди у спокої, без них у фокусі, набране не переписано", () => {
+  /** Правка браузера: виділене замінено, про що він попереджає подією. */
+  function replace(
+    input: HTMLInputElement,
+    from: number,
+    to: number,
+    by: string
+  ) {
+    input.setSelectionRange(from, to)
+    input.dispatchEvent(new InputEvent("beforeinput", { bubbles: true }))
+    const { value } = input
+    fireEvent.change(input, {
+      target: { value: value.slice(0, from) + by + value.slice(to) },
+    })
+  }
+
+  function numberField(locale: string, start: string) {
     const seen: unknown[] = []
     function Host() {
-      const [value, setValue] = useState<unknown>("75000.00")
+      const [value, setValue] = useState<unknown>(start)
       return createElement(
         MessagesProvider,
-        { locale: "uk" },
+        { locale },
         createElement(FieldEditor, {
           attribute: attr(NUMERIC),
           value,
@@ -246,17 +261,41 @@ describe("FieldEditor — редагування за таблицею §5.3", (
       )
     }
     const { container } = render(createElement(Host))
-    const input = control(container)!
+    return { seen, input: control(container)! }
+  }
+
+  it("поле числа показує запис мовою; правка прибирає його розряди, вихід — вертає", () => {
+    const { seen, input } = numberField("uk", "75000.00")
     expect(input.value).toBe("75\u00a0000,00")
     fireEvent.focus(input)
-    expect(input.value).toBe("75000,00")
-    fireEvent.change(input, { target: { value: "1234,5" } })
-    expect(seen).toEqual(["1234.5"])
-    expect(input.value).toBe("1234,5")
+    expect(input.value).toBe("75\u00a0000,00")
+    // Нуль після «75»: пробіл був від поля, а не від людини.
+    replace(input, 2, 2, "0")
+    expect(input.value).toBe("750000,00")
+    expect(seen).toEqual(["750000.00"])
     fireEvent.blur(input)
-    expect(input.value).toBe("1\u00a0234,50")
-    // Сам вхід і вихід значення не міняють.
+    expect(input.value).toBe("750\u00a0000,00")
     expect(seen).toHaveLength(1)
+  })
+
+  // Так пише код і браузер, яким керує агент.
+  it("`focus()` і одразу `select()`: введене замінює число, а не стає перед ним", () => {
+    const { seen, input } = numberField("en", "5000.00")
+    act(() => {
+      input.focus()
+      input.select()
+    })
+    replace(input, input.selectionStart!, input.selectionEnd!, "6")
+    expect(seen).toEqual(["6"])
+  })
+
+  // Текст збігається з початком і кінцем показаного, але кома тут — людини.
+  it("вставлене замість усього «1,5» англійською — відмова, а не 15", () => {
+    const { seen, input } = numberField("en", "1235")
+    expect(input.value).toBe("1,235.00")
+    replace(input, 0, 8, "1,5")
+    expect(input.value).toBe("1,5")
+    expect(seen).toEqual(["1,5"])
   })
 
   it("Integer — число; поза межами типу кодек відхиляє", () => {
