@@ -1566,25 +1566,24 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
-   * A card shown from the store owns the `include` targets the store has: the
-   * view that brought them may go before the card reads its own. The rest is
-   * read by the check of the mounted card (`cardStale`).
+   * A view shown without its own read (a card over a stored row, a hydrated
+   * view) owns the `include` targets of its rows the store has: the view that
+   * brought them may go first.
    */
   function ownStoredTargets(scope: Scope, s: Subset) {
-    const e = s.form.object.rows.get(s.form.keys[0]!)
-    const values = e === undefined ? undefined : visibleRow(e)
-    if (values === undefined) return
-    for (const [name, keys] of includeKeys(s.form.include, [values]))
-      s.included.set(
-        name,
-        diffOwn(
-          ops,
-          scope,
-          ctx.objectOf(name),
-          s.included.get(name) ?? new Set<Key>(),
-          keys
-        )
-      )
+    const { object: o, include } = s.form
+    const wanted = includeKeys(
+      include,
+      s.layout.flatMap((key) => {
+        const e = o.rows.get(key)
+        const values = e === undefined ? undefined : visibleRow(e)
+        return values === undefined ? [] : [values]
+      })
+    )
+    for (const [name, keys] of wanted) {
+      const held = s.included.get(name) ?? new Set<Key>()
+      s.included.set(name, diffOwn(ops, scope, ctx.objectOf(name), held, keys))
+    }
   }
 
   /**
@@ -2429,22 +2428,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         // знімка несе видимі значення, а не ті, за якими ключ поставлено.
         for (const key of s.layout)
           if (!state.misplaced.has(key)) recordPlacement(s, key)
-      if (form.include.length > 0) {
-        const wanted = includeKeys(
-          form.include,
-          s.layout.flatMap((key) => {
-            const e = o.rows.get(key)
-            const values = e === undefined ? undefined : visibleRow(e)
-            return values === undefined ? [] : [values]
-          })
-        )
-        s.included = new Map(
-          [...wanted].map(([name, keys]) => [
-            name,
-            diffOwn(ops, scope, ctx.objectOf(name), new Set(), keys),
-          ])
-        )
-      }
+      ownStoredTargets(scope, s)
       if (spec.kind === "full" || spec.kind === "window") {
         s.window = state.window
         s.strategy = state.window === undefined ? "full" : "window"
