@@ -2954,6 +2954,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Один запис на стандартну команду: перенесіть потрібні ключі в ${p.first} і приберіть цей запис.`,
     },
   },
+  "interface.subsystem-cycle": {
+    en: (p) => `Subsystems nest into each other in a cycle: ${p.cycle}`,
+    uk: (p) => `Підсистеми вкладені одна в одну по колу: ${p.cycle}`,
+    hint: {
+      en: "Nesting of subsystems has no cycles, self-nesting included. Remove one item of type subsystem from the items of a subsystem of the cycle.",
+      uk: "Вкладеність підсистем не має циклів, зокрема вкладення в саму себе. Приберіть з items однієї з підсистем циклу один пункт типу subsystem.",
+    },
+  },
   "interface.subsystem-command-unknown": {
     en: (p) =>
       p.reason === "removed"

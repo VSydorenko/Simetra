@@ -1,4 +1,4 @@
-export { DataRuntimeProvider } from "./provider"
+export { DataRuntimeProvider, useDataRuntime } from "./provider"
 export {
   useCardReader,
   useCardReaders,
@@ -18,7 +18,7 @@ export type { ResultRow } from "../store/result-view"
 export { useTargets, type TargetOf, type UseTargetsInput } from "./use-targets"
 export { useMutation } from "./use-mutation"
 export { useWriter } from "./use-writer"
-export { useCan } from "./use-can"
+export { useCan, useCanEach, type CanTarget } from "./use-can"
 export { useLiveUpdatesLost } from "./use-live-updates-lost"
 export type { CanAnswer, CanOptions } from "../store/rights"
 export type { DataWriter } from "../data-writer"

@@ -10,5 +10,12 @@
   "title": {
     "uk": "Країни",
     "en": "Countries"
+  },
+  "presentation": {
+    "icon": "globe",
+    "singularTitle": {
+      "uk": "Країна",
+      "en": "Country"
+    }
   }
 }

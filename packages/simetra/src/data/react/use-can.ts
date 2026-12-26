@@ -1,13 +1,57 @@
-import { useCallback, useSyncExternalStore } from "react"
-import type { CanAnswer, CanOptions } from "../store/rights"
+import { useCallback, useMemo, useSyncExternalStore } from "react"
+import type { CanAnswer, CanOptions, PlannedRead } from "../store/rights"
 import { runtimeHandleOf } from "../runtime/handle"
-import { useHolder } from "./provider"
+import { useDataRuntime } from "./provider"
 
 // Відповідь без живого рантайму — літерал, а не `answerOf(undefined)`:
 // значення з `store/rights` у входах `simetra/data` і `simetra/data/react`
 // зробили б модуль прав спільним чанком двох входів (тест пакування
 // «each tier is self-contained in dist»).
 const NO_RUNTIME: CanAnswer = "server-decides"
+
+/** One question of {@link useCanEach}: the object and its scope. */
+export interface CanTarget {
+  /** The object, `"<Kind>.<Name>"`. */
+  readonly object: string
+  /** The scope of a scoped object; an unscoped object ignores it. */
+  readonly scope?: string | null
+}
+
+type Ask = (action: string, object: string, options: CanOptions) => CanAnswer
+
+/**
+ * Спільне тіло `useCan` і `useCanEach`: одна підписка на рантайм тримача і
+ * суд ядра. `judge` повертає рядок: відповідь — примітив, тож рівність
+ * `useSyncExternalStore` пропускає рендер без зміни, а масив чи об'єкт
+ * рендерили б без кінця.
+ */
+function useRightsAnswer<T extends string>(judge: (ask: Ask) => T): T {
+  const runtime = useDataRuntime()
+  // Підписка залежить лише від рантайму: нова на кожен рендер щоразу
+  // знімала б і ставила утримувача знімка.
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      runtime === undefined ? () => {} : runtime.onRightsChange(listener),
+    [runtime]
+  )
+  const judged = (planned: PlannedRead) => () =>
+    judge((action, object, options) =>
+      runtime === undefined
+        ? NO_RUNTIME
+        : runtimeHandleOf(runtime).can(action, object, options, planned)
+    )
+  return useSyncExternalStore(
+    subscribe,
+    // Хук — підписник, що підключається: перший кадр до підписки відповідає
+    // так, як після неї, без кадру `server-decides`.
+    judged("subscription"),
+    // Знімок сервера React бере саме на сервері й у кадрі гідратації: читання
+    // прав там заплановане гідратацією (клієнт просить `rights` після
+    // `endHydration`), тож «вирішить знімок» чекає на обох боках однаково,
+    // навіть коли власне читання прав сервера не вдалося.
+    judged("hydration")
+  )
+}
 
 /**
  * The rights answer for `action` on `object` (`"<Kind>.<Name>"`), as
@@ -31,35 +75,31 @@ export function useCan(
   object: string,
   options: CanOptions = {}
 ): CanAnswer {
-  const holder = useHolder()
-  const runtime = useSyncExternalStore(
-    holder.subscribe,
-    holder.current,
-    holder.current
+  return useRightsAnswer((ask) => ask(action, object, options))
+}
+
+const SEPARATOR = ","
+
+/**
+ * The answers of {@link useCan} for `action` on every target, in the order of
+ * `targets`: for a menu or another list whose length changes between renders.
+ * One subscription serves the whole list, and a new `targets` array on every
+ * render is fine: the component re-renders only when an answer changes, and
+ * the returned array stays the same until then. An empty list gives `[]`.
+ */
+export function useCanEach(
+  action: string,
+  targets: readonly CanTarget[]
+): readonly CanAnswer[] {
+  const joined = useRightsAnswer((ask) =>
+    targets
+      .map(({ object, scope }) =>
+        ask(action, object, scope === undefined ? {} : { scope })
+      )
+      .join(SEPARATOR)
   )
-  // Підписка залежить лише від рантайму: нова на кожен рендер щоразу
-  // знімала б і ставила утримувача знімка.
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      runtime === undefined ? () => {} : runtime.onRightsChange(listener),
-    [runtime]
+  return useMemo(
+    () => (joined === "" ? [] : (joined.split(SEPARATOR) as CanAnswer[])),
+    [joined]
   )
-  // Відповідь — примітив, тож рівність `useSyncExternalStore` пропускає
-  // рендер без зміни; кешу поза знімком ядра немає. Сервер читає той самий
-  // знімок рантайму, що й клієнт.
-  // Хук — підписник, що підключається: перший кадр до підписки відповідає
-  // так, як після неї, без кадру `server-decides`.
-  const answer = (): CanAnswer =>
-    runtime === undefined
-      ? NO_RUNTIME
-      : runtimeHandleOf(runtime).can(action, object, options, "subscription")
-  // Знімок сервера React бере саме на сервері й у кадрі гідратації: читання
-  // прав там заплановане гідратацією (клієнт просить `rights` після
-  // `endHydration`), тож «вирішить знімок» чекає на обох боках однаково,
-  // навіть коли власне читання прав сервера не вдалося.
-  const serverAnswer = (): CanAnswer =>
-    runtime === undefined
-      ? NO_RUNTIME
-      : runtimeHandleOf(runtime).can(action, object, options, "hydration")
-  return useSyncExternalStore(subscribe, answer, serverAnswer)
 }

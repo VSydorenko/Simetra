@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Button, Notice, PageTitle, RefusalText } from "simetra/ui"
 import { errorCodeOf } from "simetra/ui/model"
 import { acceptFromFragment, type AcceptResult } from "./accept-invitation"
+import { EntryPage } from "./entry-page"
 import { texts } from "./texts"
 import { acceptInvitationFn } from "./server/invitation-fn"
 
@@ -54,9 +55,9 @@ export function AcceptInvitationView({
   }
 
   return (
-    <main className="app-page">
+    <EntryPage>
       <PageTitle>{texts.invitation}</PageTitle>
-      <h1>{texts.invitation}</h1>
+      <h2>{texts.invitation}</h2>
       {result?.ok === true ? (
         <p data-accepted>{texts.invitationAccepted}</p>
       ) : (
@@ -67,6 +68,6 @@ export function AcceptInvitationView({
           {result !== undefined && <InvitationRefusal refusal={result} />}
         </>
       )}
-    </main>
+    </EntryPage>
   )
 }

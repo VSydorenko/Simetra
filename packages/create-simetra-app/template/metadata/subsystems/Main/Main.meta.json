@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/subsystems.schema.json",
+  "id": "80aab558-78ae-4f5a-b0b9-3817acebdc04",
+  "kind": "Subsystem",
+  "name": "Main",
+  "title": {
+    "uk": "Меню",
+    "en": "Menu"
+  },
+  "items": [
+    {
+      "type": "subsystem",
+      "subsystem": {
+        "kind": "Subsystem",
+        "name": "Sales"
+      }
+    },
+    {
+      "type": "subsystem",
+      "subsystem": {
+        "kind": "Subsystem",
+        "name": "Warehouse"
+      }
+    }
+  ]
+}

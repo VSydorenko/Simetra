@@ -94,5 +94,8 @@
         }
       ]
     }
-  ]
+  ],
+  "presentation": {
+    "icon": "package"
+  }
 }

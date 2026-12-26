@@ -670,6 +670,9 @@ scope })` з причиною `access-changed`: сторінки, `include`, Т�
   одразу. Після `endHydration` читання `rights` іде з новим бюджетом, навіть
   коли старий вичерпано. Поза гідратацією й без підписника —
   `server-decides`.
+- **Перелік об'єктів.** `useCanEach(action, targets)` — той самий суд і те
+  саме тіло, що й у `useCan`, з однією підпискою на весь перелік; відповіді
+  йдуть у порядку `targets`.
 
 Відоме обмеження: команда, яка потребує кількох прав, судиться за правом
 своєї дії. Прав `unpost` і `post`, потрібних зміні проведеного документа, і
@@ -873,7 +876,8 @@ scope })` з причиною `access-changed`: сторінки, `include`, Т�
 
 T5 бачить лише хуки й знімки виглядів, без сесії й сховищ. Вхід
 `simetra/data/react` дає `useRows`, `useRow`, `useCan`, `useMutation`,
-`useWriter`, `useLiveUpdatesLost` і `DataRuntimeProvider`; рантайм хуки беруть з
+`useWriter`, `useLiveUpdatesLost`, `useDataRuntime` (рантайм тримача або
+`undefined`) і `DataRuntimeProvider`; рантайм хуки беруть з
 провайдера через
 публічний тримач `createRuntimeHolder` (`runtime/holder.ts`), який міняє
 рантайм (вихід, зміна суб'єкта, гідратація) і сповіщає хуки — змонтований
@@ -1227,6 +1231,10 @@ no-store` і `Vary: Cookie`) — [Шаблон host-а](host-template.md) «Ра
   версій із чужої відповіді сама показаного `false` не змінює. Навпаки, `true` там,
   де сервер сказав `false`, не буває. Власний екран, що малює щось за
   `complete`, може дістати інший перший кадр, ніж сервер.
+- **Права до рендера сервера.** Loader чекає `DataRuntime.preloadRights()`:
+  перший наслідок читання `rights` (знімок, збій чи закриття), без повторів і
+  без відмови. Викликане в одному такті з `preload` сторінки, воно їде її
+  запитом; після збою HTML і перший кадр відповідають `awaiting-snapshot`.
 - **Гідратація до першого рендера** — `RuntimeHolder.hydrateFrom` чи
   `DataRuntime.hydrate`: `DataError` без запису: `data.snapshot-invalid` на іншому `format`,
   `data.snapshot-subject-mismatch` на іншому `subject` чи знімку прав іншого

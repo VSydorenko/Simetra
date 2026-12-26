@@ -142,6 +142,7 @@ export async function opened(
                 list: (object: string) => () => openList(object),
                 newCard: () => undefined,
                 useExitGuard: (guard: ExitGuard) => void guards.push(guard),
+                leave: (proceed: () => void) => proceed(),
               },
             },
             createElement(

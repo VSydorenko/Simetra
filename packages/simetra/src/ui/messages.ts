@@ -35,7 +35,11 @@ export function MessagesProvider(props: {
 /** Мова й переклад піддерева для функцій без React; не публічний API. */
 export const useTextOptions = (): TextOptions => useContext(TextContext)
 
-/** Тексти хостів у мові піддерева; не публічний API. */
+/**
+ * The texts of the hosts in the language of `MessagesProvider`: `message` gives
+ * a platform text by its key, `title` the name of a metadata element (see
+ * `resolveText` and `resolveTitle` of `simetra/ui/model`).
+ */
 export function useTexts() {
   const options = useContext(TextContext)
   return useMemo(

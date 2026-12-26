@@ -13,6 +13,7 @@ import {
   framesOf,
   freshSession,
   listRows,
+  menuLink,
   recordFrames,
   serverRendered,
   settle,
@@ -192,7 +193,7 @@ test.describe("scenario 3: list, card, list within releaseDelayMs", () => {
       if (call.text.includes("Client 0"))
         expect(call.items.length).toBeGreaterThanOrEqual(2)
 
-    await page.getByRole("link", { name: "Clients" }).click()
+    await menuLink(page, "Clients").click()
     await expect(page.locator("[data-region=list]")).toBeVisible()
     await expect
       .poll(async () => (await listRows(page)).keys)
@@ -221,6 +222,17 @@ test.describe("scenario 7: sign-out in the current tab", () => {
     await settleHydrated(page, log, app, cookie, "/clients", "Catalog.Client")
     const shown = (await listRows(page)).rows.length
     expect(shown).toBeGreaterThan(0)
+    // Попередній запис історії теж веде на список: ним людина вернеться нижче
+    await menuLink(page, "Countries").click()
+    await expect(page).toHaveURL(/\/countries$/)
+    await menuLink(page, "Clients").click()
+    await expect(page).toHaveURL(/\/clients$/)
+    await expect
+      .poll(async () => (await listRows(page)).rows)
+      .toContainEqual(expect.stringMatching(SEED_ROW))
+    await expect
+      .poll(async () => (await listRows(page)).rows.length)
+      .toBe(shown)
     const mark = (await framesOf(page)).length
 
     await page.getByRole("button", { name: "Sign out" }).click()
@@ -238,9 +250,11 @@ test.describe("scenario 7: sign-out in the current tab", () => {
     for (const frame of after.filter((f) => f.rows.length === 0))
       expect(frame.body).not.toMatch(SEED_ROW)
 
-    // Тримач закрито: перехід на список у цій же вкладці веде на вхід, а не до
-    // рядків попередньої сесії
-    await page.getByRole("link", { name: "Clients" }).click()
+    // Меню зникло разом із сесією, а «Назад» на список у цій же вкладці веде на
+    // вхід, а не до рядків попередньої сесії
+    await expect(page.locator("[data-region=frame-menu]")).toHaveCount(0)
+    await expect(page.getByRole("link")).toHaveCount(0)
+    await page.goBack()
     await expect(page).toHaveURL(/\/login$/)
     expect(await page.locator("[data-row-key]").count()).toBe(0)
 

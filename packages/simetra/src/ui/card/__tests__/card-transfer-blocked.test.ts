@@ -83,6 +83,7 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
               list: vi.fn(),
               newCard: () => undefined,
               useExitGuard: () => {},
+              leave: (proceed: () => void) => proceed(),
             },
           },
           createElement(

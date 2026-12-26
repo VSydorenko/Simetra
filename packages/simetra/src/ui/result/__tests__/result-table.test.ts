@@ -56,6 +56,7 @@ const nav = () => ({
   list: vi.fn(),
   newCard: () => undefined,
   useExitGuard: () => {},
+  leave: (proceed: () => void) => proceed(),
 })
 
 function mount(props: ResultTableProps, adapter = nav()) {

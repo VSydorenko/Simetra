@@ -27,11 +27,12 @@ host». Рішення й причини:
 | форма HTTP-відмови сирого маршруту (статус, тіло, `Request-Id`, подія) | `server/route-refusal.ts` |
 | зв'язування рантайму команд: пул `simetra_runtime`, `createCommandRuntime`, `createDataHandler` | `server/runtime.ts` |
 | вартовий запиту й транспорт даних (`dataFn`, `ssrTransport`) | `server/request-guard.ts`, `data-fn.ts`, `data-request.ts`, `ssr-transport.ts` |
-| сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR | `server/auth.ts`, `auth-db.ts`, `session.ts` |
+| сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR, людина для рамки | `server/auth.ts`, `auth-db.ts`, `session.ts`, `session-user.ts` |
 | сервер авторизації агентів: зв'язування ядра `simetra/shell/agent-oauth` | `server/agent-oauth.ts`, `agent-tenants.ts` |
 | сигнали: маршрути токенів і JWKS, клієнт токенів | `server/signal-routes.ts`, `routes/simetra/signals/`, `signal-tokens-client.ts` |
 | файли: обробники двох маршрутів і `fileResponse`; ліміти host-а на завантаження; `FileStore` процесу; клієнт S3 (єдине місце шаблону з `@aws-sdk/*`); скрипти оператора `files:bind`, `files:reconcile` (`scripts/files-*.mjs`, обгортки над командами CLI `simetra files-bind` / `files-reconcile`); Garage у compose | `server/file-routes.ts`, `routes/api/files/`, `server/file-limits.ts`, `server/files.ts`, `server/s3-store.ts`; compose стенда розробки (профіль `files`, `pnpm db:dev up --files`) |
 | SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts` |
+| рамка: проводка `AppFrame`, меню й іконки, головна, сторінка без рамки (вхід, запрошення) | `root-view.tsx`, `frame.ts`, `demo-config.ts`, `routes/index.tsx`, `entry-page.tsx` |
 
 Ціль збірки — Nitro `node-server`; демо host знає лише через `demo-config.ts` і `server/object-modules.ts`;
 шов інструментування — порожній модуль `#instrument`. `template/` не залежить
@@ -154,7 +155,7 @@ API взаємодії для сторінки згоди й списку під
 - `session.cookieCache` вимкнено (відкликана сесія не живе до кінця кешу);
   ліміт спроб — у базі; cookie — `HttpOnly`, `SameSite=Lax`, `Secure` для `https`.
 
-**Claims** (`createVerifySession`): без сесії — `null`; інакше `{ sub,
+**Claims** (`createReadSession`; `createVerifySession` віддає лише їх): без сесії — `null`; інакше `{ sub,
 is_anonymous }`, `sub` — UUID нижнім регістром, `is_anonymous` — завжди
 булеве. Claims будуються на кожен запит, тож недійсність користувача діє з
 наступного. Роль ставить T3, а не claim; `act` Better Auth не дає — його ставить
@@ -167,6 +168,11 @@ I/O, коли claim відсутній (`sessionKind`, `packages/simetra/src/ser
 Claims у базу T3 серіалізує одним `claimsText` (брендований `ClaimsText`), який відмовляє
 службовим claims з `act`, `pin`, анонімністю чи обома ключами разом
 ([спека ключів](../superpowers/specs/2026-12-11-m9-principal-keys-design.md) §5.4).
+
+**Людина для рамки** — пара `{ subject, name }` з того самого читання сесії,
+окремо від claims: ті йдуть у базу, а їхня схема зайвого поля не відмовляє. Ім'я —
+з Better Auth, порожнє — пошта; довідника користувачів рамка не читає, бо права на
+нього людина може не мати. У журнал, адресу й консоль пара не йде.
 
 **Неявна прив'язка** (Better Auth 1.7.12, `account.accountLinking` шаблон не
 задає, `trustedProviders` порожній): соціальний вхід з email наявного
@@ -344,8 +350,21 @@ compose), пише змінні S3 у `.env.dev`, створює ключ і б�
   походження (запит — сама навігація). З сесією — рантайм даних суб'єкта з
   `ssrTransport`, `visible: false`, без сигналів; `RuntimeHolder` — у контексті
   роутера для loader-ів T6. Закривається на `router.serverSsr.onCleanup`, не
-  після `dehydrate`. Дегідроване — знімок рантайму й адреса Centrifugo з
+  після `dehydrate`. Дегідроване — знімок рантайму, людина сесії й адреса Centrifugo з
   оточення (одна збірка — різні розгортання); ключів клієнт не бачить.
+- **Права до першого кадру.** `loader` кореня лише на сервері кличе
+  `preloadRights()` поруч із завантажувачем сторінки, а не в `beforeLoad` перед ним,
+  тож права їдуть одним запитом із її даними, і меню є вже в HTML. Без рантайму й на сторінці без рамки читання немає;
+  збій читання сторінки не валить.
+- **Людина рамки** (`HostScope.user`). Сервер пише пару до рантайму запиту, вхід
+  паролем чи кодом — з відповіді входу до `holder.replace`, клієнт — зі знімком,
+  лише коли той прийнято. Прибирає її одна підписка на тримач, щойно він спорожнів:
+  вихід, вихід в іншій вкладці, розрив сесії, кінець запиту. Рамка показує ім'я лише
+  в рантаймі того самого `subject`.
+- **Рамка.** `RootLayout` ставить `AppFrame` під `SelectedScopeProvider`, банер
+  кореня — у її `notice`. `/login` і `/accept-invitation` рамки не мають
+  (`staticData.simetraFrame: false`); `/` без сесії дає лише посилання на вхід, із
+  сесією — розділи меню. Поведінка рамки — [модель інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.6.
 - **Клієнт.** `hydrate` створює рантайм суб'єкта знімка через
   `holder.hydrateFrom` до першого рендера: транспорт `dataFn`, `visible:
   !document.hidden`, сигнали — лише за адресою зі знімка. Ефект кореня раз
@@ -354,7 +373,8 @@ compose), пише змінні S3 у `.env.dev`, створює ключ і б�
   рантайму host кличе на `visibilitychange` і `focus`, пар не рахує.
 - **Зміна сесії.** Вхід і вихід замінюють рантайм через `RuntimeHolder`; вихід — після
   успіху сервера, і шина вкладок гасить рантайм того самого суб'єкта в інших
-  вкладках. `command.unauthenticated` без `reason` (розрив поза вкладкою) і
+  вкладках. Вихід із рамки спершу питає картки з незбереженою правкою, і запит іде
+  лише після згоди людини. `command.unauthenticated` без `reason` (розрив поза вкладкою) і
   `onSessionChanged` — заміна через `RuntimeHolder` і вхід, лише коли відповідь стосується
   поточного рантайму. `onStaleClient` вмикає банер оновлення.
 - **Мова екранів.** Вхід, запрошення, «сторінку не знайдено» і лист із кодом беруть тексти з

@@ -35,6 +35,8 @@ declare module "@tanstack/react-router" {
     simetraNew?: string
     /** The logical name of the object of a simetra route. */
     simetraObject?: string
+    /** `false` — `AppFrame` draws no menu and no bar on this route, as on a sign-in page. */
+    simetraFrame?: boolean
   }
 }
 

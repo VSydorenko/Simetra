@@ -67,7 +67,10 @@ export function localizedText(
  * metadata `title` in the interface language, else `title.en`, else the logical
  * name. `key` is `catalog.<kind>.<name>`, then `.<attribute>`, or `.<section>`
  * and `.<attribute>` for a column of a section; `application` — the application
- * itself (its `title` and `name` of the project).
+ * itself (its `title` and `name` of the project). The name of one record
+ * (`singularTitle` of the interface section) has the key
+ * `catalog.<kind>.<name>.$singular`, which no element name can take; resolve it
+ * with the resolved object title as `name`.
  */
 export function resolveTitle(
   key: string,

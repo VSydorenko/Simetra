@@ -24,6 +24,7 @@ function newScope() {
     onResponseEnd: (action) => void endActions.push(action),
     markHydrated: vi.fn(),
     establish: () => Promise.resolve(),
+    preloadRights: () => undefined,
   })
   const context: AppRouterContext = { data: null, host: scope }
   return { scope, context, toLogin, endActions }

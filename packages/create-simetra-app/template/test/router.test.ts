@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 // Дерево роутера тягне серверні модулі (пул, Better Auth): тест перевіряє
 // фабрику, а не їх
 vi.mock("../src/server/data-fn", () => ({ dataFn: vi.fn() }))
-vi.mock("../src/server/session", () => ({ sessionClaims: vi.fn() }))
+vi.mock("../src/server/session", () => ({ pageSession: vi.fn() }))
 vi.mock("../src/server/ssr-transport", () => ({ ssrTransport: vi.fn() }))
 vi.mock("../src/server/auth", () => ({ auth: {}, verifySession: vi.fn() }))
 vi.mock("../src/routes/api/auth/$", async () => {
@@ -28,6 +28,18 @@ describe("getRouter", () => {
     expect(a.options.context.host.holder).not.toBe(
       b.options.context.host.holder
     )
+  })
+
+  it("the move to the login after the session asks no guard: there is nothing left to save", () => {
+    const router = getRouter()
+    // Роутер у цьому середовищі серверний і нікуди не йде: видно лише прохання
+    const navigate = vi.spyOn(router, "navigate").mockResolvedValue()
+    router.options.context.host.toLogin()
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({
+      to: "/login",
+      replace: true,
+      ignoreBlocker: true,
+    })
   })
 
   it("starts with no data in the context (an anonymous request stays so)", () => {

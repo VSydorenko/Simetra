@@ -118,6 +118,7 @@ export type CatalogFormLeafElement = z.infer<typeof leafElementSchema>
 const groupShape = {
   type: z.literal("group"),
   id: z.guid(),
+  title: localizedStringSchema.optional(),
   collapsible: z.boolean().optional(),
   ...elementShape,
 }
@@ -282,6 +283,10 @@ export type CatalogRelatedList = z.infer<typeof relatedListPairSchema>
 
 const interfaceObjectSchema = z.strictObject({
   id: z.guid(),
+  /** The declared icon of the object, else the icon of its kind. */
+  icon: iconNameSchema,
+  /** The name of one record; absent: the title of the object stands for it. */
+  singularTitle: localizedStringSchema.optional(),
   form: formSchema,
   contributions: z.array(contributionSchema).optional(),
   list: listSchema.optional(),

@@ -21,6 +21,9 @@ const DEMO_PATHS = [
   "metadata/documents/GoodsReceipt",
   "metadata/documents/GoodsIssue",
   "metadata/accumulation-registers/Stock",
+  "metadata/subsystems/Main",
+  "metadata/subsystems/Sales",
+  "metadata/subsystems/Warehouse",
   "metadata/roles/WarehouseKeeper",
   "metadata/roles/ClientFileUploader",
   "metadata/roles/ClientOwner",
@@ -35,7 +38,9 @@ const DEMO_PATHS = [
   "scripts/seed.mjs",
 ]
 
-export const EMPTY_DEMO_CONFIG = `import type { MetadataRef } from "simetra/model"
+export const EMPTY_DEMO_CONFIG = `import { Book } from "lucide-react"
+import type { FrameOptions } from "simetra/shell"
+import type { InterfaceCodeNames } from "../generated/interface-names"
 
 // Демо-об'єктів немає (\`scripts/strip-demo.mjs\`): додайте власні маршрути й
 // заповніть ці значення за потреби.
@@ -46,8 +51,13 @@ export const RESIDENCY: Readonly<Record<string, "full" | "window">> = {}
 /** Куди йде користувач після входу. */
 export const HOME_PATH: string = "/"
 
-/** Посилання шапки; підпис — назва об'єкта мовою застосунку. */
-export const NAV_LINKS: readonly { to: string; object: MetadataRef }[] = []
+/**
+ * Меню рамки: розділи — підсистеми метаданих, усі або вкладені в \`menu\`.
+ * Іконку нового об'єкта додайте сюди: пропущену називає \`tsc\`.
+ */
+export const FRAME: FrameOptions<InterfaceCodeNames> = {
+  icons: { book: Book },
+}
 `
 
 export const EMPTY_OBJECT_MODULES = `import type { ObjectModule } from "simetra/model"

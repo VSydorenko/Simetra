@@ -12,6 +12,7 @@ import {
   type StandardColumnDef,
 } from "../kinds/registry"
 import {
+  iconNameSchema,
   METADATA_KINDS,
   accumulationRegisterSchema,
   catalogSchema,
@@ -1348,6 +1349,15 @@ describe("catalog role languages", () => {
 })
 
 describe("presentation fact", () => {
+  it("every kind with the presentation fact, and no other, has a default icon", () => {
+    for (const kind of METADATA_KINDS) {
+      const { defaultIcon, presentation } = KIND_REGISTRY[kind]
+      expect(iconNameSchema.safeParse(defaultIcon).success, kind).toBe(
+        presentation === true
+      )
+    }
+  })
+
   it("the presentation field exists exactly in kinds with the presentation fact", () => {
     for (const kind of METADATA_KINDS) {
       const def = KIND_REGISTRY[kind]

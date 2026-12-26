@@ -82,6 +82,11 @@
     }
   ],
   "presentation": {
+    "icon": "users",
+    "singularTitle": {
+      "uk": "Клієнт",
+      "en": "Client"
+    },
     "form": {
       "arrangement": "tabs",
       "elements": [
