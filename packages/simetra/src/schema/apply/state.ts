@@ -259,8 +259,7 @@ function epochFunction(): string {
  * відновлення й виклик при зупиненому застосунку, до першого читання;
  * (2) одиниця боргу, що ставить `synchronous_commit = off` після `touch`,
  * знову робить коміт асинхронним — тоді краш губить видані версії без зміни
- * епохи; (3) одиниця боргу з нелітеральним іменем `set_config` могла б
- * писати `simetra.row_version_*` (лише попередження `sql.debt-session-write`).
+ * епохи.
  */
 function resetFunction(
   model: Pick<CompiledModel, "project" | "physical">

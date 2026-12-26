@@ -26,6 +26,7 @@ import {
   catalog,
   compileRights,
   globalGrantTable,
+  deny,
   grant,
   grantTable,
   grantsSource,
@@ -319,6 +320,19 @@ describe("roles and rights sets", () => {
       file: ROLE_FILE("Everyone"),
       pointer: "/fullAccess",
       params: { level: "everyUser" },
+    },
+    {
+      // Повні права розгортаються після `deny`, тож заборона мовчки не діяла б
+      case: "denies a right on a full access role",
+      input: files({
+        [ROLE_FILE("OrgAdmin")]: {
+          grants: [deny(objects(["Document", "Task"]), ["read"])],
+        },
+      }),
+      code: "rights.full-access-deny",
+      file: ROLE_FILE("OrgAdmin"),
+      pointer: "/grants/0/deny",
+      params: { role: "OrgAdmin" },
     },
     {
       case: "makes a global role the root creator",
