@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto"
 import type { Page } from "@playwright/test"
 import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
-import { contextWithCookie } from "./browser"
+import { contextWithCookie, menuLink, placeLink } from "./browser"
 import { expect, test, type App } from "./fixtures"
 
 const ROLE = "WarehouseKeeper"
@@ -62,7 +62,7 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     const page = await context.newPage()
     await page.goto(`${app.origin}/`)
     await page.waitForSelector("html[data-hydrated]")
-    await page.getByRole("link", { name: "Goods receipts" }).click()
+    await menuLink(page, "Goods receipts").click()
     await page.locator('[data-action="create"]').click()
     await expect(page).toHaveURL(`${app.origin}/goods-receipts/new`)
     await expect(page).toHaveTitle(
@@ -93,7 +93,7 @@ test("a receipt with two lines is created from the menu and shown in the list", 
       { product: "Product 3", quantity: 3 },
       { product: "Product 4", quantity: 2.5 },
     ])
-    await page.getByRole("link", { name: "Goods receipts" }).click()
+    await menuLink(page, "Goods receipts").click()
     const row = page.locator(`[data-row-key="${id}"]`)
     await expect(row).toBeVisible()
     // Номер починається з нулів, а людина набирає лише його кінець
@@ -236,7 +236,7 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await expect(marked).toHaveCount(0)
     await press("Mark for deletion")
     await expect(marked).toBeVisible()
-    await page.getByRole("button", { name: "To list" }).click()
+    await placeLink(page).click()
     const row = page.locator(`[data-row-key="${issue}"]`)
     await expect(row).toContainText("Marked for deletion")
     // Зняття питання не має й проведення не повертає
@@ -308,7 +308,7 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
     const id = page.url().split("/").at(-1)!
     expect(await issues()).toEqual([{ id, posted: true, quantity: 5 }])
-    await page.getByRole("button", { name: "To list" }).click()
+    await placeLink(page).click()
     await expect(page).toHaveURL(address)
     await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible()
   } finally {
