@@ -341,6 +341,11 @@ describe("nesting of subsystems", () => {
     ["itself", { A: ["A"] }, [cycle("A", '"A" → "A"')]],
     ["each other", { A: ["B"], B: ["A"] }, [cycle("B", '"A" → "B" → "A"')]],
     ["two parents of one", { A: ["B", "C"], B: ["C"], C: [] }, []],
+    [
+      "a cycle under two parents, once",
+      { A: ["B", "C"], B: ["C"], C: ["C"] },
+      [cycle("C", '"C" → "C"')],
+    ],
   ])("%s", async (_, graph, expected) => {
     expect(await nesting(graph)).toEqual(expected)
   })
