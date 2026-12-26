@@ -751,6 +751,8 @@ describe("no server value in the section", () => {
       "table.name",
       "table.schema",
       "tabularSections.attributes.column",
+      "tabularSections.attributes.title.en",
+      "tabularSections.attributes.title.uk",
       "tabularSections.key",
       "tabularSections.lineNumber",
       "tabularSections.parent",

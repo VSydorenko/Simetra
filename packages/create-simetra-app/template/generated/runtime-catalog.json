@@ -151,7 +151,11 @@
           "required": false,
           "maxLength": 9,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          }
         },
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
@@ -165,7 +169,11 @@
           "maxLength": 150,
           "insert": true,
           "update": true,
-          "search": "description_search"
+          "search": "description_search",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          }
         },
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#deletionMark",
@@ -177,7 +185,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          }
         },
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#predefinedName",
@@ -189,7 +201,11 @@
           "required": false,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          }
         },
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#createdAt",
@@ -201,7 +217,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          }
         },
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#updatedAt",
@@ -213,7 +233,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          }
         },
         {
           "id": "2762a523-c604-4bbd-9971-bc6cc3cda241",
@@ -504,7 +528,11 @@
           "required": false,
           "maxLength": 9,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          }
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#description",
@@ -518,7 +546,11 @@
           "maxLength": 150,
           "insert": true,
           "update": true,
-          "search": "description_search"
+          "search": "description_search",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          }
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#deletionMark",
@@ -530,7 +562,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          }
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileName",
@@ -543,7 +579,11 @@
           "notNull": true,
           "insert": true,
           "update": true,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я файлу",
+            "en": "File name"
+          }
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileSize",
@@ -554,7 +594,11 @@
           "type": "BigInt",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Розмір файлу",
+            "en": "File size"
+          }
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileContentType",
@@ -566,7 +610,11 @@
           "required": false,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Тип вмісту файлу",
+            "en": "File content type"
+          }
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#predefinedName",
@@ -578,7 +626,11 @@
           "required": false,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          }
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#createdAt",
@@ -590,7 +642,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          }
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#updatedAt",
@@ -602,7 +658,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          }
         }
       ],
       "tabularSections": [],
@@ -748,7 +808,11 @@
           "required": false,
           "maxLength": 9,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          }
         },
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
@@ -762,7 +826,11 @@
           "maxLength": 150,
           "insert": true,
           "update": true,
-          "search": "description_search"
+          "search": "description_search",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          }
         },
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#deletionMark",
@@ -774,7 +842,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          }
         },
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#predefinedName",
@@ -786,7 +858,11 @@
           "required": false,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          }
         },
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#createdAt",
@@ -798,7 +874,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          }
         },
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#updatedAt",
@@ -810,7 +890,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          }
         }
       ],
       "tabularSections": [],
@@ -932,7 +1016,11 @@
           "required": false,
           "maxLength": 9,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#description",
@@ -946,7 +1034,11 @@
           "maxLength": 150,
           "insert": true,
           "update": true,
-          "search": "description_search"
+          "search": "description_search",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#deletionMark",
@@ -958,7 +1050,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#subject",
@@ -970,7 +1066,11 @@
           "required": true,
           "notNull": true,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Користувач",
+            "en": "User"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#archetype",
@@ -981,7 +1081,11 @@
           "type": "UUID",
           "required": false,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Архетип",
+            "en": "Archetype"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#customRole",
@@ -992,7 +1096,11 @@
           "type": "UUID",
           "required": false,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Кастомна роль",
+            "en": "Custom role"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#container",
@@ -1003,7 +1111,11 @@
           "type": "UUID",
           "required": false,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Контейнер",
+            "en": "Container"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#predefinedName",
@@ -1015,7 +1127,11 @@
           "required": false,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#createdAt",
@@ -1027,7 +1143,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          }
         },
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#updatedAt",
@@ -1039,7 +1159,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          }
         }
       ],
       "tabularSections": [],
@@ -1198,7 +1322,11 @@
           "required": false,
           "maxLength": 9,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          }
         },
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
@@ -1212,7 +1340,11 @@
           "maxLength": 150,
           "insert": true,
           "update": true,
-          "search": "description_search"
+          "search": "description_search",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          }
         },
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#deletionMark",
@@ -1224,7 +1356,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          }
         },
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#archetype",
@@ -1236,7 +1372,11 @@
           "required": true,
           "notNull": true,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Архетип",
+            "en": "Archetype"
+          }
         },
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#order",
@@ -1247,7 +1387,11 @@
           "type": "Integer",
           "required": false,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Порядок",
+            "en": "Order"
+          }
         },
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#predefinedName",
@@ -1259,7 +1403,11 @@
           "required": false,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          }
         },
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#createdAt",
@@ -1271,7 +1419,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          }
         },
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#updatedAt",
@@ -1283,7 +1435,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          }
         }
       ],
       "tabularSections": [
@@ -1316,7 +1472,11 @@
               "notNull": true,
               "insert": true,
               "update": true,
-              "maxBytes": 65536
+              "maxBytes": 65536,
+              "title": {
+                "uk": "Об'єкт",
+                "en": "Object"
+              }
             },
             {
               "name": "action",
@@ -1328,7 +1488,11 @@
               "notNull": true,
               "insert": true,
               "update": true,
-              "maxBytes": 65536
+              "maxBytes": 65536,
+              "title": {
+                "uk": "Дія",
+                "en": "Action"
+              }
             },
             {
               "name": "extent",
@@ -1340,7 +1504,11 @@
               "notNull": true,
               "insert": true,
               "update": true,
-              "maxBytes": 65536
+              "maxBytes": 65536,
+              "title": {
+                "uk": "Обсяг",
+                "en": "Extent"
+              }
             },
             {
               "name": "dimension",
@@ -1350,7 +1518,11 @@
               "type": "UUID",
               "required": false,
               "insert": true,
-              "update": true
+              "update": true,
+              "title": {
+                "uk": "Вимір доступу",
+                "en": "Access dimension"
+              }
             },
             {
               "name": "effect",
@@ -1362,7 +1534,11 @@
               "notNull": true,
               "insert": true,
               "update": true,
-              "maxBytes": 65536
+              "maxBytes": 65536,
+              "title": {
+                "uk": "Ефект",
+                "en": "Effect"
+              }
             }
           ],
           "constraints": [
@@ -1561,7 +1737,11 @@
           "notNull": true,
           "maxLength": 150,
           "insert": true,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#deletionMark",
@@ -1573,7 +1753,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#documentKind",
@@ -1586,7 +1770,11 @@
           "notNull": true,
           "insert": true,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Вид документа",
+            "en": "Document kind"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#target",
@@ -1598,7 +1786,11 @@
           "required": true,
           "notNull": true,
           "insert": true,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Ціль",
+            "en": "Target"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#sharing",
@@ -1612,7 +1804,11 @@
           "insert": true,
           "update": false,
           "maxBytes": 65536,
-          "defaultValue": "personal"
+          "defaultValue": "personal",
+          "title": {
+            "uk": "Поширення",
+            "en": "Sharing"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#body",
@@ -1626,7 +1822,11 @@
           "insert": true,
           "update": true,
           "load": "lazy",
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Тіло",
+            "en": "Body"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#predefinedName",
@@ -1638,7 +1838,11 @@
           "required": false,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#createdAt",
@@ -1650,7 +1854,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedAt",
@@ -1662,7 +1870,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#createdBy",
@@ -1673,7 +1885,11 @@
           "type": "UUID",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Автор",
+            "en": "Created by"
+          }
         },
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedBy",
@@ -1684,7 +1900,11 @@
           "type": "UUID",
           "required": false,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Автор зміни",
+            "en": "Updated by"
+          }
         }
       ],
       "tabularSections": [],
@@ -1867,7 +2087,11 @@
           "required": false,
           "maxLength": 9,
           "insert": false,
-          "update": true
+          "update": true,
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          }
         },
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#description",
@@ -1881,7 +2105,11 @@
           "maxLength": 150,
           "insert": false,
           "update": true,
-          "search": "description_search"
+          "search": "description_search",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          }
         },
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#deletionMark",
@@ -1893,7 +2121,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          }
         },
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#userKind",
@@ -1906,7 +2138,11 @@
           "notNull": true,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Вид користувача",
+            "en": "User kind"
+          }
         },
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#invalid",
@@ -1918,7 +2154,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Недійсний",
+            "en": "Invalid"
+          }
         },
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#predefinedName",
@@ -1930,7 +2170,11 @@
           "required": false,
           "insert": false,
           "update": false,
-          "maxBytes": 65536
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          }
         },
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#createdAt",
@@ -1942,7 +2186,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          }
         },
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#updatedAt",
@@ -1954,7 +2202,11 @@
           "required": false,
           "notNull": true,
           "insert": false,
-          "update": false
+          "update": false,
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          }
         }
       ],
       "tabularSections": [],
