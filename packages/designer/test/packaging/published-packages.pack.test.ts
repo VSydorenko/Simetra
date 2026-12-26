@@ -653,7 +653,6 @@ describe("simetra/data", () => {
       // T5 імпортує вниз: чернетка кличе його, а не повторює.
       "simetra/data",
       // Субшляхи peer-а названо поіменно: лише ті, що є в переліку T5
-      "@base-ui/react/autocomplete",
       "@base-ui/react/button",
       "@base-ui/react/select",
       "@base-ui/react/autocomplete",
