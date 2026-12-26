@@ -7,7 +7,7 @@ import {
 } from "react"
 import { useCatalogEntry } from "../catalog"
 import { useTexts } from "../messages"
-import type { NavigationAdapter } from "../navigation"
+import { useNavigation, type NavigationAdapter } from "../navigation"
 import type { DialogProps } from "../primitives/dialog"
 import { HostWindow } from "./host-window"
 import { HostNewCard, type HostNewCardProps } from "./new-card-host"
@@ -32,6 +32,7 @@ export function NewCardWindow(props: NewCardWindowProps): ReactElement {
   const { object, initial, scope, onClose, finalFocus } = props
   const entry = useCatalogEntry(object)
   const { title } = useTexts()
+  const outer = useNavigation()
   const latest = useRef(props)
   useLayoutEffect(() => {
     latest.current = props
@@ -40,12 +41,16 @@ export function NewCardWindow(props: NewCardWindowProps): ReactElement {
   // форма доти жива й може перейти ще раз.
   const over = useRef(false)
   const openCard = useCallback<NavigationAdapter["openCard"]>(
-    (_object, key, options) => {
-      if (over.current || options?.still?.() === false) return
+    (target, key, options) => {
+      // Без `still` картку відкриває сама людина — посиланням у рухах щойно
+      // проведеного: той ключ — не ключ створеного.
+      if (target !== object || options?.still === undefined)
+        return outer.openCard(target, key, options)
+      if (over.current || !options.still()) return
       over.current = true
       latest.current.onCreated(key)
     },
-    []
+    [object, outer]
   )
   return createElement(
     HostWindow,

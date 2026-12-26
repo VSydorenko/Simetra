@@ -19,6 +19,7 @@ import {
   settleFocus,
 } from "../../__tests__/dialog.support"
 import { takeFocus } from "../focus-handover"
+import { useNavigation, type NavigationAdapter } from "../../navigation"
 import { NewCardWindow, type NewCardWindowProps } from "../new-card-window"
 import {
   click,
@@ -183,6 +184,31 @@ describe("ключ створеного", () => {
     await save(o)
     expect(o.onCreated).toHaveBeenCalledTimes(1)
   })
+
+  it.each([
+    ["Catalog.Organization", S],
+    [TASK, T],
+  ])(
+    "картку %s за посиланням із форми відкриває навігація, а не ключ створеного",
+    async (object, id) => {
+      let inside: NavigationAdapter | undefined
+      const o = await inWindow(
+        {},
+        {
+          // Хук викликає сама картка, тож адаптер тут — той, що дістає вона.
+          useExitGuard: () => {
+            inside = useNavigation()
+          },
+        }
+      )
+      act(() => inside!.openCard(object, id))
+      expect(o.openCard.mock.calls).toEqual([[object, id, undefined]])
+      expect(o.onCreated).not.toHaveBeenCalled()
+      type(o, "title", "first")
+      await save(o)
+      expect(o.onCreated.mock.calls).toEqual([[lastId(o)]])
+    }
+  )
 
   it("про фокус вікно не лишає нічого: картка, відкрита згодом, його не забирає", async () => {
     const o = await inWindow()

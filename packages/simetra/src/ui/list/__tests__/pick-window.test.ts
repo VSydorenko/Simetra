@@ -207,6 +207,20 @@ describe("рядок у режимі вибору", () => {
     expect(o.onPick.mock.calls).toEqual([[key(1)]])
   })
 
+  it("наступна дія зі списком знімає причину", async () => {
+    const o = await opened()
+    act(() => void fireEvent.click(o.row(3)))
+    expect(o.status().textContent).toBe(CLOSED)
+    act(
+      () =>
+        void fireEvent.click(o.c.querySelector('[data-column="title"] button')!)
+    )
+    await flush()
+    // Рядок лишився у вибірці: причину зняла дія, а не його відсутність.
+    expect(o.row(3)).not.toBeNull()
+    expect(o.status().textContent).toBe("")
+  })
+
   it("рядок судять у мить натиску; став придатним — причина зникає", async () => {
     const o = await opened()
     act(() => void fireEvent.click(o.row(3)))
