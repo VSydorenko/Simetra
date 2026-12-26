@@ -944,12 +944,15 @@
     box-shadow: inset 3px 0 0 var(--color-tone-amber);
   }
 
-  /* Тон стану, чию зміну не збережено, каже комірка (`stateTone`) */
-  .simetra-list__grid [data-row-key]:has([data-tone="warning"]) {
+  /* Тон стану, чию зміну не збережено, каже комірка (`stateTone`). Лише її
+     назва: `data-tone` має й крапка значення, а то дані, а не відмова */
+  .simetra-list__grid
+    [data-row-key]:has(.simetra-list__state-name[data-tone="warning"]) {
     box-shadow: inset 3px 0 0 var(--color-tone-amber);
   }
 
-  .simetra-list__grid [data-row-key]:has([data-tone="danger"]) {
+  .simetra-list__grid
+    [data-row-key]:has(.simetra-list__state-name[data-tone="danger"]) {
     box-shadow: inset 3px 0 0 var(--color-tone-red);
   }
 
@@ -1024,7 +1027,8 @@
     text-decoration: line-through;
   }
 
-  /* Стан запису: крапка й слово, тож тон не єдина ознака */
+  /* Стан запису чи значення переліку: крапка й слово, тож тон не єдина ознака.
+     Без правила нижче крапка нейтральна */
   .simetra-mark::before {
     display: inline-block;
     width: calc(var(--spacing) * 1.75);
@@ -1036,12 +1040,20 @@
     content: "";
   }
 
-  .simetra-mark[data-tone="green"]::before {
+  .simetra-mark[data-tone="success"]::before {
     background: var(--color-tone-green);
   }
 
-  .simetra-mark[data-tone="amber"]::before {
+  .simetra-mark[data-tone="warning"]::before {
     background: var(--color-tone-amber);
+  }
+
+  .simetra-mark[data-tone="danger"]::before {
+    background: var(--color-tone-red);
+  }
+
+  .simetra-mark[data-tone="info"]::before {
+    background: var(--color-tone-blue);
   }
 
   /* Лише у вузькому рядку: у широкому стан каже колонка */
@@ -1049,7 +1061,7 @@
     display: none;
   }
 
-  .simetra-list__marks > .simetra-mark {
+  .simetra-list__marks > * {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
