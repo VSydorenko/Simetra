@@ -53,6 +53,8 @@ export interface OpenPageItem extends RecordItem {
   readonly unsaved: boolean
 }
 
+export type PaletteRecord = Omit<RecordItem, "remove">
+
 const RECENT_SHOWN = 6
 
 const idOf = ({ object, key }: RecordRef) => `${object} ${key}`
@@ -169,6 +171,20 @@ function useVisits(
   }, [subject, shown, title, setOpenPages, setRecent])
 }
 
+/** Відкриті сторінки для читання: відвідувань не пише, тож кликати можна будь-де. */
+function useOpenRecords(frame: Frame) {
+  const records = useRecords(frame)
+  const { page, object, key } = usePage()
+  const active =
+    page === "card" &&
+    object !== undefined &&
+    key !== undefined &&
+    frame.objects.has(object)
+      ? { object, key }
+      : undefined
+  return { ...records, active, pages: shownPages(records.known.open, active) }
+}
+
 /**
  * The record pages the user keeps open, in the order of opening, for a list of
  * your own; the page on the screen is always there. It also records the visits,
@@ -178,19 +194,11 @@ function useVisits(
  * user.
  */
 export function useOpenPages(frame: Frame): readonly OpenPageItem[] {
-  const records = useRecords(frame)
-  const { router, navigation, known, itemOf, setOpenPages } = records
+  const records = useOpenRecords(frame)
+  const { router, navigation, active, pages, itemOf, setOpenPages } = records
   const shown = useShownRecord()
   useVisits(frame, shown, records)
   const unsaved = useUnsaved()
-  const { page, object, key } = usePage()
-  const active =
-    page === "card" &&
-    object !== undefined &&
-    key !== undefined &&
-    frame.objects.has(object)
-      ? { object, key }
-      : undefined
   // Картка читає свій запис сама: у спільному читанні його може ще не бути, а
   // на перезавантаженій сторінці воно приходить пізніше.
   const ownTitle = useCardTitle(active?.object, active?.key)
@@ -199,7 +207,6 @@ export function useOpenPages(frame: Frame): readonly OpenPageItem[] {
     active !== undefined &&
     !(shown?.page === true && isSame(shown, active)) &&
     shown !== undefined
-  const pages = shownPages(known.open, active)
   return pages.map((record) => {
     const isActive = active !== undefined && isSame(record, active)
     const item = itemOf(record)
@@ -266,4 +273,24 @@ export function useRecentRecords(frame: Frame): readonly RecordItem[] {
     }))
     .filter(({ title }) => !["denied", "unavailable"].includes(title.state))
     .slice(0, RECENT_SHOWN)
+}
+
+/**
+ * Обидва переліки для палітри, без показаної сторінки: спершу останні за
+ * використанням. Запис, який є у «Відкритих», серед нещодавніх не повторюється.
+ */
+export function usePaletteRecords(frame: Frame): {
+  readonly openPages: readonly PaletteRecord[]
+  readonly recent: readonly PaletteRecord[]
+} {
+  const { known, active, pages, itemOf } = useOpenRecords(frame)
+  return {
+    openPages: known.open
+      .filter((page) => active === undefined || !isSame(page, active))
+      .sort((a, b) => b.used - a.used)
+      .map(itemOf),
+    recent: known.recent
+      .filter((record) => !pages.some((page) => isSame(page, record)))
+      .map(itemOf),
+  }
 }

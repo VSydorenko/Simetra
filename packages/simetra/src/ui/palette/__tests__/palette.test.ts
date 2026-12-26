@@ -29,7 +29,7 @@ import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
 import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
-import { Palette, type PaletteObject } from "../palette"
+import { Palette, type PaletteItem, type PaletteObject } from "../palette"
 
 // Правила палітри, від яких залежать чужі дані, зайві запити й «не той запис».
 // Вигляд, фокус і перехід судить e2e.
@@ -104,6 +104,9 @@ async function opened(
     readable?: number[]
     creatable?: number[]
     scope?: SelectedScope
+    frame?: Partial<
+      Record<"commands" | "openPages" | "recent" | "sections", string[]>
+    >
   } = {}
 ) {
   vi.useFakeTimers()
@@ -140,6 +143,12 @@ async function opened(
     openCard: (key) => void calls.push(`card ${n} ${key}`),
     openList: (text) => void calls.push(`list ${n} ${text}`),
   }))
+  const given = (group: "commands" | "openPages" | "recent" | "sections") =>
+    (options.frame?.[group] ?? []).map((title): PaletteItem => ({
+      id: `${group}:${title}`,
+      title,
+      run: () => void calls.push(title),
+    }))
   const element = (open: boolean) =>
     createElement(
       MessagesProvider,
@@ -165,7 +174,15 @@ async function opened(
             createElement(
               DataRuntimeProvider,
               { holder },
-              createElement(Palette, { open, onClose, objects, groups: [] })
+              createElement(Palette, {
+                ...{ open, onClose, objects },
+                commands: given("commands"),
+                openPages: given("openPages"),
+                recent: given("recent"),
+                groups: [
+                  { id: "sections", title: "S", lines: given("sections") },
+                ],
+              })
             )
           )
         )
@@ -194,6 +211,10 @@ async function opened(
           `[data-group="${group}"] .simetra-command__title`
         ),
       ].map((one) => one.textContent),
+    groups: () =>
+      [...document.querySelectorAll<HTMLElement>("[data-group]")].map(
+        (one) => one.dataset.group
+      ),
     status: () =>
       document.querySelector(".simetra-command__status")?.textContent,
     /** Об'єкти сторінок, які питали, за запитами. */
@@ -209,6 +230,37 @@ async function opened(
         .filter((one) => one.length > 0),
   }
 }
+
+describe("the groups", () => {
+  it("idle: five of a group and every command of the frame, the recent before the sections; a text takes the recent away and puts the matches last", async () => {
+    const many = [1, 2, 3, 4, 5, 6].map((n) => `Vector page ${n}`)
+    const o = await opened(6, {
+      frame: {
+        commands: ["Theme: Dark", "Theme: Light"],
+        openPages: many,
+        recent: ["Vector recent"],
+        sections: ["Vector section"],
+      },
+    })
+    expect(o.groups()).toEqual(["commands", "open", "records", "sections"])
+    expect(o.lines("commands")).toHaveLength(7)
+    expect(o.lines("commands").slice(5)).toEqual([
+      "Theme: Dark",
+      "Theme: Light",
+    ])
+    expect(o.lines("open")).toEqual(many.slice(0, 5))
+    expect(o.lines("records")).toEqual(["Vector recent"])
+
+    o.type("vector")
+    await pause()
+    // Збіги — нижче: перший рядок під `Enter` від них не зсувається.
+    expect(o.groups()).toEqual(["open", "sections", "records", "lists"])
+    expect(o.lines("open")).toEqual(many)
+    expect(o.lines("records")).not.toContain("Vector recent")
+    o.type("theme")
+    expect(o.lines("commands")).toEqual(["Theme: Dark", "Theme: Light"])
+  })
+})
 
 describe("the records", () => {
   it("one request after the pause: by the start of the name, in the scope of the list; the rest in the lists", async () => {

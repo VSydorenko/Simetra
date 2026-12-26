@@ -4,11 +4,12 @@ import { createElement, Fragment, useState, type ReactElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SelectedScopeProvider, useExitQuestion } from "simetra/ui"
 import { SUBJECT } from "../../data/__tests__/support"
-import { S, key, settle } from "../../data/store/__tests__/core-support"
+import { S, key, seed, settle } from "../../data/store/__tests__/core-support"
 import {
   answer as pressAnswer,
   askedQuestion,
   confirmDiscard,
+  settleFocus,
 } from "../../ui/__tests__/dialog.support"
 import { AppFrame } from "../frame/app-frame"
 import { RecentRecords } from "../frame/record-items"
@@ -368,5 +369,112 @@ describe("closing", () => {
     expect(askedQuestion()).toBeNull()
     expect(open(o)).toEqual(["t2"])
     expect(field(o).value).toBe("mine")
+  })
+})
+
+const search = async (o: Framed) => {
+  await step(() => fireEvent.click(o.one("[data-action=search]")!))
+  await act(() => settleFocus())
+}
+const found = (group: string) =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      `[data-group="${group}"] [data-line]`
+    ),
+  ].map((one) => one.querySelector(".simetra-command__title")!.textContent)
+const pick = async (line: string) => {
+  await step(() =>
+    fireEvent.click(document.querySelector(`[data-line="${line}"]`)!)
+  )
+  await act(() => settleFocus())
+}
+const names = () => [...found("open"), ...found("records")]
+
+describe("the records in the palette", () => {
+  it("the open pages by the last use without the one shown, then the recent ones that are not open", async () => {
+    keep("openPages", [
+      { object: TASK, key: key(1), used: 1 },
+      { object: TASK, key: key(2), used: 3 },
+      { object: TASK, key: key(3), used: 2 },
+    ])
+    keep("recentRecords", kept(key(2), key(4), key(1)))
+    const o = await framed({
+      initial: card(1),
+      frame: both,
+      before: (made) => seed(made.fake, 4, 4),
+    })
+    await search(o)
+    expect(found("open")).toEqual(["t2", "t3"])
+    expect(found("records")).toEqual(["t4"])
+  })
+
+  it("nothing of another user or scope; lost access takes the names out of the open palette", async () => {
+    const value = JSON.stringify({ format: 1, value: kept(key(3)) })
+    const at = (subject: string, scope: string) =>
+      `simetra:openPages:${subject}:${JSON.stringify([["org", scope]])}`
+    localStorage.setItem(at(key(77), S), value)
+    localStorage.setItem(at(SUBJECT, key(78)), value)
+    keep("openPages", kept(key(1)))
+    keep("recentRecords", kept(key(2)))
+    const o = await start("/")
+    await search(o)
+    expect(names()).toEqual(["t1", "t2"])
+    await act(() => o.events.accessLost())
+    await step(() => undefined)
+    expect(names()).toEqual([])
+  })
+
+  it("adds no request for the names, and opening it writes no visit", async () => {
+    const run = async (withSearch: boolean) => {
+      localStorage.clear()
+      keep("openPages", kept(key(1), key(2)))
+      keep("recentRecords", kept(key(3)))
+      const o = await framed({
+        initial: card(1),
+        frame: (frame, page) =>
+          createElement(
+            AppFrame,
+            {
+              frame,
+              search: withSearch,
+              onSignOut: () => Promise.resolve({ ok: true }),
+            },
+            page
+          ),
+      })
+      if (withSearch) {
+        // Показану сторінку закрито в іншій вкладці: палітра її не вертає.
+        keep("openPages", kept(key(2)))
+        const before = stored()
+        await search(o)
+        expect(names()).toEqual(["t2", "t3"])
+        expect(stored()).toEqual(before)
+      }
+      const asked = o.events.viewRequests(TASK).length
+      cleanup()
+      return asked
+    }
+    const without = await run(false)
+    expect(without).toBeGreaterThan(0)
+    expect(await run(true)).toBe(without)
+  })
+
+  it("an open page over an unsaved edit: one question; «Stay» keeps the edit, «Leave» goes", async () => {
+    const o = await start(card(1))
+    await o.go(card(2))
+    await edit(o, "mine")
+    await search(o)
+    await pick(`open:${TASK}:${key(1)}`)
+    expect(askedQuestion()).not.toBeNull()
+    await step(() => pressAnswer("Stay"))
+    expect(askedQuestion()).toBeNull()
+    expect(field(o).value).toBe("mine")
+    expect(o.router.state.location.pathname).toBe(card(2))
+
+    await search(o)
+    await pick(`open:${TASK}:${key(1)}`)
+    await step(() => pressAnswer("Leave"))
+    expect(askedQuestion()).toBeNull()
+    expect(o.router.state.location.pathname).toBe(card(1))
   })
 })
