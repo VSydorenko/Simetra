@@ -379,7 +379,7 @@ describe("useLeaving", () => {
 describe("the menu during the move", () => {
   const current = (o: Awaited<ReturnType<typeof framed>>) =>
     o
-      .all("[data-region=frame-menu] a[aria-current]")
+      .all(".simetra-frame-menu__sections a[aria-current]")
       .map((one) => [one.textContent, one.getAttribute("aria-current")])
 
   it("shows the new place at once and changes it once", async () => {
@@ -394,8 +394,9 @@ describe("the menu during the move", () => {
     })
     await o.go("/companies")
     observer.disconnect()
-    // Старий пункт гасне, новий загоряється — і більше нічого.
-    expect(changes.sort()).toEqual(["Companies", "Tasks"])
+    // Старий пункт гасне разом зі своєю сторінкою у «Відкритих», новий
+    // загоряється — і більше нічого.
+    expect(changes.sort()).toEqual(["Companies", "Tasks", "t1"])
   })
 
   it("a slow move: the place is the new one, the frame that of the shown page; «Back» returns the place", async () => {
