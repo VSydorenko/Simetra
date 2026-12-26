@@ -40,12 +40,22 @@ async function pass(
   const tag = randomUUID().slice(0, 8)
   const picked = randomUUID()
   const pickedName = `Bolt M10 ${tag}`
-  await app.runtimeAdmin.runtime.run(app.runtimeAdmin.claims, {
-    action: "create",
-    object: { kind: "Catalog", name: "Product" },
-    id: picked,
-    values: { description: pickedName },
-  })
+  // Рядків стільки, щоб один лежав там, де стояв пункт «Pick from the list»:
+  // туди й припадає другий натиск подвійного
+  const others = Array.from(
+    { length: 11 },
+    (_, i) => `Nut M10 ${tag} ${i + 10}`
+  )
+  for (const [id, description] of [
+    [picked, pickedName],
+    ...others.map((name) => [randomUUID(), name] as const),
+  ] as const)
+    await app.runtimeAdmin.runtime.run(app.runtimeAdmin.claims, {
+      action: "create",
+      object: { kind: "Catalog", name: "Product" },
+      id,
+      values: { description },
+    })
 
   const context = await contextWithCookie(browser, app, app.users.b.cookie)
   try {
@@ -83,12 +93,27 @@ async function pass(
       `Create «M10 ${tag}»`,
     ])
     // Подвійний натиск відкриває вікно й нічого в ньому не вибирає
-    await option("Pick from the list").dblclick()
+    const at = await option("Pick from the list").boundingBox()
+    const [x, y] = [at!.x + at!.width / 2, at!.y + at!.height / 2]
+    await page.mouse.click(x, y)
     await expect(windows.getByRole("textbox", { name: "Search" })).toHaveValue(
       `M10 ${tag}`
     )
     const row = windows.locator(`[data-row-key="${picked}"]`)
     await expect(row).toBeVisible()
+    // Другий натиск подвійного: той самий пункт миші, під ним уже рядок
+    await expect
+      .poll(() =>
+        page.evaluate(
+          ([left, top]) =>
+            document.elementFromPoint(left!, top!)?.closest("[data-row-key]") !=
+            null,
+          [x, y]
+        )
+      )
+      .toBe(true)
+    await page.mouse.down({ clickCount: 2 })
+    await page.mouse.up({ clickCount: 2 })
     await expect(windows).toHaveCount(1)
     await expect(first).toHaveValue(`M10 ${tag}`)
     const box = () =>
@@ -109,7 +134,7 @@ async function pass(
     await expect(comment).toHaveValue("Kept note")
 
     // Новий товар із рядка — лише клавіатурою
-    await addLine.focus()
+    await tabTo(page, addLine)
     await page.keyboard.press("Enter")
     const second = products.nth(1)
     await expect(second).toBeFocused()
