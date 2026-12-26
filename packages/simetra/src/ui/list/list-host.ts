@@ -790,8 +790,7 @@ function ListScreen(
       ? null
       : createElement(
           "span",
-          // Новий ключ — новий вузол: диктор каже й про другий створений.
-          { key: part.created, "data-hint": "created" },
+          { "data-hint": "created" },
           message(
             rows.some(({ key }) => key === part.created)
               ? "list.created"
