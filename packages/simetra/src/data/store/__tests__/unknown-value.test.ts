@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { catalogIndex, type CatalogEntry } from "simetra/model"
 import { createCore, inspectCore } from "../core"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { createFakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
+  type CoreLimits,
   type CoreSnapshot,
   type ViewHandle,
   type ViewSpec,
@@ -62,7 +63,8 @@ const LINES: ViewSpec = {
 
 function coreOver(
   fake: ReturnType<typeof createFakeSource>,
-  objects: readonly CatalogEntry[]
+  objects: readonly CatalogEntry[],
+  limits?: Partial<CoreLimits>
 ) {
   const index = catalogIndex(objects)
   const port = { runs: 0, before: undefined as (() => void) | undefined }
@@ -85,18 +87,19 @@ function coreOver(
     ),
     index,
     log: () => {},
+    ...(limits === undefined ? {} : { limits }),
   })
   return { core, port, inspect: inspectCore(core) }
 }
 
-function setup(epoch: string | null = EPOCH) {
+function setup(epoch: string | null = EPOCH, limits?: Partial<CoreLimits>) {
   const fake = createFakeSource({ objects: NEW_OBJECTS, epoch })
   // Коло читань лінивого поля йде мікрозадачами й завісило б прогін: читання
   // понад межу не дістає відповіді, і тест падає перевіркою.
   fake.hold = () => fake.log.length > READS_MAX
   fake.insert(ORG, { ref: S, ...without(KNOWN, "stage") })
   fake.insert(TASK, knownTask(1))
-  return { fake, ...coreOver(fake, OLD_OBJECTS) }
+  return { fake, ...coreOver(fake, OLD_OBJECTS, limits) }
 }
 
 const without = (values: Record<string, unknown>, name: string) =>
@@ -488,4 +491,324 @@ describe("an unknown value in the SSR snapshot", () => {
       expect.objectContaining({ code: "data.snapshot-invalid" }) as Error
     )
   })
+})
+
+/*
+ * Сортування за переліком, якого клієнт уже не знає цілком (#1023): назвати
+ * серверу невідоме значення нічим, а прийняте за порожнє воно мовчки обірвало б
+ * список на межі сторінки.
+ */
+describe("a page past an unknown value of the sort", () => {
+  // Порядок сервера: Open, Closed, Fresh, порожнє.
+  const STATUSES = ["Open", "Closed", "Fresh", "Fresh", null, "Open"]
+  const byStatus = (
+    kind: "window" | "full",
+    direction: "asc" | "desc"
+  ): ViewSpec => ({
+    kind,
+    object: TASK,
+    orderBy: [{ attribute: "status", direction, nulls: "last" }],
+  })
+  const started = (limits: Partial<CoreLimits>) => {
+    const o = setup(EPOCH, limits)
+    STATUSES.forEach((status, i) => {
+      if (i === 0) o.fake.edit(TASK, key(1), { status })
+      else o.fake.insert(TASK, { ...knownTask(i + 1), status })
+    })
+    return o
+  }
+  const shown = (handle: ViewHandle) =>
+    handle.getSnapshot().rows.map((row) => Number(row.key.slice(-2)))
+
+  it("a window keeps its rows, says it with an error, sends nothing and stays writable", async () => {
+    const { fake, core, inspect } = started({ windowPage: 2 })
+    const list = core.view(byStatus("window", "asc"))
+    watch(list)
+    await settle()
+    list.loadAfter()
+    await settle()
+    expect(shown(list)).toEqual([1, 6, 2, 3])
+    const sent = fake.log.length
+    list.loadAfter()
+    await settle()
+    expect(list.getSnapshot()).toMatchObject({
+      status: "error",
+      error: { code: "command.stale-client" },
+      atEnd: false,
+    })
+    // Липкої позначки об'єкта немає: рядки не сховано, і писати можна.
+    expect(list.getSnapshot().isStale).toBeUndefined()
+    expect(shown(list)).toEqual([1, 6, 2, 3])
+    expect(fake.log).toHaveLength(sent)
+    const row = list.getSnapshot().rows[0]
+    if (!isValued(row)) throw new Error("no row")
+    const saved = core.update(
+      TASK,
+      key(1),
+      { title: "mine" },
+      { expectedVersion: row.version }
+    )
+    expect(await saved.settled).toMatchObject({ ok: true })
+    expect(inspect.rowCount()).toBeGreaterThan(3)
+  })
+
+  it("a system re-read of the shown rows keeps the refusal; a page that succeeds lifts it", async () => {
+    vi.useFakeTimers()
+    try {
+      const { fake, core } = started({ windowPage: 2 })
+      const list = core.view(byStatus("window", "asc"))
+      watch(list)
+      const tick = () => vi.advanceTimersByTimeAsync(0)
+      await tick()
+      list.loadAfter()
+      await tick()
+      list.loadAfter()
+      await tick()
+      const refused = {
+        status: "error",
+        error: { code: "command.stale-client" },
+        atEnd: false,
+      }
+      expect(list.getSnapshot()).toMatchObject(refused)
+      const sent = fake.log.length
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      // Перечитування було, а край той самий.
+      expect(fake.log.length).toBeGreaterThan(sent)
+      expect(list.getSnapshot()).toMatchObject(refused)
+
+      fake.edit(TASK, key(3), { status: "Closed" })
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      list.loadAfter()
+      await tick()
+      expect(list.getSnapshot().status).toBe("ready")
+      expect(shown(list)).toContain(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("a full list over one page fails whole, without the mark of the object", async () => {
+    const { core } = started({ fullPageSize: 4 })
+    const list = core.view(byStatus("full", "asc"))
+    watch(list)
+    await settle()
+    expect(list.getSnapshot()).toMatchObject({
+      status: "error",
+      error: { code: "command.stale-client" },
+    })
+    expect(list.getSnapshot().isStale).toBeUndefined()
+  })
+
+  /**
+   * Вікно, чиє останнє читання принесло лише вже показані рядки, а останній із
+   * них сервер тим часом перевів у невідоме значення: курсор пам'ятає саме вікно.
+   */
+  const stuck = async () => {
+    const o = setup(EPOCH, { windowPage: 2 })
+    const statuses = [
+      "Open",
+      "Open",
+      "Closed",
+      "Closed",
+      "Fresh",
+      "Fresh",
+      null,
+    ]
+    statuses.forEach((status, i) => {
+      if (i === 0) o.fake.edit(TASK, key(1), { status })
+      else o.fake.insert(TASK, { ...knownTask(i + 1), status })
+    })
+    const spec = byStatus("window", "asc")
+    const list = o.core.view(spec)
+    watch(list)
+    await settle()
+    list.loadAfter()
+    await settle()
+    for (const n of [1, 2]) o.fake.edit(TASK, key(n), { status: "Fresh" })
+    list.loadAfter()
+    await settle()
+    expect(shown(list)).toEqual([1, 2, 3, 4])
+    expect(list.getSnapshot()).toMatchObject({ status: "ready", atEnd: false })
+    return { ...o, list, spec }
+  }
+
+  it("a cursor the window remembers stays unknown through the SSR snapshot", async () => {
+    const { fake, core, spec } = await stuck()
+    const snapshot = JSON.parse(
+      JSON.stringify(core.dehydrate())
+    ) as CoreSnapshot
+    const next = coreOver(fake, OLD_OBJECTS, { windowPage: 2 })
+    next.core.hydrate(snapshot)
+    const list = next.core.view(spec)
+    watch(list)
+    list.loadAfter()
+    await settle()
+    expect(list.getSnapshot()).toMatchObject({
+      error: { code: "command.stale-client" },
+      atEnd: false,
+    })
+    expect(shown(list)).not.toContain(7)
+  })
+
+  it("a full list keeps the order of an unknown value through the SSR snapshot", async () => {
+    const { fake, core } = started({})
+    const spec = byStatus("full", "asc")
+    const list = core.view(spec)
+    watch(list)
+    await settle()
+    // Open, Closed, невідоме, порожнє.
+    expect(shown(list)).toEqual([1, 6, 2, 3, 4, 5])
+    const snapshot = JSON.parse(
+      JSON.stringify(core.dehydrate())
+    ) as CoreSnapshot
+    fake.hold = () => true
+    const next = coreOver(fake, OLD_OBJECTS)
+    next.core.hydrate(snapshot)
+    const held = next.core.view(spec)
+    watch(held)
+    await settle()
+    expect(shown(held)).toEqual([1, 6, 2, 3, 4, 5])
+  })
+
+  it("the window goes on once the row has a known value again", async () => {
+    const { fake, core, list } = await stuck()
+    list.loadAfter()
+    await settle()
+    expect(list.getSnapshot().status).toBe("error")
+    for (const n of [1, 2]) {
+      fake.edit(TASK, key(n), { status: "Closed" })
+      watch(core.view({ kind: "card", object: TASK, key: key(n) }))
+    }
+    await settle()
+    // Перша сторінка — уже показані 3 і 4, друга — рядки за ними.
+    for (let i = 0; i < 2; i++) {
+      list.loadAfter()
+      await settle()
+    }
+    expect(list.getSnapshot().status).toBe("ready")
+    expect(shown(list)).toEqual(expect.arrayContaining([5, 6]))
+  })
+
+  it("a loaded full list goes on updating when the new value stands inside the order", async () => {
+    vi.useFakeTimers()
+    try {
+      const inside = NEW_OBJECTS.map((o) => ({
+        ...o,
+        attributes: o.attributes.map((a) => {
+          if (a.enumValues === undefined) return a
+          const [open, closed, fresh] = a.enumValues
+          return { ...a, enumValues: [open!, fresh!, closed!] }
+        }),
+      }))
+      const fake = createFakeSource({ objects: inside, epoch: EPOCH })
+      const statuses = ["Open", "Fresh", "Fresh", "Closed", "Closed"]
+      statuses.forEach((status, i) =>
+        fake.insert(TASK, { ...knownTask(i + 1), status })
+      )
+      const { core } = coreOver(fake, OLD_OBJECTS, { fullPageSize: 4 })
+      const list = core.view(byStatus("full", "asc"))
+      watch(list)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(list.getSnapshot().status).toBe("ready")
+      fake.edit(TASK, key(1), { title: "theirs" })
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      expect(list.getSnapshot().status).toBe("ready")
+      expect(valuesOf(list)).toMatchObject({ title: "theirs" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("an empty value on the edge is still a cursor", async () => {
+    const { core } = started({ windowPage: 2 })
+    const list = core.view({
+      kind: "window",
+      object: TASK,
+      orderBy: [{ attribute: "status", direction: "desc", nulls: "first" }],
+      where: { attribute: "title", op: "in", value: ["t5", "t2", "t1", "t6"] },
+    })
+    watch(list)
+    await settle()
+    expect(shown(list)).toEqual([5, 2])
+    list.loadAfter()
+    await settle()
+    expect(shown(list)).toEqual([5, 2, 1, 6])
+  })
+})
+
+/*
+ * Значення переставили, а вкладка тримає старий порядок (відоме обмеження):
+ * місця рядків можуть різнитись до перезавантаження, але зайвих читань бути не
+ * сміє. Міра — та сама робота, коли порядок спільний.
+ */
+describe("the server has another order of the values", () => {
+  const reversed = NEW_OBJECTS.map((o) => ({
+    ...o,
+    attributes: o.attributes.map((a) =>
+      a.enumValues === undefined
+        ? a
+        : { ...a, enumValues: [...a.enumValues].reverse() }
+    ),
+  }))
+  const readsOver = async (
+    objects: readonly CatalogEntry[],
+    kind: "window" | "full"
+  ) => {
+    vi.useFakeTimers()
+    try {
+      const fake = createFakeSource({ objects, epoch: EPOCH })
+      const statuses = ["Open", "Closed", "Open", "Closed", "Open", "Closed"]
+      statuses.forEach((status, i) =>
+        fake.insert(TASK, { ...knownTask(i + 1), status })
+      )
+      const { core } = coreOver(fake, OLD_OBJECTS, {
+        windowPage: 2,
+        fullPageSize: 2,
+      })
+      const list = core.view({
+        kind,
+        object: TASK,
+        orderBy: [{ attribute: "status", direction: "asc" }],
+      })
+      watch(list)
+      await vi.advanceTimersByTimeAsync(0)
+      list.loadAfter()
+      await vi.advanceTimersByTimeAsync(0)
+      const row = list.getSnapshot().rows[0]
+      if (!isValued(row)) throw new Error("no row")
+      // Власний запис переносить рядок в інший кінець порядку.
+      const saved = core.update(
+        TASK,
+        row.key,
+        { status: row.values.status === "Open" ? "Closed" : "Open" },
+        { expectedVersion: row.version }
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await saved.settled).toMatchObject({ ok: true })
+      /** Читання за одну хвилину: строк звірки вигляду. */
+      const minute = async () => {
+        const before = fake.log.length
+        await vi.advanceTimersByTimeAsync(60_000)
+        return fake.log.length - before
+      }
+      const first = await minute()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      return { first, later: await minute() }
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  // `full` звіряє сторінки за своїми межами, і чужий порядок їх не підтверджує:
+  // тоді список читається ще раз цілим.
+  it.each(["window", "full"] as const)(
+    "%s: one check a minute, not reading in a circle",
+    async (kind) => {
+      const shared = await readsOver(NEW_OBJECTS, kind)
+      const other = await readsOver(reversed, kind)
+      expect(shared.later).toBeGreaterThan(0)
+      expect(other.later).toBe(other.first)
+      expect(other.later).toBeLessThanOrEqual(2 * shared.later)
+    }
+  )
 })

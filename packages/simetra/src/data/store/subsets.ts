@@ -39,6 +39,7 @@ import {
 import {
   EMPTY_WINDOW,
   cursorOf,
+  unknownCursor,
   keysOfPages,
   type WindowCursor,
   type WindowState,
@@ -628,7 +629,7 @@ export function settleTarget(
     // виправляє помилку, яку лишила попередниця.
     if (
       rules.confirms === "view-with-composition" ||
-      (s.status === "error" && (wholeView || pageError(s)))
+      (s.status === "error" && (wholeView ? !unknownEdge(s) : pageError(s)))
     ) {
       s.status = "ready"
       s.error = undefined
@@ -675,6 +676,15 @@ export function settleTarget(
 }
 
 const pageError = (s: HeldTarget): boolean => !isResult(s) && s.errorOfPage
+
+/**
+ * Далі від краю вікна не гортається: сторінку зупинило невідоме значення
+ * (`window.ts::pageCondition`). Перечитування показаних рядків цього не міняє,
+ * тож без помилки список лише вічно «завантажувався» б; знімає її вдала
+ * сторінка чи нове завантаження.
+ */
+const unknownEdge = (s: HeldTarget): boolean =>
+  pageError(s) && s.error?.code === "command.stale-client"
 
 // Дочитування картки чи ТЧ, яке запускає підписка чи `preload` (рядок M3), і
 // дія користувача над завантаженням (рядок M5).
@@ -1127,8 +1137,25 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const o = s.form.object
     const spec = s.form.spec
     if (spec.kind !== "full" && spec.kind !== "window") return undefined
+    const orderBy = spec.orderBy ?? []
+    const { keyName } = o.entry
+    const valuesOf = (key: Key) => {
+      const e = o.rows.get(key)
+      return e === undefined || e.removed !== undefined
+        ? undefined
+        : visibleRow(e)
+    }
     const frontier = s.window.frontier[direction]
-    if (frontier !== undefined) return { cursor: frontier }
+    if (frontier !== undefined) {
+      // Значення, невідоме в мить читання, рядок міг відтоді змінити на відоме.
+      const values = unknownCursor(orderBy, keyName, frontier)
+        ? valuesOf(frontier.key)
+        : undefined
+      return {
+        cursor:
+          values === undefined ? frontier : cursorOf(orderBy, keyName, values),
+      }
+    }
     const keys = keysOfPages(s.window.pages)
     // Вікно без рядків, що не дійшло до кінця (фільтр нічого не знайшов у
     // першому читанні, чи сторінки спорожнив purge), іде далі від початку
@@ -1140,13 +1167,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         : undefined
     if (direction === "after") keys.reverse()
     for (const key of keys) {
-      const e = o.rows.get(key)
-      const values =
-        e === undefined || e.removed !== undefined ? undefined : visibleRow(e)
+      const values = valuesOf(key)
       if (values !== undefined)
-        return {
-          cursor: cursorOf(spec.orderBy ?? [], o.entry.keyName, values),
-        }
+        return { cursor: cursorOf(orderBy, keyName, values) }
     }
     return undefined
   }

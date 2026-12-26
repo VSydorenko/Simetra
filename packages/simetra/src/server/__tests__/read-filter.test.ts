@@ -258,12 +258,6 @@ describe("renderFilter", () => {
     ],
     ["lt on a UUID", cond("owner", "lt", ID), "where.op", "equality-only"],
     [
-      "gt on an enumeration",
-      cond("status", "gt", "Open"),
-      "where.op",
-      "equality-only",
-    ],
-    [
       "gte on the version",
       cond("version", "gte", 3),
       "where.op",

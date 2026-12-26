@@ -112,6 +112,10 @@ describe("«Повторити читання»", () => {
 
   it.each<[string, Parameters<typeof offersReadRetry>[0]]>([
     ["несумісний клієнт", { ...failed, isStale: true }],
+    [
+      "значення, якого клієнт не знає",
+      { ...failed, error: { code: "command.stale-client" } },
+    ],
     ["tabular-too-large", refused("tabular-too-large")],
     ["response-too-large", refused("response-too-large")],
     ["не помилка", { ...failed, status: "ready" }],

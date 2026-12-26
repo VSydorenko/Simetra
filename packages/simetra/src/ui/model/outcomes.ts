@@ -154,8 +154,9 @@ export function consequenceText(error: {
 
 /**
  * Whether a failed read offers «Retry», alike for a card and a list: an
- * incompatible client (`isStale`) reads nothing, and data over a size limit
- * reads the same again.
+ * incompatible client (`isStale`) reads nothing, a value it does not know
+ * (`command.stale-client`) stays unknown, and data over a size limit reads the
+ * same again.
  */
 export function offersReadRetry(read: {
   readonly status: string
@@ -166,6 +167,7 @@ export function offersReadRetry(read: {
     read.status === "error" &&
     read.error !== undefined &&
     !read.isStale &&
+    read.error.code !== "command.stale-client" &&
     sizeOutcome(read.error) === undefined
   )
 }
