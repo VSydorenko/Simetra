@@ -105,6 +105,7 @@ import type {
   RowState,
   RowView,
   SectionLine,
+  Values,
   ViewHandle,
   PreloadedView,
   ViewSnapshot,
@@ -1314,7 +1315,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     void attempt(admitted)
   }
 
-  /** Mounted card: lazy fields absent or read with an older row version. */
+  /**
+   * Mounted card: lazy fields absent or read with an older row version, or an
+   * `include` target of the row the card does not hold.
+   */
   function cardStale(s: Subset): boolean {
     const o = s.form.object
     const key = s.form.keys[0]!
@@ -1323,10 +1327,23 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       return false
     if (e.stale.hidden !== undefined) return false
     const values = e.row.values
-    return o.lazyFields.some(
-      (f) => !Object.hasOwn(values, f) || lazyFieldStale(e, f)
+    return (
+      o.lazyFields.some(
+        (f) => !Object.hasOwn(values, f) || lazyFieldStale(e, f)
+      ) || lacksTarget(s, values)
     )
   }
+
+  /**
+   * The row refers to a target the card shown from the store does not hold.
+   * Only before the first load of the card: its answer settles the targets, and
+   * one without a row (deleted, or the reader has no right) must not ask again.
+   */
+  const lacksTarget = (s: Subset, values: Values): boolean =>
+    s.targetState.gen === 0 &&
+    [...includeKeys(s.form.include, [values])].some(([name, keys]) =>
+      keys.some((key) => s.included.get(name)?.has(key) !== true)
+    )
 
   /**
    * The owner of a section was hidden by `hide` after `epoch`; `evicted` — or
@@ -1543,6 +1560,28 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
+   * A card shown from the store owns the `include` targets the store has: the
+   * view that brought them may go before the card reads its own. The rest is
+   * read by the check of the mounted card (`cardStale`).
+   */
+  function ownStoredTargets(scope: Scope, s: Subset) {
+    const e = s.form.object.rows.get(s.form.keys[0]!)
+    const values = e === undefined ? undefined : visibleRow(e)
+    if (values === undefined) return
+    for (const [name, keys] of includeKeys(s.form.include, [values]))
+      s.included.set(
+        name,
+        diffOwn(
+          ops,
+          scope,
+          ctx.objectOf(name),
+          s.included.get(name) ?? new Set<Key>(),
+          keys
+        )
+      )
+  }
+
+  /**
    * The first hold starts the subset; a card with a stored row shows it
    * without a read and takes its due time from this moment. A held subset is checked on mount, and a section on
    * `preload` too: a stale section (`sectionStale`) is re-read once observed.
@@ -1562,6 +1601,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       session.commit(
         (scope) => {
           s.owned = diffOwn(ops, scope, s.form.object, s.owned, [spec.key])
+          ownStoredTargets(scope, s)
           s.loaded = true
           s.status = "ready"
           // Власний строк — із миті показу: тримач рядка може піти чи не
