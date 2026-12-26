@@ -117,6 +117,9 @@ export const en = {
   "lines.mineBlocked":
     "Your lines cannot be kept: the server has a value this version of the app does not know. Reload the page.",
   "ref.noMatches": "Nothing found",
+  "ref.part": "Not all matches are shown: refine the text",
+  "ref.partOrPick":
+    "Not all matches are shown: refine the text or pick from the list",
   "field.required": "required",
   "field.requiredOnPost": "required to post the document",
   "field.autonumber": "Assigned by the system",
@@ -455,6 +458,9 @@ export const uk: Record<MessageKey, string> = {
   "lines.mineBlocked":
     "Лишити ваші рядки не можна: на сервері є значення, якого ця версія застосунку не знає. Перезавантажте сторінку.",
   "ref.noMatches": "Нічого не знайдено",
+  "ref.part": "Показано не всі збіги: уточніть текст",
+  "ref.partOrPick":
+    "Показано не всі збіги: уточніть текст або виберіть зі списку",
   "field.required": "обов'язкове",
   "field.requiredOnPost": "обов'язкове для проведення",
   "field.autonumber": "Присвоїть система",

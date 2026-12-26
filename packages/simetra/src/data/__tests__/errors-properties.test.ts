@@ -663,6 +663,19 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         } as never),
     },
   ],
+  "data.page-size-invalid": [
+    {
+      site: "store/forms.ts",
+      channels: ["name"],
+      delivery: "thrown",
+      run: (p) =>
+        freshCore().view({
+          kind: "window",
+          object: TASK,
+          pageSize: p.text("name"),
+        } as never),
+    },
+  ],
   "data.unknown-attribute": [
     {
       site: "store/overlay.ts",

@@ -26,6 +26,11 @@ export interface UseRowsInput {
    * is searched by the server.
    */
   residency?: "window"
+  /**
+   * The rows of one page of the window, for a short list of matches: an integer
+   * from 1 to `READ_LIMIT_MAX`, only together with `residency: "window"`.
+   */
+  pageSize?: number
 }
 
 /** The result of {@link useRows}: one immutable snapshot and its actions. */
@@ -98,13 +103,17 @@ export function useRows(input: UseRowsInput): UseRowsResult {
 
 const specOf = (
   core: CoreSession,
-  { object, where, orderBy, include, residency }: UseRowsInput
+  { object, where, orderBy, include, residency, pageSize }: UseRowsInput
 ): ViewSpec => ({
-  kind: residency ?? core.residencyOf(object),
+  // Розмір без явного вікна ядро відхиляє: інакше той самий виклик діяв би чи
+  // ні залежно від стратегії, яку обрав застосунок.
+  kind:
+    residency ?? (pageSize === undefined ? core.residencyOf(object) : "full"),
   object,
   where,
   orderBy,
   include,
+  ...(pageSize === undefined ? {} : { pageSize }),
 })
 
 const keyOf = ({
@@ -113,12 +122,14 @@ const keyOf = ({
   orderBy,
   include,
   residency,
+  pageSize,
 }: UseRowsInput): string =>
   viewKey(object, [
     where ?? null,
     orderBy ?? null,
     include ?? null,
     residency ?? null,
+    pageSize ?? null,
   ])
 
 /**

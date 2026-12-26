@@ -751,7 +751,7 @@ async function readFull(
     )
   // Понад межу — перша сторінка вікна в серверному порядку (П5).
   const kept = over
-    ? rows.filter((r) => form.test(r.values)).slice(0, limits.windowPage)
+    ? rows.filter((r) => form.test(r.values)).slice(0, form.pageSize)
     : rows
   // Цілі — з усіх відфільтрованих рядків читання, зокрема з тих, чий слот
   // зараз `removed`: це читання може його воскресити в тій самій пачці
@@ -990,7 +990,7 @@ async function readWindowFirst(
     s.form,
     { direction: "after" },
     token,
-    ctx.limits.windowPage,
+    s.form.pageSize,
     s.form.include
   )
   if (fetched === undefined) return NOTHING
@@ -1033,7 +1033,7 @@ export async function readWindowMore(
     form,
     { direction, cursor },
     token,
-    ctx.limits.windowPage
+    form.pageSize
   )
   if (fetched === undefined) return NOTHING
   const included = await readWindowIncluded(

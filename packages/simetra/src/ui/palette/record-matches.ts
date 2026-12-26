@@ -13,6 +13,8 @@ const TEXT_MIN = 2
  */
 const OBJECTS_MAX = 12
 const ROWS_MAX = 3
+/** Скільки читає: із запасом на рядки, що змінилися після читання. */
+const ROWS_READ = 5
 
 export interface SearchedObject {
   readonly object: string
@@ -29,6 +31,8 @@ export interface RecordMatches<T extends SearchedObject> {
   readonly state: "idle" | "loading" | "ready" | "failed"
   /** Not all is found: an object was not asked, or has more matches than given. */
   readonly isPart: boolean
+  /** An object that was asked has matches not read, so «nothing» would be false. */
+  readonly isCut: boolean
   /** Reads again what failed. */
   readonly retry: () => void
 }
@@ -80,6 +84,7 @@ export function useRecordMatches<T extends SearchedObject>(
       orderBy: search.orderBy,
       // Шукає сервер, хоч яка стратегія об'єкта: як у полі посилання.
       residency: "window" as const,
+      pageSize: ROWS_READ,
     }))
   )
   const isSent = sent === wanted
@@ -90,6 +95,7 @@ export function useRecordMatches<T extends SearchedObject>(
         rows: results[i]!.rows.filter(search.test),
       }))
     : []
+  const isCut = isSent && results.some(({ atEnd }) => atEnd === false)
   const states = results.map(({ status }) => status)
   return {
     found: matched.flatMap(({ target, rows }) =>
@@ -105,8 +111,10 @@ export function useRecordMatches<T extends SearchedObject>(
             ? "failed"
             : "ready",
     isPart:
+      isCut ||
       (isSent && searched.length > OBJECTS_MAX) ||
       matched.some(({ rows }) => rows.length > ROWS_MAX),
+    isCut,
     retry: () => {
       for (const result of results)
         if (result.status === "error") result.refresh()
