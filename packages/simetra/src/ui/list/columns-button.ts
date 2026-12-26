@@ -34,6 +34,9 @@ export interface ColumnsButtonProps {
   isNarrow(): boolean
 }
 
+/** Скільки чекати після останньої зміни: перестановка — це кілька натисків. */
+const SAVE_PAUSE_MS = 1_000
+
 /** «Columns» of a list; absent when the person may not keep a choice. */
 export function ColumnsButton(props: ColumnsButtonProps): ReactElement | null {
   const { store, edit } = props
@@ -76,11 +79,17 @@ function ColumnsForm({
 }): ReactElement {
   const { message } = useTexts()
   const titleId = useId()
-  // Запис — один, коли список колонок зник: його закрили чи пішли зі сторінки.
+  // Запис — один на серію натисків: після паузи, а коли форма зникла (її закрили
+  // чи пішли зі сторінки) — одразу. Лише закриття не досить: перезавантаження
+  // сторінки з відкритою формою його не дає.
   const save = useRef(edit.save)
   useEffect(() => {
     save.current = edit.save
   }, [edit.save])
+  useEffect(() => {
+    const timer = setTimeout(() => save.current(), SAVE_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [shown])
   useEffect(() => () => save.current(), [])
 
   const isShown = (column: FieldColumn) =>
