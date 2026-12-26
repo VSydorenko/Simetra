@@ -5,7 +5,6 @@ import { afterEach, beforeAll, expect, it } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { en, type MessageKey } from "simetra/ui/model"
-import { runtimeHandleOf } from "../../../data/runtime/handle"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
   POSTING_OBJECTS,
@@ -77,16 +76,8 @@ async function opened(posted: boolean) {
   const fake = createFakeSource({ objects, registers, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted, deletionMark: false }))
   fake.setRegisterRows(STOCK_NAME, "movements", [movement("5")])
-  /** Знімок прав: на документ ті самі, `more` — право на щось інше. */
-  const allow = (...more: string[]) =>
-    grant(
-      fake,
-      snapshotOf([
-        ...ACTIONS.map((action) => readRow(S, { action })),
-        ...["organization", ...more].map((object) => readRow(S, { object })),
-      ])
-    )
-  allow()
+  const rights = ACTIONS.map((action) => readRow(S, { action }))
+  grant(fake, snapshotOf([...rights, readRow(S, { object: "organization" })]))
   const catalog = { ...testCatalog(objects), registers }
   const { runtime } = createTestRuntime({ fake, catalog })
   runtimes.push(runtime)
@@ -117,7 +108,7 @@ async function opened(posted: boolean) {
       (b) => b.textContent === en[k]
     )
   return {
-    ...{ fake, runtime, button, grant: allow },
+    ...{ fake, runtime, button },
     reads: () => registerReads(fake, STOCK_NAME).length,
     press: async (k: MessageKey) => {
       fireEvent.click(button(k)!)
@@ -185,11 +176,7 @@ it("зміна прав прибирає рухи з екрана, доки їх
   // Відповідь на нове читання рухів затримано: картка вже прочитана наново.
   card.fake.hold = ({ request }) =>
     request.some(({ register }) => register !== undefined)
-  card.grant("extra")
-  await act(async () => {
-    runtimeHandleOf(card.runtime).core.requestRights()
-    await settle()
-  })
+  await act(() => serverEvents(card.runtime).rightsReissued())
   expect(card.table("Stock")).toContain("Stock of goods")
   expect(card.table("Stock")).not.toContain("5.000")
 })
