@@ -1,0 +1,182 @@
+import { useRouter, useRouterState } from "@tanstack/react-router"
+import {
+  Fragment,
+  createElement,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react"
+import type { CatalogInterfaceObject } from "simetra/model"
+import {
+  Button,
+  CardHost,
+  Dialog,
+  NavigationProvider,
+  useNavigation,
+  type ExitGuard,
+  type NavigationAdapter,
+} from "simetra/ui"
+import { resolveText, resolveTitle } from "simetra/ui/model"
+import { entryOf, type EntityDescriptor } from "./app"
+import { isSamePath, recordOver, type RecordOver } from "./navigation"
+
+/** Where the press of a list row opens the record. */
+export function openModeOf(press: {
+  /** The gesture asks for the page. */
+  page: boolean
+  /** The screen is a phone's; asked only when the answer depends on it. */
+  narrow(): boolean
+  /** `openMode` of the object in the catalog. */
+  declared: CatalogInterfaceObject["openMode"]
+}): "page" | "window" {
+  // `panel` ще не малюється, тож відкриває сторінку.
+  return !press.page && press.declared === "window" && !press.narrow()
+    ? "window"
+    : "page"
+}
+
+// Та сама межа, за якою стилі розтягують вікно на весь екран.
+const isNarrow = () => window.matchMedia("(max-width: 619.98px)").matches
+
+/**
+ * The list of a route (`children`) and the record open in a window over it. The
+ * record stands in the state of the history entry, so the address stays that of
+ * the list.
+ */
+export function RecordsOver(props: {
+  entity: EntityDescriptor
+  /** The path of the list route. */
+  here: string
+  children?: ReactNode
+}): ReactElement {
+  const { entity, here, children } = props
+  const router = useRouter()
+  const outer = useNavigation()
+  const list = useMemo<NavigationAdapter>(() => {
+    const { entry, catalog } = entryOf(entity)
+    const declared = catalog.presentationById.get(entry.id)?.openMode
+    return {
+      ...outer,
+      openCard(object, key, options) {
+        const page = options?.page === true
+        if (
+          object !== entity.ref ||
+          openModeOf({ page, narrow: isNarrow, declared }) === "page" ||
+          // Людина вже йде на іншу сторінку: вікну нема над чим стояти.
+          !isSamePath(router.latestLocation.pathname, here)
+        )
+          return outer.openCard(object, key, options)
+        void router.navigate({
+          to: ".",
+          search: true,
+          hash: true,
+          state: { simetraRecord: { object, key } } satisfies RecordOver,
+          resetScroll: false,
+          hashScrollIntoView: false,
+        } as never)
+      },
+    }
+  }, [entity, here, outer, router])
+  const key = useRouterState({
+    select: ({ location, resolvedLocation }) => {
+      // Доки наступна сторінка вантажиться, на екрані ще ця, з вікном.
+      const shown = isSamePath(location.pathname, here)
+        ? location
+        : resolvedLocation
+      return shown && recordOver(shown.state, entity.ref)
+    },
+  }) as string | undefined
+  return createElement(
+    Fragment,
+    null,
+    createElement(NavigationProvider, { adapter: list }, children),
+    // Сервер стану історії не знає: розмітки це не розводить, бо вікно
+    // відкриває ефект, уже після гідратації.
+    key === undefined
+      ? null
+      : createElement(RecordWindow, { key, entity, id: key })
+  )
+}
+
+function RecordWindow(props: {
+  entity: EntityDescriptor
+  id: string
+}): ReactElement {
+  const { entity, id } = props
+  const object = entity.ref
+  const router = useRouter()
+  const outer = useNavigation()
+  // Сторож картки один: його питає і блокувальник історії, і закриття вікна.
+  const guard = useRef<ExitGuard | undefined>(undefined)
+  const card = useMemo<NavigationAdapter>(
+    () => ({
+      ...outer,
+      useExitGuard(own) {
+        useEffect(() => {
+          guard.current = own
+          return () => {
+            guard.current = undefined
+          }
+        }, [own])
+        outer.useExitGuard(own)
+      },
+    }),
+    [outer]
+  )
+  // Історія відходить не одразу: друге закриття того самого запису історії
+  // пішло б із самого списку.
+  const closed = useRef<string | null | undefined>(null)
+  const close = () => {
+    const proceed = () => {
+      const { __TSR_key: at } = router.latestLocation.state
+      if (closed.current === at) return
+      closed.current = at
+      router.history.go(-1, { ignoreBlocker: true })
+    }
+    if (guard.current?.inApp(proceed, "link") !== "stay") proceed()
+  }
+  const { entry, texts } = entryOf(entity)
+  return createElement(
+    Dialog,
+    {
+      label: resolveTitle(`catalog.${object}`, entry.title, entry.name, texts),
+      onClose: close,
+      finalFocus: () => placeInList(object, id),
+      actions: createElement(
+        Button,
+        {
+          variant: "ghost",
+          onClick: () => outer.openCard(object, id, { replace: true }),
+        },
+        resolveText("action.openPage", texts)
+      ),
+    },
+    createElement(
+      NavigationProvider,
+      { adapter: card },
+      createElement(CardHost, { object, id })
+    )
+  )
+}
+
+/**
+ * The row of the record in its list, else the list. By the key, not by what had
+ * the focus: after F5 nothing had it, and a save may have moved the row.
+ */
+function placeInList(object: string, key: string): HTMLElement | null {
+  const within = (root: ParentNode | undefined, selector: string) => [
+    ...(root?.querySelectorAll<HTMLElement>(selector) ?? []),
+  ]
+  const list = within(document, '[data-region="list"]').find(
+    (one) => one.dataset.object === object
+  )
+  // Ключ — зі стану історії, тож порівнюється, а не стає частиною селектора.
+  const slot = within(list, "[data-row-key]").find(
+    (one) => one.dataset.rowKey === key
+  )
+  return (
+    within(slot, '[role="row"]')[0] ?? within(list, '[role="grid"]')[0] ?? null
+  )
+}
