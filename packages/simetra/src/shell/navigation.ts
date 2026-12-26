@@ -1,6 +1,11 @@
 import type { AnyRouter, RouterHistory } from "@tanstack/react-router"
 import { useEffect } from "react"
-import type { ExitGuard, NavigationAdapter, ProceedExit } from "simetra/ui"
+import type {
+  ExitBy,
+  ExitGuard,
+  NavigationAdapter,
+  ProceedExit,
+} from "simetra/ui"
 
 type RouteLike = {
   fullPath: string
@@ -83,35 +88,58 @@ function listBehind(router: AnyRouter, object: string): ListBehind {
 }
 
 /**
- * Питає сторожа перед кожним переходом. Береться `history.block`, а не
- * `useBlocker`: повторити «Назад» можна лише за індексом запису історії, а
- * його `useBlocker` не дає.
+ * Питає сторожів; `true` — вихід вільний уже зараз. Інакше його повторить
+ * `repeat`, коли сторожі відпустять; `later` відкладає це повторення.
  */
-function blockExits(router: AnyRouter, guard: ExitGuard): () => void {
+type AskGuards = (
+  by: ExitBy,
+  repeat: () => void,
+  later?: (next: () => void) => void
+) => boolean
+
+/**
+ * Веде кожен перехід через `ask`. Береться `history.block`, а не `useBlocker`:
+ * повторити «Назад» можна лише за індексом запису історії, а його `useBlocker`
+ * не дає.
+ */
+function blockExits(
+  router: AnyRouter,
+  ask: AskGuards,
+  unload: () => boolean
+): () => void {
   const history: RouterHistory = router.history
   return history.block({
-    enableBeforeUnload: () => guard.unload(),
+    enableBeforeUnload: unload,
     blockerFn: ({ currentLocation, nextLocation, action }) => {
+      // Застосунок міг піти повз сторожів, як на вхід після кінця сесії:
+      // зупинений перехід тоді застарів. Нова адреса тієї самої сторінки
+      // (пошук списку) виходом не була.
+      const isHere = () =>
+        isSamePath(history.location.pathname, currentLocation.pathname) &&
+        history.location.state.__TSR_index === currentLocation.state.__TSR_index
+      // Мікрозадачею: розмонтування в тому самому такті повторює перехід
+      // раніше, ніж історія прочитає відповідь `stay`, а та повернула б їй
+      // місце картки поверх повтореного. Сторожів питає теж вона: правка,
+      // що з'явилась у тому самому такті, ще встигає.
+      const stopped = (by: ExitBy, move: () => void) =>
+        !ask(by, () => isHere() && move(), queueMicrotask)
       if (action === "PUSH" || action === "REPLACE") {
         const { href, state } = nextLocation
         const repeat = action === "PUSH" ? history.push : history.replace
-        const proceed = () => {
+        return stopped("link", () => {
           // `reloadDocument` свою адресу не передає (обидва місця — той
           // самий об'єкт), тож повторювати нічого.
           if (nextLocation === currentLocation) return
-          // Мікрозадачею: розмонтування в тому самому такті повторює перехід
-          // раніше, ніж історія прочитає відповідь `stay`, а та повернула б їй
-          // місце картки поверх повтореного.
-          queueMicrotask(() => repeat(href, state, { ignoreBlocker: true }))
-        }
-        return guard.inApp(proceed, "link") === "stay"
+          repeat(href, state, { ignoreBlocker: true })
+        })
       }
       const delta =
         nextLocation.state.__TSR_index - currentLocation.state.__TSR_index
       // Той самий запис: відкіт `go(0)` перезавантажив би сторінку.
       if (delta === 0) return false
-      const proceed = () => history.go(delta, { ignoreBlocker: true })
-      return guard.inApp(proceed, "history") === "stay"
+      return stopped("history", () =>
+        history.go(delta, { ignoreBlocker: true })
+      )
     },
   })
 }
@@ -123,11 +151,39 @@ function blockExits(router: AnyRouter, guard: ExitGuard): () => void {
  * `simetraNew`; the path comes from the app's route tree.
  */
 export function routerNavigation(router: AnyRouter): NavigationAdapter {
-  // Сторожі змонтованих екранів, у порядку появи: `leave` питає їх без
-  // переходу, тож черги блокувальників історії йому мало.
+  // Сторожі змонтованих екранів, у порядку появи. Черга одна на кожен вихід:
+  // блокувальник на екран після згоди першого пропускав би решту.
   const guards = new Set<ExitGuard>()
-  // Останній вихід: новий натиск замінює попередній, де б той не чекав.
+  let unblock: (() => void) | undefined
+  // Останній вихід: новий замінює попередній, де б той не чекав.
   let latest: object | undefined
+  const ask: AskGuards = (by, repeat, later = (next) => next()) => {
+    const exit = {}
+    latest = exit
+    const released = new Set<ExitGuard>()
+    // Щоразу всіх: доки один екран зберігав, у чистому могла з'явитися
+    // правка. Хто вже відпустив цей вихід, того вдруге не питаємо, інакше
+    // два екрани з правками питали б по колу. Після власного збереження
+    // (`saved`) згоди на втрату ніхто не давав: той екран питаємо знову.
+    const pass = () => {
+      // Вікно стоїть над документом, з якого його відкрито: питає першим.
+      for (const guard of [...guards].reverse()) {
+        if (released.has(guard)) continue
+        const resume: ProceedExit = (why) => {
+          // Екрана вже немає: його зупинений вихід забуто.
+          if (!guards.has(guard)) return
+          if (why !== "saved") released.add(guard)
+          later(() => {
+            if (latest === exit && pass()) repeat()
+          })
+        }
+        if (guard.inApp(resume, by) === "stay") return false
+      }
+      latest = undefined
+      return true
+    }
+    return pass()
+  }
   return {
     openCard(object, key, { replace = false, still } = {}) {
       const route = findRoute(router, "simetraCard", object)
@@ -178,39 +234,23 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
       }
     },
     useExitGuard(guard) {
-      // Блокувальник ставиться раз на картку: відповідь дає сторож у мить
-      // переходу, а не останній кадр.
+      // Відповідь дає сторож у мить виходу, а не останній кадр, тож
+      // блокувальник один на роутер і стоїть, доки є кого питати.
       useEffect(() => {
-        const unblock = blockExits(router, guard)
         guards.add(guard)
+        unblock ??= blockExits(router, ask, () =>
+          [...guards].some((one) => one.unload())
+        )
         return () => {
           guards.delete(guard)
-          unblock()
+          if (guards.size > 0) return
+          unblock?.()
+          unblock = undefined
         }
       }, [guard])
     },
     leave(proceed) {
-      const exit = {}
-      latest = exit
-      const released = new Set<ExitGuard>()
-      const ask = () => {
-        if (latest !== exit) return
-        // Щоразу всіх: доки один екран зберігав, у чистому могла з'явитися
-        // правка. Хто вже відпустив цей вихід, того вдруге не питаємо, інакше
-        // два екрани з правками питали б по колу. Після власного збереження
-        // (`saved`) згоди на втрату ніхто не давав: той екран питаємо знову.
-        for (const guard of guards) {
-          if (released.has(guard)) continue
-          const resume: ProceedExit = (why) => {
-            if (why !== "saved") released.add(guard)
-            ask()
-          }
-          if (guard.inApp(resume, "link") === "stay") return
-        }
-        latest = undefined
-        proceed()
-      }
-      ask()
+      if (ask("link", proceed)) proceed()
     },
   }
 }
