@@ -740,6 +740,14 @@ describe("judgeCatalogCompatibility", () => {
       })),
     ],
     [
+      "another tone of an enumeration value",
+      base,
+      withHeader("status", (a) => ({
+        ...a,
+        enumValues: a.enumValues!.map((v) => ({ ...v, tone: "danger" })),
+      })),
+    ],
+    [
       "another identifier mark of an attribute",
       base,
       withHeader("title", (a) => ({ ...a, identifier: true })),

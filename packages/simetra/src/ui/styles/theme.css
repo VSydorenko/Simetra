@@ -123,28 +123,6 @@
     --color-tone-rose: light-dark(oklch(56.1% 0.162 0), oklch(73.9% 0.118 357));
     --color-tone-gray: light-dark(oklch(62.1% 0.013 85), oklch(63.8% 0.011 82));
 
-    /* Статуси; світлі backlog і progress темніші за референс заради 3:1 */
-    --color-status-backlog: light-dark(
-      oklch(66.9% 0.012 85),
-      oklch(53.2% 0.01 85)
-    );
-    --color-status-todo: light-dark(
-      oklch(57.4% 0.013 85),
-      oklch(71.6% 0.011 87)
-    );
-    --color-status-progress: light-dark(
-      oklch(67.5% 0.138 76),
-      oklch(75% 0.128 80)
-    );
-    --color-status-review: light-dark(
-      oklch(53.3% 0.168 295),
-      oklch(70.6% 0.137 296)
-    );
-    --color-status-done: light-dark(
-      oklch(54.9% 0.11 156),
-      oklch(71.7% 0.119 157)
-    );
-
     /*
      * Тіні. `light-dark()` перемикає лише колір, тож тіні з різною геометрією
      * в темах стоять обидві, а зайва прозора.

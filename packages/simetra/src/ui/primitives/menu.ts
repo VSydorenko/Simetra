@@ -1,5 +1,5 @@
 import { Menu as BaseMenu } from "@base-ui/react/menu"
-import { Check, Ellipsis } from "lucide-react"
+import { Check, Ellipsis, type LucideIcon } from "lucide-react"
 import {
   createElement,
   Fragment,
@@ -17,6 +17,9 @@ export interface MenuItem {
   readonly id: string
   readonly label: string
   readonly disabled?: boolean
+  readonly icon?: LucideIcon | undefined
+  /** Under the label: why the item is disabled. */
+  readonly note?: string | undefined
   /**
    * Runs when the menu is closed and the focus is back on its button: the one
    * the item has by then. An item that is gone or disabled by then opens the
@@ -62,12 +65,14 @@ export function MenuButton(props: {
   label: string
   /** `data-action` of the button; default `more`. */
   action?: string | undefined
-  /** A button of the full width with this content instead of «…». */
+  /** What the button shows instead of «…». */
   children?: ReactNode
+  /** The button with `children` takes the whole width, without a frame. */
+  wide?: boolean | undefined
   /** The action in flight belongs to the menu. */
   busy?: boolean | undefined
 }): ReactElement {
-  const { handle, of, label, action = "more", children, busy = false } = props
+  const { handle, of, label, action = "more", children, wide, busy } = props
   const triggerId = useId()
   const payload = useMemo(() => ({ of, triggerId }), [of, triggerId])
   return createElement(
@@ -81,7 +86,7 @@ export function MenuButton(props: {
             ...{ "data-variant": "ghost" },
             className: "simetra-button simetra-menu__button",
           }
-        : { className: "simetra-menu__wide" }),
+        : { className: wide ? "simetra-menu__wide" : "simetra-button" }),
       "aria-label": label,
       "aria-busy": busy || undefined,
     },
@@ -159,7 +164,7 @@ export function MenuList(props: {
               payload === undefined
                 ? null
                 : itemsOf(payload.of).map(
-                    ({ id, label: text, disabled = false }) =>
+                    ({ id, label: text, disabled = false, icon, note }) =>
                       createElement(
                         BaseMenu.Item,
                         {
@@ -171,7 +176,23 @@ export function MenuList(props: {
                             chosen.current = { ...payload, id }
                           },
                         },
-                        text
+                        icon &&
+                          createElement(icon, {
+                            size: 16,
+                            "aria-hidden": true,
+                          }),
+                        note === undefined
+                          ? text
+                          : createElement(
+                              "span",
+                              { className: "simetra-menu__noted" },
+                              text,
+                              createElement(
+                                "span",
+                                { className: "simetra-menu__note" },
+                                note
+                              )
+                            )
                       )
                   )
             )
@@ -195,21 +216,23 @@ export function Menu(props: {
   choices?: readonly MenuChoice[]
   /** `data-action` of the button; default `more`. */
   action?: string
-  /** A button of the full width with this content instead of «…». */
+  /** What the button shows instead of «…». */
   children?: ReactNode
+  /** The button with `children` takes the whole width, without a frame. */
+  wide?: boolean | undefined
   /** The action in flight belongs to the menu. */
   busy?: boolean
 }): ReactElement | null {
-  const { label, items, choices, action, children, busy } = props
+  const { label, items, choices, action, children, wide, busy } = props
   const handle = useMenuHandle()
   if (items.length === 0) return null
   return createElement(MenuList, {
     ...{ handle, choices },
     itemsOf: () => items,
-    align: children === undefined ? "end" : "start",
+    align: wide ? "start" : "end",
     button: createElement(
       MenuButton,
-      { of: "", label, action, busy },
+      { of: "", label, action, wide, busy },
       children
     ),
   })

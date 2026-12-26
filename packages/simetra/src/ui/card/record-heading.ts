@@ -10,14 +10,21 @@ import { postingColumns } from "./posting"
 
 /** The object in the singular: the declared name of one record, else its title. */
 export function useSingularTitle(entry: CatalogEntry): string {
+  return useSingularTitles()(entry)
+}
+
+/** {@link useSingularTitle} as a function, for many objects at once. */
+export function useSingularTitles(): (entry: CatalogEntry) => string {
   const { title } = useTexts()
   const { presentationById } = useCatalogIndex()
-  const key = `catalog.${entry.kind}.${entry.name}`
-  return title(
-    `${key}.$singular`,
-    presentationById.get(entry.id)?.singularTitle,
-    title(key, entry.title, entry.name)
-  )
+  return (entry) => {
+    const key = `catalog.${entry.kind}.${entry.name}`
+    return title(
+      `${key}.$singular`,
+      presentationById.get(entry.id)?.singularTitle,
+      title(key, entry.title, entry.name)
+    )
+  }
 }
 
 /**

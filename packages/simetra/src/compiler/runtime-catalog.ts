@@ -8,6 +8,7 @@ import {
   isObjectTable,
   operationFactsOf,
   quoteIdent,
+  type EnumValue,
   type LocalizedString,
   type MetadataRef,
   type PhysicalTable,
@@ -175,12 +176,14 @@ function factsOf(model: CompiledModel): Facts {
           name: string
           physicalName?: string
           title?: LocalizedString
+          tone?: EnumValue["tone"]
         }[]
       }
       return values.map((v) => ({
         name: v.name,
         label: must(v.physicalName, `${target.name}.${v.name}`),
         ...(v.title === undefined ? {} : { title: v.title }),
+        ...(v.tone === undefined ? {} : { tone: v.tone }),
       }))
     },
     objectRef: (table) => {

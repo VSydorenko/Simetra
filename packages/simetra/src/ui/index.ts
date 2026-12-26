@@ -35,6 +35,14 @@ export {
 } from "./selected-scope"
 export { useCardTitle } from "./card/card-title"
 export { useRecordTitles, type RecordTitle } from "./record-title"
+export { CreateMenu, type CreateMenuProps } from "./palette/create-menu"
+export {
+  Palette,
+  type PaletteGroup,
+  type PaletteItem,
+  type PaletteObject,
+  type PaletteProps,
+} from "./palette/palette"
 export { LiveUpdatesNotice } from "./live-updates-notice"
 export { Button, type ButtonProps } from "./primitives/button"
 export { Notice, type NoticeProps } from "./primitives/notice"

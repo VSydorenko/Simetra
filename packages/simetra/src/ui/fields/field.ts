@@ -25,6 +25,7 @@ import { useCatalogIndex, useTimeZone } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
 import type { FieldControl, RequiredFor } from "../primitives/field"
 import { TextArea, TextInput } from "../primitives/input"
+import { Mark } from "../primitives/mark"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
@@ -134,6 +135,17 @@ function ValueText(props: ValueProps & { timezone?: string }): string {
 const ZonedValueText = (props: ValueProps) =>
   createElement(ValueText, { ...props, timezone: useTimeZone() })
 
+/** A value of an enumeration: its word, with a dot when the value has a tone. */
+export function EnumText(props: ValueProps): ReactElement {
+  const { attribute, value, unknown } = props
+  const tone =
+    unknown === true
+      ? undefined
+      : attribute.enumValues?.find((one) => one.name === value)?.tone
+  const text = createElement(ValueText, { attribute, value, unknown })
+  return tone === undefined ? text : createElement(Mark, { tone }, text)
+}
+
 /** {@link FieldView} for a host that reads the targets with its rows. */
 export function HostFieldView({
   attribute,
@@ -146,7 +158,11 @@ export function HostFieldView({
     kind === "object" && target !== undefined && isFilled(value) && !unknown
       ? refLabel(String(value), target.row, target.entry)
       : createElement(
-          kind === "dateTime" && unknown !== true ? ZonedValueText : ValueText,
+          kind === "enum"
+            ? EnumText
+            : kind === "dateTime" && unknown !== true
+              ? ZonedValueText
+              : ValueText,
           {
             attribute,
             value,
@@ -240,7 +256,8 @@ export interface FieldEditorProps extends FieldControl {
    * `choice` of the attribute. In a target with folders a reference is offered
    * items and the parent folders; the parent is never the record itself. Absent
    * — none of these conditions. The value given is shown and kept whatever they
-   * are.
+   * are. With `record` the list also offers to pick the row in a window with the
+   * whole list and to create one, which needs `NavigationProvider` above.
    */
   record?: EditedRecord
   /**
@@ -276,7 +293,7 @@ function read(kind: FieldKind, text: string): unknown {
  * Edits a value by the logical type; types the slice does not edit render
  * {@link FieldView}. A reference to one object with a text presentation is
  * picked by typing and needs `CatalogProvider` and `DataRuntimeProvider`
- * above it. A `DateTime` is entered in the time zone of the project and needs
+ * above it, with `record` also `NavigationProvider`. A `DateTime` is entered in the time zone of the project and needs
  * `CatalogProvider`. Validation is the T0 codec `encodeItemValue`, the same as
  * the core uses.
  */
@@ -396,6 +413,7 @@ export function HostFieldEditor({
         options: (attribute.enumValues ?? []).map((v) => ({
           value: v.name,
           label: enumText(attribute, v.name, options),
+          tone: v.tone,
         })),
         value: text === "" ? null : text,
         emptyLabel: message("value.notSelected"),

@@ -2,11 +2,13 @@ import { Search, X } from "lucide-react"
 import {
   createElement,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
   type KeyboardEvent,
   type ReactElement,
+  type RefObject,
 } from "react"
 import { TYPING_PAUSE_MS } from "../fields/ref-field"
 import { useTexts } from "../messages"
@@ -27,8 +29,10 @@ export function SearchField(props: {
    * address has settled: another one when a later navigation won.
    */
   onSearch(text: string): Promise<string> | void
+  /** Holds what stands in the field now, ahead of `text`. */
+  typedNow?: RefObject<string>
 }): ReactElement {
-  const { text, hint, onSearch } = props
+  const { text, hint, onSearch, typedNow } = props
   const { message } = useTexts()
   const [typed, setTyped] = useState(text)
   /** Тексти, які поле віддало, а адреса ще не показала: найдавніший перший. */
@@ -42,6 +46,9 @@ export function SearchField(props: {
     setAsked(at === -1 ? [] : asked.slice(at + 1))
     if (at === -1) setTyped(text)
   }
+  useLayoutEffect(() => {
+    if (typedNow !== undefined) typedNow.current = typed
+  }, [typedNow, typed])
   const input = useRef<HTMLInputElement>(null)
   const turns = useRef(0)
   const next = typed.trim()
