@@ -1,4 +1,10 @@
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
+import {
+  useMatch,
+  useNavigate,
+  useParams,
+  useRouter,
+  useSearch,
+} from "@tanstack/react-router"
 import { createElement, useCallback, type ReactElement } from "react"
 import type { Filter, OrderBy } from "simetra/model"
 import {
@@ -48,6 +54,9 @@ export interface EntityListRouteOptions {
   orderBy?: OrderBy
   include?: readonly string[]
 }
+
+const isSamePath = (a: string, b: string) =>
+  a.replace(/\/+$/, "") === b.replace(/\/+$/, "")
 
 /** Частина адреси, якою володіє список; решта параметрів — застосунку. */
 const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
@@ -102,12 +111,20 @@ export function entityListRoute(
     component: function EntityList(): ReactElement {
       const search = useSearch({ strict: false }) as ListSearch
       const navigate = useNavigate()
+      const router = useRouter()
+      const here = useMatch({ strict: false }).pathname
       const onSearch = useCallback(
-        (
+        async (
           change: (latest: ListSearch) => ListSearch,
           { replace }: { replace: boolean }
-        ) =>
-          void navigate({
+        ): Promise<ListSearch> => {
+          const settled = () =>
+            listSearch(router.latestLocation.search as ListSearch)
+          // Людина вже йде на іншу сторінку, а ця ще на екрані, доки та
+          // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
+          if (!isSamePath(router.latestLocation.pathname, here))
+            return settled()
+          await navigate({
             to: ".",
             search: (all: ListSearch) => ({
               // Параметри застосунку лишаються; `undefined` з адреси зникає.
@@ -118,8 +135,10 @@ export function entityListRoute(
               ...change(listSearch(all)),
             }),
             replace,
-          } as never),
-        [navigate]
+          } as never)
+          return settled()
+        },
+        [navigate, router, here]
       )
       return createElement(ListHost, {
         object: entity.ref,

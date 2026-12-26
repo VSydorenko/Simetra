@@ -22,7 +22,11 @@ export function SearchField(props: {
   text: string
   /** The titles of the searched fields. */
   hint: string
-  onSearch(text: string): void
+  /**
+   * Asks for the rows of a text. The promise gives the text in force once the
+   * address has settled: another one when a later navigation won.
+   */
+  onSearch(text: string): Promise<string> | void
 }): ReactElement {
   const { text, hint, onSearch } = props
   const { message } = useTexts()
@@ -39,12 +43,21 @@ export function SearchField(props: {
     if (at === -1) setTyped(text)
   }
   const input = useRef<HTMLInputElement>(null)
+  const turns = useRef(0)
   const next = typed.trim()
   const last = asked.at(-1) ?? text
   const ask = (wanted: string) => {
     if (wanted === last) return
     setAsked([...asked, wanted])
-    onSearch(wanted)
+    const turn = (turns.current += 1)
+    void onSearch(wanted)?.then((settled) => {
+      // Адреса стала інша, ніж просили: «Назад» чи меню випередили рядки. Самої
+      // зміни `text` може й не бути, тож інакше поле чекало б без кінця.
+      if (settled === wanted || turn !== turns.current) return
+      setAsked([])
+      // Набране відтоді лишається: його пошле пауза.
+      setTyped((now) => (now.trim() === wanted ? settled : now))
+    })
   }
   // Пауза відлічується від літери, а не від рендеру хоста.
   const latest = useRef(ask)

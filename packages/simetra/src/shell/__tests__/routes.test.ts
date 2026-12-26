@@ -350,6 +350,71 @@ describe("routerNavigation", () => {
     expect(router.state.location.href).toBe("/tasks")
   })
 
+  // Адреса попереду екрана, доки рядки їдуть: «Назад» скасовує пошук, якого
+  // людина ще не побачила, а пауза набору не пише в адресу чужої сторінки.
+  describe("the search while its rows are on the way", () => {
+    async function searching() {
+      const { app, fake, holder } = harness({
+        objects: OBJECTS.map((entry) => ({
+          ...entry,
+          search: { fields: ["title"], mode: "contains" },
+        })),
+      })
+      const { router, element } = memoryRouter({
+        app,
+        data: holder,
+        initial: "/tasks",
+        routes: (root) => [
+          route(root, "/tasks", entityListRoute(app.object(task))),
+          route(root, "/other", entityListRoute(app.object(task))),
+        ],
+      })
+      await router.load()
+      const { container } = render(element)
+      await flush()
+      const input = container.querySelector<HTMLInputElement>(
+        ".simetra-search input"
+      )!
+      const release = () =>
+        act(async () => {
+          fake.mode = "auto"
+          fake.deliverAll()
+          await settle()
+        })
+      return { router, fake, container, input, release }
+    }
+
+    it("«Back» leaves the field with the text of the page", async () => {
+      const { router, fake, container, input, release } = await searching()
+      await act(() => router.navigate({ to: "/tasks?sort=-title" as never }))
+      await flush()
+      fake.mode = "manual"
+      fireEvent.change(input, { target: { value: "t2" } })
+      fireEvent.keyDown(input, { key: "Enter" })
+      await vi.waitFor(() =>
+        expect(router.latestLocation.search).toHaveProperty("q", "t2")
+      )
+      act(() => router.history.back())
+      await release()
+      await vi.waitFor(() => expect(input.value).toBe(""))
+      expect(router.state.location.search).toEqual({})
+      expect(container.querySelector("[data-searching]")).toBeNull()
+    })
+
+    it("a pause that ends after the person has left writes nothing", async () => {
+      const { router, fake, input, release } = await searching()
+      fireEvent.change(input, { target: { value: "t2" } })
+      fake.mode = "manual"
+      act(() => void router.navigate({ to: "/other?sort=-title" as never }))
+      await vi.waitFor(() =>
+        expect(router.latestLocation.pathname).toBe("/other")
+      )
+      fireEvent.keyDown(input, { key: "Enter" })
+      await release()
+      expect(router.state.location.search).toEqual({ sort: "-title" })
+    })
+  })
+
   // Списків об'єкта два: вертатись треба в другий, а не в перший знайдений.
   it("the way back leads to the very list and address, through a new record too", async () => {
     const { app, runtime, events, holder } = harness({

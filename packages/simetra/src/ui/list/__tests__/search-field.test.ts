@@ -12,7 +12,10 @@ afterEach(() => {
 })
 
 function field(start = "") {
-  const onSearch = vi.fn()
+  const settles: ((text: string) => void)[] = []
+  const onSearch = vi.fn(
+    () => new Promise<string>((done) => void settles.push(done))
+  )
   const ui = (text: string) =>
     createElement(SearchField, { text, hint: "Code", onSearch })
   const view = render(ui(start))
@@ -21,6 +24,9 @@ function field(start = "") {
   })
   return {
     ...{ onSearch, input },
+    /** Перехід скінчився, і в адресі стоїть `text`. */
+    settle: (text: string) =>
+      act(async () => settles.splice(0).forEach((done) => done(text))),
     type: (value: string) => fireEvent.change(input, { target: { value } }),
     pause: () => act(() => vi.advanceTimersByTime(TYPING_PAUSE_MS)),
     /** Адреса дійшла до списку. */
@@ -73,4 +79,40 @@ it("«Back» or a link puts its own text; Escape clears at once", () => {
   fireEvent.keyDown(input, { key: "Escape" })
   expect(input.value).toBe("")
   expect(onSearch.mock.calls).toEqual([[""]])
+})
+
+// Людина пішла назад раніше, ніж приїхали рядки: `text` не змінився зовсім,
+// тож лише кінець переходу каже полю, що чекати нічого.
+it("«Back» before the rows come: the field shows the text in force and stops waiting", async () => {
+  const { type, pause, settle, input, onSearch, isWaiting } = field()
+  type("a")
+  pause()
+  await settle("")
+  expect(input.value).toBe("")
+  expect(isWaiting()).toBe(false)
+  type("a")
+  pause()
+  expect(onSearch).toHaveBeenCalledTimes(2)
+})
+
+it("«Back» to a text the field has asked for before is not taken for its own", async () => {
+  const { type, pause, arrive, settle, input, isWaiting } = field()
+  type("ab")
+  pause()
+  fireEvent.keyDown(input, { key: "Escape" })
+  arrive("ab")
+  await settle("ab")
+  expect(input.value).toBe("ab")
+  expect(isWaiting()).toBe(false)
+})
+
+it("letters typed after the lost text stay and are asked for", async () => {
+  const { type, pause, settle, input, onSearch } = field()
+  type("a")
+  pause()
+  type("ab")
+  await settle("")
+  expect(input.value).toBe("ab")
+  pause()
+  expect(onSearch).toHaveBeenLastCalledWith("ab")
 })

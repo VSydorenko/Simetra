@@ -82,14 +82,15 @@ export interface ListHostProps {
   /**
    * The filter and the sort of the page address, for a list that is the page.
    * Without `onSearch` the list keeps them itself. `onSearch` gets a change of
-   * the latest address, which may be ahead of `search` while the rows are read.
+   * the latest address, which may be ahead of `search` while the rows are read;
+   * its promise gives the address once it has settled.
    */
   search?: ListSearch
   /** `replace` — in the place of the current history entry. */
   onSearch?(
     change: (latest: ListSearch) => ListSearch,
     options: { replace: boolean }
-  ): void
+  ): Promise<ListSearch> | void
   /** `Ref` attributes whose targets come with the rows; by default every single-target `Ref` column. */
   include?: readonly string[]
 }
@@ -515,8 +516,8 @@ export function ListHost(props: ListHostProps): ReactElement {
           }).address
         )
       )
-    if (props.onSearch === undefined) setOwnSearch(update)
-    else props.onSearch(update, options)
+    if (props.onSearch !== undefined) return props.onSearch(update, options)
+    setOwnSearch(update)
   }
   // Новий запис історії: «Назад» скасовує відбір. Сортування — заміна: три
   // натиски на заголовок не коштують трьох «Назад».
@@ -540,7 +541,9 @@ export function ListHost(props: ListHostProps): ReactElement {
     )
   // Заміна запису: «Назад» не проходить літеру за літерою.
   const onSearchText = (text: string) =>
-    go((latest) => ({ ...latest, text }), { replace: true })
+    go((latest) => ({ ...latest, text }), { replace: true })?.then(({ q }) =>
+      searchText(q)
+    )
   // Одна назва колонки для заголовка, мітки, форми й відкинутого з адреси.
   const titleOf = ({ name, attribute }: FieldColumn) =>
     title(`catalog.${object}.${name}`, attribute.title, name)
@@ -696,7 +699,7 @@ export function ListHost(props: ListHostProps): ReactElement {
                 createElement(NothingFound, {
                   text: address.text,
                   isFiltered: address.filter.size > 0,
-                  onClearSearch: () => onSearchText(""),
+                  onClearSearch: () => void onSearchText(""),
                   onResetFilter: () => onFilter(() => new Map()),
                 })
               )
