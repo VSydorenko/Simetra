@@ -1,10 +1,6 @@
-import {
-  encodeFilterValue,
-  type CatalogEntry,
-  type Filter,
-} from "simetra/model"
+import type { CatalogEntry, Filter } from "simetra/model"
 import type { FieldColumn } from "../fields/columns"
-import { fieldKind } from "simetra/ui/model"
+import { numberMatch } from "../fields/number-match"
 
 /*
  * Рядок пошуку → умова читання: чиста функція для хоста й завантажувача
@@ -14,21 +10,14 @@ import { fieldKind } from "simetra/ui/model"
 /** What a person searches an object by: `search` of its catalog entry. */
 export type SearchFields = NonNullable<CatalogEntry["search"]>
 
-const INTEGER = /^-?\d+$/
-
 /** Збіг слова в одному полі; `undefined` — у це поле таке слово не лягає. */
 function match(
   { name, attribute }: FieldColumn,
   word: string,
   mode: SearchFields["mode"]
 ): Filter | undefined {
-  const kind = fieldKind(attribute)
-  if (kind !== "integer" && kind !== "decimal")
-    return { attribute: name, op: mode, value: word }
-  const value = kind === "integer" && INTEGER.test(word) ? Number(word) : word
-  return "error" in encodeFilterValue(attribute, value, "where", "structural")
-    ? undefined
-    : { attribute: name, op: "eq", value }
+  const number = numberMatch(attribute, word)
+  return number === "text" ? { attribute: name, op: mode, value: word } : number
 }
 
 /**

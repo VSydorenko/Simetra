@@ -138,8 +138,8 @@ export function defineSearchIndexPlanCases(): void {
       // Чужий скоуп — ті самі найменування: рядок чужого скоупу в результаті
       // чи в читанні видно одразу.
       await client.query(
-        `INSERT INTO public.${TABLE} (id, org_id, description)
-         SELECT gen_random_uuid(), s.id,
+        `INSERT INTO public.${TABLE} (id, org_id, code, description)
+         SELECT gen_random_uuid(), s.id, lpad(g::text, 9, '0'),
                 CASE WHEN g % 2 = 0 THEN upper(md5(g::text))
                      ELSE translate(md5(g::text), '0123456789abcdef', $3) END
          FROM unnest($1::uuid[], $2::int[]) AS s(id, size)
@@ -279,6 +279,66 @@ export function defineSearchIndexPlanCases(): void {
         expect(readRows(scans)).toBeLessThanOrEqual(Number(allMatches[0]!.n))
         // Лише свій скоуп: однакові найменування чужого скоупу RLS ховає.
         expect(await readKeys(where)).toEqual(keys)
+      }
+    )
+
+    // Вибір посилання: початок назви або повний код. Без обох умов індексу «або»
+    // став би сканом скоупу на кожну паузу набору.
+    // Посилання без звуження (`crossScope`) рівності скоупу не шле: ключ індексу
+    // коду тоді починає політика.
+    it.each([
+      { asked: "one scope", scopes: own.slice(-1) },
+      { asked: "every scope of the reader", scopes: own },
+    ])(
+      "a start or a whole code in $asked reads both indexes, not the rows",
+      async ({ scopes }) => {
+        const where: Filter = {
+          and: [
+            ...(scopes.length > 1
+              ? []
+              : [
+                  {
+                    attribute: scopeAttribute,
+                    op: "eq" as const,
+                    value: scopes[0]!.id,
+                  },
+                ]),
+            { attribute: "deletionMark", op: "eq", value: false },
+            {
+              or: [
+                {
+                  attribute: "description",
+                  op: "startsWith",
+                  value: PREFIXES[0],
+                },
+                { attribute: "code", op: "in", value: ["777", "000000777"] },
+              ],
+            },
+          ],
+        }
+        const { scans, ms } = await explain(where)
+        const arms = scans.flatMap((n) => n.arms)
+        const read = readRows(scans)
+        console.info(
+          `search-index-plan postgres start or code: ${ms} ms, read ${read}, ${JSON.stringify(scans.map((n) => ({ type: n.type, arms: n.arms })))}`
+        )
+        expect(scans.map((n) => n.type)).toEqual(["Bitmap Heap Scan"])
+        expect(arms).toEqual([
+          {
+            index: searchIndex,
+            condition: expect.stringContaining("description_search ~>=~"),
+          },
+          {
+            index: expect.stringContaining("code"),
+            condition: expect.stringMatching(/code\S* = ANY/),
+          },
+        ])
+        const keys = await expected(
+          `org_id = ANY($1::uuid[]) AND (description LIKE upper($2) || '%' OR code = '000000777')`,
+          [scopes.map((s) => s.id), PREFIXES[0]]
+        )
+        expect(await readKeys(where)).toEqual(keys)
+        expect(read).toBeLessThan(scopes.at(-1)!.size / 100)
       }
     )
 
