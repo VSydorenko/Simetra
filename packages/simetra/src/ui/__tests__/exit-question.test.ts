@@ -16,6 +16,7 @@ import {
   type ExitGuard,
   type NavigationAdapter,
 } from "../navigation"
+import { useUnsaved } from "../unsaved"
 
 // Форма без чернетки T4: ризик вона знає сама. Повтор із журналом і діалог
 // картки перевіряє `card-host.test.ts`, справжню історію — `routes.test.ts`.
@@ -287,5 +288,51 @@ describe("useExitQuestion — exit без зміни адреси", () => {
     o.unmount()
     leave()
     expect(proceed).not.toHaveBeenCalled()
+  })
+})
+
+describe("useUnsaved — позначка рамки", () => {
+  it("лише unsaved, і з вікна з власним NavigationProvider; зник екран — зникла й вона", () => {
+    const adapter: NavigationAdapter = {
+      openCard: () => {},
+      list: () => undefined,
+      newCard: () => undefined,
+      useExitGuard: () => {},
+      leave: (proceed: () => void) => proceed(),
+      useLeaving: () => false,
+    }
+    let shown: boolean | undefined
+    const Mark = () => {
+      shown = useUnsaved()
+      return null
+    }
+    const Screen = ({ risk }: { risk: ExitRisk }) => {
+      useExitQuestion({ atRisk: () => risk })
+      return null
+    }
+    const tree = (...risks: ExitRisk[]) =>
+      createElement(
+        NavigationProvider,
+        { adapter },
+        createElement(Mark),
+        risks.map((risk, key) =>
+          createElement(
+            NavigationProvider,
+            { key, adapter },
+            createElement(Screen, { risk })
+          )
+        )
+      )
+    const { rerender } = render(tree("nothing"))
+    const seen = (...risks: ExitRisk[]) => {
+      rerender(tree(...risks))
+      return shown
+    }
+    expect(shown).toBe(false)
+    expect(seen("saving")).toBe(false)
+    expect(seen("unsaved")).toBe(true)
+    // Чистий екран поруч чужої позначки не знімає.
+    expect(seen("unsaved", "nothing")).toBe(true)
+    expect(seen()).toBe(false)
   })
 })

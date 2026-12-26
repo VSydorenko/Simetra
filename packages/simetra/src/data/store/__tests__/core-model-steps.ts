@@ -62,6 +62,12 @@ export const EC = "c".repeat(64)
 export const EPOCHS = [null, EA, EB, EC] as const
 const RANDOM_EPOCHS = 3
 
+// Сторінка вікна у два рядки: п'ять задач дають кілька сторінок.
+export const WINDOW_PAGE = 2
+/** The page size of a view: its own, else the one of the model's limits. */
+export const pageSizeOf = (spec: ViewSpec): number =>
+  (spec.kind === "window" ? spec.pageSize : undefined) ?? WINDOW_PAGE
+
 export const SPECS: readonly ViewSpec[] = [
   { kind: "keys", object: TASK, keys: [K1, K2] },
   { kind: "keys", object: TASK, keys: [K2, K3, K5] },
@@ -117,6 +123,15 @@ export const SPECS: readonly ViewSpec[] = [
       { attribute: "title", direction: "desc" },
     ],
   },
+  // Власний розмір сторінки, менший за `WINDOW_PAGE`: читання за межею ядра
+  // замість розміру вигляду дає зайвий рядок. Лише в профілі розміру (`sized`):
+  // решта профілів вигляду не бачить, і їхні сиди та шляхи не зсуваються.
+  {
+    kind: "window",
+    object: TASK,
+    orderBy: [{ attribute: "title", direction: "asc" }],
+    pageSize: 1,
+  },
 ]
 /**
  * Крок `markViews`: один вигляд береться з утриманих; неутриманий — порожньо,
@@ -146,7 +161,7 @@ export function markViewsStep(
 export const BASE_VIEWS = 13
 /** Вигляди прокрутки: списки й картки без `full` (він тримає все). */
 export const SCROLL = SPECS.flatMap((spec, v) =>
-  spec.kind === "full" ? [] : [v]
+  spec.kind === "full" || pageSizeOf(spec) !== WINDOW_PAGE ? [] : [v]
 )
 export const WINDOWS = SPECS.flatMap((spec, v) =>
   spec.kind === "window" ? [v] : []
@@ -157,6 +172,15 @@ export const STATUS_FULL = BASE_VIEWS
 export const ORG_FULL = BASE_VIEWS + 1
 /** The window of the width profile (sort fields and a filter). */
 export const WIDE_WINDOW = WINDOWS[BASE_WINDOWS.length]!
+/** The window with a page size of its own, only in the profile of {@link sized}. */
+export const SIZED_WINDOW = WINDOWS[BASE_WINDOWS.length + 1]!
+/** A step of the width profile over {@link SIZED_WINDOW} instead of its own views. */
+export const sized = (s: Step): Step =>
+  s.t === "page"
+    ? { ...s, w: BASE_WINDOWS.length + 1 }
+    : "v" in s && s.v >= BASE_VIEWS
+      ? ({ ...s, v: SIZED_WINDOW } as Step)
+      : s
 export const isList = (spec: ViewSpec) =>
   spec.kind === "keys" || spec.kind === "full" || spec.kind === "window"
 export const channel = (object: ObjectName, scope: string) =>
@@ -965,7 +989,7 @@ export const WRITE_STEP: fc.Arbitrary<Step> = fc.oneof(...WRITE_ENTRIES)
  * виглядів. Окремий набір, а не `STEP_ENTRIES`: генератори старих профілів,
  * їхні закріплені сиди й шляхи регресій не зсуваються.
  */
-export const wideView = fc.integer({ min: BASE_VIEWS, max: SPECS.length - 1 })
+export const wideView = fc.integer({ min: BASE_VIEWS, max: SIZED_WINDOW - 1 })
 export const WIDE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   ...WRITE_ENTRIES,
   { weight: 30, arbitrary: fc.record({ t: one("sub"), v: wideView }) },

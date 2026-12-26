@@ -67,10 +67,10 @@ const text = (id: number): CatalogFormElement => ({
   text: { en: "Note" },
   ...own,
 })
-const related = (id: number): CatalogFormElement => ({
+const related = (id: number, object = 99): CatalogFormElement => ({
   type: "relatedList",
   id: uuid(id),
-  object: uuid(99),
+  object: uuid(object),
   attribute: uuid(98),
   ...own,
 })
@@ -81,7 +81,8 @@ const slot: CatalogFormElement = {
   ...own,
 }
 
-// Коротко: поле — ім'я, таблиця — [ім'я:колонки], група — (назва: вміст).
+// Коротко: поле — ім'я, таблиця — [ім'я:колонки], група — (назва: вміст),
+// пов'язаний список — <номер>.
 const say = (node: FormNode): string => {
   switch (node.type) {
     case "fields":
@@ -90,6 +91,8 @@ const say = (node: FormNode): string => {
       return `[${node.section}:${node.columns?.join(",") ?? "*"}]`
     case "text":
       return `"${node.text.en}"`
+    case "relatedList":
+      return `<${Number(node.id.slice(-12))}>`
     case "group":
       return `(${node.title?.en ?? ""}: ${node.nodes.map(say).join(" ")})`
   }
@@ -98,12 +101,13 @@ const said = ({ main, tabs }: FormLayout) => ({
   main: main.map(say).join(" "),
   tabs: tabs.map(
     ({ name, nodes }) =>
-      `${name.section ?? name.title.en} = ${nodes.map(say).join(" ")}`
+      `${"title" in name ? name.title.en : "section" in name ? name.section : `${name.among ? "among " : ""}${say(name.list)}`} = ${nodes.map(say).join(" ")}`
   ),
 })
 
 const goods = table(10)
 const notes = table(20)
+const ALL = () => true
 type Case = [
   string,
   Pick<CatalogForm, "arrangement" | "elements"> & { threshold?: number },
@@ -136,7 +140,7 @@ it.each<Case>([
     {
       arrangement: "auto",
       threshold: 1,
-      elements: [a, goods, related(40), related(41), slot],
+      elements: [a, goods, slot, slot],
     },
     { main: "a [goods:*]", tabs: [] },
   ],
@@ -188,9 +192,53 @@ it.each<Case>([
     "незбудоване не робить групу полів вкладкою",
     {
       arrangement: "tabs",
-      elements: [a, titled(30, "Extra", b, related(40))],
+      elements: [a, titled(30, "Extra", b, slot)],
     },
     { main: "a (Extra: b)", tabs: [] },
+  ],
+  [
+    "список — вкладка на своєму місці, а порога не рухає",
+    {
+      arrangement: "auto",
+      threshold: 1,
+      elements: [a, related(40), goods, related(41, 89), b],
+    },
+    { main: "a [goods:*] b", tabs: ["<40> = <40>", "<41> = <41>"] },
+  ],
+  [
+    "список — вкладка і в stream, а полів навколо не ділить",
+    { arrangement: "stream", elements: [a, related(40), b, goods] },
+    { main: "a b [goods:*]", tabs: ["<40> = <40>"] },
+  ],
+  [
+    "список із групи — теж вкладка, а група полів лишається заголовком",
+    {
+      arrangement: "tabs",
+      elements: [
+        titled(30, "Extra", b, related(40)),
+        group(31, related(41, 89)),
+      ],
+    },
+    { main: "(Extra: b)", tabs: ["<40> = <40>", "<41> = <41>"] },
+  ],
+  [
+    "список на оголошеній вкладці стоїть там, де його поставили",
+    {
+      arrangement: "auto",
+      elements: [a, tabs([91, "Orders", b, group(30, related(40)), c])],
+    },
+    { main: "a", tabs: ["Orders = b (: <40>) c"] },
+  ],
+  [
+    "дві вкладки одного об'єкта називають і посилання",
+    {
+      arrangement: "auto",
+      elements: [a, related(40), related(41), related(42, 89)],
+    },
+    {
+      main: "a",
+      tabs: ["among <40> = <40>", "among <41> = <41>", "<42> = <42>"],
+    },
   ],
   [
     "група з назвою й таблицею — вкладка",
@@ -206,12 +254,12 @@ it.each<Case>([
     "вкладки лише з незбудованим немає",
     {
       arrangement: "tabs",
-      elements: [a, tabs([91, "Orders", related(40)], [92, "More", b])],
+      elements: [a, tabs([91, "Orders", slot], [92, "More", b])],
     },
     { main: "a", tabs: ["More = b"] },
   ],
 ])("%s", (_, { threshold = 4, ...form }, expected) => {
-  expect(said(formLayout(entry, { threshold, ...form }, () => true))).toEqual(
+  expect(said(formLayout(entry, { threshold, ...form }, ALL, ALL))).toEqual(
     expected
   )
 })
@@ -225,9 +273,46 @@ it("сховане поле не лишає порожньої групи й в�
   const without = formLayout(
     entry,
     { ...form, elements: [...form.elements] },
-    (name) => name !== "c"
+    (name) => name !== "c",
+    ALL
   )
   expect(said(without)).toEqual({ main: "a", tabs: ["Rest = b"] })
+})
+
+it("сховане: списку немає ні вкладкою, ні на чужій, а смуги полів ті самі", () => {
+  const form = {
+    arrangement: "auto" as const,
+    threshold: 4,
+    elements: [
+      a,
+      related(40),
+      related(41),
+      tabs([91, "Both", b, related(42), c], [92, "Lists", related(43)]),
+    ],
+  }
+  const layout = (lists: () => boolean) =>
+    formLayout(entry, form, () => true, lists)
+  expect(said(layout(() => false))).toEqual({ main: "a", tabs: ["Both = b c"] })
+  const runs = (lists: () => boolean) =>
+    layout(lists)
+      .tabs.find(({ id }) => id === uuid(91))!
+      .nodes.flatMap((node) => (node.type === "fields" ? [node.id] : []))
+  expect(runs(() => false)).toEqual(runs(ALL))
+  // Лишився один із двох списків об'єкта: уточнювати назву нема від чого.
+  const one = formLayout(
+    entry,
+    {
+      ...form,
+      elements: [
+        a,
+        related(40),
+        { ...related(41), attribute: uuid(3) } as CatalogFormElement,
+      ],
+    },
+    ALL,
+    ({ attribute }) => attribute === uuid(3)
+  )
+  expect(said(one).tabs).toEqual(["<41> = <41>"])
 })
 
 it("смуга полів має той самий ключ, хоч частину їх сховано", () => {
@@ -237,7 +322,7 @@ it("смуга полів має той самий ключ, хоч частин
     elements: [c, text(50), a, group(30, c), b],
   } as const
   const runs = (shows: (name: string) => boolean) =>
-    formLayout(entry, { ...form, elements: [...form.elements] }, shows)
+    formLayout(entry, { ...form, elements: [...form.elements] }, shows, ALL)
       .main.filter((node) => node.type === "fields")
       .map(({ id, names }) => `${id}: ${names.join(" ")}`)
   expect(runs((name) => name !== "c")).toEqual(["2: a", "4: b"])
@@ -245,7 +330,9 @@ it("смуга полів має той самий ключ, хоч частин
 })
 
 it("без форми — поля й таблиці в порядку каталогу", () => {
-  expect(said(formLayout(entry, undefined, (name) => name !== "b"))).toEqual({
+  expect(
+    said(formLayout(entry, undefined, (name) => name !== "b", ALL))
+  ).toEqual({
     main: "a c [goods:*] [notes:*]",
     tabs: [],
   })

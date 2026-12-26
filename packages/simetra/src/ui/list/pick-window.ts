@@ -5,14 +5,19 @@ import { useCatalogEntry } from "../catalog"
 import { useTexts } from "../messages"
 import type { DialogProps } from "../primitives/dialog"
 import { SelectedScopeProvider, type SelectedScope } from "../selected-scope"
-import { PickList, type ListPick } from "./list-host"
+import { PickList, type ListCreate, type ListPick } from "./list-host"
 
 export interface PickWindowProps
-  extends ListPick, Pick<DialogProps, "onClose" | "finalFocus"> {
+  extends
+    ListPick,
+    Partial<ListCreate>,
+    Pick<DialogProps, "onClose" | "finalFocus"> {
   /** Logical object name `"<kind>.<name>"`. */
   object: string
   /** What narrows the list, the scope too: the selected scope does not. */
   where?: Filter | undefined
+  /** Without it there is no «Create». */
+  onCreate?: ListCreate["onCreate"] | undefined
   /** The text the search opens with. */
   text?: string | undefined
   /** A window opened over this one. */
@@ -29,7 +34,8 @@ const NO_SCOPE: SelectedScope = {}
  * `ListHost` needs; not exported from `simetra/ui`.
  */
 export function PickWindow(props: PickWindowProps): ReactElement {
-  const { object, where, text, onClose, finalFocus, children, ...pick } = props
+  const { object, where, text, onClose, finalFocus, children } = props
+  const { onCreate, scope, current, onPick, refusal } = props
   const entry = useCatalogEntry(object)
   const { title } = useTexts()
   return createElement(
@@ -42,7 +48,11 @@ export function PickWindow(props: PickWindowProps): ReactElement {
     createElement(
       SelectedScopeProvider,
       { value: NO_SCOPE },
-      createElement(PickList, { object, where, text, pick }),
+      createElement(PickList, {
+        ...{ object, where, text },
+        pick: { current, onPick, refusal },
+        create: onCreate === undefined ? null : { onCreate, scope },
+      }),
       children
     )
   )

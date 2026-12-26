@@ -13,6 +13,7 @@ import {
   type ExitGuard,
   type ProceedExit,
 } from "./navigation"
+import { useReportUnsaved } from "./unsaved"
 
 /** What {@link useExitQuestion} asks its screen; both are read at the moment of the call. */
 export interface ExitQuestionInput {
@@ -114,6 +115,8 @@ export function useExitQuestion(input: ExitQuestionInput): ExitQuestion {
     [hold, take]
   )
   useNavigation().useExitGuard(guard)
+  // Позначка в рамці: той самий ризик, що й у сторожа. `saving` нею не є.
+  useReportUnsaved(() => latest.current.atRisk() === "unsaved")
 
   // Кожен кадр, без залежностей: факт міг стати `nothing` між зупинкою й
   // кадром, і порівняння з попереднім кадром цього не побачило б.
