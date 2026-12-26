@@ -26,8 +26,13 @@ function useOwnedDialog(ask: () => void) {
   useLayoutEffect(() => setOpen(true), [])
   return {
     open,
-    onOpenChange(next: boolean) {
-      if (!next) ask()
+    onOpenChange(next: boolean, details: BaseDialog.Root.ChangeEventDetails) {
+      if (next) return
+      // Другий натиск подвійного, що відкрив вікно, припадає вже на
+      // затемнення: людина не просила закрити.
+      if (details.reason === "outside-press" && details.event.detail > 1)
+        details.cancel()
+      else ask()
     },
   }
 }
@@ -53,7 +58,8 @@ export interface DialogProps {
 /**
  * A modal window in a portal of `body`, open while it is rendered. It takes the
  * focus itself, so a screen reader says its name, and `Tab` goes to the actions
- * of the header. Needs the stylesheet `simetra/ui/styles.css`.
+ * of the header. Not exported from `simetra/ui`: an application gets a window
+ * with its content, as `CardWindow`.
  */
 /*
  * `z-index` немає навмисно: списки вибору й поповери з вікна — теж портали, і

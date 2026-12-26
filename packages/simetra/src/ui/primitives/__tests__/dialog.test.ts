@@ -67,11 +67,16 @@ function page(options: { asks?: boolean; refuses?: boolean } = {}) {
   return { onClose, onStay }
 }
 
-const pressOutside = (backdrop: HTMLElement) => {
+/**
+ * `detail` — the place of the press in its series, as the browser counts. `0`
+ * by default: after a counted press Base UI returns the focus only where
+ * `focus` reads `preventScroll`, and jsdom does not read it.
+ */
+const pressOutside = (backdrop: HTMLElement, detail = 0) => {
   fireEvent.pointerDown(backdrop, { pointerType: "mouse" })
   // `false` — фокус натиском не рухається.
-  const moves = fireEvent.mouseDown(backdrop)
-  fireEvent.click(backdrop)
+  const moves = fireEvent.mouseDown(backdrop, { detail })
+  fireEvent.click(backdrop, { detail })
   return moves
 }
 
@@ -128,6 +133,18 @@ describe("Dialog", () => {
       }
     }
   )
+})
+
+describe("a double press that opened the window", () => {
+  it("its second press lands outside and closes nothing; the next one closes", async () => {
+    const { onClose } = page()
+    await settleFocus()
+    pressOutside(backdrops()[0]!, 2)
+    expect(onClose).not.toHaveBeenCalled()
+    pressOutside(backdrops()[0]!, 1)
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(theWindow()).toBeNull()
+  })
 })
 
 describe("Question", () => {
