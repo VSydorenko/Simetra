@@ -1,7 +1,7 @@
 import { createElement, Fragment, useId, type ReactElement } from "react"
-import { useCan } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
 import { useTexts } from "../messages"
+import { useOperationRight } from "../operation-right"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
 import { useNewRecordScope } from "../selected-scope"
@@ -20,7 +20,7 @@ export function CreateButton(props: {
   const reasonId = useId()
   const create = useNavigation().newCard(object)
   const { scope, missing } = useNewRecordScope(entry)
-  const can = useCan("create", object, { scope: scope ?? null })
+  const can = useOperationRight(entry, "create", scope ?? null)
   if (create === undefined || entry.operationFacts?.create === undefined)
     return null
   // Без скоупу відповідь — «вирішить сервер», тож тут «ні» завжди про скоуп

@@ -41,7 +41,7 @@ import {
   type LinesBlock,
   type LinesBySection,
 } from "./form-controller"
-import type { PostingColumns } from "./posting"
+import type { MarkingColumns, PostingColumns } from "./posting"
 import { checkSections, lineEdit, sentLines } from "./line-changes"
 import { compareLines, linesInOrder } from "./lines"
 
@@ -94,14 +94,18 @@ export interface NewRecordWriter {
     ): Mutation
     unpost(key: string, base: FormBase): Mutation
   }
+  /** Of a row that is read already, as an existing one marks itself. */
+  readonly marking?: MarkingColumns & {
+    set?(key: string, mark: boolean, base: FormBase): Mutation
+  }
 }
 
 /** The writer of the one row of `key`, as the form of an existing row takes it. */
 export function rowWriter(
-  writer: Pick<NewRecordWriter, "update" | "posting">,
+  writer: Pick<NewRecordWriter, "update" | "posting" | "marking">,
   key: string
 ): FormWriter {
-  const { posting } = writer
+  const { posting, marking } = writer
   return {
     update: (content, base) => writer.update(key, content, base),
     ...(posting === undefined
@@ -109,9 +113,18 @@ export function rowWriter(
       : {
           posting: {
             posted: posting.posted,
-            marked: posting.marked,
             post: (content, base) => posting.post(key, content, base),
             unpost: (base) => posting.unpost(key, base),
+          },
+        }),
+    ...(marking === undefined
+      ? {}
+      : {
+          marking: {
+            marked: marking.marked,
+            ...(marking.set === undefined
+              ? {}
+              : { set: (mark, base) => marking.set!(key, mark, base) }),
           },
         }),
   }
@@ -780,6 +793,9 @@ export function newRecord(ports: NewRecordPorts): FormController {
             )
           : undefined,
       unpost: undefined,
+      marked: undefined,
+      mark: undefined,
+      unmark: undefined,
       reread:
         // Прочитане, а форма ще тут: рядок схований чи рядків ТЧ немає —
         // наслідку це не каже, і людина може спитати ще раз.

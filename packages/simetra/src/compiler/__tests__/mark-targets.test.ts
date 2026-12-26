@@ -1,5 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { buildRuntimeCatalog, type CompiledModel } from "simetra/compiler"
+import {
+  buildClientCatalog,
+  buildRuntimeCatalog,
+  type CompiledModel,
+} from "simetra/compiler"
 import { catalogCommandContracts } from "../catalog-command/contracts"
 import { buildMarkTargetsUnits } from "../catalog-command/mark-targets"
 import { loadSqlParser } from "../sql/parse"
@@ -432,6 +436,19 @@ describe("<t>_mark_targets: unit", () => {
         .map((u) => `${u.schema}.${u.name}`)
         .sort()
     )
+    // Клієнт знає лише, що підлеглі бувають; звичайний довідник і документ — ні.
+    const runtime = buildRuntimeCatalog(model)
+    const told = buildClientCatalog(runtime, model).objects.flatMap((o) =>
+      o.operationFacts?.markDeletion === undefined
+        ? []
+        : [[o.name, o.operationFacts.markDeletion.subordinates === true]]
+    )
+    expect(told.filter(([, has]) => has).map(([name]) => name)).toEqual(
+      runtime.objects
+        .filter((o) => o.operations?.markDeletion?.targets !== undefined)
+        .map((o) => o.name)
+    )
+    expect(told.some(([, has]) => !has)).toBe(true)
     // «Користувачі» фікстури ієрархічні, але позначки не мають.
     expect(
       ownerGraphOf(model.objects, "public").hasSubordinates(
