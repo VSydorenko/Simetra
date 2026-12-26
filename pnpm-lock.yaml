@@ -289,7 +289,7 @@ importers:
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.14.0(jiti@2.7.0))
       '@internationalized/date':
-        specifier: ^3.12.4
+        specifier: 3.12.4
         version: 3.12.4
       '@modelcontextprotocol/client':
         specifier: 2.4.0
