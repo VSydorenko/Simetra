@@ -877,11 +877,9 @@ describe("RefField — reads", () => {
     const o = await mount({
       target: client(UNSCOPED),
       residency: "full",
-      limits: { windowPage: 2 },
     })
     await open(o)
-    // Вікно бере одну сторінку; `full` дочитав би всю множину.
-    expect(offered()).toEqual(["Alpha", "Alto"])
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
     await type(o, "Be")
     await pause()
     expect(offered()).toEqual(["Beta"])
@@ -889,6 +887,12 @@ describe("RefField — reads", () => {
       marked,
       { and: [marked, { attribute: "title", op: "startsWith", value: "Be" }] },
     ])
+    // Сторінка поля, а не сторінка всієї множини.
+    expect(
+      o.fake.log.flatMap(({ query }) =>
+        query !== undefined && "limit" in query ? [query.limit] : []
+      )
+    ).toEqual([21, 21])
   })
 })
 
@@ -953,7 +957,12 @@ describe("RefField — states of the list", () => {
   })
 
   it("every match read has left the filter, and there are more: not «Nothing found»", async () => {
-    const o = await mount({ target: client(UNSCOPED), seed: many(25) })
+    const o = await mount({
+      // Права й скоуп — щоб чужа зміна рядка дійшла до клієнта.
+      target: client({ rights: catalogRights() }),
+      rowScope: { kind: "org", value: S },
+      seed: many(25),
+    })
     await open(o)
     for (let n = 1; n <= 20; n++)
       await act(() =>
