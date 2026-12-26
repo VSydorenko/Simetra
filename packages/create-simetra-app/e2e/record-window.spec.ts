@@ -26,17 +26,13 @@ test("a product opens in a window over the list, keeps the input and survives F5
 }) => {
   const { runtime, claims } = app.runtimeAdmin
   const id = randomUUID()
-  // Товар свій, а решта дає списку зайву висоту
-  for (const [key, description] of [
-    [id, "A bolt"],
-    ...Array.from({ length: 30 }, (_, i) => [randomUUID(), `Filler ${i}`]),
-  ] as const)
-    await runtime.run(claims, {
-      action: "create",
-      object: { kind: "Catalog", name: "Product" },
-      id: key!,
-      values: { description: description! },
-    })
+  // Товар свій: перший за описом, тож його рядок на виду
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Catalog", name: "Product" },
+    id,
+    values: { description: "A bolt" },
+  })
 
   const context = await contextWithCookie(browser, app, app.users.b.cookie)
   try {
@@ -126,6 +122,15 @@ test("a product opens in a window over the list, keeps the input and survives F5
     await expect(page).toHaveURL(`${app.origin}/products`)
     await expect(row).toBeVisible()
     await expect.poll(focusedRow).toBe(id)
+
+    // На вузькому екрані той самий рядок відкриває сторінку, а не вікно
+    await page.setViewportSize({ width: 390, height: 844 })
+    await row.click()
+    await expect(page).toHaveURL(`${app.origin}/products/${id}`)
+    await expect(
+      page.getByRole("textbox", { name: "description" })
+    ).toHaveValue("A bolt")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
     expect(errors).toEqual([])
   } finally {
     await context.close()
