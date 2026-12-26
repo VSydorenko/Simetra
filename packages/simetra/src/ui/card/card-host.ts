@@ -35,7 +35,6 @@ import {
   isLongText,
   labelBy,
   refInclude,
-  refPresentation,
   requiredFor,
   rowScopeOf,
   type FieldColumn,
@@ -69,7 +68,7 @@ import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
-import { MarkDeletion } from "./mark-deletion"
+import { CardMenu } from "./mark-deletion"
 import { QuestionDialog } from "./question-dialog"
 import { leftTab, takeFocus } from "./focus-handover"
 import {
@@ -82,6 +81,7 @@ import {
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import { Movements, useMovementRegisters } from "./movements"
+import { RecordHeading, RecordMarks, useRecordName } from "./record-heading"
 import {
   SectionBox,
   SectionTable,
@@ -90,7 +90,6 @@ import {
 } from "./section-frame"
 import {
   PostingNote,
-  StateNote,
   canBePosted,
   closedByPosting,
   refusalLead,
@@ -572,12 +571,6 @@ const ITEMS = {
       : null,
   acknowledge: ({ acts }: ItemProps) =>
     item("action.acknowledge", { onClick: acts.acknowledge }),
-  mark: ({ entry, card, draft, acts, rowScope }: ItemProps) =>
-    card.isStale || entry.operationFacts?.markDeletion === undefined
-      ? null
-      : createElement(MarkDeletion, {
-          ...{ entry, draft, rowScope, onRun: acts.mark },
-        }),
 }
 
 interface CardStateEntry {
@@ -591,17 +584,20 @@ interface CardStateEntry {
   readonly unreadKey?: MessageKey
   /** The actions of the state, in DOM order. */
   readonly items: readonly (keyof typeof ITEMS)[]
+  /** The state offers the rare actions too, in the menu «…». */
+  readonly menu?: true
 }
 
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
-  idle: { items: ["post", "save", "unpost", "cancel", "mark"] },
+  idle: { items: ["post", "save", "unpost", "cancel"], menu: true },
   // `label` називає картку й тоді, коли рядок показує іншу мутацію: відмова
   // запису поза карткою старша за власну спробу чернетки.
-  saving: { label: "pending", items: ["post", "save", "unpost", "mark"] },
+  saving: { label: "pending", items: ["post", "save", "unpost"], menu: true },
   failed: {
     label: "failed",
-    items: ["post", "save", "unpost", "retry", "cancel", "mark"],
+    items: ["post", "save", "unpost", "retry", "cancel"],
+    menu: true,
   },
   conflict: {
     unreadKey: "state.refreshing",
@@ -635,6 +631,19 @@ function itemsOf({
   const { items }: CardStateEntry = CARD_STATES[draft.state]
   return acts.acknowledge === undefined ? items : [...items, "acknowledge"]
 }
+
+/** Whether the menu «…» stands on the card: the same states as the buttons. */
+const offersMenu = ({
+  entry,
+  card,
+  draft,
+}: Pick<ItemProps, "entry" | "card" | "draft">): boolean =>
+  draft.stage === "existing" &&
+  card.row !== undefined &&
+  card.row.state !== "removed" &&
+  !card.isStale &&
+  entry.operationFacts?.markDeletion !== undefined &&
+  (CARD_STATES[draft.state] as CardStateEntry).menu === true
 
 function Actions(
   props: ItemProps & { actionsRef: RefObject<HTMLDivElement | null> }
@@ -807,14 +816,9 @@ function Status(
       key === undefined || told
         ? null
         : createElement("span", null, createElement(Text, { messageKey: key })),
-      createElement(StateNote, {
-        entry,
-        draft,
-        posting: props.posting !== undefined,
-      }),
       props.posting === undefined
         ? null
-        : createElement(PostingNote, { entry, draft, rights: props.posting }),
+        : createElement(PostingNote, { draft, rights: props.posting }),
       // Стан мутації старший за `stale` у назві, але факт застарілості рядка
       // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан →
       // показ → дії»).
@@ -1183,15 +1187,15 @@ export function CardScreen(props: {
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
   const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
-  // Представлення — значення рядка, тож лише з `shown`: `refPresentation`
-  // схованого рядка дала б його ключ, а закритого вигляду — значення.
-  const presentation = shown && refPresentation(shown, entry)
-  const name = creating
-    ? message("card.new")
-    : // Ключ людині нічого не каже: запис без представлення — «Без назви».
-      presentation === shown?.key
-      ? shown && message("card.unnamed")
-      : presentation
+  // Лише з `shown`: представлення схованого рядка дало б його ключ, а закритого
+  // вигляду — значення.
+  const recordName = useRecordName(entry, shown)
+  const name = creating ? message("card.new") : recordName
+  const withMovements =
+    posting !== undefined &&
+    id !== undefined &&
+    !creating &&
+    registers.length > 0
   return createElement(
     "div",
     {
@@ -1211,13 +1215,21 @@ export function CardScreen(props: {
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
     props.page ? createElement(BackToList, { object }) : null,
-    createElement(
-      "h1",
-      { id: headingId, className: "simetra-card__heading" },
-      createElement("span", { className: "simetra-card__object" }, objectTitle),
-      " ",
-      createElement("span", { className: "simetra-card__name" }, name)
-    ),
+    createElement(RecordHeading, {
+      id: headingId,
+      over: objectTitle,
+      name,
+      marks: createElement(RecordMarks, {
+        entry,
+        draft,
+        momentElsewhere: withMovements,
+      }),
+      menu: offersMenu({ entry, card, draft })
+        ? createElement(CardMenu, {
+            ...{ entry, draft, rowScope, onRun: acts.mark },
+          })
+        : null,
+    }),
     // Ім'я запису першим: у вузькій вкладці видно лише початок.
     props.page
       ? createElement(
@@ -1278,13 +1290,9 @@ export function CardScreen(props: {
           open,
           marks,
           onOpen: setOpen,
-          movements:
-            posting === undefined ||
-            id === undefined ||
-            creating ||
-            registers.length === 0
-              ? null
-              : createElement(Movements, { registers, object, id, draft }),
+          movements: withMovements
+            ? createElement(Movements, { registers, object, id, draft })
+            : null,
           field: (name) =>
             createElement(Field, {
               key: name,

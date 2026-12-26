@@ -8,8 +8,8 @@ import {
 import { useResult } from "simetra/data/react"
 import type { CatalogEntryRegister } from "simetra/model"
 import type { FormState } from "simetra/ui/model"
-import { useCatalogIndex, useTimeZone } from "../catalog"
-import { isNumeric } from "../fields"
+import { useCatalogEntry, useCatalogIndex, useTimeZone } from "../catalog"
+import { RefView, isNumeric } from "../fields"
 import { ROW_HEIGHT, TABLE_HEAD_HEIGHT } from "../list/geometry"
 import { useTextOptions, useTexts } from "../messages"
 import {
@@ -22,6 +22,7 @@ import {
 } from "../result/register-rows"
 import { ResultTable } from "../result/result-table"
 import type { ResultColumn } from "../result/types"
+import { postingColumns } from "./posting"
 
 /** Рядків на сторінку; рухів документа — стільки, скільки в нього рядків. */
 const PAGE = 50
@@ -144,9 +145,11 @@ export function Movements(props: {
 }): ReactElement | null {
   const { registers, object, id, draft } = props
   const { message } = useTexts()
+  const { at } = postingColumns(useCatalogEntry(object))
   const { shown } = draft
   // Непрочитане чи приховане «не проведено» не кажемо: цього ще ніхто не знає.
   if (shown === undefined || draft.posted === undefined) return null
+  const moment = at && shown.values[at.name]
   const note = (hint: string, text: string) =>
     createElement(
       "p",
@@ -161,6 +164,18 @@ export function Movements(props: {
       : createElement(
           "div",
           { className: "simetra-card__movements" },
+          moment === undefined || moment === null || at === undefined
+            ? null
+            : createElement(
+                "p",
+                {
+                  "data-hint": "posted-at",
+                  className: "simetra-card__section-note",
+                },
+                message("posting.posted"),
+                " ",
+                createElement(RefView, { attribute: at, value: moment })
+              ),
           !draft.unsent
             ? null
             : note("movements-of-saved", message("movements.ofSaved")),

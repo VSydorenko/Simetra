@@ -153,6 +153,10 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     }
     const press = (name: string) =>
       page.getByRole("button", { name, exact: true }).click()
+    const choose = async (name: string) => {
+      await press("More actions")
+      await page.getByRole("menuitem", { name, exact: true }).click()
+    }
     const posted = page.locator('[data-hint="posted"]')
     const shortage = page.locator("[data-shortage]")
 
@@ -199,15 +203,21 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await press("Save and post")
     await expect(posted).toContainText("Posted")
     // Що документ записав, видно на ньому самому
-    await press("Movements")
+    const tab = (name: string) => page.getByRole("tab", { name }).click()
+    await tab("Movements")
+    await expect(page.locator('[data-hint="posted-at"]')).toContainText(
+      "Posted"
+    )
     const movement = page.locator('[data-movements$=".Stock"] [data-row-key]')
     await expect(movement).toHaveCount(1)
     await expect(movement).toContainText("Expense")
     await expect(movement).toContainText("Bolt")
     await expect(movement).toContainText("5.000")
     // Проведений править та сама кнопка «Зберегти», і він лишається проведений
+    await tab("Main")
     await page.getByRole("textbox", { name: "Comment" }).fill("fixed")
     await quantityOf(page, 1).fill("4")
+    await tab("Movements")
     await expect(page.locator("[data-hint=movements-of-saved]")).toBeVisible()
     await press("Save")
     await expect(page.locator('[data-region="card"]')).toHaveAttribute(
@@ -221,27 +231,27 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
 
     // Позначка проведеного скасовує проведення, тож спершу питає
     const marked = page.locator('[data-hint="deletion-marked"]')
-    await press("Mark for deletion")
+    await choose("Mark for deletion")
     await expect(page.getByRole("alertdialog")).toContainText("will be undone")
     await press("Do not mark")
     await expect(posted).toBeVisible()
     expect(await stock()).toEqual(["Expense 4", "Receipt 5"])
-    await press("Mark for deletion")
+    await choose("Mark for deletion")
     await press("Mark")
     await expect(marked).toBeVisible()
     await expect(posted).toHaveCount(0)
     expect(await stock()).toEqual(["Receipt 5"])
-    // Без перезавантаження: та сама кнопка знімає й знову ставить, уже без питання
-    await press("Remove the deletion mark")
+    // Без перезавантаження: те саме меню знімає й знову ставить, уже без питання
+    await choose("Remove the deletion mark")
     await expect(marked).toHaveCount(0)
-    await press("Mark for deletion")
+    await choose("Mark for deletion")
     await expect(marked).toBeVisible()
     await page.getByRole("button", { name: "To list" }).click()
     const row = page.locator(`[data-row-key="${issue}"]`)
     await expect(row).toContainText("Marked for deletion")
     // Зняття питання не має й проведення не повертає
     await open(`goods-issues/${issue}`)
-    await press("Remove the deletion mark")
+    await choose("Remove the deletion mark")
     await expect(marked).toHaveCount(0)
     await expect(posted).toHaveCount(0)
     expect(await stock()).toEqual(["Receipt 5"])

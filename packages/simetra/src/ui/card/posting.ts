@@ -1,4 +1,4 @@
-import { createElement, Fragment, type ReactElement } from "react"
+import { createElement, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
 import type { CanAnswer } from "simetra/data/react"
 import {
@@ -19,8 +19,7 @@ import { useCatalogIndex } from "../catalog"
 import { RefView, type RowScope } from "../fields"
 import { useTextOptions, useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
-import { flagsOf } from "../record-flags"
-import { markingPorts, markOf } from "./mark-deletion"
+import { markingPorts } from "./mark-deletion"
 
 const POSTED = postAction.transition!.column
 
@@ -110,79 +109,28 @@ export function postingPorts(
 }
 
 /**
- * The state of the record in words, for any object: marked for deletion,
- * published, an invalid user. A marked document says in the same line why it
- * cannot be posted: its button is disabled. `posting` — the line «Posted» with
- * its moment stands beside, so the word is not repeated.
+ * Why the document cannot be posted and why its fields are closed: what the
+ * buttons and the fields do not say. The states stand at the name of the record.
  */
-export function StateNote(props: {
-  entry: CatalogEntry
-  draft: FormState
-  posting: boolean
-}): ReactElement | null {
-  const { entry, draft, posting } = props
-  const { message } = useTexts()
-  const shown = draft.shown?.values
-  const mark = markOf(entry)
-  const { posted } = postingColumns(entry)
-  return createElement(
-    Fragment,
-    null,
-    mark !== undefined && shown?.[mark.name] === true
-      ? createElement(
-          "span",
-          { "data-hint": "deletion-marked" },
-          message(
-            draft.postBlocked === "deletion-marked"
-              ? "outcome.deletionMarked"
-              : "state.deletionMarked"
-          )
-        )
-      : null,
-    flagsOf(entry)
-      .filter(({ name }) => shown?.[name] === true)
-      .filter(({ name }) => !(posting && name === posted))
-      .map(({ name, word }) =>
-        createElement("span", { key: name, "data-flag": name }, message(word))
-      )
-  )
-}
-
-/** «Posted» with the moment, why the fields are closed and why «Post» is. */
 export function PostingNote(props: {
-  entry: CatalogEntry
   draft: FormState
   rights: PostingRights
 }): ReactElement | null {
-  const { entry, draft, rights } = props
+  const { draft, rights } = props
   const { message } = useTexts()
-  if (draft.posted !== true) return null
-  const { at } = postingColumns(entry)
-  const moment = at && draft.shown?.values[at.name]
-  return createElement(
-    Fragment,
-    null,
-    createElement(
+  if (draft.postBlocked === "deletion-marked")
+    return createElement(
       "span",
-      { "data-hint": "posted" },
-      message("posting.posted"),
-      at === undefined || moment === undefined || moment === null
-        ? null
-        : createElement(
-            Fragment,
-            null,
-            " ",
-            createElement(RefView, { attribute: at, value: moment })
-          )
-    ),
-    rights.closed === undefined
-      ? null
-      : createElement(
-          "span",
-          { "data-hint": "posted-closed" },
-          message(rights.closed)
-        )
-  )
+      { "data-hint": "post-blocked" },
+      message("outcome.deletionMarked")
+    )
+  return draft.posted !== true || rights.closed === undefined
+    ? null
+    : createElement(
+        "span",
+        { "data-hint": "posted-closed" },
+        message(rights.closed)
+      )
 }
 
 /** Why a refusal of a phase around the write left the document as it was. */

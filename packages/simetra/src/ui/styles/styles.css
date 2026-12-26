@@ -1573,15 +1573,51 @@
     padding-inline: calc(var(--spacing) * 2);
   }
 
-  .simetra-card__back + .simetra-card__heading {
+  .simetra-card__back + :is(.simetra-card__heading, .simetra-card__head) {
     padding-top: calc(var(--spacing) * 1);
+  }
+
+  .simetra-card__heading,
+  .simetra-card__head {
+    margin: 0;
+    padding: calc(var(--spacing) * 4.5) var(--spacing-page-x)
+      calc(var(--spacing) * 2.5);
+  }
+
+  /* Меню «…» — праворуч від назви, стани — одразу за нею */
+  .simetra-card__head {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2.5);
+  }
+
+  .simetra-card__title {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: end;
+    column-gap: calc(var(--spacing) * 2.5);
+    min-width: 0;
+  }
+
+  .simetra-card__title > .simetra-card__heading {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+  }
+
+  .simetra-card__marks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: calc(var(--spacing) * 2.5);
+    min-height: calc(var(--text-xl) * var(--leading-text));
+    font-size: var(--text-sm);
+    font-weight: var(--font-weight-medium);
   }
 
   .simetra-card__heading {
     display: grid;
-    margin: 0;
-    padding: calc(var(--spacing) * 4.5) var(--spacing-page-x)
-      calc(var(--spacing) * 2.5);
     font-weight: var(--font-weight-semibold);
   }
 
@@ -2068,7 +2104,7 @@
   }
 
   /* Відступ згори вже дала шапка вікна */
-  .simetra-dialog__body .simetra-card__heading {
+  .simetra-dialog__body :is(.simetra-card__heading, .simetra-card__head) {
     padding-top: 0;
   }
 

@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, expect, it, vi } from "vitest"
+import { Dialog } from "../dialog"
 import { Menu, type MenuItem } from "../menu"
 
 afterEach(cleanup)
@@ -59,4 +60,26 @@ it("a disabled action does not run", async () => {
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
   expect(onSelect).not.toHaveBeenCalled()
+})
+
+it("«Esc» in a menu of a window closes the menu alone", async () => {
+  const onClose = vi.fn()
+  render(
+    createElement(
+      Dialog,
+      { label: "Record", onClose },
+      createElement(Menu, {
+        label: "More actions",
+        items: [{ id: "mark", label: "Mark", onSelect: () => {} }],
+      })
+    )
+  )
+  const button = screen.getByRole("button", { name: "More actions" })
+  const menu = await open(button)
+  fireEvent.keyDown(menu, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  expect(onClose).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(button)
+  fireEvent.keyDown(button, { key: "Escape" })
+  expect(onClose).toHaveBeenCalledTimes(1)
 })
