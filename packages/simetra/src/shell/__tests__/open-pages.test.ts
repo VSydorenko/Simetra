@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement, Fragment, useState, type ReactElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { SelectedScopeProvider } from "simetra/ui"
+import { SelectedScopeProvider, useExitQuestion } from "simetra/ui"
 import { SUBJECT } from "../../data/__tests__/support"
 import { S, key, settle } from "../../data/store/__tests__/core-support"
 import {
@@ -320,6 +320,44 @@ describe("closing", () => {
     await step(() => fireEvent.click(close(o, 2)))
     expect(o.router.state.location.pathname).toBe("/tasks")
     expect(open(o)).toEqual([])
+  })
+
+  it("with a window over the card, both with an edit: the window asks, then the card, each once", async () => {
+    let show: () => void = () => {}
+    const asked: string[] = []
+    let answerWindow: () => void = () => {}
+    const Entered = () => {
+      const question = useExitQuestion({ atRisk: () => "unsaved" })
+      answerWindow = question.leave
+      if (question.asking) asked.push("window")
+      return null
+    }
+    const Over = () => {
+      const [shown, setShown] = useState(false)
+      show = () => setShown(true)
+      return shown ? createElement(Entered) : null
+    }
+    const o = await framed({
+      initial: card(1),
+      frame: (frame, page) =>
+        createElement(Fragment, null, both(frame, page), createElement(Over)),
+    })
+    await o.go(card(2))
+    await edit(o, "mine")
+    await step(show)
+    await step(() => fireEvent.click(close(o, 2)))
+    expect(new Set(asked)).toEqual(new Set(["window"]))
+    expect(askedQuestion()).toBeNull()
+    asked.length = 0
+
+    await step(() => answerWindow())
+    expect(askedQuestion()).not.toBeNull()
+    expect(o.router.state.location.pathname).toBe(card(2))
+    await step(() => pressAnswer("Leave"))
+    expect(askedQuestion()).toBeNull()
+    expect(asked).toEqual([])
+    expect(o.router.state.location.pathname).toBe(card(1))
+    expect(open(o)).toEqual(["t1"])
   })
 
   it("another page: no question and no move, the edit stays", async () => {
