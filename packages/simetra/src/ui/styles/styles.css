@@ -2273,7 +2273,9 @@
     display: none;
   }
 
-  .simetra-frame__page .simetra-card__back + .simetra-card__heading {
+  .simetra-frame__page
+    .simetra-card__back
+    + :is(.simetra-card__heading, .simetra-card__head) {
     padding-top: calc(var(--spacing) * 4.5);
   }
 
@@ -2576,7 +2578,9 @@
       display: block;
     }
 
-    .simetra-frame__page .simetra-card__back + .simetra-card__heading {
+    .simetra-frame__page
+      .simetra-card__back
+      + :is(.simetra-card__heading, .simetra-card__head) {
       padding-top: var(--spacing);
     }
 
