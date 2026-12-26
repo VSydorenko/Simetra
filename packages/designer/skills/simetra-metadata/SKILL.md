@@ -235,7 +235,7 @@ Attribute properties (an element of `attributes`):
   information register (`register.field-unique`: its record key is the scope, the dimensions and the period). `uniqueWithin`: `"owner"` or `"parent"`,
   only on a catalog's own attributes and only when the catalog has owners or a
   hierarchy. Write no cycle check: the database rejects a `parent` cycle from any writer; a `parent` change needs `READ COMMITTED`.
-- Numbers (scalar only): `nonNegative`, `positive`, `minValue`, `maxValue`.
+- Numbers (scalar only): `nonNegative`, `positive`, `minValue`, `maxValue`. Column totals: `references/section-totals.md`.
 - Strings and text (scalar only): `minLength`, `pattern`. The pattern must
   mean the same in JavaScript and Postgres: no named groups, `\p{}`, `\k<>`,
   `\b`, `\B`, `\x`, `\u{}` or inline flag groups such as `(?i:…)`. Write a

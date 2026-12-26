@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "93007c88654426968e21c54c8b204e59f6d1ec6e170a94d672e0d83e8bec1c99",
+  "snapshotHash": "5ee025df0e6edc85f36224d193a77b86139aa00c66d7d8d6206dd42917c5b6fe",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -2783,6 +2783,7 @@
               "required": false,
               "requiredOnPost": true,
               "positive": true,
+              "total": true,
               "precision": 15,
               "scale": 3,
               "insert": true,
@@ -3099,6 +3100,7 @@
               "required": false,
               "requiredOnPost": true,
               "positive": true,
+              "total": true,
               "precision": 15,
               "scale": 3,
               "insert": true,

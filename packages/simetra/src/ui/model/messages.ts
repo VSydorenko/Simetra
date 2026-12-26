@@ -116,6 +116,12 @@ export const en = {
   "lines.mineDrops": "Lines you do not have will be removed:",
   "lines.mineBlocked":
     "Your lines cannot be kept: the server has a value this version of the app does not know. Reload the page.",
+  "totals.lines": "Lines",
+  "totals.sum": "Total",
+  "totals.refused": "a number is unfinished or was not accepted",
+  "totals.unreadable": "a value is not a number",
+  "totals.unknownValue":
+    "this version of the app does not know one of the values",
   "ref.noMatches": "Nothing found",
   "ref.part": "Not all matches are shown: refine the text",
   "ref.partOrPick":
@@ -457,6 +463,11 @@ export const uk: Record<MessageKey, string> = {
   "lines.mineDrops": "Рядки, яких у вас немає, буде видалено:",
   "lines.mineBlocked":
     "Лишити ваші рядки не можна: на сервері є значення, якого ця версія застосунку не знає. Перезавантажте сторінку.",
+  "totals.lines": "Рядків",
+  "totals.sum": "Разом",
+  "totals.refused": "є недописане або неприйняте число",
+  "totals.unreadable": "є значення, яке не є числом",
+  "totals.unknownValue": "є значення, якого ця версія застосунку не знає",
   "ref.noMatches": "Нічого не знайдено",
   "ref.part": "Показано не всі збіги: уточніть текст",
   "ref.partOrPick":

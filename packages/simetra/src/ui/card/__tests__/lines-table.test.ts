@@ -549,6 +549,85 @@ describe("введене не губиться мовчки", () => {
   })
 })
 
+/** Таблиця, у якій підсумок мають названі колонки. */
+const withTotals = (...names: string[]) => ({
+  tabularSections: [
+    catalogEntrySection({
+      attributes: ATTRIBUTES.map((one) =>
+        names.includes(one.name) ? { ...one, total: true } : one
+      ),
+    }),
+  ],
+})
+const strips = (o: Opened) => [
+  ...o.c.querySelectorAll<HTMLElement>(".simetra-card__totals"),
+]
+const strip = (o: Opened) =>
+  strips(o).map((one) => [...one.children].map((part) => part.textContent))
+
+describe("таблиця рядків — підсумки", () => {
+  it("рядок додали, змінили, видалили: число відповідає показаним рядкам", async () => {
+    const o = await open({ entry: withTotals("qty") })
+    // Рядків ще немає — і смуги немає.
+    expect(o.c.querySelector('[data-hint="no-lines"]')).not.toBeNull()
+    expect(strip(o)).toEqual([])
+    o.add("1200")
+    o.add("30")
+    o.press("addLine")
+    expect(strip(o)).toEqual([["Lines 3", "Total 1,230"]])
+    // Рядок, що вже має число: з типовим значенням чи від коду застосунку.
+    await fill([{ qty: 70 }])
+    expect(strip(o)).toEqual([["Lines 4", "Total 1,300"]])
+    o.enter(1, "qty", "5")
+    expect(strip(o)).toEqual([["Lines 4", "Total 1,275"]])
+    await o.lineAct("removeLine", 0)
+    expect(strip(o)).toEqual([["Lines 3", "Total 75"]])
+    const [one] = strips(o)
+    // Текст після таблиці: поза прокруткою й не оголошується на кожну цифру.
+    expect(one!.closest('[role="region"], [aria-live]')).toBeNull()
+    expect(
+      o.c.querySelector("table")!.compareDocumentPosition(one!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  it("клітинка з відмовою: замість суми «—» із причиною словами, сусідня колонка рахується", async () => {
+    const o = await open({ entry: withTotals("qty", "price") })
+    o.add("1")
+    o.add("2")
+    o.enter(0, "price", "10.50")
+    o.enter(1, "price", "1x")
+    // Колонок кілька: кожну названо, «Разом» їх не розрізнило б.
+    expect(strip(o)).toEqual([
+      ["Lines 2", "qty 3", `price — ${en["totals.refused"]}`],
+    ])
+    // Знак диктор пропускає, причину читає.
+    const [dash, hint] = strips(o)[0]!.lastElementChild!.children
+    expect(dash!.getAttribute("aria-hidden")).toBe("true")
+    expect(hint!.closest("[aria-hidden]")).toBeNull()
+    o.enter(1, "price", "1")
+    expect(strip(o)).toEqual([["Lines 2", "qty 3", "price 11.50"]])
+  })
+
+  it("жодна показана колонка не має підсумку: смуги немає", async () => {
+    const o = await open()
+    o.add("1")
+    expect(o.rows()).toHaveLength(1)
+    expect(strip(o)).toEqual([])
+  })
+
+  it("набір у клітинці міняє підсумок і малює лише свій рядок", async () => {
+    const o = await open({ entry: withTotals("qty") })
+    for (const qty of ["1", "2", "3"]) o.add(qty)
+    drawn.length = 0
+    o.enter(1, "qty", "20")
+    expect(strip(o)).toEqual([["Lines 3", "Total 24"]])
+    expect(new Set(drawn.map((name) => name.split(".")[1]))).toEqual(
+      new Set([o.keys()[1]])
+    )
+  })
+})
+
 describe("таблиця рядків — документ на сервері інший, ніж введено", () => {
   /** Відповідь про запис загублено, і рядок змінено, доки документ читався. */
   const conflicted = async (
@@ -624,6 +703,17 @@ describe("таблиця рядків — документ на сервері �
     await flush()
     expect(o.shown("qty")).toEqual(["5", "2"])
     expect(o.c.querySelector("tr[data-server-line]")).toBeNull()
+  })
+
+  it("підсумок має лише таблиця введених рядків", async () => {
+    const o = await conflicted({ entry: withTotals("qty") })
+    expect(o.c.querySelectorAll("tr[data-server-line]")).toHaveLength(2)
+    expect(strip(o)).toEqual([["Lines 2", "Total 7"]])
+    expect(
+      strips(o)[0]!
+        .closest(".simetra-card__section")!
+        .querySelector("tr[data-line-key]")
+    ).not.toBeNull()
   })
 
   it("введені рядки лишаються в таблиці, а не заміняються серверними", async () => {
