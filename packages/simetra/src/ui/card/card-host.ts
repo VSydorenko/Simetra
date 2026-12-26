@@ -68,7 +68,8 @@ import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
-import { ExitDialog } from "./exit-dialog"
+import { MarkDeletion } from "./mark-deletion"
+import { QuestionDialog } from "./question-dialog"
 import { takeFocus } from "./focus-handover"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
@@ -429,10 +430,14 @@ type CardActs = Pick<
   | "unpost"
 > & {
   readonly save: () => void
+  /** «Mark for deletion» or the removal of the mark: the one the row allows. */
+  readonly mark: () => void
 }
 
 interface ItemProps {
   object: string
+  entry: CatalogEntry
+  rowScope: RowScope | null | undefined
   card: UseRowResult
   draft: FormState
   acts: CardActs
@@ -552,6 +557,12 @@ const ITEMS = {
       : null,
   acknowledge: ({ acts }: ItemProps) =>
     item("action.acknowledge", { onClick: acts.acknowledge }),
+  mark: ({ object, entry, card, draft, acts, rowScope }: ItemProps) =>
+    card.isStale || entry.operationFacts?.markDeletion === undefined
+      ? null
+      : createElement(MarkDeletion, {
+          ...{ object, entry, draft, rowScope, onRun: acts.mark },
+        }),
 }
 
 interface CardStateEntry {
@@ -569,13 +580,13 @@ interface CardStateEntry {
 
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
-  idle: { items: ["post", "save", "unpost", "cancel"] },
+  idle: { items: ["post", "save", "unpost", "cancel", "mark"] },
   // `label` називає картку й тоді, коли рядок показує іншу мутацію: відмова
   // запису поза карткою старша за власну спробу чернетки.
-  saving: { label: "pending", items: ["post", "save", "unpost"] },
+  saving: { label: "pending", items: ["post", "save", "unpost", "mark"] },
   failed: {
     label: "failed",
-    items: ["post", "save", "unpost", "retry", "cancel"],
+    items: ["post", "save", "unpost", "retry", "cancel", "mark"],
   },
   conflict: {
     unreadKey: "state.refreshing",
@@ -613,7 +624,8 @@ function itemsOf({
 function Actions(
   props: ItemProps & { actionsRef: RefObject<HTMLDivElement | null> }
 ) {
-  const { object, card, draft, acts, posting, actionsRef } = props
+  const { object, entry, rowScope, card, draft, acts, posting, actionsRef } =
+    props
   const items = itemsOf(props)
   if (items.length === 0) return null
   return createElement(
@@ -633,6 +645,8 @@ function Actions(
       createElement(ITEMS[name], {
         key: name,
         object,
+        entry,
+        rowScope,
         card,
         draft,
         acts,
@@ -664,6 +678,8 @@ const ACTION_TEXTS = {
   save: null,
   post: "posting.posting",
   unpost: "posting.unposting",
+  mark: "state.marking",
+  unmark: "state.unmarking",
 } satisfies Record<FormAction, MessageKey | null>
 
 /**
@@ -916,6 +932,7 @@ function cardActs(
     acknowledge: act(draft.acknowledge),
     post: act(draft.post, asked),
     unpost: act(draft.unpost),
+    mark: act(draft.marked === true ? draft.unmark : draft.mark) ?? (() => {}),
   }
 }
 
@@ -1150,6 +1167,8 @@ export function CardScreen(props: {
       }),
       createElement(Actions, {
         object,
+        entry,
+        rowScope,
         card,
         draft,
         acts,
@@ -1233,14 +1252,16 @@ export function CardScreen(props: {
       ? null
       : createElement(Movements, { object, id, draft }),
     question.asking
-      ? createElement(ExitDialog, {
+      ? createElement(QuestionDialog, {
           about: "exit",
+          text: ["exit.text"],
           onStay: question.stay,
           onLeave: question.leave,
         })
       : discarding
-        ? createElement(ExitDialog, {
+        ? createElement(QuestionDialog, {
             about: "discard",
+            text: ["discard.text"],
             onStay: () => setDiscarding(false),
             onLeave: () => {
               setDiscarding(false)

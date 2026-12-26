@@ -74,7 +74,7 @@ async function opened(
     entry.operationFacts?.post === undefined
       ? undefined
       : {
-          ...{ posted: "posted", marked: "deletionMark" },
+          posted: "posted",
           create: (id, content) =>
             writer.perform(object, "post", { new: true, key: id }, content),
           post: (id, content, base) =>

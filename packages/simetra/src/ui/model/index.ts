@@ -10,7 +10,7 @@ export {
   offersReadRetry,
   type ConsequenceText,
 } from "./outcomes"
-export type { PostingColumns } from "./posting"
+export type { MarkingColumns, PostingColumns } from "./posting"
 export { draftOwner, type ShowFacts, type ShownRow } from "./basis"
 export {
   atRisk,

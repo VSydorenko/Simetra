@@ -2,7 +2,6 @@ import { createElement, Fragment, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
 import { useCan, type CanAnswer } from "simetra/data/react"
 import {
-  markDeletionAction,
   postAction,
   shortageKeyAttributes,
   standardAttribute,
@@ -20,9 +19,9 @@ import { useCatalogIndex } from "../catalog"
 import { RefView, type RowScope } from "../fields"
 import { useTextOptions, useTexts } from "../messages"
 import { flagsOf } from "../record-flags"
+import { markingPorts, markOf } from "./mark-deletion"
 
 const POSTED = postAction.transition!.column
-const MARKED = markDeletionAction.transition!.column
 
 /** The object has the action «Post». */
 export const canBePosted = (entry: CatalogEntry): boolean =>
@@ -73,7 +72,6 @@ export function postingColumns(entry: CatalogEntry) {
   const { header } = postAction.effects
   return {
     posted: named(POSTED)?.name ?? POSTED,
-    marked: named(MARKED)?.name,
     /** The moment of the posting, when the object has a column for it. */
     at: (Array.isArray(header) ? header : [])
       .map(named)
@@ -88,11 +86,12 @@ export function postingColumns(entry: CatalogEntry) {
 export function postingPorts(
   writer: Pick<DataWriter, "perform">,
   entry: CatalogEntry
-): Pick<NewRecordWriter, "update" | "posting"> {
+): Pick<NewRecordWriter, "update" | "posting" | "marking"> {
   const object = `${entry.kind}.${entry.name}`
   return {
     update: (key, content, base) =>
       writer.perform(object, "update", { key, ...base }, content),
+    ...markingPorts(writer, entry),
     ...(canBePosted(entry)
       ? {
           posting: {
@@ -123,7 +122,7 @@ export function StateNote(props: {
   const { entry, draft, posting } = props
   const { message } = useTexts()
   const shown = draft.shown?.values
-  const mark = standardAttribute(entry, MARKED)
+  const mark = markOf(entry)
   const { posted } = postingColumns(entry)
   return createElement(
     Fragment,
@@ -193,10 +192,13 @@ export function refusalLead(
   if (
     error === undefined ||
     !("operation" in error) ||
-    error.fate !== "not_applied" ||
-    !draft.carried
+    error.fate !== "not_applied"
   )
     return undefined
+  // Позначка вмісту не несе: скасування проведення відмовило всій дії.
+  if (draft.action === "mark" && error.operation === "unpost")
+    return "posting.notMarked"
+  if (!draft.carried) return undefined
   if (error.operation === "post") return "posting.notReposted"
   return error.operation === "unpost" ? "posting.notReopened" : undefined
 }

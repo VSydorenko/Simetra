@@ -45,7 +45,12 @@ import {
   type LinesComparison,
 } from "./lines"
 import { newRecord, type NewRecordPorts } from "./new-record"
-import { postingFacts, type PostingColumns } from "./posting"
+import {
+  recordFacts,
+  type MarkingColumns,
+  type PostingColumns,
+  type RecordFacts,
+} from "./posting"
 
 type Snapshot = ReturnType<FormReader["getSnapshot"]>
 
@@ -89,10 +94,30 @@ export interface FormWriter {
     post(content: FormContent | undefined, base: FormBase): Mutation
     unpost(base: FormBase): Mutation
   }
+  /**
+   * Only for an object with the deletion mark. `set` is `perform` of a data
+   * writer with the action `markDeletion` over the row of `base`; without it
+   * the form neither marks nor unmarks.
+   */
+  readonly marking?: MarkingColumns & {
+    set?(mark: boolean, base: FormBase): Mutation
+  }
 }
 
 /** What an attempt of a form does. */
-export type FormAction = "save" | "post" | "unpost"
+export type FormAction = "save" | "post" | "unpost" | "mark" | "unmark"
+
+/**
+ * The row after an action, when the row alone tells that it took place;
+ * `undefined` — it does not. A new action needs its row here.
+ */
+const DONE: Readonly<Record<FormAction, Partial<RecordFacts> | undefined>> = {
+  save: undefined,
+  post: { posted: true },
+  unpost: { posted: false },
+  mark: { marked: true },
+  unmark: { marked: false },
+}
 
 /**
  * Why no line of the tabular sections may be edited now, the first reason of
@@ -356,6 +381,18 @@ export interface FormState extends Pick<
   readonly post: (() => boolean) | undefined
   /** «Undo posting»; only without edits. */
   readonly unpost: (() => boolean) | undefined
+  /**
+   * The server row is marked for deletion, by the rule of {@link posted}.
+   * `undefined` — the object has no deletion mark, or no row is shown.
+   */
+  readonly marked: boolean | undefined
+  /**
+   * «Mark for deletion»; only without edits. It also undoes the posting of a
+   * posted document and the publication of a record: ask the user first.
+   */
+  readonly mark: (() => boolean) | undefined
+  /** «Remove the deletion mark»; only without edits. */
+  readonly unmark: (() => boolean) | undefined
 }
 
 /**
@@ -622,12 +659,14 @@ export function existingForm(
    * такого судження немає: `posted` не доводить, що записано саме введене.
    */
   function settleUnknown() {
-    if (own === undefined || own.carries || own.action === "save") return
+    const done = own === undefined || own.carries ? undefined : DONE[own.action]
+    if (done === undefined) return
     const status = statusNow()
     if (status?.state !== "unknown") return
     const { row } = valueShow(factsOf(reader.getSnapshot(), undefined))
-    const { posted } = postingFacts(row?.values, writer.posting)
-    if (posted !== (own.action === "post")) return
+    const facts = recordFacts(row?.values, writer)
+    if (done.posted !== undefined && done.posted !== facts.posted) return
+    if (done.marked !== undefined && done.marked !== facts.marked) return
     // Зняття відмови сповіщає слухачів: спробу відпускаємо раніше.
     hold(undefined)
     status.dismiss()
@@ -845,8 +884,9 @@ export function existingForm(
           }
         : undefined
     const { dismiss, retry } = actions
-    const { posted, marked } = postingFacts(shown?.values, writer.posting)
+    const { posted, marked } = recordFacts(shown?.values, writer)
     const posts = posted !== undefined
+    const marks = writer.marking?.set !== undefined
     // Дія без правок іде від показаної версії, з правками — від бази чернетки.
     const free =
       !hasEdits(draft) &&
@@ -916,6 +956,15 @@ export function existingForm(
       unpost:
         posts && posted && free
           ? consent(() => send("unpost", seen))
+          : undefined,
+      marked,
+      mark:
+        marked === false && marks && free
+          ? consent(() => send("mark", seen))
+          : undefined,
+      unmark:
+        marked === true && marks && free
+          ? consent(() => send("unmark", seen))
           : undefined,
     })
     return state
@@ -1091,8 +1140,13 @@ export function existingForm(
     content: FormContent | undefined,
     base: FormBase
   ): Mutation {
-    const { posting } = writer
+    const { posting, marking } = writer
     if (action === "save") return writer.update(content ?? { values: {} }, base)
+    if (action === "mark" || action === "unmark") {
+      if (marking?.set === undefined)
+        throw new Error("form: no marking in the ports")
+      return marking.set(action === "mark", base)
+    }
     if (posting === undefined) throw new Error("form: no posting in the ports")
     return action === "post"
       ? posting.post(content, base)

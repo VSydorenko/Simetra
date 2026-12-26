@@ -1181,11 +1181,12 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const posts = entry.operationFacts?.post !== undefined
     const posted = posts && current[column] === true
     const { posted: isPosted, notPosted, deletionMarked } = COMMAND_CORE_ERRORS
-    const judgeHook = () => {
+    const judgeHook = (operation?: "unpost") => {
       if (fake.postingRefuses)
         throw new CommandFailure({
           code: "command.rejected",
           reason: "shortage",
+          ...(operation === undefined ? {} : { operation }),
         })
     }
     if (op.action === "post" || op.action === "unpost") {
@@ -1205,7 +1206,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     if (op.action === "markDeletion") {
       // Зняття позначки проведення не скасовує: проведеному — відмова ядра.
       if (posted && !op.mark) throw invalid(isPosted.reason, op.object)
-      if (posted) judgeHook()
+      // Відмову фази сервер називає її операцією (ADR-0215).
+      if (posted) judgeHook("unpost")
       const marked = write(op.object, op.id, {
         ...current,
         ...(posted ? { [column]: false } : {}),

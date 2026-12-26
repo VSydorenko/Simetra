@@ -24,6 +24,13 @@ describe("таблиця наслідків", () => {
     expect(key(code)).toBe(expected)
   })
 
+  it("бракує права на підлеглий запис, а не на цей", () => {
+    const code = "command.forbidden" as const
+    expect(consequenceText({ code, reason: "subordinate" }).key).toBe(
+      "outcome.subordinateForbidden"
+    )
+  })
+
   it("params — лише code і reason, без решти полів помилки", () => {
     const error = {
       code: "command.rejected" as const,
@@ -62,6 +69,8 @@ describe("таблиця наслідків", () => {
 
   it.each([
     ["tabular-too-large", "outcome.tabularTooLarge"],
+    ["predefined", "outcome.predefined"],
+    ["subordinates-too-many", "outcome.subordinatesTooMany"],
     ["response-too-large", "outcome.dataTooLarge"],
     // Завелике значення вводу виправляє людина.
     ["too-large", "outcome.invalid"],

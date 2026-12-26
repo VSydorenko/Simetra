@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement } from "react"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { en, type MessageKey } from "simetra/ui/model"
@@ -28,7 +28,10 @@ import { standardElementId } from "../../../model/schemas"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
+import { stubDialog } from "../../__tests__/dialog-stub"
 import { CardHost } from "../card-host"
+
+stubDialog()
 
 /*
  * Що права кажуть людині про документ ДО введення. Знімок прав справжній, від
@@ -36,7 +39,7 @@ import { CardHost } from "../card-host"
  */
 
 const K = key(1)
-const ACTIONS = ["read", "update", "post", "unpost"] as const
+const ACTIONS = ["read", "update", "post", "unpost", "markDeletion"] as const
 type Right = (typeof ACTIONS)[number]
 
 const runtimes: DataRuntime[] = []
@@ -105,6 +108,12 @@ async function opened(
   return {
     container,
     fake,
+    press: (k: MessageKey) =>
+      act(async () => {
+        button(k)!.click()
+        await settle()
+      }),
+    has: (k: MessageKey) => button(k) !== undefined,
     post: button("action.post"),
     unpost: button("action.unpost"),
     editable:
@@ -263,4 +272,129 @@ it("обов'язкове для збереження й для проведен
   }
   expect(said("title")).toEqual(["true", en["field.required"]])
   expect(said("notes")).toEqual([null, en["field.requiredOnPost"]])
+})
+
+describe("позначка на видалення", () => {
+  /** Об'єкт, що має дію; `subordinates` — позначка йде й на підлеглі. */
+  const withMark = (subordinates = false) =>
+    POSTING_OBJECTS.map((o) => ({
+      ...o,
+      operationFacts: {
+        ...o.operationFacts,
+        markDeletion: {
+          right: "markDeletion" as const,
+          ...(subordinates ? { subordinates: true as const } : {}),
+        },
+      },
+    }))
+  const question = () => document.querySelector("dialog")
+  const said = () => question()?.querySelector("p")?.textContent
+
+  it.each<{ posted: boolean; without?: Right; offered: boolean }>([
+    { posted: false, offered: true },
+    { posted: false, without: "markDeletion", offered: false },
+    // Непроведений: права скасувати проведення не треба.
+    { posted: false, without: "unpost", offered: true },
+    { posted: true, offered: true },
+    { posted: true, without: "markDeletion", offered: false },
+    { posted: true, without: "unpost", offered: false },
+  ])(
+    "проведено: $posted, бракує $without — кнопка: $offered",
+    async ({ posted, without, offered }) => {
+      const o = await opened(posted, without, withMark())
+      expect(o.has("action.markDeletion")).toBe(offered)
+    }
+  )
+
+  it("об'єкт без дії кнопки не має", async () => {
+    const bare = POSTING_OBJECTS.map((o) => ({
+      ...o,
+      operationFacts: { ...o.operationFacts, markDeletion: undefined },
+    }))
+    const o = await opened(false, undefined, bare)
+    expect(o.has("action.markDeletion")).toBe(false)
+  })
+
+  it("звичайний запис: без питання в обидва боки, фокус лишається на кнопці", async () => {
+    const o = await opened(false, undefined, withMark())
+    await o.press("action.markDeletion")
+    expect(question()).toBeNull()
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ deletionMark: true })
+    expect(
+      o.container.querySelector('[data-hint="deletion-marked"]')
+    ).not.toBeNull()
+    await o.press("action.unmarkDeletion")
+    expect(question()).toBeNull()
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ deletionMark: false })
+    expect(o.has("action.markDeletion")).toBe(true)
+  })
+
+  it("проведений: питає до команди; «Не позначати» не шле нічого", async () => {
+    const o = await opened(true, undefined, withMark())
+    await o.press("action.markDeletion")
+    expect(said()).toBe(en["mark.posted"])
+    expect(document.activeElement?.textContent).toBe(en["mark.stay"])
+    await o.press("mark.stay")
+    expect(question()).toBeNull()
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({
+      ...{ posted: true, deletionMark: false },
+    })
+    await o.press("action.markDeletion")
+    await o.press("mark.confirm")
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({
+      ...{ posted: false, deletionMark: true },
+    })
+  })
+
+  it("відмова скасувати проведення: документ проведений, сказано чому не позначено", async () => {
+    const o = await opened(true, undefined, withMark())
+    o.fake.postingRefuses = true
+    await o.press("action.markDeletion")
+    await o.press("mark.confirm")
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({
+      ...{ posted: true, deletionMark: false },
+    })
+    expect(o.container.textContent).toContain(en["posting.notMarked"])
+  })
+
+  it.each([
+    ["action.markDeletion", "mark", false],
+    ["action.unmarkDeletion", "unmark", true],
+  ] as const)(
+    "підлеглі: %s питає; перша кнопка не шле нічого",
+    async (press, about, marked) => {
+      const o = await opened(false, undefined, withMark(true), {
+        deletionMark: marked,
+      })
+      await o.press(press)
+      expect(said()).toBe(en[`${about}.subordinates`])
+      await o.press(`${about}.stay`)
+      expect(o.fake.row(TASK, K)!.values).toMatchObject({
+        deletionMark: marked,
+      })
+    }
+  )
+
+  it("проведений, опублікований, з підлеглими: одне вікно, три речення", async () => {
+    const documents = withMark(true).map((o) => ({
+      ...o,
+      attributes: [
+        ...o.attributes,
+        {
+          id: standardElementId(o.id, { logicalName: "published" }),
+          ...{ name: "published", column: "published" },
+          ...{ type: "Boolean" as const, required: false },
+          ...{ insert: false, update: false },
+        },
+      ],
+    }))
+    const o = await opened(true, undefined, documents, {
+      ...{ deletionMark: false, published: true },
+    })
+    await o.press("action.markDeletion")
+    expect(document.querySelectorAll("dialog")).toHaveLength(1)
+    expect(said()).toBe(
+      `${en["mark.posted"]} ${en["mark.published"]} ${en["mark.subordinates"]}`
+    )
+  })
 })
