@@ -1,8 +1,7 @@
 import {
   isFormField,
   keyColumn,
-  postAction,
-  standardAttribute,
+  recordFlags,
   standardElementId,
   type CatalogEntry,
   type CatalogInterfaceObject,
@@ -53,7 +52,7 @@ export function availableColumns(
 
 /**
  * The columns of a list nobody has changed: the declared ones; without a
- * declaration the fields a person fills and whether the document is posted.
+ * declaration the fields a person fills and the state flags of the record.
  */
 export function usualColumns(
   entry: CatalogEntry,
@@ -62,9 +61,9 @@ export function usualColumns(
   const declared = byIds(entry, presentation?.list?.columns ?? [])
   if (declared.length > 0) return declared
   const available = availableColumns(entry, presentation)
-  const posted = standardAttribute(entry, postAction.transition!.column)
+  const flags = recordFlags(entry).map(({ attribute }) => attribute)
   const usual = available.filter(
-    ({ attribute }) => isFormField(attribute) || attribute === posted
+    ({ attribute }) => isFormField(attribute) || flags.includes(attribute)
   )
   return usual.length > 0 ? usual : available
 }

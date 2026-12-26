@@ -15,6 +15,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import {
   standardElementId,
   type CatalogEntry,
+  type CatalogInterfaceObject,
   type ClientCatalog,
 } from "simetra/model"
 import {
@@ -1461,6 +1462,7 @@ describe("колонки списку", () => {
   // Стиль проєкту — `snake_case`: позначку впізнають за id.
   const marked: CatalogEntry = {
     ...task,
+    presentation: { attribute: "title" },
     rights: catalogRights(),
     attributes: [
       ...task.attributes.map((a) => ({
@@ -1526,11 +1528,45 @@ describe("колонки списку", () => {
     expect(rowOf(c, 1)).toBeNull()
     expect(rowOf(c, 2).textContent).toContain(text("state.deletionMarked"))
     // Ознака проведення — теж за id: у вузькому рядку її каже слово.
-    expect(rowOf(c, 2).querySelector(".simetra-list__posted")).not.toBeNull()
+    expect(rowOf(c, 2).querySelector(".simetra-list__word")?.textContent).toBe(
+      text("posting.posted")
+    )
     expect(c.querySelector('[data-filter="deletion_mark"]')).not.toBeNull()
     expect(
       c.querySelector('[data-region="order"][data-needed]')?.textContent
     ).toContain("deletion_mark")
+  })
+
+  // Вузький рядок ховає колонки після другої: разом із назвою там зникли б
+  // позначка й слово стану.
+  it("назва третьою колонкою: позначку й слово несе перша", async () => {
+    const harness = makeRuntime({
+      objects: [marked, { ...org, rights: catalogRights() }],
+    })
+    harness.fake.insert(TASK, {
+      ...taskValues(1),
+      deletion_mark: true,
+      is_posted: true,
+    })
+    const idOf = (name: string) =>
+      marked.attributes.find((a) => a.name === name)!.id!
+    const presentation = {
+      id: task.id,
+      list: { columns: ["status", "subject", "title"].map(idOf) },
+      elements: { attributes: [], relatedLists: [] },
+    } as unknown as CatalogInterfaceObject
+    const { container: c } = mount(createRuntimeHolder(harness.runtime), {
+      ...harness.catalog,
+      interface: {
+        objects: [presentation],
+      } as unknown as NonNullable<ClientCatalog["interface"]>,
+    })
+    await flush()
+    const [first, , third] = rowOf(c, 1).children
+    expect(third!.hasAttribute("data-lead")).toBe(true)
+    expect(first!.hasAttribute("data-bearer")).toBe(true)
+    expect(first!.textContent).toContain(text("state.deletionMarked"))
+    expect(first!.textContent).toContain(text("posting.posted"))
   })
 
   // Шапка їде в області рядків, а інший порядок монтує її наново.

@@ -2,6 +2,8 @@ import {
   parseStandardElementId,
   standardElementId,
 } from "../schemas/element-id"
+import { postAction, publishAction } from "../kinds/actions"
+import { USER_PLATFORM_COLUMNS } from "../kinds/catalog"
 import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
 
 /**
@@ -31,4 +33,23 @@ export function isFormField(attribute: CatalogEntryAttribute): boolean {
     insert ||
     update
   )
+}
+
+/**
+ * The flags that say what state a record is in: posted, published, an invalid
+ * user. Only an action or the platform changes them, so they are no form
+ * fields, yet a person has to see them. The deletion mark is not one of them:
+ * it is shown on the record itself.
+ */
+export function recordFlags(
+  entry: CatalogEntry
+): readonly { logicalName: string; attribute: CatalogEntryAttribute }[] {
+  return [
+    postAction.transition!.column,
+    publishAction.transition!.column,
+    USER_PLATFORM_COLUMNS.invalid.logicalName,
+  ].flatMap((logicalName) => {
+    const attribute = standardAttribute(entry, logicalName)
+    return attribute === undefined ? [] : [{ logicalName, attribute }]
+  })
 }

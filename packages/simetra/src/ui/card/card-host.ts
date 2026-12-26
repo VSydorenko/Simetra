@@ -77,8 +77,8 @@ import {
   useLineTargets,
 } from "./section-frame"
 import {
-  MarkNote,
   PostingNote,
+  StateNote,
   canBePosted,
   closedByPosting,
   refusalLead,
@@ -776,7 +776,11 @@ function Status(
       key === undefined || told
         ? null
         : createElement("span", null, createElement(Text, { messageKey: key })),
-      createElement(MarkNote, { entry, draft }),
+      createElement(StateNote, {
+        entry,
+        draft,
+        posting: props.posting !== undefined,
+      }),
       props.posting === undefined
         ? null
         : createElement(PostingNote, { entry, draft, rights: props.posting }),

@@ -39,6 +39,7 @@ import { Button } from "../primitives/button"
 import { EmptyState } from "../primitives/empty-state"
 import { stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
+import { flagsOf, type RecordFlag } from "../record-flags"
 import { useReturnFocus } from "../return-focus"
 import {
   selectedScopeFilter,
@@ -195,6 +196,8 @@ export interface ListRowProps {
   lead?: FieldColumn | undefined
   /** The name of the deletion mark, if the object has one. */
   mark?: string | undefined
+  /** The state flags of the object. */
+  flags?: readonly RecordFlag[]
   /** The name of the flag of a posted document, if the object has one. */
   posted?: string | undefined
   catalog: CatalogIndex
@@ -272,11 +275,13 @@ export function ListRow(props: ListRowProps): ReactElement {
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
-  // Вузький рядок показує дві перші колонки: де серед них є ознака проведення,
-  // слова не треба.
-  const saysPosted =
-    is(props.posted) &&
-    props.columns.slice(0, 2).every(({ name }) => name !== props.posted)
+  // Вузький рядок показує дві перші колонки. Позначку й слова стану несе назва
+  // рядка, а коли її серед них немає — перша: інакше їх не було б видно.
+  const visible = props.columns.slice(0, 2)
+  const bearer = visible.find((column) => column === props.lead) ?? visible[0]
+  const words = (props.flags ?? []).filter(
+    ({ name }) => is(name) && visible.every((column) => column.name !== name)
+  )
   return createElement(
     "div",
     {
@@ -307,8 +312,9 @@ export function ListRow(props: ListRowProps): ReactElement {
           key: column.name,
           role: "gridcell",
           ...cellProps(column, column === props.lead),
+          "data-bearer": column === bearer ? "" : undefined,
         },
-        marked && column === props.lead
+        marked && column === bearer
           ? createElement(
               "span",
               { className: "simetra-hidden-text" },
@@ -331,11 +337,13 @@ export function ListRow(props: ListRowProps): ReactElement {
                   ? undefined
                   : { row: target, entry },
             }),
-        saysPosted && column === props.lead
-          ? createElement(
-              "span",
-              { className: "simetra-list__posted" },
-              message("posting.posted")
+        column === bearer
+          ? words.map(({ name, word }) =>
+              createElement(
+                "span",
+                { key: name, className: "simetra-list__word" },
+                message(word)
+              )
             )
           : null
       )
@@ -591,7 +599,8 @@ export function ListHost(props: ListHostProps): ReactElement {
   const still = (content: ReactElement) =>
     createElement(
       "div",
-      { className: "simetra-list__still" },
+      // Разом із шапкою — та сама висота, що в області рядків.
+      { className: "simetra-list__still", style: { height: LIST_HEIGHT } },
       createElement(
         "div",
         {
@@ -604,6 +613,7 @@ export function ListHost(props: ListHostProps): ReactElement {
     )
 
   const mark = standardAttribute(entry, "deletionMark")?.name
+  const flags = flagsOf(entry)
   const posted = standardAttribute(entry, postAction.transition!.column)?.name
 
   // Порожньо — лише коли вибірку прочитано й рядків у ній немає. Судить стан
@@ -622,7 +632,6 @@ export function ListHost(props: ListHostProps): ReactElement {
             {
               "data-loading": "list",
               className: "simetra-list__loading",
-              style: { height: LIST_HEIGHT },
             },
             createElement(Skeleton, { lines: 8 })
           )
@@ -633,7 +642,7 @@ export function ListHost(props: ListHostProps): ReactElement {
           still(
             createElement(
               "div",
-              { role: "row", style: { height: LIST_HEIGHT } },
+              { role: "row" },
               createElement(
                 "div",
                 { role: "gridcell" },
@@ -674,6 +683,7 @@ export function ListHost(props: ListHostProps): ReactElement {
                 columns,
                 lead,
                 mark,
+                flags,
                 posted,
                 catalog,
                 refsReading,

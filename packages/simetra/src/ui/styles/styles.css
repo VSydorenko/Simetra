@@ -782,6 +782,8 @@
   }
 
   .simetra-list__row {
+    /* Рядок із фокусом не стає під липку шапку */
+    scroll-margin-top: var(--spacing-table-head);
     height: 100%;
     box-shadow: inset 0 -1px 0 var(--color-line-subtle);
     cursor: pointer;
@@ -825,6 +827,7 @@
 
   /* Місце смуги прокрутки — як у рядків: колонки не рухаються, коли ті прийдуть */
   .simetra-list__still {
+    box-sizing: border-box;
     overflow: auto;
     scrollbar-gutter: stable;
   }
@@ -851,14 +854,17 @@
     font-weight: var(--font-weight-medium);
   }
 
-  .simetra-list__row[data-marked] > .simetra-list__cell[data-lead] {
+  .simetra-list__row[data-marked]
+    > .simetra-list__cell[data-lead]
+    > [data-field] {
     color: var(--color-text-tertiary);
     text-decoration: line-through;
   }
 
-  /* Лише у вузькому рядку: у широкому проведення каже колонка */
-  .simetra-list__posted {
+  /* Лише у вузькому рядку: у широкому стан каже колонка */
+  .simetra-list__word {
     display: none;
+    flex: none;
     margin-inline-start: calc(var(--spacing) * 2);
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
@@ -974,8 +980,31 @@
       display: inline-flex;
     }
 
-    .simetra-list__posted {
+    /* Обрізається назва, а не слово стану після неї */
+    .simetra-list__row > .simetra-list__cell[data-bearer] {
+      display: flex;
+      align-items: baseline;
+    }
+
+    .simetra-list__cell[data-bearer] > [data-field] {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .simetra-list__word {
       display: inline;
+    }
+
+    .simetra-list__row[data-marked]
+      > .simetra-list__cell[data-bearer]
+      > [data-field] {
+      color: var(--color-text-tertiary);
+      text-decoration: line-through;
+    }
+
+    .simetra-list__row {
+      scroll-margin-top: 0;
     }
 
     /* Колонок тут дві, одна під одною: вбік гортати нічого */

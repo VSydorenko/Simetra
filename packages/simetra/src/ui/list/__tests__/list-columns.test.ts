@@ -37,7 +37,14 @@ const entry = catalogEntry({
   tabularSections: [],
   attributes: [
     attribute("number", standard("number")),
-    attribute("is_posted", standard("posted"), { type: "Boolean", ...kept }),
+    attribute("is_posted", standard("posted"), {
+      type: "Boolean",
+      ...kept,
+    }),
+    attribute("is_published", standard("published"), {
+      type: "Boolean",
+      ...kept,
+    }),
     attribute("posted_by", standard("postedBy"), { type: "UUID", ...kept }),
     attribute("deletion_mark", standard("deletionMark"), {
       type: "Boolean",
@@ -81,9 +88,13 @@ describe("columns of a list", () => {
     [
       "no interface section",
       undefined,
-      ["number", "is_posted", "comment", "secret"],
+      ["number", "is_posted", "is_published", "comment", "secret"],
     ],
-    ["no declared list", shown(), ["number", "is_posted", "comment"]],
+    [
+      "no declared list",
+      shown(),
+      ["number", "is_posted", "is_published", "comment"],
+    ],
     [
       "declared, in its order; a gone and a lazy one skipped",
       shown({ columns: [uuid(1), uuid(9), uuid(3), standard("number")] }),
@@ -92,7 +103,7 @@ describe("columns of a list", () => {
     [
       "declared, none of them known",
       shown({ columns: [uuid(9)] }),
-      ["number", "is_posted", "comment"],
+      ["number", "is_posted", "is_published", "comment"],
     ],
   ])("usual: %s", (_, presentation, expected) => {
     expect(names(usualColumns(entry, presentation))).toEqual(expected)
@@ -102,6 +113,7 @@ describe("columns of a list", () => {
     const all = [
       "number",
       "is_posted",
+      "is_published",
       "deletion_mark",
       "created_at",
       "comment",
