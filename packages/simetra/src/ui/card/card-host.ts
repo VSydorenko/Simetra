@@ -37,6 +37,7 @@ import {
   refPresentation,
   requiredFor,
   rowScopeOf,
+  useLineTargets,
   type FieldColumn,
   type RowScope,
 } from "../fields"
@@ -74,12 +75,7 @@ import { takeFocus } from "./focus-handover"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import { Movements } from "./movements"
-import {
-  SectionBox,
-  SectionTable,
-  ReadLine,
-  useLineTargets,
-} from "./section-frame"
+import { SectionBox, SectionTable, ReadLine } from "./section-frame"
 import {
   PostingNote,
   StateNote,

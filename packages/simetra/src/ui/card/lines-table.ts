@@ -33,6 +33,7 @@ import {
   isEditableType,
   requiredFor,
   type FieldColumn,
+  useLineTargets,
   type HostTarget,
   type RowScope,
 } from "../fields"
@@ -50,7 +51,6 @@ import {
   columnId,
   requiredId,
   useColumnTitles,
-  useLineTargets,
   type ColumnTitles,
   type RequiredColumns,
 } from "./section-frame"
