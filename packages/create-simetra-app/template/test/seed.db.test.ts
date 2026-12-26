@@ -18,7 +18,7 @@ const rows = () =>
     Number(
       (
         await client.query<{ n: string }>(
-          "SELECT (SELECT count(*) FROM app.country) + (SELECT count(*) FROM app.client) AS n"
+          "SELECT (SELECT count(*) FROM app.country) + (SELECT count(*) FROM app.client) + (SELECT count(*) FROM app.contract) AS n"
         )
       ).rows[0]!.n
     )
@@ -53,6 +53,7 @@ describe("seed", () => {
 
     await setDevelopmentFlag(db!.name, true)
     expect((await runSeed()).code).toBe(0)
-    expect(await rows()).toBe(4)
+    // 2 країни, 2 клієнти й по два договори на кожного
+    expect(await rows()).toBe(8)
   }, 60_000)
 })

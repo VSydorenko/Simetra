@@ -141,8 +141,9 @@ export const catalogEntryAttributeSchema = z.strictObject({
     .optional(),
   /**
    * Ціль одноцільового `Ref` на об'єкт: id об'єкта моделі й ім'я FK, за яким
-   * читання приєднує ціль (`include`). Перерахування, масив і пара FK не
-   * мають, тож і `ref` теж. `crossScope` — свідомо міжскоупове посилання:
+   * читання приєднує ціль (`include`). Стандартне посилання шапки (власник,
+   * батько, автор, учасник) — теж `Ref` із `ref`; без FK воно лишається `UUID`.
+   * Перерахування, масив і пара FK не мають, тож і `ref` теж. `crossScope` — свідомо міжскоупове посилання:
    * вибір цілі не звужує її скоупом рядка; ключ є лише коли істина.
    */
   ref: z
@@ -151,6 +152,22 @@ export const catalogEntryAttributeSchema = z.strictObject({
       constraint: z.string(),
       crossScope: z.literal(true).optional(),
     })
+    .optional(),
+  /**
+   * The conditions of `choice` of a single Ref: a target is offered when its
+   * `attribute` equals the own `from`; an empty own value sets no condition.
+   * `header` — `from` of a tabular section attribute is in the header, not in
+   * the row. Present only when there is a condition.
+   */
+  choice: z
+    .array(
+      z.strictObject({
+        attribute: z.string(),
+        from: z.string(),
+        header: z.literal(true).optional(),
+      })
+    )
+    .min(1)
     .optional(),
   /** Лише ефективно лінивий реквізит шапки: списочне читання його не віддає. */
   load: z.literal("lazy").optional(),

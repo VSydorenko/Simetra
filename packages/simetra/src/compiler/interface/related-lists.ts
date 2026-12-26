@@ -50,7 +50,8 @@ export function incomingReferences(
       let targets: (string | undefined)[]
       let offered: boolean
       if (parseStandardElementId(id) !== undefined) {
-        // Ціль стандартного посилання запис не несе: колонка має тип UUID.
+        // Ціль — з реєстру видів, а не із запису: `offered` залежить від
+        // факту `ref`, а в кількох власників запис несе пару.
         const column = entity.standard.get(name)
         if (column?.ref === undefined) continue
         targets =

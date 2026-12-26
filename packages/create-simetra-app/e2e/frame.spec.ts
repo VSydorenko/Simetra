@@ -62,7 +62,8 @@ for (const path of ["/", "/clients"])
     }
   })
 
-const inert = (page: Page) => page.locator("[inert]")
+// Закрита вкладка картки теж `inert`, але меню до неї не причетне
+const inert = (page: Page) => page.locator("[inert]:not([role=tabpanel])")
 
 async function openMenu(page: Page) {
   await menuButton(page).click()

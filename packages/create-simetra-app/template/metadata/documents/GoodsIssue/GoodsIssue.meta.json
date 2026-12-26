@@ -50,6 +50,23 @@
       }
     },
     {
+      "id": "0ac27dff-207c-469b-bcd0-4488721bac54",
+      "name": "contract",
+      "physicalName": "contract_id",
+      "title": {
+        "uk": "Договір",
+        "en": "Contract"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Contract"
+      },
+      "choice": {
+        "owner": "client"
+      }
+    },
+    {
       "id": "ef0ae042-8785-450b-90af-d69cff8b320f",
       "name": "comment",
       "physicalName": "comment",

@@ -25,7 +25,7 @@ import { decodeResponse, encodePayload } from "./serialization"
 const CLIENT = "08f4943e-0296-4fbd-8d89-61b6f11355ee"
 // Контракт ядра `Client` з клієнтського каталогу: `run` без нього — `stale-client`
 const KERNEL =
-  "0f83f2243ed39161f34412c27b93f22b1991f009df3f6ad9fd6afd79a333c6f4"
+  "3aa225925113c18ddf50005fec5e26c8110404c215bdb2e0cf226019a284abd0"
 
 const EVIL = "https://evil.test"
 const JSON_HEADERS = { "content-type": "application/json" }

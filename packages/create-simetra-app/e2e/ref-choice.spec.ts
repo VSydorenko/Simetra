@@ -1,0 +1,109 @@
+// Звуження вибору за полем форми на production-збірці шаблону: один прохід
+// людини від накладної до договору з картки. Самі умови (порожнє, рядок ТЧ,
+// групи) доводять тести `ui`; тут — те, що клієнт із форми доходить до
+// переліку й запиту справжнього застосунку.
+import { randomUUID } from "node:crypto"
+import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
+import { contextWithCookie } from "./browser"
+import { expect, test, type App } from "./fixtures"
+
+const ROLE = "WarehouseKeeper"
+
+// Застосунок один на воркер: роль складу B має лише на час цього файлу
+const change = (app: App, step: typeof grantRole) =>
+  step(
+    app.runtimeAdmin.runtime,
+    app.runtimeAdmin.claims.sub,
+    app.users.b.id,
+    ROLE
+  )
+test.beforeAll(({ app }) => change(app, grantRole))
+test.afterAll(({ app }) => change(app, revokeRole))
+
+test("a goods issue offers the contracts of its client, and a contract is created for a chosen client", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  // Засів уже несе договори: свої назви відрізають їх пошуком
+  const tag = randomUUID().slice(0, 8)
+  const create = async (name: string, values: Record<string, unknown>) => {
+    const id = randomUUID()
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Catalog", name },
+      id,
+      values,
+    })
+    return id
+  }
+  const clientA = `Buyer ${tag} A`
+  const clientB = `Buyer ${tag} B`
+  const a = await create("Client", { description: clientA })
+  const b = await create("Client", { description: clientB })
+  const a1 = `Deal ${tag} 1`
+  const a2 = `Deal ${tag} 2`
+  const b1 = `Deal ${tag} 3`
+  await create("Contract", { description: a1, owner: a })
+  await create("Contract", { description: a2, owner: a })
+  await create("Contract", { description: b1, owner: b })
+
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    const open = async (path: string) => {
+      await page.goto(`${app.origin}/${path}`)
+      await page.waitForSelector("html[data-hydrated]")
+    }
+    const client = page.getByRole("combobox", { name: "Client" })
+    const contract = page.getByRole("combobox", { name: "Contract" })
+    const options = page.getByRole("option")
+    const choose = async (field: typeof client, name: string) => {
+      await field.fill(name)
+      await page.getByRole("option", { name, exact: true }).click()
+      await expect(field).toHaveValue(name)
+    }
+    /** Увесь перелік договорів цього прогону, який пропонує поле. */
+    const offered = async (names: readonly string[]) => {
+      await contract.fill(`Deal ${tag}`)
+      await expect(options).toHaveText([...names])
+      // Закрити без вибору: набране не стає значенням
+      await contract.press("Escape")
+      await expect(options).toHaveCount(0)
+    }
+
+    await open("goods-issues/new")
+    await offered([a1, a2, b1])
+
+    await choose(client, clientA)
+    await offered([a1, a2])
+    await choose(contract, a2)
+
+    // Зміна клієнта не забирає введене, а перелік уже нового клієнта
+    await choose(client, clientB)
+    await expect(contract).toHaveValue(a2)
+    await offered([b1])
+    await expect(contract).toHaveValue(a2)
+
+    // Договір із картки: клієнта вибирають у полі власника
+    const own = `Deal ${tag} 4`
+    await open("contracts/new")
+    await page.getByRole("textbox", { name: "description" }).fill(own)
+    await choose(page.getByRole("combobox", { name: "Owner" }), clientB)
+    await page.getByRole("button", { name: "Save", exact: true }).click()
+    await expect(page).toHaveURL(/\/contracts\/[0-9a-f-]{36}$/)
+    expect(
+      await app.query(
+        "SELECT owner_id FROM app.contract WHERE description = $1",
+        [own]
+      )
+    ).toEqual([{ owner_id: b }])
+  } finally {
+    await context.close()
+    await app.query("DELETE FROM app.contract WHERE owner_id IN ($1, $2)", [
+      a,
+      b,
+    ])
+    await app.query("DELETE FROM app.client WHERE id IN ($1, $2)", [a, b])
+  }
+})
