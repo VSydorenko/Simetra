@@ -119,7 +119,11 @@ const layer = {
       },
     ],
     tabularSections: [
-      section(8720, "lines", [pact(8721, "pact", { owner: "customer" })]),
+      section(8720, "lines", [
+        pact(8721, "pact", { owner: "customer" }),
+        // Ім'я, яке має місце рядка в запиті ядра
+        { id: uuid(8722), name: "ord", physicalName: "ord", type: "Integer" },
+      ]),
       section(8730, "parts", [
         refAttribute(8731, "customer", "customer_id", CUSTOMER),
         pact(8732, "pact", { owner: "customer" }),

@@ -1305,12 +1305,16 @@ function headerChoiceLines(
       const { judged, fits } = choiceVerdict(reference, {
         value: (c) => `r.${q(c)}`,
       })
-      const order = `r.${q(section.lineNumber)}, r.${q(section.key)}`
+      const ts = relation(section.table)
+      const key = q(section.key)
+      // Місце — окремим відношенням: поруч із `r.*` його ім'я могло б збігтися
+      // з колонкою застосунку.
+      const places = `(SELECT p.${key}, row_number() OVER (ORDER BY p.${q(section.lineNumber)}, p.${key}) FROM ${ts} p WHERE p.${q(section.parent)} = ${root}) AS w(id, ord)`
       return ifThen(
         moved,
         sectionChoiceLines(section, reference, {
-          ord: "r.ord",
-          from: `(SELECT r.*, row_number() OVER (ORDER BY ${order}) AS ord FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}) AS r`,
+          ord: "w.ord",
+          from: `${ts} r JOIN ${places} ON w.id = r.${key}`,
           where: judged,
           fits,
         })
