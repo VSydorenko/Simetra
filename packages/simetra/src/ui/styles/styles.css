@@ -804,8 +804,10 @@
     box-shadow: inset 3px 0 0 var(--color-tone-red);
   }
 
+  /* Місце смуги прокрутки — як у рядків: колонки не рухаються, коли ті прийдуть */
   .simetra-list__still {
-    overflow-x: auto;
+    overflow: auto;
+    scrollbar-gutter: stable;
   }
 
   /* Ширину дає тип значення; вільне місце бере лише колонка, що називає рядок */
