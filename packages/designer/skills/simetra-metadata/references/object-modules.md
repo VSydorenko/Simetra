@@ -120,7 +120,6 @@ transaction, and a failure rolls back everything, movements included.
 
   The read runs in the command's transaction under the lock of the document, so
   it sees the lines the same command saved before posting. It applies the rights of the user; to check stock, use `ctx.balances`.
-
 - `ctx.balances(register, { at? })` is available only in `posting` and
   `undoPosting`. `register` is a balance register from the document's
   `registerMovements` (its logical name or a `MetadataRef`), otherwise the
@@ -131,7 +130,7 @@ transaction, and a failure rolls back everything, movements included.
   document touched, with dimensions and resources by logical names; sums of
   `Integer` resources are `bigint`, `Numeric` ones strings.
 - `ctx.reject(code, { path?, shortage? })` with `shortage: { register,
-resource, key }` reports a negative balance in a structured way (`register`
+  resource, key }` reports a negative balance in a structured way (`register`
   is a `MetadataRef`, `resource` a logical name, `key` the key columns by
   logical names); the platform puts no balance values into the error.
 - `ctx.run` in `posting` must not `update` the document being posted, also not

@@ -564,6 +564,106 @@ describe("a page past an unknown value of the sort", () => {
     expect(list.getSnapshot().isStale).toBeUndefined()
   })
 
+  /**
+   * Вікно, чиє останнє читання принесло лише вже показані рядки, а останній із
+   * них сервер тим часом перевів у невідоме значення: курсор пам'ятає саме вікно.
+   */
+  const stuck = async () => {
+    const o = setup(EPOCH, { windowPage: 2 })
+    const statuses = [
+      "Open",
+      "Open",
+      "Closed",
+      "Closed",
+      "Fresh",
+      "Fresh",
+      null,
+    ]
+    statuses.forEach((status, i) => {
+      if (i === 0) o.fake.edit(TASK, key(1), { status })
+      else o.fake.insert(TASK, { ...knownTask(i + 1), status })
+    })
+    const spec = byStatus("window", "asc")
+    const list = o.core.view(spec)
+    watch(list)
+    await settle()
+    list.loadAfter()
+    await settle()
+    for (const n of [1, 2]) o.fake.edit(TASK, key(n), { status: "Fresh" })
+    list.loadAfter()
+    await settle()
+    expect(shown(list)).toEqual([1, 2, 3, 4])
+    expect(list.getSnapshot()).toMatchObject({ status: "ready", atEnd: false })
+    return { ...o, list, spec }
+  }
+
+  it("a cursor the window remembers stays unknown through the SSR snapshot", async () => {
+    const { fake, core, spec } = await stuck()
+    const snapshot = JSON.parse(
+      JSON.stringify(core.dehydrate())
+    ) as CoreSnapshot
+    const next = coreOver(fake, OLD_OBJECTS, { windowPage: 2 })
+    next.core.hydrate(snapshot)
+    const list = next.core.view(spec)
+    watch(list)
+    list.loadAfter()
+    await settle()
+    expect(list.getSnapshot()).toMatchObject({
+      error: { code: "command.stale-client" },
+      atEnd: false,
+    })
+    expect(shown(list)).not.toContain(7)
+  })
+
+  it("the window goes on once the row has a known value again", async () => {
+    const { fake, core, list } = await stuck()
+    list.loadAfter()
+    await settle()
+    expect(list.getSnapshot().status).toBe("error")
+    for (const n of [1, 2]) {
+      fake.edit(TASK, key(n), { status: "Closed" })
+      watch(core.view({ kind: "card", object: TASK, key: key(n) }))
+    }
+    await settle()
+    // Перша сторінка — уже показані 3 і 4, друга — рядки за ними.
+    for (let i = 0; i < 2; i++) {
+      list.loadAfter()
+      await settle()
+    }
+    expect(list.getSnapshot().status).toBe("ready")
+    expect(shown(list)).toEqual(expect.arrayContaining([5, 6]))
+  })
+
+  it("a loaded full list goes on updating when the new value stands inside the order", async () => {
+    vi.useFakeTimers()
+    try {
+      const inside = NEW_OBJECTS.map((o) => ({
+        ...o,
+        attributes: o.attributes.map((a) => {
+          if (a.enumValues === undefined) return a
+          const [open, closed, fresh] = a.enumValues
+          return { ...a, enumValues: [open!, fresh!, closed!] }
+        }),
+      }))
+      const fake = createFakeSource({ objects: inside, epoch: EPOCH })
+      const statuses = ["Open", "Fresh", "Fresh", "Closed", "Closed"]
+      statuses.forEach((status, i) =>
+        fake.insert(TASK, { ...knownTask(i + 1), status })
+      )
+      const { core } = coreOver(fake, OLD_OBJECTS, { fullPageSize: 4 })
+      const list = core.view(byStatus("full", "asc"))
+      watch(list)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(list.getSnapshot().status).toBe("ready")
+      fake.edit(TASK, key(1), { title: "theirs" })
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      expect(list.getSnapshot().status).toBe("ready")
+      expect(valuesOf(list)).toMatchObject({ title: "theirs" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("an empty value on the edge is still a cursor", async () => {
     const { core } = started({ windowPage: 2 })
     const list = core.view({

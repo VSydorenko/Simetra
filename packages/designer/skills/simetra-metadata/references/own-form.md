@@ -130,24 +130,24 @@ without an `error` is refused as `command.invalid` at the cell.
 
 `state.sections[name]` is one section:
 
-| Field        | What to show                                                                                             |
-| ------------ | -------------------------------------------------------------------------------------------------------- |
-| `lines`      | the lines in this order; `key` names a line, `values` holds it by logical names                          |
-| `edited`     | the entered lines are not saved yet: leaving the form would lose them                                    |
-| `blocked`    | why no line can be edited now; disable the inputs and show `lines.<reason>`                              |
-| `lineErrors` | the refusals of your parser: `lineErrors[key]?.[attribute]`, beside the cell                             |
-| `error`      | the refusal of the server, above the section; `refusalPlaces(error, entry)` gives its line and attribute |
-| `server`     | in `conflict`: the server lines beside the entered ones                                                  |
+| Field | What to show |
+| --- | --- |
+| `lines` | the lines in this order; `key` names a line, `values` holds it by logical names |
+| `edited` | the entered lines are not saved yet: leaving the form would lose them |
+| `blocked` | why no line can be edited now; disable the inputs and show `lines.<reason>` |
+| `lineErrors` | the refusals of your parser: `lineErrors[key]?.[attribute]`, beside the cell |
+| `error` | the refusal of the server, above the section; `refusalPlaces(error, entry)` gives its line and attribute |
+| `server` | in `conflict`: the server lines beside the entered ones |
 
 The refusal of a section or of a field is the same object as `state.error`: show
 `state.error` on its own only when neither a section nor `state.fieldErrors` has it.
 
-| `blocked`  | Meaning                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------ |
-| `"root"`   | a new root of a scope takes no lines: save it first                                              |
+| `blocked` | Meaning |
+| --- | --- |
+| `"root"` | a new root of a scope takes no lines: save it first |
 | `"saving"` | a save left, and the lines it wrote are not read yet: `beforeWrite` may have changed any of them |
-| `"unread"` | the lines of the shown version are not read whole yet                                            |
-| `"ahead"`  | the edits began over an older version than the shown one: only `cancel` opens the lines          |
+| `"unread"` | the lines of the shown version are not read whole yet |
+| `"ahead"` | the edits began over an older version than the shown one: only `cancel` opens the lines |
 
 `"root"` and `"saving"` close every section. `"unread"` and `"ahead"` close one
 section, never one the user has edited already. A `change` call with a change of
@@ -195,9 +195,7 @@ const names = entry.tabularSections
     resolveTitle(`catalog.${object}.${name}`, title, name, { locale })
   )
 if (names.length > 0)
-  show(
-    `${resolveText("lines.transferBlocked", { locale })} ${names.join(", ")}`
-  )
+  show(`${resolveText("lines.transferBlocked", { locale })} ${names.join(", ")}`)
 ```
 
 ## Known limits

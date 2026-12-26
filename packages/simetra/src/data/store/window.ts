@@ -15,14 +15,13 @@ import {
   type Included,
 } from "./include"
 import { readRows, rowsOf, type BoundSource, type RowsQuery } from "./source"
-import {
-  isUnknownValue,
-  type GenerationToken,
-  type Key,
-  type KnownSnapshot,
-  type ServerRow,
-  type Values,
-  type ViewSpec,
+import type {
+  GenerationToken,
+  Key,
+  KnownSnapshot,
+  ServerRow,
+  Values,
+  ViewSpec,
 } from "./types"
 
 /*
@@ -114,13 +113,26 @@ export function cursorOf(
   values: Values
 ): WindowCursor {
   const picked: Record<string, unknown> = {}
-  for (const { attribute } of orderBy) {
-    // Власний ключ з `undefined` — невідоме значення: відсутнє ним не стає.
-    if (attribute !== keyName && Object.hasOwn(values, attribute))
-      picked[attribute] = values[attribute]
+  for (const entry of orderBy) {
+    if (entry.attribute !== keyName)
+      picked[entry.attribute] = values[entry.attribute]
   }
   return { values: picked, key: values[keyName] as Key }
 }
+
+/**
+ * Whether the cursor holds a sort value this version of the application does
+ * not know. The server gives every sort column, `null` when empty, so a value
+ * that is missing is unknown too: a JSON snapshot drops an own `undefined`.
+ */
+export const unknownCursor = (
+  orderBy: OrderBy,
+  keyName: string,
+  { values }: WindowCursor
+): boolean =>
+  orderBy.some(
+    ({ attribute }) => attribute !== keyName && values[attribute] === undefined
+  )
 
 /**
  * The keyset condition of a page of `form` next to `cursor`: the one place
@@ -137,7 +149,7 @@ export function pageCondition(
 ): Filter {
   const orderBy =
     (spec as Extract<ViewSpec, { kind: "full" | "window" }>).orderBy ?? []
-  if (orderBy.some((e) => isUnknownValue(cursor.values, e.attribute)))
+  if (unknownCursor(orderBy, object.entry.keyName, cursor))
     throw new CommandFailure({
       code: "command.stale-client",
       object: object.ref,
