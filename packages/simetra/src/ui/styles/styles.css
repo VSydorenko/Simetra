@@ -3140,19 +3140,28 @@
     outline-offset: var(--outline-focus-offset);
   }
 
+  /* Місця бракує — коротшає підказка, а клавіші лишаються цілими */
+  .simetra-frame-search > :is(svg, .simetra-frame-search__key) {
+    flex: none;
+  }
+
   .simetra-frame-search__text {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
     text-align: start;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .simetra-frame-search__key {
-    padding: 0 calc(var(--spacing) * 1.5);
+    white-space: nowrap;
+    padding: 0 calc(var(--spacing) * 1.25);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-xs);
     background: var(--color-surface);
     font-family: var(--font-mono);
-    font-size: var(--text-xs);
+    font-size: var(--text-2xs);
   }
 
   /* Без пошуку край займає «Створити» */
