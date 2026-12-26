@@ -2827,6 +2827,7 @@
     "objects": [
       {
         "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+        "icon": "book",
         "form": {
           "arrangement": "tabs",
           "threshold": 4,
@@ -2954,6 +2955,7 @@
       },
       {
         "id": "0513fe36-2f37-4391-b46b-501e21bb5730",
+        "icon": "book",
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3020,6 +3022,7 @@
       },
       {
         "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5",
+        "icon": "book",
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3091,6 +3094,7 @@
       },
       {
         "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e",
+        "icon": "book",
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3180,6 +3184,7 @@
       },
       {
         "id": "212f0a7e-14da-420e-9791-3efb9931b2f0",
+        "icon": "book",
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3258,6 +3263,7 @@
       },
       {
         "id": "b1746806-80e0-46ee-b321-d63aff891ec0",
+        "icon": "book",
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3343,6 +3349,7 @@
       },
       {
         "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+        "icon": "book",
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3402,6 +3409,7 @@
       },
       {
         "id": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+        "icon": "book",
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3456,6 +3464,7 @@
       },
       {
         "id": "f53156a9-403c-45a9-96c8-2abc32eea583",
+        "icon": "file-text",
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3544,6 +3553,7 @@
       },
       {
         "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24",
+        "icon": "file-text",
         "form": {
           "arrangement": "auto",
           "threshold": 4,

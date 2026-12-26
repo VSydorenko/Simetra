@@ -111,6 +111,7 @@ export const documentKind: KindDefinition = {
   compositeIndexes: true,
   saveMode: "explicit",
   presentation: true,
+  defaultIcon: "file-text",
   identifiedElements: presentationIdentifiedElements,
   search: true,
   mainAttribute: () => "number",

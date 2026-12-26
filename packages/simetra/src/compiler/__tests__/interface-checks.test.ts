@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { CompileResult } from "simetra/compiler"
+import { compile, type CompileResult } from "simetra/compiler"
 import {
   PROJECT_FILE,
   REGION_FILE,
@@ -10,7 +10,7 @@ import {
   writeRoles,
   type Layer,
 } from "./fixtures/rights"
-import { uuid } from "./helpers"
+import { metaFiles, project, uuid } from "./helpers"
 
 // Діагностики команд, пунктів підсистем та імен коду (спека UI-1 §5.2): домен
 // з ролями, бо стандартні команди виводяться з фактів операцій.
@@ -306,5 +306,42 @@ describe("the advice for a standard action named by action", () => {
     const [only] = errors(await compiled({ commands: [own({ action })] }))
     expect(only!.code).toBe("interface.command-action-unknown")
     expect(only!.params?.replacement).toBe(form)
+  })
+})
+
+describe("nesting of subsystems", () => {
+  const nesting = async (graph: Record<string, string[]>) => {
+    const files = Object.entries(graph).map(([name, nested], index) => [
+      `subsystems/${name}/${name}.meta.json`,
+      {
+        id: uuid(9920 + index),
+        kind: "Subsystem",
+        name,
+        items: nested.map((child) => ({
+          type: "subsystem",
+          subsystem: { kind: "Subsystem", name: child },
+        })),
+      },
+    ])
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        ...Object.fromEntries(files),
+      })
+    )
+    return errors(result).map((d) => [d.code, d.file, d.params?.cycle])
+  }
+  const cycle = (name: string, chain: string) => [
+    "interface.subsystem-cycle",
+    `subsystems/${name}/${name}.meta.json`,
+    chain,
+  ]
+
+  it.each<[string, Record<string, string[]>, unknown[]]>([
+    ["itself", { A: ["A"] }, [cycle("A", '"A" → "A"')]],
+    ["each other", { A: ["B"], B: ["A"] }, [cycle("B", '"A" → "B" → "A"')]],
+    ["two parents of one", { A: ["B", "C"], B: ["C"], C: [] }, []],
+  ])("%s", async (_, graph, expected) => {
+    expect(await nesting(graph)).toEqual(expected)
   })
 })

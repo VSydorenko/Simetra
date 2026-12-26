@@ -1,6 +1,7 @@
 /**
  * The names of the application's client code, one union of string literals per
- * list. `compile --out` writes an interface of this shape to
+ * list. `compile --out` writes an interface that extends this shape (it also
+ * names `icons` and `subsystems`, which register no code) to
  * `interface-names.d.ts`; an empty list is `never`.
  */
 export interface InterfaceCodeNames {

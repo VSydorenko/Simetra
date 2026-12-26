@@ -203,6 +203,52 @@ function subsystemDiagnostics(
   })
 }
 
+/**
+ * Цикл вкладеності підсистем: меню з розділів не мало б кінця. Дві батьківські
+ * підсистеми одної вкладеної — не цикл. Діагностика стоїть на пункті, що замикає
+ * коло на шляху обходу, і називає весь ланцюжок.
+ */
+function subsystemCycles(
+  model: CompiledModel,
+  subsystems: readonly SourceObject[]
+): Diagnostic[] {
+  const byId = new Map(subsystems.map((s) => [s.id, s]))
+  const found: Diagnostic[] = []
+  const done = new Set<SourceObject>()
+  const path: SourceObject[] = []
+  const visit = (node: SourceObject) => {
+    path.push(node)
+    const { items } = node.data as Subsystem
+    items?.forEach((item, index) => {
+      if (item.type !== "subsystem") return
+      const at = `/items/${index}/subsystem`
+      const target = objectTarget(
+        node,
+        at,
+        "subsystem.nested",
+        model.references
+      )
+      const next = target === undefined ? undefined : byId.get(target)
+      if (next === undefined || done.has(next)) return
+      const start = path.indexOf(next)
+      if (start === -1) {
+        visit(next)
+        return
+      }
+      const cycle = [...path.slice(start), next].map((s) => `"${s.name}"`)
+      found.push(
+        diagnostic("interface.subsystem-cycle", node.file, at, {
+          cycle: cycle.join(" → "),
+        })
+      )
+    })
+    path.pop()
+    done.add(node)
+  }
+  for (const node of subsystems) if (!done.has(node)) visit(node)
+  return found
+}
+
 /** Діагностики команд, форм, умов і порядку, пунктів підсистем і імен коду. */
 export function interfaceDiagnostics(
   model: CompiledModel,
@@ -211,6 +257,7 @@ export function interfaceDiagnostics(
   const entries = new Map(runtime.objects.map((o) => [o.id, o]))
   const incoming = incomingReferences(model, runtime.objects)
   const collator = filterCollator(runtime.sortLanguage)
+  const subsystems = interfaceDeclarationsOf(model.objects, "subsystem")
   return [
     ...model.objects.flatMap((object) => {
       const entry = entries.get(object.id)
@@ -224,8 +271,9 @@ export function interfaceDiagnostics(
     ...interfaceDeclarationsOf(model.objects, "component").flatMap((object) =>
       componentDiagnostics(model, object)
     ),
-    ...interfaceDeclarationsOf(model.objects, "subsystem").flatMap((object) =>
+    ...subsystems.flatMap((object) =>
       subsystemDiagnostics(model, object, entries)
     ),
+    ...subsystemCycles(model, subsystems),
   ]
 }

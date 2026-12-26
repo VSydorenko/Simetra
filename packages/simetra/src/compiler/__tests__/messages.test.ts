@@ -750,6 +750,18 @@ describe("messages catalog", () => {
         },
       },
       {
+        code: "interface.subsystem-cycle",
+        params: { cycle: '"A" → "B" → "A"' },
+        en: {
+          message: ['"A" → "B" → "A"', "cycle"],
+          hint: ["type subsystem", "items"],
+        },
+        uk: {
+          message: ['"A" → "B" → "A"', "по колу"],
+          hint: ["типу subsystem", "items"],
+        },
+      },
+      {
         code: "interface.subsystem-command-unknown",
         params: {
           kind: "Catalog",
