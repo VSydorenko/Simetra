@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react"
 import { createElement } from "react"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Dialog } from "../dialog"
 import { Menu, type MenuItem } from "../menu"
 
@@ -82,4 +82,58 @@ it("«Esc» in a menu of a window closes the menu alone", async () => {
   expect(document.activeElement).toBe(button)
   fireEvent.keyDown(button, { key: "Escape" })
   expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+describe("the record changes while the menu is closing", () => {
+  let finish = () => {}
+  beforeEach(() => {
+    const animation = {
+      finished: new Promise<void>((done) => (finish = done)),
+      effect: { getTiming: () => ({ duration: 120, iterations: 1 }) },
+    }
+    Element.prototype.getAnimations = () => [animation as unknown as Animation]
+  })
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).getAnimations
+  })
+
+  /** Chooses «Mark»; `next` is what the menu has before it is gone. */
+  async function chosen(next: readonly MenuItem[]) {
+    const old = vi.fn()
+    const menu = (items: readonly MenuItem[]) =>
+      createElement(Menu, { label: "More actions", items })
+    const view = render(menu([{ id: "mark", label: "Mark", onSelect: old }]))
+    await open(screen.getByRole("button", { name: "More actions" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark" }))
+    view.rerender(menu(next))
+    await act(() => new Promise((done) => setTimeout(done, 20)))
+    expect(document.querySelector('[role="menu"]')).not.toBeNull()
+    await act(async () => {
+      finish()
+      await new Promise((done) => setTimeout(done, 20))
+    })
+    expect(old).not.toHaveBeenCalled()
+  }
+
+  it("the action is the one of the item as it is now", async () => {
+    const onSelect = vi.fn()
+    await chosen([{ id: "mark", label: "Mark", onSelect }])
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+  })
+
+  it.each<[string, MenuItem]>([
+    ["gone", { id: "unmark", label: "Remove the mark", onSelect: vi.fn() }],
+    [
+      "disabled",
+      { id: "mark", label: "Mark", disabled: true, onSelect: vi.fn() },
+    ],
+  ])(
+    "the item is %s: nothing runs, the menu shows what there is",
+    async (_, item) => {
+      await chosen([item])
+      expect(item.onSelect).not.toHaveBeenCalled()
+      expect(screen.getByRole("menuitem").textContent).toBe(item.label)
+    }
+  )
 })

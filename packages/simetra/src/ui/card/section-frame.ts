@@ -73,7 +73,7 @@ export function SectionBox(props: {
       {
         id: headingId,
         className:
-          props.alone === true
+          props.alone === true && props.side === undefined
             ? "simetra-hidden-text"
             : "simetra-card__section-title",
       },

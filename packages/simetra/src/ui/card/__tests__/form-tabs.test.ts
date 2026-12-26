@@ -384,6 +384,41 @@ it("рядки, що чекають вибору боку, позначають 
   expect(o.tab("lines").textContent).toBe(`lines, ${UNDECIDED}`)
 })
 
+it("у конфлікті рядків вкладка з назвою таблиці однаково каже, чиї вони", async () => {
+  const o = await opened()
+  o.go("lines")
+  const heading = screen.getByRole("heading", { name: "lines" })
+  expect(heading.className).toBe("simetra-hidden-text")
+  o.type("qty", "5")
+  o.fake.setLines(TASK, K, "lines", [{ ref: key(11), lineNumber: 1, qty: 9 }])
+  o.fake.edit(TASK, K, { title: "theirs" })
+  await o.save()
+  const mine = screen.getByRole("heading", { name: en["lines.yours"] })
+  expect(mine.className).not.toBe("simetra-hidden-text")
+})
+
+it("вкладка з іншою назвою лишає назву своєї єдиної таблиці", async () => {
+  await opened([
+    field(uuid(111)),
+    {
+      ...(more as Extract<CatalogFormElement, { type: "tabs" }>),
+      children: [
+        {
+          type: "tab",
+          id: uuid(402),
+          title: { en: "Goods" },
+          children: [lines],
+          ...own,
+        },
+      ],
+    },
+  ])
+  act(() => void fireEvent.click(screen.getByRole("tab", { name: "Goods" })))
+  expect(screen.getByRole("heading", { name: "lines" }).className).toBe(
+    "simetra-card__section-title"
+  )
+})
+
 it("завелику таблицю на закритій вкладці видно з позначки", async () => {
   const o = await opened(undefined, true)
   expect(o.tab("lines").textContent).toBe(`lines, ${en["card.tabUnread"]}`)

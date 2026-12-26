@@ -165,13 +165,23 @@ export function FormBody(
   const text: Drawing["text"] = (id, own) =>
     title(`catalog.${object}.${id}`, own, "")
   const drawing: Drawing = { text, field: props.field, table: props.table }
-  const nameOf = ({ id, name }: FormLayout["tabs"][number]): string => {
-    if (name.section === undefined) return text(id, name.title)
-    const section = entry.tabularSections.find((s) => s.name === name.section)
-    return title(
-      `catalog.${object}.${name.section}`,
-      section?.title,
-      name.section
+  const sectionTitle = (name: string) =>
+    title(
+      `catalog.${object}.${name}`,
+      entry.tabularSections.find((s) => s.name === name)?.title,
+      name
+    )
+  const nameOf = ({ id, name }: FormLayout["tabs"][number]): string =>
+    name.section === undefined
+      ? text(id, name.title)
+      : sectionTitle(name.section)
+  // Назва таблиці зайва, лише коли вкладка каже її саме.
+  const saysTitle = (tab: FormLayout["tabs"][number]): boolean => {
+    const [first, ...rest] = tab.nodes
+    return (
+      rest.length === 0 &&
+      first?.type === "table" &&
+      nameOf(tab) === sectionTitle(first.section)
     )
   }
   const items: TabItem[] = [
@@ -190,7 +200,7 @@ export function FormBody(
       content: createElement(Nodes, {
         nodes: tab.nodes,
         drawing,
-        alone: tab.nodes.length === 1,
+        alone: saysTitle(tab),
       }),
     })),
     ...(movements === null
