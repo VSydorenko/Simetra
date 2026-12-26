@@ -14,6 +14,7 @@ import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue, type DataRuntime } from "simetra/data"
 import {
   fieldOrderable,
+  isFormField,
   standardAttribute,
   type CatalogEntry,
   type CatalogIndex,
@@ -33,6 +34,7 @@ import {
   isNumeric,
   isObjectRef,
   refInclude,
+  useLineTargets,
   useRefsReading,
   type FieldColumn,
 } from "../fields"
@@ -110,7 +112,12 @@ export interface ListHostProps {
     change: (latest: ListSearch) => ListSearch,
     options: { replace: boolean }
   ): Promise<ListSearch> | void
-  /** `Ref` attributes whose targets come with the rows; by default every single-target `Ref` column. */
+  /**
+   * `Ref` attributes whose targets come with the rows; by default the
+   * single-target ones among the fields a person fills and the declared
+   * columns (`list.columns`). Another shown reference, such as the author, is
+   * read apart by the list; with `include` given, it shows the key.
+   */
   include?: readonly string[]
 }
 
@@ -155,6 +162,28 @@ export type ListQueryOptions = Pick<
   address?: { search: ListSearch; timezone: string }
 }
 
+/**
+ * Посилання, цілі яких несе запит списку: оголошені колонки, далі поля, які
+ * заповнює людина. Від вибору людини набір не залежить: інший `include` — інший
+ * вигляд ядра, і завантажувач грів би не те, що показує хост. Оголошені —
+ * перші, щоб межа `include` не відрізала показане заради непоказаного.
+ */
+function includedColumns(
+  entry: CatalogEntry,
+  catalog: CatalogIndex
+): readonly FieldColumn[] {
+  const declared = new Set(
+    catalog.presentationById.get(entry.id)?.list?.columns
+  )
+  const isDeclared = ({ attribute: { id } }: FieldColumn) =>
+    id !== undefined && declared.has(id)
+  const columns = headerColumns(entry)
+  return [
+    ...columns.filter(isDeclared),
+    ...columns.filter((c) => !isDeclared(c) && isFormField(c.attribute)),
+  ]
+}
+
 /** Запит списку й те, що з адреси діє: хост показує друге, читає перше. */
 export function resolveList(
   entry: CatalogEntry,
@@ -165,7 +194,8 @@ export function resolveList(
   address: ListAddress
 } {
   const columns = headerColumns(entry)
-  const include = options.include ?? refInclude(columns, catalog)
+  const include =
+    options.include ?? refInclude(includedColumns(entry, catalog), catalog)
   const fixed = [
     selectedScopeFilter(entry, options.selectedScope ?? {}),
     options.where,
@@ -254,6 +284,8 @@ export interface ListRowProps {
   catalog: CatalogIndex
   /** The targets of the view are not read yet: see `useRefsReading`. */
   refsReading?: boolean
+  /** The target of a column the view does not include: see `useLineTargets`. */
+  targetOf?: ReturnType<typeof useLineTargets>
   /** `page` — the gesture asks for the page: `Ctrl` or `Cmd` was held. */
   onOpen(key: string, page: boolean): void
   /** «Remove» of a `removed` row. */
@@ -382,11 +414,13 @@ export function ListRow(props: ListRowProps): ReactElement {
     },
     ...props.columns.map((column) => {
       const ref = column.attribute.ref
-      // Колонка поза `include` цілі не несе, а список сам її не читає: ключ.
-      const target = includedTarget(
-        row.refs?.[column.name],
-        props.refsReading === true
-      )
+      // Колонка поза `include` цілі в рядку не має: її дає окреме читання
+      // списку, а без нього — ключ.
+      const known = row.refs?.[column.name]
+      const target =
+        known === undefined
+          ? props.targetOf?.(column, row.values)
+          : includedTarget(known, props.refsReading === true)
       const entry =
         ref !== undefined && isObjectRef(column.attribute)
           ? props.catalog.byId.get(ref.object)
@@ -693,6 +727,18 @@ function ListScreen(
   // Виняток безпеки закриває рядки сам, а не лише покладається на порожній
   // знімок ядра.
   const rows = view.status === "purged" ? NO_ROWS : view.rows
+  // Показані посилання, яких запит не несе (автори): нема таких колонок — нема
+  // й читання. Застосунок, що дав свій `include`, вирішив про цілі сам.
+  const apart = useMemo(() => {
+    if (props.include !== undefined) return NO_COLUMNS
+    const own = new Set(includedColumns(entry, catalog).map((c) => c.name))
+    return columns.filter(({ name }) => !own.has(name))
+  }, [props.include, entry, catalog, columns])
+  // Схований і видалений рядок значень не має: читати за ним нічого.
+  const targetOf = useLineTargets(
+    apart,
+    rows.flatMap((row) => ("values" in row ? [row] : []))
+  )
 
   const refusedRow = rows.find(({ key }) => key === refused?.key)
   const refusal = refusedRow && pick?.refusal(refusedRow)
@@ -861,6 +907,7 @@ function ListScreen(
                 flags,
                 catalog,
                 refsReading,
+                targetOf,
                 onOpen: pick === undefined ? openCard : pickRow,
                 selected: pick && row.key === pick.current,
                 onRemove: view.refresh,

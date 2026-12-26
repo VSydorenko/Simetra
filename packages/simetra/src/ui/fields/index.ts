@@ -19,6 +19,7 @@ export {
   type FieldEditorProps,
   type FieldViewProps,
 } from "./field"
+export { useLineTargets } from "./line-targets"
 export { includedTarget, useRefsReading, type HostTarget } from "./ref-label"
 export { refPresentation } from "./ref-presentation"
 export { rowScopeOf, type RowScope } from "./ref-search"

@@ -131,6 +131,31 @@ describe("columns of a list", () => {
     ).toEqual([...all, "secret"])
   })
 
+  // Каталог дає стандартному посиланню шапки `Ref`: власника вибирає людина,
+  // автора пише система.
+  it("a standard reference: a filled one is usual, an author is only available", () => {
+    const ref = { object: uuid(90), constraint: "fk" }
+    const owned = catalogEntry({
+      tabularSections: [],
+      attributes: [
+        attribute("owner", standard("owner"), { type: "Ref", ref }),
+        attribute("created_by", standard("createdBy"), {
+          type: "Ref",
+          ref,
+          ...kept,
+        }),
+        attribute("comment", uuid(1)),
+      ],
+    })
+    expect(names(usualColumns(owned, undefined))).toEqual(["owner", "comment"])
+    expect(names(availableColumns(owned, undefined))).toEqual([
+      "owner",
+      "created_by",
+      "comment",
+    ])
+    expect(names(cardFields(owned))).toEqual(["owner", "comment"])
+  })
+
   it("chosen: in the order of the person, a gone one is not shown and not forgotten", () => {
     const choose = (...ids: string[]) => {
       const { shown: columns, unknown } = chosenColumns(entry, shown(), ids)

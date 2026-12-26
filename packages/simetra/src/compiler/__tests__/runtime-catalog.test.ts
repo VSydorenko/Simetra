@@ -843,26 +843,84 @@ describe("buildRuntimeCatalog: ref and parentConstraint", () => {
       "Task",
       ["org_id", "task_id"],
     ],
+    // Стандартні посилання шапки: реєстр дає їм тип `UUID` і факт `ref`.
+    ["the author", "Ticket", "createdBy", "Users", ["created_by_id"]],
+    [
+      "the author of the change",
+      "Ticket",
+      "updatedBy",
+      "Users",
+      ["updated_by_id"],
+    ],
+    ["the parent", "Ticket", "parent", "Ticket", ["org_id", "parent_id"]],
+    [
+      "the subject of a role assignment",
+      "OrgRoleAssignments",
+      "subject",
+      "OrgMember",
+      ["org_id", "subject"],
+    ],
   ])(
     "a single-target Ref has its target and FK: %s",
     (_, object, name, target, columns) => {
       const table = objectOf(object).table.name
-      expect(attributeOf(object, name).ref).toEqual({
-        object: idOf(target),
-        constraint: fkOf(table, columns),
+      expect(attributeOf(object, name)).toMatchObject({
+        type: "Ref",
+        pgType: "uuid",
+        castType: "uuid",
+        ref: { object: idOf(target), constraint: fkOf(table, columns) },
       })
     }
   )
 
   it.each([
     // Колонка скоупу має FK на корінь, але її тип — `UUID`.
-    ["the scope column", "Ticket", "org"],
-    ["a UUID standard attribute with an FK", "Ticket", "createdBy"],
-    ["an enumeration reference", "Bulletin", "status"],
-    ["a reference array", "Ticket", "watchers"],
-    ["a polymorphic pair", "Ticket", "subject"],
-  ])("%s has no ref", (_, object, name) => {
-    expect(attributeOf(object, name)).not.toHaveProperty("ref")
+    ["the scope column", "Ticket", "org", "UUID"],
+    [
+      "a standard attribute without an FK",
+      "OrgRoleAssignments",
+      "archetype",
+      "UUID",
+    ],
+    ["an enumeration reference", "Bulletin", "status", "Ref"],
+    ["a reference array", "Ticket", "watchers", "Ref"],
+    ["a polymorphic pair", "Ticket", "subject", "Ref"],
+  ])("%s has no ref", (_, object, name, type) => {
+    const attribute = attributeOf(object, name)
+    expect(attribute).not.toHaveProperty("ref")
+    expect(attribute.type).toBe(type)
+  })
+
+  it.each([
+    ["one kind of owner is a Ref", ["Project"]],
+    ["several kinds of owner stay a pair of UUID", ["Project", "Region"]],
+  ])("%s", async (_, owners) => {
+    const { model: owned, diagnostics } = await compileRights(
+      policyDomain(writeRoles(), commandCoreLayer(), {
+        [TICKET_FILE]: {
+          owners: owners.map((name) => ({ kind: "Catalog", name })),
+        },
+      })
+    )
+    expect(
+      diagnostics.flatMap((d) => (d.severity === "error" ? [d.code] : []))
+    ).toEqual([])
+    const owner = buildRuntimeCatalog(owned!)
+      .objects.find((o) => o.name === "Ticket")!
+      .attributes.find((a) => a.name === "owner")!
+    if (owners.length === 1) {
+      expect(owner.type).toBe("Ref")
+      expect(owner.ref!.object).toBe(
+        owned!.objects.find((o) => o.name === "Project")!.id
+      )
+      expect(owner).not.toHaveProperty("pair")
+    } else {
+      expect(owner.type).toBe("UUID")
+      expect(owner).not.toHaveProperty("ref")
+      expect(owner.pair!.targets.map((t) => t.object.name).sort()).toEqual(
+        owners
+      )
+    }
   })
 
   it("a standard Ref attribute and a tabular section attribute have a ref", async () => {
@@ -1611,7 +1669,9 @@ describe("kernelHash", () => {
     const { model: changed, diagnostics } = await compileRights(
       await change(files())
     )
-    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect(
+      diagnostics.flatMap((d) => (d.severity === "error" ? [d.code] : []))
+    ).toEqual([])
     // Без цього кейс нічого б не доводив: зміна мусить дійти до моделі.
     expect(changed!.hash).not.toBe(model.hash)
     const ticket = buildRuntimeCatalog(changed!).objects.find(
@@ -1625,7 +1685,9 @@ describe("kernelHash", () => {
   it("adding rootCreator to a role changes the root's kernelHash", async () => {
     const rootOf = async (files: Files) => {
       const { model: m, diagnostics } = await compileRights(files)
-      expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+      expect(
+        diagnostics.flatMap((d) => (d.severity === "error" ? [d.code] : []))
+      ).toEqual([])
       return buildRuntimeCatalog(m!).objects
     }
     const withCreator = await rootOf(rootCreationDomain())
@@ -1870,7 +1932,9 @@ describe("buildRuntimeCatalog: rights contract", () => {
     const { model: m, diagnostics } = await compileRights(
       policyDomain(writableRegister(), postingK3Layer())
     )
-    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect(
+      diagnostics.flatMap((d) => (d.severity === "error" ? [d.code] : []))
+    ).toEqual([])
     const runtime = buildRuntimeCatalog(m!)
     const rights = {
       actions: actions(
@@ -2220,7 +2284,9 @@ describe("buildRuntimeCatalog: agent guards", () => {
 
   it("lists every guarded table, also of a register the catalog does not read", async () => {
     const { model: m, diagnostics } = await compileRights(guardedFiles())
-    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect(
+      diagnostics.flatMap((d) => (d.severity === "error" ? [d.code] : []))
+    ).toEqual([])
     const runtime = buildRuntimeCatalog(m!)
     expect(runtime.agentGuards).toEqual([
       {

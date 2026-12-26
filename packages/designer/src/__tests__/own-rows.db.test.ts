@@ -43,6 +43,7 @@ function ownRightsFiles(ownership: unknown[] = ["owner"]): Map<string, string> {
     [CLIENT_FILE]: catalog(uuid(7900), "Client", "client", {
       scope: "none",
       ownership,
+      trackAuthor: true,
       attributes: [
         refAttribute(7902, "owner", "owner_id", {
           kind: "Catalog",
@@ -94,6 +95,11 @@ const heldEnv = () =>
               )
             }
           }
+          // Автор — інший користувач: читати його рядка власник не може.
+          await owner.query(
+            "UPDATE public.client SET created_by_id = CASE owner_id WHEN $1::uuid THEN $2::uuid ELSE $1::uuid END",
+            users
+          )
         })
         await withRuntimeLogin(
           url,
@@ -147,5 +153,37 @@ describe("own extent with an owner carrier and Better Auth subjects", () => {
       b: ownedBy(b),
     })
     expect(ownedBy(a)).toHaveLength(2)
+  })
+
+  // Роль користувача «Користувачів» читати не дає: відмова цілі забрала б увесь
+  // запис, а гранти й RLS вирішує сервер бази (#230).
+  it("an author the user may not read leaves the record and the list readable", async () => {
+    const runtime = await createCommandRuntime({
+      database: fromPgPool(env.pool),
+      catalog: env.catalog,
+    })
+    const [a, b] = env.users
+    const session = sessionOf(a)
+    const users = await runtime.read(session, {
+      object: { kind: "Catalog", name: "Users" },
+      limit: 50,
+    })
+    expect(users.rows.map((r) => r.ref)).not.toContain(b)
+
+    const include = ["createdBy"]
+    const list = await runtime.read(session, {
+      object: CLIENT,
+      limit: 50,
+      include,
+    })
+    expect(list.rows.map((r) => r.createdBy)).toEqual([b, b])
+    expect(list.included).toEqual({ "Catalog.Users": [] })
+    const card = await runtime.read(session, {
+      object: CLIENT,
+      id: list.rows[0]!.ref as string,
+      include,
+    })
+    expect(card.rows).toEqual([expect.objectContaining({ createdBy: b })])
+    expect(card.included).toEqual({ "Catalog.Users": [] })
   })
 })

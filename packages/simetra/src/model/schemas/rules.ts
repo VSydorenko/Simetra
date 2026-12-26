@@ -31,6 +31,8 @@ export const SCHEMA_RULES = [
   "attribute.lazy-not-allowed",
   "attribute.load-not-allowed",
   "attribute.max-bytes-not-allowed",
+  "attribute.choice-not-allowed",
+  "choice.attribute-type",
   "type.bound-type",
   "type.bound-conflict",
   "type.bound-order",

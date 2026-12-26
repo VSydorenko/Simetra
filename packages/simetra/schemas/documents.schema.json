@@ -860,6 +860,20 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
           },
+          "choice": {
+            "description": "Narrows the choice of a single Ref: { attribute of the target: own attribute }, only targets where the two are equal are offered. The own attribute of a tabular section attribute is one of the same row, otherwise one of the header; an empty own value sets no condition. Both attributes are single Refs to the same object. Not allowed on a register attribute.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+            },
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+            }
+          },
           "offerToUser": {
             "description": "Whether the attribute is offered in the element catalog of the form (default true); false also removes the related list of a reference attribute.",
             "type": "boolean"
@@ -1270,6 +1284,20 @@
                   "type": "integer",
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991
+                },
+                "choice": {
+                  "description": "Narrows the choice of a single Ref: { attribute of the target: own attribute }, only targets where the two are equal are offered. The own attribute of a tabular section attribute is one of the same row, otherwise one of the header; an empty own value sets no condition. Both attributes are single Refs to the same object. Not allowed on a register attribute.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                  }
                 }
               },
               "required": [
