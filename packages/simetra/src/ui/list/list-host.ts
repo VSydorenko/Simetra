@@ -42,7 +42,7 @@ import {
   useRefsReading,
   type FieldColumn,
 } from "../fields"
-import type { MessageKey } from "simetra/ui/model"
+import { fieldKind, type MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
@@ -399,7 +399,7 @@ export function ListRow(props: ListRowProps): ReactElement {
   const marked = is(props.mark)
   // Вузький рядок показує три перші колонки. Перелік із тонами — стан запису,
   // тож стоїть праворуч серед ознак; єдина колонка лишається: рядок без назви
-  // нічого не каже. Закреслення несе назва рядка, а коли її серед двох немає —
+  // нічого не каже. Закреслення несе назва рядка, а коли її серед трьох немає —
   // перша: інакше його не було б видно.
   const toned =
     props.columns.length < 2 ? undefined : props.columns.find(hasTones)
@@ -463,8 +463,10 @@ export function ListRow(props: ListRowProps): ReactElement {
         )
       : createElement(MarkText, look)
   }
-  const isShown = ({ name }: FieldColumn) =>
+  const isShown = ({ name, attribute }: FieldColumn) =>
     isUnknownValue(row.values, name) ||
+    // Про такий тип словами каже й порожнє значення.
+    fieldKind(attribute) === "unsupported" ||
     (isFlag(name) && row.values[name] === false
       ? lookOf(name) !== undefined
       : (row.values[name] ?? "") !== "")

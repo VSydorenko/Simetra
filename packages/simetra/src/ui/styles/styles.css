@@ -1563,6 +1563,10 @@
     .simetra-list__row > .simetra-list__state {
       grid-row: 1 / span 2;
       grid-column: 4;
+      /* Слово стану своє місце бере першим: коротшає друга лінія */
+      width: max-content;
+      max-width: var(--spacing-state-narrow);
+      box-sizing: border-box;
       padding-inline-start: calc(var(--spacing) * 2.5);
       align-self: center;
       justify-items: end;
@@ -1692,6 +1696,8 @@
   /* Плаский рядок із двох ліній: вбік гортати нічого */
   @container simetra-result (max-width: 619.98px) {
     .simetra-result__grid[data-narrow] {
+      --spacing-row: var(--spacing-row-narrow);
+
       .simetra-virtual__rows,
       .simetra-virtual__header {
         min-width: 0 !important;
@@ -2611,6 +2617,8 @@
     }
 
     .simetra-card__table--entry > thead > tr > th {
+      /* Стільки ж тримає клітинка рядка */
+      min-width: calc(var(--spacing) * 32);
       padding-inline: calc(var(--spacing) * 2.5 + 1px);
     }
 

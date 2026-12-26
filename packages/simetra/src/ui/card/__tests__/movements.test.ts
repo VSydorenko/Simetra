@@ -144,6 +144,15 @@ it("читає лише після натиску; порожній регіст
   expect(card.table("Stock")).toContain("5.000")
   expect(card.table("Stock")).not.toContain(en["movements.empty"])
   expect(card.table("Sales")).toContain(en["movements.empty"])
+  // Телефон показує товар і кількість першою лінією.
+  const places = (place: string) =>
+    [
+      ...document.querySelectorAll(
+        `[data-movements="${STOCK_NAME}"] [data-row-key] [data-narrow="${place}"]`
+      ),
+    ].map((cell) => cell.textContent)
+  expect(places("lead")).toHaveLength(1)
+  expect(places("value")[0]).toContain("5")
 })
 
 // Сигналу регістра тут немає: застосунок може не мати сервісу сигналів.
