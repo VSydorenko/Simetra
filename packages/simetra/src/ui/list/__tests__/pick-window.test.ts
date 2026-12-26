@@ -177,6 +177,15 @@ describe("рядок у режимі вибору", () => {
     expect(window.location.href).toBe(address)
   })
 
+  it("другий натиск подвійного рядка не вибирає", async () => {
+    const o = await opened()
+    // Перший припав на пункт поля, що й відкрив вікно.
+    act(() => void fireEvent.click(o.row(1), { detail: 2 }))
+    expect(o.onPick).not.toHaveBeenCalled()
+    act(() => void fireEvent.click(o.row(1), { detail: 1 }))
+    expect(o.onPick.mock.calls).toEqual([[key(1)]])
+  })
+
   it("поточний рядок вибрано, решту — ні; звичайний список вибору не каже", async () => {
     const o = await opened({ beside: true })
     expect(
