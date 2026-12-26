@@ -34,6 +34,12 @@ export interface ComboboxProps extends FieldControl {
    * surrounding form is not submitted.
    */
   onIdleEnter?(): boolean
+  /**
+   * With a closed list `Escape` still has something to give back: a typed text
+   * that is no choice. The key then goes no further, so a dialog around the
+   * field stays open.
+   */
+  revertible?: boolean
   /** The text input, for a caller that gives the focus back to it. */
   inputRef?: Ref<HTMLInputElement>
   name?: string
@@ -63,6 +69,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
     onType,
     onChoose,
     onIdleEnter,
+    revertible,
     inputRef,
     name,
     disabled,
@@ -140,7 +147,9 @@ export function Combobox(props: ComboboxProps): ReactElement {
         if (!open) onOpenChange(false, "leave")
       },
       onKeyDown: (event) => {
-        if (!open && event.key === "Escape") onOpenChange(false, "done")
+        if (open || event.key !== "Escape") return
+        if (revertible === true) event.stopPropagation()
+        onOpenChange(false, "done")
       },
     }),
     createElement(

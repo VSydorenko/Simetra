@@ -30,6 +30,7 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
+import { Dialog } from "../../primitives/dialog"
 import { Field } from "../../primitives/field"
 import { SelectedScopeProvider } from "../../selected-scope"
 import { FieldEditor } from "../field"
@@ -106,6 +107,8 @@ interface Options {
   limits?: Partial<CoreLimits>
   mode?: "manual"
   refused?: boolean
+  /** The field stands in a window; called when the window is asked to close. */
+  onClose?: () => void
 }
 
 const cleanups: (() => void)[] = []
@@ -170,7 +173,7 @@ async function mount(options: Options = {}) {
       "rowScope" in options ? options.rowScope : ROW_SCOPE
     )
     host.setRowScope = setRowScope
-    return createElement(Field, {
+    const field = createElement(Field, {
       label: "Client",
       error: options.refused === true ? "Refused" : refusal,
       children: (control) =>
@@ -187,6 +190,10 @@ async function mount(options: Options = {}) {
           },
         }),
     })
+    const { onClose } = options
+    return onClose === undefined
+      ? field
+      : createElement(Dialog, { label: "Window", onClose }, field)
   }
   render(
     createElement(
@@ -492,6 +499,26 @@ describe("RefField — choosing", () => {
     await flush()
     expect(refusal()).toBeUndefined()
     expect(o.changes.at(-1)).toBeNull()
+  })
+
+  it("in a window «Esc» first gives the label back, and only then closes", async () => {
+    const onClose = vi.fn()
+    const o = await mount({
+      value: key(3),
+      target: client(UNSCOPED),
+      onClose,
+    })
+    act(() => o.input.focus())
+    await type(o, "Al")
+    await goOn()
+    expect(o.input.value).toBe("Al")
+    expect(screen.queryByRole("listbox")).toBeNull()
+
+    await press(o, "Escape")
+    expect(o.input.value).toBe("Beta")
+    expect(onClose).not.toHaveBeenCalled()
+    await press(o, "Escape")
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it("Enter with a typed text submits no form around the field", async () => {
