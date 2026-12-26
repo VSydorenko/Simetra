@@ -8,14 +8,12 @@ import {
   type Ref,
 } from "react"
 import { isUnknownValue } from "simetra/data"
-import { useTargets, type RowView } from "simetra/data/react"
 import type { CatalogEntrySection } from "simetra/model"
 import type { LinesSide, MessageKey } from "simetra/ui/model"
-import { useCatalogEntry, useCatalogIndex } from "../catalog"
+import { useCatalogEntry } from "../catalog"
 import {
   RefView,
   isNumeric,
-  isObjectRef,
   type FieldColumn,
   type HostTarget,
   type RowScope,
@@ -43,6 +41,8 @@ export function SectionBox(props: {
   headingId: string
   /** Whose lines the table shows, when two tables show the section. */
   side?: LinesSide
+  /** The tab says the title of the section: the heading is for a reader only. */
+  alone?: boolean | undefined
   /** Gets the element of the section. */
   place?: Ref<HTMLDivElement>
   onFocus?(event: FocusEvent): void
@@ -68,7 +68,13 @@ export function SectionBox(props: {
     },
     createElement(
       "h2",
-      { id: headingId, className: "simetra-card__section-title" },
+      {
+        id: headingId,
+        className:
+          props.alone === true && props.side === undefined
+            ? "simetra-hidden-text"
+            : "simetra-card__section-title",
+      },
       props.side === undefined
         ? name
         : single
@@ -198,53 +204,6 @@ export function SectionTable(props: {
       createElement("tbody", { role: "rowgroup" }, props.children)
     )
   )
-}
-
-/**
- * The targets of the references in the lines, read by the table: a cell that
- * reads its own would hold a view of the core each, and those are limited.
- */
-export function useLineTargets(
-  columns: readonly FieldColumn[],
-  lines: readonly { readonly values: Readonly<Record<string, unknown>> }[]
-): (
-  column: FieldColumn,
-  values: Readonly<Record<string, unknown>>
-) => HostTarget | undefined {
-  const catalog = useCatalogIndex()
-  /** Об'єкт-ціль; `undefined` — читати нічого: показ від цілі не залежить. */
-  const objectOf = ({ attribute }: FieldColumn): string | undefined => {
-    if (!isObjectRef(attribute)) return undefined
-    const entry = catalog.byId.get(attribute.ref!.object)
-    return entry?.presentation === undefined
-      ? undefined
-      : `${entry.kind}.${entry.name}`
-  }
-  const keyOf = (value: unknown) =>
-    typeof value === "string" && value !== "" ? value : undefined
-  const targetOf = useTargets(
-    columns.flatMap((column) => {
-      const object = objectOf(column)
-      return object === undefined
-        ? []
-        : [
-            {
-              object,
-              keys: lines.flatMap(
-                ({ values }) => keyOf(values[column.name]) ?? []
-              ),
-            },
-          ]
-    })
-  )
-  return (column, values) => {
-    const object = objectOf(column)
-    const key = keyOf(values[column.name])
-    if (object === undefined || key === undefined) return undefined
-    const row: RowView | null | "reading" = targetOf(object, key)
-    // `null` сказав би полю читати ціль самому.
-    return row ?? "absent"
-  }
 }
 
 /** One line for display only; with `place` it stands in a table of entry. */

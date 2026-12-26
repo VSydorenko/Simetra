@@ -1,21 +1,17 @@
-import { ChevronDown, ChevronRight } from "lucide-react"
 import {
   createElement,
   useEffect,
-  useId,
   useMemo,
   useRef,
-  useState,
   type ReactElement,
 } from "react"
 import { useResult } from "simetra/data/react"
 import type { CatalogEntryRegister } from "simetra/model"
 import type { FormState } from "simetra/ui/model"
-import { useCatalogIndex, useTimeZone } from "../catalog"
-import { isNumeric } from "../fields"
+import { useCatalogEntry, useCatalogIndex, useTimeZone } from "../catalog"
+import { RefView, isNumeric } from "../fields"
 import { ROW_HEIGHT, TABLE_HEAD_HEIGHT } from "../list/geometry"
 import { useTextOptions, useTexts } from "../messages"
-import { Button } from "../primitives/button"
 import {
   movementColumn,
   movementRows,
@@ -26,6 +22,7 @@ import {
 } from "../result/register-rows"
 import { ResultTable } from "../result/result-table"
 import type { ResultColumn } from "../result/types"
+import { postingColumns } from "./posting"
 
 /** Рядків на сторінку; рухів документа — стільки, скільки в нього рядків. */
 const PAGE = 50
@@ -99,7 +96,7 @@ function RegisterMovements(props: {
   return createElement(
     "div",
     { "data-movements": `${register.kind}.${register.name}` },
-    createElement("h3", { className: "simetra-card__movements-title" }, name),
+    createElement("h2", { className: "simetra-card__movements-title" }, name),
     createElement(ResultTable, {
       label: name,
       groupColumns: [],
@@ -127,64 +124,61 @@ function RegisterMovements(props: {
   )
 }
 
+/** The registers a saved document writes to; none — it has no movements tab. */
+export function useMovementRegisters(
+  object: string
+): readonly CatalogEntryRegister[] {
+  const catalog = useCatalogIndex()
+  return useMemo(() => registersOf(object, catalog), [object, catalog])
+}
+
 /**
- * What a posted document wrote to the registers, read only after the person
- * asks. A document that is not posted has no movements, so nothing is read and
- * nothing is shown; opened, the section opens again after the next posting.
+ * What a posted document wrote to the registers: read once the tab is open. A
+ * document that is not posted has no movements, so nothing is read; the tab
+ * says it, and shows the new ones after the next posting.
  */
 export function Movements(props: {
+  registers: readonly CatalogEntryRegister[]
   object: string
   id: string
   draft: FormState
 }): ReactElement | null {
-  const { object, id, draft } = props
-  const catalog = useCatalogIndex()
+  const { registers, object, id, draft } = props
   const { message } = useTexts()
-  const [open, setOpen] = useState(false)
-  const contentId = useId()
-  const registers = useMemo(
-    () => registersOf(object, catalog),
-    [object, catalog]
-  )
+  const { at } = postingColumns(useCatalogEntry(object))
   const { shown } = draft
-  if (draft.posted !== true || shown === undefined || registers.length === 0)
-    return null
+  // Непрочитане чи приховане «не проведено» не кажемо: цього ще ніхто не знає.
+  if (shown === undefined || draft.posted === undefined) return null
+  const moment = at && shown.values[at.name]
+  const note = (hint: string, text: string) =>
+    createElement(
+      "p",
+      { "data-hint": hint, className: "simetra-card__section-note" },
+      text
+    )
   return createElement(
     "div",
     { className: "simetra-card__section", "data-region": "movements" },
-    createElement(
-      "h2",
-      { className: "simetra-card__section-title" },
-      createElement(
-        Button,
-        {
-          variant: "ghost",
-          "aria-expanded": open,
-          "aria-controls": open ? contentId : undefined,
-          onClick: () => setOpen(!open),
-        },
-        createElement(open ? ChevronDown : ChevronRight, {
-          size: "1em",
-          "aria-hidden": true,
-        }),
-        message("movements.title")
-      )
-    ),
-    !open
-      ? null
+    !draft.posted
+      ? note("movements-not-posted", message("movements.notPosted"))
       : createElement(
           "div",
-          { id: contentId, className: "simetra-card__movements" },
-          !draft.unsent
+          { className: "simetra-card__movements" },
+          moment === undefined || moment === null || at === undefined
             ? null
             : createElement(
                 "p",
                 {
-                  "data-hint": "movements-of-saved",
+                  "data-hint": "posted-at",
                   className: "simetra-card__section-note",
                 },
-                message("movements.ofSaved")
+                message("posting.posted"),
+                " ",
+                createElement(RefView, { attribute: at, value: moment })
               ),
+          !draft.unsent
+            ? null
+            : note("movements-of-saved", message("movements.ofSaved")),
           registers.map((register) =>
             createElement(RegisterMovements, {
               key: register.id,

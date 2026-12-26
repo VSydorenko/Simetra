@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
@@ -116,6 +123,20 @@ async function opened(
     [...(question() ?? container).querySelectorAll("button")].find(
       (b) => b.textContent === en[k]
     )
+  const more = () =>
+    container.querySelector<HTMLElement>('[data-action="more"]')
+  /** Пункт меню «…»: відкриває меню, якщо воно є. */
+  const item = async (k: MessageKey) => {
+    if (more() !== null && screen.queryByRole("menu") === null)
+      await act(async () => {
+        more()!.focus()
+        more()!.click()
+        await settle()
+      })
+    return screen
+      .queryAllByRole("menuitem")
+      .find(({ textContent }) => textContent === en[k])
+  }
   return {
     container,
     fake,
@@ -124,6 +145,18 @@ async function opened(
         button(k)!.click()
         await settle()
       }),
+    more,
+    item,
+    /** Дія з меню «…»: меню зникає, тоді вона йде. */
+    choose: async (k: MessageKey) => {
+      const chosen = await item(k)
+      await act(async () => {
+        chosen!.click()
+        await settle()
+      })
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+      await act(async () => void (await settle()))
+    },
     has: (k: MessageKey) => button(k) !== undefined,
     disabled: (k: MessageKey) => button(k)?.getAttribute("aria-disabled"),
     /** Рядок змінив хтось інший. */
@@ -143,6 +176,12 @@ async function opened(
     why: container.querySelector('[data-hint="posted-closed"]')?.textContent,
   }
 }
+
+/** Стани біля назви, по порядку. */
+const marksOf = (container: HTMLElement) =>
+  [...container.querySelector(".simetra-card__marks")!.children].map(
+    ({ textContent }) => textContent
+  )
 
 it.each<{
   posted: boolean
@@ -219,8 +258,12 @@ it("snake_case: позначений документ не проводитьс�
   })
   expect(marked.post?.getAttribute("aria-disabled")).toBe("true")
   expect(
-    marked.container.querySelector('[data-hint="deletion-marked"]')?.textContent
+    marked.container.querySelector('[data-hint="post-blocked"]')?.textContent
   ).toBe(en["outcome.deletionMarked"])
+  expect(marksOf(marked.container)).toEqual([
+    en["state.deletionMarked"],
+    en["posting.notPosted"],
+  ])
   cleanup()
   const posted = await opened(true, undefined, documents, {
     deletion_mark: false,
@@ -228,17 +271,14 @@ it("snake_case: позначений документ не проводитьс�
     is_published: true,
   })
   expect(
-    posted.container.querySelector('[data-hint="posted"]')?.textContent
-  ).toMatch(/2026-12-12/)
-  expect(
     posted.container.querySelector('[data-field-slot="posted_at"]')
   ).toBeNull()
+  // Регістрів немає, тож і вкладки «Рухи»: момент стоїть поруч зі словом.
   // Опубліковане бачить гість: редактор мусить це знати, хоч поля й немає.
-  expect(
-    [...posted.container.querySelectorAll("[data-flag]")].map(
-      (flag) => flag.textContent
-    )
-  ).toEqual([en["state.published"]])
+  expect(marksOf(posted.container)).toEqual([
+    expect.stringMatching(/^Posted 2026-12-12/),
+    en["state.published"],
+  ])
 })
 
 it.each([
@@ -319,7 +359,7 @@ describe("позначка на видалення", () => {
     "проведено: $posted, бракує $without — кнопка: $offered",
     async ({ posted, without, offered }) => {
       const o = await opened(posted, without, withMark())
-      expect(o.has("action.markDeletion")).toBe(offered)
+      expect((await o.item("action.markDeletion")) !== undefined).toBe(offered)
     }
   )
 
@@ -337,7 +377,7 @@ describe("позначка на видалення", () => {
         },
       }))
       const o = await opened(false, without, objects)
-      expect(o.has("action.markDeletion")).toBe(offered)
+      expect((await o.item("action.markDeletion")) !== undefined).toBe(offered)
     }
   )
 
@@ -347,42 +387,38 @@ describe("позначка на видалення", () => {
       operationFacts: { ...o.operationFacts, markDeletion: undefined },
     }))
     const o = await opened(false, undefined, bare)
-    expect(o.has("action.markDeletion")).toBe(false)
+    expect((await o.item("action.markDeletion")) !== undefined).toBe(false)
   })
 
-  it("звичайний запис: без питання в обидва боки, фокус лишається на кнопці", async () => {
+  it("звичайний запис: без питання в обидва боки, фокус лишається на «…»", async () => {
     const o = await opened(false, undefined, withMark())
-    const button = [...o.container.querySelectorAll("button")].find(
-      (b) => b.textContent === en["action.markDeletion"]
-    )!
-    button.focus()
-    await o.press("action.markDeletion")
+    await o.choose("action.markDeletion")
     expect(question()).toBeNull()
-    expect(document.activeElement?.textContent).toBe(
-      en["action.unmarkDeletion"]
-    )
+    expect(document.activeElement).toBe(o.more())
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ deletionMark: true })
     expect(
       o.container.querySelector('[data-hint="deletion-marked"]')
     ).not.toBeNull()
-    await o.press("action.unmarkDeletion")
+    await o.choose("action.unmarkDeletion")
     expect(question()).toBeNull()
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ deletionMark: false })
-    expect(o.has("action.markDeletion")).toBe(true)
+    expect((await o.item("action.markDeletion")) !== undefined).toBe(true)
   })
 
   it("проведений: питає до команди; «Не позначати» не шле нічого", async () => {
     const o = await opened(true, undefined, withMark())
-    await o.press("action.markDeletion")
+    await o.choose("action.markDeletion")
     expect(said()).toBe(en["mark.posted"])
     await settleFocus()
     expect(document.activeElement?.textContent).toBe(en["mark.stay"])
     await o.press("mark.stay")
     expect(question()).toBeNull()
+    await settleFocus()
+    expect(document.activeElement).toBe(o.more())
     expect(o.fake.row(TASK, K)!.values).toMatchObject({
       ...{ posted: true, deletionMark: false },
     })
-    await o.press("action.markDeletion")
+    await o.choose("action.markDeletion")
     await o.press("mark.confirm")
     expect(o.fake.row(TASK, K)!.values).toMatchObject({
       ...{ posted: false, deletionMark: true },
@@ -392,7 +428,7 @@ describe("позначка на видалення", () => {
   it("відмова скасувати проведення: документ проведений, сказано чому не позначено", async () => {
     const o = await opened(true, undefined, withMark())
     o.fake.postingRefuses = true
-    await o.press("action.markDeletion")
+    await o.choose("action.markDeletion")
     await o.press("mark.confirm")
     expect(o.fake.row(TASK, K)!.values).toMatchObject({
       ...{ posted: true, deletionMark: false },
@@ -409,7 +445,7 @@ describe("позначка на видалення", () => {
       const o = await opened(false, undefined, withMark(true), {
         deletionMark: marked,
       })
-      await o.press(press)
+      await o.choose(press)
       expect(said()).toBe(en[`${about}.subordinates`])
       await o.press(`${about}.stay`)
       expect(o.fake.row(TASK, K)!.values).toMatchObject({
@@ -426,7 +462,7 @@ describe("позначка на видалення", () => {
     "доки вікно відкрите, хтось %s: вікно зникає, нічого не послано",
     async (_, changed, subordinates) => {
       const o = await opened(true, undefined, withMark(subordinates))
-      await o.press("action.markDeletion")
+      await o.choose("action.markDeletion")
       expect(question()).not.toBeNull()
       await o.foreign(changed)
       expect(question()).toBeNull()
@@ -444,9 +480,12 @@ describe("позначка на видалення", () => {
           { target: { value: "mine" } }
         )
     )
-    expect(o.disabled("action.markDeletion")).toBe("true")
+    expect(
+      (await o.item("action.markDeletion"))?.getAttribute("aria-disabled")
+    ).toBe("true")
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
     await o.press("action.save")
-    expect(o.has("action.markDeletion")).toBe(false)
+    expect((await o.item("action.markDeletion")) !== undefined).toBe(false)
   })
 
   it("позначка є, а дії немає: кнопки немає, «Провести» каже чому не можна", async () => {
@@ -455,7 +494,7 @@ describe("позначка на видалення", () => {
       operationFacts: { ...o.operationFacts, markDeletion: undefined },
     }))
     const o = await opened(false, undefined, bare, { deletionMark: true })
-    expect(o.has("action.unmarkDeletion")).toBe(false)
+    expect((await o.item("action.unmarkDeletion")) !== undefined).toBe(false)
     expect(o.post?.getAttribute("aria-disabled")).toBe("true")
     expect(o.container.textContent).toContain(en["outcome.deletionMarked"])
   })
@@ -476,7 +515,7 @@ describe("позначка на видалення", () => {
     const o = await opened(true, undefined, documents, {
       ...{ deletionMark: false, published: true },
     })
-    await o.press("action.markDeletion")
+    await o.choose("action.markDeletion")
     expect(document.querySelectorAll('[role="alertdialog"]')).toHaveLength(1)
     expect(said()).toBe(
       `${en["mark.posted"]} ${en["mark.published"]} ${en["mark.subordinates"]}`

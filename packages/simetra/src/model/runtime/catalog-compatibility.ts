@@ -293,6 +293,8 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   identifier: "notJudged",
   pair: "equal",
   ref: "equal",
+  // Умову вибору читає лише екран; `equal` — коли її перевірятиме сервер (#1262).
+  choice: "notJudged",
   load: "columnLists",
   maxBytes: "equal",
   defaultValue: "equal",

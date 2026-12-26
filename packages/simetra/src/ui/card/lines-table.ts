@@ -29,10 +29,11 @@ import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   HostFieldEditor,
   RefView,
-  cardFields,
+  namedColumns,
   isEditableType,
   requiredFor,
   type FieldColumn,
+  useLineTargets,
   type HostTarget,
   type RowScope,
 } from "../fields"
@@ -50,7 +51,6 @@ import {
   columnId,
   requiredId,
   useColumnTitles,
-  useLineTargets,
   type ColumnTitles,
   type RequiredColumns,
 } from "./section-frame"
@@ -134,6 +134,8 @@ interface LineProps {
   errors: FormSection["lineErrors"][string] | undefined
   blocked: boolean
   rowScope: RowScope | null | undefined
+  /** The values of the header the references of the line are narrowed by. */
+  header: Readonly<Record<string, unknown>>
   /** The targets of the references by column. */
   targets: Readonly<Record<string, HostTarget | undefined>>
   acts: LineActs
@@ -145,20 +147,24 @@ interface LineProps {
 
 const NO_TARGETS: LineProps["targets"] = {}
 
-const sameTargets = (a: LineProps["targets"], b: LineProps["targets"]) =>
+type ByName = Readonly<Record<string, unknown>>
+
+const sameByName = (a: ByName, b: ByName) =>
   Object.keys({ ...a, ...b }).every((name) => a[name] === b[name])
 
 /** Набір в одній клітинці малює один рядок: решта має ті самі властивості. */
 const sameLine = (before: LineProps, after: LineProps) =>
   (Object.keys(after) as (keyof LineProps)[]).every((name) =>
-    name === "targets"
-      ? sameTargets(before.targets, after.targets)
+    // Ці два складає кожен кадр: порівнюється вміст, а не об'єкт.
+    name === "targets" || name === "header"
+      ? sameByName(before[name], after[name])
       : Object.is(before[name], after[name])
   )
 
 const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, last } = props
-  const { errors, blocked, rowScope, targets, acts, mark, titles } = props
+  const { errors, blocked, rowScope, header, targets, acts, mark, titles } =
+    props
   const { required } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
@@ -229,6 +235,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
                 attribute,
                 value,
                 rowScope,
+                record: { values: line.values, header },
                 target,
                 onChange: (next, refused) =>
                   acts.enter(line.key, name, next, refused),
@@ -295,12 +302,18 @@ export function LinesTable(props: {
   object: string
   section: CatalogEntrySection
   shown: FormSection
+  /** The columns the form names; without them — every one. */
+  columns?: readonly string[] | undefined
+  /** The tab says the title of the section: the heading is for a reader only. */
+  alone?: boolean
   /** What the user has to decide about the section, under its heading. */
   decision?: ReactNode
   /** What the refusal in `shown` left undone, said before it. */
   refusalLead: MessageKey | undefined
   /** The scope of the record: it narrows the targets of the references. */
   rowScope: RowScope | null | undefined
+  /** The working values of the header of the record. */
+  header: Readonly<Record<string, unknown>>
   /**
    * `change` of the state on the screen: whether it was taken. The caller tells
    * what was not.
@@ -325,7 +338,10 @@ export function LinesTable(props: {
   const inside = refusalPlaces(error, entry).some(
     (at) => at.section !== undefined && (at.line ?? at.field) !== undefined
   )
-  const columns = useMemo(() => cardFields(section), [section])
+  const columns = useMemo(
+    () => namedColumns(section, props.columns),
+    [section, props.columns]
+  )
   // Поля поза цим переліком запис не бере: редактор обіцяв би зайве.
   const editable = useMemo(() => {
     const written = new Set(sectionLineFields(section).map(({ name }) => name))
@@ -343,6 +359,14 @@ export function LinesTable(props: {
   const rowScope = useMemo(
     () => given,
     [given === null, given?.kind, given?.value]
+  )
+  // У рядок — лише значення шапки, за якими звужують його посилання: з усією
+  // шапкою набір в іншому її полі перемалював би всі рядки.
+  const header = Object.fromEntries(
+    columns
+      .flatMap(({ attribute }) => attribute.choice ?? [])
+      .filter((condition) => condition.header === true)
+      .map(({ from }) => [from, props.header[from]])
   )
   const targetOf = useLineTargets(columns, lines)
   const titles = useColumnTitles(object, section, columns)
@@ -484,6 +508,7 @@ export function LinesTable(props: {
     SectionBox,
     {
       ...{ object, section, headingId, place: box },
+      alone: props.alone,
       ...{ onFocus, onBlur, onKeyDown },
       ...(server === undefined ? {} : { side: "mine" as const }),
     },
@@ -553,6 +578,7 @@ export function LinesTable(props: {
           required,
           blocked: blocked !== undefined,
           rowScope,
+          header,
           targets: targetsOf(columns, (column) =>
             targetOf(column, line.values)
           ),

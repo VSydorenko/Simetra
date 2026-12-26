@@ -19,6 +19,13 @@
       "type": "object",
       "object": {
         "kind": "Catalog",
+        "name": "Contract"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Catalog",
         "name": "Country"
       }
     }

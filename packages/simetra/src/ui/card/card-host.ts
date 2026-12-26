@@ -30,13 +30,14 @@ import {
   HostFieldEditor,
   RefView,
   cardFields,
+  namedColumns,
   isEditableType,
   isLongText,
   labelBy,
   refInclude,
-  refPresentation,
   requiredFor,
   rowScopeOf,
+  useLineTargets,
   type FieldColumn,
   type RowScope,
 } from "../fields"
@@ -68,21 +69,29 @@ import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
-import { MarkDeletion } from "./mark-deletion"
+import { CardMenu } from "./mark-deletion"
 import { QuestionDialog } from "./question-dialog"
-import { takeFocus } from "./focus-handover"
+import { leftTab, takeFocus } from "./focus-handover"
+import {
+  FormBody,
+  firstTab,
+  MAIN_TAB,
+  placesOf,
+  useFormLayout,
+  type FormPlace,
+} from "./form-body"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
-import { Movements } from "./movements"
+import { Movements, useMovementRegisters } from "./movements"
 import {
-  SectionBox,
-  SectionTable,
-  ReadLine,
-  useLineTargets,
-} from "./section-frame"
+  RecordHeading,
+  RecordMarks,
+  useRecordName,
+  useSingularTitle,
+} from "./record-heading"
+import { SectionBox, SectionTable, ReadLine } from "./section-frame"
 import {
   PostingNote,
-  StateNote,
   canBePosted,
   closedByPosting,
   refusalLead,
@@ -169,6 +178,8 @@ const hasEditor = (
 
 function Field(props: {
   object: string
+  /** The key of the record; none — a new one. */
+  id: string | undefined
   column: FieldColumn
   /** The row under the draft; a new record has none until it is read. */
   shown: ShownRow | undefined
@@ -233,6 +244,7 @@ function Field(props: {
                   attribute,
                   value,
                   rowScope,
+                  record: { key: props.id, values: draft.values },
                   target,
                   onChange: (next, codec) => onInput(name, next, codec),
                 })
@@ -351,11 +363,18 @@ function Section(props: {
   section: CatalogEntrySection
   data: CardSection | undefined
   card: UseRowResult
+  /** The columns the form names; without them — every one. */
+  columns: readonly string[] | undefined
+  /** The tab says the title of the section. */
+  alone: boolean
   rowScope: RowScope | null | undefined
 }): ReactElement {
-  const { object, section, data, card, rowScope } = props
+  const { object, section, data, card, rowScope, alone } = props
   const headingId = useId()
-  const columns = useMemo(() => cardFields(section), [section])
+  const columns = useMemo(
+    () => namedColumns(section, props.columns),
+    [section, props.columns]
+  )
   const lines = linesInOrder(section, data?.lines)
   const targetOf = useLineTargets(columns, lines)
   const error = card.error
@@ -363,7 +382,7 @@ function Section(props: {
   if (isTooLarge(error, section)) {
     return createElement(
       SectionBox,
-      { object, section, headingId },
+      { object, section, headingId, alone },
       createElement(
         "div",
         { "data-section": section.name, "data-section-state": error.reason },
@@ -377,7 +396,7 @@ function Section(props: {
   }
   return createElement(
     SectionBox,
-    { object, section, headingId },
+    { object, section, headingId, alone },
     createElement(
       SectionTable,
       { object, section, headingId, columns },
@@ -557,12 +576,6 @@ const ITEMS = {
       : null,
   acknowledge: ({ acts }: ItemProps) =>
     item("action.acknowledge", { onClick: acts.acknowledge }),
-  mark: ({ entry, card, draft, acts, rowScope }: ItemProps) =>
-    card.isStale || entry.operationFacts?.markDeletion === undefined
-      ? null
-      : createElement(MarkDeletion, {
-          ...{ entry, draft, rowScope, onRun: acts.mark },
-        }),
 }
 
 interface CardStateEntry {
@@ -576,17 +589,20 @@ interface CardStateEntry {
   readonly unreadKey?: MessageKey
   /** The actions of the state, in DOM order. */
   readonly items: readonly (keyof typeof ITEMS)[]
+  /** The state offers the rare actions too, in the menu «…». */
+  readonly menu?: true
 }
 
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
-  idle: { items: ["post", "save", "unpost", "cancel", "mark"] },
+  idle: { items: ["post", "save", "unpost", "cancel"], menu: true },
   // `label` називає картку й тоді, коли рядок показує іншу мутацію: відмова
   // запису поза карткою старша за власну спробу чернетки.
-  saving: { label: "pending", items: ["post", "save", "unpost", "mark"] },
+  saving: { label: "pending", items: ["post", "save", "unpost"], menu: true },
   failed: {
     label: "failed",
-    items: ["post", "save", "unpost", "retry", "cancel", "mark"],
+    items: ["post", "save", "unpost", "retry", "cancel"],
+    menu: true,
   },
   conflict: {
     unreadKey: "state.refreshing",
@@ -620,6 +636,19 @@ function itemsOf({
   const { items }: CardStateEntry = CARD_STATES[draft.state]
   return acts.acknowledge === undefined ? items : [...items, "acknowledge"]
 }
+
+/** Whether the menu «…» stands on the card: the same states as the buttons. */
+const offersMenu = ({
+  entry,
+  card,
+  draft,
+}: Pick<ItemProps, "entry" | "card" | "draft">): boolean =>
+  draft.stage === "existing" &&
+  card.row !== undefined &&
+  card.row.state !== "removed" &&
+  !card.isStale &&
+  entry.operationFacts?.markDeletion !== undefined &&
+  (CARD_STATES[draft.state] as CardStateEntry).menu === true
 
 function Actions(
   props: ItemProps & { actionsRef: RefObject<HTMLDivElement | null> }
@@ -694,6 +723,8 @@ function Status(
     refusal: FormState["error"]
     /** The title of the field it is about, when the card shows the field. */
     refusalField: string | undefined
+    /** The sections the form has a table for. */
+    sections: readonly CatalogEntrySection[]
     /** The titles of the sections that show the refusal above their table. */
     refusedSections: readonly string[]
     /** The last input was not taken. */
@@ -745,8 +776,9 @@ function Status(
       } as const)
     : ({
         ...card,
-        // Таблиця введених рядків помилки читання не показує.
-        error: entry.tabularSections.some(
+        // Таблиця введених рядків помилки читання не показує, а тої, якої форма
+        // не має, — і поготів.
+        error: props.sections.some(
           (s) => entryLines(s, props) === undefined && isTooLarge(card.error, s)
         )
           ? undefined
@@ -789,14 +821,9 @@ function Status(
       key === undefined || told
         ? null
         : createElement("span", null, createElement(Text, { messageKey: key })),
-      createElement(StateNote, {
-        entry,
-        draft,
-        posting: props.posting !== undefined,
-      }),
       props.posting === undefined
         ? null
-        : createElement(PostingNote, { entry, draft, rights: props.posting }),
+        : createElement(PostingNote, { draft, rights: props.posting }),
       // Стан мутації старший за `stale` у назві, але факт застарілості рядка
       // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан →
       // показ → дії»).
@@ -827,8 +854,10 @@ function useRefusalFocus(
   draft: FormState,
   root: RefObject<HTMLElement | null>,
   actions: RefObject<HTMLElement | null>,
-  /** The first field with a refusal, when the write was refused by a field. */
-  refused: string | undefined
+  /** Where the write was refused: the first field, else the section. */
+  refused: FormPlace | undefined,
+  /** Opens the tab; the call comes back once it is on the screen. */
+  show: (tab: string, then: () => void) => void
 ): () => void {
   // Лише запис, який почала людина в цій картці: відмова з журналу чи запису
   // поза карткою фокуса не рухає.
@@ -847,17 +876,42 @@ function useRefusalFocus(
       actions.current?.contains(active) !== true
     )
       return
-    ;[
-      ...(root.current?.querySelectorAll<HTMLElement>("[data-field-slot]") ??
-        []),
-    ]
-      .find((slot) => slot.dataset.fieldSlot === refused)
-      ?.querySelector<HTMLElement>("[data-field]")
-      ?.focus()
+    show(refused.tab, () => {
+      // Про рядки каже їхня таблиця: місця в них сервер певно не називає.
+      if (refused.type === "section") return
+      ;[
+        ...(root.current?.querySelectorAll<HTMLElement>("[data-field-slot]") ??
+          []),
+      ]
+        .find((slot) => slot.dataset.fieldSlot === refused.name)
+        ?.querySelector<HTMLElement>("[data-field]")
+        ?.focus()
+    })
   })
   return () => {
     asked.current = true
   }
+}
+
+/**
+ * The open tab of the card. A field of a closed one takes no focus, so what has
+ * to follow the opening runs in the frame that shows the tab.
+ */
+function useOpenTab(initial: string | undefined) {
+  const [open, setOpen] = useState(initial ?? MAIN_TAB)
+  const next = useRef<() => void>(undefined)
+  // Перед іншими ефектами картки: вони й просять відкрити вкладку.
+  useLayoutEffect(() => {
+    const then = next.current
+    next.current = undefined
+    then?.()
+  })
+  const show = (tab: string, then: () => void) => {
+    if (tab === open) return then()
+    next.current = then
+    setOpen(tab)
+  }
+  return { open, setOpen, show }
 }
 
 /**
@@ -938,9 +992,10 @@ function cardActs(
 
 /**
  * The standard card of an object (P4-D spec §5.2): the title of the object with
- * the presentation of the row, the header fields in catalog order with the card
- * draft, and every tabular section read-only. The fields stand in two columns
- * in a wide container. Leaving it with unsaved work asks the user. A `hidden` card shows no value
+ * the name of the record and its states, then the declared form of the object —
+ * its fields, groups, tabular sections and tabs — over the card draft; without
+ * a declared form, every field and section in catalog order. The fields stand
+ * in two columns in a wide container. Leaving it with unsaved work asks the user. A `hidden` card shows no value
  * of the row or the draft; a purged or `removed` one drops the draft. Another
  * runtime, object or key is another card with a clean draft. Needs
  * `CatalogProvider`, `NavigationProvider`, `DataRuntimeProvider` and the
@@ -1023,6 +1078,15 @@ export function CardScreen(props: {
       ),
     [entry, creating]
   )
+  const layout = useFormLayout(entry, fields)
+  const places = useMemo(() => placesOf(layout), [layout])
+  const { open, setOpen, show } = useOpenTab(leftTab(object, id))
+  const registers = useMovementRegisters(object)
+  // «Основного» новий запис може ще не мати: тоді відкрито першу вкладку, і вона
+  // лишається відкритою, коли після збереження воно з'явиться.
+  const first = firstTab(layout)
+  if (open === MAIN_TAB && first !== undefined && first !== MAIN_TAB)
+    setOpen(first)
   const question = useExitQuestion({
     atRisk: form.atRisk,
     closed: () => card.now().purged,
@@ -1056,23 +1120,61 @@ export function CardScreen(props: {
   const onInput = (field: string, value: unknown, error?: CommandError) =>
     change([{ field, value, ...(error === undefined ? {} : { error }) }])
   const { error, fieldErrors } = draft
-  const refusedFields = fields.filter(
-    (column) =>
-      fieldErrors[column.name] !== undefined &&
-      hasEditor(column, card, draft, catalog, posting)
+  const columnOf = (field: string) => fields.find(({ name }) => name === field)!
+  // У порядку форми: на першому стане фокус.
+  const refusedFields = places.filter(
+    ({ type, name }) =>
+      type === "field" &&
+      fieldErrors[name] !== undefined &&
+      hasEditor(columnOf(name), card, draft, catalog, posting)
   )
   const atField =
     error !== undefined &&
     refusedFields.some(({ name }) => fieldErrors[name] === error)
+  const shownSections = places.flatMap((place) =>
+    place.type === "field"
+      ? []
+      : entry.tabularSections
+          .filter(({ name }) => name === place.name)
+          .map((section) => ({ place, section }))
+  )
 
-  // Відмову ТЧ каже її таблиця.
+  // Відмову ТЧ каже її таблиця, а тої, якої форма не має, — смуга.
   const refusedSections =
     error === undefined
       ? []
-      : entry.tabularSections.filter(
-          (section) =>
+      : shownSections.filter(
+          ({ section }) =>
             entryLines(section, { draft, card, posting })?.error === error
         )
+
+  // Чого людина на закритій вкладці не бачить, а без того далі не піде.
+  const marks = new Map<string, string>()
+  const mark = (tab: string, key: MessageKey) => {
+    if (!marks.has(tab)) marks.set(tab, message(key))
+  }
+  for (const { tab } of refusedFields) mark(tab, "card.tabRefused")
+  for (const { place, section } of shownSections) {
+    const lines = entryLines(section, { draft, card, posting })
+    if (
+      lines?.error !== undefined ||
+      Object.values(lines?.lineErrors ?? {}).some(
+        (cells) => Object.keys(cells ?? {}).length > 0
+      )
+    )
+      mark(place.tab, "card.tabRefused")
+    // Смуга про завелику таблицю мовчить: причину каже сама таблиця.
+    if (lines === undefined && isTooLarge(card.error, section))
+      mark(place.tab, "card.tabUnread")
+  }
+  for (const { type, name, tab } of places)
+    if (
+      type === "section"
+        ? draft.transferBlockedBy.has(name)
+        : draft.leftOut.some(({ field }) => field === name) ||
+          (shown !== undefined && draft.serverRead && draft.edited.has(name))
+    )
+      mark(tab, "card.tabUndecided")
 
   // Поле видно, а редактора немає: відмову каже смуга, тож вона називає й поле.
   const refusedView =
@@ -1094,19 +1196,20 @@ export function CardScreen(props: {
     draft,
     root,
     actions,
-    atField ? refusedFields[0]?.name : undefined
+    atField ? refusedFields[0] : refusedSections[0]?.place,
+    show
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
-  const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
-  // Представлення — значення рядка, тож лише з `shown`: `refPresentation`
-  // схованого рядка дала б його ключ, а закритого вигляду — значення.
-  const presentation = shown && refPresentation(shown, entry)
-  const name = creating
-    ? message("card.new")
-    : // Ключ людині нічого не каже: запис без представлення — «Без назви».
-      presentation === shown?.key
-      ? shown && message("card.unnamed")
-      : presentation
+  const objectTitle = useSingularTitle(entry)
+  // Лише з `shown`: представлення схованого рядка дало б його ключ, а закритого
+  // вигляду — значення.
+  const recordName = useRecordName(entry, shown)
+  const name = creating ? message("card.new") : recordName
+  const withMovements =
+    posting !== undefined &&
+    id !== undefined &&
+    !creating &&
+    registers.length > 0
   return createElement(
     "div",
     {
@@ -1126,13 +1229,21 @@ export function CardScreen(props: {
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
     props.page ? createElement(BackToList, { object }) : null,
-    createElement(
-      "h1",
-      { id: headingId, className: "simetra-card__heading" },
-      createElement("span", { className: "simetra-card__object" }, objectTitle),
-      " ",
-      createElement("span", { className: "simetra-card__name" }, name)
-    ),
+    createElement(RecordHeading, {
+      id: headingId,
+      over: objectTitle,
+      name,
+      marks: createElement(RecordMarks, {
+        entry,
+        draft,
+        momentElsewhere: withMovements,
+      }),
+      menu: offersMenu({ entry, card, draft })
+        ? createElement(CardMenu, {
+            ...{ entry, draft, rowScope, onRun: acts.mark },
+          })
+        : null,
+    }),
     // Ім'я запису першим: у вузькій вкладці видно лише початок.
     props.page
       ? createElement(
@@ -1153,7 +1264,8 @@ export function CardScreen(props: {
         rowScope,
         posting,
         refusal: atField || refusedSections.length > 0 ? undefined : error,
-        refusedSections: refusedSections.map((s) =>
+        sections: shownSections.map(({ section }) => section),
+        refusedSections: refusedSections.map(({ section: s }) =>
           title(`catalog.${object}.${s.name}`, s.title, s.name)
         ),
         inputLost,
@@ -1185,14 +1297,22 @@ export function CardScreen(props: {
       : null,
     !withFields
       ? null
-      : createElement(
-          "div",
-          { "data-region": "card-header", className: "simetra-card__fields" },
-          ...fields.map((column) =>
+      : createElement(FormBody, {
+          object,
+          entry,
+          layout,
+          open,
+          marks,
+          onOpen: setOpen,
+          movements: withMovements
+            ? createElement(Movements, { registers, object, id, draft })
+            : null,
+          field: (name) =>
             createElement(Field, {
-              key: column.name,
+              key: name,
               object,
-              column,
+              id,
+              column: columnOf(name),
               shown,
               card,
               draft,
@@ -1200,57 +1320,58 @@ export function CardScreen(props: {
               rowScope,
               refsReading,
               posting,
+            }),
+          table: (name, columns, alone) => {
+            const section = entry.tabularSections.find((s) => s.name === name)!
+            const lines = entryLines(section, { draft, card, posting })
+            if (lines !== undefined)
+              // Місця сталі: таблиця введених рядків конфлікту не помічає й
+              // фокуса не губить.
+              return createElement(
+                Fragment,
+                { key: name },
+                createElement(LinesTable, {
+                  object,
+                  section,
+                  columns,
+                  alone,
+                  shown: lines,
+                  decision:
+                    lines.choice === undefined
+                      ? null
+                      : createElement(LinesChoiceBar, {
+                          ...{ object, section, choice: lines.choice },
+                          transfer: acts.transfer,
+                          dropped: lines.server?.read
+                            ? lines.server.differences.serverOnly.length
+                            : 0,
+                        }),
+                  refusalLead: refusalLead(lines.error, draft),
+                  rowScope,
+                  header: draft.values,
+                  change,
+                }),
+                lines.server === undefined
+                  ? null
+                  : createElement(ServerLinesTable, {
+                      ...{ object, section, columns, rowScope },
+                      server: lines.server,
+                    })
+              )
+            // Кінцева форма рядків не показує: читати їх не можна.
+            if (creating) return null
+            return createElement(Section, {
+              key: name,
+              object,
+              section,
+              columns,
+              alone,
+              data: card.tabularSections[name],
+              card,
+              rowScope,
             })
-          )
-        ),
-    !withFields
-      ? null
-      : entry.tabularSections.map((section) => {
-          const lines = entryLines(section, { draft, card, posting })
-          if (lines !== undefined)
-            // Місця сталі: таблиця введених рядків конфлікту не помічає й
-            // фокуса не губить.
-            return createElement(
-              Fragment,
-              { key: section.name },
-              createElement(LinesTable, {
-                object,
-                section,
-                shown: lines,
-                decision:
-                  lines.choice === undefined
-                    ? null
-                    : createElement(LinesChoiceBar, {
-                        ...{ object, section, choice: lines.choice },
-                        transfer: acts.transfer,
-                        dropped: lines.server?.read
-                          ? lines.server.differences.serverOnly.length
-                          : 0,
-                      }),
-                refusalLead: refusalLead(lines.error, draft),
-                rowScope,
-                change,
-              }),
-              lines.server === undefined
-                ? null
-                : createElement(ServerLinesTable, {
-                    ...{ object, section, server: lines.server, rowScope },
-                  })
-            )
-          // Кінцева форма рядків не показує: читати їх не можна.
-          if (creating) return null
-          return createElement(Section, {
-            key: section.name,
-            object,
-            section,
-            data: card.tabularSections[section.name],
-            card,
-            rowScope,
-          })
+          },
         }),
-    posting === undefined || id === undefined || !withFields
-      ? null
-      : createElement(Movements, { object, id, draft }),
     question.asking
       ? createElement(QuestionDialog, {
           about: "exit",
