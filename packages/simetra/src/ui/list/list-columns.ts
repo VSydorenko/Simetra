@@ -17,10 +17,10 @@ import { headerColumns, type FieldColumn } from "../fields/columns"
 
 /** Колонки за id реквізитів, у їхньому порядку; невідомий id пропущено. */
 function byIds(
-  entry: CatalogEntry,
+  columns: readonly FieldColumn[],
   ids: readonly string[]
 ): readonly FieldColumn[] {
-  const known = new Map(headerColumns(entry).map((c) => [c.attribute.id, c]))
+  const known = new Map(columns.map((c) => [c.attribute.id, c]))
   return ids.flatMap((id) => known.get(id) ?? [])
 }
 
@@ -58,7 +58,10 @@ export function usualColumns(
   entry: CatalogEntry,
   presentation: CatalogInterfaceObject | undefined
 ): readonly FieldColumn[] {
-  const declared = byIds(entry, presentation?.list?.columns ?? [])
+  const declared = byIds(
+    headerColumns(entry),
+    presentation?.list?.columns ?? []
+  )
   if (declared.length > 0) return declared
   const available = availableColumns(entry, presentation)
   const flags = recordFlags(entry).map(({ attribute }) => attribute)
@@ -78,7 +81,9 @@ export function declaredOrder(
   const order = (presentation?.list?.sort ?? []).flatMap(
     ({ attribute, direction }) => {
       const name =
-        attribute === keyId ? entry.keyName : byIds(entry, [attribute])[0]?.name
+        attribute === keyId
+          ? entry.keyName
+          : byIds(headerColumns(entry), [attribute])[0]?.name
       return name === undefined ? [] : [{ attribute: name, direction }]
     }
   )
@@ -87,7 +92,7 @@ export function declaredOrder(
 
 /**
  * The columns a person chose, in their order, and the ids this build does not
- * know: a gone attribute is not shown and not forgotten. None of them known —
+ * offer: a gone attribute is not shown and not forgotten. None of them known —
  * the usual columns.
  */
 export function chosenColumns(
@@ -98,7 +103,8 @@ export function chosenColumns(
   readonly shown: readonly FieldColumn[]
   readonly unknown: readonly string[]
 } {
-  const shown = byIds(entry, ids)
+  // Колонку, якої застосунок більше не пропонує, людина б і не вимкнула.
+  const shown = byIds(availableColumns(entry, presentation), ids)
   const known = new Set(shown.map(({ attribute }) => attribute.id))
   return {
     shown: shown.length > 0 ? shown : usualColumns(entry, presentation),

@@ -915,6 +915,12 @@
     min-height: var(--spacing-control-md);
   }
 
+  .simetra-columns__hint {
+    margin: 0;
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+  }
+
   .simetra-columns__title {
     flex: 1;
     min-width: 0;

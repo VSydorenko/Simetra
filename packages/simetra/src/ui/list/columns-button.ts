@@ -5,6 +5,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactElement,
 } from "react"
 import { useCan } from "simetra/data/react"
@@ -29,6 +30,8 @@ export interface ColumnsButtonProps {
   edit: ListChoice["edit"]
   /** The id of the text that says why the button is disabled. */
   reasonId: string
+  /** Whether the list shows two columns only, one under the other. */
+  isNarrow(): boolean
 }
 
 /** «Columns» of a list; absent when the person may not keep a choice. */
@@ -67,6 +70,7 @@ function ColumnsForm({
   shown,
   titleOf,
   edit,
+  isNarrow,
 }: ColumnsButtonProps & {
   edit: NonNullable<ListChoice["edit"]>
 }): ReactElement {
@@ -83,24 +87,29 @@ function ColumnsForm({
     shown.some(({ name }) => name === column.name)
   const rows = [...shown, ...available.filter((column) => !isShown(column))]
   const list = useRef<HTMLUListElement | null>(null)
-  // Рядок переїжджає разом із кнопкою, і браузер забирає в неї фокус.
-  const moved = useRef<{ name: string; by: number } | undefined>(undefined)
+  // Рядок переїжджає разом із тим, що в ньому натиснуто, і браузер забирає
+  // фокус: вертаємо його на той самий елемент рядка.
+  const moved = useRef<{ name: string; part: string } | undefined>(undefined)
+  // Форма стоїть у порталі, і запит контейнера списку її не бачить: ширину
+  // питаємо в самого списку, коли форму відкрито.
+  const [narrow] = useState(isNarrow)
   useLayoutEffect(() => {
     const last = moved.current
     if (last === undefined) return
     moved.current = undefined
-    const buttons = [
-      ...(list.current?.querySelectorAll<HTMLElement>("[data-column]") ?? []),
-    ]
+    ;[...(list.current?.querySelectorAll<HTMLElement>("[data-column]") ?? [])]
       .find((row) => row.dataset.column === last.name)
-      ?.querySelectorAll<HTMLButtonElement>("button")
-    buttons?.[last.by < 0 ? 0 : 1]?.focus()
+      ?.querySelector<HTMLElement>(last.part)
+      ?.focus()
   })
   const move = (at: number, by: number) => {
     const next = [...shown]
     const [column] = next.splice(at, 1)
     next.splice(at + by, 0, column!)
-    moved.current = { name: column!.name, by }
+    moved.current = {
+      name: column!.name,
+      part: `[data-move="${by < 0 ? "up" : "down"}"]`,
+    }
     edit.show(next)
   }
 
@@ -119,6 +128,7 @@ function ColumnsForm({
             Button,
             {
               variant: "ghost",
+              "data-move": by < 0 ? "up" : "down",
               disabled: at + by < 0 || at + by >= shown.length,
               onClick: () => move(at, by),
             },
@@ -141,12 +151,14 @@ function ColumnsForm({
             checked: on,
             // Порожній список себе не пояснює: остання колонка лишається.
             disabled: on && shown.length === 1,
-            onChange: () =>
+            onChange: () => {
+              moved.current = { name: column.name, part: "input" }
               edit.show(
                 on
                   ? shown.filter(({ name }) => name !== column.name)
                   : [...shown, column]
-              ),
+              )
+            },
           }),
           createElement(
             "label",
@@ -158,6 +170,13 @@ function ColumnsForm({
         )
       })
     ),
+    narrow
+      ? createElement(
+          "p",
+          { className: "simetra-columns__hint" },
+          message("columns.narrow")
+        )
+      : null,
     createElement(Button, { onClick: edit.reset }, message("columns.usual"))
   )
 }

@@ -833,6 +833,11 @@ function ListScreen(
             titleOf,
             edit: chosen.edit,
             reasonId,
+            // Вузький список шапки не має: інших ознак ширини тут не треба.
+            isNarrow: () => {
+              const head = grid.current?.querySelector(".simetra-list__head")
+              return head != null && getComputedStyle(head).display === "none"
+            },
           })
         : null,
       create: createElement(CreateButton, { object, entry }),

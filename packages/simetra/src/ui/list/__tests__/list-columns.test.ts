@@ -139,6 +139,8 @@ describe("columns of a list", () => {
       ["comment", "created_at"],
       [uuid(9)],
     ])
+    // `secret` застосунок більше не пропонує: вимкнути її не було б де.
+    expect(choose(uuid(2), uuid(1))).toEqual([["comment"], [uuid(2)]])
     // Жодної відомої — типові, а не порожній список.
     expect(choose(uuid(9))).toEqual([
       ["number", "is_posted", "is_published", "comment"],
