@@ -174,7 +174,7 @@ export function Movements(props: {
       : createElement(
           "div",
           { id: contentId, className: "simetra-card__movements" },
-          draft.edited.size === 0
+          !draft.unsent
             ? null
             : createElement(
                 "p",
