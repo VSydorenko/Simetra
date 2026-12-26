@@ -3,7 +3,10 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import type { RouterHistory } from "@tanstack/react-router"
 import { createElement, useSyncExternalStore } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { DataRuntimeProvider } from "simetra/data/react"
 import { standardElementId } from "simetra/model"
+import { NavigationProvider } from "simetra/ui"
+import { en } from "simetra/ui/model"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import {
@@ -26,6 +29,7 @@ import {
 import {
   catalogEntry,
   catalogEntryAttribute,
+  catalogEntrySection,
 } from "../../model/runtime/__tests__/entries"
 import {
   askedQuestion as question,
@@ -33,6 +37,13 @@ import {
   pressEscape,
   settleFocus,
 } from "../../ui/__tests__/dialog.support"
+import {
+  CLIENT,
+  CLIENT_ID,
+  client,
+  reference,
+} from "../../ui/__tests__/ref-targets"
+import { NewCardWindow } from "../../ui/card/new-card-window"
 import {
   OBJECT,
   documentsCatalog,
@@ -565,7 +576,7 @@ describe("сторож виходу на справжньому роутері",
    * `signedInOnly` — застосунок без сесії картки не малює.
    */
   async function onCard(signedInOnly = false) {
-    const made = harness()
+    const made = harness({ create: true })
     const { app, holder } = made
     const history = browserHistory("/a")
     histories.push(history)
@@ -579,7 +590,7 @@ describe("сторож виходу на справжньому роутері",
       )
         ? createElement(card.component)
         : createElement("p", { "data-screen": "signed-out" })
-    const { router, element } = memoryRouter({
+    const { router, navigation, element } = memoryRouter({
       app,
       data: holder,
       history,
@@ -597,7 +608,27 @@ describe("сторож виходу на справжньому роутері",
     })
     const { container } = render(element)
     await drain()
-    const o = { ...made, router, history, container, blocks }
+    /** The window of a new record over the card, under the same adapter. */
+    const over = (onClose: () => void) =>
+      createElement(
+        app.Provider,
+        null,
+        createElement(
+          DataRuntimeProvider,
+          { holder },
+          createElement(
+            NavigationProvider,
+            { adapter: navigation },
+            createElement(NewCardWindow, {
+              object: TASK,
+              scope: S,
+              onCreated: () => {},
+              onClose,
+            })
+          )
+        )
+      )
+    const o = { ...made, router, history, container, blocks, over }
     for (const to of ["/b", CARD, "/z"]) await go(o, to)
     await back()
     expect(where(o)).toEqual(at(CARD, 2))
@@ -1038,6 +1069,87 @@ describe("сторож виходу на справжньому роутері",
     expect(question()).not.toBeNull()
   })
 
+  describe("над карткою стоїть вікно нового запису", () => {
+    const inWindow = () =>
+      document.querySelector<HTMLInputElement>(
+        '[role="dialog"] input[data-field="title"]'
+      )
+    /** Правка в картці, над нею вікно з набраним. */
+    async function both() {
+      const o = await onCard()
+      type(o, "mine")
+      const { unmount } = render(o.over(() => {}))
+      await drain()
+      act(
+        () =>
+          void fireEvent.change(inWindow()!, { target: { value: "in window" } })
+      )
+      return { ...o, closeWindow: () => act(unmount) }
+    }
+    const EXITS: [
+      string,
+      (o: OnCard) => Promise<void>,
+      ReturnType<typeof at>,
+    ][] = [
+      ["посилання", link, at("/o", 3)],
+      ["«Назад»", back, at("/b", 1)],
+      ["«Вперед»", forward, at("/z", 3)],
+    ]
+
+    it.each(EXITS)(
+      "%s: питає вікно, тоді картка; «Лишитися» береже обох",
+      async (_, exit, target) => {
+        const o = await both()
+        for (let times = 0; times < 2; times++) {
+          await exit(o)
+          expect(question()?.textContent).toContain("Task: New record")
+          await press(o, "Leave")
+          // Друге питання — вже картки: вікно свою відповідь дало.
+          expect(question()?.textContent).toContain("Task: Untitled")
+          expect(where(o)).toEqual(at(CARD, 2))
+          await press(o, "Stay")
+          expect(question()).toBeNull()
+          expect(where(o)).toEqual(at(CARD, 2))
+          expect(title(o).value).toBe("mine")
+          expect(inWindow()?.value).toBe("in window")
+        }
+        await exit(o)
+        await press(o, "Leave")
+        await press(o, "Leave")
+        expect(where(o)).toEqual(target)
+      }
+    )
+
+    it("перше питання — вікна: власник його закрив, і питання немає", async () => {
+      const o = await both()
+      await link(o)
+      expect(question()).not.toBeNull()
+      o.closeWindow()
+      await drain()
+      expect(question()).toBeNull()
+      expect(where(o)).toEqual(at(CARD, 2))
+      expect(title(o).value).toBe("mine")
+    })
+
+    it("рантайм закрито за другого питання — лише вхід", async () => {
+      const o = await both()
+      await link(o)
+      await press(o, "Leave")
+      expect(question()).not.toBeNull()
+      await unscheduled(() => {
+        o.holder.replace(undefined, "signed-out")
+        // Шаблон після кінця сесії веде на вхід саме так, повз сторожів.
+        void o.router.navigate({
+          to: "/login",
+          replace: true,
+          ignoreBlocker: true,
+        })
+      })
+      await drain()
+      expect(where(o)).toEqual(at("/login", 2))
+    })
+  })
+
   it("reloadDocument — питання є, «Вийти» лише закриває його", async () => {
     const o = await onCard()
     type(o, "mine")
@@ -1157,8 +1269,15 @@ describe("entityCardRoute — targets of the references", () => {
 
 describe("entityNewRoute", () => {
   /** Список, новий запис і картка над історією вікна. */
-  async function opened(withNew = true, withCard = true) {
-    const { app, fake, runtime, wire, holder } = harness({ create: true })
+  async function opened(
+    withNew = true,
+    withCard = true,
+    objects: typeof OBJECTS = OBJECTS
+  ) {
+    const { app, fake, runtime, wire, holder } = harness({
+      create: true,
+      objects,
+    })
     // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
     const served = fake.server.run.bind(fake.server)
     fake.server.run = (request) => {
@@ -1186,6 +1305,14 @@ describe("entityNewRoute", () => {
         ...(withCard
           ? [route(root, "/tasks/$id", entityCardRoute(entity))]
           : []),
+        // Ціль посилання: «Створити» поле дає лише з маршрутом нового.
+        ...objects
+          .filter(({ name }) => name === "Client")
+          .map(({ kind, name }) => app.object({ kind, name } as never))
+          .flatMap((target) => [
+            route(root, "/clients/new", entityNewRoute(target)),
+            route(root, "/clients/$id", entityCardRoute(target)),
+          ]),
       ],
     })
     await router.load()
@@ -1347,6 +1474,211 @@ describe("entityNewRoute", () => {
       o.history.destroy()
     }
   )
+
+  describe("a field of a new record while it is being saved", () => {
+    const ACTIONS: string[] = [en["ref.pickFromList"], en["action.create"]]
+    const offered = () =>
+      [...document.querySelectorAll('[role="option"]')].map(
+        (option) => option.textContent
+      )
+    const windows = () => document.querySelectorAll('[role="dialog"]').length
+
+    /** A new record with a line; the header and the line refer to a client. */
+    async function creating() {
+      const toClient = () => reference("client", CLIENT_ID)
+      const o = await opened(true, true, [
+        {
+          ...taskEntry,
+          attributes: [...taskEntry.attributes, toClient()],
+          tabularSections: [catalogEntrySection({ attributes: [toClient()] })],
+        },
+        ...OBJECTS.slice(1),
+        client({ rights: undefined }),
+      ])
+      o.fake.insert(CLIENT, { ref: key(11), title: "Alpha" })
+      act(() => void fireEvent.click(o.button(/^Create$/)!))
+      await flush()
+      act(
+        () =>
+          void fireEvent.click(
+            o.container.querySelector('[data-do="addLine"]')!
+          )
+      )
+      const title = () =>
+        o.container.querySelector<HTMLInputElement>('[data-field="title"]')!
+      fireEvent.change(title(), { target: { value: "first" } })
+      const fields = () => [
+        ...o.container.querySelectorAll<HTMLInputElement>(
+          'input[data-field="client"]'
+        ),
+      ]
+      expect(fields()).toHaveLength(2)
+      return {
+        ...o,
+        title,
+        save: async () => {
+          act(() => void fireEvent.click(o.button(/^Save$/)!))
+          await flush()
+        },
+        /** Opens the list of every field in turn; what each one offers. */
+        lists: async () => {
+          const seen: (string | null)[][] = []
+          for (const input of fields()) {
+            act(() => input.focus())
+            act(() => void fireEvent.keyDown(input, { key: "ArrowDown" }))
+            await flush()
+            seen.push(offered())
+            act(() => void fireEvent.keyDown(input, { key: "Escape" }))
+            await flush()
+          }
+          return seen
+        },
+        /** Opens the list of the header field and leaves it open. */
+        list: async () => {
+          act(() => fields()[0]!.focus())
+          act(() => void fireEvent.keyDown(fields()[0]!, { key: "ArrowDown" }))
+          await flush()
+        },
+        /** The press on «Create» of the open list, when the list has it. */
+        pressCreate: async () => {
+          const item = [...document.querySelectorAll('[role="option"]')].find(
+            ({ textContent }) => textContent === en["action.create"]
+          )
+          if (item !== undefined) act(() => void fireEvent.click(item))
+          await flush()
+        },
+        creates: () =>
+          o.wire.calls.filter(({ request }) => request.type === "run").length,
+      }
+    }
+
+    /** The preloads of the saved card wait until `arrive`. */
+    function slowCard(o: Awaited<ReturnType<typeof creating>>) {
+      let arrive = () => {}
+      const loading = new Promise<void>((resolve) => (arrive = resolve))
+      const preload = o.runtime.preload.bind(o.runtime)
+      const held = vi
+        .spyOn(o.runtime, "preload")
+        .mockImplementation(async (spec) => {
+          await loading
+          return preload(spec)
+        })
+      return { held, arrive: () => arrive() }
+    }
+
+    it("offers no window while the write is in flight and while the card loads; the page then changes", async () => {
+      const o = await creating()
+      const both = [
+        ["Alpha", ...ACTIONS],
+        ["Alpha", ...ACTIONS],
+      ]
+      expect(await o.lists()).toEqual(both)
+      const card = slowCard(o)
+      o.wire.hold = true
+      // Перелік, відкритий до збереження, дій теж не лишає.
+      await o.list()
+      expect(offered()).toEqual(["Alpha", ...ACTIONS])
+      await o.save()
+      expect(o.creates()).toBe(1)
+      expect(offered()).toEqual(["Alpha"])
+      // Рядків ТЧ до прочитаного запису не правлять: лишається поле шапки.
+      expect(await o.lists()).toEqual([["Alpha"]])
+      o.wire.hold = false
+      await act(async () => o.wire.release())
+      await flush()
+      expect(card.held).toHaveBeenCalled()
+      expect(o.at().pathname).toBe("/tasks/new")
+      expect(await o.lists()).toEqual([["Alpha"], ["Alpha"]])
+      card.arrive()
+      await flush()
+      await flush()
+      expect(o.at().pathname).toMatch(/^\/tasks\/[0-9a-f-]{36}$/)
+      o.history.destroy()
+    })
+
+    it("offers no window while the created row is being read", async () => {
+      const o = await creating()
+      o.fake.hold = (read) => read.object === TASK
+      await o.save()
+      expect(o.creates()).toBe(1)
+      expect(o.fake.pending.length).toBeGreaterThan(0)
+      expect(await o.lists()).toEqual([["Alpha"]])
+      o.history.destroy()
+    })
+
+    it.each(["the write is in flight", "the card loads"])(
+      "the presses that open «Create» open and create nothing while %s",
+      async (when) => {
+        const o = await creating()
+        const card = slowCard(o)
+        o.wire.hold = when === "the write is in flight"
+        await o.save()
+        expect(o.at().pathname).toBe("/tasks/new")
+        await o.list()
+        await o.pressCreate()
+        expect(windows()).toBe(0)
+        o.wire.hold = false
+        await act(async () => o.wire.release())
+        card.arrive()
+        await flush()
+        await flush()
+        expect(windows()).toBe(0)
+        expect(question()).toBeNull()
+        expect(o.creates()).toBe(1)
+        o.history.destroy()
+      }
+    )
+
+    it("a letter typed during the save keeps the form: a window works again, until the next save", async () => {
+      const o = await creating()
+      o.wire.hold = true
+      await o.save()
+      fireEvent.change(o.title(), { target: { value: "second" } })
+      o.wire.hold = false
+      await act(async () => o.wire.release())
+      await flush()
+      await flush()
+      expect(o.at().pathname).toBe("/tasks/new")
+      expect((await o.lists())[0]).toEqual(["Alpha", ...ACTIONS])
+      await o.list()
+      await o.pressCreate()
+      expect(windows()).toBe(1)
+      act(pressEscape)
+      await flush()
+      expect(windows()).toBe(0)
+      expect(o.title().value).toBe("second")
+      // Наступне збереження міняє сторінку так само, як перше.
+      o.wire.hold = true
+      await o.save()
+      expect(o.creates()).toBe(2)
+      expect((await o.lists())[0]).toEqual(["Alpha"])
+      o.wire.hold = false
+      await act(async () => o.wire.release())
+      await flush()
+      await flush()
+      expect(o.at().pathname).toMatch(/^\/tasks\/[0-9a-f-]{36}$/)
+      o.history.destroy()
+    })
+
+    it("offers no window while the fate of the next save is unknown", async () => {
+      const o = await creating()
+      o.wire.hold = true
+      await o.save()
+      fireEvent.change(o.title(), { target: { value: "second" } })
+      o.wire.hold = false
+      await act(async () => o.wire.release())
+      await flush()
+      await flush()
+      expect((await o.lists())[0]).toEqual(["Alpha", ...ACTIONS])
+      o.fake.afterWrite = "unknown"
+      o.fake.hold = (read) => read.object === TASK
+      await o.save()
+      expect(o.at().pathname).toBe("/tasks/new")
+      expect(o.container.querySelector('[data-state="unknown"]')).not.toBeNull()
+      expect((await o.lists())[0]).toEqual(["Alpha"])
+      o.history.destroy()
+    })
+  })
 
   it("a route of a new record without a card route names the missing route at once, not after the save", async () => {
     vi.spyOn(console, "error").mockReturnValue()

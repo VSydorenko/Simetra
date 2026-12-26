@@ -12,6 +12,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import { isEditableType } from "../field"
 import {
+  newTargetValues,
   pickableTarget,
   refQuery,
   refRowTest,
@@ -214,6 +215,23 @@ describe("refQuery: повний код", () => {
       ...over,
     })
   const text = withCode({ type: "String", maxLength: 5 })
+  const document = (presentation: string) =>
+    target({
+      ...unscoped,
+      attributes: [
+        catalogEntryAttribute({
+          name: "label",
+          column: "label",
+          maxLength: 10,
+        }),
+        catalogEntryAttribute({
+          id: `${TARGET_ID}#number`,
+          ...{ name: "doc_number", column: "doc_number", maxLength: 11 },
+        }),
+      ],
+      presentation: { attribute: presentation },
+      search: { fields: ["label", "doc_number"], mode: "contains" },
+    })
   const starts = (value: string, attribute = "label") => ({
     ...{ attribute, op: "startsWith", value },
   })
@@ -263,6 +281,33 @@ describe("refQuery: повний код", () => {
       withCode({ type: "Integer", maxLength: undefined }),
       "A-7",
       starts("A-7"),
+    ],
+    // Рівності за номером індекс не має: лише два початки.
+    [
+      "короткий номер документа",
+      document("doc_number"),
+      "123",
+      {
+        or: [starts("123", "doc_number"), starts("00000000123", "doc_number")],
+      },
+    ],
+    [
+      "повний номер — раз",
+      document("doc_number"),
+      "00000000123",
+      starts("00000000123", "doc_number"),
+    ],
+    [
+      "текст у номері",
+      document("doc_number"),
+      "ab",
+      starts("ab", "doc_number"),
+    ],
+    [
+      "документ, названий іншим полем: за номером не шукають",
+      document("label"),
+      "123",
+      starts("123"),
     ],
     // Поля пошуку оголошує застосунок: код поза ними не шукають.
     [
@@ -360,6 +405,19 @@ describe("запис, який правлять: choice і групи", () => {
     ...{ attribute: "is_folder", op: "eq", value },
   })
   const notSelf = { attribute: "ref", op: "ne", value: id(3) }
+
+  it("новий запис цілі дістає рівності умов і назву; «не сам запис» — ні", () => {
+    const record = { key: id(3), values: { client: A } }
+    expect(newTargetValues(own, folders, null, record, "New")).toEqual({
+      ...{ owner: A, is_folder: false, label: "New" },
+    })
+    expect(newTargetValues(parent, folders, null, record, "")).toEqual({
+      is_folder: true,
+    })
+    expect(newTargetValues(plain, same, inA, record, "New")).toEqual({
+      ...{ org: A, deletion_mark: false, label: "New" },
+    })
+  })
 
   // 1 і 2 — елементи клієнтів A і B, 3 і 4 — групи.
   const rows = [1, 2, 3, 4].map((n): RowView => ({

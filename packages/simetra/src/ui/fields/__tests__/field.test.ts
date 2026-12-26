@@ -27,6 +27,15 @@ const ENUM = [
   { name: "Open", label: "open" },
   { name: "Closed", label: "closed", title: { en: "Done" } },
 ]
+const TONED = [
+  {
+    name: "Won",
+    label: "won",
+    title: { en: "Deal" },
+    tone: "success" as const,
+  },
+  { name: "Lost", label: "lost" },
+]
 const PAIR = {
   typeColumn: "f_type",
   targets: [{ object: { kind: "Catalog" as const, name: "P" }, label: "p" }],
@@ -95,6 +104,25 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     expect(shown(attr(overrides), undefined, true)).toBe(
       "Unknown to this version, reload the page"
     )
+  })
+
+  it.each<[string, unknown, boolean, [string, string][]]>([
+    ["з тоном", "Won", false, [["Deal", "success"]]],
+    ["без тону", "Lost", false, []],
+    ["якого немає в каталозі", "Gone", false, []],
+    ["невідоме цій версії", "Won", true, []],
+    ["порожнє", null, false, []],
+  ])("крапка значення переліку: %s", (_, value, unknown, marks) => {
+    const attribute = attr({ type: "Ref", enumValues: TONED })
+    const { container } = render(
+      createElement(FieldView, { attribute, value, unknown })
+    )
+    expect(
+      [...container.querySelectorAll(".simetra-mark")].map((mark) => [
+        mark.textContent,
+        mark.getAttribute("data-tone"),
+      ])
+    ).toEqual(marks)
   })
 
   // Саме значення не каже, чи поле прочитано: новий запис теж дає `undefined`.
@@ -457,6 +485,13 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     const en = edit(attr({ type: "Ref", enumValues: ENUM }))
     await choose(en.container, "Done")
     expect(en.onChange).toHaveBeenCalledWith("Closed")
+  })
+
+  it("вибір значення переліку показує тон значення", () => {
+    const { container } = edit(attr({ type: "Ref", enumValues: TONED }), "Won")
+    const mark = control(container)!.querySelector(".simetra-mark")!
+    expect(mark.textContent).toBe("Deal")
+    expect(mark.getAttribute("data-tone")).toBe("success")
   })
 
   it("порожній вибір перерахування — null; невідоме збережене значення видно як є", async () => {

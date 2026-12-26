@@ -435,7 +435,7 @@ test.describe("a new record", () => {
     const page = await context.newPage()
     await page.goto(`${app.origin}/clients`)
     await page.waitForSelector("html[data-hydrated]")
-    await page.getByRole("button", { name: /^(Create|Створити)$/ }).click()
+    await page.locator('[data-action="create"]').click()
     await expect(page).toHaveURL(`${app.origin}/clients/new`)
     await expect(editor(page, "description")).toHaveValue("")
     return { context, page }

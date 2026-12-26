@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "98f19fc56e8301f8db706ade0819de6c01466c8b4c8a7f401105b01396c3e434",
+  "snapshotHash": "b5a3d96be865bdaf03e65a5634269b07f9f1bccf882c45515519a00776e5fa92",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -575,6 +575,49 @@
           "notNull": true,
           "insert": false,
           "update": false
+        },
+        {
+          "id": "bda63294-385a-4f49-85ff-abfb1a778952",
+          "name": "status",
+          "title": {
+            "uk": "Стан",
+            "en": "Status"
+          },
+          "column": "status",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "enumValues": [
+            {
+              "name": "Active",
+              "label": "active",
+              "title": {
+                "uk": "Активний",
+                "en": "Active"
+              },
+              "tone": "success"
+            },
+            {
+              "name": "Lead",
+              "label": "lead",
+              "title": {
+                "uk": "Потенційний",
+                "en": "Lead"
+              },
+              "tone": "warning"
+            },
+            {
+              "name": "Archived",
+              "label": "archived",
+              "title": {
+                "uk": "Неактивний",
+                "en": "Archived"
+              },
+              "tone": "neutral"
+            }
+          ],
+          "defaultValue": "Active"
         },
         {
           "id": "2762a523-c604-4bbd-9971-bc6cc3cda241",
@@ -3097,6 +3140,11 @@
                 },
                 {
                   "type": "field",
+                  "attribute": "bda63294-385a-4f49-85ff-abfb1a778952",
+                  "movable": true
+                },
+                {
+                  "type": "field",
                   "attribute": "2762a523-c604-4bbd-9971-bc6cc3cda241",
                   "movable": true
                 },
@@ -3147,6 +3195,7 @@
         "list": {
           "columns": [
             "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
+            "bda63294-385a-4f49-85ff-abfb1a778952",
             "2762a523-c604-4bbd-9971-bc6cc3cda241"
           ],
           "sort": [
@@ -3190,6 +3239,7 @@
           "attributes": [
             "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
             "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
+            "bda63294-385a-4f49-85ff-abfb1a778952",
             "2762a523-c604-4bbd-9971-bc6cc3cda241",
             "af2bb168-ee0c-4b1d-9729-d48ce691300c"
           ],

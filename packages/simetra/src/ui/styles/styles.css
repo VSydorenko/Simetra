@@ -931,6 +931,11 @@
   }
 
   .simetra-list__grid
+    [data-row-key]:has(> .simetra-list__row[aria-selected="true"]) {
+    background: var(--color-accent-soft);
+  }
+
+  .simetra-list__grid
     [data-row-key]:is([data-state="hidden"], [data-state="removed"]) {
     box-shadow: inset 3px 0 0 var(--color-text-faint);
   }
@@ -944,12 +949,15 @@
     box-shadow: inset 3px 0 0 var(--color-tone-amber);
   }
 
-  /* Тон стану, чию зміну не збережено, каже комірка (`stateTone`) */
-  .simetra-list__grid [data-row-key]:has([data-tone="warning"]) {
+  /* Тон стану, чию зміну не збережено, каже комірка (`stateTone`). Лише її
+     назва: `data-tone` має й крапка значення, а то дані, а не відмова */
+  .simetra-list__grid
+    [data-row-key]:has(.simetra-list__state-name[data-tone="warning"]) {
     box-shadow: inset 3px 0 0 var(--color-tone-amber);
   }
 
-  .simetra-list__grid [data-row-key]:has([data-tone="danger"]) {
+  .simetra-list__grid
+    [data-row-key]:has(.simetra-list__state-name[data-tone="danger"]) {
     box-shadow: inset 3px 0 0 var(--color-tone-red);
   }
 
@@ -1024,7 +1032,8 @@
     text-decoration: line-through;
   }
 
-  /* Стан запису: крапка й слово, тож тон не єдина ознака */
+  /* Стан запису чи значення переліку: крапка й слово, тож тон не єдина ознака.
+     Без правила нижче крапка нейтральна */
   .simetra-mark::before {
     display: inline-block;
     width: calc(var(--spacing) * 1.75);
@@ -1036,12 +1045,20 @@
     content: "";
   }
 
-  .simetra-mark[data-tone="green"]::before {
+  .simetra-mark[data-tone="success"]::before {
     background: var(--color-tone-green);
   }
 
-  .simetra-mark[data-tone="amber"]::before {
+  .simetra-mark[data-tone="warning"]::before {
     background: var(--color-tone-amber);
+  }
+
+  .simetra-mark[data-tone="danger"]::before {
+    background: var(--color-tone-red);
+  }
+
+  .simetra-mark[data-tone="info"]::before {
+    background: var(--color-tone-blue);
   }
 
   /* Лише у вузькому рядку: у широкому стан каже колонка */
@@ -1049,7 +1066,7 @@
     display: none;
   }
 
-  .simetra-list__marks > .simetra-mark {
+  .simetra-list__marks > * {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1157,7 +1174,7 @@
   }
 
   /*
-   * Вузький контейнер: назва, під нею друга колонка, стан праворуч. Змінні
+   * Вузький контейнер: назва, під нею друга лінія, стан праворуч. Змінні
    * ставлять вкладені елементи, бо запит контейнера не змінює його самого.
    */
   @container simetra-list (max-width: 619px) {
@@ -1293,12 +1310,12 @@
       text-align: start;
     }
 
-    .simetra-list__row > .simetra-list__cell:nth-child(2) {
+    .simetra-list__row > .simetra-list__cell[data-line="2"] {
       color: var(--color-text-secondary);
       font-size: var(--text-sm);
     }
 
-    .simetra-list__row > .simetra-list__cell:nth-child(n + 3) {
+    .simetra-list__row > .simetra-list__cell:not([data-line]) {
       display: none;
     }
 
@@ -2244,6 +2261,152 @@
     overflow: hidden;
   }
 
+  /* Палітра: рядок вводу не рухається, хоч скільки знайдено; руху немає */
+  .simetra-dialog--top {
+    display: flex;
+    flex-direction: column;
+    inset: 9vh 0 auto;
+    margin-inline: auto;
+    width: min(calc(var(--spacing) * 160), calc(100% - var(--spacing) * 10));
+    max-height: 82vh;
+    overflow: hidden;
+  }
+
+  .simetra-dialog--top,
+  .simetra-dialog__backdrop:has(~ .simetra-dialog--top) {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .simetra-command__head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .simetra-command__input {
+    flex: 1;
+    box-sizing: border-box;
+    min-width: 0;
+    height: calc(var(--spacing) * 12);
+    padding: 0 calc(var(--spacing) * 4);
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    font-size: var(--text-md);
+  }
+
+  .simetra-command__input::placeholder {
+    color: var(--color-text-tertiary);
+  }
+
+  .simetra-command__close {
+    display: none;
+  }
+
+  .simetra-command__body {
+    min-height: 0;
+    max-height: calc(var(--spacing) * 105);
+    overflow-y: auto;
+    padding: calc(var(--spacing) * 1.5);
+  }
+
+  .simetra-command__group {
+    margin-top: var(--spacing);
+    padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
+    color: var(--color-text-tertiary);
+    font-size: var(--text-2xs);
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: var(--tracking-caps);
+    text-transform: uppercase;
+  }
+
+  .simetra-command__line {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2.5);
+    box-sizing: border-box;
+    min-height: calc(var(--spacing) * 9.5);
+    padding: var(--spacing) calc(var(--spacing) * 2.5);
+    border-radius: var(--radius-md);
+    outline: 0;
+    cursor: default;
+    user-select: none;
+  }
+
+  .simetra-command__line[data-highlighted] {
+    background: var(--color-accent-soft);
+  }
+
+  .simetra-command__line[aria-disabled="true"] {
+    color: var(--color-text-tertiary);
+  }
+
+  .simetra-command__line > svg {
+    flex: none;
+    color: var(--color-text-faint);
+  }
+
+  .simetra-command__title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .simetra-command__note {
+    flex-shrink: 0;
+    max-width: 50%;
+    overflow: hidden;
+    color: var(--color-text-tertiary);
+    font-size: var(--text-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .simetra-command__status:not(:empty) {
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5);
+    color: var(--color-text-secondary);
+  }
+
+  @media (max-width: 760px) {
+    .simetra-dialog--top {
+      inset: 0;
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      max-height: none;
+      border-radius: 0;
+    }
+
+    .simetra-command__close {
+      display: block;
+      padding-inline-end: calc(var(--spacing) * 2);
+    }
+
+    .simetra-command__input {
+      font-size: var(--text-input);
+    }
+
+    .simetra-command__body {
+      max-height: none;
+    }
+
+    .simetra-command__line {
+      min-height: var(--spacing-control-lg);
+    }
+
+    /* Ім'я списку стоїть у кінці рядка: обрізане, воно нічого не каже */
+    .simetra-command__title {
+      white-space: normal;
+    }
+  }
+
   .simetra-dialog__backdrop {
     position: fixed;
     inset: 0;
@@ -2292,8 +2455,23 @@
     overflow: auto;
   }
 
+  /*
+   * Список у вікні дістає висоту самого вікна: рядки йдуть до його низу, а
+   * прокрутка лишається одна.
+   */
+  .simetra-dialog--window:has(> .simetra-dialog__body > .simetra-list--page) {
+    height: 100%;
+  }
+
+  .simetra-dialog__body:has(> .simetra-list--page) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+  }
+
   /* Відступ згори вже дала шапка вікна */
-  .simetra-dialog__body :is(.simetra-card__heading, .simetra-card__head) {
+  .simetra-dialog__body
+    :is(.simetra-card__heading, .simetra-card__head, .simetra-list__top) {
     padding-top: 0;
   }
 
@@ -2306,6 +2484,13 @@
   .simetra-dialog__text {
     margin: 0;
     color: var(--color-text-secondary);
+  }
+
+  .simetra-dialog__subject {
+    display: block;
+    margin-bottom: var(--spacing);
+    color: var(--color-text);
+    overflow-wrap: anywhere;
   }
 
   .simetra-dialog__actions {
@@ -2453,6 +2638,20 @@
 
   .simetra-menu__item[data-disabled] {
     color: var(--color-text-tertiary);
+  }
+
+  .simetra-menu__item > svg {
+    flex: none;
+    color: var(--color-text-faint);
+  }
+
+  .simetra-menu__noted {
+    display: grid;
+    min-width: 0;
+  }
+
+  .simetra-menu__note {
+    font-size: var(--text-xs);
   }
 
   /*
@@ -2711,6 +2910,84 @@
     white-space: nowrap;
   }
 
+  .simetra-frame-bar > :is(.simetra-frame-search, .simetra-button) {
+    flex: none;
+  }
+
+  .simetra-frame-search {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    box-sizing: border-box;
+    width: calc(var(--spacing) * 57.5);
+    height: calc(var(--spacing) * 7);
+    margin-inline-start: auto;
+    padding: 0 calc(var(--spacing) * 1.5) 0 calc(var(--spacing) * 2.25);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-sunken);
+    color: var(--color-text-tertiary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .simetra-frame-search:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .simetra-frame-search:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: var(--outline-focus-offset);
+  }
+
+  .simetra-frame-search__text {
+    flex: 1;
+    text-align: start;
+    white-space: nowrap;
+  }
+
+  .simetra-frame-search__key {
+    padding: 0 calc(var(--spacing) * 1.5);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-xs);
+    background: var(--color-surface);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+
+  /* Без пошуку край займає «Створити» */
+  .simetra-frame-bar__place + .simetra-button {
+    margin-inline-start: auto;
+  }
+
+  /* Місце сторінки важливіше за слова: тут лишаються самі іконки */
+  @media (max-width: 1000px) {
+    .simetra-frame-search {
+      justify-content: center;
+      width: var(--spacing-control-md);
+      height: var(--spacing-control-md);
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .simetra-frame-search__text {
+      position: absolute;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .simetra-frame-search__key {
+      display: none;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .simetra-create-menu__text {
+      display: none;
+    }
+  }
+
   .simetra-frame-bar__slash {
     color: var(--color-text-faint);
   }
@@ -2925,20 +3202,26 @@
 
   /* Портал стоїть поза контейнером картки, тож міряється екран */
   @media (max-width: 619.98px) {
-    .simetra-dialog--question {
-      inset: auto 0 0;
-      margin: 0;
-      width: 100%;
-      border-end-start-radius: 0;
-      border-end-end-radius: 0;
-    }
-
     .simetra-dialog--window {
       margin: 0;
       width: 100%;
       height: 100%;
       max-height: none;
       border-radius: 0;
+    }
+
+    /* Нижній аркуш: питання й вікно зі списком (вибір), а не з карткою */
+    .simetra-dialog--question,
+    .simetra-dialog--window:has(> .simetra-dialog__body > .simetra-list--page) {
+      inset: auto 0 0;
+      margin: 0;
+      width: 100%;
+      border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    }
+
+    /* Над аркушем вибору видно край сторінки, з якої його відкрито */
+    .simetra-dialog--window:has(> .simetra-dialog__body > .simetra-list--page) {
+      height: calc(100% - var(--spacing) * 10);
     }
   }
 }

@@ -16,7 +16,7 @@ import { send } from "./http"
 import { decodeResponse, encodePayload } from "./serialization"
 
 const catalog = clientCatalogSchema.parse(clientCatalogJson)
-const index = catalogIndex(
+export const index = catalogIndex(
   catalog.objects,
   catalog.registers,
   catalog.interface

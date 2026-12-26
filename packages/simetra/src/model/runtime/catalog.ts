@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { catalogRoleNameSchema } from "../schemas/catalog"
 import { elementIdSchema } from "../schemas/element-id"
+import { enumToneSchema } from "../schemas/enumeration"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataKindSchema } from "../schemas/metadata-kind"
 import { metadataRefSchema } from "../schemas/metadata-ref"
@@ -120,7 +121,7 @@ export const catalogEntryAttributeSchema = z.strictObject({
   identifier: z.literal(true).optional(),
   /**
    * Значення `Ref` на перерахування: логічне ім'я, мітка бази й назва для
-   * людини. Мітку бази інтерфейс не показує.
+   * людини. Мітку бази інтерфейс не показує. `tone` — тон крапки біля назви.
    */
   enumValues: z
     .array(
@@ -128,6 +129,7 @@ export const catalogEntryAttributeSchema = z.strictObject({
         name: z.string(),
         label: z.string(),
         title: localizedStringSchema.optional(),
+        tone: enumToneSchema.optional(),
       })
     )
     .optional(),
