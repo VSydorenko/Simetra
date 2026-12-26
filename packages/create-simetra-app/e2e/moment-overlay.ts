@@ -7,6 +7,13 @@ import { overlayTemplate } from "./template-overlay"
 /** Пояс проєкту накладки. */
 export const PROJECT_ZONE = "Europe/Kyiv"
 
+type Presentation = { list: { columns: string[] } }
+
+const withListColumn = (presentation: unknown, name: string) => {
+  const own = presentation as Presentation
+  return { ...own, list: { ...own.list, columns: [...own.list.columns, name] } }
+}
+
 /** Копія шаблону з реквізитом `Client.dueAt`; прибирає її `removeCopies`. */
 export const momentTemplate = (): Promise<string> =>
   overlayTemplate("moment", {
@@ -28,6 +35,8 @@ export const momentTemplate = (): Promise<string> =>
             type: "DateTime",
           },
         ],
+        // Колонки списку оголошено в метаданих: нового реквізиту там немає
+        presentation: withListColumn(client.presentation, "dueAt"),
       }))
     },
   })

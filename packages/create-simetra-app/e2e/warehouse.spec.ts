@@ -58,6 +58,9 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await page.getByRole("link", { name: "Goods receipts" }).click()
     await page.locator('[data-action="create"]').click()
     await expect(page).toHaveURL(`${app.origin}/goods-receipts/new`)
+    await expect(page).toHaveTitle(
+      "New record — Goods receipts — Template application"
+    )
 
     await enter(page, [
       ["Product 3", "3"],
@@ -66,6 +69,9 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect(page).toHaveURL(/\/goods-receipts\/[0-9a-f-]{36}$/)
 
+    await expect(page).toHaveTitle(
+      /^\d+ — Goods receipts — Template application$/
+    )
     const id = page.url().split("/").at(-1)!
     expect(
       await app.query(

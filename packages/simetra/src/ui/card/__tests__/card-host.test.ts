@@ -2657,7 +2657,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     const names = (o: Opened) =>
       [...o.c.querySelectorAll("h1, h2")].map((h) => h.textContent)
     // Представлення в записі каталогу немає, тож рядок називає його ключ.
-    expect(names(own)).toEqual([`Task ${en["card.unnamed"]}`, "lines"])
+    expect(names(own)).toEqual([`Task ${uk["card.unnamed"]}`, "lines"])
     expect(button(own.c, "action.save")).toBeUndefined()
     expect(own.c.textContent).toContain(uk["action.save"])
     cleanup()
@@ -2674,7 +2674,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(label(app, "title")).toBe("Тема")
     expect(label(app, "notes")).toBe("notes")
     expect(headers(app)).toContain("Штук")
-    expect(names(app)).toEqual([`Задача ${en["card.unnamed"]}`, "Рядки"])
+    expect(names(app)).toEqual([`Задача ${uk["card.unnamed"]}`, "Рядки"])
   })
 })
 
