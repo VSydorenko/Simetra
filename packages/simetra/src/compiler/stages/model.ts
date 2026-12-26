@@ -77,6 +77,7 @@ import { objectKey, type ParsedObject } from "./files"
 import { baseType, keyCodeFunctionName } from "../totals-names"
 import {
   derivedSearchColumn,
+  keyedSearchColumns,
   resolveSearch,
   searchFieldColumn,
 } from "../search-fields"
@@ -1470,15 +1471,17 @@ class SnapshotBuilder {
     object: ParsedObject
     table: PendingTable
   }): void {
+    const keyed = keyedSearchColumns(object, this.style)
     for (const field of resolveSearch(
       object,
       this.style,
       this.numberings.get(object.id ?? "")
     ).fields) {
-      if (!field.normalized) continue
+      if (!field.text) continue
       const column = searchFieldColumn(table.columns, field)
       if (column === undefined) continue
       const name = searchColumnName(column.name)
+      if (!field.normalized && !keyed.has(name)) continue
       this.sources
         .find((s) => s.schema === table.schema && s.name === table.name)
         ?.columns.push({ name })

@@ -27,6 +27,7 @@ export const clientCatalog = (): ClientCatalog => ({
   sortLanguage: "en-US",
   timezone: "UTC",
   defaultLocale: "en",
+  application: { name: "TestApp" },
   // Збігається з `serverHash` відповідей: збіг не викликає запиту `version`.
   snapshotHash: SERVER_HASH,
   objects: [catalogEntry()],

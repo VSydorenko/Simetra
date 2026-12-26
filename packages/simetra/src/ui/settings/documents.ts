@@ -3,7 +3,7 @@ import {
   encodeAttributeValue,
   judgeDocumentBody,
   sameFieldValue,
-  standardElementId,
+  standardAttribute,
   type CatalogEntryAttribute,
   type CatalogIndex,
   type CommandError,
@@ -40,10 +40,8 @@ export function documentFields(
     (e) => e.role === "personalVariants"
   )
   if (entry === undefined) return undefined
-  // За id, а не за іменем: ім'я реквізиту залежить від стилю проєкту.
   const standard = (logicalName: string) => {
-    const id = standardElementId(entry.id, { logicalName })
-    const attribute = entry.attributes.find((a) => a.id === id)
+    const attribute = standardAttribute(entry, logicalName)
     if (attribute === undefined)
       throw new Error(
         `The object of personal documents has no standard attribute "${logicalName}" in the client catalog. ` +

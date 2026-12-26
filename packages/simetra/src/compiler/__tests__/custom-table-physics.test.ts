@@ -367,6 +367,9 @@ describe("CustomTable physics round-trip", () => {
     // Далі шапка документа дістала `UNIQUE (id, posted)`, а рухи реєстратора —
     // `recorder_posted`, `rec_<мітка>`, відкладений FK і частковий індекс
     // (`docs/architecture/posting.md` «Інваріант реєстратора»).
+    // Далі поле пошуку під `contains`, яке не є головним представленням,
+    // втратило нормалізовану колонку й індекс (ADR-0097): у фікстурі це
+    // `description_search` таблиці `item`, решта знімка та сама.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -394,7 +397,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "34a5971f6d6f27f33d1e27a9fb9fb4345d51fc22c56668d1046d9d6ee3adc142"
+      "928150f0c569322b63ec52a43338f4448639edef0d2c686bb19485836ab80366"
     )
   })
 })

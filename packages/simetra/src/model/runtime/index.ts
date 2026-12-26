@@ -25,6 +25,7 @@ export {
 export * from "./client-catalog"
 export * from "./interface-catalog"
 export * from "./values"
+export * from "./standard-attribute"
 export * from "./moment"
 export * from "./zoned-time"
 export * from "./columns"

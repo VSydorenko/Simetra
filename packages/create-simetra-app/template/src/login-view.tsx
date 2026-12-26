@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router"
 import { useState, type FormEvent } from "react"
-import { Button, Notice, TextField } from "simetra/ui"
+import { Button, Notice, PageTitle, TextField } from "simetra/ui"
 import { HOME_PATH } from "./demo-config"
 import type { HostScope } from "./host-scope"
 import type { LoginMethods } from "./server/login-methods"
@@ -98,6 +98,7 @@ export function LoginView({
 
   return (
     <div data-region="login" className="app-page">
+      <PageTitle>{texts.signIn}</PageTitle>
       {!methods.password ? null : (
         <form
           data-method="password"

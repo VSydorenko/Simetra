@@ -83,7 +83,11 @@ export function simetraApp(
   catalog: ClientCatalog,
   { translate }: SimetraAppOptions = {}
 ): SimetraApp {
-  const index = catalogIndex(catalog.objects)
+  const index = catalogIndex(
+    catalog.objects,
+    catalog.registers,
+    catalog.interface
+  )
   const locale = catalog.defaultLocale
   const known = (ref: MetadataRef) => {
     const name = `${ref.kind}.${ref.name}`

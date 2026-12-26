@@ -30,26 +30,30 @@ interface Slot {
   height: string
 }
 
-/** Видима область списку: слоти, що її перетинають, відносно її верху. */
+/** Видима область рядків під липкою шапкою: слоти, що її перетинають. */
 function view(scroll: Locator) {
   return scroll.evaluate((node) => {
+    const head =
+      node.querySelector(".simetra-virtual__header")?.getBoundingClientRect()
+        .height ?? 0
     const box = node.getBoundingClientRect()
+    const top = box.top + head
     const slots = [...node.querySelectorAll<HTMLElement>("[data-index]")]
       .map((slot) => {
         const rect = slot.getBoundingClientRect()
         return {
           index: Number(slot.dataset.index),
           key: slot.dataset.rowKey ?? null,
-          top: rect.top - box.top,
-          bottom: rect.bottom - box.top,
+          top: rect.top - top,
+          bottom: rect.bottom - top,
           height: getComputedStyle(slot).height,
         }
       })
-      .filter((slot) => slot.bottom > 0.5 && slot.top < box.height - 0.5)
+      .filter((slot) => slot.bottom > 0.5 && slot.top < box.height - head - 0.5)
     return {
       scrollTop: node.scrollTop,
-      total: node.scrollHeight,
-      height: node.clientHeight,
+      total: node.scrollHeight - head,
+      height: node.clientHeight - head,
       slots,
     }
   })

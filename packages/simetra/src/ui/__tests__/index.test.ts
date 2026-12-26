@@ -58,6 +58,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "NewCardHostProps",
     "Notice",
     "NoticeProps",
+    "PageTitle",
     "PeriodPicker",
     "PeriodPickerProps",
     "RefusalText",

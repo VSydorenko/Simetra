@@ -2,7 +2,7 @@ import {
   encodeFilterValue,
   filterOperatorAllowed,
   scopeFieldOf,
-  standardElementId,
+  standardAttribute,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogIndex,
@@ -116,9 +116,7 @@ function narrowing(
   const scope = scopeCondition(attribute, target, rowScope)
   if (scope === "unknown") return undefined
   const conditions = scope === "free" ? [] : [scope]
-  // За id, а не за іменем: ім'я реквізиту залежить від стилю проєкту.
-  const markId = standardElementId(target.id, { logicalName: "deletionMark" })
-  const mark = target.attributes.find((a) => a.id === markId)
+  const mark = standardAttribute(target, "deletionMark")
   if (mark !== undefined) {
     conditions.push({ attribute: mark.name, op: "eq", value: false })
   }

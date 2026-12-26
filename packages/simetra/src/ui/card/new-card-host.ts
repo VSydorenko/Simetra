@@ -17,7 +17,7 @@ import {
 } from "simetra/data/react"
 import { scopeFieldOf, type CatalogEntry } from "simetra/model"
 import { draftOwner, type FormState } from "simetra/ui/model"
-import { useCatalogEntry, useCatalogIndex } from "../catalog"
+import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, rowScopeOf } from "../fields"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
@@ -33,6 +33,8 @@ import { useNewCardForm } from "./use-new-card-form"
 export interface NewCardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
   object: string
+  /** The host is the page: it names the browser tab too (`PageTitle`). An embedded host leaves the tab alone. */
+  page?: boolean
 }
 
 /**
@@ -46,7 +48,7 @@ export interface NewCardHostProps {
  * that belongs to a scope.
  */
 export function NewCardHost(props: NewCardHostProps): ReactElement {
-  const { object } = props
+  const { object, page } = props
   const entry = useCatalogEntry(object)
   const writer = useWriter()
   const { open, reason } = useCardReaders()
@@ -73,6 +75,7 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
     return createElement(NoForm, {
       entry,
       object,
+      page,
       status: reason === undefined ? "loading" : "purged",
       reason,
     })
@@ -80,6 +83,7 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
     return createElement(NoForm, {
       entry,
       object,
+      page,
       status: "ready",
       missing: selected.missing,
     })
@@ -87,12 +91,14 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
     return createElement(NoForm, {
       entry,
       object,
+      page,
       status: can === "denied" ? "ready" : "loading",
       denied: can === "denied",
     })
   return createElement(NewCard, {
     key: owner,
     object,
+    page,
     entry,
     scope: chosen,
     selected: selected.scope,
@@ -104,6 +110,7 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
 /** The place of the form while there is none, with the reason. */
 function NoForm(props: {
   object: string
+  page: boolean | undefined
   entry: CatalogEntry
   status: "loading" | "ready" | "purged"
   reason?: CardReaders["reason"]
@@ -113,6 +120,7 @@ function NoForm(props: {
 }): ReactElement {
   const { object, entry, status, reason, denied, missing } = props
   const { message, title } = useTexts()
+  const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
   const headingId = useId()
   return createElement(
     "div",
@@ -128,8 +136,9 @@ function NoForm(props: {
     createElement(
       "h1",
       { id: headingId, className: "simetra-card__heading" },
-      title(`catalog.${object}`, entry.title, entry.name)
+      objectTitle
     ),
+    props.page ? createElement(PageTitle, null, objectTitle) : null,
     createElement(HostStatus, {
       view: {
         status,
@@ -168,6 +177,7 @@ const isSettled = ({ stage, state, unsent, leftOut }: FormState) =>
 
 function NewCard(props: {
   object: string
+  page: boolean | undefined
   entry: CatalogEntry
   scope: string | undefined
   /** The scope selected now. */
@@ -215,6 +225,7 @@ function NewCard(props: {
 
   return createElement(RecordScreen, {
     object,
+    page: props.page,
     id: key,
     card,
     draft: state,

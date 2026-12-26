@@ -36,12 +36,14 @@ export interface EntityListRouteOptions {
    * of the server. The options are read once, at module level, so the condition
    * is constant. For one that depends on the user, write your own route: the
    * same `where` in `listQuery` of its loader (it takes
-   * `catalogIndex(catalog.objects)`) and in `ListHost`, and the
+   * `catalogIndex(catalog.objects, catalog.registers, catalog.interface)`:
+   * the declared order comes from the last one) and in `ListHost`, and the
    * `staticData` of this one, without which the card does not find the way to
    * the list. That `listQuery` takes `selectedScope` of the router context and
    * `address` of the page too: the host has the first from
    * `SelectedScopeProvider` and the second from `search`, and a loader without
-   * them preloads another view.
+   * them preloads another view. `page: true` on the `ListHost` names the browser
+   * tab, as this route does.
    */
   where?: Filter
   orderBy?: OrderBy
@@ -120,6 +122,7 @@ export function entityListRoute(
       )
       return createElement(ListHost, {
         object: entity.ref,
+        page: true,
         ...options,
         search,
         onSearch,
@@ -168,7 +171,7 @@ export function entityCardRoute(entity: EntityDescriptor) {
     },
     component: function EntityCard(): ReactElement {
       const { id } = useParams({ strict: false }) as { id: string }
-      return createElement(CardHost, { object, id })
+      return createElement(CardHost, { object, id, page: true })
     },
     ssr: true as const,
     // `simetraObject` обов'язковий: за ним `openCard` знаходить маршрут.
@@ -188,7 +191,8 @@ export function entityNewRoute(entity: EntityDescriptor) {
   entryOf(entity)
   const object = entity.ref
   return {
-    component: (): ReactElement => createElement(NewCardHost, { object }),
+    component: (): ReactElement =>
+      createElement(NewCardHost, { object, page: true }),
     ssr: true as const,
     staticData: { simetraNew: entity.id, simetraObject: object },
   }

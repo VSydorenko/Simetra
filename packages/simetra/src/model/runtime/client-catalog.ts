@@ -10,6 +10,7 @@ import {
 import { catalogEntryReportSchema, reportIssues } from "./catalog-report"
 import { interfaceCatalogSchema } from "./interface-catalog"
 import { interfaceLocaleSchema } from "../schemas/interface-locale"
+import { localizedStringSchema } from "../schemas/localized-string"
 
 /**
  * The client catalog (`client-catalog.json`): the shared part of each runtime
@@ -25,6 +26,11 @@ export const clientCatalogSchema = z
     timezone: z.string(),
     /** Мова інтерфейсу застосунку: одна на всіх людей, у сервера й браузера та сама. */
     defaultLocale: interfaceLocaleSchema,
+    /** Назва застосунку для людини: нею закінчується назва вкладки браузера. */
+    application: z.strictObject({
+      name: z.string(),
+      title: localizedStringSchema.optional(),
+    }),
     /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (`docs/architecture/client-data.md` «Кеш прав клієнта»). */
     rightsSnapshot: z.literal(true).optional(),
     /** Є вид скоупу із запрошеннями: клієнт показує видачу й прийняття. */

@@ -1,26 +1,18 @@
 import {
   FORM_THRESHOLD_DEFAULT,
-  parseStandardElementId,
+  isFormField,
   relatedListId,
   type CatalogEntry,
-  type CatalogEntryAttribute,
   type CatalogForm,
   type CatalogFormElement,
   type CatalogRelatedList,
 } from "simetra/model"
 
-/**
- * Чи показує типова форма поле реквізиту; те саме правило — у каталозі
- * елементів. Службовий реквізит людині не показують, а стандартне поле, якого
- * не пише жодна команда, веде система.
- */
-export function isFormField<A extends CatalogEntryAttribute>(
-  attribute: A
-): attribute is A & { id: string } {
-  const { id, service, insert, update } = attribute
-  if (id === undefined || service === true) return false
-  return parseStandardElementId(id) === undefined || insert || update
-}
+/** Id полів, які заповнює людина, у порядку каталогу. */
+export const formFieldIds = (entry: Pick<CatalogEntry, "attributes">) =>
+  entry.attributes.flatMap((attribute) =>
+    attribute.id !== undefined && isFormField(attribute) ? [attribute.id] : []
+  )
 
 /**
  * Форма об'єкта, який її не оголошує: поля шапки в порядку каталогу, таблиця
@@ -39,14 +31,12 @@ export function defaultForm(
     threshold: FORM_THRESHOLD_DEFAULT,
     customizable: true,
     elements: [
-      ...entry.attributes
-        .filter(isFormField)
-        .map(({ id }): CatalogFormElement => ({
-          type: "field",
-          attribute: id,
-          ...(pinned.has(id) ? { pinned: true } : {}),
-          movable: true,
-        })),
+      ...formFieldIds(entry).map((id): CatalogFormElement => ({
+        type: "field",
+        attribute: id,
+        ...(pinned.has(id) ? { pinned: true } : {}),
+        movable: true,
+      })),
       ...entry.tabularSections.map((section): CatalogFormElement => ({
         type: "table",
         section: section.id,

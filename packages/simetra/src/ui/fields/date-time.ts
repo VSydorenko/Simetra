@@ -10,42 +10,15 @@ import {
   type ReactElement,
 } from "react"
 import { momentToZonedTime, zonedTimeToMoment } from "simetra/model"
-import { shortClock, zonedTimeOf, type MessageKey } from "simetra/ui/model"
+import { shortClock, zonedTimeOf } from "simetra/ui/model"
 import { useTimeZone } from "../catalog"
 import { TextInput } from "../primitives/input"
+import { INPUT_REASONS, type InputReason } from "./input-refusal"
 
 /*
  * Дата й дата з часом у поясі проєкту. Момент ↔ місцевий час рахує лише T0;
  * тут — текст для поля браузера та пам'ять поля, показ — `valueText`.
  */
-
-/** `reason` of the refusals only a date input gives; the rest is the codec's. */
-export const DATE_REASONS = {
-  /** The person has not finished the date: the browser gives no text of it. */
-  unfinished: "date-unfinished",
-  /** The clock of the zone skipped this local time. */
-  nonexistent: "time-nonexistent",
-} as const
-
-export type DateReason = (typeof DATE_REASONS)[keyof typeof DATE_REASONS]
-
-const REASON_TEXTS: Readonly<Record<DateReason, MessageKey>> = {
-  "date-unfinished": "value.dateUnfinished",
-  "time-nonexistent": "value.timeNonexistent",
-}
-
-/** The text of a refusal a date input gave; `undefined` — it is not one. */
-export function dateRefusalText(error: {
-  readonly code: string
-  readonly reason?: string
-}): MessageKey | undefined {
-  const { code, reason } = error
-  return code === "command.invalid" &&
-    reason !== undefined &&
-    Object.hasOwn(REASON_TEXTS, reason)
-    ? REASON_TEXTS[reason as DateReason]
-    : undefined
-}
 
 // Браузер веде частку секунди в мілісекундах: довший запис лишив би поле
 // порожнім. Мікросекунди тримає пам'ять поля.
@@ -74,7 +47,7 @@ export type DateInputProps = Omit<
 > & {
   value: unknown
   /** `reason` — the refusal; `value` is then what the draft keeps. */
-  onChange(value: unknown, reason?: DateReason): void
+  onChange(value: unknown, reason?: InputReason): void
 }
 
 /**
@@ -95,7 +68,7 @@ export function DateInput({
   /** The text of a value for the input. */
   text(value: unknown): string
   /** The value of a finished text; `given` is {@link Memory.given}. */
-  read(text: string, given: unknown): { value: unknown; reason?: DateReason }
+  read(text: string, given: unknown): { value: unknown; reason?: InputReason }
 }): ReactElement {
   const refused = input["aria-invalid"] === true
   const [memory, setMemory] = useState<Memory>({
@@ -122,7 +95,7 @@ export function DateInput({
 
   const give = (next: string, isUnfinished: boolean) => {
     const answer: ReturnType<typeof read> = isUnfinished
-      ? { value, reason: DATE_REASONS.unfinished }
+      ? { value, reason: INPUT_REASONS.unfinished }
       : next === ""
         ? { value: null }
         : read(next, memory.given)
@@ -280,7 +253,7 @@ export function DateTimeField({
               : found.moment,
         }
       case "nonexistent":
-        return { value: local, reason: DATE_REASONS.nonexistent }
+        return { value: local, reason: INPUT_REASONS.nonexistent }
       case "out-of-range":
         // Без зсуву це не момент: такий текст відхиляє кодек.
         return { value: local }
