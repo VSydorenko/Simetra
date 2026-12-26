@@ -2194,9 +2194,8 @@
       padding-inline-end: calc(var(--spacing) * 2);
     }
 
-    /* Менший текст Safari на телефоні збільшує разом зі сторінкою */
     .simetra-command__input {
-      font-size: 16px;
+      font-size: var(--text-input);
     }
 
     .simetra-command__body {
