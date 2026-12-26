@@ -77,8 +77,9 @@ import {
   ShortageDetail,
   canBePosted,
   fieldsBesidePosting,
+  postingColumns,
   refusalLead,
-  useConstraintPlace,
+  useRefusalPlace,
   usePostingRights,
   type PostingRights,
 } from "./posting"
@@ -683,7 +684,7 @@ function Status(
           ? ACTION_TEXTS[draft.action ?? "save"]
           : null) ??
         stateMessageKey(state.label ?? row.state))
-  const place = useConstraintPlace(props.object, entry, refusal)
+  const place = useRefusalPlace(props.object, entry, refusal)
   // Причину каже смуга відмови: назва стану поруч повторила б її.
   const told =
     refusal !== undefined &&
@@ -885,7 +886,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const card = useRow({ object, id, ...query })
   const { state: draft, form } = useCardForm(
     { object, id, ...query },
-    canBePosted(entry)
+    canBePosted(entry) ? postingColumns(entry) : undefined
   )
   const screen = { object, id, card, draft, form }
   // Права питає лише документ, що проводиться: решті карток знімок не потрібен.

@@ -802,6 +802,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       leftOut: [],
       acknowledge: undefined,
       action: status === undefined ? undefined : "save",
+      carried: status !== undefined,
       // Проводить документ лише форма прочитаного рядка (#775).
       posted: undefined,
       postBlocked: undefined,

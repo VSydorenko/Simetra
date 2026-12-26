@@ -572,6 +572,11 @@ function fieldAt(failure: CardWriteError | undefined): string | undefined {
     return undefined
   if (failure.code === "command.invalid")
     return failure.pathKind === "attribute" ? failure.path : undefined
+  // Відмова застосунку (`ctx.reject`) називає поле шляхом.
+  if (failure.code === "command.rejected")
+    return failure.pathKind === "attribute" && !failure.path.includes(".")
+      ? failure.path
+      : undefined
   if (failure.code !== "command.constraint") return undefined
   const { attributes = [] } = failure
   const name =

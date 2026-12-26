@@ -631,8 +631,7 @@ const operationFactSchema = z.strictObject({
  * whether an update may reopen a posted document. A hint for the interface;
  * the server judges.
  */
-// Ключі названо явно, а не виведено: `satisfies` звіряє їх з таблицею, а
-// `reopen` приймає лише `unpost`.
+// Ключі названо явно, а не виведено: `satisfies` звіряє їх з таблицею.
 export const catalogOperationFactsSchema = z.strictObject({
   create: operationFactSchema.optional(),
   update: operationFactSchema.optional(),
@@ -641,10 +640,7 @@ export const catalogOperationFactsSchema = z.strictObject({
   publish: operationFactSchema.optional(),
   unpublish: operationFactSchema.optional(),
   post: operationFactSchema.optional(),
-  /** `reopen` — the object has the reopening core (`operations.unpost.reopen`). */
-  unpost: operationFactSchema
-    .extend({ reopen: z.literal(true).optional() })
-    .optional(),
+  unpost: operationFactSchema.optional(),
 } satisfies Record<StandardCommandOperation, z.ZodType>)
 
 /**
@@ -661,9 +657,6 @@ export function operationFactsOf(
     if (!isStandardCommandOperation(operation)) continue
     const target = operations[operation]
     if (target !== undefined) facts[operation] = { right: target.context }
-  }
-  if (facts.unpost !== undefined && operations.unpost?.reopen !== undefined) {
-    facts.unpost.reopen = true
   }
   return facts
 }

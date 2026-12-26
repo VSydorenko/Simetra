@@ -280,7 +280,7 @@ describe("runtimeObjectSchema: operationFacts", () => {
   const FACTS = {
     create: { right: "create" },
     update: { right: "administerRights" },
-    unpost: { right: "unpost", reopen: true },
+    unpost: { right: "unpost" },
   }
   const withFacts = (operationFacts: unknown, context = "create") => ({
     ...runtimeObject(),
@@ -308,7 +308,6 @@ describe("runtimeObjectSchema: operationFacts", () => {
       { ...FACTS, delete: { right: "delete" } },
     ],
     ["another right", { ...FACTS, create: { right: "update" } }],
-    ["no reopen", { ...FACTS, unpost: { right: "unpost" } }],
   ])("refuses facts that differ from operations: %s", (_, facts) => {
     expect(pathsOf(withFacts(facts))).toEqual([["operationFacts"]])
   })
@@ -317,14 +316,8 @@ describe("runtimeObjectSchema: operationFacts", () => {
     expect(pathsOf(withFacts(FACTS))).toEqual([])
   })
 
-  it("refuses reopen the object does not have and facts without operations", () => {
-    const entry = withFacts(FACTS)
-    const { create, update, unpost } = entry.operations
-    const closed = { function: unpost.function, context: unpost.context }
-    expect(
-      pathsOf({ ...entry, operations: { create, update, unpost: closed } })
-    ).toEqual([["operationFacts"]])
-    expect(pathsOf({ ...entry, operations: undefined })).toEqual([
+  it("refuses facts without operations", () => {
+    expect(pathsOf({ ...withFacts(FACTS), operations: undefined })).toEqual([
       ["operationFacts"],
     ])
   })

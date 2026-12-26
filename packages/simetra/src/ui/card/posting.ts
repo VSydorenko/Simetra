@@ -1,8 +1,10 @@
 import { createElement, Fragment, type ReactElement } from "react"
 import { useCan, type CanAnswer } from "simetra/data/react"
 import {
+  markDeletionAction,
   postAction,
   shortageKeyAttributes,
+  standardElementId,
   type CatalogEntry,
   type CommandError,
 } from "simetra/model"
@@ -10,6 +12,9 @@ import type { FormState, MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { RefView, cardFields, type RowScope } from "../fields"
 import { useTexts } from "../messages"
+
+const POSTED = postAction.transition!.column
+const MARKED = markDeletionAction.transition!.column
 
 /** The object has the action «Post». */
 export const canBePosted = (entry: CatalogEntry): boolean =>
@@ -51,13 +56,24 @@ export function usePostingRights(
   }
 }
 
-/** The moment of the posting, when the object has a column for it. */
-const postedAtOf = (entry: CatalogEntry) => {
+/**
+ * The names of the standard attributes of the posting in this project. By the
+ * id, not by the name: the naming style of the project changes the name.
+ */
+export function postingColumns(entry: CatalogEntry) {
+  const named = (logicalName: string) => {
+    const id = standardElementId(entry.id, { logicalName })
+    return entry.attributes.find((a) => a.id === id)
+  }
   const { header } = postAction.effects
-  return entry.attributes.find(
-    ({ name, type }) =>
-      type === "DateTime" && Array.isArray(header) && header.includes(name)
-  )
+  return {
+    posted: named(POSTED)?.name ?? POSTED,
+    marked: named(MARKED)?.name,
+    /** The moment of the posting, when the object has a column for it. */
+    at: (Array.isArray(header) ? header : [])
+      .map(named)
+      .find((attribute) => attribute?.type === "DateTime"),
+  }
 }
 
 /**
@@ -65,8 +81,10 @@ const postedAtOf = (entry: CatalogEntry) => {
  * moment, which the line says.
  */
 export function fieldsBesidePosting(entry: CatalogEntry) {
-  const said = [postAction.transition?.column, postedAtOf(entry)?.name]
-  return cardFields(entry).filter(({ name }) => !said.includes(name))
+  const { posted, at } = postingColumns(entry)
+  return cardFields(entry).filter(
+    ({ name }) => name !== posted && name !== at?.name
+  )
 }
 
 /** «Posted» with the moment, why the fields are closed and why «Post» is. */
@@ -84,7 +102,7 @@ export function PostingNote(props: {
       message("outcome.deletionMarked")
     )
   if (draft.posted !== true) return null
-  const at = postedAtOf(entry)
+  const { at } = postingColumns(entry)
   const moment = at && draft.shown?.values[at.name]
   return createElement(
     Fragment,
@@ -121,7 +139,7 @@ export function refusalLead(
     error === undefined ||
     !("operation" in error) ||
     error.fate !== "not_applied" ||
-    draft.edited.size === 0
+    !draft.carried
   )
     return undefined
   if (error.operation === "post") return "posting.notReposted"
@@ -169,16 +187,21 @@ export function ShortageDetail(props: {
 }
 
 /**
- * The places a refused data rule names, in words: a field of the header, or the
- * section, the line and the field of it. `undefined` — it names none.
+ * The places a refused data rule or a refusal of the application names, in
+ * words: a field of the header, or the section, the line and the field of it.
+ * `undefined` — it names none.
  */
-export function useConstraintPlace(
+export function useRefusalPlace(
   object: string,
   entry: CatalogEntry,
   error: FormState["error"]
 ): string | undefined {
   const { message, title } = useTexts()
-  if (error?.code !== "command.constraint") return undefined
+  if (
+    error?.code !== "command.constraint" &&
+    error?.code !== "command.rejected"
+  )
+    return undefined
   // Обмеження чужого об'єкта (рухи, підлеглі рядки) полів цієї картки не має.
   if (error.object && `${error.object.kind}.${error.object.name}` !== object)
     return undefined
@@ -186,10 +209,13 @@ export function useConstraintPlace(
     error.path !== undefined && error.pathKind === "attribute"
       ? [error.path]
       : (error.attributes ?? [])
+  const named = new Set(entry.attributes.map((a) => a.name))
   const places = paths.flatMap((path) => {
     const parts = path.split(".")
     const section = entry.tabularSections.find((s) => s.name === parts[0])
     const name = parts.at(-1)!
+    if (section !== undefined && parts.length === 1 && !named.has(name))
+      return [title(`catalog.${object}.${name}`, section.title, name)]
     const inLine = parts.length > 1
     const attribute = (inLine ? section : entry)?.attributes.find(
       (a) => a.name === name

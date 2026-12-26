@@ -1,22 +1,30 @@
-import { markDeletionAction, postAction } from "simetra/model"
-
 /**
- * Where a document stands between «Post» and «Undo posting». The columns and
- * the direction come from the actions of the kind registry.
+ * Where the row of a document keeps the state of its posting: the names of the
+ * attributes in this project, whose naming style changes them.
  */
+export interface PostingColumns {
+  /** The flag «posted». */
+  readonly posted: string
+  /** The deletion mark: a marked document is not posted. */
+  readonly marked?: string | undefined
+}
+
+/** Where a document stands between «Post» and «Undo posting». */
 export interface PostingFacts {
-  /** `undefined` — not known: no row is shown, or it has no such column. */
+  /** `undefined` — not known: no row is shown, or it has no such value. */
   readonly posted: boolean | undefined
-  /** The document is marked for deletion: the server does not post it. */
   readonly marked: boolean
 }
 
 export function postingFacts(
-  values: Readonly<Record<string, unknown>> | undefined
+  values: Readonly<Record<string, unknown>> | undefined,
+  columns: PostingColumns | undefined
 ): PostingFacts {
-  const posted = values?.[postAction.transition!.column]
+  const at = (name: string | undefined) =>
+    name === undefined ? undefined : values?.[name]
+  const posted = at(columns?.posted)
   return {
     posted: typeof posted === "boolean" ? posted : undefined,
-    marked: values?.[markDeletionAction.transition!.column] === true,
+    marked: at(columns?.marked) === true,
   }
 }

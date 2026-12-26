@@ -8,6 +8,7 @@ import type {
   SignalTransport,
   SourceAdapter,
 } from "simetra/model"
+import { standardElementId } from "../../../model/schemas"
 import {
   MEMBERSHIP_ID,
   ORGANIZATION_ID,
@@ -70,6 +71,7 @@ export const org: CatalogEntry = catalogEntry({
 export const OBJECTS = [task, org]
 
 const stateFlag = (name: string, column: string): CatalogEntryAttribute => ({
+  id: standardElementId(task.id, { logicalName: name }),
   ...{ name, column, type: "Boolean" as const },
   ...{ required: false, insert: false, update: false },
 })
@@ -88,7 +90,7 @@ export const postedTask: CatalogEntry = catalogEntry({
     update: { right: "update" },
     markDeletion: { right: "markDeletion" },
     post: { right: "post" },
-    unpost: { right: "unpost", reopen: true },
+    unpost: { right: "unpost" },
   },
 })
 export const POSTING_OBJECTS = [postedTask, org]

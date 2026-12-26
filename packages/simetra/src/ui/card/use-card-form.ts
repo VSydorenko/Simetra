@@ -5,6 +5,7 @@ import {
   createFormController,
   type FormController,
   type FormState,
+  type PostingColumns,
 } from "simetra/ui/model"
 
 export interface CardForm {
@@ -24,10 +25,13 @@ export interface CardForm {
  * as the mounted component, so the owner of the draft (`draftOwner`) must be
  * the `key` of that component. `input` is that of the `useRow` beside it, whole:
  * another `include` is a second view, read twice, and without the tabular
- * sections the form would not hear that the row may be written again. `posts` —
- * the object has the action «Post».
+ * sections the form would not hear that the row may be written again. `posting` —
+ * the columns of an object with the action «Post».
  */
-export function useCardForm(input: CardInput, posts = false): CardForm {
+export function useCardForm(
+  input: CardInput,
+  posting?: PostingColumns
+): CardForm {
   const { object, id } = input
   const reader = useCardReader(input)
   const writer = useWriter()
@@ -38,9 +42,10 @@ export function useCardForm(input: CardInput, posts = false): CardForm {
       reader,
       writer: {
         update: (values, base) => writer.update(object, id, values, base),
-        ...(posts
+        ...(posting !== undefined
           ? {
               posting: {
+                ...posting,
                 post: (values, base) =>
                   writer.perform(
                     object,

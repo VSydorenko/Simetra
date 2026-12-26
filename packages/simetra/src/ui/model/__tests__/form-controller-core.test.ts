@@ -44,6 +44,8 @@ function formOf(runtime: DataRuntime): FormController {
     writer: {
       update: (values, base) => writer.update(TASK, K, values, base),
       posting: {
+        posted: "posted",
+        marked: "deletionMark",
         post: (values, base) =>
           writer.perform(
             TASK,

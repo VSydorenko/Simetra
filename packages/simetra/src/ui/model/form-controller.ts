@@ -33,7 +33,7 @@ import {
 import { atRisk, type ExitRisk } from "./exit"
 import { compareLines, type Line, type LinesComparison } from "./lines"
 import { newRecord, type NewRecordPorts } from "./new-record"
-import { postingFacts } from "./posting"
+import { postingFacts, type PostingColumns } from "./posting"
 
 /** What a form reads: a `cardReader` of `simetra/data` for the same row. */
 export type FormReader = Pick<
@@ -61,7 +61,7 @@ export interface FormWriter {
    * edited, the row is posted as it is. Without the group the form offers
    * neither action.
    */
-  readonly posting?: {
+  readonly posting?: PostingColumns & {
     post(
       values: Readonly<Record<string, unknown>> | undefined,
       base: FormBase
@@ -288,6 +288,8 @@ export interface FormState extends Pick<
   readonly reread: (() => boolean) | undefined
   /** What the own attempt in flight or its refusal is about. */
   readonly action: FormAction | undefined
+  /** That attempt carried what the user entered. */
+  readonly carried: boolean
   /**
    * The server row is posted. `undefined` — the object has no posting, or no
    * row is shown. Never ahead of the server: an own attempt does not change it.
@@ -539,7 +541,8 @@ export function existingForm(
     const status = statusNow()
     if (status?.state !== "unknown") return
     const { row } = valueShow(factsOf(reader.getSnapshot(), undefined))
-    if (postingFacts(row?.values).posted !== (own.action === "post")) return
+    const { posted } = postingFacts(row?.values, writer.posting)
+    if (posted !== (own.action === "post")) return
     // Зняття відмови сповіщає слухачів: спробу відпускаємо раніше.
     hold(undefined)
     status.dismiss()
@@ -658,8 +661,8 @@ export function existingForm(
           }
         : undefined
     const { dismiss, retry } = actions
-    const { posted, marked } = postingFacts(shown?.values)
-    const posts = writer.posting !== undefined && posted !== undefined
+    const { posted, marked } = postingFacts(shown?.values, writer.posting)
+    const posts = posted !== undefined
     // Дія без правок іде від показаної версії, з правками — від бази чернетки.
     const free =
       !hasEdits(draft) &&
@@ -725,7 +728,8 @@ export function existingForm(
             })
           : undefined,
       action: status === undefined ? undefined : own?.action,
-      posted: posts ? posted : undefined,
+      carried: status !== undefined && own?.carries === true,
+      posted,
       postBlocked: posts && !posted && marked ? "deletion-marked" : undefined,
       post:
         posts && !posted && !marked && (free || view.canSave)
@@ -888,10 +892,14 @@ export function existingForm(
       return transition(() => send("save"))
     },
     atRisk() {
-      const own = statusNow()
-      const now = { ...reader.now(), own }
+      const status = statusNow()
+      const now = { ...reader.now(), own: status }
       const { editable } = reader.getSnapshot()
-      return atRisk({ ...now, draft: draftView(draft, { ...now, editable }) })
+      return atRisk({
+        ...now,
+        draft: draftView(draft, { ...now, editable }),
+        carries: own?.carries ?? true,
+      })
     },
   }
 }

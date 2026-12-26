@@ -24,6 +24,7 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
+import { standardElementId } from "../../../model/schemas"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
@@ -45,8 +46,13 @@ afterEach(() => {
 })
 
 /** Картка документа людини, якій бракує права `without`. */
-async function opened(posted: boolean, without?: Right) {
-  const objects = POSTING_OBJECTS.map((o) => ({
+async function opened(
+  posted: boolean,
+  without?: Right,
+  document = POSTING_OBJECTS,
+  values: Record<string, unknown> = { deletionMark: false }
+) {
+  const objects = document.map((o) => ({
     ...o,
     rights: catalogRights({
       actions: ACTIONS.map((action) => ({
@@ -56,7 +62,7 @@ async function opened(posted: boolean, without?: Right) {
     }),
   }))
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
-  fake.insert(TASK, taskValues(1, { posted, deletionMark: false }))
+  fake.insert(TASK, taskValues(1, { posted, ...values }))
   grant(
     fake,
     snapshotOf([
@@ -96,8 +102,9 @@ async function opened(posted: boolean, without?: Right) {
       (b) => b.textContent === en[k]
     )
   return {
-    post: button("action.post") !== undefined,
-    unpost: button("action.unpost") !== undefined,
+    container,
+    post: button("action.post"),
+    unpost: button("action.unpost"),
     editable:
       container.querySelector('[data-field-slot="title"] input') !== null,
     why: container.querySelector('[data-hint="posted-closed"]')?.textContent,
@@ -133,9 +140,53 @@ it.each<{
 ])(
   "проведений: $posted, бракує права: $without",
   async ({ posted, without, why, ...shown }) => {
-    expect(await opened(posted, without)).toEqual({
-      ...shown,
-      why: why && en[why],
-    })
+    const { post, unpost, editable, why: said } = await opened(posted, without)
+    expect({
+      post: post !== undefined,
+      unpost: unpost !== undefined,
+      editable,
+      why: said,
+    }).toEqual({ ...shown, why: why && en[why] })
   }
 )
+
+// Стиль імен проєкту міняє ім'я реквізиту, а не його id.
+it("snake_case: позначений документ не проводиться, момент проведення показано", async () => {
+  const documents = POSTING_OBJECTS.map((o) =>
+    o.operationFacts?.post === undefined
+      ? o
+      : {
+          ...o,
+          attributes: [
+            ...o.attributes.map((a) =>
+              a.name === "deletionMark" ? { ...a, name: "deletion_mark" } : a
+            ),
+            {
+              id: standardElementId(o.id, { logicalName: "postedAt" }),
+              ...{ name: "posted_at", column: "posted_at" },
+              ...{ type: "DateTime" as const, required: false },
+              ...{ insert: false, update: false },
+            },
+          ],
+        }
+  )
+  const marked = await opened(false, undefined, documents, {
+    deletion_mark: true,
+    posted_at: null,
+  })
+  expect(marked.post?.getAttribute("aria-disabled")).toBe("true")
+  expect(
+    marked.container.querySelector('[data-hint="post-blocked"]')?.textContent
+  ).toBe(en["outcome.deletionMarked"])
+  cleanup()
+  const posted = await opened(true, undefined, documents, {
+    deletion_mark: false,
+    posted_at: "2026-12-12T09:00:00Z",
+  })
+  expect(
+    posted.container.querySelector('[data-hint="posted"]')?.textContent
+  ).toMatch(/2026-12-12/)
+  expect(
+    posted.container.querySelector('[data-field-slot="posted_at"]')
+  ).toBeNull()
+})

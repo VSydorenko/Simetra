@@ -964,30 +964,40 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
   })
 
   // Для шапки сервер дає лише `attributes`, без шляху.
-  it("обмеження бази про одне поле шапки стоїть біля нього, доки поле не правлено", () => {
-    const error: CommandError = {
-      code: "command.constraint",
-      kind: "notNull",
-      attributes: ["title"],
-      object: { kind: "Catalog", name: "Task" },
+  it.each<CommandError>([
+    { code: "command.constraint", kind: "notNull", attributes: ["title"] },
+    { code: "command.rejected", path: "title", pathKind: "attribute" },
+  ])(
+    "$code про поле шапки стоїть біля нього, доки поле не правлено",
+    (named) => {
+      const error = {
+        ...named,
+        object: { kind: "Catalog", name: "Task" },
+      } as const
+      const facts = factsOver(rowAt(5), {
+        own: {
+          id: "m1",
+          state: "failed",
+          error,
+          retry: undefined,
+          cancel: noop,
+        },
+      })
+      const store = draftSteps()
+      edit(store, "title", "", 5)
+      store.apply({ type: "sent" })
+      store.apply({ type: "refused" })
+      expect(store.view(facts).fieldErrors).toEqual({ title: error })
+      // Хук писав інший об'єкт: його однойменне поле — не поле цієї форми.
+      expect(store.view({ ...facts, object: "Catalog.Other" })).toMatchObject({
+        fieldErrors: {},
+        error,
+      })
+      edit(store, "title", "mine", 5)
+      expect(store.view(facts)).toMatchObject({ fieldErrors: {} })
+      expect(store.view(facts).error).toBeUndefined()
     }
-    const facts = factsOver(rowAt(5), {
-      own: { id: "m1", state: "failed", error, retry: undefined, cancel: noop },
-    })
-    const store = draftSteps()
-    edit(store, "title", "", 5)
-    store.apply({ type: "sent" })
-    store.apply({ type: "refused" })
-    expect(store.view(facts).fieldErrors).toEqual({ title: error })
-    // Хук писав інший об'єкт: його однойменне поле — не поле цієї форми.
-    expect(store.view({ ...facts, object: "Catalog.Other" })).toMatchObject({
-      fieldErrors: {},
-      error,
-    })
-    edit(store, "title", "mine", 5)
-    expect(store.view(facts)).toMatchObject({ fieldErrors: {} })
-    expect(store.view(facts).error).toBeUndefined()
-  })
+  )
 
   it("правки рядків — власна робота: відмова рядка не показана, «Повторити» немає", () => {
     const facts = factsOver(rowRefused())
