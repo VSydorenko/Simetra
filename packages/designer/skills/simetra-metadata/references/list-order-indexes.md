@@ -9,8 +9,8 @@ from the index without sorting the visible set.
   key column.
 - A `unique` attribute already has such an index, so no second one is made.
 - An `indexed` `Ref` has one index. It serves the foreign key and equality
-  (`eq`, `in`), not the order: reference and enumeration attributes do not
-  sort.
+  (`eq`, `in`), not the order: a reference does not sort, and an enumeration
+  sorts by the order of its values in the metadata, which no index has.
 - Changing an existing index to this shape is a drop and a create in the
   apply plan; it needs no permission, but the table is locked while the
   index builds.

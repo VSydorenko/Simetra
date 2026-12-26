@@ -135,16 +135,17 @@ Groups give totals without reading the rows:
   - `Integer`, `SmallInt`, `BigInt`, `Numeric`, `Boolean`, `Date`,
     `DateTime`, the key and the line number: `eq`, `ne`, `in`, `lt`, `lte`,
     `gt`, `gte`, `isNull`; sortable.
-  - `Ref` (polymorphic and enumeration too), `UUID`, the version and
-    `parent`: `eq`, `ne`, `in`, `isNull`; not sortable.
+  - An enumeration: equality and order, by the order of its values in the
+    metadata: `lt` is "declared earlier".
+  - `Ref` (polymorphic too), `UUID`, the version and `parent`: `eq`, `ne`,
+    `in`, `isNull`; not sortable.
   - `Bytes`, `Json`, `RichText`, `Raw` and arrays: `isNull` only; not
     sortable.
 - A refused operator or `orderBy` field is `command.invalid` with `path` and a
   `reason`:
   - `only-isNull`: the field takes `isNull` only.
   - `equality-only`: the type has no order; compare with `eq`, `ne`, `in`. To
-    sort by a reference, sort by its presentation attribute if it has one; for
-    an enumeration use `in` instead of a comparison.
+    sort by a reference, sort by its presentation attribute if it has one.
   - `text-only`: `contains` and `startsWith` apply to `String` and `Text`; use
     equality or order.
 - An attribute is a logical name, the key name or the version name. A
@@ -152,13 +153,13 @@ Groups give totals without reading the rows:
 - `orderBy` takes up to 4 attributes; the key goes only last, and without it
   the server adds the key ascending. `limit` is 1 to 200; `offset` is up to
   10000, past it page by a key condition (`{ "attribute": "<key>", "op":
-  "gt", "value": <last key> }`). That condition holds only for a page sorted
+"gt", "value": <last key> }`). That condition holds only for a page sorted
   by the key alone. With `orderBy` on an attribute, the condition covers the
   whole sort tuple plus the key, from the last row of the previous page. For
   `orderBy: [{ "attribute": "code", "direction": "asc" }]`:
   `{ "or": [{ "attribute": "code", "op": "gt", "value": <last code> },
-  { "and": [{ "attribute": "code", "op": "eq", "value": <last code> },
-  { "attribute": "<key>", "op": "gt", "value": <last key> }] }] }`.
+{ "and": [{ "attribute": "code", "op": "eq", "value": <last code> },
+{ "attribute": "<key>", "op": "gt", "value": <last key> }] }] }`.
 - A page leaves out lazy attributes (`load: "lazy"`, `Bytes` by default);
   a card returns them. Filter or sort by a lazy attribute is refused (reason
   `lazy`).

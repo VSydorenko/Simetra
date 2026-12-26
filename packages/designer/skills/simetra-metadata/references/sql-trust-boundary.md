@@ -167,16 +167,16 @@ model they call, by an allowlist (`sql.head-not-allowed`):
 The diagnostic names the head, the chain from the head to the construct, and
 `construct` (with `detail`: the statement kind, function or relation):
 
-| `construct` | Fix |
-| --- | --- |
-| `call` | Schema-qualify the call, or replace it with an allowlisted builtin, a query function or a reading function of the platform |
-| `unqualified` | Qualify the name: `pg_catalog.<name>` for a builtin in a view or a policy, `<schema>.<name>` for your own relation or function |
-| `relation` | Read a table of a kind, an adopted table or a view of the model instead |
-| `statement` | Move the write, `EXECUTE`, `CALL` or `SET` into a command or a TypeScript hook |
-| `query` | Make the body one plain `SELECT` |
-| `language`, `searchPath`, `setting`, `sqlBody` | Fix the shell: `LANGUAGE sql`, `SET search_path = ''`, no other `SET` option, an `AS $$ … $$` body |
-| `operator` | Use an operator of `pg_catalog` |
-| `unread` | Simplify the part the compiler could not read |
+| `construct`                                    | Fix                                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `call`                                         | Schema-qualify the call, or replace it with an allowlisted builtin, a query function or a reading function of the platform     |
+| `unqualified`                                  | Qualify the name: `pg_catalog.<name>` for a builtin in a view or a policy, `<schema>.<name>` for your own relation or function |
+| `relation`                                     | Read a table of a kind, an adopted table or a view of the model instead                                                        |
+| `statement`                                    | Move the write, `EXECUTE`, `CALL` or `SET` into a command or a TypeScript hook                                                 |
+| `query`                                        | Make the body one plain `SELECT`                                                                                               |
+| `language`, `searchPath`, `setting`, `sqlBody` | Fix the shell: `LANGUAGE sql`, `SET search_path = ''`, no other `SET` option, an `AS $$ … $$` body                             |
+| `operator`                                     | Use an operator of `pg_catalog`                                                                                                |
+| `unread`                                       | Simplify the part the compiler could not read                                                                                  |
 
 ## Session settings
 
@@ -234,7 +234,7 @@ is closed by its own rule:
 - **Extensions** — `CREATE EXTENSION … SCHEMA extensions` (a schema of the
   provider); without `SCHEMA` or with another schema it is the error
   `sql.debt-extension-schema`. Fix it with `ALTER EXTENSION … SET SCHEMA
-  extensions` in the database and `SCHEMA extensions` in the statement:
+extensions` in the database and `SCHEMA extensions` in the statement:
   Postgres picks an overload by argument types, so a name match with a model
   function would not make a call safe.
 

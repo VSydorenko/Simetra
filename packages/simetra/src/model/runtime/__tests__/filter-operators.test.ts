@@ -122,6 +122,19 @@ describe("filter operators by type", () => {
     }
   )
 
+  it("a reference to an enumeration has the order of its values", () => {
+    const enumValues = [{ name: "Low", label: "low" }]
+    expect(filterOperatorRefusal({ type: "Ref", enumValues }, "lt")).toBe(
+      undefined
+    )
+    expect(filterOperatorRefusal({ type: "Ref", enumValues }, "contains")).toBe(
+      "text-only"
+    )
+    expect(
+      filterOperatorRefusal({ type: "Ref", enumValues, array: true }, "eq")
+    ).toBe("only-isNull")
+  })
+
   it("the reasons are stable codes", () => {
     expect(OPERATOR_REASONS).toEqual({
       onlyIsNull: "only-isNull",

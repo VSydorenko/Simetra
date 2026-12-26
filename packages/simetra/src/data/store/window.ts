@@ -15,13 +15,14 @@ import {
   type Included,
 } from "./include"
 import { readRows, rowsOf, type BoundSource, type RowsQuery } from "./source"
-import type {
-  GenerationToken,
-  Key,
-  KnownSnapshot,
-  ServerRow,
-  Values,
-  ViewSpec,
+import {
+  isUnknownValue,
+  type GenerationToken,
+  type Key,
+  type KnownSnapshot,
+  type ServerRow,
+  type Values,
+  type ViewSpec,
 } from "./types"
 
 /*
@@ -113,11 +114,40 @@ export function cursorOf(
   values: Values
 ): WindowCursor {
   const picked: Record<string, unknown> = {}
-  for (const entry of orderBy) {
-    if (entry.attribute !== keyName)
-      picked[entry.attribute] = values[entry.attribute]
+  for (const { attribute } of orderBy) {
+    // Власний ключ з `undefined` — невідоме значення: відсутнє ним не стає.
+    if (attribute !== keyName && Object.hasOwn(values, attribute))
+      picked[attribute] = values[attribute]
   }
   return { values: picked, key: values[keyName] as Key }
+}
+
+/**
+ * The keyset condition of a page of `form` next to `cursor`: the one place
+ * that builds it. A sort value this version of the application does not know
+ * cannot be named to the server, and taken for NULL it would silently end the
+ * list there; so the read is refused with `command.stale-client`, without a
+ * request and without the sticky mark of the object: the shown rows stay, and
+ * the object is still written.
+ */
+export function pageCondition(
+  { object, spec }: Form,
+  cursor: WindowCursor,
+  direction: "after" | "before"
+): Filter {
+  const orderBy =
+    (spec as Extract<ViewSpec, { kind: "full" | "window" }>).orderBy ?? []
+  if (orderBy.some((e) => isUnknownValue(cursor.values, e.attribute)))
+    throw new CommandFailure({
+      code: "command.stale-client",
+      object: object.ref,
+    })
+  return keysetFilter(
+    orderBy,
+    { ...cursor, direction },
+    object.entry.keyName,
+    nullableOf(object.info)
+  )
 }
 
 /**
@@ -173,15 +203,8 @@ function pageQuery(
   const keyName = o.entry.keyName
   const query: OrderBy =
     direction === "after" ? orderBy : reversedOrder(orderBy, keyName)
-  const keyset: Filter | undefined =
-    cursor === undefined
-      ? undefined
-      : keysetFilter(
-          orderBy,
-          { ...cursor, direction },
-          keyName,
-          nullableOf(o.info)
-        )
+  const keyset =
+    cursor === undefined ? undefined : pageCondition(form, cursor, direction)
   const where: Filter | undefined =
     spec.where === undefined
       ? keyset

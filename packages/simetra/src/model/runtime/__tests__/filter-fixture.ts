@@ -71,13 +71,12 @@ export const filterObject: RuntimeObject = runtimeObjectSchema.parse({
       "timestamp with time zone"
     ),
     attr("blob", "Bytes", "bytea", "bytea"),
-    // Порядок імен і міток протилежний: `lt` за міткою відрізняється від `lt`
-    // за ім'ям.
+    // Порядок значень — ні порядок імен, ні порядок міток, ні зворотний до них.
     attr("status", "Ref", "text", "text", {
       enumValues: [
-        { name: "Alpha", label: "zeta" },
         { name: "Mid", label: "mid" },
         { name: "Zulu", label: "alpha" },
+        { name: "Alpha", label: "zeta" },
       ],
     }),
     attr("subject", "Ref", "uuid", "uuid", {
@@ -351,6 +350,16 @@ export const FILTER_CASES: [name: string, filter: Filter, rows: number[]][] = [
   // Перерахування: рівність за логічним іменем, не за міткою бази.
   ["enum eq by name", { attribute: "status", op: "eq", value: "Alpha" }, [1]],
   [
+    "enum lt by the declared order",
+    { attribute: "status", op: "lt", value: "Alpha" },
+    [2, 3],
+  ],
+  [
+    "enum gte by the declared order",
+    { attribute: "status", op: "gte", value: "Zulu" },
+    [1, 2],
+  ],
+  [
     "enum in",
     { attribute: "status", op: "in", value: ["Alpha", "Zulu"] },
     [1, 2],
@@ -457,16 +466,6 @@ export const FILTER_REFUSALS: [name: string, filter: Filter, error: object][] =
     [
       "lt on a pair",
       { attribute: "subject", op: "lt", value: { type: PROJECT, id: U1 } },
-      {
-        code: "command.invalid",
-        path: "where.op",
-        pathKind: "structural",
-        reason: "equality-only",
-      },
-    ],
-    [
-      "lt on an enumeration",
-      { attribute: "status", op: "lt", value: "Mid" },
       {
         code: "command.invalid",
         path: "where.op",

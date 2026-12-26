@@ -2767,7 +2767,9 @@ function addField(table: PendingTable, field: Field): string[] {
   // реєстраторів означає «жоден документ не пише регістр»: рухів від
   // документів немає, тож і обмежувати нема чого.
   if (labels.length > 0) {
-    const list = labels.map(sqlLiteral).join(", ")
+    // Порядок значень — у метаданих, а не в базі: перестановка не сміє міняти
+    // тексту обмеження й сканувати таблицю.
+    const list = [...labels].sort(compareStrings).map(sqlLiteral).join(", ")
     table.checks.push({
       column: first,
       expression: field.array

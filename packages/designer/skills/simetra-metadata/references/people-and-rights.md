@@ -77,7 +77,11 @@ kind), or the first kind fails with `scope.declaration-missing`:
         "scope": "org",
         "membership": { "user": "user" },
         "attributes": [
-          { "name": "user", "type": "Ref", "ref": { "kind": "Catalog", "name": "Users" } }
+          {
+            "name": "user",
+            "type": "Ref",
+            "ref": { "kind": "Catalog", "name": "Users" }
+          }
         ]
       }
     }
@@ -178,6 +182,7 @@ with a trigger on the target table, see "Carrier copies").
   rewritten row. Keep the number of descendants of one row that can be
   rebound in a single command in the low thousands, and give a deep or wide
   subtree its own container instead of rebinding it.
+
 - **`access`** — the project access dimensions that narrow the rows, each with
   its carrier to the dimension's value catalog.
   `"access": [{ "attribute": "<attribute>", "dimension": "<dimension>" }]` or
@@ -457,7 +462,7 @@ rows for good.
 - `body` is `{ "kind": <documentKind>, "format": <number>, … }`, judged by the
   server against the strict schema of that kind and format (for
   `defaultVariant`, format 1: `{ "kind": "defaultVariant", "format": 1,
-  "variant": "<variant id>" }`). Refusals are `command.invalid` on `body` with
+"variant": "<variant id>" }`). Refusals are `command.invalid` on `body` with
   `reason` `body-shape` or `format-unknown` (`detail` names the place inside the
   body), `format-older` when the new format is lower than the stored one, and
   `too-large`. A `kind` that differs from `documentKind`, or a `create` without
@@ -773,12 +778,12 @@ keeps that one snapshot fresh.
 `matchState(answer, { … })` from `simetra/data`: the compiler names a missing
 or extra handler.
 
-| Answer | Meaning | Host action |
-| --- | --- | --- |
-| `"allowed"` | a grant of the action with the extent `any` acts in the scope (for an unscoped object, a global or every-user grant), or `publicRead` covers `read` | show the action, active |
-| `"denied"` | the scope is not one of the user's scopes; for `read`, no read grant acts in the scope; for another action, the user has no grant of that action at all | hide the action |
-| `"awaiting-snapshot"` | the rights snapshot will decide and a `rights` read is in flight or scheduled: no snapshot yet, or the scope is inside a root exception window | show the action disabled with the reason "checking rights"; it settles on its own |
-| `"server-decides"` | the snapshot cannot decide: the answer depends on the row (`own`, a dimension, a container), on a boundary the snapshot does not describe (any action on the users catalog, a scope kind whose set function is verbatim), a scoped object is asked without `scope`, the entry has no rights contract, there is no runtime, the runtime is closed, the catalog has no rights snapshot, or the retry budget of the snapshot read is spent | show the action, active: the database is the barrier, a refusal arrives as `command.forbidden` |
+| Answer                | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                 | Host action                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `"allowed"`           | a grant of the action with the extent `any` acts in the scope (for an unscoped object, a global or every-user grant), or `publicRead` covers `read`                                                                                                                                                                                                                                                                                     | show the action, active                                                                        |
+| `"denied"`            | the scope is not one of the user's scopes; for `read`, no read grant acts in the scope; for another action, the user has no grant of that action at all                                                                                                                                                                                                                                                                                 | hide the action                                                                                |
+| `"awaiting-snapshot"` | the rights snapshot will decide and a `rights` read is in flight or scheduled: no snapshot yet, or the scope is inside a root exception window                                                                                                                                                                                                                                                                                          | show the action disabled with the reason "checking rights"; it settles on its own              |
+| `"server-decides"`    | the snapshot cannot decide: the answer depends on the row (`own`, a dimension, a container), on a boundary the snapshot does not describe (any action on the users catalog, a scope kind whose set function is verbatim), a scoped object is asked without `scope`, the entry has no rights contract, there is no runtime, the runtime is closed, the catalog has no rights snapshot, or the retry budget of the snapshot read is spent | show the action, active: the database is the barrier, a refusal arrives as `command.forbidden` |
 
 `awaiting-snapshot` lasts only while a `rights` read can still answer: a read
 that succeeds gives `allowed` or `denied` from the snapshot, a spent retry
@@ -799,15 +804,15 @@ Measured on one developer machine (PostgreSQL 17.6, local Supabase stack;
 reads and rights commands 2026-11-05, carrier rows 2026-10-31); treat them as
 orders of magnitude, not guarantees.
 
-| Scenario | Volume | Time |
-| --- | --- | --- |
-| Read a scoped table, dimension values per user | 20,000 values, 120,000 rows | list 0.57 s, point 18 ms |
-| Read a scoped table, `fullAccess` holder in N scopes | 100 / 500 / 2,000 scopes, 100,000 rows | list 0.05 / 0.2 / 1.2 s |
-| Owner carrier change, tabular section fan-out | 100,000 / 300,000 section rows | 2.5 / 8.0 s |
-| Carrier backfill plan step | 1,000,000 section rows | 36 s |
-| One rights command (assignment) in its own transaction | 11,000 assignments | 28 ms |
-| Rights commands in one transaction | 1,000 commands | 7.1 s |
-| Create a tenant with its creator, actor in N scopes | 1 / 2,000 scopes | core 29 / 237 ms, `COMMIT` 30 ms / 5.8 s |
+| Scenario                                               | Volume                                 | Time                                     |
+| ------------------------------------------------------ | -------------------------------------- | ---------------------------------------- |
+| Read a scoped table, dimension values per user         | 20,000 values, 120,000 rows            | list 0.57 s, point 18 ms                 |
+| Read a scoped table, `fullAccess` holder in N scopes   | 100 / 500 / 2,000 scopes, 100,000 rows | list 0.05 / 0.2 / 1.2 s                  |
+| Owner carrier change, tabular section fan-out          | 100,000 / 300,000 section rows         | 2.5 / 8.0 s                              |
+| Carrier backfill plan step                             | 1,000,000 section rows                 | 36 s                                     |
+| One rights command (assignment) in its own transaction | 11,000 assignments                     | 28 ms                                    |
+| Rights commands in one transaction                     | 1,000 commands                         | 7.1 s                                    |
+| Create a tenant with its creator, actor in N scopes    | 1 / 2,000 scopes                       | core 29 / 237 ms, `COMMIT` 30 ms / 5.8 s |
 
 - A `fullAccess` holder costs about 0.6 ms per scope on a list read: up to
   about 1,500 scopes a read stays under a second. The scope count is data, so

@@ -184,8 +184,8 @@ export const ORG_ENTRY: CatalogEntry = {
   ...org,
   attributes: [catalogEntryAttribute({ name: "name", column: "name" })],
 }
-// Задача моделі замість переліку `status` має поле сортування `rank`:
-// перерахування не сортується.
+// Задача моделі замість переліку `status` має числове поле сортування `rank`:
+// порядок переліку судить рівність із базою (`filter-equivalence.db.test.ts`).
 const TASK_ENTRY: CatalogEntry = {
   ...task,
   attributes: task.attributes.map((a) =>

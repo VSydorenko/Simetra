@@ -142,7 +142,6 @@ describe("list address", () => {
       { filter: { status: { in: Array(201).fill("Open") } } },
       ["status"],
     ],
-    ["a sort of an enumeration", { sort: "-status" }, ["status"]],
     ["a sort that is not a name", { sort: 5 }, ["sort"]],
   ])("%s falls out, the rest stays", (_, search, dropped) => {
     const address = read({

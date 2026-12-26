@@ -1,7 +1,5 @@
 import {
   CommandFailure,
-  keysetFilter,
-  nullableOf,
   type CatalogEntrySection,
   frozenValues,
 } from "simetra/model"
@@ -48,6 +46,7 @@ import {
   fetchPage,
   keysOfPages,
   cursorOf,
+  pageCondition,
   type WindowCursor,
   type WindowLower,
   type WindowState,
@@ -527,16 +526,7 @@ export async function fetchFull(
     const where =
       last === undefined
         ? undefined
-        : keysetFilter(
-            orderBy,
-            {
-              values: last,
-              key: last[o.entry.keyName] as string,
-              direction: "after",
-            },
-            o.entry.keyName,
-            nullableOf(o.info)
-          )
+        : pageCondition(form, cursorOf(orderBy, o.entry.keyName, last), "after")
     const waiting =
       own === undefined
         ? []
@@ -627,14 +617,10 @@ export async function fetchFullAgain(
       const where =
         bound === undefined
           ? undefined
-          : keysetFilter(
-              orderBy,
-              {
-                ...cursorOf(orderBy, o.entry.keyName, bound),
-                direction: "after",
-              },
-              o.entry.keyName,
-              nullableOf(o.info)
+          : pageCondition(
+              form,
+              cursorOf(orderBy, o.entry.keyName, bound),
+              "after"
             )
       return {
         type: "query" as const,

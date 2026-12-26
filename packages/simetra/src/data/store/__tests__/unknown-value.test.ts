@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { catalogIndex, type CatalogEntry } from "simetra/model"
 import { createCore, inspectCore } from "../core"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { createFakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
+  type CoreLimits,
   type CoreSnapshot,
   type ViewHandle,
   type ViewSpec,
@@ -62,7 +63,8 @@ const LINES: ViewSpec = {
 
 function coreOver(
   fake: ReturnType<typeof createFakeSource>,
-  objects: readonly CatalogEntry[]
+  objects: readonly CatalogEntry[],
+  limits?: Partial<CoreLimits>
 ) {
   const index = catalogIndex(objects)
   const port = { runs: 0, before: undefined as (() => void) | undefined }
@@ -85,18 +87,19 @@ function coreOver(
     ),
     index,
     log: () => {},
+    ...(limits === undefined ? {} : { limits }),
   })
   return { core, port, inspect: inspectCore(core) }
 }
 
-function setup(epoch: string | null = EPOCH) {
+function setup(epoch: string | null = EPOCH, limits?: Partial<CoreLimits>) {
   const fake = createFakeSource({ objects: NEW_OBJECTS, epoch })
   // Коло читань лінивого поля йде мікрозадачами й завісило б прогін: читання
   // понад межу не дістає відповіді, і тест падає перевіркою.
   fake.hold = () => fake.log.length > READS_MAX
   fake.insert(ORG, { ref: S, ...without(KNOWN, "stage") })
   fake.insert(TASK, knownTask(1))
-  return { fake, ...coreOver(fake, OLD_OBJECTS) }
+  return { fake, ...coreOver(fake, OLD_OBJECTS, limits) }
 }
 
 const without = (values: Record<string, unknown>, name: string) =>
@@ -488,4 +491,169 @@ describe("an unknown value in the SSR snapshot", () => {
       expect.objectContaining({ code: "data.snapshot-invalid" }) as Error
     )
   })
+})
+
+/*
+ * Сортування за переліком, якого клієнт уже не знає цілком (#1023): назвати
+ * серверу невідоме значення нічим, а прийняте за порожнє воно мовчки обірвало б
+ * список на межі сторінки.
+ */
+describe("a page past an unknown value of the sort", () => {
+  // Порядок сервера: Open, Closed, Fresh, порожнє.
+  const STATUSES = ["Open", "Closed", "Fresh", "Fresh", null, "Open"]
+  const byStatus = (
+    kind: "window" | "full",
+    direction: "asc" | "desc"
+  ): ViewSpec => ({
+    kind,
+    object: TASK,
+    orderBy: [{ attribute: "status", direction, nulls: "last" }],
+  })
+  const started = (limits: Partial<CoreLimits>) => {
+    const o = setup(EPOCH, limits)
+    STATUSES.forEach((status, i) => {
+      if (i === 0) o.fake.edit(TASK, key(1), { status })
+      else o.fake.insert(TASK, { ...knownTask(i + 1), status })
+    })
+    return o
+  }
+  const shown = (handle: ViewHandle) =>
+    handle.getSnapshot().rows.map((row) => Number(row.key.slice(-2)))
+
+  it("a window keeps its rows, says it with an error, sends nothing and stays writable", async () => {
+    const { fake, core, inspect } = started({ windowPage: 2 })
+    const list = core.view(byStatus("window", "asc"))
+    watch(list)
+    await settle()
+    list.loadAfter()
+    await settle()
+    expect(shown(list)).toEqual([1, 6, 2, 3])
+    const sent = fake.log.length
+    list.loadAfter()
+    await settle()
+    expect(list.getSnapshot()).toMatchObject({
+      status: "error",
+      error: { code: "command.stale-client" },
+      atEnd: false,
+    })
+    // Липкої позначки об'єкта немає: рядки не сховано, і писати можна.
+    expect(list.getSnapshot().isStale).toBeUndefined()
+    expect(shown(list)).toEqual([1, 6, 2, 3])
+    expect(fake.log).toHaveLength(sent)
+    const row = list.getSnapshot().rows[0]
+    if (!isValued(row)) throw new Error("no row")
+    const saved = core.update(
+      TASK,
+      key(1),
+      { title: "mine" },
+      { expectedVersion: row.version }
+    )
+    expect(await saved.settled).toMatchObject({ ok: true })
+    expect(inspect.rowCount()).toBeGreaterThan(3)
+  })
+
+  it("a full list over one page fails whole, without the mark of the object", async () => {
+    const { core } = started({ fullPageSize: 4 })
+    const list = core.view(byStatus("full", "asc"))
+    watch(list)
+    await settle()
+    expect(list.getSnapshot()).toMatchObject({
+      status: "error",
+      error: { code: "command.stale-client" },
+    })
+    expect(list.getSnapshot().isStale).toBeUndefined()
+  })
+
+  it("an empty value on the edge is still a cursor", async () => {
+    const { core } = started({ windowPage: 2 })
+    const list = core.view({
+      kind: "window",
+      object: TASK,
+      orderBy: [{ attribute: "status", direction: "desc", nulls: "first" }],
+      where: { attribute: "title", op: "in", value: ["t5", "t2", "t1", "t6"] },
+    })
+    watch(list)
+    await settle()
+    expect(shown(list)).toEqual([5, 2])
+    list.loadAfter()
+    await settle()
+    expect(shown(list)).toEqual([5, 2, 1, 6])
+  })
+})
+
+/*
+ * Значення переставили, а вкладка тримає старий порядок (відоме обмеження):
+ * місця рядків можуть різнитись до перезавантаження, але зайвих читань бути не
+ * сміє. Міра — та сама робота, коли порядок спільний.
+ */
+describe("the server has another order of the values", () => {
+  const reversed = NEW_OBJECTS.map((o) => ({
+    ...o,
+    attributes: o.attributes.map((a) =>
+      a.enumValues === undefined
+        ? a
+        : { ...a, enumValues: [...a.enumValues].reverse() }
+    ),
+  }))
+  const readsOver = async (
+    objects: readonly CatalogEntry[],
+    kind: "window" | "full"
+  ) => {
+    vi.useFakeTimers()
+    try {
+      const fake = createFakeSource({ objects, epoch: EPOCH })
+      const statuses = ["Open", "Closed", "Open", "Closed", "Open", "Closed"]
+      statuses.forEach((status, i) =>
+        fake.insert(TASK, { ...knownTask(i + 1), status })
+      )
+      const { core } = coreOver(fake, OLD_OBJECTS, {
+        windowPage: 2,
+        fullPageSize: 2,
+      })
+      const list = core.view({
+        kind,
+        object: TASK,
+        orderBy: [{ attribute: "status", direction: "asc" }],
+      })
+      watch(list)
+      await vi.advanceTimersByTimeAsync(0)
+      list.loadAfter()
+      await vi.advanceTimersByTimeAsync(0)
+      const row = list.getSnapshot().rows[0]
+      if (!isValued(row)) throw new Error("no row")
+      // Власний запис переносить рядок в інший кінець порядку.
+      const saved = core.update(
+        TASK,
+        row.key,
+        { status: row.values.status === "Open" ? "Closed" : "Open" },
+        { expectedVersion: row.version }
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await saved.settled).toMatchObject({ ok: true })
+      /** Читання за одну хвилину: строк звірки вигляду. */
+      const minute = async () => {
+        const before = fake.log.length
+        await vi.advanceTimersByTimeAsync(60_000)
+        return fake.log.length - before
+      }
+      const first = await minute()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      return { first, later: await minute() }
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  // `full` звіряє сторінки за своїми межами, і чужий порядок їх не підтверджує:
+  // тоді список читається ще раз цілим.
+  it.each(["window", "full"] as const)(
+    "%s: one check a minute, not reading in a circle",
+    async (kind) => {
+      const shared = await readsOver(NEW_OBJECTS, kind)
+      const other = await readsOver(reversed, kind)
+      expect(shared.later).toBeGreaterThan(0)
+      expect(other.later).toBe(other.first)
+      expect(other.later).toBeLessThanOrEqual(2 * shared.later)
+    }
+  )
 })

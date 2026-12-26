@@ -88,11 +88,6 @@ describe.each(PLACES)("%s", (_place, presentation, root) => {
       ["interface.condition-operator /op"],
     ],
     [
-      "an order over an enumeration",
-      leaf("level", "lt", "Low"),
-      ["interface.condition-operator /op"],
-    ],
-    [
       "equality over an array",
       leaf("marks", "eq", "1"),
       ["interface.condition-operator /op"],
@@ -129,6 +124,7 @@ describe.each(PLACES)("%s", (_place, presentation, root) => {
     ],
     ["a decimal as a string", leaf("amount", "gte", "10.5"), []],
     ["a name of an enumeration", leaf("level", "in", ["Low", "High"]), []],
+    ["an order over an enumeration", leaf("level", "gte", "Low"), []],
     ["presence of a polymorphic reference", leaf("subject", "isNull"), []],
     ["the version", leaf("version", "eq", 1), []],
   ])("judges %s", async (_case, condition, expected) => {
@@ -228,7 +224,7 @@ describe("the fix of a hint compiles clean", () => {
   it("removes the sort field and the grouping", async () => {
     const list = (body: Json) => ({ list: body })
     const wrong = list({
-      sort: [{ attribute: "level", direction: "asc" }],
+      sort: [{ attribute: "subject", direction: "asc" }],
       groupBy: "payload",
     })
     expect(found(await compiled(wrong))).toEqual([

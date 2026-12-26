@@ -2,6 +2,7 @@ import { UUID_TEXT } from "../schemas/value-type"
 import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
 import { CommandFailure, type CommandError, type ErrorPathKind } from "./errors"
 import {
+  enumPlace,
   fieldOrderRefusal,
   filterOperatorRefusal,
   type FilterFieldType,
@@ -109,11 +110,16 @@ function compareText(collator: FilterCollator, a: string, b: string): number {
 
 /** Порівняння двох канонічних не-NULL значень одного поля. */
 function compareValues(
+  { attribute }: FieldDescriptor,
   kind: Kind,
   a: unknown,
   b: unknown,
   collator: FilterCollator
 ): number {
+  if (kind === "name") {
+    const values = attribute!.enumValues!
+    return enumPlace(values, a) - enumPlace(values, b)
+  }
   return kind === "text"
     ? compareText(collator, a as string, b as string)
     : compareForms(kind, a, b)
@@ -210,7 +216,7 @@ function condition(
     return isNullish(raw) ? null : canonical(kind, raw)
   }
   const equals = (a: unknown, b: unknown) =>
-    kind === "name" ? a === b : compareValues(kind, a, b, collator) === 0
+    kind === "name" ? a === b : compareValues(field, kind, a, b, collator) === 0
   if (op === "in") {
     const items = (value as unknown[]).map((item, i) =>
       notNull(item, `${valuePath}.${i}`, "use-isNull")
@@ -250,9 +256,12 @@ function condition(
     if (v === null) return undefined
     if (op === "eq") return equals(v, o)
     if (op === "ne") return !equals(v, o)
-    return ORDERED[op](compareValues(kind, v, o, collator))
+    return ORDERED[op](compareValues(field, kind, v, o, collator))
   }
 }
+
+/** Не ім'я жодного значення: його місце — після відомих. */
+const UNKNOWN_NAME = Symbol("unknown value of an enumeration")
 
 const ORDERED: Record<"lt" | "lte" | "gt" | "gte", (c: number) => boolean> = {
   lt: (c) => c < 0,
@@ -327,7 +336,9 @@ export function compileFilter(
  * The row comparator of an `orderBy` (`docs/architecture/client-data.md` «Сесія
  * й рантайм», «Предикати»): the database order — strings by the collator with
  * UTF-8 bytes on a tie, `Numeric` by value, moments lexically; `nulls` as
- * `nullsFirstOf`; the key last. Refuses what the builder refuses to sort with
+ * `nullsFirstOf`; an enumeration by {@link enumPlace}, a value the catalog does
+ * not know (an own key with `undefined`) after the known ones and never as
+ * NULL; the key last. Refuses what the builder refuses to sort with
  * `command.invalid`.
  */
 export function compareRows(
@@ -357,10 +368,19 @@ export function compareRows(
     const kind = kindOf(field)
     const value = (row: Row) => {
       const raw = row[entry.attribute]
+      // Невідоме каталогу значення є, лише назвати його нічим: серед порожніх
+      // воно стояло б не там, де його тримає сервер.
+      if (
+        kind === "name" &&
+        raw === undefined &&
+        Object.hasOwn(row, entry.attribute)
+      )
+        return UNKNOWN_NAME
       return isNullish(raw) ? null : canonical(kind, raw)
     }
     return {
       value,
+      field,
       kind,
       direction: entry.direction === "desc" ? -1 : 1,
       nullsFirst: nullsFirstOf(entry),
@@ -375,7 +395,7 @@ export function compareRows(
         // Місце NULL абсолютне: напрям його не перевертає.
         return (x === null) === part.nullsFirst ? -1 : 1
       }
-      const c = compareValues(part.kind, x, y, collator)
+      const c = compareValues(part.field, part.kind, x, y, collator)
       if (c !== 0) return c * part.direction
     }
     return 0
