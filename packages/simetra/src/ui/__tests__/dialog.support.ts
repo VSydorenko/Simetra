@@ -39,6 +39,30 @@ export const settleFocus = () =>
       await new Promise((done) => requestAnimationFrame(done))
   })
 
+/**
+ * A press of the mouse as the browser sends it; `detail` is its place in the
+ * series. `true` when it reached the element.
+ */
+export function pressMouse(element: Element, detail = 1) {
+  let reached = false
+  const seen = () => void (reached = true)
+  element.addEventListener("click", seen)
+  act(() => {
+    fireEvent.pointerDown(element, { pointerType: "mouse" })
+    fireEvent.mouseDown(element, { detail })
+    fireEvent.mouseUp(element, { detail })
+    fireEvent.click(element, { detail })
+  })
+  element.removeEventListener("click", seen)
+  return reached
+}
+
+/**
+ * A new press beside everything: a dialog of the previous test, gone with it,
+ * still waits for the rest of the press that closed it.
+ */
+export const newPress = () => void fireEvent.mouseDown(document.body)
+
 export const backdrops = () =>
   document.querySelectorAll<HTMLElement>(".simetra-dialog__backdrop")
 

@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type MouseEvent,
   type ReactElement,
   type UIEvent,
 } from "react"
@@ -409,12 +408,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       tabIndex: 0,
       className: "simetra-list__row",
       "data-marked": marked ? "" : undefined,
-      onClick: (event: MouseEvent) => {
-        // Другий натиск подвійного, що відкрив вікно вибору, припадає вже на
-        // рядок: людина його не вибирала.
-        if (props.selected !== undefined && event.detail > 1) return
-        open(event)
-      },
+      onClick: open,
       onKeyDown: (event: KeyboardEvent) => {
         if (event.key === "Enter") open(event)
       },

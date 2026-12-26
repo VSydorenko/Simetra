@@ -22,7 +22,11 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
-import { pressEscape, settleFocus } from "../../__tests__/dialog.support"
+import {
+  newPress,
+  pressEscape,
+  settleFocus,
+} from "../../__tests__/dialog.support"
 import { HostWindow } from "../../card/host-window"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
@@ -44,6 +48,7 @@ beforeAll(() => {
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
+  newPress()
   for (const runtime of runtimes.splice(0)) runtime.dispose()
 })
 const flush = () => act(async () => void (await settle()))

@@ -38,7 +38,9 @@ import {
   answer,
   askedQuestion,
   confirmDiscard,
+  newPress,
   pressEscape,
+  pressMouse,
   settleFocus,
 } from "../../__tests__/dialog.support"
 import {
@@ -72,6 +74,7 @@ beforeAll(() => {
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
+  newPress()
   for (const runtime of runtimes.splice(0)) runtime.dispose()
 })
 const flush = async () => {
@@ -274,13 +277,22 @@ async function opened(options: Options = {}) {
     },
     wire: made.wire,
     events: serverEvents(made.runtime),
-    /** «Назад»: сторожів питають згори, перший «лишитись» спиняє. */
-    back: (proceed: () => void) =>
-      act(() => {
-        const asked = [...guards].reverse()
-        if (asked.every((one) => one.inApp(proceed, "history") === "leave"))
-          proceed()
-      }),
+    /** «Назад»: сторожів питають згори, і наступного — після згоди попереднього. */
+    back: (proceed: () => void) => {
+      const released = new Set<ExitGuard>()
+      const pass = () => {
+        for (const guard of [...guards].reverse()) {
+          if (released.has(guard)) continue
+          const resume = () => {
+            released.add(guard)
+            pass()
+          }
+          if (guard.inApp(resume, "history") === "stay") return
+        }
+        proceed()
+      }
+      act(pass)
+    },
     /** The writes sent, by the object. */
     created: () =>
       made.wire.calls.flatMap(({ request }) => {
@@ -849,6 +861,21 @@ describe("рядки документа", () => {
     ).toEqual([key(21), key(22), key(21)])
   })
 
+  it("другий натиск подвійного на рядку вікна документа під ним не дістає", async () => {
+    await opened({ lines: [21, 21] })
+    await open(lineFields()[0]!)
+    await act_(PICK)
+    pressMouse(row(22))
+    expect(dialogs()).toHaveLength(0)
+    const under = doc().querySelector('[data-do="removeLine"]')!
+    pressMouse(under, 2)
+    await flush()
+    expect(lineFields().map((one) => one.value)).toEqual(["A two", "A one"])
+    pressMouse(under)
+    await flush()
+    expect(rowCount()).toBe(1)
+  })
+
   it("Enter на дії й у полях вікна рядка документа не додає", async () => {
     await opened({ lines: [21] })
     const input = lineFields()[0]!
@@ -919,7 +946,8 @@ describe("рівні", () => {
 })
 
 describe("«Назад» із відкритими вікнами", () => {
-  it("питає вікно, тоді документ; «Лишитися» береже обох і набране", async () => {
+  /** An edited document under a window with an edited new record. */
+  const bothEdited = async () => {
     const o = await opened()
     fireEvent.change(field("title"), { target: { value: "mine" } })
     await type(field("contract"), "New")
@@ -927,13 +955,48 @@ describe("«Назад» із відкритими вікнами", () => {
     fireEvent.change(inTop("title"), { target: { value: "Newest" } })
     const gone = vi.fn()
     o.back(gone)
-    expect(askedQuestion()).not.toBeNull()
+    return gone
+  }
+  const asked = () =>
+    askedQuestion()?.querySelector(".simetra-dialog__subject")?.textContent
+  const OF_WINDOW = `Contract: ${en["card.new"]}`
+  const OF_DOCUMENT = `Task: ${en["card.unnamed"]}`
+  const leave = () => button(askedQuestion()!, en["exit.leave"])
+
+  it("питає вікно, тоді документ; «Лишитися» береже обох і набране", async () => {
+    const gone = await bothEdited()
+    expect(asked()).toBe(OF_WINDOW)
+    act(() => answer(en["exit.leave"]))
+    await flush()
+    expect(asked()).toBe(OF_DOCUMENT)
+    expect(gone).not.toHaveBeenCalled()
     act(() => answer(en["exit.stay"]))
     await flush()
     expect(gone).not.toHaveBeenCalled()
     expect(inTop("title").value).toBe("Newest")
     expect(field("title").value).toBe("mine")
     expect(field("contract").value).toBe("New")
+  })
+
+  it("подвійний натиск «Вийти» і затиснутий Enter відповідають лише вікну", async () => {
+    const gone = await bothEdited()
+    pressMouse(leave())
+    expect(asked()).toBe(OF_DOCUMENT)
+    pressMouse(leave(), 2)
+    for (const label of [en["exit.stay"], en["exit.leave"]])
+      expect(
+        fireEvent.keyDown(button(askedQuestion()!, label), {
+          key: "Enter",
+          repeat: true,
+        })
+      ).toBe(false)
+    await flush()
+    expect(asked()).toBe(OF_DOCUMENT)
+    expect(gone).not.toHaveBeenCalled()
+    expect(inTop("title").value).toBe("Newest")
+    expect(field("title").value).toBe("mine")
+    pressMouse(leave())
+    expect(gone).toHaveBeenCalledOnce()
   })
 
   it("над вікном вибору питає сам документ", async () => {
