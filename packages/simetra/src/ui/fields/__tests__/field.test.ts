@@ -242,7 +242,7 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     ["BigInt", { type: "BigInt" }, "INPUT", "text"],
     ["Numeric", NUMERIC, "INPUT", "text"],
     ["Boolean", { type: "Boolean" }, "INPUT", "checkbox"],
-    ["Date", { type: "Date" }, "INPUT", "date"],
+    ["Date", { type: "Date" }, "INPUT", "text"],
     ["перерахування", { type: "Ref", enumValues: ENUM }, "BUTTON", ""],
   ])("%s редагується", (_, overrides, tag, type) => {
     const { container } = edit(attr(overrides))

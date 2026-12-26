@@ -260,28 +260,21 @@ test("a half-typed date is refused, an emptied one opens the bound", async ({
   page,
 }) => {
   await open(page, 900)
-  const input = page.locator("#period input[type=date]").first()
+  const input = page.locator("#period .simetra-date input").first()
   const given = () =>
     page.evaluate(() => (window as unknown as { given: unknown[] }).given)
-  const state = () =>
-    input.evaluate((node: HTMLInputElement) => ({
-      value: node.value,
-      unfinished: node.validity.badInput,
-    }))
   await input.focus()
+  await page.keyboard.press("End")
   await page.keyboard.press("Backspace")
-  // Клавіша справді дійшла: інакше «нічого не віддано» доводило б не те.
-  expect(await state()).toEqual({ value: "", unfinished: true })
+  await page.keyboard.press("Backspace")
+  await expect(input).toHaveValue(/^\d{4}-\d\d-$/)
   await input.blur()
   expect(await given()).toEqual([])
   await expect(page.locator("#period")).toContainText("not finished")
 
-  // Кожну частину стерто клавішами: `fill("")` у WebKit набраних частин не чіпає.
   await input.focus()
-  for (const key of ["Backspace", "ArrowRight", "Backspace", "ArrowRight"])
-    await page.keyboard.press(key)
+  await page.keyboard.press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
-  expect(await state()).toEqual({ value: "", unfinished: false })
   await input.blur()
   expect(await given()).toEqual([{ from: null, to: "2026-12-31" }])
 })

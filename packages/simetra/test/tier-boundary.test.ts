@@ -80,6 +80,10 @@ const T5_REFUSED = [
   "simetra/model/x",
   "simetra/ui",
   "simetra/ui/model/x",
+  // Бібліотека календаря — лише у вході `simetra/ui/calendar`.
+  "react-aria-components",
+  "@internationalized/date",
+  "simetra/ui/calendar",
 ]
 
 describe("tier zones", () => {
@@ -1009,6 +1013,41 @@ describe("tier zones", () => {
           expect(msgs[0]).toContain(part)
       }
     )
+
+    // Календар застосунок дає сам: інакше його бібліотека стала б потрібна
+    // кожному.
+    it.each([
+      ["src/ui/__fixture.ts", "./calendar"],
+      ["src/ui/fields/__fixture.ts", "../calendar"],
+      ["src/ui/fields/__fixture.ts", "../calendar/index"],
+      ["src/ui/primitives/__fixture.ts", "../calendar"],
+    ])("%s refuses %s", async (from, spec) => {
+      const msgs = await purity(importOf(spec), from)
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0]).toContain("t5.relative-calendar")
+    })
+
+    it("the calendar entry takes its library, React and the types of simetra/ui alone", async () => {
+      const inside = "src/ui/calendar/__fixture.ts"
+      for (const spec of [
+        "react",
+        "react-aria-components",
+        "@internationalized/date",
+        "simetra/ui",
+        "./x",
+      ])
+        expect(await purity(importOf(spec), inside), spec).toEqual([])
+      for (const spec of [
+        "../fields",
+        "lucide-react",
+        "simetra/data",
+        "./../x",
+      ]) {
+        const msgs = await purity(importOf(spec), inside)
+        expect(msgs, spec).toHaveLength(1)
+        expect(msgs[0]).toContain("t5.calendar-import")
+      }
+    })
 
     // `./mcp` не веде в інший ярус, а перелік пропускає відносні шляхи: тут
     // відмовляє лише власний рядок блоку T5.

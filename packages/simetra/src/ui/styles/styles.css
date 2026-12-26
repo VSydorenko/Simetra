@@ -221,6 +221,160 @@
     min-width: 0;
   }
 
+  /* Поле дати: кнопка календаря стоїть у самому полі, тож клітинка не вища */
+  .simetra-date {
+    display: block;
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .simetra-date__box {
+    position: relative;
+    display: block;
+  }
+
+  .simetra-date__box > .simetra-input {
+    padding-inline-end: calc(var(--spacing) * 8);
+  }
+
+  .simetra-date__button {
+    position: absolute;
+    inset-block: 1px;
+    inset-inline-end: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--spacing) * 7);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-text-tertiary);
+    cursor: pointer;
+  }
+
+  /* Телефон: ціль дотику — як у решти контролів */
+  @media (max-width: 760px) {
+    .simetra-date__button {
+      width: var(--spacing-control-md);
+    }
+
+    .simetra-date__box > .simetra-input {
+      padding-inline-end: var(--spacing-control-md);
+    }
+  }
+
+  .simetra-date__button:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
+  }
+
+  .simetra-date__button:disabled {
+    cursor: default;
+  }
+
+  .simetra-date__button[aria-busy="true"] {
+    opacity: 0.5;
+  }
+
+  .simetra-date__status:not(:empty) {
+    display: block;
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+  }
+
+  /*
+   * Доки людина набирає, відмова вже в чернетці, а слова чекають, поки вона
+   * піде далі: інакше їх показала б перша цифра.
+   */
+  .simetra-field:has(.simetra-date[data-typing]) > .simetra-field__error,
+  .simetra-card__table
+    td:has(.simetra-date[data-typing])
+    > .simetra-field__error {
+    display: none;
+  }
+
+  .simetra-popover.simetra-popover--content {
+    width: auto;
+  }
+
+  .simetra-calendar__head {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing);
+  }
+
+  .simetra-calendar__head > .simetra-button {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--text-md);
+  }
+
+  .simetra-calendar__month {
+    flex: 1;
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: var(--font-weight-semibold);
+    text-align: center;
+  }
+
+  .simetra-calendar__grid {
+    border-spacing: 0;
+  }
+
+  .simetra-calendar__grid th {
+    padding: var(--spacing) 0;
+    color: var(--color-text-tertiary);
+    font-size: var(--text-xs);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .simetra-calendar__grid td {
+    padding: 0;
+  }
+
+  .simetra-calendar__day {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: var(--spacing-control-md);
+    height: var(--spacing-control-md);
+    border-radius: var(--radius-md);
+    outline: 0;
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+
+  .simetra-calendar__day[data-hovered] {
+    background: var(--color-surface-hover);
+  }
+
+  .simetra-calendar__day[data-today] {
+    color: var(--color-accent);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .simetra-calendar__day[data-selected] {
+    background: var(--color-accent);
+    color: var(--color-accent-fg);
+  }
+
+  .simetra-calendar__day[data-focus-visible] {
+    outline: var(--outline-focus);
+    outline-offset: -2px;
+  }
+
+  .simetra-calendar__day[data-selected][data-focus-visible] {
+    outline-color: var(--color-accent-fg);
+  }
+
+  .simetra-calendar__day[data-outside-month] {
+    visibility: hidden;
+  }
+
   .simetra-date-time__zone {
     flex: none;
     max-width: 40%;
@@ -2408,30 +2562,32 @@
       .simetra-card__value:not(:hover, :focus-within)
       :is(
         .simetra-combobox__glyph,
+        .simetra-date__button,
         .simetra-select:not([data-popup-open]) .simetra-select__glyph
       ) {
       opacity: 0;
     }
 
-    .simetra-card__table--entry
-      .simetra-card__value:not(:hover, :focus-within)
-      .simetra-input::-webkit-calendar-picker-indicator {
-      opacity: 0;
-    }
-
     /*
-     * Порожнє у спокої порожнє: «Не вибрано» й маска дати були б схожі на
-     * значення, а WebKit пише в масці сьогоднішнє число.
+     * Порожнє у спокої порожнє: «Не вибрано» й підказка дати були б схожі на
+     * значення.
      */
     .simetra-card__table--entry
       td[data-empty]
       > .simetra-card__value:not(:hover, :focus-within)
       :is(
         .simetra-select:not([data-popup-open]),
-        .simetra-input[type="date"],
-        .simetra-input[type="datetime-local"],
+        .simetra-date .simetra-input,
         .simetra-date-time__zone
       ) {
+      color: transparent;
+    }
+
+    .simetra-card__table--entry
+      td[data-empty]
+      > .simetra-card__value:not(:hover, :focus-within)
+      .simetra-date
+      .simetra-input::placeholder {
       color: transparent;
     }
 
