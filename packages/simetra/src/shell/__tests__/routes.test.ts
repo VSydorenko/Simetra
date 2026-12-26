@@ -26,7 +26,11 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../model/runtime/__tests__/entries"
-import { confirmDiscard, pressEscape, stubDialog } from "../../ui/__tests__/dialog-stub"
+import {
+  confirmDiscard,
+  pressEscape,
+  stubDialog,
+} from "../../ui/__tests__/dialog-stub"
 import { simetraApp } from "../app"
 import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
