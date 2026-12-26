@@ -823,6 +823,8 @@ const PLACES: readonly Group[] = [
       "Публічні ознаки й публічне API: `core.visible`, прапор знімка, відмова мутації `stale-client` журналу, відмова виклику закритого ядра (`view`, `subscribe`, `hydrate`, `dehydrate`, причина закриття нової мутації `update` чи `create`), знімок закритого вигляду (`getSnapshot`), токен журналу мутацій і збирач фактів допуску запису `admitWrite` — не рішення читати",
     sites: [
       "core.ts::createCore.core.visible gate.tabHidden",
+      // Відповідь `writable` — позначка самого об'єкта, а не знімка вигляду.
+      "core.ts::createCore.core.writable staleObjects",
       "subsets.ts::createRegistry.idleSnapshot staleObjects via RegistryContext.isStale",
       // Втрата права не вертає застарілий результат у `loading`.
       "subsets.ts::createRegistry.loseResults staleObjects via RegistryContext.isStale",

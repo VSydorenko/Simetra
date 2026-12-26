@@ -173,7 +173,6 @@ function typeChecks(): void {
     hidden: noop,
     "stale-row": noop,
     "stale-field": noop,
-    "needs-refresh": noop,
     "stale-client": noop,
   })
   // @ts-expect-error пропущено stale-client
@@ -183,7 +182,6 @@ function typeChecks(): void {
     hidden: noop,
     "stale-row": noop,
     "stale-field": noop,
-    "needs-refresh": noop,
   })
   matchState(writable, {
     ok: noop,
@@ -191,7 +189,6 @@ function typeChecks(): void {
     hidden: noop,
     "stale-row": noop,
     "stale-field": noop,
-    "needs-refresh": noop,
     "stale-client": noop,
     // @ts-expect-error зайвий обробник; текст помилки називає ключ
     other: noop,
