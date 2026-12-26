@@ -227,6 +227,12 @@ export function SectionTable(props: {
                 ...cellProps(column),
                 role: "columnheader",
                 scope: "col",
+                // Частка від кількості, а не від вмісту: з першим рядком шапка
+                // не стрибає.
+                style:
+                  entry === true
+                    ? { width: `${100 / columns.length}%` }
+                    : undefined,
               },
               // Ім'я поля в рядку — назва колонки без позначки.
               createElement(

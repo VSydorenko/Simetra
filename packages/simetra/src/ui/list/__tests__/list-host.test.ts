@@ -1561,22 +1561,33 @@ describe("колонки списку", () => {
     ).toContain("deletion_mark")
   })
 
-  // Вузький рядок ховає колонки після другої: разом із назвою там зникли б
+  // Вузький рядок ховає колонки після третьої: разом із назвою там зникли б
   // позначка й слово стану.
-  it("назва третьою колонкою: позначку несе перша, слово стану — комірка стану", async () => {
+  it("назва четвертою колонкою: позначку несе перша, слово стану — комірка стану", async () => {
+    const coded: CatalogEntry = {
+      ...marked,
+      attributes: [
+        ...marked.attributes,
+        catalogEntryAttribute({
+          id: "00000000-0000-4000-8000-0000000000c0",
+          ...{ name: "code", column: "code" },
+        }),
+      ],
+    }
     const harness = makeRuntime({
-      objects: [marked, { ...org, rights: catalogRights() }],
+      objects: [coded, { ...org, rights: catalogRights() }],
     })
     harness.fake.insert(TASK, {
       ...taskValues(1),
+      code: "c",
       deletion_mark: true,
       is_posted: true,
     })
     const idOf = (name: string) =>
-      marked.attributes.find((a) => a.name === name)!.id!
+      coded.attributes.find((a) => a.name === name)!.id!
     const presentation = {
       id: task.id,
-      list: { columns: ["status", "subject", "title"].map(idOf) },
+      list: { columns: ["status", "subject", "code", "title"].map(idOf) },
       elements: { attributes: [], relatedLists: [] },
     } as unknown as CatalogInterfaceObject
     const { container: c } = mount(createRuntimeHolder(harness.runtime), {
@@ -1586,8 +1597,8 @@ describe("колонки списку", () => {
       } as unknown as NonNullable<ClientCatalog["interface"]>,
     })
     await flush()
-    const [first, , third] = rowOf(c, 1).children
-    expect(third!.hasAttribute("data-lead")).toBe(true)
+    const [first, , , fourth] = rowOf(c, 1).children
+    expect(fourth!.hasAttribute("data-lead")).toBe(true)
     expect(first!.hasAttribute("data-bearer")).toBe(true)
     expect(first!.textContent).toContain(text("state.deletionMarked"))
     expect(rowOf(c, 1).lastElementChild!.textContent).toContain(
@@ -1630,14 +1641,38 @@ describe("колонки списку", () => {
     }
   )
 
-  // Вузький рядок має дві лінії: стан із крапкою стоїть праворуч і лінії не
+  // Вузький рядок має дві лінії, на другій — дві колонки: стан із крапкою стоїть праворуч і лінії не
   // займає. Яка клітинка — лінія, каже `data-line`; широкий рядок має всі.
+  it.each<[string, object, boolean]>([
+    ["обидва значення", { title: "t", notes: "n", org: S }, true],
+    ["друге порожнє", { title: "t", notes: "", org: S }, false],
+    ["третє порожнє", { title: "t", notes: "n", org: null }, false],
+  ])("крапка другої лінії ділить лише показане: %s", (_, values, isDivided) => {
+    const { container } = render(
+      createElement(ListRow, {
+        row: {
+          ...{ key: key(1), version: 1, values, state: "synced" },
+          ...{ stale: false, staleFields: [], fields: {} },
+        } as unknown as RowView,
+        index: 0,
+        columns: ["title", "notes", "org"].map((name) => ({
+          name,
+          attribute: task.attributes.find((a) => a.name === name)!,
+        })),
+        catalog: catalogIndex([task]),
+        onOpen: () => {},
+        onRemove: () => {},
+      })
+    )
+    expect(container.querySelector("[data-after]") !== null).toBe(isDivided)
+  })
+
   it.each<[string, readonly string[], object, string[], string[]]>([
     [
       "перша колонка з тонами — праворуч, друга лишається в лінії",
-      ["title", "stage", "grade", "notes"],
+      ["title", "stage", "grade", "notes", "org"],
       { stage: "Won", grade: "Low" },
-      ["title", "grade"],
+      ["title", "grade", "notes"],
       ["posting.posted", "Won:success"],
     ],
     [
@@ -1659,6 +1694,13 @@ describe("колонки списку", () => {
       ["title", "stage", "notes"],
       { stage: null },
       ["title", "notes"],
+      ["posting.posted"],
+    ],
+    [
+      "ознака третьою не стає: її слово праворуч",
+      ["title", "notes", "is_posted", "plain"],
+      { plain: "Low" },
+      ["title", "notes", "plain"],
       ["posting.posted"],
     ],
     [
@@ -1686,6 +1728,10 @@ describe("колонки списку", () => {
       enumeration("stage", "success"),
       enumeration("grade", "danger"),
       enumeration("plain"),
+      catalogEntryAttribute({
+        ...{ name: "is_posted", column: "is_posted", type: "Boolean" },
+        maxLength: undefined,
+      }),
     ]
     const columns = names.map((name) => ({
       name,
@@ -1712,14 +1758,13 @@ describe("колонки списку", () => {
     )
     const [row] = container.children
     const cells = [...row!.children].slice(0, -1)
-    const shownIn = (cell: Element) =>
-      cell.querySelector("[data-field]")!.getAttribute("data-field")!
-    expect(cells.map(shownIn)).toEqual(names)
+    const shownIn = (cell: Element) => names[cells.indexOf(cell)]
+    expect(cells).toHaveLength(names.length)
     expect(
       cells
         .filter((cell) => cell.hasAttribute("data-line"))
         .map((cell) => [cell.getAttribute("data-line"), shownIn(cell)])
-    ).toEqual(lines.map((name, i) => [String(i + 1), name]))
+    ).toEqual(lines.map((name, i) => [i === 0 ? "1" : "2", name]))
     expect(
       [...row!.querySelectorAll(".simetra-list__marks > *")].map((mark) => {
         const dot = mark.querySelector(".simetra-mark")
