@@ -273,11 +273,11 @@ describe("AppFrame", () => {
   it("names the user only in the runtime of the subject", async () => {
     const user = { subject: SUBJECT, name: "Myroslava Savchuk" }
     const shown = (o: Framed) =>
-      o.one(".simetra-frame-menu__user")!.textContent!.replace("Sign out", "")
+      o.one(".simetra-frame-menu__user")!.textContent!
     expect(shown(await framed({ props: { user } }))).toBe("MSMyroslava Savchuk")
     cleanup()
     const other = { ...user, subject: "user-2" }
-    expect(shown(await framed({ props: { user: other } }))).toBe("")
+    expect(shown(await framed({ props: { user: other } }))).toBe("UUser")
   })
 
   describe("sign-out", () => {
@@ -290,14 +290,23 @@ describe("AppFrame", () => {
         await settle()
       })
     const asked = () => askedQuestion() !== null
-    const button = (o: Framed) => o.one("[data-action=sign-out]")!
+    const button = (o: Framed) => o.one("[data-action=user-menu]")!
+    const item = () => document.querySelector<HTMLElement>("[data-do=sign-out]")
+    /** «Вийти» — пункт меню користувача: діє, щойно меню зникло. */
+    const pressSignOut = async (o: Framed) => {
+      await press(o, "[data-action=user-menu]")
+      await act(async () => {
+        fireEvent.click(item()!)
+        await settle()
+      })
+    }
     const refusal = (o: Framed) => o.one(".simetra-frame-menu__refusal")!
 
     it("an edit: nothing is sent before the answer; «Stay» keeps the edit, «Leave» sends once", async () => {
       const onSignOut = vi.fn(() => Promise.resolve({ ok: true }))
       const o = await framed({ initial: CARD, props: { onSignOut } })
       act(() => void fireEvent.change(field(o), { target: { value: "mine" } }))
-      await press(o, "[data-action=sign-out]")
+      await pressSignOut(o)
       expect(asked()).toBe(true)
       expect(onSignOut).toHaveBeenCalledTimes(0)
       await answer("Stay")
@@ -305,7 +314,7 @@ describe("AppFrame", () => {
       expect(field(o).value).toBe("mine")
       expect(onSignOut).toHaveBeenCalledTimes(0)
 
-      await press(o, "[data-action=sign-out]")
+      await pressSignOut(o)
       await answer("Leave")
       expect(onSignOut).toHaveBeenCalledTimes(1)
     })
@@ -330,7 +339,7 @@ describe("AppFrame", () => {
         act(
           () => void fireEvent.change(field(o), { target: { value: "mine" } })
         )
-        await press(o, "[data-action=sign-out]")
+        await pressSignOut(o)
         await answer("Leave")
         expect(refusal(o).dataset.code).toBe(code)
         expect(refusal(o).textContent).toContain(text)
@@ -339,7 +348,7 @@ describe("AppFrame", () => {
         expect(field(o).value).toBe("mine")
         expect(button(o).getAttribute("aria-busy")).toBeNull()
         // Новий натиск прибирає стару відмову.
-        await press(o, "[data-action=sign-out]")
+        await pressSignOut(o)
         expect(refusal(o).textContent).toBe("")
       }
     )
@@ -351,7 +360,7 @@ describe("AppFrame", () => {
       act(() => void fireEvent.change(field(o), { target: { value: "mine" } }))
       await press(o, "[data-action=menu]")
       expect(o.one("[data-region=frame-menu]")!.dataset.state).toBe("open")
-      await press(o, "[data-action=sign-out]")
+      await pressSignOut(o)
       expect(asked()).toBe(true)
       expect(askedQuestion()!.closest("[inert]")).toBeNull()
       await answer("Stay")
@@ -364,7 +373,7 @@ describe("AppFrame", () => {
       const o = await framed({ initial: CARD })
       act(() => void fireEvent.change(field(o), { target: { value: "mine" } }))
       await press(o, "[data-action=menu]")
-      await press(o, "[data-action=sign-out]")
+      await pressSignOut(o)
       await settleFocus()
       expect(askedQuestion()!.contains(document.activeElement)).toBe(true)
       await act(async () => {
@@ -382,9 +391,9 @@ describe("AppFrame", () => {
         () => new Promise<SignOutResult>((done) => (finish = done))
       )
       const o = await framed({ props: { onSignOut } })
-      await press(o, "[data-action=sign-out]")
+      await pressSignOut(o)
       expect(button(o).getAttribute("aria-busy")).toBe("true")
-      await press(o, "[data-action=sign-out]")
+      await pressSignOut(o)
       expect(onSignOut).toHaveBeenCalledTimes(1)
       await act(async () => finish({ ok: true }))
       expect(button(o).getAttribute("aria-busy")).toBeNull()
@@ -510,6 +519,41 @@ function WithoutLeave(props: { children: ReactElement }) {
     props.children
   )
 }
+
+describe("the menu of the user", () => {
+  it("a theme and a density show at once and the menu stays; Esc closes it alone", async () => {
+    localStorage.clear()
+    const o = await framed()
+    const click = (target: Element) =>
+      act(async () => {
+        fireEvent.click(target)
+        await settle()
+      })
+    await click(o.one("[data-action=menu]")!)
+    const button = o.one("[data-action=user-menu]")!
+    act(() => button.focus())
+    await click(button)
+    const option = (value: string) =>
+      document.querySelector(`[role=menuitemradio][data-value=${value}]`)!
+    expect(option("system").getAttribute("aria-checked")).toBe("true")
+    await click(option("dark"))
+    await click(option("compact"))
+    const { dataset } = document.documentElement
+    expect([dataset.theme, dataset.density]).toEqual(["dark", "compact"])
+    expect(option("dark").getAttribute("aria-checked")).toBe("true")
+    const popup = document.querySelector("[role=menu]")!
+    expect(popup.closest("[inert]")).toBeNull()
+
+    await act(async () => {
+      fireEvent.keyDown(popup, { key: "Escape" })
+      await settle()
+    })
+    expect(document.querySelector("[role=menu]")).toBeNull()
+    expect(o.one("[data-region=frame-menu]")!.dataset.state).toBe("open")
+    expect(document.activeElement).toBe(button)
+    localStorage.clear()
+  })
+})
 
 describe("the collapsed menu", () => {
   it("a press collapses it and the next visit finds it so; the links keep their names", async () => {

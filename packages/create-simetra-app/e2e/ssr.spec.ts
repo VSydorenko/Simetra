@@ -6,6 +6,7 @@
 // записувач змін DOM, решта — кадровий.
 import { randomUUID } from "node:crypto"
 import {
+  pressSignOut,
   contextWithCookie,
   expectedHydrationObjects,
   expectedHydrationRequests,
@@ -235,7 +236,7 @@ test.describe("scenario 7: sign-out in the current tab", () => {
       .toBe(shown)
     const mark = (await framesOf(page)).length
 
-    await page.getByRole("button", { name: "Sign out" }).click()
+    await pressSignOut(page)
     await expect(page).toHaveURL(/\/login$/)
     await expect(page.locator("[data-region=login]")).toBeVisible()
     await page.waitForTimeout(500)
@@ -453,7 +454,7 @@ test.describe("scenario 10: sign-out in another tab, then focus", () => {
     const second = await context.newPage()
     await second.goto(`${app.origin}/clients`)
     await second.waitForSelector("html[data-hydrated]")
-    await second.getByRole("button", { name: "Sign out" }).click()
+    await pressSignOut(second)
     await expect(second).toHaveURL(/\/login$/)
 
     // Дх14: вкладка дізнається про розрив на першому запиті після фокуса; у М3

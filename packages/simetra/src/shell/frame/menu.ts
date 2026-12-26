@@ -17,6 +17,7 @@ import {
   useDeviceSetting,
   useNavigation,
   useTexts,
+  UserMenu,
 } from "simetra/ui"
 import { errorCodeOf } from "simetra/ui/model"
 import type { Frame } from "./define"
@@ -214,8 +215,9 @@ function useClosing(
     if (!open || onClose === undefined || !window) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
-      // Esc у вікні питання поверх меню закриває лише його.
-      if ((event.target as Element).closest?.(DIALOG)) return
+      // Esc у вікні питання чи в меню користувача поверх меню закриває лише його.
+      if ((event.target as Element).closest?.(`${DIALOG}, [role="menu"]`))
+        return
       onClose()
     }
     // Екран став широким: меню стоїть на місці, а сторінка лишилась би
@@ -268,40 +270,35 @@ function UserRow(props: Pick<FrameMenuProps, "user" | "onSignOut">) {
   }
   // Ім'я людини, чий це рантайм: інша вкладка могла вже ввійти іншою.
   const name = user?.subject === runtime?.subject ? user?.name : undefined
+  const shown = name || message("frame.user")
   return createElement(
     "div",
     { className: "simetra-frame-menu__user" },
-    name
-      ? createElement(
-          "span",
-          { className: "simetra-frame-menu__initials", "aria-hidden": true },
-          initials(name)
-        )
-      : null,
-    name
-      ? createElement(
-          "span",
-          {
-            className: "simetra-frame-menu__name",
-            // Довге ім'я обрізає місце кнопки.
-            title: name,
-            "data-user": "",
-          },
-          name
-        )
-      : null,
     createElement(
-      Button,
+      UserMenu,
       {
-        variant: "ghost",
+        name: shown,
         busy,
-        "data-action": "sign-out",
-        onClick: () => {
+        onSignOut: () => {
           setRefusal(undefined)
           leave(() => void signOut())
         },
       },
-      message("action.signOut")
+      createElement(
+        "span",
+        { className: "simetra-frame-menu__initials", "aria-hidden": true },
+        initials(shown)
+      ),
+      createElement(
+        "span",
+        {
+          className: "simetra-frame-menu__name",
+          // Довге ім'я обрізає край меню.
+          title: shown,
+          "data-user": name === undefined ? undefined : "",
+        },
+        shown
+      )
     ),
     // Вузол стоїть завжди, порожній не показано: диктор каже текст, щойно той з'явиться.
     createElement(

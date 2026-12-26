@@ -2224,6 +2224,46 @@
     padding: 0;
   }
 
+  /* Рядок на всю ширину: кнопка меню користувача */
+  .simetra-menu__wide {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: calc(var(--spacing) * 2.25);
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: var(--spacing-control-md);
+    padding: 0 calc(var(--spacing) * 2);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+  }
+
+  .simetra-menu__wide:hover,
+  .simetra-menu__wide[data-popup-open] {
+    background: var(--color-surface-muted);
+  }
+
+  .simetra-menu__wide:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: var(--outline-focus-offset);
+  }
+
+  .simetra-menu__choice {
+    padding-bottom: var(--spacing);
+    margin-bottom: var(--spacing);
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .simetra-menu__label {
+    padding: var(--spacing) calc(var(--spacing) * 2);
+    color: var(--color-text-tertiary);
+    font-size: var(--text-xs);
+  }
+
   .simetra-menu__item {
     min-height: var(--spacing-control-md);
   }
@@ -2358,14 +2398,9 @@
     flex-wrap: wrap;
     align-items: center;
     gap: calc(var(--spacing) * 2.25);
-    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2)
-      calc(var(--spacing) * 2) calc(var(--spacing) * 4);
+    padding: calc(var(--spacing) * 2);
     border-top: 1px solid var(--color-line);
     font-weight: var(--font-weight-medium);
-  }
-
-  .simetra-frame-menu__user > .simetra-button {
-    margin-inline-start: auto;
   }
 
   .simetra-frame-menu__refusal {
@@ -2580,7 +2615,8 @@
         display: none;
       }
 
-      & .simetra-frame-item {
+      & .simetra-frame-item,
+      & .simetra-menu__wide {
         justify-content: center;
       }
 
