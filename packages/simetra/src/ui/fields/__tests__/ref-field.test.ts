@@ -8,6 +8,7 @@ import {
   type CatalogEntry,
   type CatalogEntryAttribute,
 } from "simetra/model"
+import { en } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import { createDataRuntime } from "../../../data/runtime/runtime"
 import {
@@ -932,6 +933,34 @@ describe("RefField — states of the list", () => {
     await pause()
     expect(status()).toBe("Nothing found")
     expect(offered()).toEqual([])
+  })
+
+  const many = (count: number): NonNullable<Options["seed"]> =>
+    Array.from({ length: count }, (_, i) => [
+      i + 1,
+      `M${String(i + 1).padStart(2, "0")}`,
+    ])
+
+  // Без дій поля радити «зі списку» нема де: лише уточнити текст.
+  it.each([
+    [20, ""],
+    [21, en["ref.part"]],
+  ])("of %i matches shows twenty and says %j", async (count, said) => {
+    const o = await mount({ target: client(UNSCOPED), seed: many(count) })
+    await open(o)
+    expect(offered()).toHaveLength(20)
+    expect(status()).toBe(said)
+  })
+
+  it("every match read has left the filter, and there are more: not «Nothing found»", async () => {
+    const o = await mount({ target: client(UNSCOPED), seed: many(25) })
+    await open(o)
+    for (let n = 1; n <= 20; n++)
+      await act(() =>
+        o.events.foreignChange(CLIENT, key(n), { deletion_mark: true })
+      )
+    expect(offered()).toEqual([])
+    expect(status()).toBe(en["ref.part"])
   })
 
   it("a text the database cannot store finds nothing without a read", async () => {

@@ -378,6 +378,34 @@ describe("useRows", () => {
     expect(rowsOf(view.last().list)).toEqual(["t1", "t2"])
   })
 
+  it.each(["full", "window"] as const)(
+    "refuses pageSize without residency window, also for a %s object",
+    (residency) => {
+      const { runtime } = makeRuntime({ residency: { [TASK]: residency } })
+      expect(() =>
+        mount(createRuntimeHolder(runtime), () =>
+          useRows({ object: TASK, pageSize: 5 })
+        )
+      ).toThrow(expect.objectContaining({ code: "data.page-size-invalid" }))
+    }
+  )
+
+  it("reads a page of the given size, and a new size is another view", async () => {
+    const { fake, runtime } = makeRuntime()
+    seed(fake, 1, 9)
+    let pageSize = 5
+    const view = mount(createRuntimeHolder(runtime), () =>
+      useRows({ object: TASK, residency: "window", pageSize })
+    )
+    await flush()
+    expect(rowsOf(view.last())).toHaveLength(5)
+    expect(view.last().atEnd).toBe(false)
+    pageSize = 7
+    view.rerender()
+    await flush()
+    expect(rowsOf(view.last())).toHaveLength(7)
+  })
+
   it("throws data.provider-missing for a hook without a provider", () => {
     expect(() =>
       renderToString(

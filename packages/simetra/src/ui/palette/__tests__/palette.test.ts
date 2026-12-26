@@ -226,6 +226,12 @@ describe("the records", () => {
     expect(o.asked()).toEqual([
       Array.from({ length: 12 }, (_, i) => ref(i + 1)),
     ])
+    // Стільки, скільки показуємо, із запасом, а не сторінка списку.
+    expect(
+      o.fake.log.flatMap(({ query }) =>
+        query !== undefined && "limit" in query ? [query.limit] : []
+      )
+    ).toEqual(Array.from({ length: 12 }, () => 5))
     expect(o.lines("records")).toEqual(
       Array.from({ length: 12 }, (_, i) => `Vector ${i + 1}`)
     )
