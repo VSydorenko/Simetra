@@ -25,6 +25,15 @@ body {
   max-width: calc(var(--spacing) * 100);
 }
 
+/* Головна: вужча за вікно, посередині, з більшою назвою застосунку */
+.app-home {
+  gap: calc(var(--spacing) * 5);
+  width: 100%;
+  max-width: var(--container-page);
+  margin-inline: auto;
+  padding-top: calc(var(--spacing) * 7);
+}
+
 /* Вхід і запрошення: одна колонка посередині вікна, на телефоні — на всю ширину */
 .app-entry {
   grid-template-columns: minmax(0, calc(var(--spacing) * 90));
@@ -43,6 +52,12 @@ body {
 .app-entry h2 {
   margin: 0;
   font-size: var(--text-xl);
+}
+
+.app-home h1 {
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--tracking-heading);
 }
 
 .app-entry h1 {
