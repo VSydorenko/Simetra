@@ -185,6 +185,14 @@ it.each<Case>([
     { main: "a (Extra: b)", tabs: [] },
   ],
   [
+    "незбудоване не робить групу полів вкладкою",
+    {
+      arrangement: "tabs",
+      elements: [a, titled(30, "Extra", b, related(40))],
+    },
+    { main: "a (Extra: b)", tabs: [] },
+  ],
+  [
     "група з назвою й таблицею — вкладка",
     { arrangement: "tabs", elements: [a, titled(30, "Extra", b, goods)] },
     { main: "a", tabs: ["Extra = b [goods:*]"] },

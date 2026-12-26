@@ -81,7 +81,7 @@ const isSection = (element: CatalogFormElement): boolean =>
   element.type !== "field" &&
   !(
     element.type === "group" &&
-    element.children.every(({ type }) => type === "field")
+    element.children.filter(isDrawn).every(({ type }) => type === "field")
   )
 
 /**
