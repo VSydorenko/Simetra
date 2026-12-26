@@ -675,19 +675,38 @@ function usesJsOnlyRegexSyntax(pattern: string): boolean {
   return false
 }
 
-/**
- * Десятковий запис у вигляді `цілі × 10^степінь` — для точного порівняння.
- * Нерозібраний текст (`NaN`, `Infinity` у `numeric`) — 0: обчислювач фільтра
- * не кидає на рядку (`docs/architecture/client-data.md`, відомі обмеження).
- */
-function decimalParts(value: number | string): { int: bigint; exp: number } {
+/** Число `int × 10^exp`: жодна цифра не йде через `number`. */
+interface DecimalParts {
+  int: bigint
+  exp: number
+}
+
+/** Десятковий запис частинами; `undefined` — текст не є скінченним числом. */
+function readDecimal(value: number | string): DecimalParts | undefined {
   const match = /^([+-]?)(\d*)\.?(\d*)(?:[eE]([+-]?\d+))?$/.exec(String(value))
   const [, sign = "", whole = "", fraction = "", exponent = "0"] = match ?? []
-  const int = BigInt(`${whole}${fraction}` || "0")
+  const digits = `${whole}${fraction}`
+  if (digits === "") return undefined
+  const int = BigInt(digits)
   return {
     int: sign === "-" ? -int : int,
     exp: Number(exponent) - fraction.length,
   }
+}
+
+/**
+ * Частини числа для точного порівняння. Нерозібраний текст (`NaN`, `Infinity`
+ * у `numeric`) — 0: обчислювач фільтра не кидає на рядку
+ * (`docs/architecture/client-data.md`, відомі обмеження).
+ */
+const decimalParts = (value: number | string): DecimalParts =>
+  readDecimal(value) ?? { int: 0n, exp: 0 }
+
+/** Запис частин без експоненти; `exp` до нуля лишає всі знаки дробу. */
+function partsText({ int, exp }: DecimalParts): string {
+  if (exp >= 0) return String(int * 10n ** BigInt(exp))
+  const digits = String(int < 0n ? -int : int).padStart(1 - exp, "0")
+  return `${int < 0n ? "-" : ""}${digits.slice(0, exp)}.${digits.slice(exp)}`
 }
 
 /**
@@ -696,10 +715,7 @@ function decimalParts(value: number | string): { int: bigint; exp: number } {
  * у `simetra/model` не реекспортується.
  */
 export function decimalText(value: number): string {
-  const { int, exp } = decimalParts(value)
-  if (exp >= 0) return String(int * 10n ** BigInt(exp))
-  const digits = String(int < 0n ? -int : int).padStart(1 - exp, "0")
-  return `${int < 0n ? "-" : ""}${digits.slice(0, exp)}.${digits.slice(exp)}`
+  return partsText(decimalParts(value))
 }
 
 /**
@@ -716,6 +732,30 @@ export function compareDecimals(
   const x = left.int * 10n ** BigInt(left.exp - exp)
   const y = right.int * 10n ** BigInt(right.exp - exp)
   return x < y ? -1 : x > y ? 1 : 0
+}
+
+/**
+ * The exact sum of decimal numbers as decimal text without an exponent, with
+ * as many fraction digits as the longest fraction among them; no values give
+ * `"0"`. `undefined` — a value is not a finite number: unlike a comparison, a
+ * sum never reads such a text as zero, or a wrong total would look right.
+ */
+export function sumDecimals(
+  values: readonly (number | string)[]
+): string | undefined {
+  let sum: DecimalParts = { int: 0n, exp: 0 }
+  for (const value of values) {
+    const next = readDecimal(value)
+    if (next === undefined) return undefined
+    const exp = Math.min(sum.exp, next.exp)
+    sum = {
+      int:
+        sum.int * 10n ** BigInt(sum.exp - exp) +
+        next.int * 10n ** BigInt(next.exp - exp),
+      exp,
+    }
+  }
+  return partsText(sum)
 }
 
 /**
