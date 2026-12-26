@@ -473,7 +473,10 @@ test("two people change one receipt: the second sees both sets of lines and keep
       .toEqual([7])
 
     await save(me)
-    const transfer = me.getByRole("button", { name: "Transfer my changes" })
+    // Та сама дія стоїть двічі: угорі картки й поруч із вибором рядків
+    const transfer = me
+      .getByRole("group", { name: "Lines" })
+      .getByRole("button", { name: "Transfer my changes" })
     await expect(
       me.getByRole("rowheader", { name: "1 only in yours" })
     ).toBeVisible()
