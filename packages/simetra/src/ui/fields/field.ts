@@ -237,9 +237,10 @@ export interface FieldEditorProps extends FieldControl {
    * For a reference to an object: the record the field fills, with its working
    * values (`key` — absent for a new record; `header` — the values of the header
    * for a field of a line). The field then offers only the rows that match the
-   * `choice` of the attribute; a reference offers no folders, and the parent of
-   * a hierarchy only folders and never the record itself. Absent — none of
-   * these conditions. The value given is shown and kept whatever they are.
+   * `choice` of the attribute. In a target with folders a reference is offered
+   * items and the parent folders; the parent is never the record itself. Absent
+   * — none of these conditions. The value given is shown and kept whatever they
+   * are.
    */
   record?: EditedRecord
   /**
