@@ -17,7 +17,8 @@ import {
   dateRefusalText,
   type DateReason,
 } from "../fields/date-time"
-import { useTexts } from "../messages"
+import { valueText } from "simetra/ui/model"
+import { useTextOptions, useTexts } from "../messages"
 import { Field, labelIdOf, type FieldControl } from "../primitives/field"
 import { Select } from "../primitives/select"
 
@@ -72,6 +73,14 @@ const isReversed = ({ from, to }: PeriodDates) =>
 export function PeriodPicker(props: PeriodPickerProps): ReactElement {
   const { value, resolved, disabled } = props
   const { message } = useTexts()
+  const options = useTextOptions()
+  const dayText = (date: string | null) => {
+    const day = valueText({ type: "Date" }, date, {
+      ...options,
+      timezone: "UTC",
+    })
+    return day.type === "text" ? day.text : "…"
+  }
   const id = useId()
   const [given, setGiven] = useState(keyOf(value))
   /** Людина вибрала «Дати», а першої дати ще не дала. */
@@ -208,7 +217,7 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
         : createElement(
             "span",
             { className: "simetra-period__resolved" },
-            `${resolved.from ?? "…"} – ${resolved.to ?? "…"}`
+            `${dayText(resolved.from)} – ${dayText(resolved.to)}`
           ),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(

@@ -5,6 +5,8 @@ import {
   type DataRuntime,
   type RowView,
 } from "simetra/data"
+import type { CatalogEntry } from "simetra/model"
+import type { LineEdit } from "../draft"
 import { createFormController, type FormController } from "simetra/ui/model"
 import {
   OBJECTS,
@@ -37,36 +39,42 @@ afterEach(() => {
 })
 
 /** Порти екрана, який бере лише публічні входи. */
-function formOf(runtime: DataRuntime): FormController {
+function formOf(runtime: DataRuntime, entry: CatalogEntry): FormController {
   const writer = writerOf(runtime)
   return createFormController({
-    reader: cardReader(runtime, { object: TASK, id: K }),
+    entry,
+    reader: cardReader(runtime, {
+      object: TASK,
+      id: K,
+      tabularSections: entry.tabularSections.map(({ name }) => name),
+    }),
     writer: {
-      update: (values, base) => writer.update(TASK, K, values, base),
+      update: (content, base) =>
+        writer.perform(TASK, "update", { key: K, ...base }, content),
       posting: {
         posted: "posted",
         marked: "deletionMark",
-        post: (values, base) =>
-          writer.perform(
-            TASK,
-            "post",
-            { key: K, ...base },
-            values && { values }
-          ),
+        post: (content, base) =>
+          writer.perform(TASK, "post", { key: K, ...base }, content),
         unpost: (base) => writer.perform(TASK, "unpost", { key: K, ...base }),
       },
     },
   })
 }
 
-async function opened(forms = 1, catalog = OBJECTS) {
+async function opened(
+  forms = 1,
+  catalog = OBJECTS,
+  lines: Record<string, unknown>[] = []
+) {
   const objects = catalog.map((o) => ({ ...o, rights: catalogRights() }))
   const fake = createFakeSource({ objects, epoch: EPOCH })
   seed(fake, 1, 1)
+  fake.setLines(TASK, K, "lines", lines)
   const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
   runtimes.push(made.runtime)
   const open = () => {
-    const form = formOf(made.runtime)
+    const form = formOf(made.runtime, objects[0]!)
     releases.push(form.subscribe(() => {}))
     return form
   }
@@ -84,6 +92,15 @@ async function opened(forms = 1, catalog = OBJECTS) {
     runs: () =>
       made.wire.calls.filter(({ request }) => request.type === "run").length,
     server: () => fake.row(TASK, K)!.values as Record<string, unknown>,
+    lines: () => fake.linesOf(TASK, K, "lines"),
+    /** Операції останнього запису. */
+    sent: () => {
+      const { request } = made.wire.calls
+        .filter((call) => call.request.type === "run")
+        .at(-1)!
+      if (request.type !== "run") throw new Error("not a run")
+      return request.batch ?? [request.operation]
+    },
   }
 }
 
@@ -193,8 +210,11 @@ describe("контролер форми над ядром", () => {
 })
 
 /** Документ, що проводиться: `posted` — стан на сервері. */
-async function openedDocument(posted: boolean) {
-  const o = await opened(1, POSTING_OBJECTS)
+async function openedDocument(
+  posted: boolean,
+  lines?: Parameters<typeof opened>[2]
+) {
+  const o = await opened(1, POSTING_OBJECTS, lines)
   await o.events.foreignChange(TASK, K, { posted, deletionMark: false })
   await settle()
   expect(o.form.getState().posted).toBe(posted)
@@ -283,4 +303,97 @@ describe("проведення збереженого документа", () =>
       expect(now.shown).not.toHaveProperty("mutation")
     }
   )
+})
+
+describe("рядки збереженого документа", () => {
+  const A = key(11)
+  const B = key(12)
+  const STORED = [
+    { ref: A, lineNumber: 1, qty: 1, comment: "a" },
+    { ref: B, lineNumber: 2, qty: 2, comment: "b" },
+  ]
+  const change = (
+    form: FormController,
+    ...edits: (LineEdit extends infer E
+      ? E extends { type: "add" }
+        ? { type: "add" }
+        : E
+      : never)[]
+  ) =>
+    form.getState().change(edits.map((edit) => ({ section: "lines", ...edit })))
+  const qty = (rowId: string, value: unknown) =>
+    ({ type: "cell", rowId, attribute: "qty", value }) as const
+  const shown = (form: FormController) =>
+    form.getState().sections.lines!.lines.map(({ values }) => values.qty)
+
+  it("змінити, додати й видалити рядок: одна операція, на сервері рівно введене, далі рядки знову правляться", async () => {
+    const o = await opened(1, OBJECTS, STORED)
+    expect(shown(o.form)).toEqual([1, 2])
+    expect(change(o.form, qty(A, 5), { type: "remove", rowId: B })).toEqual([
+      "ok",
+      "ok",
+    ])
+    expect(change(o.form, { type: "add" })).toEqual(["ok"])
+    const added = o.form.getState().sections.lines!.lines.at(-1)!.key
+    expect(change(o.form, qty(added, 7))).toEqual(["ok"])
+    expect(o.form.save()).toBe(true)
+    expect(change(o.form, qty(A, 9))).toEqual(["saving"])
+    await settle()
+    expect(o.runs()).toBe(1)
+    expect(o.sent()).toHaveLength(1)
+    expect(o.lines()).toMatchObject([
+      { ref: A, qty: 5, comment: "a" },
+      { ref: added, qty: 7 },
+    ])
+    expect(o.form.getState()).toMatchObject({ state: "idle", canSave: false })
+    expect(o.form.getState().sections.lines).toMatchObject({
+      edited: false,
+      blocked: undefined,
+    })
+    expect(shown(o.form)).toEqual([5, 7])
+    expect(change(o.form, qty(A, 6))).toEqual(["ok"])
+  })
+
+  it("видалено останній рядок: на сервері порожньо", async () => {
+    const o = await opened(1, OBJECTS, STORED)
+    change(o.form, { type: "remove", rowId: A }, { type: "remove", rowId: B })
+    o.form.save()
+    await settle()
+    expect(o.lines()).toEqual([])
+    expect(shown(o.form)).toEqual([])
+  })
+
+  it("чужий рядок між відкриттям і збереженням: conflict, на сервері чуже, введене видно; перенесення немає", async () => {
+    const o = await opened(1, OBJECTS, STORED)
+    change(o.form, qty(A, 5))
+    // Сама шапка перенеслась би: не пускають лише рядки.
+    type(o.form, "title", "mine")
+    const theirs = [...STORED, { ref: key(13), lineNumber: 3, qty: 3 }]
+    o.fake.setLines(TASK, K, "lines", theirs)
+    o.form.save()
+    await settle()
+    expect(o.lines()).toMatchObject(theirs)
+    const state = o.form.getState()
+    expect(state).toMatchObject({ state: "conflict", serverRead: true })
+    expect(state.transfer).toBeUndefined()
+    expect(state.sections.lines).toMatchObject({
+      edited: true,
+      server: { read: true, lines: [{}, {}, {}] },
+    })
+    expect(shown(o.form)).toEqual([5, 2])
+    // «Взяти серверне» відкриває чужі рядки для правки.
+    expect(state.cancel!()).toBe(true)
+    expect(shown(o.form)).toEqual([1, 2, 3])
+    expect(change(o.form, qty(A, 5))).toEqual(["ok"])
+  })
+
+  it("«Провести» лише зі зміненими рядками несе їх у тому самому пакеті", async () => {
+    const o = await openedDocument(false, STORED)
+    change(o.form, qty(A, 5))
+    expect(o.form.getState().post!()).toBe(true)
+    await settle()
+    expect(o.sent()).toEqual([["update", "post"]])
+    expect(o.lines()).toMatchObject([{ qty: 5 }, { qty: 2 }])
+    expect(o.form.getState()).toMatchObject({ state: "idle", posted: true })
+  })
 })

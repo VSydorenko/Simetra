@@ -123,7 +123,7 @@ test("keyboard only: two lines, moved, a third removed, saved and shown by name"
     await openNew(page, app, COMMENT)
     await addLine(page, 0, "Product 1")
     await tabTo(page, "0.quantity")
-    await expect(page.locator(":focus")).toHaveValue("1")
+    await expect(page.locator(":focus")).toHaveValue("1.000")
     await page.keyboard.press("Enter")
     await expectFocus(page, "1.product")
     await pick(page, "Product 2")
@@ -151,9 +151,13 @@ test("keyboard only: two lines, moved, a third removed, saved and shown by name"
       { product: "Product 2", quantity: 2.5 },
       { product: "Product 1", quantity: 1 },
     ])
-    await expect(
-      page.locator('[data-section="lines"] tbody [data-field="product"]')
-    ).toHaveText(["Product 2", "Product 1"])
+    // Рядки збереженого документа теж правляться: назва — у полі
+    const products = page.locator(
+      '[data-section="lines"] tbody input[data-field="product"]'
+    )
+    await expect(products).toHaveCount(2)
+    await expect(products.nth(0)).toHaveValue("Product 2")
+    await expect(products.nth(1)).toHaveValue("Product 1")
 
     await page.goto(`${app.origin}/orders`)
     await expect(page.locator(`[data-row-key="${order!.id}"]`)).toContainText(

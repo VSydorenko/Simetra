@@ -3,7 +3,7 @@ import type { CatalogEntry, CommandError } from "simetra/model"
 import {
   createFormController,
   type FormController,
-  type NewRecordContent,
+  type FormContent,
 } from "simetra/ui/model"
 import { expect } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
@@ -25,9 +25,9 @@ export function opened(entry: CatalogEntry = catalogEntry()) {
   const writer = fakeWriter()
   const keys: (string | undefined)[] = []
   /** Вміст кожного створення, як його дістав порт. */
-  const contents: NewRecordContent[] = []
+  const contents: FormContent[] = []
   /** Його рядки ТЧ. */
-  const sent: NewRecordContent["tabularSections"][] = []
+  const sent: FormContent["tabularSections"][] = []
   /** Ключ кожного запису наявного рядка. */
   const updated: string[] = []
   const form = createFormController({
@@ -38,15 +38,15 @@ export function opened(entry: CatalogEntry = catalogEntry()) {
         new Promise<RereadAnswer>((resolve) => void answers.push(resolve)),
     }),
     writer: {
-      update(key, values, base) {
+      update(key, content, base) {
         updated.push(key)
-        return writer.update({ ...values }, base)
+        return writer.update(content, base)
       },
       create(key, content): Mutation {
         keys.push(key)
         contents.push(content)
         sent.push(content.tabularSections)
-        return writer.update({ ...content.values }, { expectedVersion: 0 })
+        return writer.update(content, { expectedVersion: 0 })
       },
       defaults: () => ({ status: "Open" }),
     },

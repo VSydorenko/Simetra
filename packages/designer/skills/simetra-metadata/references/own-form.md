@@ -1,4 +1,4 @@
-# A form of your own: a new document with its lines
+# A form of your own: a document with its lines
 
 `createFormController` from `simetra/ui/model` is the form of one record without
 React. It holds what the user entered, sends it, and says after a lost answer or
@@ -44,7 +44,8 @@ export function openNewDocument(
           { new: true, ...(key === undefined ? {} : { key }) },
           content
         ),
-      update: (key, values, base) => writer.update(object, key, values, base),
+      update: (key, content, base) =>
+        writer.perform(object, "update", { key, ...base }, content),
       defaults: () => writer.defaults(object),
     },
   })
@@ -55,8 +56,30 @@ export function openNewDocument(
   root of a scope kind, take no `scope`.
 - `open` must name every tabular section of the object. A reader that leaves one
   out is an error, `ui.new-record-section-not-read`.
-- Pass `content` of `create` to `perform` unchanged: it holds the header values
-  and the lines. Do not call `writer.create` here, it takes no lines.
+- Pass `content` of `create` and `update` to `perform` unchanged: it holds the
+  header values and the lines. Do not call `writer.create` or `writer.update`
+  here, they take no lines.
+
+The form of a saved record takes `entry`, one reader and an `update` without a key:
+
+```ts
+createFormController({
+  entry,
+  reader: cardReader(runtime, {
+    object,
+    id,
+    tabularSections: entry.tabularSections.map(({ name }) => name),
+  }),
+  writer: {
+    update: (content, base) =>
+      writer.perform(object, "update", { key: id, ...base }, content),
+  },
+})
+```
+
+Name every tabular section here too: the lines of one the reader leaves out stay
+blocked. A save replaces each edited section whole. If someone else changed the
+record since the edit began, the save gives `conflict` and writes nothing.
 
 In React open the form once with `useState(() => openNewDocument(…))` and read it
 with `useSyncExternalStore(form.subscribe, form.getState, form.getState)`. Another
@@ -100,7 +123,8 @@ if (answer === "ok") {
 `change` answers every change by its place. Show each answer that is not `"ok"`:
 the input was not taken. A value your parser refuses goes in with `error`, the
 refusal of `encodeItemValue` from `simetra/model`; the form keeps the raw text
-and does not save until it is corrected.
+and does not save until it is corrected. An empty cell is `null`; `undefined`
+without an `error` is refused as `command.invalid` at the cell.
 
 ## Show the lines
 
@@ -112,7 +136,7 @@ and does not save until it is corrected.
 | `edited` | the entered lines are not saved yet: leaving the form would lose them |
 | `blocked` | why no line can be edited now; disable the inputs and show `lines.<reason>` |
 | `lineErrors` | the refusals of your parser: `lineErrors[key]?.[attribute]`, beside the cell |
-| `error` | the refusal of the server, above the section: it names no line |
+| `error` | the refusal of the server, above the section; `refusalPlaces(error, entry)` gives its line and attribute |
 | `server` | in `conflict`: the server lines beside the entered ones |
 
 The refusal of a section or of a field is the same object as `state.error`: show
@@ -122,10 +146,12 @@ The refusal of a section or of a field is the same object as `state.error`: show
 | --- | --- |
 | `"root"` | a new root of a scope takes no lines: save it first |
 | `"saving"` | a save left, and the lines it wrote are not read yet: `beforeWrite` may have changed any of them |
-| `"existing"` | the record is saved; its lines cannot be edited in a form yet |
+| `"unread"` | the lines of the shown version are not read whole yet |
+| `"ahead"` | the edits began over an older version than the shown one: only `cancel` opens the lines |
 
-The reason is one for every section of the record. While there is one, a `change`
-call with any change of lines applies nothing, not even its header fields, and
+`"root"` and `"saving"` close every section. `"unread"` and `"ahead"` close one
+section, never one the user has edited already. A `change` call with a change of
+lines of a blocked section applies nothing, not even its header fields, and
 answers the reason for each change.
 
 Show `reread` ("Read again") whenever the state has it, at any `stage`. When the
@@ -174,7 +200,8 @@ if (names.length > 0)
 
 ## Known limits
 
-- The lines of a saved record cannot be edited in a form yet
-  (https://github.com/VSydorenko/Simetra/issues/1385).
+- The line number in a refusal is the order the server saw. A `beforeWrite` that
+  reorders the lines makes it another line than the user's
+  (https://github.com/VSydorenko/Simetra/issues/1256).
 - Entered lines cannot be transferred over the server ones yet
   (https://github.com/VSydorenko/Simetra/issues/1386).

@@ -15,7 +15,7 @@ import {
   type OrderBy,
 } from "simetra/model"
 import type { FieldColumn } from "../fields/columns"
-import { fieldKind, type FieldKind } from "../fields/kind"
+import { fieldKind, type FieldKind } from "simetra/ui/model"
 
 /*
  * Адреса списку ↔ запит читання (спека моделі інтерфейсу §5.5): чисті функції

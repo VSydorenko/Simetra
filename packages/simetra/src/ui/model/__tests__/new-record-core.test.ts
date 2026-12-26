@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cardReader, writerOf, type DataRuntime } from "simetra/data"
-import { createFormController, type FormController } from "simetra/ui/model"
+import {
+  createFormController,
+  type FormController,
+  type NewRecordPorts,
+} from "simetra/ui/model"
 import type { CatalogEntry } from "simetra/model"
 import {
   ORG,
   ROOT_OBJECTS,
+  postedTask,
   S,
   TASK,
   isCard,
@@ -63,6 +68,18 @@ async function opened(
   const cards = fake.log.filter(isCard).length
   const writer = writerOf(made.runtime)
   const entry = objects.find((o) => `${o.kind}.${o.name}` === object)!
+  const posting: NewRecordPorts["writer"]["posting"] =
+    entry.operationFacts?.post === undefined
+      ? undefined
+      : {
+          ...{ posted: "posted", marked: "deletionMark" },
+          create: (id, content) =>
+            writer.perform(object, "post", { new: true, key: id }, content),
+          post: (id, content, base) =>
+            writer.perform(object, "post", { key: id, ...base }, content),
+          unpost: (id, base) =>
+            writer.perform(object, "unpost", { key: id, ...base }),
+        }
   const form = createFormController({
     target: { new: true, entry, ...(object === TASK ? { scope: S } : {}) },
     open: (id) =>
@@ -79,8 +96,10 @@ async function opened(
           { new: true, ...(id === undefined ? {} : { key: id }) },
           content
         ),
-      update: (id, values, base) => writer.update(object, id, values, base),
+      update: (id, content, base) =>
+        writer.perform(object, "update", { key: id, ...base }, content),
       defaults: () => writer.defaults(object),
+      ...(posting === undefined ? {} : { posting }),
     },
   })
   const heard: string[] = []
@@ -395,7 +414,7 @@ async function lost(o: Awaited<ReturnType<typeof opened>>, then: () => void) {
 }
 
 describe("рядки ТЧ нового запису", () => {
-  it("документ і рядки йдуть одним записом; далі рядки — серверні й лише для читання", async () => {
+  it("документ і рядки йдуть одним записом; далі рядки — серверні й знову правляться", async () => {
     const o = await opened()
     type(o.form, "title", "first")
     const [a, b] = [add(o.form, 1), add(o.form, 2)]
@@ -426,7 +445,7 @@ describe("рядки ТЧ нового запису", () => {
     })
     expect(linesOf(o.form)).toMatchObject({
       edited: false,
-      blocked: "existing",
+      blocked: undefined,
     })
     expect(shownLines(o.form)).toEqual([
       [b, 2],
@@ -522,7 +541,7 @@ describe("рядки ТЧ нового запису", () => {
     expect(shownLines(o.form)).toEqual([[HOOKED.id, 7]])
     expect(linesOf(o.form)).toMatchObject({
       edited: false,
-      blocked: "existing",
+      blocked: undefined,
     })
     expect(o.runs()).toHaveLength(1)
   })
@@ -552,7 +571,7 @@ describe("рядки ТЧ нового запису", () => {
     expect(o.lines()).toMatchObject([{ ref: id, qty: 1 }])
     // Рядки тепер старіші за шапку й перечитані: показано ті самі.
     expect(shownLines(o.form)).toEqual([[id, 1]])
-    expect(linesOf(o.form).blocked).toBe("existing")
+    expect(linesOf(o.form).blocked).toBeUndefined()
   })
 
   it("рядок видалено після втраченої відповіді: він у різниці, а не повертається мовчки", async () => {
@@ -587,7 +606,7 @@ describe("рядки ТЧ нового запису", () => {
     expect(linesOf(o.form)).toMatchObject({
       lines: [],
       edited: true,
-      blocked: "existing",
+      blocked: undefined,
       server: {
         read: true,
         lines: [{ key: id }],
@@ -1031,5 +1050,79 @@ describe("корінь скоупу", () => {
     expect(o.form.atRisk()).toBe("nothing")
     expect(o.runs()).toHaveLength(1)
     expect(o.written()).toBe(1)
+  })
+})
+
+describe("«Записати й провести» новий документ", () => {
+  const LINE = { qty: 3 }
+  /** Новий документ із шапкою й рядком; що пішло на дріт — `sent`. */
+  async function document() {
+    const o = await opened(TASK, postedTask)
+    type(o.form, "title", "mine")
+    expect(
+      o.form
+        .getState()
+        .change([{ section: "lines", type: "add", values: LINE }])
+    ).toEqual(["ok"])
+    const sent = () =>
+      o.wire.calls.flatMap(({ request }) =>
+        request.type === "run" ? [request.batch ?? [request.operation]] : []
+      )
+    return { ...o, sent }
+  }
+
+  it("подвійний натиск — один run [create, post]; форма показує проведений", async () => {
+    const o = await document()
+    const state = o.form.getState()
+    expect([state.post?.(), state.post?.()]).toEqual([true, false])
+    expect(o.form.getState()).toMatchObject({ state: "saving", action: "post" })
+    expect(o.form.getState().post).toBeUndefined()
+    expect(o.form.save()).toBe(false)
+    await settle()
+    expect(o.sent().map((ops) => ops.map(({ action }) => action))).toEqual([
+      ["create", "post"],
+    ])
+    expect(o.rows()).toHaveLength(1)
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+      posted: true,
+      values: { title: "mine" },
+    })
+    // Форма прочитаного рядка вміє й скасувати.
+    expect(o.form.getState().unpost).toBeDefined()
+  })
+
+  it("відмова проведення: на сервері нічого, введене ціле, повтор іде з тим самим ключем", async () => {
+    const o = await document()
+    o.fake.postingRefuses = true
+    o.form.getState().post!()
+    await settle()
+    expect(o.rows()).toHaveLength(0)
+    const refused = o.form.getState()
+    expect(refused).toMatchObject({
+      ...{ stage: "new", state: "failed", action: "post", carried: true },
+      values: { title: "mine" },
+    })
+    expect(refused.sections.lines!.lines).toMatchObject([{ values: LINE }])
+    o.fake.postingRefuses = false
+    refused.post!()
+    await settle()
+    const [first, second] = o.sent()
+    expect(second).toEqual(first)
+    expect(o.rows()).toHaveLength(1)
+    expect(o.form.getState()).toMatchObject({ stage: "existing", posted: true })
+  })
+
+  it("відповідь загублено: знайдений документ показано проведеним, другого run немає", async () => {
+    const o = await document()
+    o.loseAnswer()
+    o.form.getState().post!()
+    await settle()
+    expect(o.sent()).toHaveLength(1)
+    expect(o.form.getState()).toMatchObject({
+      ...{ stage: "existing", state: "idle", posted: true },
+      edited: new Set(),
+    })
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ServerPort } from "../source"
-import type { Mutation, MutationStatus, Values } from "../types"
+import type { Mutation, MutationStatus, PerformPayload, Values } from "../types"
 import { mutationStatus } from "../mutation-status"
 import {
   POSTING_OBJECTS,
@@ -354,6 +354,40 @@ describe("what a newer mutation takes out", () => {
       expect(statusOf(t.post).state).toBe("failed")
     }
   })
+
+  it.each(["update", "post"] as const)(
+    "refused lines of %s stay until a mutation carries the section",
+    async (action) => {
+      const t = await opened(false)
+      const save = (name: string, values: Values, tabularSections?: object) =>
+        t.core.perform(TASK, name, t.target(), {
+          values,
+          ...(tabularSections === undefined ? {} : { tabularSections }),
+        } as PerformPayload)
+      const lines = [{ ref: key(11), qty: 1 }]
+      t.port.refuse = { code: "command.rejected", fate: "not_applied" }
+      const refused = save(action, { title: "bad" }, { lines })
+      await refused.settled
+      t.port.refuse = undefined
+      expect(await codeOf(save("update", { title: "good" }))).toBe("ok")
+      await settle()
+      expect(statusOf(refused).state).toBe("failed")
+      // Відмова лише з рядками — теж про введене, а не лише про проведення.
+      expect(
+        await codeOf(save("update", { title: "good" }, { lines: [] }))
+      ).toBe("ok")
+      await settle()
+      expect(statusOf(refused).state).toBe("settled")
+
+      t.port.refuse = { code: "command.rejected", fate: "not_applied" }
+      const linesAlone = save(action, {}, { lines })
+      await linesAlone.settled
+      t.port.refuse = undefined
+      expect(await codeOf(save("update", {}, { lines }))).toBe("ok")
+      await settle()
+      expect(statusOf(linesAlone).state).toBe("settled")
+    }
+  )
 
   it("a post of the fields of a refused save", async () => {
     const t = await opened(false)

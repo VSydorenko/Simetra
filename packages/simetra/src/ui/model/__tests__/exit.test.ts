@@ -1,3 +1,4 @@
+import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { describe, expect, it } from "vitest"
 import type { MutationStatus, RowMutation, RowView } from "simetra/data"
 import type { DraftFacts } from "../draft"
@@ -137,7 +138,10 @@ function risk(
   carries = true
 ): ExitRisk {
   if (!(own in OWN)) throw new Error(`no such own mutation: ${own}`)
-  const facts: DraftFacts = { row, purged, editable: true, own: OWN[own] }
+  const facts: DraftFacts = {
+    ...{ row, purged, editable: true, own: OWN[own] },
+    entry: catalogEntry(),
+  }
   return atRisk({ ...facts, carries, draft: draftWith(edits).view(facts) })
 }
 

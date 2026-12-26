@@ -116,8 +116,20 @@ describe("document through the command runtime", () => {
       expectedVersion: version,
       tabularSections: { [SECTION]: [{ [key]: line, note: "second" }] },
     })
-    expect(updated.operations[0]!.row![task().versionName]).toBeGreaterThan(
-      version
+    const changed = updated.operations[0]!.row![task().versionName] as number
+    expect(changed).toBeGreaterThan(version)
+
+    // Рівні рядки теж підіймають версію: форма тримає рядки закритими, доки не
+    // прочитає новішої за ту, яку замінила.
+    const same = await commands.run(writer(), {
+      action: "update",
+      object: TASK,
+      id,
+      expectedVersion: changed,
+      tabularSections: { [SECTION]: [{ [key]: line, note: "second" }] },
+    })
+    expect(same.operations[0]!.row![task().versionName]).toBeGreaterThan(
+      changed
     )
 
     const card = await commands.read(writer(), {

@@ -114,8 +114,6 @@ export interface CardActions {
  * the holder it stays `purged`, so make another one for the next runtime.
  */
 export interface CardReader extends CardActions {
-  /** The object of the card, as in its {@link CardInput}. */
-  readonly object: string
   getSnapshot(): CardSnapshot
   /**
    * Holds the views of the card and reads them on the first hold; returns the
@@ -248,7 +246,6 @@ export function cardStore(
     | { readonly from: readonly ViewSnapshot[]; readonly card: CardSnapshot }
     | undefined
   return {
-    object,
     subscribe: views.subscribe,
     getSnapshot() {
       const from = views.getSnapshot()

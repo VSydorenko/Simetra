@@ -3,6 +3,7 @@ import type { CardInput } from "simetra/data"
 import { useWriter, type CardReaders } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
 import { createFormController } from "simetra/ui/model"
+import { postingPorts } from "./posting"
 import type { CardForm } from "./use-card-form"
 
 /**
@@ -26,6 +27,7 @@ export function useNewCardForm(input: {
       target: { new: true, entry, ...(scope === undefined ? {} : { scope }) },
       open: (id) => open({ object, id, ...query }),
       writer: {
+        ...postingPorts(writer, entry),
         create: (key, content) =>
           writer.perform(
             object,
@@ -33,7 +35,6 @@ export function useNewCardForm(input: {
             { new: true, ...(key === undefined ? {} : { key }) },
             content
           ),
-        update: (key, values, base) => writer.update(object, key, values, base),
         defaults: () => writer.defaults(object),
       },
     })

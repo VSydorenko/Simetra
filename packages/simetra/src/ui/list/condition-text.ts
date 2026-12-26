@@ -5,7 +5,7 @@ import {
   type ReactNode,
 } from "react"
 import { RefView, type FieldColumn } from "../fields"
-import { fieldKind } from "../fields/kind"
+import { fieldKind } from "simetra/ui/model"
 import type { RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
 import type { ListCondition } from "./list-address"

@@ -14,7 +14,7 @@ import {
   type CommandError,
   type PeriodSelection,
 } from "simetra/model"
-import type { MessageKey } from "simetra/ui/model"
+import { fieldKind, type MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import {
   HostFieldEditor,
@@ -24,7 +24,6 @@ import {
   type FieldColumn,
 } from "../fields"
 import { dateRefusalText } from "../fields/date-time"
-import { fieldKind } from "../fields/kind"
 import { pickableTarget, type RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
