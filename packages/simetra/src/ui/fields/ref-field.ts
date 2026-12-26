@@ -80,6 +80,9 @@ function RefPicker({
     setWasRefused(refused)
     if (!refused && !open) setTyped(null)
   }
+  /** Typed, but not chosen from the list. */
+  const pending = typed?.trim() ?? ""
+  const unanswered = pending !== "" && pending !== label
   const input = useRef<HTMLInputElement>(null)
   /** A choice was given since the list opened. */
   const chose = useRef(false)
@@ -101,8 +104,7 @@ function RefPicker({
         return
       }
       // Набране без вибору не зникає мовчки: запис пішов би без нього.
-      const text = typed?.trim() ?? ""
-      if (by === "leave" && text !== "" && text !== label) {
+      if (by === "leave" && unanswered) {
         chose.current = false
         onChange(value, INPUT_REASONS.notChosen)
         return
@@ -110,12 +112,17 @@ function RefPicker({
       setTyped(null)
       // Вибір уже віддано, а `value` цього кадру — ще попереднє.
       if (chose.current) chose.current = false
-      else if (typed !== null && refused) onChange(value)
+      // Після перемонтування відмова чернетки лишилась, а набраного вже немає:
+      // її знімає `Escape` чи той самий вибір. Поле, якого не заповнювали,
+      // значення не має: порожнє — це `null`.
+      else if (refused && (typed !== null || by === "done"))
+        onChange(value ?? null)
     },
     onType: setTyped,
     onIdleEnter: () => {
       retry.current?.()
-      return retry.current !== null
+      // Форма довкола пішла б без набраного: спершу вибір.
+      return retry.current !== null || unanswered
     },
     onChoose: (next) => {
       // Колонка NOT NULL порожнього не вміщає: вибір лишається.

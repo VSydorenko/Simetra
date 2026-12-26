@@ -1003,6 +1003,8 @@ export function CardScreen(props: {
   })
   // Скинуте не повернути, як і лишене на виході: питає та сама таблиця сторожа.
   const [discarding, setDiscarding] = useState(false)
+  // Скидати стало нічого (запис дійшов): питання не чекає наступної правки.
+  if (discarding && draft.cancel === undefined) setDiscarding(false)
   const discard = () => {
     if (exitAnswer(form.atRisk(), "inApp") === "leave")
       form.getState().cancel?.()
@@ -1219,8 +1221,7 @@ export function CardScreen(props: {
           onStay: question.stay,
           onLeave: question.leave,
         })
-      : // Скидати вже нічого, коли запис тим часом став.
-        discarding && draft.cancel !== undefined
+      : discarding
         ? createElement(ExitDialog, {
             about: "discard",
             onStay: () => setDiscarding(false),
