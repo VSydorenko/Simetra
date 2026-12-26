@@ -3,7 +3,13 @@ import { createElement, StrictMode, type FunctionComponent } from "react"
 import { afterEach, expect, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { CatalogEntry, CommandError, RightsSnapshot } from "simetra/model"
+import type {
+  CatalogEntry,
+  CatalogForm,
+  ClientCatalog,
+  CommandError,
+  RightsSnapshot,
+} from "simetra/model"
 import { en, type MessageKey } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
@@ -88,6 +94,8 @@ export async function opened(
     host?: FunctionComponent<{ object: string }>
     /** Хук сторожа застосунку поруч із записаним сюди. */
     useExitGuard?: (guard: ExitGuard) => void
+    /** Елементи оголошеної форми завдання. */
+    form?: CatalogForm["elements"]
   } = {}
 ) {
   const { rights } = options
@@ -112,6 +120,24 @@ export async function opened(
     ...testCatalog(objects),
     ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
   }
+  // Картка бере з розділу лише форму, а рантайм — нічого.
+  const shown =
+    options.form === undefined
+      ? catalog
+      : ({
+          ...catalog,
+          interface: {
+            objects: [
+              {
+                id: task.id,
+                form: {
+                  ...{ arrangement: "tabs", threshold: 4, customizable: true },
+                  elements: options.form,
+                },
+              },
+            ],
+          },
+        } as unknown as ClientCatalog)
   const made = createTestRuntime({ fake, catalog })
   runtimes.push(made.runtime)
   const server = documentServer(made, TASK, options.lineDefaults)
@@ -134,7 +160,7 @@ export async function opened(
       { locale: "en" },
       createElement(
         CatalogProvider,
-        { catalog },
+        { catalog: shown },
         createElement(
           SelectedScopeProvider,
           { value: scope },

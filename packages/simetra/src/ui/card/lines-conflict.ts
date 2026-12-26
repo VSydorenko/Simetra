@@ -15,7 +15,7 @@ import type {
   MessageKey,
   ServerLines,
 } from "simetra/ui/model"
-import { RefView, cardFields, useLineTargets, type RowScope } from "../fields"
+import { RefView, namedColumns, useLineTargets, type RowScope } from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { lineMarks } from "./line-marks"
@@ -104,12 +104,14 @@ export function ServerLinesTable(props: {
   object: string
   section: CatalogEntrySection
   server: ServerLines
+  /** The columns the form names; without them — every one. */
+  columns?: readonly string[] | undefined
   rowScope: RowScope | null | undefined
 }): ReactElement {
-  const { object, section, server, rowScope } = props
+  const { object, section, server, rowScope, columns: names } = props
   const headingId = useId()
   const { message, title } = useTexts()
-  const columns = useMemo(() => cardFields(section), [section])
+  const columns = useMemo(() => namedColumns(section, names), [section, names])
   const titles = useColumnTitles(object, section, columns)
   const lines = server.read ? server.lines : []
   const targetOf = useLineTargets(columns, lines)

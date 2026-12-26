@@ -28,6 +28,7 @@ import { BackToList } from "./back-to-list"
 import { RecordScreen, cardQuery } from "./card-host"
 import { useOperationRight } from "../operation-right"
 import { leaveFocus } from "./focus-handover"
+import { useSingularTitle } from "./record-heading"
 import { useNewCardForm, type InitialValues } from "./use-new-card-form"
 
 export interface NewCardHostProps {
@@ -141,7 +142,7 @@ function NoForm(props: {
 }): ReactElement {
   const { object, entry, status, reason, denied, missing } = props
   const { message, title } = useTexts()
-  const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
+  const objectTitle = useSingularTitle(entry)
   const headingId = useId()
   return createElement(
     "div",

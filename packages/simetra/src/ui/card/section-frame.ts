@@ -41,6 +41,8 @@ export function SectionBox(props: {
   headingId: string
   /** Whose lines the table shows, when two tables show the section. */
   side?: LinesSide
+  /** The tab says the title of the section: the heading is for a reader only. */
+  alone?: boolean | undefined
   /** Gets the element of the section. */
   place?: Ref<HTMLDivElement>
   onFocus?(event: FocusEvent): void
@@ -66,7 +68,13 @@ export function SectionBox(props: {
     },
     createElement(
       "h2",
-      { id: headingId, className: "simetra-card__section-title" },
+      {
+        id: headingId,
+        className:
+          props.alone === true && props.side === undefined
+            ? "simetra-hidden-text"
+            : "simetra-card__section-title",
+      },
       props.side === undefined
         ? name
         : single

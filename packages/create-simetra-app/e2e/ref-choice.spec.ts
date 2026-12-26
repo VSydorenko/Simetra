@@ -108,5 +108,10 @@ test("a goods issue offers the contracts of its client, and a contract is create
     ).toEqual([{ owner_id: b }])
   } finally {
     await context.close()
+    await app.query("DELETE FROM app.contract WHERE owner_id IN ($1, $2)", [
+      a,
+      b,
+    ])
+    await app.query("DELETE FROM app.client WHERE id IN ($1, $2)", [a, b])
   }
 })

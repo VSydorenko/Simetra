@@ -8,12 +8,20 @@ import { overlayTemplate } from "./template-overlay"
 export const PROJECT_ZONE = "Europe/Kyiv"
 
 interface Shown {
+  form: { elements: readonly { children: readonly object[] }[] }
   list: { columns: readonly string[] }
 }
 
-const withColumn = (presentation: unknown, name: string) => {
-  const { list, ...rest } = presentation as Shown
-  return { ...rest, list: { ...list, columns: [...list.columns, name] } }
+/** Поле в кінці першої групи форми й колонка в кінці списку. */
+const withAttribute = (presentation: unknown, attribute: string) => {
+  const { form, list, ...rest } = presentation as Shown
+  const [first, ...others] = form.elements
+  const children = [...first!.children, { type: "field", attribute }]
+  return {
+    ...rest,
+    form: { ...form, elements: [{ ...first, children }, ...others] },
+    list: { ...list, columns: [...list.columns, attribute] },
+  }
 }
 
 /** Копія шаблону з реквізитом `Client.dueAt`; прибирає її `removeCopies`. */
@@ -37,8 +45,8 @@ export const momentTemplate = (): Promise<string> =>
             type: "DateTime",
           },
         ],
-        // Список показує оголошені колонки: сам новий реквізит у них не з'явиться
-        presentation: withColumn(client.presentation, "dueAt"),
+        // Форма й список показують оголошене: сам новий реквізит там не з'явиться
+        presentation: withAttribute(client.presentation, "dueAt"),
       }))
     },
   })

@@ -66,7 +66,8 @@ export function localizedText(
  * The name of an object, attribute, tabular section or the application: `translate`, else the
  * metadata `title` in the interface language, else `title.en`, else the logical
  * name. `key` is `catalog.<kind>.<name>`, then `.<attribute>`, or `.<section>`
- * and `.<attribute>` for a column of a section; `application` — the application
+ * and `.<attribute>` for a column of a section, or `.<id>` for a tab, a group or
+ * a text of the form; `application` — the application
  * itself (its `title` and `name` of the project). The name of one record
  * (`singularTitle` of the interface section) has the key
  * `catalog.<kind>.<name>.$singular`, which no element name can take; resolve it

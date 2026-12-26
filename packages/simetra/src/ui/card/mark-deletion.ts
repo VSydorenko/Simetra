@@ -1,10 +1,4 @@
-import {
-  createElement,
-  Fragment,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from "react"
+import { createElement, Fragment, useState, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
 import {
   markDeletionAction,
@@ -16,7 +10,7 @@ import type { FormState, MessageKey, NewRecordWriter } from "simetra/ui/model"
 import type { RowScope } from "../fields"
 import { useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
-import { Button } from "../primitives/button"
+import { Menu } from "../primitives/menu"
 import { QuestionDialog } from "./question-dialog"
 
 /** The attribute that says the record is marked for deletion. */
@@ -73,11 +67,12 @@ export function markReasons(
 }
 
 /**
- * «Mark for deletion» or «Remove the deletion mark»: one button, so the focus
- * stays on it after the action. A user without the right sees none; the mark of
- * a posted document needs the right to undo its posting too.
+ * The menu «…» of the card: «Mark for deletion» or «Remove the deletion mark».
+ * A user without the right sees no menu; the mark of a posted document needs
+ * the right to undo its posting too. The question stands outside the menu, so
+ * the menu closes first and the focus comes back to its button.
  */
-export function MarkDeletion(props: {
+export function CardMenu(props: {
   entry: CatalogEntry
   draft: FormState
   rowScope: RowScope | null | undefined
@@ -101,22 +96,25 @@ export function MarkDeletion(props: {
     setAsking(undefined)
   const rights = draft.posted === true ? [mark, undo] : [mark]
   if (draft.marked === undefined || rights.includes("denied")) return null
-  const button: ReactNode = createElement(
-    Button,
-    {
-      variant: "ghost",
-      busy:
-        draft.state === "saving" &&
-        (draft.action === "mark" || draft.action === "unmark"),
-      disabled: run === undefined || rights.includes("awaiting-snapshot"),
-      onClick: reasons.length === 0 ? onRun : () => setAsking(about),
-    },
-    message(draft.marked ? "action.unmarkDeletion" : "action.markDeletion")
-  )
   return createElement(
     Fragment,
     null,
-    button,
+    createElement(Menu, {
+      label: message("card.more"),
+      busy:
+        draft.state === "saving" &&
+        (draft.action === "mark" || draft.action === "unmark"),
+      items: [
+        {
+          id: about,
+          label: message(
+            draft.marked ? "action.unmarkDeletion" : "action.markDeletion"
+          ),
+          disabled: run === undefined || rights.includes("awaiting-snapshot"),
+          onSelect: reasons.length === 0 ? onRun : () => setAsking(about),
+        },
+      ],
+    }),
     asking !== undefined
       ? createElement(QuestionDialog, {
           about,
