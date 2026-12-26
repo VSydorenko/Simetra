@@ -219,6 +219,7 @@ async function opened(options: Options = {}) {
         return () => void guards.splice(guards.indexOf(guard), 1)
       }, [guard]),
     leave: (proceed: () => void) => proceed(),
+    useLeaving: () => false,
   }
   const { alone } = options
   const host: { set?: (next: Partial<AloneState>) => void } = {}

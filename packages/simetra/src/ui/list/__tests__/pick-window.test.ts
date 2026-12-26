@@ -111,6 +111,7 @@ async function opened(
                 newCard: () => (options.route === false ? undefined : newCard),
                 useExitGuard: () => {},
                 leave: (proceed: () => void) => proceed(),
+                useLeaving: () => false,
               },
             },
             createElement(

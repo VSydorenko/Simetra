@@ -82,17 +82,46 @@ export interface NavigationAdapter {
    * replaces one that still waits.
    */
   leave(proceed: () => void): void
+  /**
+   * Whether the page on the screen is being left: a page with another path is
+   * loading, and this one is still shown. `false` when only the search, the
+   * hash or the record over a list changes, and before the first page is shown.
+   * A hook; what is entered while it is `true` would be lost.
+   */
+  useLeaving(): boolean
 }
 
 // Немає типового адаптера: хост без навігації — помилка збірки застосунку,
 // а не мовчазний «нічого не відкривається».
 const NavigationContext = createContext<NavigationAdapter | null>(null)
 
-/** Provides the router adapter to T5 hosts. */
+// Обидва методи з'явилися пізніше за решту: тип цього не пустить, а адаптер,
+// зібраний раніше, впав би без пояснення.
+const REQUIRED = {
+  leave:
+    "Sign-out asks every screen with unsaved edits first, and only the adapter knows them. " +
+    "Use routerNavigation of simetra/shell, or add leave(proceed) to your NavigationAdapter: ask each guard of useExitGuard and call proceed when none objects. ",
+  useLeaving:
+    "A card takes no input while its page is being left, and only the adapter knows it. " +
+    "Use routerNavigation of simetra/shell, or add the hook useLeaving() to your NavigationAdapter: return true while a page with another path is loading and the old one is shown. ",
+} as const
+
+function checkAdapter(adapter: NavigationAdapter): void {
+  for (const method of Object.keys(REQUIRED) as (keyof typeof REQUIRED)[])
+    if (typeof adapter[method] !== "function")
+      throw new TypeError(
+        `NavigationProvider: the navigation adapter has no ${method}. ` +
+          REQUIRED[method] +
+          "(ui.navigation-method-missing)"
+      )
+}
+
+/** Provides the router adapter to T5 hosts; throws for one without a method. */
 export function NavigationProvider(props: {
   adapter: NavigationAdapter
   children?: ReactNode
 }) {
+  checkAdapter(props.adapter)
   return createElement(
     NavigationContext.Provider,
     { value: props.adapter },

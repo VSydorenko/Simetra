@@ -30,6 +30,7 @@ function adapterOf(own: Partial<NavigationAdapter>): NavigationAdapter {
     newCard: () => undefined,
     useExitGuard: vi.fn(),
     leave: (proceed) => proceed(),
+    useLeaving: () => false,
     ...own,
   }
 }

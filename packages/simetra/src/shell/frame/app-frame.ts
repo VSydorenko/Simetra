@@ -2,11 +2,14 @@ import { useRouterState } from "@tanstack/react-router"
 import {
   createElement,
   useCallback,
+  useLayoutEffect,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
 } from "react"
 import { useDataRuntime } from "simetra/data/react"
+import { blockInput } from "simetra/ui"
 import { FrameBar } from "./bar"
 import { FrameMenu, type FrameMenuProps } from "./menu"
 
@@ -25,7 +28,8 @@ export interface AppFrameProps extends Pick<
  * `SelectedScopeProvider`. The menu and the bar are there while the holder has
  * a data runtime and no route on the screen has `staticData.simetraFrame:
  * false`; the page keeps its state when they come or go. The place of the page
- * is the `<main>` of the document: a page inside renders none of its own.
+ * is the `<main>` of the document: a page inside renders none of its own. It
+ * takes no input while `onSignOut` runs.
  */
 export function AppFrame(props: AppFrameProps): ReactElement {
   const { frame, user, onSignOut, notice, children } = props
@@ -40,6 +44,21 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   // Наступний вхід не починається з відкритого меню.
   if (open && !framed) setOpen(false)
   const close = useCallback(() => setOpen(false), [])
+  // Правки вже відпущено: набране, доки сервер відповідає, зникло б без питання.
+  const page = useRef<HTMLElement>(null)
+  const [signingOut, setSigningOut] = useState(false)
+  useLayoutEffect(() => {
+    if (signingOut && page.current !== null)
+      return blockInput(page.current, { follow: true })
+  }, [signingOut])
+  const signOut = async () => {
+    setSigningOut(true)
+    try {
+      return await onSignOut()
+    } finally {
+      setSigningOut(false)
+    }
+  }
   // Обгортки стоять завжди, а меню й смуга мають власні місця: інше дерево
   // перемонтувало б сторінку разом із набраним.
   return createElement(
@@ -49,7 +68,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
       ? createElement(FrameMenu, {
           frame,
           user,
-          onSignOut,
+          onSignOut: signOut,
           open,
           onClose: close,
         })
@@ -68,7 +87,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
       // Той самий тип завжди: інший перемонтував би сторінку
       createElement(
         "main",
-        { className: framed ? "simetra-frame__page" : undefined },
+        { ref: page, className: framed ? "simetra-frame__page" : undefined },
         children
       )
     )
