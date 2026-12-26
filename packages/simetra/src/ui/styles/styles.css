@@ -1815,6 +1815,8 @@
   .simetra-card__table-foot {
     border-top: 1px solid var(--color-line-subtle);
     border-radius: inherit;
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
   }
 
   .simetra-card__table-foot > .simetra-card__section-note:not(:empty) {
