@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import type { FieldColumn } from "../../fields/columns"
 import { readListAddress, writeListAddress } from "../list-address"
-import type { SearchFields } from "../list-search"
+import type { SearchFields } from "../../fields/search-conditions"
 
 const column = (
   name: string,

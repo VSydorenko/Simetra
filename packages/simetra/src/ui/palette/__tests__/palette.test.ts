@@ -265,7 +265,7 @@ describe("the groups", () => {
 })
 
 describe("the records", () => {
-  it("one request after the pause: by the start of the name, in the scope of the list; the rest in the lists", async () => {
+  it("two requests after the pause: by an index, then a scan for the objects with too few; the rest in the lists", async () => {
     const o = await opened(13)
     o.type("v")
     await pause()
@@ -276,16 +276,15 @@ describe("the records", () => {
     o.type("ve")
     o.type("vec")
     await pause()
-    // 13-й об'єкт не питаємо, решта — одним запитом.
-    expect(o.asked()).toEqual([
-      Array.from({ length: 12 }, (_, i) => ref(i + 1)),
-    ])
+    // 13-й об'єкт не питаємо, решта — одним запитом кожної хвилі.
+    const twelve = Array.from({ length: 12 }, (_, i) => ref(i + 1))
+    expect(o.asked()).toEqual([twelve, twelve])
     // Стільки, скільки показуємо, із запасом, а не сторінка списку.
     expect(
       o.fake.log.flatMap(({ query }) =>
         query !== undefined && "limit" in query ? [query.limit] : []
       )
-    ).toEqual(Array.from({ length: 12 }, () => 5))
+    ).toEqual(Array.from({ length: 24 }, () => 5))
     expect(o.lines("records")).toEqual(
       Array.from({ length: 12 }, (_, i) => `Vector ${i + 1}`)
     )
@@ -295,16 +294,94 @@ describe("the records", () => {
     )
   })
 
-  it("a short code finds the record; no match says the list looks inside", async () => {
+  it("a short code and a part of the name find the record; the line says the field that is not the name", async () => {
     const o = await opened(1)
+    const notes = () =>
+      [
+        ...document.querySelectorAll(
+          '[data-group="records"] .simetra-command__note'
+        ),
+      ].map((one) => one.textContent)
     o.type("123")
     await pause()
     expect(o.lines("records")).toEqual(["Vector 1"])
+    expect(notes()).toEqual(["code: 00000000123 · Things 1"])
     o.type("ctor")
     await pause()
-    expect(o.lines("records")).toEqual([])
-    expect(o.status()).toContain("also searches inside the name")
-    expect(o.lines("lists")).toHaveLength(1)
+    expect(o.lines("records")).toEqual(["Vector 1"])
+    expect(notes()).toEqual(["Things 1"])
+  })
+
+  it("enough matches by the index: no scan", async () => {
+    const o = await opened(1)
+    for (const k of [10, 11])
+      o.fake.insert(ref(1), {
+        ref: idOf(100 + k),
+        ...{ org: S, title: `Vector 1${k}`, code: "", notes: "" },
+      })
+    o.type("vec")
+    await pause()
+    expect(o.lines("records")).toHaveLength(3)
+    expect(o.asked()).toHaveLength(1)
+  })
+
+  it("the scan adds its rows below; until it is answered the palette says it reads, and a failure hides nothing", async () => {
+    const o = await opened(2)
+    o.fake.insert(ref(1), {
+      ref: idOf(110),
+      ...{ org: S, title: "Big vector", code: "", notes: "" },
+    })
+    o.fake.mode = "manual"
+    o.type("vec")
+    await pause()
+    const answer = (step: () => void) =>
+      act(async () => {
+        step()
+        await settle()
+      })
+    await answer(() => o.fake.deliverAll())
+    expect(o.lines("records")).toEqual(["Vector 1", "Vector 2"])
+    expect(o.status()).toBe("Loading…")
+    await answer(() => {
+      o.fake.take().answer()
+      o.fake.take().fail("command.timeout")
+    })
+    expect(o.lines("records")).toEqual(["Vector 1", "Vector 2", "Big vector"])
+    expect(o.status()).toBe("Look for the rest in their own lists")
+  })
+
+  // База дочитує й те, від чого людина пішла: скани не мають накопичуватись.
+  it("one scan at a time: none for a text already left", async () => {
+    const o = await opened(1)
+    o.fake.mode = "manual"
+    const deliver = () =>
+      act(async () => {
+        o.fake.deliverAll()
+        await settle()
+      })
+    const scans = () =>
+      o.fake.log.flatMap(({ query }) =>
+        JSON.stringify(query).includes('"contains"') ? [query] : []
+      ).length
+    o.type("vec")
+    await pause()
+    o.type("ves")
+    await deliver()
+    expect(scans()).toBe(0)
+    await pause()
+    await deliver()
+    expect(scans()).toBe(1)
+    const running = o.fake.take()
+    o.type("vect")
+    await pause()
+    await deliver()
+    expect(o.lines("records")).toEqual(["Vector 1"])
+    expect(scans()).toBe(1)
+    await act(async () => {
+      running.answer()
+      await settle()
+    })
+    expect(scans()).toBe(2)
   })
 
   it("an object that was asked has more than was read: the rest is named, and «nothing» is not said", async () => {
@@ -333,7 +410,7 @@ describe("the records", () => {
     o.type("zzz")
     await pause()
     expect(o.status()).toBe(
-      "Nothing starts with this. The list also searches inside the name. Look for the rest in their own lists"
+      "Nothing found Look for the rest in their own lists"
     )
   })
 
@@ -341,7 +418,7 @@ describe("the records", () => {
     const o = await opened(2, { readable: [2] })
     o.type("vec")
     await pause()
-    expect(o.asked()).toEqual([[ref(2)]])
+    expect(o.asked().flat()).toEqual([ref(2), ref(2)])
     expect(o.lines("records")).toEqual(["Vector 2"])
     expect(o.lines("lists")).toEqual(["Search for «vec» in the list: Things 2"])
   })
@@ -449,5 +526,29 @@ describe("the keyboard", () => {
     expect(o.calls).toEqual([])
     await o.press("Enter")
     expect(o.calls).toEqual([`card 2 ${idOf(201)}`])
+  })
+
+  it("a line that slid under the highlight by the scan is not run", async () => {
+    const o = await opened(1)
+    o.fake.insert(ref(1), {
+      ref: idOf(110),
+      ...{ org: S, title: "Big vector", code: "", notes: "" },
+    })
+    o.fake.mode = "manual"
+    const deliver = () =>
+      act(async () => {
+        o.fake.deliverAll()
+        await settle()
+      })
+    o.type("vec")
+    await pause()
+    await deliver()
+    expect(o.lines("records")).toEqual(["Vector 1"])
+    // Перший рядок підсвічено й без стрілки; стрілка — на рядок списку.
+    await o.press("ArrowDown")
+    await deliver()
+    expect(o.lines("records")).toEqual(["Vector 1", "Big vector"])
+    await o.press("Enter")
+    expect(o.calls).toEqual([])
   })
 })

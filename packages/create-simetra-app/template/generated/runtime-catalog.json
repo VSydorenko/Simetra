@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "da27900a09640990e2b12108e7c427e895a596981e23dabd662076a2b381c14e",
+  "snapshotHash": "986f5c928aba416dbaf7cf7de8fd7acda76ebf79d283a0e1f33e31c8299a1fa8",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -510,7 +510,8 @@
       "search": {
         "fields": [
           "description",
-          "code"
+          "code",
+          "edrpou"
         ],
         "mode": "contains"
       },
@@ -616,6 +617,22 @@
           "title": {
             "uk": "Дата оновлення",
             "en": "Updated at"
+          }
+        },
+        {
+          "id": "ca46fbbd-c36c-467d-985b-e393e3db50fc",
+          "name": "edrpou",
+          "column": "edrpou",
+          "pgType": "character varying(10)",
+          "castType": "character varying",
+          "type": "String",
+          "required": false,
+          "maxLength": 10,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Код ЄДРПОУ",
+            "en": "EDRPOU code"
           }
         },
         {

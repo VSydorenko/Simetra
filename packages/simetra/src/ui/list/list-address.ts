@@ -15,8 +15,11 @@ import {
   type OrderBy,
 } from "simetra/model"
 import type { FieldColumn } from "../fields/columns"
+import {
+  searchConditions,
+  type SearchFields,
+} from "../fields/search-conditions"
 import { fieldKind, type FieldKind } from "simetra/ui/model"
-import { searchConditions, type SearchFields } from "./list-search"
 
 /*
  * Адреса списку ↔ запит читання (спека моделі інтерфейсу §5.5): чисті функції

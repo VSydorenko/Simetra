@@ -11,9 +11,12 @@ import {
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
 import { isEditableType } from "../field"
+import { searchConditions } from "../search-conditions"
 import {
+  foundBy,
   newTargetValues,
   pickableTarget,
+  recordSearch,
   refQuery,
   refRowTest,
   rowScopeOf,
@@ -319,6 +322,88 @@ describe("refQuery: повний код", () => {
   ])("%s", (_, entry, typed, where) => {
     expect(refQuery(plain, entry, null, typed)).toMatchObject({ where })
   })
+})
+
+describe("збіг за будь-якою частиною", () => {
+  const text = (name: string, logical?: string) =>
+    catalogEntryAttribute({
+      ...(logical === undefined ? {} : { id: `${TARGET_ID}#${logical}` }),
+      ...{ name, column: name, maxLength: 30 },
+    })
+  const client = (over: Partial<CatalogEntry> = {}) =>
+    target({
+      ...unscoped,
+      attributes: [text("label"), text("item_code", "code"), text("tax_id")],
+      search: { fields: ["label", "item_code", "tax_id"], mode: "contains" },
+      ...over,
+    })
+  const columns = client().attributes.map((attribute) => ({
+    ...{ name: attribute.name, attribute },
+  }))
+  const byStart = client({
+    search: { fields: ["label", "tax_id"], mode: "startsWith" },
+  })
+
+  it.each([
+    ["contains", client()],
+    ["startsWith", byStart],
+  ])("%s: умова та сама, що в списку, в полі й у палітрі", (_, entry) => {
+    const own = searchConditions("тов 12", entry.search!, columns, "ref")
+    const rest = own.length === 1 ? own[0] : { and: own }
+    expect(refQuery(plain, entry, null, "тов 12")).toMatchObject({ rest })
+    expect(recordSearch(entry, undefined, "тов 12")).toMatchObject({ rest })
+  })
+
+  // Одна гілка `ILIKE` в «або» забрала б індекс у всього першого читання.
+  it("перше читання умови `contains` не має", () => {
+    const query = refQuery(plain, client(), null, "123")
+    expect(JSON.stringify(query)).toContain('"contains"')
+    expect(
+      JSON.stringify(query.state === "query" && query.where)
+    ).not.toContain('"contains"')
+  })
+
+  it("об'єкт без `search` — за початком назви, одним читанням", () => {
+    const query = refQuery(plain, client({ search: undefined }), null, "Ac")
+    expect(query).toStrictEqual({
+      state: "query",
+      where: { attribute: "label", op: "startsWith", value: "Ac" },
+      orderBy,
+    })
+  })
+
+  const row = (values: Record<string, unknown>): RowView => ({
+    ...{ key: id(1), version: 1, state: "synced", stale: false },
+    ...{ staleFields: [], fields: {} },
+    values,
+  })
+  const acme = {
+    ...{ label: 'ТОВ "Компанія"', item_code: "00012", tax_id: "40012345" },
+  }
+  it.each<[string, CatalogEntry, string, Record<string, unknown>, string[]]>([
+    ["назва каже сама", client(), "компанія", acme, []],
+    ["інше поле", client(), "4001", acme, ["tax_id 40012345"]],
+    ["слова в різних полях", client(), "тов 345", acme, ["tax_id 40012345"]],
+    ["код без нулів", byStartWithCode(), "12", acme, ["item_code 00012"]],
+    ["значення немає", client(), "4001", { label: "ТОВ" }, []],
+  ])("напис поля збігу: %s", (_, entry, typed, values, said) => {
+    expect(
+      foundBy(
+        entry,
+        typed
+      )(row(values)).map(({ attribute, value }) => `${attribute.name} ${value}`)
+    ).toEqual(said)
+  })
+
+  function byStartWithCode() {
+    const attributes = client().attributes.map((one) =>
+      one.name === "item_code" ? { ...one, maxLength: 5 } : one
+    )
+    return client({
+      attributes,
+      search: { fields: ["label", "item_code"], mode: "startsWith" },
+    })
+  }
 })
 
 describe("refRowTest", () => {

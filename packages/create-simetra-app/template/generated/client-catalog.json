@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "da27900a09640990e2b12108e7c427e895a596981e23dabd662076a2b381c14e",
+  "snapshotHash": "986f5c928aba416dbaf7cf7de8fd7acda76ebf79d283a0e1f33e31c8299a1fa8",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -484,7 +484,8 @@
       "search": {
         "fields": [
           "description",
-          "code"
+          "code",
+          "edrpou"
         ],
         "mode": "contains"
       },
@@ -575,6 +576,20 @@
           "notNull": true,
           "insert": false,
           "update": false
+        },
+        {
+          "id": "ca46fbbd-c36c-467d-985b-e393e3db50fc",
+          "name": "edrpou",
+          "title": {
+            "uk": "Код ЄДРПОУ",
+            "en": "EDRPOU code"
+          },
+          "column": "edrpou",
+          "type": "String",
+          "required": false,
+          "maxLength": 10,
+          "insert": true,
+          "update": true
         },
         {
           "id": "bda63294-385a-4f49-85ff-abfb1a778952",
@@ -3140,6 +3155,11 @@
                 },
                 {
                   "type": "field",
+                  "attribute": "ca46fbbd-c36c-467d-985b-e393e3db50fc",
+                  "movable": true
+                },
+                {
+                  "type": "field",
                   "attribute": "bda63294-385a-4f49-85ff-abfb1a778952",
                   "movable": true
                 },
@@ -3260,6 +3280,7 @@
           "attributes": [
             "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
             "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
+            "ca46fbbd-c36c-467d-985b-e393e3db50fc",
             "bda63294-385a-4f49-85ff-abfb1a778952",
             "2762a523-c604-4bbd-9971-bc6cc3cda241",
             "af2bb168-ee0c-4b1d-9729-d48ce691300c"

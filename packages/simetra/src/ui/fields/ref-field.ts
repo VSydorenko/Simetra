@@ -9,7 +9,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { useCan, useRow, useRows, type CanAnswer } from "simetra/data/react"
+import {
+  useCan,
+  useRow,
+  useRows,
+  type CanAnswer,
+  type UseRowsInput,
+} from "simetra/data/react"
 import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
@@ -18,6 +24,8 @@ import { Button } from "../primitives/button"
 import { Combobox, ComboboxList, ComboboxStatus } from "../primitives/combobox"
 import type { FieldControl } from "../primitives/field"
 import { INPUT_REASONS, type InputReason } from "./input-refusal"
+import { useFoundByText } from "./found-by-text"
+import { joinMatches, useScans } from "./match-scans"
 import { refLabel, type HostTarget } from "./ref-label"
 import { refPresentation } from "./ref-presentation"
 import {
@@ -296,27 +304,35 @@ function Found({
   rowScope,
   record,
   actions,
-  text,
+  text: typed,
   input,
   retry,
   base,
 }: MatchesProps & {
   base: Extract<RefQuery, { state: "query" }>
 }): ReactElement {
+  const text = typed.trim()
+  const foundByText = useFoundByText()(entry, text)
   /** Текст, який стоїть в умові вигляду; перший вигляд — без тексту. */
   const [sent, setSent] = useState("")
   const judged = refQuery(attribute, entry, rowScope, text, record)
   const asked = refQuery(attribute, entry, rowScope, sent, record)
-  const { where, orderBy } = asked.state === "query" ? asked : base
-  // Шукає сервер, хоч яка стратегія довідника: стратегія в поля одна.
-  const result = useRows({
-    object: `${entry.kind}.${entry.name}`,
+  const {
     where,
+    rest,
+    isPart: isShort,
     orderBy,
+  } = asked.state === "query" ? asked : base
+  const reading = (one: typeof where): UseRowsInput => ({
+    object: `${entry.kind}.${entry.name}`,
+    ...(one === undefined ? {} : { where: one }),
+    orderBy,
+    // Шукає сервер, хоч яка стратегія довідника: стратегія в поля одна.
     residency: "window",
     // На один більше за показані: край вигляду тоді каже, чи є ще збіги.
     pageSize: MATCHES_MAX + 1,
   })
+  const first = useRows(reading(where))
   // Тексту, якого база не зберігає, не шлемо: вигляд лишається чинним.
   const next = judged.state === "query" ? text : sent
   useEffect(() => {
@@ -328,6 +344,15 @@ function Found({
   // Поки на чинний текст немає відповіді, не пропонується нічого: стрілка з
   // Enter вибрали б збіг попереднього тексту.
   const sending = judged.state === "query" && sent !== text
+  // Скан — лише коли збігів за індексом менше, ніж показуємо, і лише за
+  // чинним текстом.
+  const isScanned =
+    rest !== undefined && first.atEnd !== false && judged.state === "query"
+  const scans = useScans(
+    isScanned && !sending && first.status === "ready" ? [reading(rest)] : []
+  )
+  const scan = scans?.[0]
+  const result = joinMatches(first, isScanned ? scan : "needless")
   // Складу вигляду поле не довіряє: рядок, що вийшов із фільтра, стоїть у
   // ньому й далі.
   const offerable = refRowTest(attribute, entry, rowScope, record)
@@ -343,19 +368,22 @@ function Found({
   )
 
   // Прочитане могло відсіятися все: «нічого немає» тоді було б неправдою.
-  const isPart = result.status === "ready" && result.atEnd === false
+  const isPart =
+    result.status === "ready" &&
+    (result.isCut || isShort === true || result.rows.length > MATCHES_MAX)
   const part = actions ? "ref.partOrPick" : "ref.part"
   let said: MessageKey | undefined
-  if (result.status === "purged") said = "state.purged"
+  if (first.status === "purged") said = "state.purged"
   else if (judged.state === "noMatches") said = "ref.noMatches"
   else if (sending) said = "state.loading"
   else if (result.status === "error") said = "ref.failed"
-  else if (rows.length > 0) said = isPart ? part : undefined
+  // Перші вже видно, а скан іще триває.
   else if (result.status !== "ready") said = "state.loading"
+  else if (rows.length > 0) said = isPart ? part : undefined
   else said = isPart ? part : "ref.noMatches"
 
   const failed = said === "ref.failed"
-  const refresh = result.refresh
+  const { refresh } = first.status === "error" || !scan ? first : scan
   useEffect(() => {
     if (!failed) return
     retry.current = refresh
@@ -376,7 +404,7 @@ function Found({
             retry: () => {
               // Кнопка зникає разом зі збоєм, і фокус упав би на `body`.
               input.current?.focus()
-              result.refresh()
+              refresh()
             },
           })
         : null
@@ -388,6 +416,7 @@ function Found({
           index,
           value: row.key,
           label: refPresentation(row, entry),
+          note: foundByText(row),
         })),
       },
       // Не раніше за відповідь: збіги, що стали над діями, зсунули б їх, і

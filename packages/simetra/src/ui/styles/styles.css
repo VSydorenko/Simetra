@@ -398,6 +398,16 @@
     overflow-wrap: anywhere;
   }
 
+  .simetra-select__note {
+    flex-shrink: 0;
+    max-width: 50%;
+    overflow: hidden;
+    color: var(--color-text-tertiary);
+    font-size: var(--text-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .simetra-combobox {
     position: relative;
     display: block;

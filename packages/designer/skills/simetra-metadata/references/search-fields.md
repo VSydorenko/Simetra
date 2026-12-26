@@ -1,8 +1,9 @@
 # Search fields and mode
 
 The object property `search` on a Catalog, a Document or a `CustomTable`
-names what a person searches the object by: the search line of a list and a
-reference picker.
+names what a person searches the object by: the search line of a list, a
+reference field with its pick window, and the command palette. They follow one
+rule, so there is nothing else to configure.
 
 ```json
 { "search": { "fields": ["description", "code"], "mode": "startsWith" } }
@@ -23,9 +24,14 @@ reference picker.
   value, with the exact condition on the full value beside it, so the result
   is the same with or without the index. It is the mode to choose for a large
   table.
+- `contains`: every typed word is in some field. A reference field and the
+  palette put the rows whose name starts with the text, or whose code is the
+  text, first; a row found by another field shows that field and its value.
 - `contains` has no index: it scans the rows of the scope, so it stays fast
-  only for a scope up to about a hundred thousand rows, and a request needs a
-  scope equality. Without one the scan covers the whole table.
+  only for a scope up to about a hundred thousand rows. Without a scope, or with
+  none chosen, count the rows of the whole table. Above that choose
+  `startsWith`. The palette adds up the scans of the objects it searches, up to
+  twelve, so several large objects under `contains` slow it down together.
 - `search` with `mode: "startsWith"` on an adopted `CustomTable` adds the derived
   column in the apply plan; it rewrites the table, so the plan marks it as a
   heavy step. Going back to `contains` drops the column; no data is lost.

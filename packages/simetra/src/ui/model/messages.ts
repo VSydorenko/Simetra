@@ -259,9 +259,6 @@ export const en = {
   "palette.lists": "In the lists",
   "palette.searchFor": "Search for",
   "palette.inList": "in the list",
-  "palette.inside": "also inside the name",
-  "palette.onlyStart":
-    "Nothing starts with this. The list also searches inside the name.",
   "palette.tooShort": "Type at least two characters to find records",
   "palette.rest": "Look for the rest in their own lists",
   "frame.collapse": "Collapse the menu",
@@ -598,9 +595,6 @@ export const uk: Record<MessageKey, string> = {
   "palette.lists": "У списках",
   "palette.searchFor": "Шукати",
   "palette.inList": "у списку",
-  "palette.inside": "і всередині назви",
-  "palette.onlyStart":
-    "За початком назви нічого немає. Список шукає й усередині назви.",
   "palette.tooShort": "Щоб знайти записи, введіть щонайменше два знаки",
   "palette.rest": "Решту шукайте у своїх списках",
   "frame.collapse": "Згорнути меню",
