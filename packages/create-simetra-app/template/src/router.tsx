@@ -13,6 +13,7 @@ import {
   establishServerSession,
   clientContext,
 } from "./host-session"
+import { NotFound } from "./root-view"
 import { routeTree } from "./routeTree.gen"
 import { signalsConfig } from "./server/config"
 import { logRouteError } from "./server/route-error"
@@ -103,6 +104,8 @@ export function getRouter() {
   const router = createRouter({
     routeTree,
     context,
+    // Роутера, а не кореня: збіг, чий loader кинув `notFound`, лишається своїм
+    defaultNotFoundComponent: NotFound,
     // Перехід чекає перечитування застарілих даних: екран не показує старе
     defaultStaleReloadMode: "blocking",
     // Індикатор очікування не мерехтить: loader-и даних чекаються SSR

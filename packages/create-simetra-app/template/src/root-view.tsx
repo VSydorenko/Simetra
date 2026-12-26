@@ -16,27 +16,38 @@ import {
   SelectedScopeProvider,
   type SelectedScope,
 } from "simetra/ui"
-import { errorCodeOf } from "simetra/ui/model"
+import { errorCodeOf, resolveText } from "simetra/ui/model"
 import { app } from "./app"
 import { NAV_LINKS } from "./demo-config"
 import { errorCode } from "./host-errors"
 import type { HostScope } from "./host-scope"
 import { signOut } from "./session-actions"
+import { texts } from "./texts"
 import { startClient } from "./visibility"
 
 /**
  * `errorComponent` кореня: текст наслідку коду, ніколи `message`
  * (`docs/architecture/host-template.md` «Server Function даних»). Стоїть поза
- * провайдерами й малюється на сервері: частини відмови `simetra/ui` їх не
- * потребують, мова тоді — `en`.
+ * `RootLayout` і малюється на сервері, тож мову дає власний `app.Provider`.
  */
 export function RootError({ error }: ErrorComponentProps) {
   const code = errorCode(error)
   return (
-    <main role="alert" data-simetra-error={code} className="app-page">
-      <Notice tone="danger" code={code}>
-        <RefusalText error={{ code: errorCodeOf(code) }} />
-      </Notice>
+    <app.Provider>
+      <main role="alert" data-simetra-error={code} className="app-page">
+        <Notice tone="danger" code={code}>
+          <RefusalText error={{ code: errorCodeOf(code) }} />
+        </Notice>
+      </main>
+    </app.Provider>
+  )
+}
+
+/** Невідома адреса: без нього роутер показує власне англійське «Not Found». */
+export function NotFound() {
+  return (
+    <main className="app-page" data-simetra-not-found>
+      <p>{texts.notFound}</p>
     </main>
   )
 }
@@ -54,23 +65,23 @@ function StaleBanner({ scope }: { scope: HostScope }) {
   if (!stale) return <LiveUpdatesNotice />
   return (
     <div role="alert" data-simetra-stale>
-      <span>Потрібне оновлення застосунку</span>{" "}
+      <span>{resolveText("app.updateRequired", app)}</span>{" "}
       <button type="button" onClick={() => window.location.reload()}>
-        Оновити
+        {resolveText("action.reloadPage", app)}
       </button>
     </div>
   )
 }
 
-/** Вихід видно лише там, де є що закривати: поки тримач держить рантайм. */
-function SignOut({ scope }: { scope: HostScope }) {
+/** Вихід — поки тримач держить рантайм, тобто є що закривати; інакше вхід. */
+function SessionLink({ scope }: { scope: HostScope }) {
   const router = useRouter()
   const signedIn = useSyncExternalStore(
     scope.holder.subscribe,
     () => scope.holder.current() !== undefined,
     () => scope.holder.current() !== undefined
   )
-  if (!signedIn) return null
+  if (!signedIn) return <Link to="/login">{texts.signIn}</Link>
   return (
     <Button
       variant="ghost"
@@ -81,7 +92,7 @@ function SignOut({ scope }: { scope: HostScope }) {
         })
       }}
     >
-      Sign out
+      {texts.signOut}
     </Button>
   )
 }
@@ -113,10 +124,10 @@ export function RootLayout({
           <nav className="app-nav">
             {NAV_LINKS.map((link) => (
               <span key={link.to}>
-                <Link to={link.to}>{link.label}</Link>{" "}
+                <Link to={link.to}>{app.title(link.object)}</Link>{" "}
               </span>
             ))}
-            <SignOut scope={scope} />
+            <SessionLink scope={scope} />
           </nav>
           {/* Те саме значення, що в завантажувачів маршрутів: один вигляд */}
           <SelectedScopeProvider value={selectedScope}>

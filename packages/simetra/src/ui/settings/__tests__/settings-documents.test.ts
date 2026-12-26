@@ -436,15 +436,24 @@ describe("creating a document", () => {
     ).toMatchObject({ ok: true })
   })
 
-  // Епоху версій клієнт дістає лише читанням: без неї бази немає звідки взяти.
-  it("before anything was read there is no base: the document is opened for it", async () => {
+  // Сесія ще нічого не читала: база — версія власного запису в епосі відповіді.
+  it.each([
+    ["is saved over its own version", false],
+    ["changed by someone else is a conflict", true],
+  ])("before anything was read the new document %s", async (_, foreign) => {
     const o = await mount({ listed: false })
-    expect(await create(o, "one")).toEqual({ ok: true, base: undefined })
-    await o.open(8)
-    const { base } = o.ready()
-    expect(
-      await o.run((a) => a.save({ id: key(8), base, body: note("two") }))
-    ).toMatchObject({ ok: true })
+    const created = await create(o, "one")
+    if (!created.ok) throw new Error(created.error.code)
+    if (foreign) o.foreign(8, { description: "Theirs" })
+    const saved = await o.run((a) =>
+      a.save({ id: key(8), base: created.base!, body: note("two") })
+    )
+    expect(saved).toMatchObject(
+      foreign
+        ? { ok: false, error: { code: "command.conflict" } }
+        : { ok: true }
+    )
+    expect(o.stored(8).body).toEqual(note(foreign ? "one" : "two"))
   })
 
   it("a lost answer: the document is found by its key, without another write", async () => {
