@@ -1894,6 +1894,23 @@
     white-space: normal;
   }
 
+  .simetra-card__line-toggle {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .simetra-card__line-toggle:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: -2px;
+  }
+
+  .simetra-card__line-refused {
+    color: var(--color-tone-red);
+    font-size: var(--text-xs);
+  }
+
   .simetra-card__line-actions {
     display: flex;
     align-items: center;
@@ -2032,6 +2049,122 @@
     .simetra-card__table--entry > tbody > tr > td[data-differs] {
       padding-inline-start: calc(var(--spacing) * 2);
     }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr[data-open]
+      > td[data-required]::before {
+      content: attr(data-label) " *";
+      content: attr(data-label) " *" / "";
+    }
+
+    /*
+     * Згорнутий рядок — підсумок: перша колонка й остання числова в першому
+     * рядку тексту, решта «Назва: значення» під ними. Поля лише сховано: вони
+     * тримають те, чого ще не дописано.
+     */
+    .simetra-card__table--entry > tbody > tr {
+      position: relative;
+    }
+
+    .simetra-card__table--entry > tbody > tr:not([data-open]) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: calc(var(--spacing) * 3);
+    }
+
+    .simetra-card__table--entry > tbody > tr:not([data-open])::after {
+      order: 3;
+      flex-basis: 100%;
+      content: "";
+    }
+
+    .simetra-card__table--entry > tbody > tr:not([data-open]) > td {
+      order: 4;
+      padding: 0 0 var(--spacing);
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      > td[data-label]::before {
+      display: inline;
+      padding: 0;
+      font-size: inherit;
+      content: attr(data-label) ": ";
+    }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      > td[data-summary]::before {
+      content: none;
+    }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      > td[data-summary] {
+      order: 1;
+      padding: 0;
+      font-weight: var(--font-weight-medium);
+    }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      > td[data-summary="lead"] {
+      flex: 1 1 0;
+    }
+
+    .simetra-card__table--entry > tbody > tr:not([data-open]) > td:last-child {
+      order: 2;
+      min-width: var(--spacing-control-md);
+      min-height: var(--spacing-control-md);
+      padding: 0;
+    }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      > td[data-empty]:not([data-summary], [data-required]) {
+      display: none;
+    }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      .simetra-card__value,
+    .simetra-card__table--entry
+      > tbody
+      > tr[data-open]
+      .simetra-card__line-value {
+      display: none;
+    }
+
+    /* Накриває підсумок, а у відкритому рядку — лише його перший рядок */
+    .simetra-card__table--entry .simetra-card__line-toggle {
+      position: absolute;
+      inset: 0;
+      border-radius: var(--radius-md);
+      cursor: pointer;
+    }
+
+    .simetra-card__table--entry
+      > tbody
+      > tr[data-open]
+      .simetra-card__line-toggle {
+      inset-block-end: auto;
+      height: calc(var(--spacing-control-lg) + var(--spacing) * 4);
+    }
+
+    .simetra-card__table--entry .simetra-card__line-actions {
+      position: relative;
+      z-index: 1;
+    }
   }
 
   /* Текст рядка — як у таблиці; на екрані дотику поле лишає свої 16 px */
@@ -2047,6 +2180,12 @@
      * контрол, прозорі лише його рамка й тло. Висота й місце тексту однакові в
      * полі, у фокусі й у показі. Рамку видно в режимі примусових кольорів.
      */
+    .simetra-card__line-toggle,
+    .simetra-card__line-refused,
+    .simetra-card__line-value {
+      display: none;
+    }
+
     .simetra-card__table--entry > thead > tr > th {
       padding-inline: calc(var(--spacing) * 2.5 + 1px);
     }

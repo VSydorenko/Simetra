@@ -975,6 +975,8 @@ const focused = () => {
   if (at.getAttribute("role") === "region") return "table"
   if (at.dataset.region === "card") return "card"
   const row = at.closest("tr")
+  if (at.dataset.lineToggle !== undefined)
+    return `${[...row!.parentElement!.children].indexOf(row!)}.summary`
   const name =
     at.dataset.field ?? at.dataset.do ?? at.dataset.action ?? at.textContent
   return row === null
@@ -1069,6 +1071,8 @@ describe("таблиця рядків — клавіатура", () => {
     o.add("1")
     o.add("2")
     const parts = [
+      // Кнопку підсумка на широкій картці ховають стилі, яких jsdom не має.
+      "summary",
       ...["qty", "client", "due", "price", "unit", "comment"],
       "more",
     ]
@@ -1079,7 +1083,7 @@ describe("таблиця рядків — клавіатура", () => {
     ])
     o.wire.hold = true
     click(o, "action.save")
-    expect(order()).toEqual(["table"])
+    expect(order()).toEqual(["table", "0.summary", "1.summary"])
   })
 
   const EXTRA = [
@@ -1254,6 +1258,97 @@ describe("таблиця рядків — фокус після дії", () => {
     await runItem("lineUp")
     expect(o.shown("qty")).toEqual(["2", "1", "3"])
     expect(focused()).toBe("1.more")
+  })
+})
+
+// Згортає лише вузька картка, а це знають стилі: тут — який рядок відкрито.
+describe("таблиця рядків — згорнутий рядок", () => {
+  const toggle = (o: Opened & { rows(): HTMLElement[] }, row: number) =>
+    o.rows()[row]!.querySelector<HTMLElement>("[data-line-toggle]")!
+  const press = (o: Parameters<typeof toggle>[0], row: number) =>
+    act(() => void fireEvent.click(toggle(o, row)))
+  const openRows = (o: { rows(): HTMLElement[] }) =>
+    o.rows().flatMap((row, i) => (row.dataset.open === undefined ? [] : [i]))
+  const lines = async () => {
+    const o = await open()
+    for (const qty of ["1", "2", "3"]) o.add(qty)
+    return o
+  }
+
+  it("доданий рядок відкрито, і фокус у ньому; натиск лишає один відкритий або жодного", async () => {
+    const o = await lines()
+    expect(openRows(o)).toEqual([2])
+    expect(focused()).toBe("2.qty")
+    press(o, 0)
+    expect(openRows(o)).toEqual([0])
+    expect(focused()).toBe("0.summary")
+    expect(toggle(o, 0).getAttribute("aria-expanded")).toBe("true")
+    expect(toggle(o, 1).getAttribute("aria-expanded")).toBe("false")
+    press(o, 0)
+    expect(openRows(o)).toEqual([])
+  })
+
+  it("рядок із недописаним не згортається, а виправлений лишається до наступного натиску", async () => {
+    const o = await lines()
+    press(o, 0)
+    const due = o.at(0, "due")
+    act(() => due.focus())
+    // jsdom не знає недописаного: `badInput` ставить тест.
+    Object.defineProperty(due, "validity", {
+      configurable: true,
+      value: { badInput: true },
+    })
+    // Відмову поле дає, коли фокус його лишає, — цим самим натиском.
+    press(o, 1)
+    expect(due.getAttribute("aria-invalid")).toBe("true")
+    expect(openRows(o)).toEqual([0, 1])
+    press(o, 0)
+    expect(openRows(o)).toContain(0)
+    act(() => due.focus())
+    o.enter(0, "due", "2026-12-26")
+    expect(due.getAttribute("aria-invalid")).toBeNull()
+    expect(o.at(0, "due")).toBe(due)
+    expect(openRows(o)).toContain(0)
+    press(o, 1)
+    expect(openRows(o)).toEqual([1])
+  })
+
+  it("відмова сервера відкриває свій рядок, дає його закрити й лишає слово до першої правки", async () => {
+    const o = await lines()
+    press(o, 2)
+    expect(openRows(o)).toEqual([])
+    o.server.refuse({
+      code: "command.invalid",
+      fate: "not_applied",
+      path: "lines.1.qty",
+      pathKind: "attribute",
+    })
+    await save(o)
+    const said = () =>
+      o
+        .rows()
+        .flatMap((row, i) =>
+          row.querySelector("[data-refused]") === null ? [] : [i]
+        )
+    expect(openRows(o)).toEqual([1])
+    expect(said()).toEqual([1])
+    press(o, 1)
+    expect(openRows(o)).toEqual([])
+    expect(said()).toEqual([1])
+    o.enter(0, "qty", "9")
+    expect(said()).toEqual([])
+  })
+
+  it("підсумок називає кнопку номером і першою колонкою; поля згорнутого лишаються в DOM", async () => {
+    const o = await lines()
+    const named = toggle(o, 1).getAttribute("aria-labelledby")!.split(" ")
+    expect(named.map((id) => document.getElementById(id)!.textContent)).toEqual(
+      ["2", "2"]
+    )
+    const field = o.at(1, "comment")
+    press(o, 1)
+    press(o, 1)
+    expect(o.at(1, "comment")).toBe(field)
   })
 })
 
