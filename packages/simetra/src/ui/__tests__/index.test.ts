@@ -89,6 +89,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "VirtualList",
     "VirtualListProps",
     "VirtualListRow",
+    "blockInput",
     "cardFields",
     "cardQuery",
     "defineInterfaceCode",

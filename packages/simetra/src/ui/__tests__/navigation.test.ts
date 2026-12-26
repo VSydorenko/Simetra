@@ -21,6 +21,27 @@ describe("навігація", () => {
     spy.mockRestore()
   })
 
+  it.each(["leave", "useLeaving"] as const)(
+    "an adapter of your own without %s is refused with a code",
+    (method) => {
+      vi.spyOn(console, "error").mockReturnValue()
+      const adapter = {
+        openCard: () => {},
+        list: () => undefined,
+        newCard: () => undefined,
+        useExitGuard: () => {},
+        leave: (proceed: () => void) => proceed(),
+        useLeaving: () => false,
+        [method]: undefined,
+      } as unknown as NavigationAdapter
+      const shown = () => render(createElement(NavigationProvider, { adapter }))
+      expect(shown).toThrow(TypeError)
+      expect(shown).toThrow(`has no ${method}.`)
+      expect(shown).toThrow("(shell.navigation-leave-missing)")
+      vi.restoreAllMocks()
+    }
+  )
+
   it("з провайдером віддає той самий адаптер", () => {
     const adapter: NavigationAdapter = {
       openCard: () => {},
@@ -28,6 +49,7 @@ describe("навігація", () => {
       newCard: () => undefined,
       useExitGuard: () => {},
       leave: (proceed: () => void) => proceed(),
+      useLeaving: () => false,
     }
     let got: NavigationAdapter | undefined
     function Probe() {

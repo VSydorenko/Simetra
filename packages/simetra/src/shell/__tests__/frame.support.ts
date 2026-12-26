@@ -111,6 +111,8 @@ export async function framed(
     /** Before the first render. */
     before?: (made: ReturnType<typeof harness>) => void
     history?: RouterHistory
+    /** Routes beside the ones of the frame. */
+    more?: (root: AnyRoute) => unknown[]
   } = {}
 ) {
   const made = harness({
@@ -147,6 +149,7 @@ export async function framed(
         component: Counter,
         staticData: { simetraFrame: false },
       }),
+      ...(options.more?.(root) ?? []),
     ],
     frame: (page) =>
       options.frame?.(frame, page) ??

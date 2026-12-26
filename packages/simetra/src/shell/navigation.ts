@@ -1,4 +1,5 @@
 import type { AnyRouter, RouterHistory } from "@tanstack/react-router"
+import { useRouterState } from "@tanstack/react-router"
 import { useEffect } from "react"
 import type { ExitGuard, NavigationAdapter, ProceedExit } from "simetra/ui"
 
@@ -212,5 +213,23 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
       }
       ask()
     },
+    useLeaving: () =>
+      useRouterState({ router, select: isLeaving } as never) as boolean,
   }
+}
+
+/** Чи вантажиться сторінка з іншим шляхом, доки на екрані ще ця. */
+function isLeaving({
+  status,
+  location,
+  matches,
+}: Pick<AnyRouter["state"], "status" | "location" | "matches">): boolean {
+  // Показану сторінку каже `matches`: `resolvedLocation` роутер міняє вже після
+  // її кадру, тож нова картка народжувалася б без введення й без фокуса.
+  const shown = matches.at(-1)?.pathname
+  return (
+    status === "pending" &&
+    shown !== undefined &&
+    !isSamePath(location.pathname, shown)
+  )
 }

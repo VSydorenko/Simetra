@@ -57,6 +57,7 @@ const nav = () => ({
   newCard: () => undefined,
   useExitGuard: () => {},
   leave: (proceed: () => void) => proceed(),
+  useLeaving: () => false,
 })
 
 function mount(props: ResultTableProps, adapter = nav()) {

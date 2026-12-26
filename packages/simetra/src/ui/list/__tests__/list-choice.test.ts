@@ -107,6 +107,7 @@ async function mount(body?: unknown, options: { denied?: true } = {}) {
             newCard: () => undefined,
             useExitGuard: () => {},
             leave: (proceed: () => void) => proceed(),
+            useLeaving: () => false,
           },
         },
         createElement(

@@ -145,6 +145,7 @@ async function opened(options: Options = {}) {
     newCard: () => undefined,
     useExitGuard() {},
     leave: (proceed: () => void) => proceed(),
+    useLeaving: () => false,
   }
   // Текст картки й набране в полях кожного закоміченого кадру; прихований
   // input поля несе ключ для форми, людині його не видно.
