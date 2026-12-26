@@ -45,6 +45,13 @@ with your first catalog.
 
 The files in `test/` name the demo objects: delete or adapt them in your copy.
 
+## Interface language
+
+`defaultLocale` (`"uk"` or `"en"`) in `metadata/project.meta.json` sets one
+language for every screen. A project without it is in Ukrainian. Run `pnpm generate`
+after a change. The texts of the application's own screens are in `src/texts.ts`;
+the menu shows the `title` of each object.
+
 ## Styles and theme
 
 The root route (`src/routes/__root.tsx`) links the platform stylesheet, the

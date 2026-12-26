@@ -1,6 +1,6 @@
 import { clientCatalogSchema } from "simetra/model"
 import { simetraApp } from "simetra/shell"
-import clientCatalogJson from "../generated/client-catalog.json"
+import clientCatalogJson from "../generated/client-catalog.json" with { type: "json" }
 
 // Один розбір на модуль: рантайм і хости T5 читають той самий об'єкт (§5),
 // тож розбіжності між ними бути не може.

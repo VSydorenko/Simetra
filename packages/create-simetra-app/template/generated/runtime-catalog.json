@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "446968c1581670c0cc7fdae887c91a1624c802cf2f3bde4cf71413fb919acb48",
+  "snapshotHash": "7c4c5783a3390514d5d936dc774e766e23292546526f753b931c3a882145202c",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -430,6 +430,7 @@
       "versionName": "version",
       "signal": true,
       "title": {
+        "uk": "Клієнти",
         "en": "Clients"
       },
       "rights": {
@@ -624,6 +625,7 @@
             "constraint": "client_country_id_fkey"
           },
           "title": {
+            "uk": "Країна",
             "en": "Country"
           }
         },
@@ -642,6 +644,7 @@
             "constraint": "client_owner_id_fkey"
           },
           "title": {
+            "uk": "Власник",
             "en": "Owner"
           }
         }
@@ -651,6 +654,7 @@
           "id": "1b5bd8cd-ee2a-4d70-8c46-e6c59ff58fd5",
           "name": "contacts",
           "title": {
+            "uk": "Контакти",
             "en": "Contacts"
           },
           "table": {
@@ -677,6 +681,7 @@
               "insert": true,
               "update": true,
               "title": {
+                "uk": "Ім'я",
                 "en": "Name"
               }
             },
@@ -692,6 +697,7 @@
               "insert": true,
               "update": true,
               "title": {
+                "uk": "Телефон",
                 "en": "Phone"
               }
             },
@@ -823,6 +829,7 @@
       "versionName": "version",
       "signal": true,
       "title": {
+        "uk": "Файли клієнтів",
         "en": "Client files"
       },
       "storage": {
@@ -1110,6 +1117,7 @@
       "versionName": "version",
       "signal": true,
       "title": {
+        "uk": "Країни",
         "en": "Countries"
       },
       "publicRead": "authenticated",
@@ -2622,6 +2630,7 @@
       "versionName": "version",
       "signal": true,
       "title": {
+        "uk": "Користувачі",
         "en": "Users"
       },
       "rights": {

@@ -22,22 +22,24 @@ import { NAV_LINKS } from "./demo-config"
 import { errorCode } from "./host-errors"
 import type { HostScope } from "./host-scope"
 import { signOut } from "./session-actions"
+import { texts } from "./texts"
 import { startClient } from "./visibility"
 
 /**
  * `errorComponent` кореня: текст наслідку коду, ніколи `message`
  * (`docs/architecture/host-template.md` «Server Function даних»). Стоїть поза
- * провайдерами й малюється на сервері: частини відмови `simetra/ui` їх не
- * потребують, мова тоді — `en`.
+ * `RootLayout` і малюється на сервері, тож мову дає власний `app.Provider`.
  */
 export function RootError({ error }: ErrorComponentProps) {
   const code = errorCode(error)
   return (
-    <main role="alert" data-simetra-error={code} className="app-page">
-      <Notice tone="danger" code={code}>
-        <RefusalText error={{ code: errorCodeOf(code) }} />
-      </Notice>
-    </main>
+    <app.Provider>
+      <main role="alert" data-simetra-error={code} className="app-page">
+        <Notice tone="danger" code={code}>
+          <RefusalText error={{ code: errorCodeOf(code) }} />
+        </Notice>
+      </main>
+    </app.Provider>
   )
 }
 
@@ -54,9 +56,9 @@ function StaleBanner({ scope }: { scope: HostScope }) {
   if (!stale) return <LiveUpdatesNotice />
   return (
     <div role="alert" data-simetra-stale>
-      <span>Потрібне оновлення застосунку</span>{" "}
+      <span>{texts.updateRequired}</span>{" "}
       <button type="button" onClick={() => window.location.reload()}>
-        Оновити
+        {texts.reload}
       </button>
     </div>
   )
@@ -81,7 +83,7 @@ function SignOut({ scope }: { scope: HostScope }) {
         })
       }}
     >
-      Sign out
+      {texts.signOut}
     </Button>
   )
 }
@@ -113,7 +115,7 @@ export function RootLayout({
           <nav className="app-nav">
             {NAV_LINKS.map((link) => (
               <span key={link.to}>
-                <Link to={link.to}>{link.label}</Link>{" "}
+                <Link to={link.to}>{app.title(link.object)}</Link>{" "}
               </span>
             ))}
             <SignOut scope={scope} />

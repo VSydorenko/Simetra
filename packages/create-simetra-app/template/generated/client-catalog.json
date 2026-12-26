@@ -1,8 +1,9 @@
 {
   "format": 1,
-  "snapshotHash": "446968c1581670c0cc7fdae887c91a1624c802cf2f3bde4cf71413fb919acb48",
+  "snapshotHash": "7c4c5783a3390514d5d936dc774e766e23292546526f753b931c3a882145202c",
   "sortLanguage": "en-US",
   "timezone": "UTC",
+  "defaultLocale": "en",
   "rightsSnapshot": true,
   "roles": [
     {
@@ -372,6 +373,7 @@
       "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
       "name": "Client",
       "title": {
+        "uk": "Клієнти",
         "en": "Clients"
       },
       "kind": "Catalog",
@@ -562,6 +564,7 @@
           "id": "2762a523-c604-4bbd-9971-bc6cc3cda241",
           "name": "country",
           "title": {
+            "uk": "Країна",
             "en": "Country"
           },
           "column": "country_id",
@@ -578,6 +581,7 @@
           "id": "af2bb168-ee0c-4b1d-9729-d48ce691300c",
           "name": "owner",
           "title": {
+            "uk": "Власник",
             "en": "Owner"
           },
           "column": "owner_id",
@@ -596,6 +600,7 @@
           "id": "1b5bd8cd-ee2a-4d70-8c46-e6c59ff58fd5",
           "name": "contacts",
           "title": {
+            "uk": "Контакти",
             "en": "Contacts"
           },
           "table": {
@@ -614,6 +619,7 @@
               "id": "1eab3c6f-ca51-4a70-99d3-49ca2b1446c1",
               "name": "name",
               "title": {
+                "uk": "Ім'я",
                 "en": "Name"
               },
               "column": "name",
@@ -627,6 +633,7 @@
               "id": "fe32a682-539e-4e93-9bed-e68c2cf9bae3",
               "name": "phone",
               "title": {
+                "uk": "Телефон",
                 "en": "Phone"
               },
               "column": "phone",
@@ -654,6 +661,7 @@
       "id": "0513fe36-2f37-4391-b46b-501e21bb5730",
       "name": "ClientFile",
       "title": {
+        "uk": "Файли клієнтів",
         "en": "Client files"
       },
       "kind": "Catalog",
@@ -873,6 +881,7 @@
       "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5",
       "name": "Country",
       "title": {
+        "uk": "Країни",
         "en": "Countries"
       },
       "kind": "Catalog",
@@ -1936,6 +1945,7 @@
       "id": "1220b990-252c-48c4-88e8-bc46b4f9344d",
       "name": "Users",
       "title": {
+        "uk": "Користувачі",
         "en": "Users"
       },
       "kind": "Catalog",
@@ -2770,6 +2780,7 @@
                   "type": "tab",
                   "id": "62f5b63b-2b34-475f-a00a-473e68e3a5e9",
                   "title": {
+                    "uk": "Контакти",
                     "en": "Contacts"
                   },
                   "movable": true,
@@ -2817,6 +2828,7 @@
             "right": "create",
             "placement": "bar",
             "title": {
+              "uk": "Новий клієнт",
               "en": "New client"
             },
             "icon": "plus"
