@@ -1206,6 +1206,11 @@
       max-width: 100%;
     }
 
+    /* Назви ліворуч немає: «Створити» там стояло б на плинному стані */
+    .simetra-list--part .simetra-list__create {
+      margin-inline-start: auto;
+    }
+
     /* Смуга чи дія — власний рядок, лише коли вона є */
     .simetra-list__panel {
       flex: 1 0 100%;
@@ -1216,7 +1221,7 @@
     }
 
     /* Плинний стан стоїть під назвою в межах відступу: рядків він не рухає */
-    .simetra-list__panel:not(:has([data-tone], button)) {
+    .simetra-list__panel:not(:has([data-tone], [data-hint="created"], button)) {
       position: absolute;
       inset-inline: var(--spacing-page-x);
       inset-block-end: 0;
@@ -1567,7 +1572,7 @@
   .simetra-card {
     container: simetra-card / inline-size;
     /* Таблиця всередині картки лишає місце, за яке гортають саму сторінку */
-    --simetra-area-max: 60dvh;
+    --spacing-area-max: 60dvh;
     box-sizing: border-box;
     width: 100%;
     min-width: 0;

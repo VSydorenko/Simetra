@@ -27,11 +27,11 @@ export const PART_ROWS_EMPTY = 3
 /**
  * The CSS height of a table with this many rows: from the variables, so any
  * density is right. A card lets it take only a part of the screen
- * (`--simetra-area-max` of its styles), or the page would have no place to be
+ * (`--spacing-area-max` of its styles), or the page would have no place to be
  * scrolled by.
  */
 export const areaHeight = (rows: number): string =>
-  `min(calc(var(--spacing-table-head) + ${rows} * var(--spacing-row)), var(--simetra-area-max, 9999px))`
+  `min(calc(var(--spacing-table-head) + ${rows} * var(--spacing-row)), var(--spacing-area-max))`
 
 /**
  * The least height the rows are drawn for when the list is the page, px: the

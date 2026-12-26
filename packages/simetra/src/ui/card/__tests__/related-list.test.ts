@@ -117,10 +117,15 @@ const TITLE: CatalogFormElement = {
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
+  scrolledTo.length = 0
   for (const runtime of runtimes.splice(0)) runtime.dispose()
 })
-// jsdom розкладки не має, а рядки малює віртуалізатор.
+// jsdom розкладки й прокрутки не має, а рядки малює віртуалізатор.
+const scrolledTo: Element[] = []
 beforeAll(() => {
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolledTo.push(this)
+  }
   Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
     get: () => 600,
@@ -374,6 +379,7 @@ it("«Створити» — у вікні над карткою: зв'язок 
   expect([...o.titles()].sort()).toEqual(["aaa", "alpha", "beta"])
   expect(o.hint()).toBe(en["list.created"])
   expect(document.activeElement?.textContent).toContain("aaa")
+  await vi.waitFor(() => expect(scrolledTo).toEqual([document.activeElement]))
   expect(o.field("title").value).toBe("edited")
 })
 
@@ -418,7 +424,7 @@ it("область рядків — за вмістом і лише частин
   await o.go("Notes")
   const area = () => o.panel().querySelector<HTMLElement>("[data-scroll]")!
   const height = (rows: number) =>
-    `min(calc(var(--spacing-table-head) + ${rows} * var(--spacing-row)), var(--simetra-area-max, 9999px))`
+    `min(calc(var(--spacing-table-head) + ${rows} * var(--spacing-row)), var(--spacing-area-max))`
   expect(area().style.maxHeight).toBe(height(2))
   for (let n = 31; n < 61; n++)
     o.fake.insert(NOTE, {

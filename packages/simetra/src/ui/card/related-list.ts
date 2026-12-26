@@ -178,13 +178,16 @@ export function RelatedList(
                 ...(root.current?.querySelectorAll<HTMLElement>(selector) ??
                   []),
               ]
-              return (
-                within("[data-row-key]")
-                  .find((slot) => slot.dataset.rowKey === createdNow.current)
-                  ?.querySelector<HTMLElement>('[role="row"]') ??
-                within('[data-action="create"]')[0] ??
-                null
-              )
+              const row = within("[data-row-key]")
+                .find((slot) => slot.dataset.rowKey === createdNow.current)
+                ?.querySelector<HTMLElement>('[role="row"]')
+              // Вікно дає фокус без прокрутки, а список тримає на місці той
+              // рядок, що був першим: новий над ним лишився б поза екраном.
+              if (row)
+                requestAnimationFrame(() =>
+                  row.scrollIntoView({ block: "nearest" })
+                )
+              return row ?? within('[data-action="create"]')[0] ?? null
             },
           })
         )
