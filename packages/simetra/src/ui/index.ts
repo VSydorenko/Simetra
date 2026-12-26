@@ -16,6 +16,7 @@ export type {
 } from "./result/types"
 export { PeriodPicker, type PeriodPickerProps } from "./result/period-picker"
 export { ListHost, listQuery, type ListHostProps } from "./list/list-host"
+export type { ListSearch } from "./list/list-address"
 export { CardHost, cardQuery, type CardHostProps } from "./card/card-host"
 export { NewCardHost, type NewCardHostProps } from "./card/new-card-host"
 export { CatalogProvider, useCatalogEntry } from "./catalog"

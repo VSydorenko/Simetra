@@ -24,7 +24,7 @@ describe("навігація", () => {
   it("з провайдером віддає той самий адаптер", () => {
     const adapter: NavigationAdapter = {
       openCard: () => {},
-      openList: () => {},
+      list: () => undefined,
       newCard: () => undefined,
       useExitGuard: () => {},
     }

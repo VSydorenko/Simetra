@@ -7,7 +7,7 @@
  * бік. Частки секунди переносяться рядком: зсув — цілі секунди, а `Date` губить
  * мікросекунди.
  */
-import { normalDateTime } from "../schemas/value-type"
+import { isDate, normalDateTime } from "../schemas/value-type"
 
 /** A moment as the wall clock of a time zone shows it. */
 export interface ZonedTime {
@@ -205,4 +205,40 @@ export function zonedTimeToMoment(local: string, zone: string): ZonedMoment {
   return later === undefined
     ? { kind: "single", moment }
     : { kind: "repeated", moment, later }
+}
+
+/**
+ * The first instant of a calendar day (`YYYY-MM-DD`) of an IANA zone, `later`
+ * days after `date`; `undefined` outside years 1–9999. The same instant as
+ * `firstInstantOf` gives in SQL: midnight may be skipped or come twice.
+ *
+ * @throws ZonedTimeError for an unknown zone or a text that is not a date.
+ */
+export function zonedDayStart(
+  date: string,
+  zone: string,
+  later = 0
+): string | undefined {
+  const format = formatOf(zone)
+  if (!isDate(date)) throw new ZonedTimeError("zoned-time.invalid-local-time")
+  const [year, month, day] = date.split("-").map(Number) as [
+    number,
+    number,
+    number,
+  ]
+  const wall = clockMs(year, month, day + later, 0, 0, 0)
+  const offsetAt = (ms: number) => wallMs(ms, format) - ms
+  // `AT TIME ZONE` Postgres: зсув після переходу, коли він дає саме північ (з
+  // двох півночей — друга), інакше зсув до нього (півночі немає).
+  const after = wall - offsetAt(wall + DAY_MS)
+  const midnight =
+    wallMs(after, format) === wall ? after : wall - offsetAt(wall - DAY_MS)
+  // Що годинник дня вже показав перед північчю: північ, що повторилась,
+  // відступає на це до першої миті дня.
+  const passed = wallMs(midnight - 1_000, format) + 1_000 - wall
+  const start = midnight - Math.max(passed, 0)
+  const utcYear = new Date(start).getUTCFullYear()
+  return utcYear >= 1 && utcYear <= 9999
+    ? `${clockText(start, "")}Z`
+    : undefined
 }

@@ -155,7 +155,7 @@ const flush = () => act(async () => void (await settle()))
 function navigation() {
   const adapter = {
     openCard: vi.fn<(object: string, key: string) => void>(),
-    openList: vi.fn(),
+    list: vi.fn(),
     newCard: () => undefined,
     useExitGuard: () => {},
   }
