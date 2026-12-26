@@ -39,7 +39,7 @@ export function isFormField(attribute: CatalogEntryAttribute): boolean {
  * fields, yet a person has to see them. The deletion mark is not one of them:
  * it is shown on the record itself.
  */
-// Перелік іменами, щоб слово й піктограму кожної вимагав компілятор; з переходами
+// Перелік іменами, щоб слово й тон кожної вимагав компілятор; з переходами
 // дій у реєстрі видів його звіряє тест.
 export const RECORD_FLAGS = ["posted", "published", "invalid"] as const
 

@@ -3957,15 +3957,17 @@ export const ANNOUNCEMENT_OWN_READER_ID = uuid(9703)
  */
 export function signalTopicDomain(...layers: Layer[]): Map<string, string> {
   const files = policyDomain(writeRoles(), signalTopicLayer(), ...layers)
-  files.set(
-    SCOPE_FUNCTIONS_FILE,
-    `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT m.org_id FROM public.org_member m JOIN public.organization o ON o.id = m.org_id WHERE m.user_id = (SELECT simetra.current_user_id()) AND NOT o.deletion_mark $$;`
-  )
+  for (const [path, sql] of Object.entries(unmarkedOrgScope().sql))
+    files.set(path, sql)
   return files
 }
 
-function signalTopicLayer(): Layer {
-  return {
+/**
+ * Вид `org` з дослівною функцією множини, що відсікає організацію з позначкою
+ * видалення: скоуп зникає, а членство й права в ньому лишаються.
+ */
+export const unmarkedOrgScope = (): HandlerFixture => ({
+  layer: {
     [PROJECT_FILE]: {
       scopeKinds: [
         {
@@ -3974,6 +3976,15 @@ function signalTopicLayer(): Layer {
         },
       ],
     },
+  },
+  sql: {
+    [SCOPE_FUNCTIONS_FILE]: `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT m.org_id FROM public.org_member m JOIN public.organization o ON o.id = m.org_id WHERE m.user_id = (SELECT simetra.current_user_id()) AND NOT o.deletion_mark $$;`,
+  },
+})
+
+function signalTopicLayer(): Layer {
+  return {
+    ...unmarkedOrgScope().layer,
     [ANNOUNCEMENT_FILE]: { trackAuthor: true, ownership: ["createdBy"] },
     [ROLE_FILE("SignalReader")]: role(
       SIGNAL_READER_ID,

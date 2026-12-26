@@ -1,6 +1,8 @@
 import {
+  defaultRangeExtractor,
   observeElementOffset,
   useVirtualizer,
+  type Range,
   type Virtualizer,
 } from "@tanstack/react-virtual"
 import {
@@ -56,8 +58,16 @@ export interface VirtualListProps<Row extends VirtualListRow = RowView> {
   focusable?: boolean
   /** The `data-state` of a row slot (P4-D spec §5.5: on the `[data-row-key]` element). */
   rowState?(row: Row): string
-  /** Visible height of the scroll area, px; also the server-side viewport. */
+  /**
+   * Height of the scroll area, px, and the server-side viewport. CSS of the
+   * host may stretch the area: the visible range reads the real height.
+   */
   height: number
+  /**
+   * The least height the rows are drawn for, px. A host whose CSS stretches the
+   * area gives it, so a tall window has its rows in the first frame.
+   */
+  drawnHeight?: number
   /** A CSS length the scroll area is never taller than: few rows leave no gap. */
   maxHeight?: string
 }
@@ -120,7 +130,7 @@ function Scroller<Row extends VirtualListRow>(
   const after = props.atEnd === false ? 1 : 0
   const count = before + rows.length + after
   // Список, що гідратує серверний HTML, застосовує висоту рядка й звітує
-  // діапазон лише після першої прокрутки: інакше число чи дочитування наступної
+  // діапазон лише після першої прокрутки (або одразу, коли гортати нічого): інакше число чи дочитування наступної
   // сторінки змінили б DOM без дії користувача. Клієнтський монтаж робить це
   // одразу. Серверний знімок `useSyncExternalStore` читається лише під час
   // гідратації, тож `hydrating` визначає екземпляр, а не сторінку; значення
@@ -173,6 +183,24 @@ function Scroller<Row extends VirtualListRow>(
     },
     [rowHeights]
   )
+  // Найменший діапазон — один для сервера, гідратації й клієнтського монтажу:
+  // замір нижчої області рядків не прибирає, і повернення до списку показує той
+  // самий склад, що й перший вхід.
+  const drawnHeight = props.drawnHeight ?? 0
+  const rangeExtractor = useCallback(
+    (range: Range) =>
+      defaultRangeExtractor({
+        ...range,
+        endIndex: Math.min(
+          Math.max(
+            range.endIndex,
+            range.startIndex + Math.ceil(drawnHeight / rowHeight) - 1
+          ),
+          range.count - 1
+        ),
+      }),
+    [drawnHeight, rowHeight]
+  )
   const startAt = props.startAt
   const initial =
     startAt === "end" ? Math.max(0, count * rowHeight - height) : 0
@@ -182,6 +210,7 @@ function Scroller<Row extends VirtualListRow>(
     estimateSize: () => rowHeight,
     getItemKey: keyAt,
     overscan: OVERSCAN,
+    rangeExtractor,
     // Рендер після прокрутки синхронний: асинхронний дав би порожню смугу.
     useFlushSync: true,
     // SSR і перший клієнтський рендер: той самий прямокутник — той самий
@@ -227,10 +256,13 @@ function Scroller<Row extends VirtualListRow>(
 
   // Видимий діапазон — індекси в `rows` (без слотів країв).
   const offset = virtualizer.scrollOffset ?? initial
+  // Область буває вища за `height`: за тим числом останній рядок видимим не
+  // став би, і наступна сторінка не дочитувалась би. Схована має нуль.
+  const visible = virtualizer.scrollRect?.height || height
   let first: number | undefined
   let last: number | undefined
   for (const it of items) {
-    if (it.end <= offset || it.start >= offset + height) continue
+    if (it.end <= offset || it.start >= offset + visible) continue
     const i = it.index - before
     if (i < 0 || i >= rows.length) continue
     first ??= i
@@ -273,6 +305,13 @@ function Scroller<Row extends VirtualListRow>(
   useLayoutEffect(() => {
     if (hasSlots) see(virtualizer)
   }, [see, virtualizer, hasSlots])
+  // Гідратований список чекає першої прокрутки, а без чого гортати вона не
+  // прийде: рядків менше за область, і наступна сторінка не дочиталась би.
+  useLayoutEffect(() => {
+    const node = el.current
+    if (active || node === null || node.clientHeight === 0) return
+    if (node.scrollHeight <= node.clientHeight) rowHeights.activate()
+  }, [active, visible, count, rowHeights])
 
   return createElement(
     "div",

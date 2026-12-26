@@ -13,8 +13,11 @@ import {
 import {
   ORG,
   TASK,
+  isCard,
   isPage,
   key,
+  org,
+  task,
   keysOf,
   readsOf,
   settle,
@@ -431,6 +434,104 @@ describe("a card with its own include", () => {
     await settle()
     expect(orgRow(core, orgKey(1))?.removed).toBeDefined()
     expect(handle.getSnapshot().rows[0]).toMatchObject({ refs: { org: null } })
+  })
+})
+
+describe("a card opened from the row of a list", () => {
+  const CARD: ViewSpec = { kind: "card", object: TASK, key: key(1), ...LIST }
+  // Без лінивих полів картку не дочитує ніщо інше, крім самої цілі.
+  const EAGER = [
+    catalogEntry({
+      attributes: task.attributes.filter((a) => a.load !== "lazy"),
+    }),
+    org,
+  ]
+
+  /** The list is read, then the card is opened over it; its own read is held. */
+  async function overList(list: ViewSpec, objects = [task, org]) {
+    const h = setup({ objects })
+    seedWithOrgs(h.fake, 2)
+    const shown = watch(h.core.view(list))
+    await settle()
+    h.fake.hold = isCard
+    const handle = h.core.view(CARD)
+    const card = watch(handle)
+    await settle()
+    const release = async () => {
+      shown.unsubscribe()
+      vi.advanceTimersByTime(RELEASE)
+      await settle()
+    }
+    return { ...h, handle, card, release }
+  }
+
+  it("keeps the targets after the list is released, until its own release", async () => {
+    const { handle, card, release, inspect } = await overList(FULL)
+    await release()
+    expect(inspect.owners(ORG, orgKey(2))).toBe(0)
+    expect(handle.getSnapshot().rows.map(orgOf)).toEqual([orgKey(1)])
+    card.unsubscribe()
+    vi.advanceTimersByTime(RELEASE)
+    expect(inspect.rowCount()).toBe(0)
+    expect(inspect.violations()).toEqual([])
+  })
+
+  it("reads the targets the list did not hold", async () => {
+    const { fake, handle } = await overList(
+      { kind: "full", object: TASK },
+      EAGER
+    )
+    expect(handle.getSnapshot().rows.map(orgOf)).toEqual([null])
+    expect(fake.pending).toHaveLength(1)
+    fake.take().answer()
+    await settle()
+    expect(handle.getSnapshot().rows.map(orgOf)).toEqual([orgKey(1)])
+  })
+
+  /** Changes of the header the list brings; the card must not read for them. */
+  async function changeHeader({ core, fake }: ReturnType<typeof setup>) {
+    fake.hold = undefined
+    for (const title of ["a", "b", "c"]) {
+      fake.edit(TASK, key(1), { title })
+      core.view({ kind: "full", object: TASK }).refresh()
+      await settle()
+    }
+  }
+
+  it.each([
+    ["the list did not hold", { kind: "full", object: TASK }],
+    ["was purged", FULL],
+  ] as const)(
+    "asks once for a target the server does not return: it %s",
+    async (_, list) => {
+      const h = await overList(list, EAGER)
+      const { core, fake, handle } = h
+      fake.remove(ORG, orgKey(1))
+      if (list === FULL) {
+        core.commit((w) => w.purge(ORG, { keys: [orgKey(1)] }), core.token())
+        // Список без `include` змінює шапку, а цілей не несе.
+        watch(core.view({ kind: "full", object: TASK }))
+      }
+      await settle()
+      for (const read of [...fake.pending]) read.answer()
+      await changeHeader(h)
+      expect(handle.getSnapshot().rows).toMatchObject([
+        { values: { title: "c" }, refs: { org: null } },
+      ])
+      expect(fake.log.filter(isCard)).toHaveLength(1)
+    }
+  )
+
+  it("does not show a target the rights took away, nor bring it back with the older answer", async () => {
+    const { core, fake, handle, release, inspect } = await overList(FULL)
+    fake.remove(ORG, orgKey(1))
+    core.commit((w) => w.purge(ORG, { keys: [orgKey(1)] }), core.token())
+    expect(handle.getSnapshot().rows.map(orgOf)).toEqual([null])
+    await release()
+    for (const read of [...fake.pending]) read.answer(read.issuedAt)
+    await settle()
+    expect(handle.getSnapshot().rows.map(orgOf)).toEqual([null])
+    expect(inspect.violations()).toEqual([])
   })
 })
 
