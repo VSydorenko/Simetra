@@ -23,6 +23,8 @@ export function HostWindow(
      * stands above.
      */
     openCard?: NavigationAdapter["openCard"]
+    /** The list of the record is behind the window: the way to it closes it. */
+    isOverList?: boolean
     /**
      * Instead of `onClose` for a close that waited for a save, once it succeeds.
      * With a guarded window above by then, the close is dropped: nobody agreed
@@ -31,16 +33,24 @@ export function HostWindow(
     onSaved?(this: void): void
   }
 ): ReactElement {
-  const { openCard, onClose, onSaved = onClose, children, ...dialog } = props
+  const { openCard, onClose, onSaved = onClose, children, ...rest } = props
+  const { isOverList = false, ...dialog } = rest
   const outer = useNavigation()
   // Перший — сторож свого хоста: його питає і блокувальник історії, і закриття
   // вікна. Решта — вікон, відкритих із полів цього хоста: вони ставлять своїх
   // крізь цей самий адаптер.
   const guards = useRef<ExitGuard[]>([])
   const waiting = useRef<(() => void) | undefined>(undefined)
+  const close = useRef<() => void>(undefined)
   const inner = useMemo<NavigationAdapter>(
     () => ({
       ...outer,
+      ...(isOverList
+        ? {
+            list: (object: string) =>
+              outer.list(object) && (() => void close.current?.()),
+          }
+        : {}),
       ...(openCard === undefined
         ? {}
         : {
@@ -70,20 +80,19 @@ export function HostWindow(
         outer.useExitGuard(own)
       },
     }),
-    [outer, openCard]
+    [outer, openCard, isOverList]
   )
+  const ask = () => {
+    const proceed: ProceedExit = (why) => {
+      if (why !== "saved") onClose()
+      else if (guards.current.length <= 1) onSaved()
+    }
+    if (guards.current[0]?.inApp(proceed, "link") !== "stay") onClose()
+  }
+  useEffect(() => void (close.current = ask))
   return createElement(
     Dialog,
-    {
-      ...dialog,
-      onClose() {
-        const proceed: ProceedExit = (why) => {
-          if (why !== "saved") onClose()
-          else if (guards.current.length <= 1) onSaved()
-        }
-        if (guards.current[0]?.inApp(proceed, "link") !== "stay") onClose()
-      },
-    },
+    { ...dialog, onClose: ask },
     createElement(NavigationProvider, { adapter: inner }, children)
   )
 }

@@ -46,6 +46,8 @@ export const en = {
   "state.notWritten": "Not saved. You entered:",
   "card.new": "New record",
   "card.unnamed": "Untitled",
+  "card.unavailable":
+    "This record is unavailable: it was deleted or you have no access to it",
   "card.main": "Main",
   "card.more": "More actions",
   "card.number": "No.",
@@ -388,6 +390,8 @@ export const uk: Record<MessageKey, string> = {
   "state.notWritten": "Не записано. Ви ввели:",
   "card.new": "Новий запис",
   "card.unnamed": "Без назви",
+  "card.unavailable":
+    "Запис недоступний: його видалено або до нього немає доступу",
   "card.main": "Основне",
   "card.more": "Інші дії",
   "card.number": "№",

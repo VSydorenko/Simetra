@@ -1611,7 +1611,7 @@ describe("картка — закриття, сховування, несумі�
     expect(drafts.flatMap((d) => [...d.edited])).toEqual([])
   })
 
-  it("removed скидає чернетку: «Рядок недоступний», без значень", async () => {
+  it("removed скидає чернетку: «Запис недоступний», без значень", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
     const before = o.frames.length
@@ -1620,9 +1620,27 @@ describe("картка — закриття, сховування, несумі�
     await flush()
     expect(o.frames.slice(before).every((f) => !f.includes("mine"))).toBe(true)
     expect(o.blocks[blocked]).toBe(false)
-    expect(status(o.c)).toBe(text("state.removed"))
+    expect(status(o.c)).toBe(text("card.unavailable"))
     expect(o.c.querySelector("[data-field-slot]")).toBeNull()
     expect(button(o.c, "action.save")).toBeUndefined()
+  })
+
+  it("запису немає: до читання — скелетон, після — слова й «До списку», також без сторінки", async () => {
+    const { gate, adapter } = gated()
+    const o = await opened({
+      adapter,
+      before: async (_, fake) => {
+        gate.held = true
+        fake.remove(TASK, K)
+      },
+    })
+    expect(o.c.querySelector('[data-loading="card"]')).not.toBeNull()
+    expect(status(o.c)).not.toBe(text("card.unavailable"))
+    act(() => gate.open())
+    await flush()
+    expect(status(o.c)).toBe(text("card.unavailable"))
+    click(o.c, "action.openList")
+    expect(o.toList).toHaveBeenCalledExactlyOnceWith(TASK)
   })
 
   it("вбудована картка шляху до списку не дає: вихід каже той, хто її вбудував", async () => {
@@ -2231,7 +2249,7 @@ describe("CardHost — стан, дії й фокус", () => {
     ],
     [
       "removed",
-      "state.removed",
+      "card.unavailable",
       (o) => act(() => o.events.rowRemoved(TASK, K)),
     ],
     // Конфлікт запису поза карткою: власної відмови, а з нею й смуги, немає.
