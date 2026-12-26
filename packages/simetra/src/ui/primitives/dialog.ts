@@ -4,6 +4,7 @@ import { X } from "lucide-react"
 import {
   createElement,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -50,8 +51,9 @@ export interface DialogProps {
 }
 
 /**
- * A modal window in a portal of `body`, open while it is rendered; not exported
- * from `simetra/ui`.
+ * A modal window in a portal of `body`, open while it is rendered. It takes the
+ * focus itself, so a screen reader says its name, and `Tab` goes to the actions
+ * of the header. Needs the stylesheet `simetra/ui/styles.css`.
  */
 /*
  * `z-index` немає навмисно: списки вибору й поповери з вікна — теж портали, і
@@ -60,6 +62,7 @@ export interface DialogProps {
 export function Dialog(props: DialogProps): ReactElement {
   const { label, onClose, finalFocus, actions, children } = props
   const { message } = useTexts()
+  const popup = useRef<HTMLDivElement>(null)
   return createElement(
     BaseDialog.Root,
     useOwnedDialog(onClose),
@@ -75,7 +78,9 @@ export function Dialog(props: DialogProps): ReactElement {
         BaseDialog.Popup,
         {
           className: "simetra-dialog simetra-dialog--window",
+          ref: popup,
           "aria-label": label,
+          initialFocus: popup,
           finalFocus,
         },
         createElement(

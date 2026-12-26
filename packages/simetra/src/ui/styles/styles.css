@@ -1903,9 +1903,12 @@
   }
 
   /*
-   * Фокус, який діалог дав кнопці, видимий після клавіатури: тоді руху немає.
+   * Фокус, який діалог дав кнопці чи взяв сам, видимий після клавіатури: тоді
+   * руху немає.
    */
+  .simetra-dialog:focus-visible,
   .simetra-dialog:has(:focus-visible),
+  .simetra-dialog__backdrop:has(~ .simetra-dialog:focus-visible),
   .simetra-dialog__backdrop:has(~ .simetra-dialog :focus-visible) {
     opacity: 1;
     transform: none;

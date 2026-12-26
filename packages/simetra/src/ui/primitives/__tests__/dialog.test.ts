@@ -97,7 +97,8 @@ describe("Dialog", () => {
     ).toEqual(["action", en["action.close"]])
     await settleFocus()
     expect(window.hasAttribute("data-starting-style")).toBe(false)
-    expect(window.contains(document.activeElement)).toBe(true)
+    // Диктор каже назву вікна, а дії шапки — наступні за Tab.
+    expect(document.activeElement).toBe(window)
   })
 
   it.each(WAYS)(
