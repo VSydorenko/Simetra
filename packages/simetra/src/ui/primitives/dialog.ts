@@ -3,6 +3,7 @@ import { Dialog as BaseDialog } from "@base-ui/react/dialog"
 import { X } from "lucide-react"
 import {
   createElement,
+  Fragment,
   useLayoutEffect,
   useRef,
   useState,
@@ -11,6 +12,38 @@ import {
 } from "react"
 import { useTexts } from "../messages"
 import { Button } from "./button"
+
+const PRESSES = ["mousedown", "click", "dblclick", "keydown"] as const
+
+/** The press goes on from the previous one: a double press or a held key. */
+const isContinued = (event: Event) =>
+  event instanceof KeyboardEvent
+    ? event.repeat
+    : event instanceof MouseEvent && event.detail > 1
+
+function dropContinued(event: Event) {
+  if (isContinued(event)) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    return
+  }
+  // Новий `click` серії не кінчає: він буває й завершенням натиску, який
+  // вікно закрив своїм `mousedown`.
+  if (event.type === "mousedown" || event.type === "keydown")
+    for (const type of PRESSES)
+      window.removeEventListener(type, dropContinued, true)
+}
+
+/**
+ * Drops what is left of the series of presses that opened or closed a dialog.
+ * The browser gives a press to what is under the pointer or has the focus now,
+ * and the user has pressed something else: the row of a window, not the
+ * document under it. It ends with the first new press, so it needs no timer;
+ * called again meanwhile, it changes nothing.
+ */
+function dropRestOfPress() {
+  for (const type of PRESSES) window.addEventListener(type, dropContinued, true)
+}
 
 /**
  * The state of a dialog that lives as long as its owner renders it: a request
@@ -23,16 +56,15 @@ import { Button } from "./button"
  */
 function useOwnedDialog(ask: () => void) {
   const [open, setOpen] = useState(false)
-  useLayoutEffect(() => setOpen(true), [])
+  useLayoutEffect(() => {
+    setOpen(true)
+    dropRestOfPress()
+    return dropRestOfPress
+  }, [])
   return {
     open,
-    onOpenChange(next: boolean, details: BaseDialog.Root.ChangeEventDetails) {
-      if (next) return
-      // Другий натиск подвійного, що відкрив вікно, припадає вже на
-      // затемнення: людина не просила закрити.
-      if (details.reason === "outside-press" && details.event.detail > 1)
-        details.cancel()
-      else ask()
+    onOpenChange(next: boolean) {
+      if (!next) ask()
     },
   }
 }
@@ -52,6 +84,13 @@ export interface DialogProps {
   finalFocus?: ((this: void) => HTMLElement | null) | undefined
   /** Actions of the header, before «Close»: icon buttons, square as it is. */
   actions?: ReactNode
+  /**
+   * `"top"` — a surface that starts with an input of its own: near the top of
+   * the screen, on the whole screen of a phone, without the header and without
+   * motion, and the input takes the focus. The content gives a phone its way to
+   * close: there is nothing outside to press.
+   */
+  placement?: "center" | "top"
   children?: ReactNode
 }
 
@@ -67,6 +106,7 @@ export interface DialogProps {
  */
 export function Dialog(props: DialogProps): ReactElement {
   const { label, onClose, finalFocus, actions, children } = props
+  const isTop = props.placement === "top"
   const { message } = useTexts()
   const popup = useRef<HTMLDivElement>(null)
   return createElement(
@@ -83,27 +123,40 @@ export function Dialog(props: DialogProps): ReactElement {
       createElement(
         BaseDialog.Popup,
         {
-          className: "simetra-dialog simetra-dialog--window",
+          className: `simetra-dialog simetra-dialog--${isTop ? "top" : "window"}`,
           ref: popup,
           "aria-label": label,
-          initialFocus: popup,
+          // Після дотику Base UI сам фокусував би вікно, а не поле.
+          initialFocus: isTop
+            ? () => popup.current?.querySelector("input") ?? null
+            : popup,
           finalFocus,
         },
-        createElement(
-          "div",
-          { className: "simetra-dialog__header" },
-          actions,
-          createElement(
-            BaseDialog.Close,
-            {
-              ...{ "data-variant": "ghost" },
-              className: "simetra-button",
-              "aria-label": message("action.close"),
-            },
-            createElement(X, { size: "1.25em", "aria-hidden": true })
-          )
-        ),
-        createElement("div", { className: "simetra-dialog__body" }, children)
+        isTop
+          ? children
+          : createElement(
+              Fragment,
+              null,
+              createElement(
+                "div",
+                { className: "simetra-dialog__header" },
+                actions,
+                createElement(
+                  BaseDialog.Close,
+                  {
+                    ...{ "data-variant": "ghost" },
+                    className: "simetra-button",
+                    "aria-label": message("action.close"),
+                  },
+                  createElement(X, { size: "1.25em", "aria-hidden": true })
+                )
+              ),
+              createElement(
+                "div",
+                { className: "simetra-dialog__body" },
+                children
+              )
+            )
       )
     )
   )
@@ -111,6 +164,8 @@ export function Dialog(props: DialogProps): ReactElement {
 
 export interface QuestionProps {
   title: string
+  /** What the question is about: a line over the text. */
+  subject?: string | undefined
   text: string
   /** The button that keeps everything as it is; it has the focus. */
   stay: string
@@ -127,7 +182,7 @@ export interface QuestionProps {
  * from `simetra/ui`. The focus returns to what had it.
  */
 export function Question(props: QuestionProps): ReactElement {
-  const { title, text, stay, leave, onStay, onLeave } = props
+  const { title, subject, text, stay, leave, onStay, onLeave } = props
   return createElement(
     BaseAlertDialog.Root,
     useOwnedDialog(onStay),
@@ -154,6 +209,15 @@ export function Question(props: QuestionProps): ReactElement {
         createElement(
           BaseAlertDialog.Description,
           { className: "simetra-dialog__text" },
+          subject === undefined
+            ? null
+            : createElement(
+                "span",
+                { className: "simetra-dialog__subject" },
+                subject
+              ),
+          // Пробіл — для диктора: опис вікна він читає одним рядком.
+          subject === undefined ? null : " ",
           text
         ),
         createElement(

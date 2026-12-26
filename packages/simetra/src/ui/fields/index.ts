@@ -7,6 +7,7 @@ export {
   type FieldColumn,
 } from "./columns"
 export {
+  EnumText,
   FieldEditor,
   FieldView,
   HostFieldEditor,

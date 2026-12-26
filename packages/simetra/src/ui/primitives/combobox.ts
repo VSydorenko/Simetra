@@ -3,6 +3,7 @@ import { Check, ChevronDown } from "lucide-react"
 import {
   createContext,
   createElement,
+  Fragment,
   useContext,
   useRef,
   type ReactElement,
@@ -10,6 +11,14 @@ import {
   type Ref,
 } from "react"
 import { labelIdOf, type FieldControl } from "./field"
+
+/**
+ * An item of the list that is no value: the arrows and `Enter` reach it as they
+ * reach the matches, and the choice stays. Compared by identity: a constant.
+ */
+export interface ComboboxAction {
+  readonly action: string
+}
 
 export interface ComboboxProps extends FieldControl {
   /** The chosen value; `null` — nothing is chosen. */
@@ -29,6 +38,11 @@ export interface ComboboxProps extends FieldControl {
    * refuses: the value stays and the list stays as it is.
    */
   onChoose(value: string | null): boolean
+  /**
+   * The user chose an action. The text, the value and the list stay as they
+   * are: the caller closes the list.
+   */
+  onAction?(action: ComboboxAction): void
   /**
    * `Enter` with no highlighted item. `true` — the caller used the key, so a
    * surrounding form is not submitted.
@@ -68,6 +82,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
     onOpenChange,
     onType,
     onChoose,
+    onAction,
     onIdleEnter,
     revertible,
     inputRef,
@@ -78,12 +93,12 @@ export function Combobox(props: ComboboxProps): ReactElement {
   } = props
   // Base UI тримає підсвітку на місці, а не на пункті: зміна переліку мовчки
   // віддає її сусідові, тож клавіша бере лише те, що підсвітила людина.
-  const pointed = useRef<string | undefined>(undefined)
+  const pointed = useRef<string | ComboboxAction | undefined>(undefined)
   // Підсвітку від стрілки, що відкрила перелік, Base UI називає `none`, хоч
   // її викликала людина.
   const opening = useRef(false)
   return createElement(
-    BaseCombobox.Root<string>,
+    BaseCombobox.Root<string | ComboboxAction>,
     {
       id,
       value,
@@ -133,6 +148,13 @@ export function Combobox(props: ComboboxProps): ReactElement {
           details.reason === "item-press" &&
           "key" in details.event &&
           next !== pointed.current
+        // Об'єкт, а не рядок особливого вигляду: дія не стане значенням, хоч
+        // який ключ має ціль.
+        if (typeof next === "object" && next !== null) {
+          details.cancel()
+          if (details.reason === "item-press" && !slid) onAction?.(next)
+          return
+        }
         if (next !== value && (slid || !onChoose(next))) details.cancel()
       },
     },
@@ -196,10 +218,13 @@ export interface ComboboxListProps {
    * or to none.
    */
   items: readonly { value: string; label: string; index?: number }[]
+  /** What stands after the items: {@link ComboboxActions}. */
+  children?: ReactNode
 }
 
 /** The matches; the keyboard walks them from the input. */
-export function ComboboxList({ items }: ComboboxListProps): ReactElement {
+export function ComboboxList(props: ComboboxListProps): ReactElement {
+  const { items, children } = props
   return createElement(
     BaseCombobox.List,
     { "aria-labelledby": useContext(ListName) },
@@ -222,6 +247,34 @@ export function ComboboxList({ items }: ComboboxListProps): ReactElement {
           { className: "simetra-select__glyph" },
           createElement(Check, { size: "1em", "aria-hidden": true })
         )
+      )
+    ),
+    children
+  )
+}
+
+/** The actions of a {@link ComboboxList}, after its items; those have `index`. */
+export function ComboboxActions(props: {
+  /**
+   * The place of the first action, right after the places of the items: the
+   * arrows stop at every place between, an empty one too.
+   */
+  from: number
+  items: readonly { action: ComboboxAction; label: string }[]
+}): ReactElement {
+  return createElement(
+    Fragment,
+    null,
+    props.items.map(({ action, label }, i) =>
+      createElement(
+        BaseCombobox.Item,
+        {
+          key: action.action,
+          value: action,
+          index: props.from + i,
+          className: "simetra-select__item",
+        },
+        createElement("span", { className: "simetra-select__text" }, label)
       )
     )
   )

@@ -2901,15 +2901,45 @@ describe("CardHost — сторож виходу", () => {
     expect(leave(o).answer).toBe("leave")
   })
 
-  it("hidden за відкритого питання — питання лишається й значень не називає", async () => {
-    const o = await opened()
-    type(o.c, "title", "secret")
+  /** Записи звуться своїм `title`. */
+  const named = OBJECTS.map((object) => ({
+    ...object,
+    rights: catalogRights(),
+    ...(object.id === task.id && {
+      presentation: { attribute: "title" },
+    }),
+  }))
+  /** Перший рядок тексту питання: про яку картку мова. */
+  const subject = () =>
+    question()?.querySelector(".simetra-dialog__subject")?.textContent
+
+  it("питання про вихід і про скидання називають об'єкт і запис", async () => {
+    const o = await opened({ objects: named })
+    type(o.c, "notes", "mine")
     leave(o)
+    expect(subject()).toBe("Task: t1")
+    // Диктор читає назву разом із текстом: вона в описі вікна.
+    const description = question()!.getAttribute("aria-describedby")!
+    expect(document.getElementById(description)?.textContent).toBe(
+      `Task: t1 ${text("exit.text")}`
+    )
+    answer(text("exit.stay"))
+    click(o.c, "action.cancel")
+    expect(question()?.textContent).toContain(text("discard.title"))
+    expect(subject()).toBe("Task: t1")
+  })
+
+  it("hidden за відкритого питання — питання лишається й значень не називає", async () => {
+    const o = await opened({ objects: named })
+    type(o.c, "notes", "secret")
+    leave(o)
+    expect(subject()).toBe("Task: t1")
     await act(() => o.events.rightsNarrowed({ hold: true }))
     expect(draftState(o.c)).toBe("hidden")
-    expect(question()).not.toBeNull()
+    expect(subject()).toBe("Task")
     // Разом із порталом питання.
     expect(document.body.innerHTML).not.toContain("secret")
+    expect(document.body.textContent).not.toContain("t1")
     expect(leave(o).answer).toBe("stay")
   })
 

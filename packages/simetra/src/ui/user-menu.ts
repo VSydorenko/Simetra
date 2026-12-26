@@ -60,6 +60,7 @@ export function UserMenu(props: UserMenuProps): ReactElement {
       label: name,
       busy,
       action: "user-menu",
+      wide: true,
       choices: [theme, density],
       items: [
         {

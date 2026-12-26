@@ -138,17 +138,20 @@ export function SectionTable(props: {
   controls?: boolean
   /** The columns a person has to fill, marked before any refusal. */
   required?: RequiredColumns
+  /** What stands in the frame under the lines and does not scroll with them. */
+  foot?: readonly ReactNode[]
   /** The rows of the body. */
   children?: ReactNode
 }): ReactElement {
   const { object, section, headingId, columns, entry, controls } = props
+  const { foot = [] } = props
   const { required = {} } = props
   const titles = useColumnTitles(object, section, columns)
   // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
   // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
   // видимі колонки. Контрол же прокручує рамку до себе сам, і зупинка на ній
   // була б зайвою; фокус рамка приймає й тоді.
-  return createElement(
+  const box = createElement(
     "div",
     {
       role: "region",
@@ -203,6 +206,14 @@ export function SectionTable(props: {
       ),
       createElement("tbody", { role: "rowgroup" }, props.children)
     )
+  )
+  return createElement(
+    "div",
+    { className: "simetra-card__table-frame" },
+    box,
+    foot.length === 0
+      ? null
+      : createElement("div", { className: "simetra-card__table-foot" }, foot)
   )
 }
 

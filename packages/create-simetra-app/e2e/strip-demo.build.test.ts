@@ -42,6 +42,7 @@ describe("template without the demo objects", () => {
       "metadata/catalogs/Country",
       "metadata/catalogs/ClientFile",
       "metadata/catalogs/Product",
+      "metadata/enumerations/ClientStatus",
       "metadata/documents/GoodsReceipt",
       "metadata/documents/GoodsIssue",
       "metadata/accumulation-registers/Stock",
@@ -76,6 +77,7 @@ describe("template without the demo objects", () => {
       expect(text).not.toContain("ClientReader")
       expect(text).not.toContain("Administrator")
       expect(text).not.toContain('"Product"')
+      expect(text).not.toContain("ClientStatus")
       expect(text).not.toContain("Goods")
       expect(text).not.toContain('"Stock"')
       expect(text).not.toContain("Warehouse")

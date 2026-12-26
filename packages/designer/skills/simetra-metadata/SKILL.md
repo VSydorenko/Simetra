@@ -223,9 +223,8 @@ offending field (for example `target.kind`); nothing is written.
 
 ## Declare, don't write SQL
 
-A rule the platform can derive is a property in the metadata, not a statement
-in a `.sql` file. The schemas in `node_modules/simetra/schemas/` describe each
-property; some that replace hand-written SQL are listed below.
+A rule the platform can derive is a metadata property, not a `.sql` statement.
+`node_modules/simetra/schemas/` describes each; some are listed below.
 
 Attribute properties (an element of `attributes`):
 
@@ -241,6 +240,7 @@ Attribute properties (an element of `attributes`):
   mean the same in JavaScript and Postgres: no named groups, `\p{}`, `\k<>`,
   `\b`, `\B`, `\x`, `\u{}` or inline flag groups such as `(?i:…)`. Write a
   character as itself or as `\uXXXX`.
+- A state of a record is a `Ref` to an `Enumeration`; `tone` of a value: `references/enumeration-values.md`.
 - `personalData: true` marks personal data (a name, a phone, an address):
   anonymization sets it to `NULL`, so it cannot also be `required`.
 - `choice`: narrows a `Ref` field by the record: `references/reference-choice.md`.

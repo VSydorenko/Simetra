@@ -1,12 +1,18 @@
 import { Select as BaseSelect } from "@base-ui/react/select"
 import { Check, ChevronDown } from "lucide-react"
-import { createElement, type ReactElement } from "react"
+import { createElement, type ReactElement, type ReactNode } from "react"
 import type { FieldControl } from "./field"
+import { Mark, type Tone } from "./mark"
 
 export interface SelectOption {
   value: string
   label: string
+  /** A dot of the tone before the label, in the list and in the chosen value. */
+  tone?: Tone | undefined
 }
+
+const labelOf = ({ label, tone }: Omit<SelectOption, "value">): ReactNode =>
+  tone === undefined ? label : createElement(Mark, { tone }, label)
 
 export interface SelectProps extends FieldControl {
   options: readonly SelectOption[]
@@ -43,6 +49,7 @@ export function Select(props: SelectProps): ReactElement {
     ...(emptyLabel === undefined ? [] : [{ value: null, label: emptyLabel }]),
     ...options,
   ]
+  const chosen = items.find((item) => item.value === value)
   return createElement(
     BaseSelect.Root<string>,
     {
@@ -66,7 +73,7 @@ export function Select(props: SelectProps): ReactElement {
       createElement(
         BaseSelect.Value,
         { className: "simetra-select__value" },
-        items.find((item) => item.value === value)?.label ?? value
+        chosen === undefined ? value : labelOf(chosen)
       ),
       createElement(ChevronDown, {
         className: "simetra-select__glyph",
@@ -103,7 +110,7 @@ export function Select(props: SelectProps): ReactElement {
               createElement(
                 BaseSelect.ItemText,
                 { className: "simetra-select__text" },
-                item.label
+                labelOf(item)
               ),
               createElement(
                 BaseSelect.ItemIndicator,

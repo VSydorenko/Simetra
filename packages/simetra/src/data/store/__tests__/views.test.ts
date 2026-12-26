@@ -272,6 +272,26 @@ describe("view registry and holds", () => {
     sub.unsubscribe()
   })
 
+  // Журнал читає застосунок: набраного в пошуку там бути не може.
+  it("logs a late response by the view and the object, without the values of its filter", async () => {
+    const { core, fake, log } = setup({ mode: "manual" })
+    watch(
+      core.view({
+        kind: "window",
+        object: TASK,
+        where: { attribute: "title", op: "startsWith", value: "secret" },
+      })
+    ).unsubscribe()
+    vi.advanceTimersByTime(RELEASE)
+    await settle()
+    fake.take().answer()
+    await settle()
+    expect(log.filter((e) => e.kind === "late-response")).toEqual([
+      { kind: "late-response", what: `view window ${TASK}` },
+    ])
+    expect(JSON.stringify(log)).not.toContain("secret")
+  })
+
   it("shows a key read before its bucket horizon as stale with hidden values, re-reads it, composition unchanged", async () => {
     const { core, fake, log } = setup({
       limits: { seenMax: 1, tombstonesMax: 1, horizonBuckets: 1 },

@@ -6,15 +6,21 @@ import { en } from "simetra/ui/model"
 import {
   answer,
   askedQuestion,
+  backdrops,
+  CLOSE_WAYS,
+  newPress,
   pressEscape,
+  pressMouse,
+  pressOutside,
   settleFocus,
 } from "../../__tests__/dialog.support"
 import { Dialog, Question } from "../dialog"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  newPress()
+})
 
-const backdrops = () =>
-  document.querySelectorAll<HTMLElement>(".simetra-dialog__backdrop")
 const theWindow = () => screen.queryByRole("dialog", { name: "Record" })
 
 /** A page whose button opens a window; closing it may ask a question first. */
@@ -67,28 +73,6 @@ function page(options: { asks?: boolean; refuses?: boolean } = {}) {
   return { onClose, onStay }
 }
 
-/**
- * `detail` — the place of the press in its series, as the browser counts. `0`
- * by default: after a counted press Base UI returns the focus only where
- * `focus` reads `preventScroll`, and jsdom does not read it.
- */
-const pressOutside = (backdrop: HTMLElement, detail = 0) => {
-  fireEvent.pointerDown(backdrop, { pointerType: "mouse" })
-  // `false` — фокус натиском не рухається.
-  const moves = fireEvent.mouseDown(backdrop, { detail })
-  fireEvent.click(backdrop, { detail })
-  return moves
-}
-
-const WAYS: [string, () => void][] = [
-  ["Esc", pressEscape],
-  ["a press outside", () => void pressOutside(backdrops()[0]!)],
-  [
-    "the button",
-    () => void fireEvent.click(screen.getByLabelText(en["action.close"])),
-  ],
-]
-
 describe("Dialog", () => {
   it("opens with a name, the actions before «Close», and the entering style", async () => {
     page()
@@ -106,7 +90,7 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(window)
   })
 
-  it.each(WAYS)(
+  it.each(CLOSE_WAYS)(
     "%s asks the owner once, and the focus goes where it says",
     async (_, close) => {
       const { onClose } = page()
@@ -119,7 +103,7 @@ describe("Dialog", () => {
     }
   )
 
-  it.each(WAYS)(
+  it.each(CLOSE_WAYS)(
     "%s leaves the window open when the owner refuses, and can ask again",
     async (_, close) => {
       const { onClose } = page({ refuses: true })
@@ -147,7 +131,66 @@ describe("a double press that opened the window", () => {
   })
 })
 
+describe("the rest of a press that closed the window", () => {
+  const closed = async () => {
+    page()
+    await settleFocus()
+    pressMouse(screen.getByLabelText(en["action.close"]))
+    expect(theWindow()).toBeNull()
+    return screen.getByText("row")
+  }
+
+  it("a double or triple press does not reach what was under it; a new one does", async () => {
+    const under = await closed()
+    expect(pressMouse(under, 2)).toBe(false)
+    expect(pressMouse(under, 3)).toBe(false)
+    expect(pressMouse(under, 1)).toBe(true)
+    // Подвійний натиск самої сторінки — її власний.
+    expect(pressMouse(under, 2)).toBe(true)
+  })
+
+  it("does not take the focus either", async () => {
+    const under = await closed()
+    expect(fireEvent.mouseDown(under, { detail: 2 })).toBe(false)
+  })
+
+  it("a held key does nothing; the next press of a key works", async () => {
+    const under = await closed()
+    const onKey = vi.fn()
+    under.addEventListener("keydown", onKey)
+    // На повторений Enter браузер натискає кнопку під фокусом.
+    const enter = (repeat: boolean) =>
+      fireEvent.keyDown(under, { key: "Enter", repeat })
+    expect(enter(true)).toBe(false)
+    expect(onKey).not.toHaveBeenCalled()
+    expect(enter(false)).toBe(true)
+    expect(enter(true)).toBe(true)
+    expect(onKey).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe("Question", () => {
+  it("the rest of the press that asked it answers nothing; a new press and a keyboard one do", async () => {
+    const { onClose, onStay } = page({ asks: true })
+    await settleFocus()
+    pressMouse(screen.getByLabelText(en["action.close"]))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(askedQuestion()).not.toBeNull()
+    pressMouse(screen.getByText("Leave"), 2)
+    expect(askedQuestion()).not.toBeNull()
+    expect(
+      fireEvent.keyDown(screen.getByText("Stay"), {
+        key: "Enter",
+        repeat: true,
+      })
+    ).toBe(false)
+    expect(askedQuestion()).not.toBeNull()
+    expect(onStay).not.toHaveBeenCalled()
+    // Натиск із клавіатури має `detail` 0.
+    answer("Leave")
+    expect(theWindow()).toBeNull()
+  })
+
   it("stays after the Esc that asked for it; the next Esc is «Stay» and returns the focus", async () => {
     const { onClose, onStay } = page({ asks: true })
     await settleFocus()

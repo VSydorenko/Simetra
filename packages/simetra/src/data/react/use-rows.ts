@@ -2,11 +2,13 @@ import { useMemo } from "react"
 import type { Filter, OrderBy } from "simetra/model"
 import type { DataError, DataStateCode } from "../errors"
 import type { CommandError } from "simetra/model"
+import type { CoreSession } from "../store/core"
 import type {
   CloseReason,
   RowView,
   ViewHandle,
   ViewSnapshot,
+  ViewSpec,
 } from "../store/types"
 import { useCoreSource } from "./provider"
 import { viewKey } from "./view-key"
@@ -84,26 +86,62 @@ function toResult(
  */
 export function useRows(input: UseRowsInput): UseRowsResult {
   const source = useCoreSource()
-  const { object, where, orderBy, include, residency } = input
   const { snapshots, handles } = useViews(
     source,
-    (core) => [
-      {
-        kind: residency ?? core.residencyOf(object),
-        object,
-        where,
-        orderBy,
-        include,
-      },
-    ],
-    viewKey(object, [
-      where ?? null,
-      orderBy ?? null,
-      include ?? null,
-      residency ?? null,
-    ])
+    (core) => [specOf(core, input)],
+    keyOf(input)
   )
   const snapshot = snapshots[0]!
   const handle = handles[0]
   return useMemo(() => toResult(snapshot, handle), [snapshot, handle])
+}
+
+const specOf = (
+  core: CoreSession,
+  { object, where, orderBy, include, residency }: UseRowsInput
+): ViewSpec => ({
+  kind: residency ?? core.residencyOf(object),
+  object,
+  where,
+  orderBy,
+  include,
+})
+
+const keyOf = ({
+  object,
+  where,
+  orderBy,
+  include,
+  residency,
+}: UseRowsInput): string =>
+  viewKey(object, [
+    where ?? null,
+    orderBy ?? null,
+    include ?? null,
+    residency ?? null,
+  ])
+
+/**
+ * {@link useRows} of every input, in their order: for a search over many
+ * objects, whose number changes between renders. The views open together, so
+ * their first reads go in one request while they fit its parts. An empty list
+ * gives `[]`; without a data runtime every answer is that of its state.
+ */
+export function useRowsEach(
+  inputs: readonly UseRowsInput[]
+): readonly UseRowsResult[] {
+  const source = useCoreSource()
+  const key = JSON.stringify(inputs.map(keyOf))
+  const { snapshots, handles } = useViews(
+    source,
+    (core) => inputs.map((input) => specOf(core, input)),
+    key
+  )
+  return useMemo(
+    // Без ядра вигляд один на всі входи: ще не відкрито чи вже закрито.
+    () =>
+      inputs.map((_, i) => toResult(snapshots[i] ?? snapshots[0]!, handles[i])),
+    // `inputs` описує `key`.
+    [key, snapshots, handles]
+  )
 }
