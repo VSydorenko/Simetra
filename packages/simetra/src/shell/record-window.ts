@@ -2,7 +2,6 @@ import { useRouter, useRouterState } from "@tanstack/react-router"
 import {
   Fragment,
   createElement,
-  useEffect,
   useMemo,
   useRef,
   type ReactElement,
@@ -10,15 +9,11 @@ import {
 } from "react"
 import type { CatalogInterfaceObject } from "simetra/model"
 import {
-  Button,
-  CardHost,
-  Dialog,
+  CardWindow,
   NavigationProvider,
   useNavigation,
-  type ExitGuard,
   type NavigationAdapter,
 } from "simetra/ui"
-import { resolveText, resolveTitle } from "simetra/ui/model"
 import { entryOf, type EntityDescriptor } from "./app"
 import { isSamePath, recordOver, type RecordOver } from "./navigation"
 
@@ -108,57 +103,21 @@ function RecordWindow(props: {
   const object = entity.ref
   const router = useRouter()
   const outer = useNavigation()
-  // Сторож картки один: його питає і блокувальник історії, і закриття вікна.
-  const guard = useRef<ExitGuard | undefined>(undefined)
-  const card = useMemo<NavigationAdapter>(
-    () => ({
-      ...outer,
-      useExitGuard(own) {
-        useEffect(() => {
-          guard.current = own
-          return () => {
-            guard.current = undefined
-          }
-        }, [own])
-        outer.useExitGuard(own)
-      },
-    }),
-    [outer]
-  )
   // Історія відходить не одразу: друге закриття того самого запису історії
   // пішло б із самого списку.
   const closed = useRef<string | null | undefined>(null)
-  const close = () => {
-    const proceed = () => {
+  return createElement(CardWindow, {
+    object,
+    id,
+    onClose() {
       const { __TSR_key: at } = router.latestLocation.state
       if (closed.current === at) return
       closed.current = at
       router.history.go(-1, { ignoreBlocker: true })
-    }
-    if (guard.current?.inApp(proceed, "link") !== "stay") proceed()
-  }
-  const { entry, texts } = entryOf(entity)
-  return createElement(
-    Dialog,
-    {
-      label: resolveTitle(`catalog.${object}`, entry.title, entry.name, texts),
-      onClose: close,
-      finalFocus: () => placeInList(object, id),
-      actions: createElement(
-        Button,
-        {
-          variant: "ghost",
-          onClick: () => outer.openCard(object, id, { replace: true }),
-        },
-        resolveText("action.openPage", texts)
-      ),
     },
-    createElement(
-      NavigationProvider,
-      { adapter: card },
-      createElement(CardHost, { object, id })
-    )
-  )
+    onOpenPage: () => outer.openCard(object, id, { replace: true }),
+    finalFocus: () => placeInList(object, id),
+  })
 }
 
 /**

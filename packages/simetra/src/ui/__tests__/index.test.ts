@@ -20,7 +20,7 @@ function exportedNames(path: string): string[] {
 }
 
 // Перелік навмисно повний: зайве ім'я — нова публічна обіцянка пакета, яку
-// застосунки візьмуть у роботу. Примітиви — три з ADR-0196 і вікно, яке малює T6. Імена бере
+// застосунки візьмуть у роботу. Примітивів тут рівно три (ADR-0196). Імена бере
 // перевіряльник типів, бо типи — теж частина обіцянки, а в модулі їх не видно.
 it("simetra/ui exports exactly the public names, types included", () => {
   expect(exportedNames("../index.ts")).toEqual([
@@ -28,13 +28,13 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "ButtonProps",
     "CardHost",
     "CardHostProps",
+    "CardWindow",
+    "CardWindowProps",
     "CatalogProvider",
     "CopyCodeButton",
     "DefaultVariant",
     "DefaultVariantChoice",
     "DefaultVariantProps",
-    "Dialog",
-    "DialogProps",
     "ExitBy",
     "ExitGuard",
     "ExitQuestion",

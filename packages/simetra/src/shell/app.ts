@@ -12,11 +12,7 @@ import {
   type MetadataRef,
 } from "simetra/model"
 import { CatalogProvider, MessagesProvider } from "simetra/ui"
-import {
-  resolveTitle,
-  type TextOptions,
-  type Translate,
-} from "simetra/ui/model"
+import { resolveTitle, type Translate } from "simetra/ui/model"
 
 /** An object of the catalog as routes take it (P4-D spec §6). */
 export interface EntityDescriptor {
@@ -29,21 +25,20 @@ export interface EntityDescriptor {
 // Запис каталогу не входить у публічну форму дескриптора `{ ref, id }`
 // (спека §6): маршрути беруть його з каталогу додатка, а не з пам'яті
 // викликача, і цей WeakMap — єдиний шлях до нього.
-const entries = new WeakMap<EntityDescriptor, Behind>()
-
-interface Behind {
-  entry: CatalogEntry
-  catalog: CatalogIndex
-  timezone: string
-  /** The language and the text function of the app. */
-  texts: TextOptions
-}
+const entries = new WeakMap<
+  EntityDescriptor,
+  { entry: CatalogEntry; catalog: CatalogIndex; timezone: string }
+>()
 
 /**
  * The catalog entry behind a descriptor made by `simetraApp(...).object`, with
- * the catalog, the time zone and the texts of that app.
+ * the catalog and the time zone of that app.
  */
-export function entryOf(entity: EntityDescriptor): Behind {
+export function entryOf(entity: EntityDescriptor): {
+  entry: CatalogEntry
+  catalog: CatalogIndex
+  timezone: string
+} {
   const found = entries.get(entity)
   if (found === undefined) {
     throw new TypeError("not a descriptor made by simetraApp(catalog).object")
@@ -119,7 +114,6 @@ export function simetraApp(
         entry,
         catalog: index,
         timezone: catalog.timezone,
-        texts: { locale, translate },
       })
       return entity
     },
