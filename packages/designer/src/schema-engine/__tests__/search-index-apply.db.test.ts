@@ -386,7 +386,9 @@ describe.concurrent("search index: derived from the search fields", () => {
       ).toBeDefined()
       // Типові поля дають ту саму фізику: код шукають, а колонки в нього немає
       const defaults = await compiled({ [PARTY]: party() })
-      expect((await plan(url, defaults)).status).toBe("unchanged")
+      expect(
+        planned(await plan(url, defaults)).steps.map((step) => step.sql)
+      ).toEqual([])
     })
   })
 
@@ -474,7 +476,7 @@ describe.concurrent("search index: derived from the search fields", () => {
     const before = await compiled({
       [PARTY]: {
         ...(party([note]) as unknown as Json),
-        search: { fields: ["description", "note"] },
+        search: { fields: ["description", "note"], mode: "startsWith" },
       },
     })
     const after = await compiled({
