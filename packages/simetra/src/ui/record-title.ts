@@ -90,7 +90,7 @@ export type RecordTitle =
   | { readonly state: "reading" | "denied" | "unavailable" | "unreadable" }
 
 /** Стан назви за рядком і читанням; право вже спитано. */
-function titleOf(
+export function titleOf(
   { row, read, isStale }: TargetState,
   entry: CatalogEntry,
   title: TitleOf

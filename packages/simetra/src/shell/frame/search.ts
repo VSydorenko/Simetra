@@ -1,0 +1,143 @@
+import { useRouter } from "@tanstack/react-router"
+import { Search } from "lucide-react"
+import {
+  createElement,
+  Fragment,
+  useCallback,
+  useEffect,
+  useState,
+  type ReactElement,
+} from "react"
+import {
+  CreateMenu,
+  Palette,
+  useNavigation,
+  useTexts,
+  type PaletteGroup,
+  type PaletteObject,
+} from "simetra/ui"
+import { findRoute } from "../navigation"
+import type { Frame } from "./define"
+import { useSections, type Section, type SectionObject } from "./hooks"
+
+/** Об'єкти розділу разом із вкладеними; назва — найближчого розділу. */
+const placed = (
+  section: Section
+): { readonly item: SectionObject; readonly over: string }[] =>
+  section.items.flatMap((item) =>
+    item.type === "object" ? [{ item, over: section.title }] : placed(item)
+  )
+
+/** Об'єкти меню, кожен раз, хоч у скількох розділах він стоїть. */
+function useMenuObjects(frame: Frame) {
+  const all = useSections(frame).flatMap(placed)
+  return [
+    ...new Map(
+      [...all].reverse().map((one) => [one.item.object, one])
+    ).values(),
+  ].reverse()
+}
+
+/** «Create» of the bar: the objects of the menu, in its order. */
+export function FrameCreate({ frame }: { frame: Frame }): ReactElement {
+  return createElement(CreateMenu, {
+    objects: useMenuObjects(frame).map(({ item }) => item),
+  })
+}
+
+// Вікно чи питання вже веде розмову: друге поверх нього її перебило б. Закрите
+// рідне вікно лишається в розмітці.
+const OPEN_DIALOG = '[role="dialog"], [role="alertdialog"], dialog[open]'
+
+/** The search of the bar: its button, `Ctrl K` and the palette. */
+export function FrameSearch({ frame }: { frame: Frame }): ReactElement {
+  const { message } = useTexts()
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isShortcut(event) || event.defaultPrevented) return
+      // Браузер інакше повів би людину в рядок адреси.
+      event.preventDefault()
+      if (event.repeat) return
+      setOpen((now) => !now && document.querySelector(OPEN_DIALOG) === null)
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [])
+  return createElement(
+    Fragment,
+    null,
+    createElement(
+      "button",
+      {
+        type: "button",
+        className: "simetra-frame-search",
+        "data-action": "search",
+        "aria-haspopup": "dialog",
+        "aria-keyshortcuts": "Control+K Meta+K",
+        onClick: () => setOpen(true),
+      },
+      createElement(Search, { size: 16, "aria-hidden": true }),
+      createElement(
+        "span",
+        { className: "simetra-frame-search__text" },
+        message("palette.open")
+      ),
+      createElement(
+        "kbd",
+        { className: "simetra-frame-search__key", "aria-hidden": true },
+        "Ctrl K"
+      )
+    ),
+    createElement(FramePalette, { frame, open, onClose: close })
+  )
+}
+
+// Клавіша, а не літера: в українській розкладці на ній «л».
+const isShortcut = (event: KeyboardEvent) =>
+  (event.ctrlKey || event.metaKey) &&
+  !event.altKey &&
+  !event.shiftKey &&
+  (event.code === "KeyK" || event.key.toLowerCase() === "k")
+
+function FramePalette(props: {
+  frame: Frame
+  open: boolean
+  onClose: () => void
+}): ReactElement {
+  const { frame, open, onClose } = props
+  const { message } = useTexts()
+  const router = useRouter()
+  const navigation = useNavigation()
+  const all = useMenuObjects(frame)
+  const go = (to: string, search?: { q: string }) =>
+    void router.navigate({ to, search } as never)
+  const sections: PaletteGroup = {
+    id: "sections",
+    title: message("palette.sections"),
+    lines: all.map(({ item, over }) => ({
+      id: `section:${item.object}`,
+      title: item.title,
+      note: over,
+      icon: item.icon,
+      run: () => go(item.to),
+    })),
+  }
+  const objects = all.map(
+    ({ item: { object, title, icon, to } }): PaletteObject => ({
+      object,
+      title,
+      icon,
+      openCard:
+        findRoute(router, "simetraCard", object) === undefined
+          ? undefined
+          : (key) => navigation.openCard(object, key, { page: true }),
+      openList: (text) => go(to, { q: text }),
+    })
+  )
+  // Людина найчастіше шукає в тому, що перед нею.
+  const here = all.findIndex(({ item }) => item.current !== undefined)
+  if (here > 0) objects.unshift(...objects.splice(here, 1))
+  return createElement(Palette, { open, onClose, groups: [sections], objects })
+}

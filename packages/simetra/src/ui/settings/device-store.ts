@@ -11,49 +11,137 @@ export interface DeviceSettings {
   density: "regular" | "compact"
   /** The menu of the frame shows icons only. */
   menuCollapsed: boolean
+  /** The record pages the user keeps open, in the order of opening. */
+  openPages: readonly OpenPage[]
+  /** The records opened last, the latest first. */
+  recentRecords: readonly RecordRef[]
+}
+
+/** A record on the device: never its name, which only the core reads. */
+export interface RecordRef {
+  /** The logical name, `"<Kind>.<Name>"`. */
+  readonly object: string
+  readonly key: string
+}
+
+export interface OpenPage extends RecordRef {
+  /** The turn of the last visit: the page with the least one is closed first. */
+  readonly used: number
 }
 
 /** A key of {@link DeviceSettings}; the port refuses any other. */
 export type DeviceSettingKey = keyof DeviceSettings
 
+const FIRST_FRAME = ["theme", "density", "menuCollapsed"] as const
+
 /** The settings the server needs for the first frame. */
-export type FirstFrameSettings = Readonly<DeviceSettings>
+export type FirstFrameSettings = Readonly<
+  Pick<DeviceSettings, (typeof FIRST_FRAME)[number]>
+>
+
+/** The most records a list on the device holds. */
+export const RECORDS_MAX = 20
 
 interface KeyForm<T> {
   readonly format: number
   readonly initial: T
-  /** Збережене — чужий вхід: приймається лише те, що названо тут. */
-  readonly accepts: (value: unknown) => value is T
+  /**
+   * Збережене — чужий вхід: значення, яке можна взяти, або `undefined`. З
+   * переліку записів береться придатне.
+   */
+  readonly judge: (value: unknown) => T | undefined
+  /** Значення своє в кожного вибраного скоупу. */
+  readonly scoped?: true
 }
 
 const oneOf =
   <const T>(...values: readonly T[]) =>
-  (value: unknown): value is T =>
-    values.includes(value as T)
+  (value: unknown): T | undefined =>
+    values.find((one) => one === value)
+
+// Довше жодне ім'я чи ключ не буває, а сміття не росте разом зі сховищем.
+const TEXT_MAX = 200
+const isText = (value: unknown): value is string => {
+  if (typeof value !== "string" || value === "" || value.length > TEXT_MAX)
+    return false
+  try {
+    // Непарний сурогат адреси не дає, а кидає вже під час показу.
+    encodeURIComponent(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Черга росте на одиницю за відкриття; більшої чесна вкладка не напише.
+const USED_MAX = 1e12
+
+/** Перелік записів: лише названі поля, без повторів, не довший за межу. */
+const recordsBy =
+  <T extends RecordRef>(
+    pick: (ref: RecordRef, from: Record<string, unknown>) => T | undefined
+  ) =>
+  (value: unknown): readonly T[] | undefined => {
+    if (!Array.isArray(value)) return undefined
+    const seen = new Set<string>()
+    return value
+      .flatMap((one: unknown) => {
+        if (typeof one !== "object" || one === null) return []
+        const from = one as Record<string, unknown>
+        const { object, key } = from
+        if (!isText(object) || !isText(key)) return []
+        const id = `${object} ${key}`
+        const record = seen.has(id) ? undefined : pick({ object, key }, from)
+        if (record === undefined) return []
+        seen.add(id)
+        return [record]
+      })
+      .slice(0, RECORDS_MAX)
+  }
+
+const NO_RECORDS: readonly never[] = Object.freeze([])
 
 const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
   theme: {
     format: 1,
     initial: "system",
-    accepts: oneOf("system", "light", "dark"),
+    judge: oneOf("system", "light", "dark"),
   },
   density: {
     format: 1,
     initial: "regular",
-    accepts: oneOf("regular", "compact"),
+    judge: oneOf("regular", "compact"),
   },
-  menuCollapsed: { format: 1, initial: false, accepts: oneOf(true, false) },
+  menuCollapsed: { format: 1, initial: false, judge: oneOf(true, false) },
+  openPages: {
+    format: 1,
+    initial: NO_RECORDS,
+    scoped: true,
+    judge: recordsBy((ref, { used }) =>
+      Number.isSafeInteger(used) && (used as number) < USED_MAX
+        ? { ...ref, used: used as number }
+        : undefined
+    ),
+  },
+  recentRecords: {
+    format: 1,
+    initial: NO_RECORDS,
+    scoped: true,
+    judge: recordsBy((ref) => ref),
+  },
 }
 const NAMES = Object.keys(KEYS) as DeviceSettingKey[]
 
 export const INITIAL_SETTINGS: FirstFrameSettings = Object.freeze(
-  settingsOf((key) => KEYS[key].initial)
+  firstFrameBy((key) => KEYS[key].initial)
 )
 
-function settingsOf(read: (key: DeviceSettingKey) => unknown): DeviceSettings {
+function firstFrameBy(
+  read: (key: (typeof FIRST_FRAME)[number]) => unknown
+): FirstFrameSettings {
   return Object.fromEntries(
-    NAMES.map((key) => [key, read(key)])
-  ) as unknown as DeviceSettings
+    FIRST_FRAME.map((key) => [key, read(key)])
+  ) as unknown as FirstFrameSettings
 }
 
 /** Форма ключа; ключ поза таблицею — відмова. */
@@ -86,11 +174,9 @@ function valueOf<K extends DeviceSettingKey>(
   key: K,
   raw: string | null
 ): DeviceSettings[K] | undefined {
-  const { format, accepts } = formOf(key)
+  const { format, judge } = formOf(key)
   const record = raw === null ? undefined : parsed(raw)
-  return record?.format === format && accepts(record.value)
-    ? record.value
-    : undefined
+  return record?.format === format ? judge(record.value) : undefined
 }
 
 // ------------------------------------------------------------------ cookie
@@ -122,9 +208,7 @@ export function firstFrameSettings(
     if (record?.format !== COOKIE_FORMAT || record.subject !== subject) continue
     const own = record
     return Object.freeze(
-      settingsOf((key) =>
-        KEYS[key].accepts(own[key]) ? own[key] : KEYS[key].initial
-      )
+      firstFrameBy((key) => KEYS[key].judge(own[key]) ?? KEYS[key].initial)
     )
   }
   return INITIAL_SETTINGS
@@ -136,10 +220,22 @@ export function firstFrameSettings(
 // запису несе людину, тож чужого звідси не дістати.
 const kept = new Map<string, string>()
 
+/** Текст, якого ця збірка не читає, лишається під цією назвою. */
+const UNREAD = ":unread"
+
 /** The settings of one user in one browser tab. */
 export interface DeviceStore {
-  read<K extends DeviceSettingKey>(key: K): DeviceSettings[K]
-  write<K extends DeviceSettingKey>(key: K, value: DeviceSettings[K]): void
+  /**
+   * `part` — what else the value depends on, such as the selected scope; the
+   * same object is returned until the stored text changes.
+   */
+  read<K extends DeviceSettingKey>(key: K, part?: string): DeviceSettings[K]
+  /** `change` gets the value stored now, also by another tab. */
+  write<K extends DeviceSettingKey>(
+    key: K,
+    change: (now: DeviceSettings[K]) => DeviceSettings[K],
+    part?: string
+  ): void
   subscribe(listener: () => void): () => void
 }
 
@@ -152,7 +248,11 @@ export function createDeviceStore(
   subject: string
 ): DeviceStore {
   const listeners = new Set<() => void>()
-  const nameOf = (key: DeviceSettingKey) => `simetra:${key}:${subject}`
+  const nameOf = (key: DeviceSettingKey, part = "") =>
+    `simetra:${key}:${subject}${part && `:${part}`}`
+  // Розібране — за текстом: перелік лишається тим самим об'єктом, доки його не
+  // змінили, інакше кожен кадр бачив би нове значення.
+  const parsedBy = new Map<string, { raw: string | null; value: unknown }>()
 
   const rawOf = (name: string): string | null => {
     const own = kept.get(name)
@@ -171,8 +271,19 @@ export function createDeviceStore(
       kept.set(name, raw)
     }
   }
-  const read: DeviceStore["read"] = (key) =>
-    valueOf(key, rawOf(nameOf(key))) ?? formOf(key).initial
+  const read = <K extends DeviceSettingKey>(
+    key: K,
+    part?: string
+  ): DeviceSettings[K] => {
+    const name = nameOf(key, part)
+    const raw = rawOf(name)
+    const before = parsedBy.get(name)
+    if (before !== undefined && before.raw === raw)
+      return before.value as DeviceSettings[K]
+    const value = valueOf(key, raw) ?? formOf(key).initial
+    parsedBy.set(name, { raw, value })
+    return value
+  }
 
   // Копія для сервера: лише перший кадр і чий він.
   const copy = () => {
@@ -180,33 +291,40 @@ export function createDeviceStore(
     const text = JSON.stringify({
       format: COOKIE_FORMAT,
       subject,
-      ...settingsOf(read),
+      ...firstFrameBy((key) => read(key)),
     })
     window.document.cookie = `${COOKIE}=${encodeURIComponent(text)}; Path=/; Max-Age=${YEAR_S}; SameSite=Lax${secure}`
   }
   const changed = () => {
     for (const listener of [...listeners]) listener()
   }
+  const isOwn = (name: string) =>
+    !name.endsWith(UNREAD) &&
+    NAMES.some((key) => {
+      const own = nameOf(key)
+      return name === own || name.startsWith(`${own}:`)
+    })
   const onStorage = (event: StorageEvent) => {
     // Інша вкладка вибрала пізніше. `null` — сховище очищено цілком.
     if (event.key === null) kept.clear()
     else kept.delete(event.key)
-    if (event.key === null || NAMES.some((key) => nameOf(key) === event.key))
-      changed()
+    if (event.key === null || isOwn(event.key)) changed()
   }
 
   return {
     read,
-    write(key, value) {
-      const name = nameOf(key)
+    write(key, change, part) {
+      const name = nameOf(key, part)
       const { format } = formOf(key)
       const before = rawOf(name)
       const known = valueOf(key, before)
-      if (known === value) return
+      const now = read(key, part)
+      const value = change(now)
+      if (value === now && (known !== undefined || before === null)) return
       // Новіша збірка ще прочитає своє.
-      if (before !== null && known === undefined) put(`${name}:unread`, before)
+      if (before !== null && known === undefined) put(name + UNREAD, before)
       put(name, JSON.stringify({ format, value }))
-      copy()
+      if ((FIRST_FRAME as readonly string[]).includes(key)) copy()
       changed()
     },
     subscribe(listener) {
