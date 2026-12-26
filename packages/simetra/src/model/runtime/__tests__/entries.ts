@@ -257,7 +257,7 @@ export const REGISTER_ID = "00000000-0000-4000-8000-000000000108"
 export const RECORDS_ID = "00000000-0000-4000-8000-000000000109"
 export const RECORDER_ID = "00000000-0000-4000-8000-000000000202"
 
-const registerColumn = (
+export const registerColumn = (
   name: string,
   column: string,
   overrides: Partial<CatalogEntryAttribute> = {}

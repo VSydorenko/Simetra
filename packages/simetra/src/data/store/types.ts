@@ -108,9 +108,30 @@ export type RowState =
 /** The state of an own mutation in the journal (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»). */
 export type MutationState = "pending" | "failed" | "conflict" | "unknown"
 
+/**
+ * The versions an own write left on its row, one per operation next to `rows`,
+ * with the row version epoch they belong to: with the last version it is the
+ * pair the next save passes as `expectedVersion` and `versionEpoch`. `rows` may
+ * carry a newer row, with a foreign change the user has not seen, and is not a
+ * base. A number is comparable only within its epoch, so the two are known or
+ * unknown together. Unknown — nothing was sent (a local `noop`), the action
+ * leaves no row with a version, or the server answered in another epoch than the
+ * session's. A session that has read nothing
+ * yet has no epoch of its own: the pair is that of the answer.
+ */
+export type WrittenVersions =
+  | {
+      readonly writtenVersions: readonly number[]
+      readonly versionEpoch: string
+    }
+  | {
+      readonly writtenVersions: readonly undefined[]
+      readonly versionEpoch: undefined
+    }
+
 /** What a mutation settled with (`docs/architecture/client-write.md`); `settled` never rejects. */
 export type MutationResult =
-  | {
+  | ({
       readonly ok: true
       /**
        * The key of the mutation's row: the target of
@@ -131,23 +152,7 @@ export type MutationResult =
        * the last element may carry a row.
        */
       readonly rows: readonly (ServerRow | undefined)[]
-      /**
-       * Per operation, next to `rows`: the version this own write left on its
-       * row; the last one is the base of the next save. `rows` may carry a newer row, with a
-       * foreign change the user has not seen, and is not a base. `undefined` —
-       * nothing was sent (a local `noop`), the action leaves no row with a
-       * version, or the server answered in another row version epoch than the
-       * session's (also while no read has given one yet).
-       */
-      readonly writtenVersions: readonly (number | undefined)[]
-      /**
-       * The row version epoch of `writtenVersions`, one per result: with the
-       * last of them it is the pair the next save passes as `expectedVersion` and
-       * `versionEpoch`. `undefined` — no written version is known, by the same
-       * conditions.
-       */
-      readonly versionEpoch: string | undefined
-    }
+    } & WrittenVersions)
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the
    * write state before the transport — `DataError` `data.journal-full` or

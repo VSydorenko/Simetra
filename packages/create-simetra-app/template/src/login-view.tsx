@@ -12,14 +12,14 @@ import {
   type ActionCode,
   type ActionResult,
 } from "./session-actions"
+import { texts } from "./texts"
 
 // Власні тексти застосунку, а не таблиця наслідків платформи (UI-3а,
 // Р-475а-14): жоден не каже, чи існує такий користувач
 const SIGN_IN_TEXTS = {
-  "command.forbidden":
-    "Sign-in was not accepted. Check what you entered and try again.",
-  "command.rate-limited": "Too many attempts. Wait a little and try again.",
-  "command.internal": "Something went wrong. Try again later.",
+  "command.forbidden": texts.signInForbidden,
+  "command.rate-limited": texts.signInRateLimited,
+  "command.internal": texts.signInFault,
 } as const satisfies Record<ActionCode, string>
 
 /** Відмова входу: людині — текст, коду лишається місце в атрибуті. */
@@ -105,21 +105,21 @@ export function LoginView({
           onSubmit={(event) => void submitPassword(event)}
         >
           <TextField
-            label="Email"
+            label={texts.email}
             name="email"
             type="email"
             autoComplete="username"
             required
           />
           <TextField
-            label="Password"
+            label={texts.password}
             name="password"
             type="password"
             autoComplete="current-password"
             required
           />
           <Button type="submit" variant="primary" {...stateOf("password")}>
-            Sign in
+            {texts.signIn}
           </Button>
         </form>
       )}
@@ -134,7 +134,7 @@ export function LoginView({
           {codeFor === undefined ? (
             <TextField
               key="email"
-              label="Email"
+              label={texts.email}
               name="email"
               type="email"
               autoComplete="email"
@@ -144,7 +144,7 @@ export function LoginView({
             <TextField
               key="code"
               autoFocus
-              label="Code"
+              label={texts.code}
               name="code"
               type="text"
               inputMode="numeric"
@@ -153,7 +153,7 @@ export function LoginView({
             />
           )}
           <Button type="submit" variant="primary" {...stateOf("email-code")}>
-            {codeFor === undefined ? "Send code" : "Sign in with code"}
+            {codeFor === undefined ? texts.sendCode : texts.signInWithCode}
           </Button>
         </form>
       )}
@@ -164,7 +164,7 @@ export function LoginView({
           {...stateOf(provider)}
           onClick={() => void run(provider, () => signInWithProvider(provider))}
         >
-          Sign in with {provider}
+          {texts.signInWith(provider)}
         </Button>
       ))}
       {error === undefined ? null : <SignInRefusal code={error} />}

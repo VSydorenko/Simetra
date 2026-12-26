@@ -621,7 +621,11 @@ function tampered(sentinels: Sentinels): {
   return {
     model: {
       ...model,
-      project: { ...sentinels.replace(project, [], []), naming },
+      // Мова інтерфейсу — слово закритого переліку, яке звіряє схема каталогу
+      project: {
+        ...sentinels.replace(project, ["defaultLocale"], []),
+        naming,
+      },
       objects: model.objects.map((object) => ({
         ...object,
         file: sentinels.of(object.file),

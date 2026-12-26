@@ -8,6 +8,7 @@
   "scope": "none",
   "publicRead": "authenticated",
   "title": {
+    "uk": "Країни",
     "en": "Countries"
   }
 }

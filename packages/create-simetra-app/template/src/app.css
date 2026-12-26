@@ -19,6 +19,13 @@ body {
   line-height: var(--leading-text);
 }
 
+/* `aria-current` ставить сам роутер. Лінія, а не жирність: рядок не зсувається */
+.app-nav a[aria-current="page"] {
+  color: var(--color-text);
+  text-decoration: none;
+  box-shadow: 0 2px 0 currentColor;
+}
+
 .app-page {
   display: grid;
   gap: calc(var(--spacing) * 6);
