@@ -123,7 +123,7 @@ function Scroller<Row extends VirtualListRow>(
   const after = props.atEnd === false ? 1 : 0
   const count = before + rows.length + after
   // Список, що гідратує серверний HTML, застосовує висоту рядка й звітує
-  // діапазон лише після першої прокрутки: інакше число чи дочитування наступної
+  // діапазон лише після першої прокрутки (або одразу, коли гортати нічого): інакше число чи дочитування наступної
   // сторінки змінили б DOM без дії користувача. Клієнтський монтаж робить це
   // одразу. Серверний знімок `useSyncExternalStore` читається лише під час
   // гідратації, тож `hydrating` визначає екземпляр, а не сторінку; значення
@@ -279,6 +279,13 @@ function Scroller<Row extends VirtualListRow>(
   useLayoutEffect(() => {
     if (hasSlots) see(virtualizer)
   }, [see, virtualizer, hasSlots])
+  // Гідратований список чекає першої прокрутки, а без чого гортати вона не
+  // прийде: рядків менше за область, і наступна сторінка не дочиталась би.
+  useLayoutEffect(() => {
+    const node = el.current
+    if (active || node === null || node.clientHeight === 0) return
+    if (node.scrollHeight <= node.clientHeight) rowHeights.activate()
+  }, [active, visible, count, rowHeights])
 
   return createElement(
     "div",

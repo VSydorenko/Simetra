@@ -208,6 +208,25 @@ describe("VirtualList", () => {
     expect(setVisibleRange).toHaveBeenCalledWith({ first: 0, last: 3 })
   })
 
+  // Прокрутки не буде, тож і наступної сторінки список не дочитав би ніколи.
+  it("a hydrated list with nothing to scroll reports the range at once", () => {
+    const setVisibleRange = vi.fn()
+    const ui = createElement(
+      VirtualList,
+      props(makeRows(2), { setVisibleRange, atEnd: false })
+    )
+    const host = document.createElement("div")
+    host.innerHTML = renderToString(ui)
+    document.body.append(host)
+    let root!: Root
+    act(() => {
+      root = hydrateRoot(host, ui)
+    })
+    expect(setVisibleRange).toHaveBeenCalledWith({ first: 0, last: 1 })
+    act(() => root.unmount())
+    host.remove()
+  })
+
   it("a hydrated mount reports the range only after the first scroll; lists are independent", () => {
     const hydrated = vi.fn()
     const mounted = vi.fn()

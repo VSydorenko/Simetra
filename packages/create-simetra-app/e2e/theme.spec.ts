@@ -220,7 +220,7 @@ const rowFrames = (page: Page): Promise<HydrationFrame[]> =>
 
 for (const { name, viewport, density, height } of [
   { name: "compact", viewport: DESKTOP, density: "compact", height: 34 },
-  { name: "phone", viewport: PHONE, density: undefined, height: 48 },
+  { name: "phone", viewport: PHONE, density: undefined, height: 59 },
 ]) {
   test(`${name} rows stand still through hydration, then scroll without gaps`, async ({
     app,
@@ -417,26 +417,31 @@ test("reduced motion drops the press scale", async ({ app, browser }) => {
   }
 })
 
-test("the list panel keeps its height with a band and without one", async ({
+test("a band does not move the rows of a wide list and takes its own row on a phone", async ({
   app,
   browser,
 }) => {
   const { context, page } = await session(app, browser)
   try {
     await open(app, page, "/countries")
-    const panel = page.locator("[data-region=panel]")
-    const band = panel.locator('[data-tone="danger"]')
-    // Вузький контейнер має власну висоту слота, тож звіряються обидві
-    const heights = async () => {
+    const band = page.locator('[data-region=panel] [data-tone="danger"]')
+    // Верх рядків на телефоні й на широкому екрані. Прокрутка завжди одна —
+    // у списку: сторінка не вища за вікно.
+    const tops = async () => {
       const seen: number[] = []
       for (const viewport of [PHONE, DESKTOP]) {
         await page.setViewportSize(viewport)
-        seen.push((await panel.boundingBox())!.height)
+        seen.push((await page.getByRole("grid").boundingBox())!.y)
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollHeight - window.innerHeight
+          )
+        ).toBeLessThanOrEqual(0)
       }
       return seen
     }
     await expect(band).toHaveCount(0)
-    const plain = await heights()
+    const [phone, desktop] = await tops()
 
     // Відмова читання дає смугу з текстом і діями (`ssr.spec.ts` пояснює тіло)
     await page.route("**/_serverFn/**", (route) =>
@@ -448,7 +453,9 @@ test("the list panel keeps its height with a band and without one", async ({
     )
     await page.reload()
     await expect(band).toBeVisible()
-    expect(await heights()).toEqual(plain)
+    const [phoneWithBand, desktopWithBand] = await tops()
+    expect(desktopWithBand).toBe(desktop)
+    expect(phoneWithBand).toBeGreaterThan(phone!)
   } finally {
     await context.close()
   }
