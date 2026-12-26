@@ -8,6 +8,7 @@ import {
   type CatalogInterfaceObject,
   type OrderBy,
 } from "simetra/model"
+import { fieldKind } from "simetra/ui/model"
 import { headerColumns, type FieldColumn } from "../fields/columns"
 
 /*
@@ -37,9 +38,9 @@ export function availableColumns(
   const declared = new Set(presentation?.list?.columns)
   const offered = presentation && new Set(presentation.elements.attributes)
   return headerColumns(entry).filter(({ attribute }) => {
-    const { id, type } = attribute
+    const { id } = attribute
     if (id !== undefined && declared.has(id)) return true
-    if (type === "UUID") return false
+    if (fieldKind(attribute) === "uuid") return false
     // Поле форми, якого немає в каталозі елементів, застосунок не пропонує.
     return !(
       offered !== undefined &&
