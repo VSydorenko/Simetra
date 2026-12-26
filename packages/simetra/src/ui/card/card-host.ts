@@ -69,7 +69,6 @@ import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
-import type { ListSearch } from "../list/list-address"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
@@ -80,13 +79,14 @@ import {
   FormBody,
   firstTab,
   MAIN_TAB,
+  MOVEMENTS_TAB,
   placesOf,
   useFormLayout,
   type FormPlace,
 } from "./form-body"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
-import { RelatedList, useRelatedLists } from "./related-list"
+import { useRelatedLists, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
 import { RecordHeading, RecordMarks, useSingularTitle } from "./record-heading"
 import { SectionBox, SectionTable, ReadLine } from "./section-frame"
@@ -233,8 +233,6 @@ function sectionNeeds(
     undecided: props.draft.transferBlockedBy.has(section.name),
   }
 }
-
-const NO_SEARCH: ListSearch = {}
 
 /** Why a closed tab with this field or table needs the person. */
 const tabMark = (needs: FieldNeeds | SectionNeeds): MessageKey | undefined => {
@@ -1167,10 +1165,6 @@ export function CardScreen(props: {
     fields,
     useRelatedLists(entry, rowScope, creating)
   )
-  /** Відбір кожного списку, за id елемента: закрита вкладка його не тримає. */
-  const [searches, setSearches] = useState<
-    Readonly<Record<string, ListSearch>>
-  >({})
   const places = useMemo(() => placesOf(layout), [layout])
   const { open, setOpen, show } = useOpenTab(leftTab(object, id))
   const registers = useMovementRegisters(object)
@@ -1179,6 +1173,14 @@ export function CardScreen(props: {
   const first = firstTab(layout)
   if (open === MAIN_TAB && first !== undefined && first !== MAIN_TAB)
     setOpen(first)
+  // Зникла вкладка забута: повернувшись разом із правом, вона забрала б екран у
+  // людини, яка вже працює на іншій.
+  else if (
+    open !== MAIN_TAB &&
+    open !== MOVEMENTS_TAB &&
+    !layout.tabs.some(({ id }) => id === open)
+  )
+    setOpen(first ?? MAIN_TAB)
   const question = useExitQuestion({
     atRisk: form.atRisk,
     closed: () => card.now().purged,
@@ -1269,6 +1271,7 @@ export function CardScreen(props: {
   const ownRoot = useRef<HTMLDivElement | null>(null)
   const root = props.place ?? ownRoot
   useHeldLayout(root)
+  const related = useRelatedTabs({ object, id, rowScope }, root)
   // Чиста картка перехід уже відпустила: введене тепер зникло б без питання.
   useBlockedInput(root, leaving)
   useLayoutEffect(() => {
@@ -1397,17 +1400,7 @@ export function CardScreen(props: {
           movements: withMovements
             ? createElement(Movements, { registers, object, id, draft })
             : null,
-          list: (node, alone) =>
-            createElement(RelatedList, {
-              key: node.id,
-              ...{ node, object, id: id!, rowScope, alone },
-              search: searches[node.id] ?? NO_SEARCH,
-              onSearch: (change) =>
-                setSearches((all) => ({
-                  ...all,
-                  [node.id]: change(all[node.id] ?? NO_SEARCH),
-                })),
-            }),
+          list: related.list,
           field: (name) =>
             createElement(Field, {
               key: name,
@@ -1474,6 +1467,7 @@ export function CardScreen(props: {
             })
           },
         }),
+    related.window,
     question.asking
       ? createElement(QuestionDialog, {
           about: "exit",

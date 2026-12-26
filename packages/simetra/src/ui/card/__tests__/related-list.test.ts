@@ -27,7 +27,10 @@ import {
   readRow,
   snapshotOf,
 } from "../../../data/store/__tests__/rights-support"
-import { createFakeSource } from "../../../data/store/testing/fake-source"
+import {
+  createFakeSource,
+  type FakeSource,
+} from "../../../data/store/testing/fake-source"
 import {
   createTestRuntime,
   testCatalog,
@@ -38,6 +41,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import {
   askedQuestion,
+  confirmDiscard,
   pressEscape,
   settleFocus,
 } from "../../__tests__/dialog.support"
@@ -117,6 +121,7 @@ const TITLE: CatalogFormElement = {
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   scrolledTo.length = 0
   for (const runtime of runtimes.splice(0)) runtime.dispose()
 })
@@ -148,7 +153,8 @@ const rightsOf = (...can: [string, string][]) =>
 
 async function opened(
   elements: CatalogFormElement[],
-  rights = rightsOf(["note", S], ["plan", S])
+  rights = rightsOf(["note", S], ["plan", S]),
+  before?: (fake: FakeSource) => void
 ) {
   const objects = [
     ...OBJECTS.map((o) => ({ ...o, rights: CREATE_RIGHTS })),
@@ -168,6 +174,7 @@ async function opened(
   fake.insert(PLAN, row(21, "mine", { about: { type: TASK, id: K } }))
   fake.insert(PLAN, row(22, "theirs", { about: { type: TASK, id: key(2) } }))
   grant(fake, rights)
+  before?.(fake)
   const { runtime, wire } = createTestRuntime({
     fake,
     catalog: testCatalog(objects),
@@ -227,10 +234,13 @@ async function opened(
   const search = () =>
     panel().querySelector<HTMLInputElement>('[role="search"] input')!
   return {
-    ...{ card, fake, wire, openCard, panel, window, search },
+    ...{ card, fake, wire, runtime, openCard, panel, window, search },
     grant: async (next: ReturnType<typeof rightsOf>) => {
       grant(fake, next)
-      act(() => runtime.resume())
+      act(() => {
+        runtime.suspend()
+        runtime.resume()
+      })
       await flush()
     },
     tabs: () => screen.queryAllByRole("tab").map((t) => t.textContent),
@@ -266,12 +276,16 @@ type Opened = Awaited<ReturnType<typeof opened>>
 
 const NOTES = list(601, note, 511)
 
-async function createNote(o: Opened, title: string) {
+async function typeInWindow(o: Opened, title: string) {
   act(() => void fireEvent.click(o.create()!))
   await flush()
   await settleFocus()
   const input = o.field("title", o.window())
   act(() => void fireEvent.change(input, { target: { value: title } }))
+}
+
+async function createNote(o: Opened, title: string) {
+  await typeInWindow(o, title)
   const save = [...o.window()!.querySelectorAll("button")].find(
     (b) => b.textContent === en["action.save"]
   )!
@@ -353,6 +367,50 @@ it("право забрали — вкладки немає, відкрито п
   await o.grant(rightsOf(["plan", S]))
   expect(o.tabs()).toEqual([en["card.main"], "Plans"])
   expect(o.active()).toBe(en["card.main"])
+
+  // Право повернулось: людина вже працює на іншій вкладці, там і лишається.
+  await o.grant(rightsOf(["note", S], ["plan", S]))
+  expect(o.tabs()).toEqual([en["card.main"], "Notes", "Plans"])
+  expect(o.active()).toBe(en["card.main"])
+})
+
+it("право забрали, коли у вікні вже набрано, — введене лишається", async () => {
+  const o = await opened([TITLE, NOTES])
+  await o.go("Notes")
+  await typeInWindow(o, "long text")
+  await o.grant(
+    snapshotOf([readRow(S), readRow(S, { object: "organization" })])
+  )
+  expect(o.tabs()).toEqual([])
+  expect(o.field("title", o.window()).value).toBe("long text")
+})
+
+it("доки права невідомі: непоказана вкладка чекає, показана лишається", async () => {
+  vi.useFakeTimers()
+  const o = await opened([TITLE, NOTES], undefined, (fake) => {
+    fake.rightsError = { code: "command.unavailable" }
+  })
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+      await settle()
+    })
+  const answer = () => o.runtime.can("read", NOTE, { scope: S })
+  expect(answer()).toBe("awaiting-snapshot")
+  expect(o.tabs()).toEqual([])
+  for (let i = 0; i < 50; i++) await wait(200)
+  expect(answer()).toBe("server-decides")
+  expect(o.tabs()).toEqual([en["card.main"], "Notes"])
+
+  o.fake.rightsError = undefined
+  o.fake.holdRights = true
+  act(() => {
+    o.runtime.suspend()
+    o.runtime.resume()
+  })
+  await wait(20)
+  expect(answer()).toBe("awaiting-snapshot")
+  expect(o.tabs()).toEqual([en["card.main"], "Notes"])
 })
 
 it("«Створити» — у вікні над карткою: зв'язок і скоуп уже є, введене ціле", async () => {
@@ -386,14 +444,22 @@ it("«Створити» — у вікні над карткою: зв'язок 
 it("вікно з введеним питає, перш ніж закритись", async () => {
   const o = await opened([TITLE, NOTES])
   await o.go("Notes")
-  act(() => void fireEvent.click(o.create()!))
-  await flush()
-  await settleFocus()
-  const input = o.field("title", o.window())
-  act(() => void fireEvent.change(input, { target: { value: "x" } }))
+  await createNote(o, "aaa")
+  const said = () => o.panel().querySelector('[data-hint="created"]')
+  const first = said()
+  await typeInWindow(o, "x")
+  // Слова про попередній створений під новим вікном уже неправда.
+  expect(said()).toBeNull()
   act(pressEscape)
   expect(askedQuestion()).not.toBeNull()
   expect(o.window()).not.toBeNull()
+  act(confirmDiscard)
+  await flush()
+  expect(o.window()).toBeNull()
+  expect(said()).toBeNull()
+  await createNote(o, "bbb")
+  expect(said()).not.toBe(first)
+  expect(o.hint()).toBe(en["list.created"])
 })
 
 it("нове не підпало під пошук — людина читає, що його збережено", async () => {

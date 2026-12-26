@@ -5,6 +5,8 @@ import {
   useRef,
   useState,
   type ReactElement,
+  type ReactNode,
+  type RefObject,
 } from "react"
 import { useCanEach } from "simetra/data/react"
 import type { CatalogEntry, CatalogRelatedList } from "simetra/model"
@@ -81,38 +83,14 @@ export function useRelatedLists(
   )
 }
 
-/** The filter, the search and the order of a related list while its tab is closed. */
-export interface RelatedListState {
-  search: ListSearch
-  onSearch(this: void, change: (latest: ListSearch) => ListSearch): void
-}
-
-/**
- * The rows whose reference names the record of the card: the list of their
- * object, with «Create» in a window over the card, so what is entered in the
- * card stays. Rendered on the open tab only: a closed one reads nothing.
- */
-export function RelatedList(
-  props: RelatedListState & {
-    node: RelatedListNode
-    /** The object and the key of the record of the card. */
-    object: string
-    id: string
-    rowScope: RowScope | null | undefined
-    /** Nothing else stands on the tab, so its name is the title. */
-    alone: boolean
-  }
-): ReactElement | null {
-  const { node, object, id, rowScope, alone, search, onSearch } = props
-  const target = useCatalogIndex().byId.get(node.object)!
-  const link = target.attributes.find((one) => one.id === node.attribute)!
-  const condition = useMemo(
-    () => linkCondition(link, object, id),
-    [link, object, id]
-  )
+/** The scope of the row of the card for everything inside. */
+function CardScope(props: {
+  rowScope: RowScope | null | undefined
+  children?: ReactNode
+}): ReactElement {
   const selected = useSelectedScope()
-  const kind = rowScope?.kind
-  const value = rowScope?.value
+  const kind = props.rowScope?.kind
+  const value = props.rowScope?.value
   const scope = useMemo(
     () =>
       kind === undefined || value === undefined
@@ -120,76 +98,170 @@ export function RelatedList(
         : scopeInCard(selected, { kind, value }),
     [selected, kind, value]
   )
-  const below = useContext(WindowsBelow)
-  const root = useRef<HTMLDivElement | null>(null)
-  const [creating, setCreating] = useState(false)
-  const [created, setCreated] = useState<string>()
-  const createdNow = useRef<string | undefined>(undefined)
-  // Скоуп рядка ще невідомий: під вибраним список показав би чужі рядки.
-  if (rowScope === undefined) return null
-  const name = `${target.kind}.${target.name}`
+  return createElement(SelectedScopeProvider, { value: scope }, props.children)
+}
+
+/** What of a related list outlives its tab: the card holds it. */
+interface ListMemory {
+  /** The filter, the search and the order. */
+  readonly search: ListSearch
+  /** The key of the record created last, until another filter or creation. */
+  readonly created?: string | undefined
+}
+
+const NOTHING: ListMemory = { search: {} }
+
+interface RecordOfCard {
+  object: string
+  id: string
+  rowScope: RowScope | null | undefined
+}
+
+/** The reference of a list and the condition that it names the record. */
+function useLink(node: RelatedListNode, { object, id }: RecordOfCard) {
+  const target = useCatalogIndex().byId.get(node.object)!
+  const link = target.attributes.find((one) => one.id === node.attribute)!
+  const condition = useMemo(
+    () => linkCondition(link, object, id),
+    [link, object, id]
+  )
+  return { name: `${target.kind}.${target.name}`, link, condition }
+}
+
+/**
+ * The related lists of one card: `list` draws one on its open tab, `window` is
+ * the form of a new record over the card. The window stands apart from the tab:
+ * a right read anew may take the tab away, but not what is entered.
+ */
+export function useRelatedTabs(
+  record: Omit<RecordOfCard, "id"> & { id: string | undefined },
+  card: RefObject<HTMLElement | null>
+): {
+  list(this: void, node: RelatedListNode, alone: boolean): ReactElement
+  window: ReactElement | null
+} {
+  const [memory, setMemory] = useState<Readonly<Record<string, ListMemory>>>({})
+  const [adding, setAdding] = useState<RelatedListNode>()
+  const update = (
+    { id }: RelatedListNode,
+    change: (last: ListMemory) => ListMemory
+  ) => setMemory((all) => ({ ...all, [id]: change(all[id] ?? NOTHING) }))
+  // Списки має лише збережений запис.
+  const saved = { ...record, id: record.id! }
+  return {
+    list: (node, alone) =>
+      createElement(RelatedList, {
+        key: node.id,
+        ...saved,
+        ...{ node, alone, memory: memory[node.id] ?? NOTHING },
+        // Про створене сказано під тим відбором, під яким його створили.
+        onSearch: (change) =>
+          update(node, ({ search }) => ({ search: change(search) })),
+        onCreate() {
+          update(node, ({ search }) => ({ search }))
+          setAdding(node)
+        },
+      }),
+    window:
+      adding === undefined
+        ? null
+        : createElement(NewRelated, {
+            ...saved,
+            ...{ node: adding, card },
+            onCreated(created) {
+              update(adding, ({ search }) => ({ search, created }))
+              setAdding(undefined)
+            },
+            onClose: () => setAdding(undefined),
+          }),
+  }
+}
+
+/**
+ * The rows whose reference names the record of the card: the list of their
+ * object. Rendered on the open tab only: a closed one reads nothing.
+ */
+function RelatedList(
+  props: RecordOfCard & {
+    node: RelatedListNode
+    /** Nothing else stands on the tab, so its name is the title. */
+    alone: boolean
+    memory: ListMemory
+    onSearch(change: (latest: ListSearch) => ListSearch): void
+    onCreate(): void
+  }
+): ReactElement {
+  const { node, rowScope, alone, memory, onSearch, onCreate } = props
+  const { name, link, condition } = useLink(node, props)
   return createElement(
-    SelectedScopeProvider,
-    { value: scope },
+    CardScope,
+    { rowScope },
     createElement(
       "div",
-      {
-        ref: root,
-        "data-related": node.id,
-        className: "simetra-card__related",
-      },
+      { "data-related": node.id, className: "simetra-card__related" },
       createElement(PartList, {
         object: name,
         where: condition,
-        search,
-        onSearch(change) {
-          // Про створене сказано під тим відбором, під яким його створили.
-          setCreated(undefined)
-          onSearch(change)
-        },
+        search: memory.search,
+        onSearch: (change) => onSearch(change),
         // Реквізит, якого створення не пише, лишив би новий запис без цього.
-        create: link.insert
-          ? {
-              onCreate() {
-                createdNow.current = undefined
-                setCreating(true)
-              },
-            }
-          : null,
-        part: { titled: !alone, created },
+        create: link.insert ? { onCreate } : null,
+        part: { titled: !alone, created: memory.created },
       })
-    ),
-    !creating
-      ? null
-      : createElement(
-          WindowsBelow.Provider,
-          { value: below + 1 },
-          createElement(NewCardWindow, {
-            object: name,
-            initial: valuesOf([condition]),
-            onCreated(key) {
-              createdNow.current = key
-              setCreated(key)
-              setCreating(false)
-            },
-            onClose: () => setCreating(false),
-            finalFocus() {
-              const within = (selector: string) => [
-                ...(root.current?.querySelectorAll<HTMLElement>(selector) ??
-                  []),
-              ]
-              const row = within("[data-row-key]")
-                .find((slot) => slot.dataset.rowKey === createdNow.current)
-                ?.querySelector<HTMLElement>('[role="row"]')
-              // Вікно дає фокус без прокрутки, а список тримає на місці той
-              // рядок, що був першим: новий над ним лишився б поза екраном.
-              if (row)
-                requestAnimationFrame(() =>
-                  row.scrollIntoView({ block: "nearest" })
-                )
-              return row ?? within('[data-action="create"]')[0] ?? null
-            },
-          })
-        )
+    )
+  )
+}
+
+/** The form of a new record that names the record of the card. */
+function NewRelated(
+  props: RecordOfCard & {
+    node: RelatedListNode
+    card: RefObject<HTMLElement | null>
+    onCreated(key: string): void
+    onClose(): void
+  }
+): ReactElement {
+  const { node, card, rowScope, onCreated, onClose } = props
+  const { name, condition } = useLink(node, props)
+  const below = useContext(WindowsBelow)
+  const created = useRef<string | undefined>(undefined)
+  return createElement(
+    CardScope,
+    { rowScope },
+    createElement(
+      WindowsBelow.Provider,
+      { value: below + 1 },
+      createElement(NewCardWindow, {
+        object: name,
+        initial: valuesOf([condition]),
+        onCreated(key) {
+          created.current = key
+          onCreated(key)
+        },
+        onClose,
+        finalFocus() {
+          const list = [
+            ...(card.current?.querySelectorAll<HTMLElement>("[data-related]") ??
+              []),
+          ].find((one) => one.dataset.related === node.id)
+          const row = [
+            ...(list?.querySelectorAll<HTMLElement>("[data-row-key]") ?? []),
+          ]
+            .find((slot) => slot.dataset.rowKey === created.current)
+            ?.querySelector<HTMLElement>('[role="row"]')
+          // Вікно дає фокус без прокрутки, а список тримає на місці той рядок,
+          // що був першим: новий над ним лишився б поза екраном.
+          if (row)
+            requestAnimationFrame(() =>
+              row.scrollIntoView({ block: "nearest" })
+            )
+          return (
+            row ??
+            list?.querySelector<HTMLElement>('[data-action="create"]') ??
+            card.current
+          )
+        },
+      })
+    )
   )
 }
