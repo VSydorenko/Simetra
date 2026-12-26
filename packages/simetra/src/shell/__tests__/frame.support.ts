@@ -97,6 +97,8 @@ function Counter() {
 export async function framed(
   options: {
     initial?: string
+    /** The same objects by id, with facts a test needs. */
+    objects?: CatalogEntry[]
     menu?: Record<string, Item[]>
     root?: string
     selectedScope?: SelectedScope
@@ -111,7 +113,7 @@ export async function framed(
   } = {}
 ) {
   const made = harness({
-    objects: OBJECTS_WITH_RIGHTS,
+    objects: options.objects ?? OBJECTS_WITH_RIGHTS,
     interface: interfaceOf(options.menu ?? MENU),
   })
   options.before?.(made)

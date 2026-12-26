@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
+import { cleanup, render } from "@testing-library/react"
+import { createElement } from "react"
 import { afterEach, expect, it } from "vitest"
 import { blockInput } from "../block-input"
+import { Tabs } from "../primitives/tabs"
 
 const blocked = (selector: string) =>
   document.querySelector(selector)!.closest("[inert]") !== null
@@ -10,7 +13,10 @@ function page(html: string): Element {
   return document.querySelector("main")!
 }
 
-afterEach(() => document.body.replaceChildren())
+afterEach(() => {
+  cleanup()
+  document.body.replaceChildren()
+})
 
 it("leaves out what a screen reader has to say, at any depth, and what keep names", () => {
   const undo = blockInput(
@@ -61,4 +67,27 @@ it("an element held twice is free only after the second undo; a mark of the page
   second()
   expect(blocked("#a")).toBe(false)
   expect(blocked("#own")).toBe(true)
+})
+
+// Закриту вкладку Base UI тримає в DOM і сам робить `inert`.
+it("the closed tab of a card keeps its own mark after the undo; the open one is live again", () => {
+  const panel = (id: string) => ({
+    id,
+    title: id,
+    content: createElement("input", { id }),
+  })
+  const { container } = render(
+    createElement(Tabs, {
+      label: "Parts",
+      items: [panel("open"), panel("closed")],
+      value: "open",
+      onChange: () => {},
+    })
+  )
+  expect(blocked("#closed")).toBe(true)
+  const undo = blockInput(container, { follow: true })
+  expect(blocked("#open")).toBe(true)
+  undo()
+  expect(blocked("#open")).toBe(false)
+  expect(blocked("#closed")).toBe(true)
 })

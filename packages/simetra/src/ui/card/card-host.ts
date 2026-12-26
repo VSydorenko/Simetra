@@ -1250,7 +1250,9 @@ export function CardScreen(props: {
       }),
       menu: offersMenu({ entry, card, draft })
         ? createElement(CardMenu, {
-            ...{ entry, draft, rowScope, onRun: acts.mark },
+            ...{ entry, draft, rowScope },
+            // Відкрите меню — теж портал, а дія йде повз `change`.
+            onRun: leaving ? () => {} : acts.mark,
           })
         : null,
     }),

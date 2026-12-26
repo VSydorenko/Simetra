@@ -1,15 +1,32 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react"
 import type { AnyRoute, ErrorComponentProps } from "@tanstack/react-router"
 import { createElement, Fragment } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useNavigation } from "simetra/ui"
 import { failedWrite } from "../../data/__tests__/support"
-import { key, settle } from "../../data/store/__tests__/core-support"
+import {
+  S,
+  key,
+  postedTask,
+  settle,
+  taskValues,
+} from "../../data/store/__tests__/core-support"
+import {
+  grant,
+  readRow,
+  snapshotOf,
+} from "../../data/store/__tests__/rights-support"
 import { answer as pressAnswer } from "../../ui/__tests__/dialog.support"
 import type { AppFrameProps } from "../frame/app-frame"
 import type { SignOutResult } from "../frame/menu"
-import { TASK, framed } from "./frame.support"
+import { OBJECTS_WITH_RIGHTS, TASK, framed } from "./frame.support"
 import { harness, memoryRouter, route } from "./support"
 
 /*
@@ -26,7 +43,13 @@ afterEach(() => {
 const CARD = `/tasks/${key(1)}`
 
 /** Рамка зі сторінками, чиї завантажувачі тримає тест. */
-async function moving(props?: Partial<AppFrameProps>) {
+async function moving(
+  props?: Partial<AppFrameProps>,
+  options: Pick<
+    Parameters<typeof framed>[0] & {},
+    "objects" | "before" | "initial"
+  > = {}
+) {
   let release = () => {}
   let fail: (reason: unknown) => void = () => {}
   const slow = new Promise<void>((resolve, reject) => {
@@ -36,6 +59,7 @@ async function moving(props?: Partial<AppFrameProps>) {
   slow.catch(() => {})
   const o = await framed({
     initial: CARD,
+    ...options,
     ...(props && { props }),
     more: (root: AnyRoute) => [
       route(root, "/slow", {
@@ -110,6 +134,53 @@ describe("the page that is being left", () => {
     expect(trigger.textContent).toBe(shown)
     await o.back()
     expect(trigger.textContent).toBe(shown)
+  })
+
+  // Меню «…» — теж портал, і його дія йде повз чернетку полів.
+  it("an action of the card menu that was already open does not run", async () => {
+    const markable = {
+      ...OBJECTS_WITH_RIGHTS[0]!,
+      attributes: postedTask.attributes.filter(({ name }) => name !== "posted"),
+      operationFacts: { markDeletion: { right: "markDeletion" as const } },
+    }
+    const o = await moving(undefined, {
+      objects: [markable, OBJECTS_WITH_RIGHTS[1]!],
+      before({ fake }) {
+        fake.insert(TASK, { ...taskValues(4), deletionMark: false })
+        grant(
+          fake,
+          snapshotOf(
+            ["read", "markDeletion"].map((action) => readRow(S, { action }))
+          )
+        )
+      },
+      initial: `/tasks/${key(4)}`,
+    })
+    const press = async () => {
+      await o.step(() => {
+        const more = o.one('[data-action="more"]')!
+        more.focus()
+        more.click()
+      })
+      return document.querySelector<HTMLElement>('[role="menuitem"]')!
+    }
+    const runs = () =>
+      o.wire.calls.filter(({ request }) => request.type === "run").length
+    const item = await press()
+    expect(item.textContent).toBe("Mark for deletion")
+    await o.start()
+    await o.step(() => item.click())
+    await waitFor(() =>
+      expect(document.querySelector('[role="menu"]')).toBeNull()
+    )
+    await o.step(() => {})
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(runs()).toBe(0)
+    // Той самий натиск на живій картці запис шле.
+    await o.back()
+    const again = await press()
+    await o.step(() => again.click())
+    await waitFor(() => expect(runs()).toBe(1))
   })
 
   it("the open menu of a phone closes during the move: the card still takes no input", async () => {
