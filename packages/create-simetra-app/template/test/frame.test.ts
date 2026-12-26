@@ -12,6 +12,10 @@ vi.mock("../src/server/invitation-fn", () => ({ acceptInvitationFn: vi.fn() }))
 vi.mock("../src/server/login-methods-fn", () => ({
   loginMethodsFn: () => ({ password: true, emailCode: false, providers: [] }),
 }))
+// Vitest дає адресі стилів порожній рядок, і React скаржиться на `href`
+vi.mock("@fontsource-variable/geist/index.css?url", () => ({ default: "/f" }))
+vi.mock("simetra/ui/styles.css?url", () => ({ default: "/p" }))
+vi.mock("../src/app.css?url", () => ({ default: "/a" }))
 vi.mock("../src/routes/api/auth/$", async () => {
   const { createFileRoute } = await import("@tanstack/react-router")
   return { Route: createFileRoute("/api/auth/$")({}) }
@@ -131,11 +135,16 @@ describe("the frame in the server HTML", () => {
   })
 
   it("a failed read of the rights still gives the page, without the objects", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
     ssrTransport.mockReturnValue(() => Promise.reject(new Error("down")))
     const { router, html } = await served("/")
     expect(router.state.matches.every((m) => m.status === "success")).toBe(true)
     expect(html).toContain("<h1>Template application</h1>")
     expect(menuOf(html)).toEqual([])
+    expect(warn.mock.calls.map(([, entry]) => entry)).toContainEqual({
+      kind: "rights-failed",
+    })
+    warn.mockRestore()
   })
 
   it.each(["/login", "/accept-invitation"])(
@@ -209,11 +218,15 @@ describe("the name of the user", () => {
     expect(userOf(stale)).toBeUndefined()
     expect(stale).not.toContain("Ann Lee")
 
+    // Ім'я вже на місці, коли екран дізнається про нового користувача
+    const seen: unknown[] = []
+    scope.holder.subscribe(() => seen.push(scope.user?.name))
     await inBrowser(() => {
       const user = { id: B.toUpperCase(), name: "Bob Ray", email: "b@e2e.test" }
       vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ user })))
       return signIn(scope, "b@e2e.test", "pw")
     })
+    expect(seen).toEqual(["Bob Ray"])
     expect(userOf(render(router))).toBe("Bob Ray")
     scope.holder.current()?.dispose()
   })

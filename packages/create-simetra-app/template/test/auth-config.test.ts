@@ -630,6 +630,14 @@ describe("verifySession", () => {
     }
   )
 
+  // Claims ідуть у базу, і зайвого поля схема не відмовила б
+  it("gives nothing of the user besides the two claims", async () => {
+    const { result } = verify({
+      user: { id: "x", name: "Ann Lee", email: "ann@e2e.test" },
+    })
+    expect(await result).toEqual({ sub: "x", is_anonymous: false })
+  })
+
   it("lowercases sub", async () => {
     const { result } = verify({
       user: { id: "0A1B2C3D-0000-4000-8000-ABCDEFABCDEF" },
