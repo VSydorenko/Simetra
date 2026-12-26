@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react"
-import { createElement } from "react"
+import { cleanup, render, renderHook } from "@testing-library/react"
+import { createElement, type ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   catalogIndex,
@@ -11,7 +11,11 @@ import { S, org, task } from "../../data/store/__tests__/core-support"
 import { testCatalog } from "../../data/store/testing/test-runtime"
 import { CatalogProvider } from "../catalog"
 import { listQuery } from "../list/list-host"
-import { SelectedScopeProvider, type SelectedScope } from "../selected-scope"
+import {
+  SelectedScopeProvider,
+  useNewRecordScope,
+  type SelectedScope,
+} from "../selected-scope"
 
 afterEach(() => {
   cleanup()
@@ -90,5 +94,29 @@ describe("SelectedScopeProvider", () => {
 
   it("вид, до якого належить лише корінь, відомий", () => {
     expect(mount([org], { org: S }).container.textContent).toBe("shown")
+  })
+})
+
+describe("скоуп нового запису, який дає викликач", () => {
+  const free: CatalogEntry = {
+    ...task,
+    scopeKindId: undefined,
+    scopeKindName: undefined,
+    scopeColumn: undefined,
+  }
+  it.each<[string, CatalogEntry, string | undefined]>([
+    ["об'єкт зі скоупом — дістає", task, S],
+    ["корінь виду скоупу — ні", org, undefined],
+    ["об'єкт без скоупу — ні", free, undefined],
+  ])("%s", (_, entry, scope) => {
+    const { result } = renderHook(() => useNewRecordScope(entry, S), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(
+          CatalogProvider,
+          { catalog: testCatalog([task, org]) },
+          children
+        ),
+    })
+    expect(result.current).toEqual({ scope, missing: undefined })
   })
 })

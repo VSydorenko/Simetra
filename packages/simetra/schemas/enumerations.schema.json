@@ -102,6 +102,17 @@
               }
             },
             "additionalProperties": false
+          },
+          "tone": {
+            "description": "Meaning of the value for a person: screens show a dot of this tone before the title. Without it there is no dot.",
+            "type": "string",
+            "enum": [
+              "success",
+              "warning",
+              "danger",
+              "info",
+              "neutral"
+            ]
           }
         },
         "required": [
