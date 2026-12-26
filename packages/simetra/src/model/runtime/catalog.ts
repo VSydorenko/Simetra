@@ -5,6 +5,7 @@ import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataKindSchema } from "../schemas/metadata-kind"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { saveModeSchema } from "../schemas/save-mode"
+import { SEARCH_MODES } from "../schemas/search"
 import { storageSchema } from "../schemas/storage"
 import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
 import { STANDARD_ACTIONS } from "../kinds/actions"
@@ -753,6 +754,17 @@ export const catalogEntrySchema = z.strictObject({
    * (reports spec §5.5).
    */
   presentation: z.strictObject({ attribute: z.string() }).optional(),
+  /**
+   * What a person searches the object by: names of header attributes a read
+   * accepts in a condition, and the mode. A text field takes the operator of the
+   * mode, a number only `eq`. Absent — the object has no search.
+   */
+  search: z
+    .strictObject({
+      fields: z.array(z.string()).min(1),
+      mode: z.enum(SEARCH_MODES),
+    })
+    .optional(),
   /**
    * Ефективний режим збереження картки (`effectiveSaveMode`, спека П2 §5):
    * значення є в кожного об'єкта, тож хост не тримає типового — другого

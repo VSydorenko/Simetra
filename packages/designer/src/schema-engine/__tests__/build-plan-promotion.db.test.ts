@@ -247,7 +247,10 @@ describe.concurrent("buildPlan", () => {
       const party = JSON.parse(files.get(COUNTERPARTY_FILE)!) as Json
       files.set(
         COUNTERPARTY_FILE,
-        JSON.stringify({ ...party, search: { fields: ["name"] } })
+        JSON.stringify({
+          ...party,
+          search: { fields: ["name"], mode: "startsWith" },
+        })
       )
       const p = await promoted(files)
       const artifact = planned(await planPromotion(p))
