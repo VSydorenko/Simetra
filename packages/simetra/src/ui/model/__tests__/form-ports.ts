@@ -9,7 +9,7 @@ import type {
 import type { CommandError } from "simetra/model"
 import { DataError, what } from "../../../data/errors"
 import { trackedMutation } from "../../../data/store/mutation-status"
-import type { FormBase } from "simetra/ui/model"
+import type { FormBase, FormContent } from "simetra/ui/model"
 
 // Фейкові порти контролера форми: видно, які дії мутації він кличе й коли
 // тримає читача. Правил контролера тут немає.
@@ -77,7 +77,6 @@ export function fakeReader() {
   let full = false
   const listeners = new Set<() => void>()
   return {
-    object: "Catalog.Task",
     getSnapshot: () => now,
     subscribe(listener: () => void) {
       if (full) throw new DataError("data.views-limit", what`full`)
@@ -102,6 +101,8 @@ export function fakeReader() {
 
 export interface Attempt {
   readonly values: Values
+  /** Рядки ТЧ спроби; `undefined` — вона їх не несе. */
+  readonly lines: FormContent["tabularSections"]
   readonly base: FormBase
   readonly mutation: Mutation
   /** Дії цієї мутації, які хтось покликав, за порядком. */
@@ -122,7 +123,7 @@ export function fakeWriter() {
   return {
     attempts,
     order,
-    update(values: Values, base: FormBase): Mutation {
+    update(content: FormContent, base: FormBase): Mutation {
       const id = `m${attempts.length + 1}`
       order.push(`update ${id}`)
       const listeners = new Set<() => void>()
@@ -158,7 +159,8 @@ export function fakeWriter() {
         },
       })
       attempts.push({
-        values,
+        values: { ...content.values },
+        lines: content.tabularSections,
         base,
         mutation,
         acted,

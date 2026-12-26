@@ -12,8 +12,8 @@ export interface SelectProps extends FieldControl {
   options: readonly SelectOption[]
   /** `null` — nothing is chosen; a value outside `options` is shown as it is. */
   value: string | null
-  /** The label of the empty choice, which gives `null`. */
-  emptyLabel: string
+  /** The label of the empty choice, which gives `null`; without it there is none. */
+  emptyLabel?: string
   onChange(value: string | null): void
   name?: string
   disabled?: boolean
@@ -39,7 +39,10 @@ export function Select(props: SelectProps): ReactElement {
     disabled,
     ...trigger
   } = props
-  const items = [{ value: null, label: emptyLabel }, ...options]
+  const items = [
+    ...(emptyLabel === undefined ? [] : [{ value: null, label: emptyLabel }]),
+    ...options,
+  ]
   return createElement(
     BaseSelect.Root<string>,
     {

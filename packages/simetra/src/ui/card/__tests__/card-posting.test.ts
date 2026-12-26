@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
@@ -63,6 +63,7 @@ async function opened(
   }))
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted, ...values }))
+  fake.setLines(TASK, K, "lines", [{ ref: key(11), lineNumber: 1, qty: 4 }])
   grant(
     fake,
     snapshotOf([
@@ -77,7 +78,7 @@ async function opened(
   runtimes.push(runtime)
   const adapter = {
     openCard: vi.fn(),
-    openList: vi.fn(),
+    list: () => undefined,
     newCard: () => undefined,
     useExitGuard: () => {},
   }
@@ -107,6 +108,10 @@ async function opened(
     unpost: button("action.unpost"),
     editable:
       container.querySelector('[data-field-slot="title"] input') !== null,
+    /** Рядки ідуть за полями: редактор є в обох чи в жодному. */
+    lines:
+      container.querySelector('[data-section="lines"] tbody input') !== null,
+    qty: container.querySelector('[data-section="lines"] tbody')?.textContent,
     why: container.querySelector('[data-hint="posted-closed"]')?.textContent,
   }
 }
@@ -140,7 +145,11 @@ it.each<{
 ])(
   "проведений: $posted, бракує права: $without",
   async ({ posted, without, why, ...shown }) => {
-    const { post, unpost, editable, why: said } = await opened(posted, without)
+    const o = await opened(posted, without)
+    const { post, unpost, editable, why: said } = o
+    expect(o.lines).toBe(editable)
+    // Закриті рядки однаково видно.
+    if (!editable) expect(o.qty).toContain("4")
     expect({
       post: post !== undefined,
       unpost: unpost !== undefined,
@@ -189,4 +198,21 @@ it("snake_case: позначений документ не проводитьс�
   expect(
     posted.container.querySelector('[data-field-slot="posted_at"]')
   ).toBeNull()
+})
+
+it("змінено лише рядок: кнопка каже «Записати й провести»", async () => {
+  const { container, post } = await opened(false)
+  expect(post).toBeDefined()
+  act(
+    () =>
+      void fireEvent.change(
+        container.querySelector('[data-section="lines"] tbody input')!,
+        { target: { value: "5" } }
+      )
+  )
+  const texts = [...container.querySelectorAll("button")].map(
+    (b) => b.textContent
+  )
+  expect(texts).toContain(en["action.saveAndPost"])
+  expect(texts).not.toContain(en["action.post"])
 })

@@ -147,9 +147,10 @@ async function opened(
   const committedBlocks: boolean[] = []
   // Сторож кожного кадру: один об'єкт на весь час життя картки.
   const guards: ExitGuard[] = []
+  const toList = vi.fn()
   const nav: NavigationAdapter = {
     openCard: vi.fn(),
-    openList: vi.fn(),
+    list: (object) => () => toList(object),
     newCard: () => undefined,
     useExitGuard: (guard) => {
       const asks = guard.unload()
@@ -244,6 +245,7 @@ async function opened(
     committedBlocks,
     guards,
     nav,
+    toList,
     unmount: view.unmount,
     frames,
     c,
@@ -494,13 +496,17 @@ describe("CardHost — показ", () => {
     expect(o.c.querySelector(".simetra-card__name")?.textContent).toBe("42")
   })
 
-  it("шапка в порядку каталогу; редаговане лише з update: true; ТЧ лише для читання в порядку номера рядка", async () => {
+  it("шапка в порядку каталогу; редаговане лише з update: true; ТЧ у порядку номера рядка, без права зміни лише для читання", async () => {
     // `status` без права зміни: той самий перерахування, але показ.
     const locked = {
       ...task,
       attributes: task.attributes.map((a) =>
         a.name === "status" ? { ...a, update: false } : a
       ),
+      tabularSections: task.tabularSections.map((s) => ({
+        ...s,
+        attributes: s.attributes.map((a) => ({ ...a, update: false })),
+      })),
     }
     const o = await opened({
       objects: [locked, ...OBJECTS.slice(1)],
@@ -535,9 +541,22 @@ describe("CardHost — показ", () => {
     ).toBe("H2")
     // Без змін «Зберегти» вимкнено.
     expect(button(c, "action.save")?.disabled).toBe(true)
-    // Позитивний контроль: з `update: true` перерахування — `select`.
+    // Позитивний контроль: з `update: true` перерахування — `select`, а рядки
+    // мають редактори в тому самому порядку.
     cleanup()
-    const editable = await opened()
+    const editable = await opened({
+      lines: [
+        { ref: key(12), lineNumber: 2, qty: 2 },
+        { ref: key(11), lineNumber: 1, qty: 1 },
+      ],
+    })
+    expect(
+      [
+        ...editable.c.querySelectorAll<HTMLInputElement>(
+          '[data-section="lines"] input[data-field="qty"]'
+        ),
+      ].map((field) => field.value)
+    ).toEqual(["1", "2"])
     expect(
       slot(editable.c, "status").querySelector("[role=combobox]")
     ).not.toBeNull()
@@ -586,8 +605,12 @@ describe("CardHost — показ", () => {
     const table = c.querySelector('[data-section="lines"]')!
     const texts = (selector: string) =>
       [...table.querySelectorAll(selector)].map((cell) => cell.textContent)
-    expect(texts("thead th")).toEqual(["qty", "comment"])
-    expect(texts("tbody td")).toEqual(["7", "call"])
+    expect(texts("thead th").slice(0, 2)).toEqual(["qty", "comment"])
+    expect(
+      [...table.querySelectorAll<HTMLInputElement>("tbody input")].map(
+        (field) => field.value
+      )
+    ).toEqual(["7", "call"])
     expect(table.textContent).not.toContain(owner)
   })
 
@@ -1587,13 +1610,11 @@ describe("картка — закриття, сховування, несумі�
     await act(() => o.events.rowRemoved(TASK, K))
     await flush()
     for (const value of values) expect(o.c.innerHTML).not.toContain(value)
-    const actions = o.c.querySelectorAll('[data-region="card-actions"] button')
-    expect([...actions].map((node) => node.textContent)).toEqual([
-      text("action.openList"),
-    ])
-    expect(o.nav.openList).not.toHaveBeenCalled()
+    // Дій немає: лишається посилання на список.
+    expect(o.c.querySelector('[data-region="card-actions"]')).toBeNull()
+    expect(o.toList).not.toHaveBeenCalled()
     click(o.c, "action.openList")
-    expect(o.nav.openList).toHaveBeenCalledExactlyOnceWith(TASK)
+    expect(o.toList).toHaveBeenCalledExactlyOnceWith(TASK)
     const guard = o.guards.at(-1)!
     expect(guard.unload()).toBe(false)
     let answer: string | undefined
@@ -1692,7 +1713,8 @@ describe("картка — закриття, сховування, несумі�
       const secrets = [
         SECRET,
         "body 1",
-        "7341",
+        // Запис із розрядами: сирого числа в показі немає ніколи.
+        "7,341",
         "data-field-error",
         "data-save-error",
       ]
@@ -2262,11 +2284,11 @@ describe("CardHost — стан, дії й фокус", () => {
   it("відмова реквізиту, якого картка не показує, — у наполегливому регіоні", async () => {
     const o = await opened()
     await (await pressed(o)).answer(invalid("org"))
-    // Назви в картці немає, тож і смуга її не вигадує.
+    // Поля в картці немає, тож реквізит називає смуга.
     expect(
       o.c.querySelector('[data-status="security"] [data-save-error]')
         ?.textContent
-    ).toBe(text("outcome.invalid"))
+    ).toBe(`org: ${text("outcome.invalid")}`)
   })
 
   it("посилання на ціль без текстового представлення — показ: відмову каже регіон із назвою поля", async () => {

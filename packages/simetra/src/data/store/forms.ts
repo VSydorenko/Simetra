@@ -2,8 +2,8 @@ import {
   CommandFailure,
   compareRows,
   compileFilter,
+  filterFitsPages,
   filterWithinLimits,
-  keysetNodesMax,
   type CatalogEntry,
   type CatalogIndex,
   type Filter,
@@ -207,33 +207,16 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         entry.keyName,
         ctx.filterCollator
       )
-      // Бюджет — за найгіршою keyset-умовою порядку (`client-data.md` «Публічний API читання», «Вікно `useRows`»), а не за курсором
-      // першої сторінки: інакше сторінка з іншим курсором відмовила б на
-      // сервері. Умова глибиною ≤ 5 не обмежує `and` над `where`, тож
-      // перевірці досить заглушки з тим самим числом вузлів.
-      if (plain.where !== undefined) {
-        const keyset =
-          orderBy.at(-1)?.attribute === entry.keyName
-            ? orderBy.slice(0, -1)
-            : orderBy
-        const combined: Filter = {
-          and: [
-            plain.where,
-            {
-              or: Array.from({ length: keysetNodesMax(keyset) - 1 }, () => ({
-                attribute: entry.keyName,
-                op: "isNull" as const,
-              })),
-            },
-          ],
-        }
-        if (!filterWithinLimits(combined)) {
-          throw new CommandFailure({
-            code: "command.invalid",
-            path: "where",
-            pathKind: "structural",
-          })
-        }
+      // Бюджет — разом із найгіршою keyset-умовою порядку (`client-data.md` «Публічний API читання», «Вікно `useRows`»).
+      if (
+        plain.where !== undefined &&
+        !filterFitsPages(plain.where, orderBy, entry.keyName)
+      ) {
+        throw new CommandFailure({
+          code: "command.invalid",
+          path: "where",
+          pathKind: "structural",
+        })
       }
       const include = includeSteps(entry, ctx.index, plain.include)
       return {

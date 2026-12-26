@@ -15,6 +15,7 @@ import {
   readsOf,
   seed,
   settle,
+  task,
 } from "../../../data/store/__tests__/core-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
 import { serverEvents } from "../../../data/store/testing/server-events"
@@ -59,7 +60,7 @@ function world() {
 function probe() {
   const frames: CardForm[] = []
   function Body(props: { id: string; wait?: Promise<void> | undefined }) {
-    const form = useCardForm({ object: TASK, id: props.id })
+    const form = useCardForm({ object: TASK, id: props.id }, task)
     frames.push(form)
     if (props.wait !== undefined) throw props.wait
     return createElement("p", null, String(form.state.values.title))

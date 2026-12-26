@@ -204,7 +204,9 @@ export interface Overlay {
     object: ObjectName,
     key: Key,
     values: Values,
-    options: UpdateOptions
+    options: UpdateOptions,
+    /** The lines of the row, only from `perform`, whose `checkCall` has judged them. */
+    tabularSections?: SectionLines
   ): Mutation
   /**
    * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the id is
@@ -254,8 +256,8 @@ export interface Overlay {
     options: MarkDeletionOptions
   ): Mutation
   /**
-   * Starts a `post` of a row, with its new `values` in the same package or
-   * without any (`client-write.md` «Пакет команди»). The caller errors are those
+   * Starts a `post` of a row, with its new `values` and `tabularSections` in
+   * the same package or without any (`client-write.md` «Пакет команди»). The caller errors are those
    * of {@link update}. While another own mutation of the key has not settled the
    * call settles `refused` with `data.key-busy`, the journal unchanged: after
    * its refusal the server would post the row without what the user has just
@@ -265,7 +267,8 @@ export interface Overlay {
     object: ObjectName,
     key: Key,
     values: Values,
-    options: MarkDeletionOptions
+    options: MarkDeletionOptions,
+    tabularSections?: SectionLines
   ): Mutation
   /** Creates a row and posts it in one package; otherwise as {@link create}. */
   postNew(
@@ -456,7 +459,7 @@ export interface MutationContent {
    * those equal to their base (`client-write.md` «`update`: база — клітинки й версія»).
    */
   readonly values: Values
-  /** The lines of a new row, checked and copied before the journal. */
+  /** The lines of the row, checked and copied before the journal. */
   readonly tabularSections?: SectionLines | undefined
 }
 
@@ -546,6 +549,13 @@ type Covering = Pick<EntrySpec, "action" | "creates" | "content" | "based">
 /** The header fields a mutation carries; an erased one carries none. */
 const headerOf = (entry: Pick<JournalEntry, "content">): Values =>
   entry.content?.values ?? {}
+
+/** The tabular sections a mutation carries, by the same rule. */
+const linesIn = (entry: Pick<JournalEntry, "content">): SectionLines =>
+  entry.content?.tabularSections ?? {}
+
+const carriesAll = (newer: object, refused: object): boolean =>
+  Object.keys(refused).every((name) => Object.hasOwn(newer, name))
 
 /** The actions each journal state gives, over all row variants. */
 interface StateActions {
@@ -835,8 +845,8 @@ export function createOverlay(deps: {
   /**
    * «Що покрито» (`client-write.md` «`update`: база — клітинки й версія»): a
    * refusal is covered by a mutation that writes the same way
-   * ({@link sameWrite}) and carries all its fields, one with a base only by an
-   * edit with a base; an erased one by any mutation. A refused creation is
+   * ({@link sameWrite}) and carries all its fields and tabular sections, one
+   * with a base only by an edit with a base; an erased one by any mutation. A refused creation is
    * covered by any creation of its key: the row is one, and its author gives it
    * whole. The caller gives a newer mutation.
    */
@@ -848,13 +858,14 @@ export function createOverlay(deps: {
       (sameWrite(newer, refused) &&
         // Мутація без бази не доводить, що людина бачила відмовлене значення.
         (!refused.based || newer.based === true) &&
+        // Рядки, яких нова мутація не несе, зникли б із журналу без згоди.
         (refused.creates ||
-          Object.keys(refused.content.values).every((f) =>
-            Object.hasOwn(headerOf(newer), f)
-          ))))
+          (carriesAll(headerOf(newer), refused.content.values) &&
+            carriesAll(linesIn(newer), linesIn(refused))))))
   /**
    * Чи пишуть обидві мутації рядок однаково: та сама дія або збереження й `post`
-   * з полями — після відмови проведення людина виправляє поля й лише зберігає.
+   * з вмістом — після відмови проведення людина виправляє введене й лише
+   * зберігає.
    * `unknown` проведення збереження не вирішує: воно не каже, чи проведено
    * документ.
    */
@@ -867,8 +878,8 @@ export function createOverlay(deps: {
       newer.action === "update" &&
       refused.action === "post" &&
       refused.state !== "unknown" &&
-      // Без полів відмова лише про проведення: збереження її не вирішує.
-      Object.keys(headerOf(refused)).length > 0
+      // Без вмісту відмова лише про проведення: збереження її не вирішує.
+      Object.keys({ ...headerOf(refused), ...linesIn(refused) }).length > 0
     )
   }
   // Спроби, чий `settled` ще не розв'язано, — і ті, що вже поза журналом
@@ -2661,7 +2672,8 @@ export function createOverlay(deps: {
     object: ObjectName,
     key: Key,
     values: Values,
-    options: UpdateOptions
+    options: UpdateOptions,
+    tabularSections: SectionLines | undefined
   ): Mutation {
     const o = objectOf(object)
     const on = ident(o.name)
@@ -2729,7 +2741,7 @@ export function createOverlay(deps: {
       action,
       creates: false,
       root: false,
-      content: Object.freeze({ values: sent }),
+      content: Object.freeze({ values: sent, tabularSections }),
       based,
       cells: cellsOf(sent, baseValues),
       expectedVersion,
@@ -2845,14 +2857,14 @@ export function createOverlay(deps: {
   }
 
   return {
-    update: (object, key, values, options) =>
-      save("update", object, key, values, options),
+    update: (object, key, values, options, tabularSections) =>
+      save("update", object, key, values, options, tabularSections),
 
     create: (object, values, options, tabularSections) =>
       insert("create", object, values, options, tabularSections),
 
-    post: (object, key, values, options) =>
-      save("post", object, key, values, options),
+    post: (object, key, values, options, tabularSections) =>
+      save("post", object, key, values, options, tabularSections),
 
     postNew: (object, values, options, tabularSections) =>
       insert("post", object, values, options, tabularSections),

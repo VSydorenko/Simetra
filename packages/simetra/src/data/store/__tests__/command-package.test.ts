@@ -74,6 +74,22 @@ describe("command package: the composition", () => {
       [{ ...update, expectedValues: { title: "a" } }],
     ],
     [
+      "update with lines, an emptied section among them",
+      {
+        ...{ action: "update", ...over, values },
+        tabularSections: { lines: [line], notes: [] },
+      },
+      [{ ...update, tabularSections: { lines: [line], notes: [] } }],
+    ],
+    [
+      "post of an existing row with lines alone",
+      {
+        ...{ action: "post", ...over, values: {} },
+        tabularSections: { lines: [] },
+      },
+      [{ ...update, values: {}, tabularSections: { lines: [] } }, post],
+    ],
+    [
       "unpost",
       { action: "unpost", ...over, values: {} },
       [{ action: "unpost", ...over }],
@@ -147,14 +163,17 @@ describe("command package: DataErrors", () => {
       ).toBe("data.perform-mark-required")
   })
 
-  it("the lines go only to a new row; the actions without values ignore them", () => {
+  it("the lines go to a new and to an existing row; the actions without values ignore them", () => {
     const payload = { tabularSections: { lines: [line] }, mark: true }
-    const pending = "data.perform-tabular-sections-pending"
     for (const action of ["update", "post"] as const)
-      for (const target of [row, [row], []])
-        expect(code(() => checkCall(document, action, target, payload))).toBe(
-          pending
+      for (const target of [row, [row], []]) {
+        const call = (p: unknown) =>
+          code(() => checkCall(document, action, target, p))
+        expect(call(payload)).toBeUndefined()
+        expect(call({ tabularSections: { lines: [{ qty: 1 }] } })).toBe(
+          "data.line-key-invalid"
         )
+      }
     const fresh = { new: true, key: "k1" }
     for (const action of ["create", "post"] as const)
       expect(

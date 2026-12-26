@@ -17,7 +17,8 @@ import {
   dateRefusalText,
   type DateReason,
 } from "../fields/date-time"
-import { useTexts } from "../messages"
+import { valueText } from "simetra/ui/model"
+import { useTextOptions, useTexts } from "../messages"
 import { Field, labelIdOf, type FieldControl } from "../primitives/field"
 import { Select } from "../primitives/select"
 
@@ -33,6 +34,8 @@ export interface PeriodPickerProps {
   /** A date is given when the field is left or on Enter, never on a key. */
   onChange(value: PeriodSelection): void
   readonly disabled?: boolean
+  /** `false` while the dates in the fields are not given out: unfinished or reversed. */
+  onReady?(ready: boolean): void
 }
 
 type Bound = "from" | "to"
@@ -70,6 +73,14 @@ const isReversed = ({ from, to }: PeriodDates) =>
 export function PeriodPicker(props: PeriodPickerProps): ReactElement {
   const { value, resolved, disabled } = props
   const { message } = useTexts()
+  const options = useTextOptions()
+  const dayText = (date: string | null) => {
+    const day = valueText({ type: "Date" }, date, {
+      ...options,
+      timezone: "UTC",
+    })
+    return day.type === "text" ? day.text : "…"
+  }
   const id = useId()
   const [given, setGiven] = useState(keyOf(value))
   /** Людина вибрала «Дати», а першої дати ще не дала. */
@@ -122,6 +133,10 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
     if ("named" in value && resolved !== undefined)
       props.onChange({ from: resolved.from, to: resolved.to })
   }
+
+  const ready = !dates || !draft.touched
+  const { onReady } = props
+  useLayoutEffect(() => onReady?.(ready), [onReady, ready])
 
   const errorId = `${id}-error`
   const bound = (name: Bound) => {
@@ -202,7 +217,7 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
         : createElement(
             "span",
             { className: "simetra-period__resolved" },
-            `${resolved.from ?? "…"} – ${resolved.to ?? "…"}`
+            `${dayText(resolved.from)} – ${dayText(resolved.to)}`
           ),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(

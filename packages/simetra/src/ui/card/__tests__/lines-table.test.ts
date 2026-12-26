@@ -214,7 +214,7 @@ describe("таблиця рядків — введення", () => {
     o.enter(0, "due", "2026-12-25")
     o.enter(0, "price", "10.50")
     await o.pick(o.at(0, "client"), "Beta")
-    await o.pickUnit(0, "box")
+    await o.pickUnit(0, "Box")
     const [a, b] = o.keys()
     await save(o)
     expect(o.server.rows()).toHaveLength(1)
@@ -350,7 +350,7 @@ describe("таблиця рядків — введення", () => {
 })
 
 describe("таблиця рядків — збереження", () => {
-  it("доки зберігається: показ без редакторів і дій, причину сказано; далі рядки, які лишив сервер", async () => {
+  it("доки зберігається: показ без редакторів і дій, причину сказано; далі рядки, які лишив сервер, знову правляться", async () => {
     const o = await open()
     o.server.hook((lines) => lines.map((line) => ({ ...line, qty: 40 })))
     o.add("4")
@@ -366,8 +366,8 @@ describe("таблиця рядків — збереження", () => {
     act(() => o.wire.release())
     await flush()
     expect(o.shown("qty")).toEqual(["40"])
-    expect(o.editors()).toBe(0)
-    expect(o.text("[data-blocked]")).toBe(en["lines.existing"])
+    expect(o.editors()).toBeGreaterThan(0)
+    expect(o.c.querySelector("[data-blocked]")).toBeNull()
   })
 
   it.each(["loseRequest", "loseAnswer"] as const)(
@@ -401,7 +401,10 @@ describe("таблиця рядків — збереження", () => {
     })
     await save(o)
     const text = en["outcome.invalid"]
-    expect(o.text("[data-section-error]")).toBe(text)
+    // Номер — з порядку рядків, які бачив сервер.
+    expect(o.text("[data-section-error]")).toBe(
+      `lines, ${en["lines.line"]} 1, qty: ${text}`
+    )
     expect(o.c.textContent!.split(text)).toHaveLength(2)
     expect(
       o.c.querySelector('[data-section="lines"]')!.textContent
@@ -914,9 +917,9 @@ describe("таблиця рядків — клавіатура", () => {
   it("Enter у відкритому переліку перерахування вибирає, а не додає", async () => {
     const o = await open()
     o.add("1")
-    await o.pickUnit(0, "box")
+    await o.pickUnit(0, "Box")
     expect(o.rows()).toHaveLength(1)
-    expect(o.rows()[0]!.textContent).toContain("box")
+    expect(o.rows()[0]!.textContent).toContain("Box")
   })
 
   it("недописана дата: Enter додає рядок, а поле тримає недописане й свою відмову", async () => {
@@ -1075,10 +1078,10 @@ describe("таблиця рядків — фокус під час збереж�
     expect(focused()).toBe("table")
   })
 
-  it("збережено: фокус на таблиці, а картка запису забирає його на себе", async () => {
+  it("збережено: фокус вертається в клітинку, а картка запису забирає його на себе", async () => {
     const o = await saving("1.price")
     await answer(o)
-    expect(focused()).toBe("table")
+    expect(focused()).toBe("1.price")
     const [object, id, how] = o.openCard.mock.lastCall as [
       string,
       string,

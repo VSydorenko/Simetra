@@ -27,11 +27,24 @@ export {
   type Translate,
 } from "./text"
 export {
+  fieldKind,
+  numberText,
+  parseNumber,
+  shortClock,
+  valueText,
+  zonedTimeOf,
+  type FieldKind,
+  type ValueAttribute,
+  type ValueText,
+  type ValueTextOptions,
+} from "./value-text"
+export {
   createFormController,
   type FormAction,
   type FormAnswer,
   type FormBase,
   type FormChange,
+  type FormContent,
   type FormController,
   type FormFieldChange,
   type FormLineChange,
@@ -45,11 +58,15 @@ export {
   type ServerLines,
 } from "./form-controller"
 export type {
-  NewRecordContent,
   NewRecordPorts,
   NewRecordTarget,
   NewRecordWriter,
 } from "./new-record"
+export {
+  refusalPlaces,
+  type RefusalPlace,
+  type RefusalTarget,
+} from "./refusal-places"
 export type {
   CardDraftState,
   CardWriteError,
@@ -57,9 +74,10 @@ export type {
   DraftLine,
 } from "./draft"
 // Сама `compareLines` лишається внутрішньою: відмінності вже несе стан форми.
-export type {
-  Line,
-  LineChange,
-  LineFieldChange,
-  LinesComparison,
+export {
+  linesInOrder,
+  type Line,
+  type LineChange,
+  type LineFieldChange,
+  type LinesComparison,
 } from "./lines"

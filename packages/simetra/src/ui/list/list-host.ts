@@ -5,13 +5,20 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactElement,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue } from "simetra/data"
-import type { CatalogEntry, CatalogIndex, Filter, OrderBy } from "simetra/model"
-import { useCatalogEntry, useCatalogIndex } from "../catalog"
+import {
+  fieldOrderable,
+  type CatalogEntry,
+  type CatalogIndex,
+  type Filter,
+  type OrderBy,
+} from "simetra/model"
+import { useTimeZone, useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   HostFieldView,
   headerColumns,
@@ -38,7 +45,16 @@ import {
 import { LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
+import {
+  readListAddress,
+  writeListAddress,
+  type ListAddress,
+  type ListSearch,
+  type ListSelection,
+} from "./list-address"
+import { FilterBar } from "./filter-bar"
 import { SelectionPanel } from "./selection-panel"
+import { SortButton, ariaSort, directionOf, nextSort } from "./sort-button"
 import { StateCell } from "./state-cell"
 import { VirtualList } from "./virtual-list"
 
@@ -54,36 +70,82 @@ export interface ListHostProps {
   where?: Filter
   /** Sort order; by the key by default. */
   orderBy?: OrderBy
+  /**
+   * The filter and the sort of the page address, for a list that is the page.
+   * Without `onSearch` the list keeps them itself. `onSearch` gets a change of
+   * the latest address, which may be ahead of `search` while the rows are read.
+   */
+  search?: ListSearch
+  /** `replace` — in the place of the current history entry. */
+  onSearch?(
+    change: (latest: ListSearch) => ListSearch,
+    options: { replace: boolean }
+  ): void
   /** `Ref` attributes whose targets come with the rows; by default every single-target `Ref` column. */
   include?: readonly string[]
 }
 
+/** What {@link listQuery} and the host build the read from. */
+export type ListQueryOptions = Pick<
+  ListHostProps,
+  "where" | "orderBy" | "include"
+> & {
+  /** The value the application gives to `SelectedScopeProvider`. */
+  selectedScope?: SelectedScope
+  /** The filter and the sort of the page address; `timezone` — of the catalog. */
+  address?: { search: ListSearch; timezone: string }
+}
+
+/** Запит списку й те, що з адреси діє: хост показує друге, читає перше. */
+export function resolveList(
+  entry: CatalogEntry,
+  catalog: CatalogIndex,
+  options: ListQueryOptions
+): {
+  query: { where?: Filter; orderBy: OrderBy; include?: readonly string[] }
+  address: ListAddress
+} {
+  const columns = headerColumns(entry)
+  const include = options.include ?? refInclude(columns, catalog)
+  const fixed = [
+    selectedScopeFilter(entry, options.selectedScope ?? {}),
+    options.where,
+  ].filter((condition) => condition !== undefined)
+  const usual: OrderBy = options.orderBy ?? [
+    { attribute: entry.keyName, direction: "asc" },
+  ]
+  const address = readListAddress(columns, options.address?.search ?? {}, {
+    // Без адреси поясу ніхто не читає.
+    timezone: options.address?.timezone ?? "UTC",
+    fixed,
+    usual,
+    keyName: entry.keyName,
+  })
+  const [first, ...rest] = [...fixed, ...address.conditions]
+  return {
+    query: {
+      ...(first === undefined
+        ? {}
+        : { where: rest.length === 0 ? first : { and: [first, ...rest] } }),
+      orderBy: address.orderBy ?? usual,
+      ...(include.length === 0 ? {} : { include }),
+    },
+    address,
+  }
+}
+
 /**
- * The read of a list: the selected scope and the condition of the application
- * together, sort order and `include`. One function for the host and the route loader (P4-D spec §6), so
- * the view a loader preloads is the view the host subscribes to.
+ * The read of a list: the selected scope, the condition of the application and
+ * the filter of the page address together, sort order and `include`. One
+ * function for the host and the route loader (P4-D spec §6), so the view a
+ * loader preloads is the view the host subscribes to.
  */
 export function listQuery(
   entry: CatalogEntry,
   catalog: CatalogIndex,
-  options: Pick<ListHostProps, "where" | "orderBy" | "include"> & {
-    /** The value the application gives to `SelectedScopeProvider`. */
-    selectedScope?: SelectedScope
-  } = {}
+  options: ListQueryOptions = {}
 ): { where?: Filter; orderBy: OrderBy; include?: readonly string[] } {
-  const include = options.include ?? refInclude(headerColumns(entry), catalog)
-  const scope = selectedScopeFilter(entry, options.selectedScope ?? {})
-  const where =
-    scope === undefined || options.where === undefined
-      ? (scope ?? options.where)
-      : { and: [scope, options.where] }
-  return {
-    ...(where === undefined ? {} : { where }),
-    orderBy: options.orderBy ?? [
-      { attribute: entry.keyName, direction: "asc" },
-    ],
-    ...(include.length === 0 ? {} : { include }),
-  }
+  return resolveList(entry, catalog, options).query
 }
 
 /** What {@link edgeLoader} reads from `useRows`. */
@@ -271,15 +333,29 @@ export function ListHost(props: ListHostProps): ReactElement {
   const titleId = useId()
   const columns = useMemo(() => headerColumns(entry), [entry])
   const selectedScope = useSelectedScope()
-  const query = useMemo(
+  const timezone = useTimeZone()
+  // Вбудований список адреси не має: відбір живе разом із ним.
+  const [ownSearch, setOwnSearch] = useState<ListSearch>({})
+  const search = props.onSearch === undefined ? ownSearch : props.search
+  const { query, address } = useMemo(
     () =>
-      listQuery(entry, catalog, {
+      resolveList(entry, catalog, {
         where: props.where,
         orderBy: props.orderBy,
         include: props.include,
         selectedScope,
+        address: { search: search ?? {}, timezone },
       }),
-    [entry, catalog, props.where, props.orderBy, props.include, selectedScope]
+    [
+      entry,
+      catalog,
+      props.where,
+      props.orderBy,
+      props.include,
+      selectedScope,
+      search,
+      timezone,
+    ]
   )
   const view = useRows({ object, ...query })
   // Хост той самий для іншої умови чи `include`: це інше читання.
@@ -298,6 +374,58 @@ export function ListHost(props: ListHostProps): ReactElement {
     latest.current = view
   })
   const onRange = useMemo(() => edgeLoader(() => latest.current), [])
+
+  // Наступний відбір — від останньої адреси, а не від показаної: доки рядки
+  // їдуть, екран ще тримає попередню, і друга дія скасувала б першу.
+  const go = (
+    change: (latest: ListSelection) => ListSelection,
+    options: { replace: boolean }
+  ) => {
+    const update = (latest: ListSearch) =>
+      writeListAddress(
+        change(
+          resolveList(entry, catalog, {
+            where: props.where,
+            orderBy: props.orderBy,
+            selectedScope,
+            address: { search: latest, timezone },
+          }).address
+        )
+      )
+    if (props.onSearch === undefined) setOwnSearch(update)
+    else props.onSearch(update, options)
+  }
+  // Новий запис історії: «Назад» скасовує відбір. Сортування — заміна: три
+  // натиски на заголовок не коштують трьох «Назад».
+  const onFilter = (
+    change: (filter: ListSelection["filter"]) => ListSelection["filter"]
+  ) =>
+    go((latest) => ({ ...latest, filter: change(latest.filter) }), {
+      replace: false,
+    })
+  const onSort = (name: string) =>
+    go(
+      ({ sort, filter }) => ({
+        sort: nextSort(name, sort, props.orderBy ?? []),
+        filter,
+      }),
+      { replace: true }
+    )
+  // Одна назва колонки для заголовка, мітки, форми й відкинутого з адреси.
+  const titleOf = ({ name, attribute }: FieldColumn) =>
+    title(`catalog.${object}.${name}`, attribute.title, name)
+  const scopeKind = entry.scopeKindName
+  const scopeValue =
+    scopeKind !== undefined && Object.hasOwn(selectedScope, scopeKind)
+      ? selectedScope[scopeKind]
+      : undefined
+  const rowScope = useMemo(
+    () =>
+      scopeKind === undefined || scopeValue === undefined
+        ? null
+        : { kind: scopeKind, value: scopeValue },
+    [scopeKind, scopeValue]
+  )
 
   const openCard = useCallback(
     (key: string) => navigation.openCard(object, key),
@@ -360,7 +488,19 @@ export function ListHost(props: ListHostProps): ReactElement {
             createElement(
               "div",
               { role: "gridcell" },
-              createElement(EmptyState, { title: message("state.emptyList") })
+              createElement(
+                EmptyState,
+                address.filter.size === 0
+                  ? { title: message("state.emptyList") }
+                  : {
+                      title: message("state.emptyFiltered"),
+                      action: createElement(
+                        Button,
+                        { onClick: () => onFilter(() => new Map()) },
+                        message("action.resetFilter")
+                      ),
+                    }
+              )
             )
           )
         : createElement(VirtualList, {
@@ -401,6 +541,15 @@ export function ListHost(props: ListHostProps): ReactElement {
       { id: titleId, className: "simetra-list__title" },
       title(`catalog.${object}`, entry.title, entry.name)
     ),
+    createElement(FilterBar, {
+      columns,
+      titleOf,
+      filter: address.filter,
+      rowScope,
+      onFilter,
+      dropped: address.dropped,
+      onForget: () => go((latest) => latest, { replace: true }),
+    }),
     createElement(SelectionPanel, {
       view,
       problemRows: rows.filter(isProblem).length,
@@ -428,22 +577,26 @@ export function ListHost(props: ListHostProps): ReactElement {
       createElement(
         "div",
         { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
-        ...columns.map((column) =>
-          createElement(
+        ...columns.map((column) => {
+          const direction = directionOf(query.orderBy, column.name)
+          return createElement(
             "span",
             {
               key: column.name,
               role: "columnheader",
               className: "simetra-list__cell",
               "data-numeric": isNumeric(column.attribute) ? "" : undefined,
+              "aria-sort": ariaSort(direction),
             },
-            title(
-              `catalog.${object}.${column.name}`,
-              column.attribute.title,
-              column.name
-            )
+            fieldOrderable(column.attribute)
+              ? createElement(SortButton, {
+                  title: titleOf(column),
+                  direction,
+                  onSort: () => onSort(column.name),
+                })
+              : titleOf(column)
           )
-        ),
+        }),
         createElement("span", {
           role: "columnheader",
           className: "simetra-list__state",

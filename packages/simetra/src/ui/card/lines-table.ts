@@ -17,13 +17,14 @@ import {
   type CatalogEntrySection,
   type CommandError,
 } from "simetra/model"
-import type {
-  DraftLine,
-  FormChange,
-  FormSection,
-  MessageKey,
+import {
+  refusalPlaces,
+  type DraftLine,
+  type FormChange,
+  type FormSection,
+  type MessageKey,
 } from "simetra/ui/model"
-import { useCatalogIndex } from "../catalog"
+import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   HostFieldEditor,
   RefView,
@@ -38,6 +39,7 @@ import { Button } from "../primitives/button"
 import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
+import { useRefusalPlace } from "./posting"
 import {
   SectionBox,
   SectionTable,
@@ -173,7 +175,12 @@ const Line = memo(function Line(props: LineProps): ReactElement {
       const { name, attribute } = column
       const error = errors?.[name]
       const errorId = `${id}-${name}-error`
-      const edits = !blocked && editable.has(name)
+      // Невідоме цій версії значення поле видало б за порожнє; з відмовою воно —
+      // недописане людиною.
+      const edits =
+        !blocked &&
+        editable.has(name) &&
+        (error !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
       return createElement(
@@ -258,6 +265,8 @@ export function LinesTable(props: {
   object: string
   section: CatalogEntrySection
   shown: FormSection
+  /** What the refusal in `shown` left undone, said before it. */
+  refusalLead: MessageKey | undefined
   /** The scope of the record: it narrows the targets of the references. */
   rowScope: RowScope | null | undefined
   /**
@@ -271,6 +280,12 @@ export function LinesTable(props: {
   const { message } = useTexts()
   const catalog = useCatalogIndex()
   const headingId = useId()
+  const entry = useCatalogEntry(object)
+  const place = useRefusalPlace(object, entry, error)
+  // Назва самої ТЧ уже стоїть над відмовою.
+  const inside = refusalPlaces(error, entry).some(
+    (at) => at.section !== undefined && (at.line ?? at.field) !== undefined
+  )
   const columns = useMemo(() => cardFields(section), [section])
   // Поля поза цим переліком запис не бере: редактор обіцяв би зайве.
   const editable = useMemo(() => {
@@ -297,13 +312,12 @@ export function LinesTable(props: {
     now.current = { change, lines, name: section.name }
   })
 
-  const place = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   /** Куди стане фокус після дії над рядками; `added` — у новий рядок. */
   const next = useRef<Spot | "added">(undefined)
   /** Де стояв фокус, коли контрол зник; фокус тим часом на рамці таблиці. */
   const left = useRef<Spot>(undefined)
-  const frame = () =>
-    place.current?.querySelector<HTMLElement>('[role="region"]')
+  const frame = () => box.current?.querySelector<HTMLElement>('[role="region"]')
   // Перед `useReturnFocus`: фокус іде одразу на місце, а не через рамку.
   useLayoutEffect(() => {
     const goal = next.current
@@ -322,10 +336,10 @@ export function LinesTable(props: {
                 ? { by: "do" as const, name: "removeLine" }
                 : { by: "field" as const, name: first.name }),
             }
-      elementAt(place.current, spot)?.focus()
+      elementAt(box.current, spot)?.focus()
       // Хто за час збереження пішов деінде, там і лишається.
     } else if (back !== undefined && document.activeElement === frame())
-      elementAt(place.current, back)?.focus()
+      elementAt(box.current, back)?.focus()
   })
   const onFocus = useReturnFocus((focused) => {
     const spot = spotOf(focused)
@@ -419,7 +433,7 @@ export function LinesTable(props: {
 
   return createElement(
     SectionBox,
-    { object, section, headingId, place, onFocus, onBlur, onKeyDown },
+    { object, section, headingId, place: box, onFocus, onBlur, onKeyDown },
     createElement(NoticeBand, {
       tone: error === undefined ? undefined : stateTone("failed"),
       code: error?.code,
@@ -432,6 +446,10 @@ export function LinesTable(props: {
           : createElement(
               "span",
               { "data-section-error": error.code },
+              props.refusalLead === undefined
+                ? null
+                : `${message(props.refusalLead)} `,
+              inside ? `${place}: ` : null,
               createElement(RefusalText, { error })
             )
       ),

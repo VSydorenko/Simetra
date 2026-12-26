@@ -97,7 +97,14 @@ const overForm = ({
   }
 }
 
-const ownScreen: Open = (runtime) => overForm(openOwnScreen(runtime, TASK, K))
+const ownScreen: Open = (runtime, catalog) =>
+  overForm(
+    openOwnScreen(
+      runtime,
+      catalog.objects.find(({ id }) => id === task.id)!,
+      K
+    )
+  )
 const ownNewScreen: Open = (runtime, catalog) =>
   overForm(
     openOwnNewScreen(
@@ -131,7 +138,7 @@ const overHost =
             {
               adapter: {
                 openCard: vi.fn(),
-                openList: vi.fn(),
+                list: vi.fn(),
                 newCard: () => undefined,
                 useExitGuard: () => {},
               },
