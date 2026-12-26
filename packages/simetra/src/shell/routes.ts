@@ -157,16 +157,19 @@ export function entityListRoute(
         },
         [navigate, router, here]
       )
-      return createElement(RecordsOver, { entity, here }, (current) =>
-        createElement(ListHost, {
-          object: entity.ref,
-          page: true,
-          ...options,
-          search,
-          onSearch,
-          current,
-        })
-      )
+      return createElement(RecordsOver, {
+        entity,
+        here,
+        list: (current) =>
+          createElement(ListHost, {
+            object: entity.ref,
+            page: true,
+            ...options,
+            search,
+            onSearch,
+            current,
+          }),
+      })
     },
     ssr: true as const,
     staticData: { simetraList: entity.id, simetraObject: entity.ref },

@@ -53,7 +53,7 @@ const fits = (width: number) =>
   !window.matchMedia(`(max-width: ${width - 0.02}px)`).matches
 
 /**
- * The list of a route (`children`) and the record open over it or beside it. The
+ * The list of a route (`list`) and the record open over it or beside it. The
  * record stands in the state of the history entry, so the address stays that of
  * the list.
  */
@@ -62,9 +62,9 @@ export function RecordsOver(props: {
   /** The path of the list route. */
   here: string
   /** The list; `current` — the key of the open record. */
-  children(this: void, current: string | undefined): ReactNode
+  list(this: void, current: string | undefined): ReactNode
 }): ReactElement {
-  const { entity, here, children } = props
+  const { entity, here } = props
   const router = useRouter()
   const outer = useNavigation()
   useStillPage(entity.ref)
@@ -72,8 +72,8 @@ export function RecordsOver(props: {
     const { entry, catalog } = entryOf(entity)
     return catalog.presentationById.get(entry.id)?.openMode
   }, [entity])
-  const list = useMemo<NavigationAdapter>(() => {
-    return {
+  const list = useMemo<NavigationAdapter>(
+    () => ({
       ...outer,
       openCard(object, key, options) {
         const page = options?.page === true
@@ -104,8 +104,9 @@ export function RecordsOver(props: {
           } satisfies RecordOver,
         } as never)
       },
-    }
-  }, [entity, here, outer, router, declared])
+    }),
+    [entity, here, outer, router, declared]
+  )
   // Сервер стану історії не знає: перший кадр сторінки має бути його розміткою.
   const isHydrated = useHydrated()
   const opened = useRouterState({
@@ -121,7 +122,7 @@ export function RecordsOver(props: {
   return createElement(
     Fragment,
     null,
-    createElement(NavigationProvider, { adapter: list }, children(key)),
+    createElement(NavigationProvider, { adapter: list }, props.list(key)),
     key === undefined
       ? null
       : createElement(RecordWindow, {

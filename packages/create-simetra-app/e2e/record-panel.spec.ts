@@ -53,12 +53,15 @@ test("a contract opens in a panel beside the live list: search, another row, F5 
     await page.waitForSelector("html[data-hydrated]")
 
     const row = (id: string) => page.locator(`[data-row-key="${id}"]`)
+    // Середина рядка вже під панеллю: натискають видиму частину
+    const press = (id: string) =>
+      row(id).click({ position: { x: 60, y: 12 }, timeout: 10_000 })
     const panel = page.getByRole("dialog", { name: "Contracts" })
     const question = page.getByRole("alertdialog")
     const description = panel.getByRole("textbox", { name: "description" })
-    const search = page.getByRole("searchbox")
+    const search = page.getByRole("textbox", { name: "Search" })
 
-    await row(first).click()
+    await press(first)
     await expect(description).toHaveValue(`A ${tag} 1`)
     await expect
       .poll(() => panel.boundingBox())
@@ -72,10 +75,10 @@ test("a contract opens in a panel beside the live list: search, another row, F5 
     await expect(description).toHaveValue("Typed")
     await expect(question).toHaveCount(0)
 
-    await row(second).click()
+    await press(second)
     await question.getByRole("button", { name: "Stay" }).click()
     await expect(description).toHaveValue("Typed")
-    await row(second).click()
+    await press(second)
     await question.getByRole("button", { name: "Leave" }).click()
     await expect(description).toHaveValue(`A ${tag} 2`)
     await expect(row(second).getByRole("row")).toHaveAttribute(
