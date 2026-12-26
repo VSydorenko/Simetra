@@ -163,7 +163,7 @@ async function open(options: Parameters<typeof opened>[0] = {}) {
         )
     )
   /** Відкриває «…» рядка й тисне пункт; дія йде, коли меню вже зникло. */
-  const run = async (name: string, row: number) => {
+  const lineAct = async (name: string, row: number) => {
     act(
       () =>
         void fireEvent.click(
@@ -179,7 +179,7 @@ async function open(options: Parameters<typeof opened>[0] = {}) {
     rows,
     at,
     press,
-    run,
+    lineAct,
     enter,
     keys: () => rows().map((row) => row.dataset.lineKey),
     /** Що стоїть у клітинці: у полі чи в показі. */
@@ -274,11 +274,11 @@ describe("таблиця рядків — введення", () => {
     o.enter(1, "comment", "mine")
     type(o, "title", "header")
     o.enter(0, "comment", "neighbour")
-    await o.run("lineUp", 2)
+    await o.lineAct("lineUp", 2)
     expect(o.keys()).toEqual([a, c, b])
     // Той самий елемент: набране в полі, але ще не віддане, живе в ньому.
     expect(o.at(2, "comment")).toBe(field)
-    await o.run("removeLine", 0)
+    await o.lineAct("removeLine", 0)
     expect(o.keys()).toEqual([c, b])
     expect(o.shown("comment")).toEqual(["new", "mine"])
     expect(o.at(1, "comment")).toBe(field)
@@ -310,10 +310,10 @@ describe("таблиця рядків — введення", () => {
     expect(await closed(1)).toEqual([])
     expect(await closed(2)).toEqual(["lineDown"])
     expect(o.shown("qty")).toEqual(["1", "2", "3"])
-    await o.run("lineDown", 0)
-    await o.run("lineDown", 1)
+    await o.lineAct("lineDown", 0)
+    await o.lineAct("lineDown", 1)
     expect(o.shown("qty")).toEqual(["2", "3", "1"])
-    await o.run("removeLine", 1)
+    await o.lineAct("removeLine", 1)
     await save(o)
     expect(o.server.lines()).toMatchObject([{ qty: 2 }, { qty: 1 }])
   })
@@ -1230,13 +1230,13 @@ describe("таблиця рядків — фокус після дії", () => {
   it("видалений рядок: меню наступного, інакше попереднього, інакше «Додати»", async () => {
     const o = await open()
     for (const qty of ["1", "2", "3"]) o.add(qty)
-    await o.run("removeLine", 1)
+    await o.lineAct("removeLine", 1)
     expect(o.shown("qty")).toEqual(["1", "3"])
     expect(focused()).toBe("1.more")
-    await o.run("removeLine", 1)
+    await o.lineAct("removeLine", 1)
     expect(o.shown("qty")).toEqual(["1"])
     expect(focused()).toBe("0.more")
-    await o.run("removeLine", 0)
+    await o.lineAct("removeLine", 0)
     expect(o.rows()).toEqual([])
     expect(focused()).toBe("addLine")
   })
@@ -1244,7 +1244,7 @@ describe("таблиця рядків — фокус після дії", () => {
   it("пересунутий рядок: його ж меню, і Enter відкриває його знову", async () => {
     const o = await open()
     for (const qty of ["1", "2", "3"]) o.add(qty)
-    await o.run("lineDown", 0)
+    await o.lineAct("lineDown", 0)
     expect(o.shown("qty")).toEqual(["2", "1", "3"])
     expect(focused()).toBe("1.more")
     await pressEnter()
@@ -1311,6 +1311,9 @@ describe("таблиця рядків — фокус під час збереж�
     await answer(o)
     expect(o.stage()).toBe("new")
     expect(o.shown("qty")).toEqual(["1", "2"])
+    // Після відмови меню знову відкривається на своєму рядку.
+    await o.lineAct("removeLine", 0)
+    expect(o.shown("qty")).toEqual(["2"])
   })
 
   it("людина пішла в шапку: після відмови фокус лишається там", async () => {
@@ -1374,23 +1377,23 @@ describe("таблиця рядків — диктор", () => {
     o.press("addLine")
     o.press("addLine")
     told("Added line 3")
-    await o.run("lineUp", 2)
+    await o.lineAct("lineUp", 2)
     told("Moved, now line 2")
-    await o.run("lineDown", 0)
+    await o.lineAct("lineDown", 0)
     told("Moved, now line 2")
-    await o.run("removeLine", 2)
+    await o.lineAct("removeLine", 2)
     told("Removed line 3")
   })
 
   it("однакове підряд — новий вузол, а набір у клітинці його не міняє", async () => {
     const o = await open()
     for (const qty of ["1", "2", "3"]) o.add(qty)
-    await o.run("removeLine", 0)
+    await o.lineAct("removeLine", 0)
     const first = said(o)!
     expect(first.textContent).toBe("Removed line 1")
     o.enter(0, "qty", "9")
     expect(said(o)).toBe(first)
-    await o.run("removeLine", 0)
+    await o.lineAct("removeLine", 0)
     expect(said(o)!.textContent).toBe("Removed line 1")
     expect(said(o)).not.toBe(first)
   })

@@ -39,7 +39,13 @@ import {
 } from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
-import { Menu } from "../primitives/menu"
+import {
+  MenuButton,
+  MenuList,
+  useMenuHandle,
+  type MenuHandle,
+  type MenuItem,
+} from "../primitives/menu"
 import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
@@ -126,9 +132,6 @@ interface LineActs {
     value: unknown,
     error?: CommandError
   ): void
-  /** Moves the line one place up (`-1`) or down (`1`). */
-  move(rowId: string, by: -1 | 1): void
-  remove(rowId: string): void
 }
 
 interface LineProps {
@@ -140,7 +143,6 @@ interface LineProps {
   line: DraftLine
   /** The place on the screen, from 1; it never goes to the server. */
   place: number
-  last: boolean
   errors: FormSection["lineErrors"][string] | undefined
   blocked: boolean
   rowScope: RowScope | null | undefined
@@ -149,6 +151,8 @@ interface LineProps {
   /** The targets of the references by column. */
   targets: Readonly<Record<string, HostTarget | undefined>>
   acts: LineActs
+  /** The menu with the actions of a line, one for the table. */
+  menu: MenuHandle
   /** How the line differs from the one on the server, in a conflict. */
   mark: LineMark | undefined
   titles: ColumnTitles
@@ -172,7 +176,7 @@ const sameLine = (before: LineProps, after: LineProps) =>
   )
 
 const Line = memo(function Line(props: LineProps): ReactElement {
-  const { section, headingId, columns, editable, line, place, last } = props
+  const { section, headingId, columns, editable, line, place, menu } = props
   const { errors, blocked, rowScope, header, targets, acts, mark, titles } =
     props
   const { required } = props
@@ -267,27 +271,10 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         : createElement(
             "div",
             { className: "simetra-card__line-actions" },
-            createElement(Menu, {
+            createElement(MenuButton, {
+              handle: menu,
+              of: line.key,
               label: `${message("lines.actions")} ${place}`,
-              items: [
-                {
-                  id: "lineUp",
-                  label: message("action.lineUp"),
-                  disabled: place === 1,
-                  onSelect: () => acts.move(line.key, -1),
-                },
-                {
-                  id: "lineDown",
-                  label: message("action.lineDown"),
-                  disabled: last,
-                  onSelect: () => acts.move(line.key, 1),
-                },
-                {
-                  id: "removeLine",
-                  label: message("action.removeLine"),
-                  onSelect: () => acts.remove(line.key),
-                },
-              ],
             })
           )
     )
@@ -434,7 +421,14 @@ export function LinesTable(props: {
     turn: number
   }>()
 
-  const acts = useMemo<LineActs & { add(): void }>(() => {
+  const acts = useMemo<
+    LineActs & {
+      add(): void
+      /** Moves the line one place up (`-1`) or down (`1`). */
+      move(rowId: string, by: -1 | 1): void
+      remove(rowId: string): void
+    }
+  >(() => {
     const edit = (one: LineEditOf) =>
       now.current.change([{ section: now.current.name, ...one }])
     const done = (what: MessageKey, line: number, spot: Spot | "added") => {
@@ -492,6 +486,31 @@ export function LinesTable(props: {
     // Рядок додано: форма навколо картки цим Enter не відправляється.
     event.preventDefault()
     acts.add()
+  }
+
+  const menu = useMenuHandle()
+  const actionsOf = (rowId: string): readonly MenuItem[] => {
+    const at = lines.findIndex(({ key }) => key === rowId)
+    if (at === -1) return []
+    return [
+      {
+        id: "lineUp",
+        label: message("action.lineUp"),
+        disabled: at === 0,
+        onSelect: () => acts.move(rowId, -1),
+      },
+      {
+        id: "lineDown",
+        label: message("action.lineDown"),
+        disabled: at === lines.length - 1,
+        onSelect: () => acts.move(rowId, 1),
+      },
+      {
+        id: "removeLine",
+        label: message("action.removeLine"),
+        onSelect: () => acts.remove(rowId),
+      },
+    ]
   }
 
   const foot = [
@@ -589,7 +608,7 @@ export function LinesTable(props: {
           editable,
           line,
           place: index + 1,
-          last: index === lines.length - 1,
+          menu,
           errors: lineErrors[line.key],
           mark: marks?.get(line.key),
           titles,
@@ -603,7 +622,10 @@ export function LinesTable(props: {
           acts,
         })
       )
-    )
+    ),
+    blocked === undefined
+      ? createElement(MenuList, { handle: menu, itemsOf: actionsOf })
+      : null
   )
 }
 
