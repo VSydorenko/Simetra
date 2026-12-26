@@ -714,7 +714,10 @@ class SnapshotBuilder {
     if (def.compositeIndexes === true) {
       this.addCompositeIndexes(
         main,
-        (data as { indexes: CompositeIndexes }).indexes,
+        [
+          ...(def.standardIndexes?.(data) ?? []),
+          ...(data as { indexes: CompositeIndexes }).indexes,
+        ],
         named,
         columnsOf,
         scope

@@ -47,19 +47,16 @@ async function enter(
     typed?: string,
   ])[]
 ) {
-  // Перша частина дати — ліворуч: у вузькому полі середина припадає на час
-  await page
-    .getByRole("textbox", { name: "date" })
-    .click({ position: { x: 14, y: 15 } })
-  await page.keyboard.type("12252026")
-  await page.keyboard.press("Tab")
-  await page.keyboard.type("0900AM")
+  await page.getByRole("textbox", { name: "date" }).fill("2026-12-25 09:00")
   for (const [i, [product, quantity, typed = product]] of lines.entries()) {
     await page.locator('[data-do="addLine"]').click()
     // Доступна назва поля рядка — назва колонки й номер рядка
     const field = page.getByRole("combobox", { name: `Product ${i + 1}` })
     await field.fill(typed)
-    await page.getByRole("option", { name: product, exact: true }).click()
+    // Знайдений за кодом варіант каже й код
+    await page
+      .getByRole("option", { name: new RegExp(`^${product}(?: Code: .+)?$`) })
+      .click()
     await expect(field).toHaveValue(product)
     await page
       .getByRole("textbox", { name: `Quantity ${i + 1}` })

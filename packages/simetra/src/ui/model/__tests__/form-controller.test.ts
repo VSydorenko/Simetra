@@ -423,7 +423,7 @@ describe("дії згоди", () => {
     ],
     [
       "рядок не редагований",
-      { editable: false, fieldWritable: () => "needs-refresh" },
+      { editable: false, fieldWritable: () => "stale-row" },
     ],
   ])("перенесення недоступне: %s", async (_, patch) => {
     const { reader, form } = await conflicted()

@@ -18,7 +18,7 @@ import {
 } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
-import { isSamePath, recordOver } from "./navigation"
+import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
 import { RecordsOver } from "./record-window"
 
 declare module "@tanstack/react-router" {
@@ -61,6 +61,19 @@ export interface EntityListRouteOptions {
   include?: readonly string[]
 }
 
+// Адреса — чужий вхід: текст, що не є ключем, до читання не доходить.
+const KEY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+// На сторінці, а не у `validateSearch`: роутер кладе її відповідь поверх сирих
+// параметрів, тож відкинуте дійшло б до форми.
+const newRecordSearch = ({
+  folder,
+  parent,
+}: Record<string, unknown>): NewRecordSearch => ({
+  ...(folder === true ? { folder } : {}),
+  ...(typeof parent === "string" && KEY.test(parent) ? { parent } : {}),
+})
+
 /** Частина адреси, якою володіє список; решта параметрів — застосунку. */
 const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
   ...(sort === undefined ? {} : { sort }),
@@ -73,8 +86,9 @@ const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
  * the searched text in the page address (`filter`, `sort`, `q`), a loader that preloads the list view
  * (narrowed to `selectedScope` of the router context), the `ListHost`
  * component, `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec §6). A row
- * of an object with `presentation.openMode: "window"` opens in a window over the
- * list, on a wide screen and without `Ctrl` or `Cmd`. Use it as
+ * of an object with `presentation.openMode` `"window"` or `"panel"` opens in a
+ * window over the list or in a panel beside it, on a wide screen and without
+ * `Ctrl` or `Cmd`. Use it as
  * `createFileRoute("/clients/")(entityListRoute(Client))`.
  */
 export function entityListRoute(
@@ -132,6 +146,8 @@ export function entityListRoute(
           // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
           if (!isSamePath(router.latestLocation.pathname, here))
             return settled()
+          const isOver =
+            recordOver(router.latestLocation.state, entity.ref) !== undefined
           await navigate({
             to: ".",
             search: (all: ListSearch) => ({
@@ -142,29 +158,31 @@ export function entityListRoute(
               q: undefined,
               ...change(listSearch(all)),
             }),
-            // Пауза пошуку може скінчитись, коли запис уже відкрито у вікні:
-            // нова адреса без стану закрила б його. Вікно лишається, тож це не
-            // вихід, і сторож картки не питає.
+            // Поруч із відкритим записом список живий: нова адреса без стану
+            // закрила б його. Запис лишається, тож це не вихід, і сторож картки
+            // не питає; а новий запис історії «Назад» проходив би, не
+            // закриваючи запису.
             state: true,
-            ignoreBlocker:
-              recordOver(router.latestLocation.state, entity.ref) !== undefined,
-            replace,
+            ignoreBlocker: isOver,
+            replace: replace || isOver,
           } as never)
           return settled()
         },
         [navigate, router, here]
       )
-      return createElement(
-        RecordsOver,
-        { entity, here },
-        createElement(ListHost, {
-          object: entity.ref,
-          page: true,
-          ...options,
-          search,
-          onSearch,
-        })
-      )
+      return createElement(RecordsOver, {
+        entity,
+        here,
+        list: (current) =>
+          createElement(ListHost, {
+            object: entity.ref,
+            page: true,
+            ...options,
+            search,
+            onSearch,
+            current,
+          }),
+      })
     },
     ssr: true as const,
     staticData: { simetraList: entity.id, simetraObject: entity.ref },
@@ -223,14 +241,19 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * An application without this route offers no creation of the object. Needs the
  * card route of the object: a saved record opens there. Use it as
  * `createFileRoute("/clients/new")(entityNewRoute(Client))`. The lines of the
- * tabular sections are entered in the same form and saved with the record.
+ * tabular sections are entered in the same form and saved with the record. For
+ * a catalog with folders the address says what is created: `folder=true` — a
+ * folder, `parent` — the key of the folder it goes into. Anything else there
+ * means nothing.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
   entryOf(entity)
   const object = entity.ref
   return {
-    component: (): ReactElement =>
-      createElement(NewCardHost, { object, page: true }),
+    component: function EntityNew(): ReactElement {
+      const { folder, parent } = newRecordSearch(useSearch({ strict: false }))
+      return createElement(NewCardHost, { object, page: true, folder, parent })
+    },
     ssr: true as const,
     staticData: { simetraNew: entity.id, simetraObject: object },
   }

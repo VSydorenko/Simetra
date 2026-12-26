@@ -584,11 +584,38 @@ test("the shown page is in view in a long list of open pages, and a finger close
     await openMenu(page)
     const close = region.locator('[data-action="remove-record"]').nth(1)
     const box = (await close.boundingBox())!
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(40)
+    // Меню ще їде, тож різниця країв має похибку дробу
+    expect(Math.min(box.width, box.height)).toBeCloseTo(40, 2)
     // У край кнопки: посилання поруч дотику не перехоплює
     await close.tap({ position: { x: 2, y: box.height / 2 } })
     await expect(region.locator("a")).toHaveCount(9)
     await expect(page).toHaveURL(`${app.origin}/clients/${keys[0]!}`)
+  } finally {
+    await context.close()
+  }
+})
+
+test("a record that is not there and one of another user say the same, with the way to the list on a wide screen", async ({
+  app,
+  browser,
+}) => {
+  const [foreign] = await app.query<{ id: string }>(
+    "SELECT id FROM app.client WHERE owner_id = $1 LIMIT 1",
+    [app.users.a.id]
+  )
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    for (const id of [foreign!.id, crypto.randomUUID()]) {
+      await page.goto(`${app.origin}/clients/${id}`)
+      const card = page.locator('[data-region="card"]')
+      await expect(card.locator('[data-region="card-status"]')).toHaveText(
+        "This record is unavailable: it was deleted or you have no access to it"
+      )
+      await expect(card.locator("input")).toHaveCount(0)
+      await card.getByRole("button", { name: "To list" }).click()
+      await expect(page).toHaveURL(`${app.origin}/clients`)
+    }
   } finally {
     await context.close()
   }

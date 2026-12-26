@@ -401,3 +401,35 @@ describe("focus", () => {
     expect(row("w-1/g-2").contains(document.activeElement)).toBe(true)
   })
 })
+
+describe("вузький рядок", () => {
+  const places = (narrow?: ResultTableProps["narrow"]) => {
+    const { container } = render(
+      createElement(
+        MessagesProvider,
+        { locale: "en" },
+        createElement(
+          NavigationProvider,
+          { adapter: nav() },
+          createElement(ResultTable, { ...register, narrow })
+        )
+      )
+    )
+    return [...container.querySelectorAll('[role="row"]')].map((row) =>
+      [...row.children].map((cell) => cell.getAttribute("data-narrow"))
+    )
+  }
+
+  it("назва й число — перша лінія, решта — друга, порожнє — ніде", () => {
+    expect(places({ lead: "period", value: "qty" })).toEqual([
+      ["lead", "rest", "value"],
+      ["lead", "rest", "value"],
+      ["lead", "none", "value"],
+    ])
+  })
+
+  it("без оголошення таблиця гортається, як досі", () => {
+    expect(new Set(places().flat())).toEqual(new Set([null]))
+    expect(document.querySelector("[data-narrow]")).toBeNull()
+  })
+})

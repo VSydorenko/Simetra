@@ -39,7 +39,9 @@ test("a goods issue offers the contracts of its client, and a contract is create
   }
   const clientA = `Buyer ${tag} A`
   const clientB = `Buyer ${tag} B`
-  const a = await create("Client", { description: clientA })
+  // Вигаданий код: вісім цифр, яких засів не має
+  const edrpou = String(Math.floor(Math.random() * 1e7) + 10_000_000)
+  const a = await create("Client", { description: clientA, edrpou })
   const b = await create("Client", { description: clientB })
   const a1 = `Deal ${tag} 1`
   const a2 = `Deal ${tag} 2`
@@ -86,7 +88,11 @@ test("a goods issue offers the contracts of its client, and a contract is create
     await open("goods-issues/new")
     await offered([a1, a2, b1])
 
-    await choose(client, clientA)
+    // Клієнта знаходить і частина його коду ЄДРПОУ: рядок каже, за чим
+    await client.fill(edrpou.slice(1))
+    await expect(matches).toHaveText([`${clientA}EDRPOU code: ${edrpou}`])
+    await matches.click()
+    await expect(client).toHaveValue(clientA)
     await offered([a1, a2])
     await choose(contract, a2)
 

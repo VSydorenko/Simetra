@@ -315,9 +315,28 @@ const T5_PATTERNS = [
     message:
       "t5.relative-model: a relative path into a model folder. Rule: the rest of src/ui takes the form modules through their package entry, a relative path embeds a second copy of them. Fix: import from simetra/ui/model (the metamodel is simetra/model).",
   },
+  {
+    // Відносний шлях увів би бібліотеку календаря в `dist/ui/index`, і вона
+    // стала б потрібна кожному застосунку.
+    regex: "^(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?ui/)?calendar(?:/|$)",
+    message:
+      "t5.relative-calendar: a relative path into src/ui/calendar. Rule: the calendar is the entry simetra/ui/calendar the application gives, so simetra/ui never needs its library. Fix: take it from useCalendarSource of src/ui/catalog.ts.",
+  },
   { regex: `^${MCP_RELATIVE}`, message: MCP_MESSAGE },
   { regex: `^${AGENT_OAUTH_RELATIVE}`, message: AGENT_OAUTH_MESSAGE },
 ]
+
+// Вхід `simetra/ui/calendar`: єдине місце, де є бібліотека календаря.
+const UI_CALENDAR_IMPORTS = [
+  "react",
+  "react-aria-components",
+  "@internationalized/date",
+  "simetra/ui",
+]
+const UI_CALENDAR_PATTERN = {
+  regex: `^(?!\\./(?!(?:.*/)?\\.\\.(?:/|$))|(?:${UI_CALENDAR_IMPORTS.join("|")})$)`,
+  message: `t5.calendar-import: this module is not on the import list of src/ui/calendar. Rule: src/ui/calendar imports only ./… and ${UI_CALENDAR_IMPORTS.join(", ")}. Fix: pass what the calendar needs through CalendarProps; the field that opens it stands in src/ui/fields.`,
+}
 
 // Хости складають примітиви, а не навпаки (ADR-0196).
 const UI_PRIMITIVE_PATTERN = {
@@ -484,6 +503,16 @@ export const purityConfigs = [
           paths: [UI_MODEL_WRITER_PATH],
           patterns: [UI_MODEL_IMPORT_PATTERN],
         },
+      ],
+    },
+  },
+  {
+    files: PURITY_FILES("ui/calendar"),
+    ignores: PURITY_IGNORES,
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [UI_CALENDAR_PATTERN] },
       ],
     },
   },

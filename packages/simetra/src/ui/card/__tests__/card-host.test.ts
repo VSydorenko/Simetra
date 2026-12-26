@@ -10,7 +10,7 @@ import {
 } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog, SourceAdapter } from "simetra/model"
-import { writerOf } from "simetra/data"
+import { cardReader, writerOf, type CardReader } from "simetra/data"
 import {
   DataRuntimeProvider,
   useRow,
@@ -19,6 +19,7 @@ import {
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
+import { catalogIndex } from "../../../model/runtime/mapping"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
@@ -71,7 +72,7 @@ import {
   settleFocus,
 } from "../../__tests__/dialog.support"
 import { installStyles } from "../../__tests__/stylesheet"
-import { CardHost } from "../card-host"
+import { CardHost, cardQuery } from "../card-host"
 import { useFormProbe, type FormProbe } from "./form-probe"
 
 // Картка тестується над справжнім рантаймом T4: читання — адаптером
@@ -955,18 +956,25 @@ describe("картка — запис", () => {
   })
 
   it("введене, якого форма не прийняла, не зникає мовчки: картка каже про це до наступного прийнятого", async () => {
-    const o = await opened()
+    let reader: CardReader | undefined
+    const o = await opened({
+      before: async (runtime) => {
+        reader = cardReader(runtime, { object: TASK, id: K })
+      },
+    })
     const lost = () =>
       o.c.querySelector('[data-status="status"] [data-hint="input-lost"]')
         ?.textContent ?? null
     type(o.c, "title", "mine")
     expect(lost()).toBeNull()
-    act(() => {
-      // Ядро вже чекає перечитування, а нового кадру ще немає: людина пише в
-      // старий.
-      void o.events.refreshNeeded(TASK, K)
+    // Ядро вже знає про новішу версію рядка, а нового кадру ще немає: людина
+    // пише в старий.
+    const release = reader!.subscribe(() => {
+      if (reader!.getSnapshot().writable !== "stale-row") return
+      release()
       fireEvent.change(input(o.c, "notes")!, { target: { value: "typed" } })
     })
+    await act(() => o.events.rowStale(TASK, K))
     expect(lost()).toBe(text("state.inputLost"))
     expect(input(o.c, "title")?.value).toBe("mine")
     // Поле, яке чернетка вже тримає, приймає правку й тепер.
@@ -1611,7 +1619,7 @@ describe("картка — закриття, сховування, несумі�
     expect(drafts.flatMap((d) => [...d.edited])).toEqual([])
   })
 
-  it("removed скидає чернетку: «Рядок недоступний», без значень", async () => {
+  it("removed скидає чернетку: «Запис недоступний», без значень", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
     const before = o.frames.length
@@ -1620,9 +1628,45 @@ describe("картка — закриття, сховування, несумі�
     await flush()
     expect(o.frames.slice(before).every((f) => !f.includes("mine"))).toBe(true)
     expect(o.blocks[blocked]).toBe(false)
-    expect(status(o.c)).toBe(text("state.removed"))
+    expect(status(o.c)).toBe(text("card.unavailable"))
     expect(o.c.querySelector("[data-field-slot]")).toBeNull()
     expect(button(o.c, "action.save")).toBeUndefined()
+  })
+
+  it("запису немає: до читання — скелетон, після — слова й «До списку», також без сторінки", async () => {
+    const { gate, adapter } = gated()
+    const o = await opened({
+      adapter,
+      before: async (_, fake) => {
+        gate.held = true
+        fake.remove(TASK, K)
+      },
+    })
+    expect(o.c.querySelector('[data-loading="card"]')).not.toBeNull()
+    expect(status(o.c)).not.toBe(text("card.unavailable"))
+    act(() => gate.open())
+    await flush()
+    expect(status(o.c)).toBe(text("card.unavailable"))
+    // Перечитування нічого не міняє: кнопка з фокусом лишається.
+    const back = button(o.c, "action.openList")!
+    back.focus()
+    gate.held = true
+    act(() => {
+      // Той самий вигляд, що й у картки: перечитати його може й інший читач.
+      cardReader(o.runtime, {
+        ...{ object: TASK, id: K },
+        ...cardQuery(task, catalogIndex(OBJECTS)),
+      }).refresh()
+    })
+    await flush()
+    expect(card(o.c).getAttribute("data-view-state")).toBe("refreshing")
+    expect(status(o.c)).toBe(text("card.unavailable"))
+    expect(document.activeElement).toBe(back)
+    act(() => gate.open())
+    await flush()
+    expect(document.activeElement).toBe(back)
+    click(o.c, "action.openList")
+    expect(o.toList).toHaveBeenCalledExactlyOnceWith(TASK)
   })
 
   it("вбудована картка шляху до списку не дає: вихід каже той, хто її вбудував", async () => {
@@ -2231,7 +2275,7 @@ describe("CardHost — стан, дії й фокус", () => {
     ],
     [
       "removed",
-      "state.removed",
+      "card.unavailable",
       (o) => act(() => o.events.rowRemoved(TASK, K)),
     ],
     // Конфлікт запису поза карткою: власної відмови, а з нею й смуги, немає.
@@ -3033,5 +3077,39 @@ describe("CardHost — сторож виходу", () => {
     const guard = guardOf(o)
     act(() => o.unmount())
     expect(guard.inApp(vi.fn(), "link")).toBe("leave")
+  })
+})
+
+describe("текст із переносами рядка", () => {
+  const TITLE = "one\r\ntwo"
+  // Мішані переноси: імпорт склеїв тексти з різних систем.
+  const NOTES = "a\r\nb\nc\rd"
+  const broken = async () => {
+    const o = await opened()
+    await foreignChange(o, { title: TITLE, notes: NOTES })
+    expect(input(o.c, "title")!.tagName).toBe("TEXTAREA")
+    return o
+  }
+
+  it("правка іншої частини лишає кожен перенос, яким він був", async () => {
+    const o = await broken()
+    type(o.c, "title", "one\ntwo!")
+    type(o.c, "notes", "a\nb\nc\nd!")
+    click(o.c, "action.save")
+    await flush()
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({
+      title: `${TITLE}!`,
+      notes: `${NOTES}!`,
+    })
+  })
+
+  it("не торкнуте поле не йде на сервер; правка туди й назад дає рівно початкове", async () => {
+    const o = await broken()
+    type(o.c, "notes", "a\nb\nc\ndx")
+    type(o.c, "notes", "a\nb\nc\nd")
+    click(o.c, "action.save")
+    await flush()
+    expect(runs(o).map(({ values }) => values)).toEqual([{ notes: NOTES }])
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: TITLE })
   })
 })

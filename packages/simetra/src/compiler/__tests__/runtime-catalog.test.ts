@@ -121,6 +121,13 @@ const bulletinValues = (): Layer => ({
             type: "String",
             length: 50,
           },
+          {
+            id: uuid(7308),
+            name: "pieces",
+            physicalName: "pieces",
+            type: "Integer",
+            total: true,
+          },
         ],
       },
     ],
@@ -430,6 +437,20 @@ describe("buildRuntimeCatalog", () => {
     }
     walk(client, "$")
     expect(described).toEqual([])
+  })
+
+  // Проєкція клієнта лічить поля поіменно: без імені смуга підсумку мовчки зникла б.
+  it("total: the mark of a section attribute reaches both catalogs", () => {
+    const totals = (c: RuntimeCatalog | ClientCatalog) =>
+      c.objects
+        .find((o) => o.name === "Bulletin")!
+        .tabularSections.find((s) => s.name === "marks")!
+        .attributes.filter((a) => "total" in a)
+        .map((a) => [a.name, a.total])
+    expect(totals(catalog)).toEqual([["pieces", true]])
+    expect(totals(buildClientCatalog(catalog, model))).toEqual([
+      ["pieces", true],
+    ])
   })
 
   // `required` — «обов'язкова при вставці»; `notNull` — факт колонки. NOT NULL

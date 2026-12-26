@@ -113,10 +113,17 @@ test("the keyboard alone: a record, an unsaved edit, a document by its short num
     await page.keyboard.press("Escape")
 
     await ask(page, tag)
-    await expect(lines(page, "records")).toHaveCount(0)
+    // Частина назви знаходить запис і в палітрі, а не лише у списку
+    await expect(lines(page, "records")).toHaveText([`${NAME}Product`])
     const inProducts = lines(page, "lists").first()
     await expect(inProducts).toContainText(`Search for «${tag}» in the list`)
     await expect(inProducts).toContainText("Products")
+    await expect(async () => {
+      await page.keyboard.press("ArrowDown")
+      await expect(inProducts).toHaveAttribute("data-highlighted", "", {
+        timeout: 200,
+      })
+    }).toPass()
     await page.keyboard.press("Enter")
     await question.getByRole("button", { name: "Leave" }).press("Enter")
     await expect(page).toHaveURL(new RegExp(`/products\\?q=.*${tag}`))
@@ -176,9 +183,10 @@ test("without the right to read documents: no section, no «Create», no request
     await expect(lines(page, "lists").first()).toBeVisible()
     await expect(lines(page, "sections")).toHaveCount(0)
     await expect(lines(page, "commands")).toHaveCount(0)
-    await expect.poll(async () => (await log.flush(), log.calls.length)).toBe(1)
+    // Збігів за індексом немає, тож за першою хвилею йде скан
+    await expect.poll(async () => (await log.flush(), log.calls.length)).toBe(2)
     const idOf = (ref: string) => index.byRef.get(ref)!.id
-    const asked = log.calls[0]!.objects
+    const asked = log.calls.flatMap(({ objects }) => objects)
     expect(asked).toContain(idOf("Catalog.Client"))
     expect(asked).not.toContain(idOf("Document.GoodsReceipt"))
     expect(asked).not.toContain(idOf("Document.GoodsIssue"))
@@ -232,3 +240,46 @@ for (const width of [1280, 390])
       await context.close()
     }
   })
+
+test("the key of the search is one line inside the field; a long hint gives way", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients", "b")
+  try {
+    const hint = page.locator(".simetra-frame-search__text")
+    const measured = () =>
+      page.locator(".simetra-frame-search").evaluate((field) => {
+        const key = field.querySelector("kbd")!
+        const words = field.querySelector("span")!
+        const text = document.createRange()
+        text.selectNodeContents(key)
+        const [outer, inner] = [field, key].map((one) =>
+          one.getBoundingClientRect()
+        )
+        return {
+          lines: text.getClientRects().length,
+          cut: words.scrollWidth > words.clientWidth,
+          inside:
+            inner!.top >= outer!.top &&
+            inner!.bottom <= outer!.bottom &&
+            inner!.right <= outer!.right,
+        }
+      })
+    const own = (await hint.textContent())!
+    // 1001 — найвужче вікно, у якому поле ще має слова
+    for (const width of [1280, 1001])
+      for (const text of [own, "Знайти або виконати", own.repeat(4)]) {
+        await page.setViewportSize({ width, height: 844 })
+        await hint.evaluate((node, next) => (node.textContent = next), text)
+        expect(await measured(), `${width}: ${text}`).toEqual({
+          lines: 1,
+          // Підказка платформи обома мовами вміщується цілою
+          cut: text.length > 40,
+          inside: true,
+        })
+      }
+  } finally {
+    await context.close()
+  }
+})

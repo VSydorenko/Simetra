@@ -15,8 +15,11 @@ import {
   type OrderBy,
 } from "simetra/model"
 import type { FieldColumn } from "../fields/columns"
+import {
+  searchConditions,
+  type SearchFields,
+} from "../fields/search-conditions"
 import { fieldKind, type FieldKind } from "simetra/ui/model"
-import { searchConditions, type SearchFields } from "./list-search"
 
 /*
  * Адреса списку ↔ запит читання (спека моделі інтерфейсу §5.5): чисті функції
@@ -248,6 +251,8 @@ export function readListAddress(
     fixed?: readonly Filter[]
     /** The order of the read without a sort in the address. */
     usual?: OrderBy
+    /** The order as it is read; by default the given one. */
+    asRead?: (order: OrderBy) => OrderBy
     /** The key of the object, the last field of any order. */
     keyName?: string
     /** What the object is searched by; without it `q` is not in force. */
@@ -255,9 +260,10 @@ export function readListAddress(
   }
 ): ListAddress {
   const { timezone, fixed = [], usual = [], keyName = "" } = options
+  const { asRead = (order: OrderBy) => order } = options
   // Незмінні умови не судимо за полями: вони можуть називати й не колонки.
   const fitsIn = (orderBy: OrderBy) => (own: readonly Filter[]) =>
-    filterFitsPages({ and: [...fixed, ...own] }, orderBy, keyName)
+    filterFitsPages({ and: [...fixed, ...own] }, asRead(orderBy), keyName)
   const dropped: string[] = []
   const filter = new Map<string, ListCondition>()
   const conditions: Filter[] = []

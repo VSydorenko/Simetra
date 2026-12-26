@@ -73,6 +73,31 @@ export function shownColumns(
   ].filter((column) => column !== undefined)
 }
 
+/**
+ * The two lines of a row on a phone: the first dimension and the resource, the
+ * rest under them. `undefined` — a second resource or too many columns: without
+ * their titles the values would say nothing, so the table scrolls.
+ */
+export function narrowRow(
+  register: CatalogEntryRegister,
+  columns: readonly CatalogEntryAttribute[]
+): { readonly lead: string; readonly value: string } | undefined {
+  const role = new Map(register.fields.map(({ id, role }) => [id, role]))
+  const of = (one: (typeof ROLES)[number]) =>
+    columns.filter(({ id }) => id !== undefined && role.get(id) === one)
+  const [lead] = of("dimension")
+  const [value, second] = of("resource")
+  return lead === undefined ||
+    value === undefined ||
+    second !== undefined ||
+    columns.length > NARROW_COLUMNS_MAX
+    ? undefined
+    : { lead: lead.name, value: value.name }
+}
+
+/** Дві колонки першої лінії й три під ними: стільки вміщує телефон. */
+const NARROW_COLUMNS_MAX = 5
+
 /** The `include` of the read: the references whose targets the catalog knows. */
 export const shownRefs = (
   columns: readonly CatalogEntryAttribute[],

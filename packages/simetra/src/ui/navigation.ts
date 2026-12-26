@@ -48,6 +48,14 @@ export interface OpenCardOptions {
   still?(): boolean
 }
 
+/** What a new record of a hierarchical catalog opens with. */
+export interface NewCardOptions {
+  /** A folder, not an item; the kind of a saved record never changes. */
+  readonly folder?: boolean | undefined
+  /** The key of the folder it goes into. */
+  readonly parent?: string | undefined
+}
+
 /**
  * Шов між T5 і маршрутизатором: T5 не знає TanStack Router, адаптер дає T6.
  * `object` — логічне ім'я об'єкта, `key` — ключ рядка.
@@ -62,7 +70,7 @@ export interface NavigationAdapter {
    * What opens the card of a new record of `object`; `undefined` — the
    * application has no such route, so no host offers to create one.
    */
-  newCard(object: string): (() => void) | undefined
+  newCard(object: string, options?: NewCardOptions): (() => void) | undefined
   /**
    * What opens the list of `object`, with the address the person left it with;
    * `undefined` — the application has no such route, so no host offers it.

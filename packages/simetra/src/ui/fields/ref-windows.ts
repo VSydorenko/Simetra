@@ -9,6 +9,7 @@ import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
 import { NewCardWindow } from "../card/new-card-window"
 import { useCreateOffer } from "../list/create-button"
 import { PickWindow } from "../list/pick-window"
+import { namesFolder } from "../folder"
 import { useTexts } from "../messages"
 import { ComboboxActions, type ComboboxAction } from "../primitives/combobox"
 import { useNewRecordScope } from "../selected-scope"
@@ -82,13 +83,15 @@ export function RefActions({
   from: number
 }): ReactElement {
   const { message } = useTexts()
+  const folder = namesFolder(attribute, entry)
   const offer = useCreateOffer(
     `${entry.kind}.${entry.name}`,
     entry,
-    sharedScope(attribute, entry, rowScope)
+    sharedScope(attribute, entry, rowScope),
+    { folder }
   )
   const name = text.trim()
-  const create = message("action.create")
+  const create = message(folder ? "action.createFolder" : "action.create")
   return createElement(ComboboxActions, {
     from,
     items: [
@@ -176,6 +179,7 @@ export function RefWindows(
           below + 2 > MAX_WINDOWS
             ? undefined
             : (text) => onOpened({ pick, create: text }),
+        folder: namesFolder(attribute, entry),
         scope,
         onClose,
       },

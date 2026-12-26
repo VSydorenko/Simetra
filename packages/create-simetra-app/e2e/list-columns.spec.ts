@@ -40,7 +40,7 @@ test("the chosen columns are there after a reload, from the first paint", async 
 
     // Відкрити картку одразу після зміни: він не губиться й без паузи
     await page.getByRole("button", { name: "Columns", exact: true }).click()
-    await form.getByRole("switch", { name: "Code" }).click()
+    await form.getByRole("switch", { name: "Code", exact: true }).click()
     chosen.push("Code")
     await expect.poll(() => headers(page)).toEqual(chosen)
     await page.keyboard.press("Escape")

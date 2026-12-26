@@ -39,7 +39,7 @@ function mount(start: PeriodSelection, extra: Partial<PeriodPickerProps> = {}) {
     createElement(MessagesProvider, { locale: "en" }, createElement(Host))
   )
   const inputs = () => [
-    ...c.querySelectorAll<HTMLInputElement>("input[type=date]"),
+    ...c.querySelectorAll<HTMLInputElement>(".simetra-date input"),
   ]
   const type = (i: number, value: string) =>
     act(() => void fireEvent.change(inputs()[i]!, { target: { value } }))
@@ -118,12 +118,8 @@ describe("PeriodPicker: dates", () => {
   })
 
   it("an unfinished date is not an empty one: it is refused with words", () => {
-    const { c, given, inputs, type, leave } = mount(JANUARY)
-    // Недописану дату браузер віддає порожньою; jsdom такого стану не має.
-    Object.defineProperty(inputs()[0]!, "validity", {
-      value: { badInput: true },
-    })
-    type(0, "")
+    const { c, given, type, leave } = mount(JANUARY)
+    type(0, "2026-01-")
     leave(0)
     expect(given).not.toHaveBeenCalled()
     expect(c.textContent).toContain(en["value.dateUnfinished"])
@@ -147,14 +143,11 @@ describe("PeriodPicker: dates", () => {
     type(0, "2026-03-01")
     leave(0)
     expect(error()).toBe(en["value.periodReversed"])
-    Object.defineProperty(inputs()[1]!, "validity", {
-      value: { badInput: true },
-    })
-    type(1, "")
+    type(1, "2026-02-")
     leave(1)
     expect(error()).toBe("")
     const reason = c.querySelector(
-      `[id="${inputs()[1]!.getAttribute("aria-describedby")}"]`
+      `[id="${inputs()[1]!.getAttribute("aria-describedby")!.split(" ")[0]}"]`
     )
     expect(reason?.textContent).toBe(en["value.dateUnfinished"])
     expect(given).not.toHaveBeenCalled()
@@ -186,7 +179,9 @@ describe("PeriodPicker: dates", () => {
     const { container } = render(
       createElement(MessagesProvider, { locale: "en" }, createElement(Host))
     )
-    const input = container.querySelector<HTMLInputElement>("input[type=date]")!
+    const input = container.querySelector<HTMLInputElement>(
+      ".simetra-date input"
+    )!
     act(() => void fireEvent.change(input, { target: { value: "2026-01-10" } }))
     act(() => startTransition(() => move()))
     expect(input.value).toBe("2026-01-10")

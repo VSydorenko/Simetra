@@ -52,6 +52,8 @@ export declare namespace Catalogs {
     createdAt: string
     /** Updated at */
     updatedAt: string
+    /** EDRPOU code */
+    edrpou: string | null
     /** Status */
     status: Enumerations_ClientStatus | null
     /** Country */
@@ -267,6 +269,10 @@ export declare namespace Catalogs {
     description: string
     /** Deletion mark */
     deletionMark: boolean
+    /** Parent item */
+    parent: string | null
+    /** Is folder */
+    isFolder: boolean
     /** Predefined name */
     predefinedName: string | null
     /** Version */

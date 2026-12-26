@@ -67,6 +67,7 @@ import { HostStatus } from "../primitives/host-status"
 import { Notice, stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
+import { isFolder } from "../folder"
 import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
@@ -74,7 +75,8 @@ import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
 import { CardMenu } from "./mark-deletion"
 import { QuestionDialog } from "./question-dialog"
-import { leftTab, takeFocus } from "./focus-handover"
+import { takeFocus } from "./focus-handover"
+import { useOpenTab } from "./open-tab"
 import {
   FormBody,
   firstTab,
@@ -88,8 +90,15 @@ import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import { useRelatedLists, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
-import { RecordHeading, RecordMarks, useSingularTitles } from "./record-heading"
-import { SectionBox, SectionTable, ReadLine } from "./section-frame"
+import { RecordHeading, RecordMarks, useObjectTitles } from "./record-heading"
+import {
+  NoLines,
+  SectionBox,
+  SectionTable,
+  ReadLine,
+  useColumnTitles,
+  useTotalsFoot,
+} from "./section-frame"
 import {
   PostingNote,
   canBePosted,
@@ -438,6 +447,9 @@ function isTooLarge(
   )
 }
 
+/** Прочитані рядки ніхто не вводив, тож відмов клітинок у них немає. */
+const NO_LINE_ERRORS: FormSection["lineErrors"] = {}
+
 function Section(props: {
   object: string
   section: CatalogEntrySection
@@ -456,7 +468,11 @@ function Section(props: {
     () => namedColumns(section, props.columns),
     [section, props.columns]
   )
-  const lines = linesInOrder(section, data?.lines)
+  // Сталий перелік: суми під рядками рахує лише нове читання.
+  const read = data?.lines
+  const lines = useMemo(() => linesInOrder(section, read), [section, read])
+  const titles = useColumnTitles(object, section, columns)
+  const foot = useTotalsFoot(lines, NO_LINE_ERRORS, columns, titles)
   const targetOf = useLineTargets(columns, lines)
   // Таблиця показує причину, а не неповні рядки.
   if (unread !== undefined) {
@@ -479,7 +495,14 @@ function Section(props: {
     { object, section, headingId, alone },
     createElement(
       SectionTable,
-      { object, section, headingId, columns },
+      {
+        ...{ object, section, headingId, columns },
+        // Доки рядки читаються, «немає» було б неправдою.
+        foot:
+          data?.complete === true && lines.length === 0
+            ? [createElement(NoLines, { key: "empty" })]
+            : foot,
+      },
       ...lines.map((line) =>
         createElement(ReadLine, {
           key: line.key,
@@ -712,10 +735,20 @@ function itemsOf({
   if (card.row === undefined) return []
   // `removed` — стан рядка, а не чернетки: її `purged` ділить із винятком
   // безпеки, чию дію дає смуга стану. Лишається тільки піти до списку.
-  if (card.row.state === "removed") return []
+  if (isGone(card)) return []
   const { items }: CardStateEntry = CARD_STATES[draft.state]
   return acts.acknowledge === undefined ? items : [...items, "acknowledge"]
 }
+
+/**
+ * The record is not there: deleted or not readable, which the server does not
+ * tell apart, and the card does not either.
+ */
+// Перечитування (`refreshing`) відповіді не скасовує: перше читання — `loading`.
+const isGone = ({ row, status, isStale }: UseRowResult): boolean =>
+  row === undefined
+    ? (status === "ready" || status === "refreshing") && !isStale
+    : row.state === "removed"
 
 /** Whether the menu «…» stands on the card: the same states as the buttons. */
 const offersMenu = ({
@@ -820,13 +853,15 @@ function Status(
   const unreadKey = draft.serverRead ? undefined : state.unreadKey
   const key = isNew(draft)
     ? newRecordKey(draft)
-    : row === undefined
-      ? undefined
-      : (unreadKey ??
-        (draft.state === "saving"
-          ? ACTION_TEXTS[draft.action ?? "save"]
-          : null) ??
-        stateMessageKey(state.label ?? row.state))
+    : isGone(card)
+      ? "card.unavailable"
+      : row === undefined
+        ? undefined
+        : (unreadKey ??
+          (draft.state === "saving"
+            ? ACTION_TEXTS[draft.action ?? "save"]
+            : null) ??
+          stateMessageKey(state.label ?? row.state))
   const place = useRefusalPlace(props.object, entry, refusal)
   const shortage = useShortage(refusal, props.rowScope)
   // Причину каже смуга відмови: назва стану поруч повторила б її.
@@ -840,7 +875,9 @@ function Status(
   // поруч із діями: смуга на мить зсунула б форму. Про конфлікт власного запису
   // каже смуга його відмови.
   const tone =
-    draft.storeAhead || row?.state === "hidden" || row?.state === "removed"
+    draft.storeAhead ||
+    row?.state === "hidden" ||
+    (!isNew(draft) && isGone(card))
       ? "warning"
       : key === "state.conflict" && refusal === undefined
         ? stateTone("conflict")
@@ -865,7 +902,7 @@ function Status(
           : card.error,
         status:
           card.status === "refreshing" &&
-          (row?.state === "hidden" || unreadKey !== undefined)
+          (row?.state === "hidden" || unreadKey !== undefined || isGone(card))
             ? "ready"
             : card.status,
       } as const)
@@ -971,27 +1008,6 @@ function useRefusalFocus(
   return () => {
     asked.current = true
   }
-}
-
-/**
- * The open tab of the card. A field of a closed one takes no focus, so what has
- * to follow the opening runs in the frame that shows the tab.
- */
-function useOpenTab(initial: string | undefined) {
-  const [open, setOpen] = useState(initial ?? MAIN_TAB)
-  const next = useRef<() => void>(undefined)
-  // Перед іншими ефектами картки: вони й просять відкрити вкладку.
-  useLayoutEffect(() => {
-    const then = next.current
-    next.current = undefined
-    then?.()
-  })
-  const show = (tab: string, then: () => void) => {
-    if (tab === open) return then()
-    next.current = then
-    setOpen(tab)
-  }
-  return { open, setOpen, show }
 }
 
 /**
@@ -1160,13 +1176,13 @@ export function CardScreen(props: {
   )
   // Кореня скоупу без ключа ще немає, тож і його скоуп невідомий.
   const rowScope = rowScopeOf(entry, id ?? "", draft.values)
-  const layout = useFormLayout(
-    entry,
-    fields,
-    useRelatedLists(entry, rowScope, creating)
-  )
+  const ownRoot = useRef<HTMLDivElement | null>(null)
+  const root = props.place ?? ownRoot
+  const { open, setOpen, show, choose } = useOpenTab(object, id, root)
+  const lists = useRelatedLists(entry, rowScope, creating, open)
+  const folder = isFolder(entry, draft.values)
+  const layout = useFormLayout(entry, fields, lists.has, folder)
   const places = useMemo(() => placesOf(layout), [layout])
-  const { open, setOpen, show } = useOpenTab(leftTab(object, id))
   const registers = useMovementRegisters(object)
   // «Основного» новий запис може ще не мати: тоді відкрито першу вкладку, і вона
   // лишається відкритою, коли після збереження воно з'явиться.
@@ -1197,6 +1213,7 @@ export function CardScreen(props: {
   const { message, title } = useTexts()
   const headingId = useId()
   const row = card.row
+  const gone = !creating && isGone(card)
   const shown = draft.shown
   const withFields =
     shown !== undefined ||
@@ -1268,10 +1285,8 @@ export function CardScreen(props: {
       ? undefined
       : fields.find(({ name }) => fieldErrors[name] === error)
 
-  const ownRoot = useRef<HTMLDivElement | null>(null)
-  const root = props.place ?? ownRoot
   useHeldLayout(root)
-  const related = useRelatedTabs({ object, id, rowScope }, root)
+  const related = useRelatedTabs({ object, id, rowScope }, root, lists.waits)
   // Чиста картка перехід уже відпустила: введене тепер зникло б без питання.
   useBlockedInput(root, leaving)
   useLayoutEffect(() => {
@@ -1289,7 +1304,7 @@ export function CardScreen(props: {
     show
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
-  const objectTitle = useSingularTitles()(entry)
+  const objectTitle = useObjectTitles()(entry, folder)
   // Лише з `shown`: рядок закритого вигляду дав би значення.
   const titleOf = useRecordTitle()
   const name = creating ? message("card.new") : titleOf(shown, entry)
@@ -1319,7 +1334,7 @@ export function CardScreen(props: {
       "data-stage": creating ? draft.stage : undefined,
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
-    props.page ? createElement(BackToList, { object }) : null,
+    props.page || gone ? createElement(BackToList, { object, gone }) : null,
     createElement(RecordHeading, {
       id: headingId,
       over: objectTitle,
@@ -1396,7 +1411,7 @@ export function CardScreen(props: {
           layout,
           open,
           marks,
-          onOpen: setOpen,
+          onOpen: choose,
           movements: withMovements
             ? createElement(Movements, { registers, object, id, draft })
             : null,

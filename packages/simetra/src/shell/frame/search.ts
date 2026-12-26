@@ -19,6 +19,7 @@ import {
   type PaletteObject,
 } from "simetra/ui"
 import { findRoute } from "../navigation"
+import { RECORD_PANEL } from "../record-window"
 import type { Frame } from "./define"
 import { useSections, type Section, type SectionObject } from "./hooks"
 import { usePaletteRecords, type PaletteRecord } from "./records"
@@ -49,8 +50,9 @@ export function FrameCreate({ frame }: { frame: Frame }): ReactElement {
 }
 
 // Вікно чи питання вже веде розмову: друге поверх нього її перебило б. Закрите
-// рідне вікно лишається в розмітці.
-const OPEN_DIALOG = '[role="dialog"], [role="alertdialog"], dialog[open]'
+// рідне вікно лишається в розмітці. Панель запису розмови не веде: сторінка
+// поруч із нею жива, а кнопку пошуку вона закриває.
+const OPEN_DIALOG = `[role="dialog"]:not(${RECORD_PANEL}), [role="alertdialog"], dialog[open]`
 
 /** The search of the bar: its button, `Ctrl K` and the palette. */
 export function FrameSearch({ frame }: { frame: Frame }): ReactElement {

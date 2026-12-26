@@ -21,6 +21,7 @@ function go(
   options: {
     to: string
     params?: Record<string, string>
+    search?: NewRecordSearch
     state?: ListBehind
     replace?: boolean
   }
@@ -41,6 +42,12 @@ export function findRoute(
   })
 }
 
+/** The address of a new record: what kind it is and the folder it goes into. */
+export interface NewRecordSearch {
+  folder?: true
+  parent?: string
+}
+
 /**
  * Адреса списку, з якого відкрито картку, — у записі історії самої картки:
  * перезавантаження її не губить, а дві вкладки одна одній не заважають.
@@ -50,16 +57,17 @@ interface ListBehind {
 }
 
 /**
- * Запис, відкритий у вікні над своїм списком, — теж у стані запису історії:
- * адреса лишається адресою списку, «Назад» закриває вікно, F5 його лишає. Стан
- * несе лише об'єкт і ключ: значення звідти показали б чужі дані.
+ * Запис, відкритий у вікні чи панелі свого списку, — теж у стані запису історії:
+ * адреса лишається адресою списку, «Назад» закриває запис, F5 його лишає. Стан
+ * несе об'єкт, ключ і адресу списку (`from`), над якою запис відкрито: значення
+ * звідти показали б чужі дані.
  */
 export interface RecordOver {
-  simetraRecord?: { object: string; key: string }
+  simetraRecord?: { object: string; key: string; from?: string }
 }
 
 /**
- * Ключ запису `object`, відкритого у вікні. Стан судиться як чужий вхід: його
+ * Ключ запису `object`, відкритого над списком. Стан судиться як чужий вхід: його
  * могла лишити інша версія застосунку чи інший список.
  */
 export function recordOver(state: object, object: string): string | undefined {
@@ -70,6 +78,10 @@ export function recordOver(state: object, object: string): string | undefined {
     ? key
     : undefined
 }
+
+/** Адреса списку, над якою відкрито запис; її лише порівнюють. */
+export const openedFrom = (state: object): unknown =>
+  (state as { simetraRecord?: { from?: unknown } }).simetraRecord?.from
 
 /**
  * Одна форма шляху: адресу роутер тримає розкодованою, а шлях маршруту — ні, і
@@ -224,7 +236,7 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
           if (router.latestLocation === from && still()) go(router, to)
         })
     },
-    newCard(object) {
+    newCard(object, { folder, parent } = {}) {
       const route = findRoute(router, "simetraNew", object)
       if (route === undefined) return undefined
       if (findRoute(router, "simetraCard", object) === undefined)
@@ -234,7 +246,15 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
             "Add a route with entityCardRoute of the object, or remove the one with entityNewRoute. (shell.card-route-missing)"
         )
       return () =>
-        go(router, { to: route.fullPath, state: listBehind(router, object) })
+        go(router, {
+          to: route.fullPath,
+          // Без попередніх параметрів: вони інакше зробили б групою й елемент.
+          search: {
+            ...(folder === true ? { folder } : {}),
+            ...(parent === undefined ? {} : { parent }),
+          },
+          state: listBehind(router, object),
+        })
     },
     list(object) {
       const route = findRoute(router, "simetraList", object)

@@ -98,7 +98,8 @@
           "precision": 15,
           "scale": 3,
           "required": true,
-          "positive": true
+          "positive": true,
+          "total": true
         }
       ]
     }

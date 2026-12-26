@@ -337,3 +337,40 @@ it("без форми — поля й таблиці в порядку ката�
     tabs: [],
   })
 })
+
+it("a folder has the standard fields alone, in the order of the form and in one run", () => {
+  const standard = (name: string) =>
+    catalogEntryAttribute({
+      ...{ name, column: name, id: `${entry.id}#${name}` },
+    })
+  const mixed = {
+    ...entry,
+    attributes: [...entry.attributes, standard("code"), standard("parent")],
+  }
+  const of = (name: string): CatalogFormElement => ({
+    ...{ type: "field", attribute: `${entry.id}#${name}`, ...own },
+  })
+  const form = {
+    arrangement: "tabs",
+    threshold: 4,
+    elements: [
+      a,
+      titled(30, "Main", of("parent"), b, text(50)),
+      tabs([31, "More", of("code"), goods, related(40)]),
+      notes,
+      related(41),
+    ],
+  } as const
+  const folder = (declared: typeof form | undefined, shows = ALL) =>
+    said(
+      formLayout(
+        mixed,
+        declared && { ...declared, elements: [...declared.elements] },
+        shows,
+        ALL,
+        true
+      )
+    )
+  expect(folder(form)).toEqual({ main: "parent code", tabs: [] })
+  expect(folder(undefined)).toEqual({ main: "code parent", tabs: [] })
+})

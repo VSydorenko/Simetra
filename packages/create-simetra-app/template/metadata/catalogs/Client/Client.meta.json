@@ -11,7 +11,21 @@
     "en": "Clients"
   },
   "ownership": ["owner"],
+  "search": {
+    "fields": ["description", "code", "edrpou"]
+  },
   "attributes": [
+    {
+      "id": "ca46fbbd-c36c-467d-985b-e393e3db50fc",
+      "name": "edrpou",
+      "physicalName": "edrpou",
+      "title": {
+        "uk": "Код ЄДРПОУ",
+        "en": "EDRPOU code"
+      },
+      "type": "String",
+      "length": 10
+    },
     {
       "id": "bda63294-385a-4f49-85ff-abfb1a778952",
       "name": "status",
@@ -115,6 +129,10 @@
             {
               "type": "field",
               "attribute": "description"
+            },
+            {
+              "type": "field",
+              "attribute": "edrpou"
             },
             {
               "type": "field",

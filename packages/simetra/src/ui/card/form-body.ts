@@ -27,24 +27,41 @@ export const MAIN_TAB = "main"
 /** The tab of the platform with the movements of a document. */
 export const MOVEMENTS_TAB = "movements"
 
-/** The objects of the related lists the form names, each once. */
-export function relatedObjects(
+/** A related list of the form and the tab it stands on when the card has it. */
+export interface PlacedList extends CatalogRelatedList {
+  readonly tab: string
+}
+
+/** Every related list of the form, wherever it stands. */
+export function relatedLists(
   elements: readonly CatalogFormElement[]
-): readonly string[] {
-  const inside = (list: readonly CatalogFormElement[]): string[] =>
+): readonly PlacedList[] {
+  const inside = (
+    list: readonly CatalogFormElement[],
+    tab?: string
+  ): PlacedList[] =>
     list.flatMap((element) => {
       switch (element.type) {
-        case "relatedList":
-          return [element.object]
+        case "relatedList": {
+          const { id, object, attribute } = element
+          return [{ tab: tab ?? id, object, attribute }]
+        }
         case "group":
-          return inside(element.children)
+          return inside(element.children, tab)
         case "tabs":
-          return element.children.flatMap(({ children }) => inside(children))
+          return element.children.flatMap(({ children }) =>
+            inside(children, tab)
+          )
         default:
           return []
       }
     })
-  return [...new Set(inside(elements))]
+  return elements.flatMap((element) =>
+    // Оголошена вкладка — лише та, що в корені: решту картка малює розділами.
+    element.type === "tabs"
+      ? element.children.flatMap(({ id, children }) => inside(children, id))
+      : inside([element])
+  )
 }
 
 /** The form of an object as this card draws it. */
@@ -53,14 +70,15 @@ export function useFormLayout(
   /** The names of the header fields this card has. */
   fields: readonly { readonly name: string }[],
   /** Whether this card has the related list; stable between frames. */
-  lists: (list: CatalogRelatedList) => boolean
+  lists: (list: CatalogRelatedList) => boolean,
+  folder: boolean
 ): FormLayout {
   const { presentationById } = useCatalogIndex()
   const form = presentationById.get(entry.id)?.form
   return useMemo(() => {
     const shown = new Set(fields.map(({ name }) => name))
-    return formLayout(entry, form, (name) => shown.has(name), lists)
-  }, [entry, form, fields, lists])
+    return formLayout(entry, form, (name) => shown.has(name), lists, folder)
+  }, [entry, form, fields, lists, folder])
 }
 
 /** Where the form puts a field of the header or a tabular section. */

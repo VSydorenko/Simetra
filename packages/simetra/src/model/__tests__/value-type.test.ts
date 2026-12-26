@@ -4,6 +4,7 @@ import {
   LOGICAL_TYPES,
   valueTypeShape,
   refineValueType,
+  sumDecimals,
 } from "../schemas/value-type"
 import {
   attributeSchema,
@@ -26,6 +27,14 @@ function rules(input: unknown): string[] {
 }
 
 const target = { kind: "Catalog", name: "Products" }
+
+/** Код (власний чи Zod) і шлях кожної відмови. */
+const issuesOf = (schema: z.ZodType, input: unknown): unknown[][] =>
+  (schema.safeParse(input).error?.issues ?? []).map((issue) => [
+    issue.code === "custom" ? issue.params?.rule : issue.code,
+    issue.path.join("."),
+  ])
+const UNKNOWN_KEY = [["unrecognized_keys", ""]]
 
 describe("value type rules", () => {
   it("String requires length", () => {
@@ -406,12 +415,67 @@ describe("attribute choice", () => {
       [["attribute.choice-not-allowed", "attributes.0.choice"]],
     ],
   ])("%s", (_, schema, input, expected) => {
+    expect(issuesOf(schema, input)).toEqual(expected)
+  })
+})
+
+describe("attribute total", () => {
+  const section = tabularSectionSchema
+  const inSection = (attribute: object) => ({
+    name: "lines",
+    attributes: [{ name: "a", total: true, ...attribute }],
+  })
+  const wrongType = [["attribute.total-type", "attributes.0.total"]]
+  const own = { name: "a", type: "Integer", total: true }
+
+  it.each<[string, z.ZodType, object, unknown[]]>([
+    ["Integer", section, inSection({ type: "Integer" }), []],
+    ["SmallInt", section, inSection({ type: "SmallInt" }), []],
+    ["BigInt", section, inSection({ type: "BigInt" }), []],
+    ["Numeric", section, inSection({ type: "Numeric" }), []],
+    ["Text", section, inSection({ type: "Text" }), wrongType],
+    ["Boolean", section, inSection({ type: "Boolean" }), wrongType],
+    ["Date", section, inSection({ type: "Date" }), wrongType],
+    [
+      "an array of numbers",
+      section,
+      inSection({ type: "Integer", array: true }),
+      wrongType,
+    ],
+    // Суму має лише колонка рядків: строга схема решти місць ключа не знає.
+    ["a catalog header", catalogAttributeSchema, own, UNKNOWN_KEY],
+    ["a document header", documentAttributeSchema, own, UNKNOWN_KEY],
+    [
+      "a register attribute",
+      registerAttributesSchema,
+      [own],
+      [["unrecognized_keys", "0"]],
+    ],
+    ["a register dimension or resource", registerFieldSchema, own, UNKNOWN_KEY],
+  ])("%s", (_, schema, input, expected) => {
+    expect(issuesOf(schema, input)).toEqual(expected)
+  })
+})
+
+// Реквізит ТЧ має власну схему: спільні перевірки реквізиту не сміють її минути.
+describe("a tabular section attribute keeps the shared checks", () => {
+  it.each<[string, object]>([
+    ["choice.attribute-type", { type: "UUID", choice: { owner: "client" } }],
+    ["type.length-required", { type: "String" }],
+    ["type.unique-ignore-case-type", { type: "Integer", unique: "ignoreCase" }],
+    ["type.bound-type", { type: "Date", positive: true }],
+    [
+      "attribute.personal-data-required",
+      { type: "Text", personalData: true, required: true },
+    ],
+    ["type.max-bytes-type", { type: "Integer", maxBytes: 5 }],
+  ])("%s", (rule, attribute) => {
     expect(
-      (schema.safeParse(input).error?.issues ?? []).map((issue) => [
-        issue.code === "custom" ? issue.params?.rule : issue.code,
-        issue.path.join("."),
-      ])
-    ).toEqual(expected)
+      issuesOf(tabularSectionSchema, {
+        name: "lines",
+        attributes: [{ name: "a", ...attribute }],
+      }).map(([code]) => code)
+    ).toEqual([rule])
   })
 })
 
@@ -699,5 +763,27 @@ describe("attribute value checks", () => {
   it("lookaround and non-capturing groups pass the divergence scan", () => {
     expect(issues({ type: "Text", pattern: "(?:a)(?=b)(?!c)" })).toEqual([])
     expect(issues({ type: "Text", pattern: "\\u0041" })).toEqual([])
+  })
+})
+
+describe("sumDecimals", () => {
+  it.each<[string, (number | string)[], string | undefined]>([
+    ["exact, not a double", ["0.1", "0.2"], "0.3"],
+    ["aligned scales", ["100", "0.001"], "100.001"],
+    ["signs", ["-0.5", "0.25"], "-0.25"],
+    [
+      "JS numbers, an exponent included",
+      [1e21, 1e-7],
+      "1000000000000000000000.0000001",
+    ],
+    ["no values", [], "0"],
+    // Порівняння читає такий текст нулем; сума — ні.
+    ["NaN", ["1", "NaN"], undefined],
+    ["a JS NaN", [1, NaN], undefined],
+    ["an empty text", ["1", ""], undefined],
+    ["only a point", ["1", "."], undefined],
+    ["a text", ["1", "12 pcs"], undefined],
+  ])("%s", (_, values, expected) => {
+    expect(sumDecimals(values)).toBe(expected)
   })
 })

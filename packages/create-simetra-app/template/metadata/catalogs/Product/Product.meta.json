@@ -6,6 +6,7 @@
   "physicalName": "product",
   "kindLabel": "product",
   "scope": "none",
+  "hierarchyType": "FoldersAndItems",
   "title": {
     "uk": "Товари",
     "en": "Products"
@@ -16,6 +17,9 @@
     "singularTitle": {
       "uk": "Товар",
       "en": "Product"
+    },
+    "list": {
+      "columns": ["description", "code", "parent"]
     },
     "openMode": "window"
   }

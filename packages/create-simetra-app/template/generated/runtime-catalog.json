@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "3fc2cecd35b50c27ac0f38ac7c03982a525dd3bde0051569558ea2b96efeab53",
+  "snapshotHash": "32c287e43db0819c5be466fe2b660785b2052be47971fda4d4fb1b4514b519c5",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -510,7 +510,8 @@
       "search": {
         "fields": [
           "description",
-          "code"
+          "code",
+          "edrpou"
         ],
         "mode": "contains"
       },
@@ -616,6 +617,22 @@
           "title": {
             "uk": "Дата оновлення",
             "en": "Updated at"
+          }
+        },
+        {
+          "id": "ca46fbbd-c36c-467d-985b-e393e3db50fc",
+          "name": "edrpou",
+          "column": "edrpou",
+          "pgType": "character varying(10)",
+          "castType": "character varying",
+          "type": "String",
+          "required": false,
+          "maxLength": 10,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Код ЄДРПОУ",
+            "en": "EDRPOU code"
           }
         },
         {
@@ -2897,6 +2914,41 @@
           }
         },
         {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
+          "name": "parent",
+          "column": "parent_id",
+          "pgType": "uuid",
+          "castType": "uuid",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+            "constraint": "product_parent_id_fkey"
+          },
+          "title": {
+            "uk": "Батьківський елемент",
+            "en": "Parent item"
+          }
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder",
+          "name": "isFolder",
+          "column": "is_folder",
+          "pgType": "boolean",
+          "castType": "boolean",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Це група",
+            "en": "Is folder"
+          }
+        },
+        {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
@@ -2954,10 +3006,11 @@
           "right": "update"
         },
         "markDeletion": {
-          "right": "markDeletion"
+          "right": "markDeletion",
+          "subordinates": true
         }
       },
-      "kernelHash": "8885a27edf36e1c72395a10600c8aef9ae4505facbf1a98436c836281d4c3de6",
+      "kernelHash": "5bb8eff61ebbe1a003d592a5c19e7253492563667885f752ec0fe56e37a82d6f",
       "operations": {
         "create": {
           "function": {
@@ -2978,7 +3031,11 @@
             "schema": "app",
             "name": "product_mark_deletion"
           },
-          "context": "markDeletion"
+          "context": "markDeletion",
+          "targets": {
+            "schema": "app",
+            "name": "product_mark_targets"
+          }
         }
       },
       "constraints": [
@@ -3001,6 +3058,16 @@
           "kind": "unique",
           "columns": [
             "code"
+          ]
+        },
+        {
+          "name": "product_parent_id_fkey",
+          "kind": "foreignKey",
+          "columns": [
+            "parent_id"
+          ],
+          "references": [
+            "id"
           ]
         }
       ]
@@ -3604,6 +3671,7 @@
               "required": false,
               "requiredOnPost": true,
               "positive": true,
+              "total": true,
               "precision": 15,
               "scale": 3,
               "insert": true,
@@ -4115,6 +4183,7 @@
               "required": false,
               "requiredOnPost": true,
               "positive": true,
+              "total": true,
               "precision": 15,
               "scale": 3,
               "insert": true,

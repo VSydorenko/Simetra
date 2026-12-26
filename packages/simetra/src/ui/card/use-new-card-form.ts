@@ -3,6 +3,7 @@ import type { CardInput } from "simetra/data"
 import { useWriter, type CardReaders } from "simetra/data/react"
 import { encodeAttributeValue, type CatalogEntry } from "simetra/model"
 import { createFormController } from "simetra/ui/model"
+import { folderValues, isFolder } from "../folder"
 import { postingPorts } from "./posting"
 import type { CardForm } from "./use-card-form"
 
@@ -63,10 +64,14 @@ export function useNewCardForm(input: {
             content
           ),
         // Під чернеткою, а не в ній: правкою людини ці значення не стають.
-        defaults: () => ({
-          ...writer.defaults(object),
-          ...writable(entry, initial ?? {}),
-        }),
+        defaults() {
+          const given = writable(entry, initial ?? {})
+          const usual = writer.defaults(object)
+          return {
+            ...(isFolder(entry, given) ? folderValues(entry, usual) : usual),
+            ...given,
+          }
+        },
       },
     })
   )

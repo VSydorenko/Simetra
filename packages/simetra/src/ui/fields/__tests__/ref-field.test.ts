@@ -896,6 +896,108 @@ describe("RefField — reads", () => {
   })
 })
 
+describe("RefField — a match in any part", () => {
+  const SEARCHED = client({
+    ...UNSCOPED,
+    search: { fields: ["title"], mode: "contains" },
+  })
+  const kinds = (o: Mounted) =>
+    o
+      .reads()
+      .slice(1)
+      .map((where) => /contains|startsWith/.exec(JSON.stringify(where))?.[0])
+
+  it("the starts stand first and are shown before the scan is answered", async () => {
+    vi.useFakeTimers()
+    const o = await mount({
+      target: SEARCHED,
+      seed: [
+        [1, "Bolt M8"],
+        [2, "Big bolt"],
+        [3, "Nut"],
+      ],
+    })
+    await open(o)
+    o.fake.mode = "manual"
+    await type(o, "bolt")
+    await pause()
+    const deliver = async () => {
+      await act(async () => o.fake.deliverAll())
+      await flush()
+    }
+    await deliver()
+    expect(offered()).toEqual(["Bolt M8"])
+    expect(status()).toBe("Loading…")
+    await deliver()
+    expect(offered()).toEqual(["Bolt M8", "Big bolt"])
+    expect(status()).toBe("")
+  })
+
+  it("a failed re-read of the starts takes nothing away", async () => {
+    vi.useFakeTimers()
+    const o = await mount({
+      target: SEARCHED,
+      seed: [
+        [1, "Bolt M8"],
+        [2, "Big bolt"],
+      ],
+    })
+    await type(o, "bolt")
+    await pause()
+    expect(offered()).toEqual(["Bolt M8", "Big bolt"])
+    o.fake.mode = "manual"
+    await pause(70_000)
+    const failed = o.fake.log.length
+    await act(async () => {
+      for (;;)
+        try {
+          o.fake.take().fail("command.timeout")
+        } catch {
+          return
+        }
+    })
+    await flush()
+    expect(failed).toBeGreaterThan(3)
+    expect(offered()).toEqual(["Bolt M8", "Big bolt"])
+  })
+
+  it("a failed scan leaves the starts and says they are not all", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ target: SEARCHED })
+    await open(o)
+    o.fake.mode = "manual"
+    await type(o, "Al")
+    await pause()
+    await act(async () => o.fake.take().answer())
+    await flush()
+    await act(async () => o.fake.take().fail("command.timeout"))
+    await flush()
+    expect(offered()).toEqual(["Alpha", "Alto"])
+    expect(status()).toBe(en["ref.part"])
+  })
+
+  it.each([
+    // Один знак перебрав би весь скоуп.
+    ["one letter", "A", SEED, ["startsWith"], 2],
+    [
+      "enough starts",
+      "Al",
+      Array.from({ length: 21 }, (_, i): Seed => [i + 1, `Al${10 + i}`]),
+      ["startsWith"],
+      20,
+    ],
+    ["few starts", "Al", SEED, ["startsWith", "contains"], 2],
+  ])("%s: the reads", async (_, text, seed, asked, shown) => {
+    vi.useFakeTimers()
+    const o = await mount({ target: SEARCHED, seed })
+    await open(o)
+    await type(o, text)
+    await pause()
+    expect(kinds(o)).toEqual(asked)
+    expect(offered()).toHaveLength(shown)
+  })
+})
+
 describe("RefField — states of the list", () => {
   it("is named by the label and described by the refusal", async () => {
     const o = await mount({ target: client(UNSCOPED), refused: true })

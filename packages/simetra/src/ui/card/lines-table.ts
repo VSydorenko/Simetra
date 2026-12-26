@@ -53,6 +53,7 @@ import { useReturnFocus } from "../return-focus"
 import { useRefusalPlace } from "./posting"
 import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
+  NoLines,
   SectionBox,
   SectionTable,
   isEmptyValue,
@@ -60,6 +61,7 @@ import {
   columnId,
   requiredId,
   useColumnTitles,
+  useTotalsFoot,
   type ColumnTitles,
   type RequiredColumns,
 } from "./section-frame"
@@ -403,6 +405,7 @@ export function LinesTable(props: {
   )
   const targetOf = useLineTargets(columns, lines)
   const titles = useColumnTitles(object, section, columns)
+  const totals = useTotalsFoot(lines, lineErrors, columns, titles)
   const required = useMemo<RequiredColumns>(
     () =>
       Object.fromEntries(
@@ -608,17 +611,7 @@ export function LinesTable(props: {
   }
 
   const foot = [
-    lines.length > 0
-      ? null
-      : createElement(
-          "p",
-          {
-            key: "empty",
-            "data-hint": "no-lines",
-            className: "simetra-card__section-note",
-          },
-          message("lines.empty")
-        ),
+    lines.length > 0 ? null : createElement(NoLines, { key: "empty" }),
     blocked === undefined
       ? createElement(
           Button,
@@ -632,6 +625,7 @@ export function LinesTable(props: {
           message("action.addLine")
         )
       : null,
+    ...totals,
   ].filter((part) => part !== null)
 
   return createElement(

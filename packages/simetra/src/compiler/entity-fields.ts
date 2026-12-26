@@ -52,6 +52,8 @@ export interface ElementSource extends ValueSource {
   nonNegative?: true
   minValue?: number | string
   maxValue?: number | string
+  /** Екран показує суму колонки під рядками; лише в реквізиту ТЧ. */
+  total?: true
   /** `defaultValue` з метаданих; каталог бере літерал і `empty`. */
   defaultValue?: DefaultValue
   /** `false` прибирає реквізит з каталогу елементів; лише в шапці. */

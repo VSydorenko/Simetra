@@ -1,5 +1,7 @@
+import { Folder } from "lucide-react"
 import {
   createElement,
+  Fragment,
   useCallback,
   useId,
   useLayoutEffect,
@@ -8,6 +10,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactElement,
+  type ReactNode,
   type UIEvent,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
@@ -40,7 +43,8 @@ import {
   useRefsReading,
   type FieldColumn,
 } from "../fields"
-import type { MessageKey } from "simetra/ui/model"
+import { fieldKind, type MessageKey } from "simetra/ui/model"
+import { folderFlag, foldersFirst } from "../folder"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
@@ -127,6 +131,8 @@ export interface ListHostProps {
    * read apart by the list; with `include` given, it shows the key.
    */
   include?: readonly string[]
+  /** The key of the row whose record is open beside the list: it is shown as selected. */
+  current?: string | undefined
 }
 
 /**
@@ -144,12 +150,24 @@ export interface ListPick {
   refusal(this: void, row: RowView): string | undefined
 }
 
+/** The title with «Create» and the filter: one row when no title is on the screen. */
+function Bars(props: {
+  untitled: boolean
+  children?: ReactNode
+}): ReactElement {
+  return props.untitled
+    ? createElement("div", { className: "simetra-list__bars" }, props.children)
+    : createElement(Fragment, null, props.children)
+}
+
 /** «Create» that does not open the route of a new record; internal. */
 export interface ListCreate {
   /** Gets the text that stands in the search now. */
   onCreate(this: void, text: string): void
   /** The scope the record would get, over the selected one. */
   scope?: string | undefined
+  /** It makes a folder. */
+  folder?: boolean | undefined
 }
 
 /** The list stands inside a card, not on a page of its own; internal. */
@@ -212,6 +230,8 @@ export function resolveList(
 ): {
   query: { where?: Filter; orderBy: OrderBy; include?: readonly string[] }
   address: ListAddress
+  /** The order as a person knows it: without the folders before the items. */
+  order: OrderBy
 } {
   const columns = headerColumns(entry)
   const include =
@@ -226,20 +246,42 @@ export function resolveList(
     timezone: options.address?.timezone ?? "UTC",
     fixed,
     usual,
+    asRead: (one) => foldersFirst(entry, one),
     keyName: entry.keyName,
     fields: entry.search,
   })
+  const order = address.orderBy ?? usual
   const [first, ...rest] = [...fixed, ...address.conditions]
   return {
     query: {
       ...(first === undefined
         ? {}
         : { where: rest.length === 0 ? first : { and: [first, ...rest] } }),
-      orderBy: address.orderBy ?? usual,
+      orderBy: foldersFirst(entry, order),
       ...(include.length === 0 ? {} : { include }),
     },
     address,
+    order,
   }
+}
+
+/** The one folder the conditions narrow the list to. */
+function folderOf(
+  entry: CatalogEntry,
+  conditions: readonly (Filter | undefined)[]
+): string | undefined {
+  const parent = standardAttribute(entry, "parent")
+  for (const one of conditions) {
+    if (one === undefined || !("attribute" in one)) continue
+    if (one.attribute !== parent?.name) continue
+    const { op, value } = one
+    const only =
+      op === "in" && Array.isArray(value) && value.length === 1
+        ? (value[0] as unknown)
+        : value
+    if ((op === "eq" || op === "in") && typeof only === "string") return only
+  }
+  return undefined
 }
 
 /**
@@ -299,6 +341,8 @@ export interface ListRowProps {
   lead?: FieldColumn | undefined
   /** The name of the deletion mark, if the object has one. */
   mark?: string | undefined
+  /** The name of the flag of a folder, if the object has one. */
+  folder?: string | undefined
   /** The state flags of the object. */
   flags?: readonly RecordFlag[]
   catalog: CatalogIndex
@@ -379,24 +423,32 @@ export function ListRow(props: ListRowProps): ReactElement {
   }
   const open = (event: { ctrlKey: boolean; metaKey: boolean }) =>
     props.onOpen(row.key, event.ctrlKey || event.metaKey)
+  const flags = props.flags ?? []
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
-  // Вузький рядок показує дві перші колонки. Перелік із тонами — стан запису,
+  const folder = is(props.folder)
+  // Вузький рядок показує три перші колонки. Перелік із тонами — стан запису,
   // тож стоїть праворуч серед ознак; єдина колонка лишається: рядок без назви
-  // нічого не каже. Закреслення несе назва рядка, а коли її серед двох немає —
+  // нічого не каже. Закреслення несе назва рядка, а коли її серед трьох немає —
   // перша: інакше його не було б видно.
   const toned =
     props.columns.length < 2 ? undefined : props.columns.find(hasTones)
-  const visible = props.columns.filter((column) => column !== toned).slice(0, 2)
+  const isFlag = (name: string) =>
+    name === props.mark || flags.some((one) => one.name === name)
+  const [first, second, ...others] = props.columns.filter(
+    (column) => column !== toned
+  )
+  // Третьою ознака не стає: її слово праворуч видно краще, ніж у кінці лінії.
+  const third = others.find(({ name }) => !isFlag(name))
+  const visible = [first, second, third].filter((one) => one !== undefined)
   const bearer = visible.find((column) => column === props.lead) ?? visible[0]
-  const flags = props.flags ?? []
   const lookOf = (name: string): RecordMark | undefined => {
     if (name === props.mark) return is(name) ? DELETION_MARK : undefined
     const flag = flags.find((one) => one.name === name)
     return is(name) ? flag : flag?.without
   }
-  // Стан, якого не каже жодна з двох показаних колонок, стоїть праворуч.
+  // Стан, якого не каже жодна з показаних колонок, стоїть праворуч.
   // Позначений запис проведеним не буває, тож «Не проведено» там зайве.
   const marks = [
     ...(props.mark === undefined ? [] : [props.mark]),
@@ -431,8 +483,6 @@ export function ListRow(props: ListRowProps): ReactElement {
           ),
         ]),
   ]
-  const isFlag = (name: string) =>
-    name === props.mark || flags.some((one) => one.name === name)
   // Звичайний стан місця для ока не займає: «Ні» чує лише диктор.
   const flagText = (name: string) => {
     const look = lookOf(name)
@@ -444,6 +494,13 @@ export function ListRow(props: ListRowProps): ReactElement {
         )
       : createElement(MarkText, look)
   }
+  const isShown = ({ name, attribute }: FieldColumn) =>
+    isUnknownValue(row.values, name) ||
+    // Про такий тип словами каже й порожнє значення.
+    fieldKind(attribute) === "unsupported" ||
+    (isFlag(name) && row.values[name] === false
+      ? lookOf(name) !== undefined
+      : (row.values[name] ?? "") !== "")
   return createElement(
     "div",
     {
@@ -480,14 +537,40 @@ export function ListRow(props: ListRowProps): ReactElement {
           "data-bearer": column === bearer ? "" : undefined,
           // Лінія вузького рядка; решту колонок він ховає.
           "data-line": visible.includes(column)
-            ? visible.indexOf(column) + 1
+            ? column === first
+              ? 1
+              : 2
             : undefined,
+          // Без сусіда крапка між значеннями нічого не ділила б.
+          "data-after":
+            column === third &&
+            second !== undefined &&
+            isShown(second) &&
+            isShown(third)
+              ? ""
+              : undefined,
         },
         marked && column === bearer
           ? createElement(
               "span",
               { className: "simetra-hidden-text" },
               `${message("state.deletionMarked")}: `
+            )
+          : null,
+        folder && column === bearer
+          ? createElement(
+              Fragment,
+              null,
+              createElement(Folder, {
+                size: 16,
+                "aria-hidden": true,
+                className: "simetra-list__folder",
+              }),
+              createElement(
+                "span",
+                { className: "simetra-hidden-text" },
+                `${message("record.folder")}: `
+              )
             )
           : null,
         isFlag(column.name) && typeof row.values[column.name] === "boolean"
@@ -666,7 +749,7 @@ function ListScreen(
       : { q: props.text }
   )
   const search = props.onSearch === undefined ? ownSearch : props.search
-  const { query, address } = useMemo(
+  const { query, address, order } = useMemo(
     () =>
       resolveList(entry, catalog, {
         where: props.where,
@@ -867,7 +950,7 @@ function ListScreen(
     if (now !== null) now.scrollLeft = left.current
   })
 
-  const ordered = known.find(({ name }) => name === query.orderBy[0]?.attribute)
+  const ordered = known.find(({ name }) => name === order[0]?.attribute)
   const sortable = columns.filter(({ attribute }) => fieldOrderable(attribute))
   const lead = leadColumn(entry, columns)
   const contentWidth = rowWidth(columns)
@@ -875,7 +958,7 @@ function ListScreen(
     "div",
     { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
     ...columns.map((column) => {
-      const direction = directionOf(query.orderBy, column.name)
+      const direction = directionOf(order, column.name)
       return createElement(
         "span",
         {
@@ -993,12 +1076,16 @@ function ListScreen(
                 columns,
                 lead,
                 mark,
+                folder: folderFlag(entry)?.name,
                 flags,
                 catalog,
                 refsReading,
                 targetOf,
                 onOpen: pick === undefined ? openCard : pickRow,
-                selected: pick && row.key === pick.current,
+                selected:
+                  pick === undefined
+                    ? row.key === props.current || undefined
+                    : row.key === pick.current,
                 onRemove: view.refresh,
                 outdated: view.isStale,
               }),
@@ -1018,106 +1105,112 @@ function ListScreen(
       ...viewMarkers(view.status, rows),
     },
     createElement(
-      "div",
-      { className: "simetra-list__top" },
+      Bars,
+      { untitled: part?.titled === false },
       createElement(
-        part === undefined ? "h1" : "h2",
-        {
-          id: titleId,
-          className:
-            part?.titled === false
-              ? "simetra-hidden-text"
-              : "simetra-list__title",
-        },
-        objectTitle
+        "div",
+        { className: "simetra-list__top" },
+        createElement(
+          part === undefined ? "h1" : "h2",
+          {
+            id: titleId,
+            className:
+              part?.titled === false
+                ? "simetra-hidden-text"
+                : "simetra-list__title",
+          },
+          objectTitle
+        ),
+        props.page ? createElement(PageTitle, null, objectTitle) : null,
+        createElement(SelectionPanel, {
+          view,
+          problemRows: rows.filter(isProblem).length,
+          isSearched: address.text !== undefined,
+          // Новий ключ — новий вузол живого регіону: диктор каже причину й
+          // удруге, коли натиснуто інший рядок із тією самою.
+          note:
+            refusal === undefined
+              ? created
+              : createElement(
+                  "span",
+                  { key: refused?.at, "data-hint": "not-pickable" },
+                  refusal
+                ),
+        }),
+        create === null
+          ? null
+          : createElement(CreateButton, {
+              object,
+              entry,
+              scope: create?.scope,
+              folder: create?.folder,
+              parent: folderOf(entry, [props.where, ...address.conditions]),
+              onCreate:
+                create && (() => create.onCreate(typedNow.current.trim())),
+            })
       ),
-      props.page ? createElement(PageTitle, null, objectTitle) : null,
-      createElement(SelectionPanel, {
-        view,
-        problemRows: rows.filter(isProblem).length,
-        isSearched: address.text !== undefined,
-        // Новий ключ — новий вузол живого регіону: диктор каже причину й
-        // удруге, коли натиснуто інший рядок із тією самою.
-        note:
-          refusal === undefined
-            ? created
-            : createElement(
-                "span",
-                { key: refused?.at, "data-hint": "not-pickable" },
-                refusal
-              ),
-      }),
-      create === null
-        ? null
-        : createElement(CreateButton, {
-            object,
-            entry,
-            scope: create?.scope,
-            onCreate:
-              create && (() => create.onCreate(typedNow.current.trim())),
-          })
-    ),
-    createElement(FilterBar, {
-      columns: available,
-      known,
-      titleOf,
-      filter: address.filter,
-      rowScope,
-      onFilter,
-      search:
-        entry.search === undefined
-          ? undefined
-          : createElement(SearchField, {
-              text: searchText(search?.q),
-              hint: entry.search.fields
-                .flatMap((name) => {
-                  const column = known.find((one) => one.name === name)
-                  return column === undefined ? [] : [titleOf(column)]
-                })
-                .join(", "),
-              onSearch: onSearchText,
-              typedNow,
-            }),
-      columnsButton: choice.available
-        ? createElement(ColumnsButton, {
-            store: choice.object,
-            available,
-            shown: columns,
-            titleOf,
-            edit: chosen.edit,
-            reasonId,
-            // Вузький список шапки не має: інших ознак ширини тут не треба.
-            isNarrow: () => {
-              const head = grid.current?.querySelector(".simetra-list__head")
-              return head != null && getComputedStyle(head).display === "none"
-            },
-          })
-        : null,
-      order: createElement(OrderLabel, {
-        shown: ordered && {
-          title: titleOf(ordered),
-          direction: directionOf(query.orderBy, ordered.name)!,
-        },
-        needed:
-          ordered !== undefined &&
-          !columns.some(({ name }) => name === ordered.name),
-        columns: sortable.map((column) => ({
-          name: column.name,
-          title: titleOf(column),
-          direction: directionOf(query.orderBy, column.name),
-        })),
-        onSort,
-        onClear:
-          address.sort === undefined
+      createElement(FilterBar, {
+        columns: available,
+        known,
+        titleOf,
+        filter: address.filter,
+        rowScope,
+        onFilter,
+        search:
+          entry.search === undefined
             ? undefined
-            : () =>
-                go((latest) => ({ ...latest, sort: undefined }), {
-                  replace: true,
-                }),
-      }),
-      dropped: address.dropped,
-      onForget: () => go((latest) => latest, { replace: true }),
-    }),
+            : createElement(SearchField, {
+                text: searchText(search?.q),
+                hint: entry.search.fields
+                  .flatMap((name) => {
+                    const column = known.find((one) => one.name === name)
+                    return column === undefined ? [] : [titleOf(column)]
+                  })
+                  .join(", "),
+                onSearch: onSearchText,
+                typedNow,
+              }),
+        columnsButton: choice.available
+          ? createElement(ColumnsButton, {
+              store: choice.object,
+              available,
+              shown: columns,
+              titleOf,
+              edit: chosen.edit,
+              reasonId,
+              // Вузький список шапки не має: інших ознак ширини тут не треба.
+              isNarrow: () => {
+                const head = grid.current?.querySelector(".simetra-list__head")
+                return head != null && getComputedStyle(head).display === "none"
+              },
+            })
+          : null,
+        order: createElement(OrderLabel, {
+          shown: ordered && {
+            title: titleOf(ordered),
+            direction: directionOf(order, ordered.name)!,
+          },
+          needed:
+            ordered !== undefined &&
+            !columns.some(({ name }) => name === ordered.name),
+          columns: sortable.map((column) => ({
+            name: column.name,
+            title: titleOf(column),
+            direction: directionOf(order, column.name),
+          })),
+          onSort,
+          onClear:
+            address.sort === undefined
+              ? undefined
+              : () =>
+                  go((latest) => ({ ...latest, sort: undefined }), {
+                    replace: true,
+                  }),
+        }),
+        dropped: address.dropped,
+        onForget: () => go((latest) => latest, { replace: true }),
+      })
+    ),
     choice.available
       ? createElement(ChoiceNotice, {
           store: choice.object,
