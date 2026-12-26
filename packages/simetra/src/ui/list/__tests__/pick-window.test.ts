@@ -321,10 +321,13 @@ describe("вікно вибору", () => {
     expect(o.create()!.closest("[inert]")).not.toBeNull()
     // Живий регіон стану й «Закрити» — поза міткою, список поза вікном теж.
     expect(o.status().closest("[inert]")).toBeNull()
-    const outside = [...document.querySelectorAll("[inert]")].filter(
-      (one) => !o.c.contains(one) && one.querySelector("[data-row-key]")
-    )
-    expect(outside).toEqual([])
+    const grids = [...document.querySelectorAll('[role="grid"]')]
+    expect(
+      grids.map((one) => [o.c.contains(one), one.closest("[inert]") !== null])
+    ).toEqual([
+      [false, false],
+      [true, true],
+    ])
     // `fireEvent` натискає й під `inert`: рядок мовчить і тоді.
     act(() => void fireEvent.click(o.row(1)))
     act(() => void fireEvent.keyDown(o.row(1), { key: "Enter" }))
