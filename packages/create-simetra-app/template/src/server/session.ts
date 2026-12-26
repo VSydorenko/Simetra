@@ -1,27 +1,27 @@
 import { createServerOnlyFn } from "@tanstack/react-start"
 import { getRequest } from "@tanstack/react-start/server"
-import { verifySession, type AppClaims } from "./auth"
+import { readSession, type PageSession } from "./auth"
 import { journal } from "./journal"
 
 // Усе, що імпортує `auth` і `pg`, не має потрапити в клієнтський граф: корінь
-// кличе `sessionClaims` з `beforeLoad`. Компілятор Start прибирає з клієнтської
+// кличе `pageSession` з `beforeLoad`. Компілятор Start прибирає з клієнтської
 // збірки лише тіло `createServerOnlyFn`, тож експорт лише такої обгортки не тягне
 // за собою `auth` і драйвер.
 
-async function sessionOrNull(request: Request): Promise<AppClaims | null> {
-  const claims = await verifySession(request.headers)
-  if (claims === null || claims.is_anonymous !== false) return null
-  return claims
+async function sessionOrNull(request: Request): Promise<PageSession | null> {
+  const session = await readSession(request.headers)
+  if (session === null || session.claims.is_anonymous !== false) return null
+  return session
 }
 
 /**
  * Читання сесії в процесі (SSR): запит — сама навігація, у якої `Sec-Fetch-Site`
  * законно `none` чи `cross-site` (перехід за посиланням), тож правило
  * походження тут не застосовується. HTTP-шляху до сесії немає: клієнт її не
- * опитує, claims він бере з серверного знімка.
+ * опитує, суб'єкта й ім'я він бере з дегідрованого стану.
  */
-const readSessionClaimsInProcess = createServerOnlyFn(
-  async (request: Request): Promise<AppClaims | null> => {
+const readSessionInProcess = createServerOnlyFn(
+  async (request: Request): Promise<PageSession | null> => {
     try {
       return await sessionOrNull(request)
     } catch (error) {
@@ -31,7 +31,7 @@ const readSessionClaimsInProcess = createServerOnlyFn(
   }
 )
 
-/** Те, що кличе серверна гілка `beforeLoad` кореня: claims поточного запиту. */
-export const sessionClaims = createServerOnlyFn(() =>
-  readSessionClaimsInProcess(getRequest())
+/** Те, що кличе серверна гілка `beforeLoad` кореня: сесія поточного запиту. */
+export const pageSession = createServerOnlyFn(() =>
+  readSessionInProcess(getRequest())
 )

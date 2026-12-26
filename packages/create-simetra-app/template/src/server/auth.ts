@@ -3,6 +3,8 @@ import { betterAuth, type BetterAuthOptions } from "better-auth"
 import { getEndpoints } from "better-auth/api"
 import { anonymous, emailOTP } from "better-auth/plugins"
 import type { Pool } from "pg"
+import type { FrameUser } from "simetra/shell"
+import { sessionUser } from "../session-user"
 import { texts } from "../texts"
 import { getAuthPool } from "./auth-db"
 import {
@@ -297,11 +299,25 @@ type GetSession = (args: {
   headers: Headers
   query?: { disableRefresh: true }
 }) => Promise<{
-  user: { id: string; isAnonymous?: boolean | null }
+  user: {
+    id: string
+    name?: string
+    email?: string
+    isAnonymous?: boolean | null
+  }
 } | null>
 
 /** Claims сесії застосунку; `sub` — UUID користувача нижнім регістром. */
 export type AppClaims = { sub: string; is_anonymous: boolean }
+
+/**
+ * Сесія сторінки. `user` — для рамки й стоїть окремо від claims: ті йдуть у
+ * базу, а їхня схема зайвого поля не відмовить.
+ */
+export interface PageSession {
+  claims: AppClaims
+  user: FrameUser | undefined
+}
 
 /** Options of a session read. */
 export interface VerifySessionOptions {
@@ -316,23 +332,41 @@ export interface VerifySessionOptions {
  * Адаптер сесії → claims (шаблон host-а «Сесія й claims»); `sub` — нижнім
  * регістром.
  */
-export function createVerifySession(getSession: GetSession) {
+export function createReadSession(getSession: GetSession) {
   return async (
     headers: Headers,
     options?: VerifySessionOptions
-  ): Promise<AppClaims | null> => {
+  ): Promise<PageSession | null> => {
     const session = await getSession(
       options?.disableRefresh === true
         ? { headers, query: { disableRefresh: true } }
         : { headers }
     )
     if (session === null) return null
+    const sub = session.user.id.toLowerCase()
     return {
-      sub: session.user.id.toLowerCase(),
-      // Завжди булеве: сесію без claim анонімності сервер відмовляє
-      is_anonymous: session.user.isAnonymous === true,
+      claims: {
+        sub,
+        // Завжди булеве: сесію без claim анонімності сервер відмовляє
+        is_anonymous: session.user.isAnonymous === true,
+      },
+      user: sessionUser(sub, session.user),
     }
   }
+}
+
+/** Лише claims того самого читання: усе, що судить запит, імені не бачить. */
+export function createVerifySession(getSession: GetSession) {
+  const read = createReadSession(getSession)
+  return async (
+    headers: Headers,
+    options?: VerifySessionOptions
+  ): Promise<AppClaims | null> => (await read(headers, options))?.claims ?? null
+}
+
+/** Сесія запиту сторінки: claims і людина одним читанням. */
+export function readSession(headers: Headers): Promise<PageSession | null> {
+  return createReadSession((args) => getAuth().api.getSession(args))(headers)
 }
 
 export function verifySession(

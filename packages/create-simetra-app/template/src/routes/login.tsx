@@ -4,6 +4,7 @@ import { loginMethodsFn } from "../server/login-methods-fn"
 
 export const Route = createFileRoute("/login")({
   loader: () => loginMethodsFn(),
+  staticData: { simetraFrame: false },
   component: function Login() {
     const { host } = Route.useRouteContext()
     const methods = Route.useLoaderData()

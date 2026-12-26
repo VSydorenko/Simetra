@@ -1,6 +1,7 @@
 import { createRouter } from "@tanstack/react-router"
 import { createIsomorphicFn } from "@tanstack/react-start"
 import type { DataSnapshot } from "simetra/data"
+import type { FrameUser } from "simetra/shell"
 import { markHydrated } from "#instrument"
 import { sanitizeMatchErrors } from "./host-errors"
 import {
@@ -17,16 +18,18 @@ import { NotFound } from "./root-view"
 import { routeTree } from "./routeTree.gen"
 import { signalsConfig } from "./server/config"
 import { logRouteError } from "./server/route-error"
-import { sessionClaims } from "./server/session"
+import { pageSession } from "./server/session"
 import { clientSignals } from "./signals-client"
 import { ssrTransport } from "./server/ssr-transport"
 
 // Розрізнення сервер/клієнт — будовою (компілятор Start прибирає чужу гілку з
-// чужої збірки), як і в `sessionClaims`: серверний транспорт у клієнтський
+// чужої збірки), як і в `pageSession`: серверний транспорт у клієнтський
 // пакет не потрапляє.
 const establishSession = createIsomorphicFn()
   .server(async (scope, context: AppRouterContext) => {
-    establishServerSession(scope, context, await sessionClaims(), (claims) =>
+    const session = await pageSession()
+    scope.user = session?.user
+    establishServerSession(scope, context, session?.claims ?? null, (claims) =>
       ssrTransport(claims)
     )
   })
@@ -34,6 +37,13 @@ const establishSession = createIsomorphicFn()
     clientContext(scope, context)
     return Promise.resolve()
   })
+
+// Клієнт прав тут не чекає: їх перечитує звірка гідратації
+const serverRights = createIsomorphicFn()
+  .server((scope: Pick<HostScope, "holder">) =>
+    scope.holder.current()?.preloadRights()
+  )
+  .client(() => undefined)
 
 // Сервер сигналів не збирає (`docs/architecture/host-template.md`
 // «Рантайм даних на сервері й у браузері»): клієнтська гілка — єдине місце,
@@ -59,7 +69,7 @@ const serverSignalsUrl = createIsomorphicFn()
   .server(() => (signalsUrlCache ??= signalsConfig()?.url))
   .client(() => undefined)
 
-/** Що сервер віддає клієнту крім розмітки: знімок рантайму суб'єкта сесії. */
+/** Що сервер віддає клієнту крім розмітки: знімок рантайму суб'єкта сесії й людина. */
 type Json =
   | string
   | number
@@ -71,6 +81,8 @@ type Json =
 /** `data` — знімок T4: за його контрактом це чистий JSON; `null` — сесії чи рантайму немає. */
 interface Dehydrated {
   data: Json
+  /** Поруч зі знімком, а не в ньому: знімок — дані, а це — сесія. */
+  user?: FrameUser
   /** Лише адреса: не змінна збірки, а те, що сервер читає з оточення. */
   signalsUrl?: string
 }
@@ -92,6 +104,14 @@ export function getRouter() {
     markHydrated,
     createSignals: (url) => signalsFactory(scope, url),
     establish: (self, context) => establishSession(self, context),
+    preloadRights: (pathname) => {
+      const [routes] = router.getMatchedRoutes(pathname)
+      return routes.some(
+        ({ options }) => options.staticData?.simetraFrame === false
+      )
+        ? undefined
+        : serverRights(scope)
+    },
   })
 
   const context: AppRouterContext = {
@@ -119,11 +139,12 @@ export function getRouter() {
           runtime === undefined
             ? null
             : (runtime.dehydrate() as unknown as Json),
+        ...(scope.user === undefined ? {} : { user: scope.user }),
         ...(signalsUrl === undefined ? {} : { signalsUrl }),
       }
     },
     hydrate: (dehydrated) => {
-      const { data, signalsUrl } = dehydrated as Dehydrated
+      const { data, user, signalsUrl } = dehydrated as Dehydrated
       // До рантайму й навіть без знімка: вхід з форми теж створює рантайм із сигналами
       if (typeof signalsUrl === "string") scope.signalsUrl = signalsUrl
       if (data === null) return
@@ -138,6 +159,7 @@ export function getRouter() {
         console.error("[simetra] snapshot rejected", error)
         return
       }
+      scope.user = user
       scope.hydrated = true
       context.data = scope.holder
     },

@@ -1,36 +1,19 @@
 /*
- * Тло сторінки, розкладка меню й екранів поза списком і карткою. Лише токени
+ * Тло сторінки й розкладка екранів поза рамкою, списком і карткою. Лише токени
  * теми платформи: колір, розмір і щільність міняються там, а не тут.
  */
 body {
+  margin: 0;
   background: var(--color-canvas);
   color: var(--color-text);
 }
 
-.app-nav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--spacing) * 4);
-  padding: calc(var(--spacing) * 2) var(--spacing-page-x);
-  font-family: var(--font-sans);
-  font-size: var(--text-base);
-  /* Рядок меню з самих посилань: без сталої висоти підміна шрифту зсуває екран */
-  line-height: var(--leading-text);
-}
-
-/* `aria-current` ставить сам роутер. Лінія, а не жирність: рядок не зсувається */
-.app-nav a[aria-current="page"] {
-  color: var(--color-text);
-  text-decoration: none;
-  box-shadow: 0 2px 0 currentColor;
-}
-
-.app-page {
+.app-page,
+.app-home,
+.app-entry {
   display: grid;
   gap: calc(var(--spacing) * 6);
   box-sizing: border-box;
-  max-width: calc(var(--spacing) * 100);
   padding: calc(var(--spacing) * 5) var(--spacing-page-x);
   color: var(--color-text);
   font-family: var(--font-sans);
@@ -38,16 +21,39 @@ body {
   line-height: var(--leading-text);
 }
 
-.app-page form {
+.app-page {
+  max-width: calc(var(--spacing) * 100);
+}
+
+/* Вхід і запрошення: одна колонка посередині вікна, на телефоні — на всю ширину */
+.app-entry {
+  grid-template-columns: minmax(0, calc(var(--spacing) * 90));
+  place-content: center;
+  min-height: 100dvh;
+}
+
+.app-entry form {
   display: grid;
   gap: calc(var(--spacing) * 4);
 }
 
-.app-page h1 {
+.app-page h1,
+.app-home h1,
+.app-entry h1,
+.app-entry h2 {
   margin: 0;
   font-size: var(--text-xl);
 }
 
-.app-page p {
+.app-entry h1 {
+  text-align: center;
+}
+
+.app-entry h2 {
+  font-size: var(--text-lg);
+}
+
+.app-page p,
+.app-entry p {
   margin: 0;
 }

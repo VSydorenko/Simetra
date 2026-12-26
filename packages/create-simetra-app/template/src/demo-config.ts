@@ -1,4 +1,13 @@
-import type { MetadataRef } from "simetra/model"
+import {
+  Book,
+  Globe,
+  Package,
+  PackageMinus,
+  PackagePlus,
+  Users,
+} from "lucide-react"
+import type { FrameOptions } from "simetra/shell"
+import type { InterfaceCodeNames } from "../generated/interface-names"
 
 // Усе, що шаблон знає про демо-об'єкти (`Client`, `Country`, приклад «Склад»)
 // поза `server/object-modules.ts`. Код хоста читає лише ці два файли;
@@ -14,11 +23,15 @@ export const RESIDENCY: Readonly<Record<string, "full" | "window">> = {
 /** Куди йде користувач після входу. */
 export const HOME_PATH: string = "/clients"
 
-/** Посилання шапки; підпис — назва об'єкта мовою застосунку. */
-export const NAV_LINKS: readonly { to: string; object: MetadataRef }[] = [
-  { to: "/clients", object: { kind: "Catalog", name: "Client" } },
-  { to: "/countries", object: { kind: "Catalog", name: "Country" } },
-  { to: "/products", object: { kind: "Catalog", name: "Product" } },
-  { to: "/goods-receipts", object: { kind: "Document", name: "GoodsReceipt" } },
-  { to: "/goods-issues", object: { kind: "Document", name: "GoodsIssue" } },
-]
+/** Меню рамки: підсистема з розділами й компонент кожної іконки об'єктів. */
+export const FRAME: FrameOptions<InterfaceCodeNames> = {
+  menu: "Main",
+  icons: {
+    book: Book,
+    globe: Globe,
+    package: Package,
+    "package-minus": PackageMinus,
+    "package-plus": PackagePlus,
+    users: Users,
+  },
+}
