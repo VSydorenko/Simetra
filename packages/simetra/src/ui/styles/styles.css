@@ -1941,6 +1941,12 @@
    * назвами: таблиця сховала б кнопки за краєм.
    */
   @container simetra-card (max-width: 619.98px) {
+    /* Обрізана назва документа губила б дату */
+    .simetra-card__name {
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+
     .simetra-card__table--entry,
     .simetra-card__table--entry > tbody {
       display: block;

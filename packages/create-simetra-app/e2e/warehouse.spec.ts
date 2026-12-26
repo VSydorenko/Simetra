@@ -81,7 +81,7 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await expect(page).toHaveURL(/\/goods-receipts\/[0-9a-f-]{36}$/)
 
     await expect(page).toHaveTitle(
-      /^\d+ — Goods receipts — Template application$/
+      /^No\. \d+ dated [\d-]{10} — Goods receipts — Template application$/
     )
     const id = page.url().split("/").at(-1)!
     expect(
