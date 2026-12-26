@@ -43,6 +43,8 @@ export function HostStatus(props: {
   refusalLead?: MessageKey
   /** What exactly the refusal is about, said after it. */
   refusalDetail?: ReactNode
+  /** The detail says it all: it stands instead of the text of the refusal. */
+  refusalDetailAlone?: boolean
   /** The host's own text of the state, said with it. */
   note?: ReactNode
   /**
@@ -153,7 +155,10 @@ export function HostStatus(props: {
               props.refusalField === undefined
                 ? null
                 : `${props.refusalField}: `,
-              createElement(RefusalText, { error: shownRefusal }),
+              props.refusalDetailAlone
+                ? null
+                : createElement(RefusalText, { error: shownRefusal }),
+              props.refusalDetail && !props.refusalDetailAlone ? " " : null,
               props.refusalDetail
             )
       ),

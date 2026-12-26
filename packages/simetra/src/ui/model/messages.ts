@@ -50,7 +50,7 @@ export const en = {
     "Nothing was saved, because the document could not be posted.",
   "posting.notReopened":
     "Nothing was saved, because the posting could not be undone.",
-  "posting.shortage": "Not enough:",
+  "posting.shortage": "Not enough left",
   "lines.line": "line",
   "lines.root": "Save the new record first: it takes no lines before that.",
   "lines.saving":
@@ -267,7 +267,7 @@ export const uk: Record<MessageKey, string> = {
     "Не збережено нічого, бо провести документ не вдалося.",
   "posting.notReopened":
     "Не збережено нічого, бо проведення не вдалося скасувати.",
-  "posting.shortage": "Бракує:",
+  "posting.shortage": "Бракує залишку",
   "lines.line": "рядок",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
   "lines.saving":

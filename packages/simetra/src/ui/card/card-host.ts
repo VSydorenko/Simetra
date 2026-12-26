@@ -77,12 +77,12 @@ import {
 } from "./section-frame"
 import {
   PostingNote,
-  ShortageDetail,
   canBePosted,
   closedByPosting,
   fieldsBesidePosting,
   refusalLead,
   useRefusalPlace,
+  useShortage,
   usePostingRights,
   type PostingRights,
 } from "./posting"
@@ -703,6 +703,7 @@ function Status(
           : null) ??
         stateMessageKey(state.label ?? row.state))
   const place = useRefusalPlace(props.object, entry, refusal)
+  const shortage = useShortage(refusal, props.rowScope)
   // Причину каже смуга відмови: назва стану поруч повторила б її.
   const told =
     refusal !== undefined &&
@@ -760,13 +761,8 @@ function Status(
     refusal: said,
     refusalField: refusalField ?? place,
     refusalLead: refusalLead(refusal, draft),
-    refusalDetail:
-      refusal !== undefined && "shortage" in refusal && refusal.shortage
-        ? createElement(ShortageDetail, {
-            shortage: refusal.shortage,
-            rowScope: props.rowScope,
-          })
-        : null,
+    refusalDetail: shortage?.detail,
+    refusalDetailAlone: shortage?.alone,
     tone,
     // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
     dataRefresh:
