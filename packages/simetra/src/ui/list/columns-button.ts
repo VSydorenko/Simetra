@@ -39,7 +39,11 @@ export function ColumnsButton(props: ColumnsButtonProps): ReactElement | null {
   if (can === "denied") return null
   const face = [
     createElement(Columns3, { key: "glyph", size: "1em", "aria-hidden": true }),
-    message("action.columns"),
+    createElement(
+      "span",
+      { key: "word", className: "simetra-filter__word" },
+      message("action.columns")
+    ),
   ]
   return edit === undefined
     ? createElement(

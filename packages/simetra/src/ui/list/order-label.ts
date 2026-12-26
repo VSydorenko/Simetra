@@ -39,9 +39,22 @@ export function OrderLabel(props: OrderLabelProps): ReactElement | null {
       look: "plain",
       trigger: createElement(
         "span",
-        { className: "simetra-chip__text" },
-        message("list.order"),
-        shown === undefined ? null : `: ${shown.title} `,
+        { className: "simetra-chip__text simetra-order__text" },
+        // На телефоні досить назви й стрілки: слово лишається диктору.
+        shown === undefined
+          ? message("list.order")
+          : createElement(
+              "span",
+              { className: "simetra-filter__word" },
+              `${message("list.order")}: `
+            ),
+        shown === undefined
+          ? null
+          : createElement(
+              "span",
+              { className: "simetra-order__title" },
+              shown.title
+            ),
         shown === undefined
           ? null
           : createElement(shown.direction === "asc" ? ArrowUp : ArrowDown, {

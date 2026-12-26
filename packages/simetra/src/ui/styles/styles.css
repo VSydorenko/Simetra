@@ -973,8 +973,20 @@
     display: none;
   }
 
+  .simetra-order__text {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing);
+  }
+
+  .simetra-order__title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .simetra-order__glyph {
-    vertical-align: middle;
+    flex: none;
   }
 
   .simetra-order__columns {
@@ -1069,10 +1081,23 @@
       display: none;
     }
 
-    /* Кнопки — в одному рядку, мітки — під ними: інакше перша мітка скидала б
-       «Колонки» і «Створити» в третій рядок */
-    .simetra-filter__row > .simetra-chip {
+    /* Під пошуком — один рядок: «Відбір», порядок, «Колонки», «Створити». Слова,
+       що не вміщаються, чує диктор; мітки умов стоять нижче */
+    .simetra-filter__word {
+      position: absolute;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .simetra-filter__row > [data-filter],
+    .simetra-filter__row > .simetra-button[data-variant="ghost"] {
       order: 1;
+    }
+
+    .simetra-filter__row > .simetra-order {
+      flex: 1 1 calc(var(--spacing) * 24);
+      max-width: max-content;
     }
 
     .simetra-order:not([data-needed]) {
