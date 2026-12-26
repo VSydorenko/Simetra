@@ -30,7 +30,7 @@ import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, rowScopeOf } from "../fields"
 import { refRowTest } from "../fields/ref-search"
 import { WithoutWindows } from "../fields/ref-windows"
-import { folderFlag, isFolder } from "../folder"
+import { folderFlag, isFolder, takesFolders } from "../folder"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
@@ -96,7 +96,7 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
   const { object, page, folder = false, parent } = props
   const entry = useCatalogEntry(object)
   const { scope } = useNewRecordScope(entry)
-  const flag = folder ? folderFlag(entry) : undefined
+  const flag = folder && takesFolders(entry) ? folderFlag(entry) : undefined
   const field = standardAttribute(entry, "parent")
   const asked = field === undefined ? undefined : parent
   const read = useRow({ object, id: asked ?? null })

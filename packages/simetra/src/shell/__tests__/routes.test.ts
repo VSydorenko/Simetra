@@ -17,6 +17,7 @@ import {
   key,
   org,
   rankedTask,
+  readsOf,
   seed,
   settle,
   task as taskEntry,
@@ -545,19 +546,54 @@ describe("routerNavigation", () => {
 })
 
 describe("адреса нового запису", () => {
-  it.each([
-    [
-      { folder: true, parent: key(3) },
-      { folder: true, parent: key(3) },
+  const standard = (name: string, extra: object) =>
+    catalogEntryAttribute({
+      ...{ id: `${taskEntry.id}#${name}`, name, column: name },
+      ...{ type: "Ref", maxLength: undefined, ...extra },
+    })
+  const withFolders = {
+    ...taskEntry,
+    attributes: [
+      ...taskEntry.attributes,
+      standard("parent", {
+        ref: { object: taskEntry.id, constraint: "self_fk" },
+      }),
+      standard("isFolder", { type: "Boolean" }),
     ],
-    [{ folder: "true", parent: "x", tab: 1 }, {}],
-    [{ folder: false, parent: 7 }, {}],
-  ])("%j — %j", (address, taken) => {
-    const { app } = harness()
-    const { validateSearch } = entityNewRoute(
-      app.object({ kind: "Catalog", name: "Task" })
+  }
+
+  it.each([
+    ["folder=true", true, []],
+    [`folder=true&parent=${key(3)}`, true, [key(3)]],
+    [`parent=${key(3)}`, false, [key(3)]],
+    ["folder=yes&parent=x&tab=1", false, []],
+    ["folder=1&parent=7", false, []],
+    ["folder=false", false, []],
+  ])("%s: група — %s, батька читано — %j", async (address, folder, read) => {
+    const { app, fake, holder } = harness({
+      objects: [withFolders, OBJECTS[1]!],
+    })
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      selectedScope: { org: S },
+      initial: `/tasks/new?${address}`,
+      routes: (root) => [
+        route(
+          root,
+          "/tasks/new",
+          entityNewRoute(app.object({ kind: "Catalog", name: "Task" }))
+        ),
+      ],
+    })
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    expect(container.querySelector("h1")!.textContent!.includes("folder")).toBe(
+      folder
     )
-    expect(validateSearch(address)).toEqual(taken)
+    const asked = JSON.stringify(readsOf(fake, TASK))
+    expect([key(3), '"x"'].filter((one) => asked.includes(one))).toEqual(read)
   })
 })
 

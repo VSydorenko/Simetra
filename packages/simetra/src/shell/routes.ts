@@ -64,6 +64,16 @@ export interface EntityListRouteOptions {
 // Адреса — чужий вхід: текст, що не є ключем, до читання не доходить.
 const KEY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
+// На сторінці, а не у `validateSearch`: роутер кладе її відповідь поверх сирих
+// параметрів, тож відкинуте дійшло б до форми.
+const newRecordSearch = ({
+  folder,
+  parent,
+}: Record<string, unknown>): NewRecordSearch => ({
+  ...(folder === true ? { folder } : {}),
+  ...(typeof parent === "string" && KEY.test(parent) ? { parent } : {}),
+})
+
 /** Частина адреси, якою володіє список; решта параметрів — застосунку. */
 const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
   ...(sort === undefined ? {} : { sort }),
@@ -240,17 +250,8 @@ export function entityNewRoute(entity: EntityDescriptor) {
   entryOf(entity)
   const object = entity.ref
   return {
-    validateSearch: ({
-      folder,
-      parent,
-    }: Record<string, unknown>): NewRecordSearch => ({
-      ...(folder === true ? { folder } : {}),
-      ...(typeof parent === "string" && KEY.test(parent) ? { parent } : {}),
-    }),
     component: function EntityNew(): ReactElement {
-      const { folder, parent } = useSearch({
-        strict: false,
-      }) as NewRecordSearch
+      const { folder, parent } = newRecordSearch(useSearch({ strict: false }))
       return createElement(NewCardHost, { object, page: true, folder, parent })
     },
     ssr: true as const,
