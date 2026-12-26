@@ -31,5 +31,5 @@ A value may carry a `tone`, which says what the state means:
   The title always stays, so color is never the only sign. A value without
   `tone` has no dot; a neutral state that needs one says `neutral`.
 - Report cells show the title without the dot.
-- Changing a tone needs `generate` and a database update; it emits no DDL and
-  does not break open browser tabs.
+- Changing a tone changes the model hash, not compatibility: run `generate`
+  and update the database; it emits no DDL.
