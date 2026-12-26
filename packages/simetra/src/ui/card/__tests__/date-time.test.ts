@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement } from "react"
-import { afterEach, beforeAll, describe, expect, it } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { en } from "simetra/ui/model"
 import type { DataRuntime } from "../../../data/runtime/runtime"
-import { confirmDiscard } from "../../__tests__/dialog.support"
+import {
+  askedQuestion,
+  confirmDiscard,
+  pressEscape,
+  settleFocus,
+} from "../../__tests__/dialog.support"
 import { useProcessZone } from "../../fields/__tests__/zone.support"
 import { ListHost } from "../../list/list-host"
 import { CardHost } from "../card-host"
+import { CardWindow } from "../card-window"
 import { openMoment } from "./date-time.support"
 
 // Проєкт у Києві, процес — у Нью-Йорку: пояс середовища показав би інший день.
@@ -127,6 +133,24 @@ describe("поле дати в картці", () => {
     )
     expect(o.refusal()).toBe(en["value.dateUnfinished"])
     expect(canSave(o)).toBe(false)
+  })
+
+  it("вікно запису: Esc із фокусом у недописаній даті питає, а не закриває", async () => {
+    const onClose = vi.fn()
+    const Window = (props: { object: string; id: string }) =>
+      createElement(CardWindow, { ...props, onClose, onOpenPage: vi.fn() })
+    await openMoment(Window, null, runtimes)
+    await settleFocus()
+    // Вікно — портал: поле стоїть поза контейнером картки.
+    const input = document.querySelector<HTMLInputElement>(
+      '[role="dialog"] input[data-field="at"]'
+    )!
+    act(() => input.focus())
+    expect(document.activeElement).toBe(input)
+    partial(input)
+    act(pressEscape)
+    expect(askedQuestion()).not.toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it("неіснуючий час: причина біля поля, запису немає, текст переживає розмонтування", async () => {
