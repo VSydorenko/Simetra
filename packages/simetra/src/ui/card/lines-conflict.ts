@@ -69,10 +69,15 @@ export function LinesChoiceBar(props: {
       className: "simetra-card__section-choice",
     },
     side("mine", "lines.keepMine", choice.mineBlocked),
-    side("server", "lines.takeServer"),
     price === undefined
       ? null
-      : createElement("span", { id: priceId, "data-hint": "mine-price" }, price)
+      : createElement(
+          "span",
+          { id: priceId, "data-hint": "mine-price" },
+          price
+        ),
+    // Ціна — лише «моїх», тож стоїть одразу за ними.
+    side("server", "lines.takeServer")
   )
 }
 
