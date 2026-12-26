@@ -496,3 +496,31 @@ test("two people change one receipt: the second sees both sets of lines and keep
     await theirs.close()
   }
 })
+
+test("a phone: the line buttons are on the screen, and Cancel asks before the input goes", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`${app.origin}/goods-receipts/new`)
+    await page.waitForSelector("html[data-hydrated]")
+    await enter(page, [["Product 3", "3"]])
+    const quantity = page.getByRole("textbox", { name: "Quantity 1" })
+    const remove = page.locator('[data-do="removeLine"]')
+    // Без прокрутки рамки таблиці вбік
+    const box = (await remove.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    await expect(quantity).toBeInViewport({ ratio: 1 })
+
+    await page.getByRole("button", { name: "Cancel" }).click()
+    await page.getByRole("button", { name: "Stay" }).click()
+    await expect(quantity).toHaveValue("3.000")
+    await remove.click()
+    await expect(quantity).toHaveCount(0)
+  } finally {
+    await context.close()
+  }
+})

@@ -232,8 +232,9 @@ test.describe("scenario 5: save conflicts with another session's change", () => 
 
       const take = page.getByRole("button", { name: TAKE_SERVER })
       await expect(take).toBeEnabled()
-      const before = (await cardFrames(page)).length
       await take.click()
+      const before = (await cardFrames(page)).length
+      await page.getByRole("button", { name: "Discard", exact: true }).click()
       await expect(editor(page, "description")).toHaveValue(SERVER)
       await page.waitForTimeout(500)
 

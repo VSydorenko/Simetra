@@ -1,5 +1,11 @@
 import { Check } from "lucide-react"
-import { createElement, useId, type ReactElement, type ReactNode } from "react"
+import {
+  createElement,
+  useId,
+  useMemo,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 import { isUnknownValue } from "simetra/data"
 import type { CatalogEntrySection } from "simetra/model"
 import type {
