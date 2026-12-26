@@ -220,7 +220,9 @@ export function valueText(
       case "dateTime": {
         const zoned = zonedTimeOf(value, options.timezone)
         if (zoned === undefined) return String(value)
-        const [date = "", clock = ""] = shortClock(zoned.local).split("T")
+        // Частки секунди людині нічого не кажуть; повний момент тримає поле.
+        const [local = ""] = zoned.local.split(".")
+        const [date = "", clock = ""] = shortClock(local).split("T")
         return `${dateText(date, format)} ${clock}`
       }
       case "enum": {

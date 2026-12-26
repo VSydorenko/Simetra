@@ -144,6 +144,16 @@ describe("поле дати в картці", () => {
     expect(o.writes()).toEqual(["2026-03-29T01:30:00Z"])
   })
 
+  it("правка іншого поля не обрізає збереженого моменту", async () => {
+    const saved = "2026-07-15T10:00:07.120456Z"
+    const o = await openMoment(CardHost, saved, runtimes)
+    fireEvent.change(o.c.querySelector('input[data-field="title"]')!, {
+      target: { value: "other" },
+    })
+    await o.press("action.save")
+    expect(o.stored()).toMatchObject({ title: "other", at: saved })
+  })
+
   it("«Взяти серверне», а тоді той самий час — новий момент цілим", async () => {
     const o = await openMoment(
       CardHost,
