@@ -3,6 +3,7 @@ import {
   CommandFailure,
   COMMAND_ERROR_CODES,
   RETRYABLE_CODES,
+  standardElementId,
   type Batch,
   type CommandError,
   type CommandResult,
@@ -454,6 +455,65 @@ describe("describe tool", () => {
     const one = ok(await f.tools.call(claims, "describe", { object: CLIENT }))
     expect((one.data as { object: unknown }).object).toEqual(CLIENT)
     expect(f.runs).toEqual([])
+  })
+
+  it("довідник з групами каже правило групи й реквізити, обов'язкові для елемента", async () => {
+    const client = catalog.objects.find((o) => o.name === CLIENT.name)!
+    const standard = (name: string) => ({
+      ...client.attributes[0]!,
+      id: standardElementId(client.id, { logicalName: name }),
+      name,
+      column: name,
+    })
+    const own = {
+      ...client.attributes[0]!,
+      name: "sku",
+      column: "sku",
+      required: false,
+      requiredForItem: true as const,
+      notNullForItem: true as const,
+    }
+    const described = async (attributes: typeof client.attributes) => {
+      const folders = {
+        ...catalog,
+        objects: catalog.objects.map((o) =>
+          o === client ? { ...o, attributes } : o
+        ),
+      }
+      const r = ok(
+        await fake({ catalog: folders }).tools.call(claims, "describe", {
+          object: CLIENT,
+        })
+      )
+      return r.data as {
+        folders?: string
+        attributes: { name: string; requiredForItem?: true }[]
+      }
+    }
+    const plain = await described(client.attributes)
+    expect(plain.folders).toBeUndefined()
+    const rule = await described([
+      ...client.attributes,
+      own,
+      standard("isFolder"),
+      standard("parent"),
+    ])
+    for (const part of ["isFolder", "only in create", "parent", "standard"])
+      expect(rule.folders).toContain(part)
+    expect(
+      rule.attributes.filter((a) => a.requiredForItem).map((a) => a.name)
+    ).toEqual(["sku"])
+  })
+
+  it.each([
+    "folder.fixed",
+    "folder.parent",
+    "folder.lines",
+    "folder.attribute",
+  ])("%s has a hint of its own", (reason) => {
+    const hint = (error?: CommandError) =>
+      agentError("command.invalid", "", error && { error }).hint
+    expect(hint({ code: "command.invalid", reason })).not.toBe(hint())
   })
 
   it("невідомий об'єкт — catalog.unknown-object, fix_input", async () => {

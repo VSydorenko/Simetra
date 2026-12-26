@@ -171,6 +171,34 @@ const EXACT_HINTS: readonly {
       "Do not retry: ask the user to make this change in the application, or to have the developer move the adopted table to a kind.",
   },
   {
+    where: {
+      code: "command.invalid",
+      reason: COMMAND_CORE_ERRORS.folderFixed.message,
+    },
+    hint: "Nothing was saved: a record of this catalog is a folder or an item from its creation, and `isFolder` may be set only in create. Send the update without it. To replace an item by a folder, create a new folder.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: COMMAND_CORE_ERRORS.folderParent.message,
+    },
+    hint: "Nothing was saved: only a folder can be the parent in this catalog, and the given parent is an item. Read the catalog with the filter `isFolder` = true, take the key of a folder and resend, or send null for the top level.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: COMMAND_CORE_ERRORS.folderLines.message,
+    },
+    hint: "Nothing was saved: a folder has no lines in a tabular section. Resend without the section named in path, or write the lines to an item.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: COMMAND_CORE_ERRORS.folderAttribute.message,
+    },
+    hint: "Nothing was saved: a folder has only the standard attributes, and the attribute named in path belongs to items. Resend without it. If the input did not give it, the code of the application did: ask the user to have the developer skip folders there.",
+  },
+  {
     where: { code: "command.rejected", operation: "post" },
     hint: "Nothing was saved, because the document could not be posted: a rule of the application refused, its reason is in the error. Fix the input it names and resend. To save a posted document without posting it, send [unpost, update] in one call.",
   },
