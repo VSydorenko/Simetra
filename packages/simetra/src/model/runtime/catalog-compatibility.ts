@@ -299,6 +299,12 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   title: "notJudged",
   description: "notJudged",
   requiredOnPost: "equal",
+  // Підказки вводу: правило тримають CHECK і тригер нумерації.
+  positive: "notJudged",
+  nonNegative: "notJudged",
+  minValue: "notJudged",
+  maxValue: "notJudged",
+  autonumber: "notJudged",
   pgType: "equal",
   castType: "equal",
   search: "equal",

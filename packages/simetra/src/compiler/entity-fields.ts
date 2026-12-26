@@ -45,6 +45,11 @@ export interface ElementSource extends ValueSource {
   load?: "eager" | "lazy"
   /** Явний `maxBytes` реквізиту; типове за типом дає `effectiveMaxBytes`. */
   maxBytes?: number
+  /** Межі числа з метаданих: каталог дає їх полю вводу як підказку. */
+  positive?: true
+  nonNegative?: true
+  minValue?: number | string
+  maxValue?: number | string
   /** `defaultValue` з метаданих; каталог бере літерал і `empty`. */
   defaultValue?: DefaultValue
   /** `false` прибирає реквізит з каталогу елементів; лише в шапці. */

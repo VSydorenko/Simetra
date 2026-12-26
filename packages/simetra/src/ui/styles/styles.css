@@ -132,6 +132,12 @@
     font-weight: var(--font-weight-medium);
   }
 
+  .simetra-field__caption {
+    display: flex;
+    /* Рядок знака не вищий за підпис: поля поруч стоять на одній лінії. */
+    font-size: var(--text-xs);
+  }
+
   .simetra-field__error {
     color: var(--color-tone-red);
     font-size: var(--text-xs);
@@ -1713,6 +1719,13 @@
     font-size: var(--text-sm);
   }
 
+  .simetra-field__required {
+    /* Приховані слова знака лишаються в рамці таблиці, а не ширять сторінку. */
+    position: relative;
+    margin-inline-start: var(--spacing);
+    color: var(--color-tone-red);
+  }
+
   .simetra-card__section-choice {
     display: flex;
     flex-wrap: wrap;
@@ -1811,6 +1824,12 @@
   }
 
   @container simetra-card (min-width: 620px) {
+    /* Номер займає лише своє місце: решту ширини ділять поля. */
+    .simetra-card__table--entry th[scope="row"] {
+      width: 1%;
+      white-space: nowrap;
+    }
+
     .simetra-card__fields {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

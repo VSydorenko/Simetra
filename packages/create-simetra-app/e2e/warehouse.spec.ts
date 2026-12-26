@@ -546,6 +546,14 @@ test("a phone: the line buttons are on the screen, and Cancel asks before the in
     expect(box.x + box.width).toBeLessThanOrEqual(390)
     await expect(quantity).toBeInViewport({ ratio: 1 })
 
+    // Межу числа поле каже саме, до збереження
+    await quantity.fill("-3")
+    await quantity.press("Tab")
+    await expect(page.getByText("Must be greater than zero.")).toBeVisible()
+    await quantity.fill("3")
+    await quantity.press("Tab")
+    await expect(page.getByText("Must be greater than zero.")).toHaveCount(0)
+
     // Невибраний клієнт лишається з відмовою, а перший натиск під полем діє
     const client = page.getByRole("combobox", { name: "Client" })
     await client.click()

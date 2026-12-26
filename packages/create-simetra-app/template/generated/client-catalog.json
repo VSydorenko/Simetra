@@ -499,6 +499,7 @@
           "column": "code",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 9,
           "insert": true,
           "update": true
@@ -778,6 +779,7 @@
           "column": "code",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 9,
           "insert": true,
           "update": true
@@ -998,6 +1000,7 @@
           "column": "code",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 9,
           "insert": true,
           "update": true
@@ -1154,6 +1157,7 @@
           "column": "code",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 9,
           "insert": true,
           "update": true
@@ -1360,6 +1364,7 @@
           "column": "code",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 9,
           "insert": true,
           "update": true
@@ -1912,6 +1917,7 @@
           "column": "code",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 9,
           "insert": true,
           "update": true
@@ -2084,6 +2090,7 @@
           "column": "code",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 9,
           "insert": false,
           "update": true
@@ -2311,6 +2318,7 @@
           "column": "number",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 11,
           "insert": true,
           "update": true
@@ -2473,6 +2481,7 @@
               "column": "product_id",
               "type": "Ref",
               "required": false,
+              "requiredOnPost": true,
               "insert": true,
               "update": true,
               "ref": {
@@ -2490,6 +2499,8 @@
               "column": "quantity",
               "type": "Numeric",
               "required": false,
+              "requiredOnPost": true,
+              "positive": true,
               "precision": 15,
               "scale": 3,
               "insert": true,
@@ -2619,6 +2630,7 @@
           "column": "number",
           "type": "String",
           "required": false,
+          "autonumber": true,
           "maxLength": 11,
           "insert": true,
           "update": true
@@ -2781,6 +2793,7 @@
               "column": "product_id",
               "type": "Ref",
               "required": false,
+              "requiredOnPost": true,
               "insert": true,
               "update": true,
               "ref": {
@@ -2798,6 +2811,8 @@
               "column": "quantity",
               "type": "Numeric",
               "required": false,
+              "requiredOnPost": true,
+              "positive": true,
               "precision": 15,
               "scale": 3,
               "insert": true,

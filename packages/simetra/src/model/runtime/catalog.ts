@@ -81,6 +81,22 @@ export const catalogEntryAttributeSchema = z.strictObject({
    * Є лише коли істина — тим самим ключем рядка, що й `generated`.
    */
   notNull: z.literal(true).optional(),
+  /**
+   * An attribute of a document that posting requires, in the header or in a
+   * line: a draft may lack it, so `required` does not say it.
+   */
+  requiredOnPost: z.literal(true).optional(),
+  /**
+   * The bounds of a number, as the metadata declares them: an input tells the
+   * person before the save. The barrier is the CHECK of the column. Only on
+   * attributes of objects: a measure of a register has none.
+   */
+  positive: z.literal(true).optional(),
+  nonNegative: z.literal(true).optional(),
+  minValue: z.union([z.number(), z.string()]).optional(),
+  maxValue: z.union([z.number(), z.string()]).optional(),
+  /** The system gives the value when the field is left empty: a number of a record. */
+  autonumber: z.literal(true).optional(),
   maxLength: z.int().min(1).optional(),
   precision: z.int().min(1).optional(),
   scale: z.int().min(0).optional(),
@@ -168,11 +184,6 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    * рантайму»); `title` — у спільній частині.
    */
   description: localizedStringSchema.optional(),
-  /**
-   * Реквізит документа, обов'язковий при проведенні (шапка чи рядок ТЧ):
-   * чернетка може його не мати. Лише в рантаймі, як `description`.
-   */
-  requiredOnPost: z.literal(true).optional(),
   /** Лише для `type` і декодування; у SQL не йде. */
   pgType: z.string(),
   castType: castTypeSchema,

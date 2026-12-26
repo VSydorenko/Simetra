@@ -812,6 +812,30 @@ export function refineValueChecks(
   }
 }
 
+/** The bounds of a number, by the names the metadata declares them under. */
+export type NumberBound = "nonNegative" | "positive" | "minValue" | "maxValue"
+
+/**
+ * The first bound `value` breaks; `undefined` — none. The one comparison of a
+ * number with its declared bounds, for a default value and for an input alike;
+ * the CHECK of the column holds the same rule. Compares the written digits, so
+ * a `Numeric` or `BigInt` keeps its precision.
+ */
+export function violatedBound(
+  bounds: Pick<ValueCheckProps, NumberBound>,
+  value: number | string
+): NumberBound | undefined {
+  const { nonNegative, positive, minValue, maxValue } = bounds
+  if (positive === true && compareDecimals(value, 0) <= 0) return "positive"
+  if (nonNegative === true && compareDecimals(value, 0) < 0)
+    return "nonNegative"
+  if (minValue !== undefined && compareDecimals(value, minValue) < 0)
+    return "minValue"
+  if (maxValue !== undefined && compareDecimals(value, maxValue) > 0)
+    return "maxValue"
+  return undefined
+}
+
 /**
  * Чи скалярне типове значення порушує власний CHECK реквізиту: непорожність
  * обов'язкового рядка, формат і межі числа (ті самі умови, що стадія 3 кладе
@@ -848,17 +872,7 @@ export function defaultViolatesValueChecks(
     NUMERIC_TYPES.includes(value.type) &&
     typeof defaultValue !== "boolean"
   ) {
-    const below = (bound: number | string) =>
-      compareDecimals(defaultValue, bound) < 0
-    if (value.nonNegative === true && below(0)) return true
-    if (value.positive === true && compareDecimals(defaultValue, 0) <= 0)
-      return true
-    if (value.minValue !== undefined && below(value.minValue)) return true
-    if (
-      value.maxValue !== undefined &&
-      compareDecimals(defaultValue, value.maxValue) > 0
-    )
-      return true
+    if (violatedBound(value, defaultValue) !== undefined) return true
   }
   return false
 }
