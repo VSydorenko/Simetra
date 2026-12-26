@@ -16,6 +16,7 @@ import {
 } from "simetra/model"
 import type { FieldColumn } from "../fields/columns"
 import { fieldKind, type FieldKind } from "simetra/ui/model"
+import { searchConditions, type SearchFields } from "./list-search"
 
 /*
  * Адреса списку ↔ запит читання (спека моделі інтерфейсу §5.5): чисті функції
@@ -29,7 +30,15 @@ export interface ListSearch {
   sort?: unknown
   /** One condition for a column: `{ "<column>": ListCondition }`. */
   filter?: unknown
+  /** The searched text. */
+  q?: unknown
 }
+
+/** The text of `q`; a router gives `?q=12` as a number. */
+export const searchText = (q: unknown): string =>
+  typeof q === "string" || typeof q === "number" || typeof q === "boolean"
+    ? String(q).trim()
+    : ""
 
 /**
  * One condition on one column. `from` and `to` are both included; those of a
@@ -55,6 +64,8 @@ export interface ListSort {
 export interface ListSelection {
   readonly sort?: ListSort | undefined
   readonly filter: ReadonlyMap<string, ListCondition>
+  /** The searched text, never empty. */
+  readonly text?: string | undefined
 }
 
 export interface ListAddress extends ListSelection {
@@ -239,6 +250,8 @@ export function readListAddress(
     usual?: OrderBy
     /** The key of the object, the last field of any order. */
     keyName?: string
+    /** What the object is searched by; without it `q` is not in force. */
+    fields?: SearchFields | undefined
   }
 ): ListAddress {
   const { timezone, fixed = [], usual = [], keyName = "" } = options
@@ -283,6 +296,23 @@ export function readListAddress(
     dropped.push("filter")
   }
 
+  // Останнім: завелика умова пошуку не забирає місця у відбору людини.
+  const asked = searchText(search.q)
+  const found =
+    options.fields === undefined
+      ? []
+      : searchConditions(asked, options.fields, columns, keyName)
+  // Ключ — не колонка, і судити умову «нічого» нема чого.
+  const judged = found.filter(
+    (one) => !("attribute" in one) || one.attribute !== keyName
+  )
+  const fitsFound = () => fits([...conditions, ...found])
+  const isSearched =
+    found.length > 0 &&
+    (judged.length === 0 ? fitsFound() : accepted(columns, judged, fitsFound))
+  if (isSearched) conditions.push(...found)
+  else if (asked !== "") dropped.push("q")
+
   if (sort === undefined && search.sort !== undefined) {
     dropped.push(
       typeof search.sort === "string" ? search.sort.replace(/^-/, "") : "sort"
@@ -292,16 +322,22 @@ export function readListAddress(
     filter,
     conditions,
     dropped,
+    ...(isSearched ? { text: asked } : {}),
     ...(sort === undefined ? {} : { sort, orderBy: [sort] }),
   }
 }
 
 /** The address of a selection: what {@link readListAddress} reads back. */
-export function writeListAddress({ sort, filter }: ListSelection): ListSearch {
+export function writeListAddress({
+  sort,
+  filter,
+  text,
+}: ListSelection): ListSearch {
   return {
     ...(sort === undefined
       ? {}
       : { sort: `${sort.direction === "desc" ? "-" : ""}${sort.attribute}` }),
     ...(filter.size === 0 ? {} : { filter: Object.fromEntries(filter) }),
+    ...(text === undefined || text === "" ? {} : { q: text }),
   }
 }

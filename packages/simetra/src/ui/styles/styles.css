@@ -487,6 +487,13 @@
     color: var(--color-text-faint);
   }
 
+  .simetra-empty__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: calc(var(--spacing) * 2);
+  }
+
   .simetra-empty__title {
     margin: 0;
     color: var(--color-text);
@@ -617,6 +624,57 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  .simetra-search {
+    position: relative;
+    flex: 0 1 calc(var(--spacing) * 65);
+    min-width: 0;
+  }
+
+  .simetra-search .simetra-input {
+    height: var(--spacing-control-md);
+    padding-inline: calc(var(--spacing) * 8);
+    text-overflow: ellipsis;
+  }
+
+  .simetra-search__glyph,
+  .simetra-search__clear {
+    position: absolute;
+    inset-block: 0;
+    margin-block: auto;
+    color: var(--color-text-tertiary);
+  }
+
+  .simetra-search__glyph {
+    inset-inline-start: calc(var(--spacing) * 2.5);
+    pointer-events: none;
+  }
+
+  .simetra-search__clear {
+    display: grid;
+    inset-inline-end: calc(var(--spacing) * 1);
+    place-items: center;
+    width: calc(var(--spacing) * 6);
+    height: calc(var(--spacing) * 6);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    cursor: pointer;
+  }
+
+  .simetra-search__clear:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .simetra-search__clear:focus-visible {
+    outline: var(--outline-focus);
+  }
+
+  /* Рядки ще від попереднього тексту: на вигляд вони не відповідь на новий */
+  .simetra-list:has([data-searching]) .simetra-list__grid {
+    opacity: 0.55;
   }
 
   /* Дія стоїть у кінці рядка, хоч скільки міток перед нею */
@@ -964,6 +1022,10 @@
    * ставлять вкладені елементи, бо запит контейнера не змінює його самого.
    */
   @container simetra-list (max-width: 619px) {
+    .simetra-search {
+      flex-basis: 100%;
+    }
+
     .simetra-list__grid {
       --spacing-row: var(--spacing-row-narrow);
     }

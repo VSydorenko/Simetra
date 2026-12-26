@@ -27,7 +27,7 @@ import {
 } from "./ref-search"
 
 /** Пауза в наборі, після якої текст іде в умову запиту. */
-const TYPING_PAUSE_MS = 250
+export const TYPING_PAUSE_MS = 250
 
 export interface RefFieldProps extends FieldControl {
   attribute: CatalogEntryAttribute

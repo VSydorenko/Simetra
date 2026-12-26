@@ -50,14 +50,15 @@ export interface EntityListRouteOptions {
 }
 
 /** Частина адреси, якою володіє список; решта параметрів — застосунку. */
-const listSearch = ({ sort, filter }: ListSearch): ListSearch => ({
+const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
   ...(sort === undefined ? {} : { sort }),
   ...(filter === undefined ? {} : { filter }),
+  ...(q === undefined ? {} : { q }),
 })
 
 /**
- * The route options of the standard list of an object: the filter and the sort
- * in the page address (`sort`, `filter`), a loader that preloads the list view
+ * The route options of the standard list of an object: the filter, the sort and
+ * the searched text in the page address (`filter`, `sort`, `q`), a loader that preloads the list view
  * (narrowed to `selectedScope` of the router context), the `ListHost`
  * component, `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec §6). Use it as
  * `createFileRoute("/clients/")(entityListRoute(Client))`.
@@ -113,6 +114,7 @@ export function entityListRoute(
               ...all,
               sort: undefined,
               filter: undefined,
+              q: undefined,
               ...change(listSearch(all)),
             }),
             replace,

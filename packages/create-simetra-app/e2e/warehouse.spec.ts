@@ -77,7 +77,15 @@ test("a receipt with two lines is created from the menu and shown in the list", 
       { product: "Product 4", quantity: 2.5 },
     ])
     await page.getByRole("link", { name: "Goods receipts" }).click()
-    await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible()
+    const row = page.locator(`[data-row-key="${id}"]`)
+    await expect(row).toBeVisible()
+    // Номер починається з нулів, а людина набирає лише його кінець
+    const number = await row.locator('[data-field="number"]').textContent()
+    await page
+      .getByRole("textbox", { name: "Search" })
+      .fill(number!.replace(/^0+/, ""))
+    await expect(page).toHaveURL(/[?&]q=/)
+    await expect(row).toBeVisible()
   } finally {
     await context.close()
   }

@@ -36,6 +36,8 @@ export function HostStatus(props: {
    * re-reads the same.
    */
   dataRefresh?: { readonly label: MessageKey; onClick(): void }
+  /** What to say of a read error instead of the common text. */
+  readErrorText?: MessageKey | undefined
   refusal?: Refusal
   /** The title of the field the refusal is about, when the field cannot say it. */
   refusalField?: string
@@ -109,7 +111,9 @@ export function HostStatus(props: {
                 : createElement(
                     "span",
                     { "data-error": readError.code },
-                    createElement(RefusalText, { error: readError })
+                    props.readErrorText === undefined
+                      ? createElement(RefusalText, { error: readError })
+                      : message(props.readErrorText)
                   )
             )
       ),

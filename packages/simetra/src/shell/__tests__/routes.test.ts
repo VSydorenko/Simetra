@@ -352,11 +352,16 @@ describe("routerNavigation", () => {
 
   // Списків об'єкта два: вертатись треба в другий, а не в перший знайдений.
   it("the way back leads to the very list and address, through a new record too", async () => {
-    const { app, runtime, events, holder } = harness()
+    const { app, runtime, events, holder } = harness({
+      objects: OBJECTS.map((entry) => ({
+        ...entry,
+        search: { fields: ["title"], mode: "contains" },
+      })),
+    })
     const preload = vi.spyOn(runtime, "preload")
     const entity = app.object(task)
     const LIST =
-      "/tasks/mine?sort=-title&filter=%7B%22title%22%3A%7B%22eq%22%3A%22t2%22%7D%7D"
+      "/tasks/mine?sort=-title&filter=%7B%22title%22%3A%7B%22eq%22%3A%22t2%22%7D%7D&q=t"
     const { router, navigation, element } = memoryRouter({
       app,
       data: holder,
@@ -380,7 +385,12 @@ describe("routerNavigation", () => {
     render(element)
     await flush()
     expect(preload.mock.calls[0]![0]).toMatchObject({
-      where: { attribute: "title", op: "eq", value: "t2" },
+      where: {
+        and: [
+          { attribute: "title", op: "eq", value: "t2" },
+          { attribute: "title", op: "contains", value: "t" },
+        ],
+      },
       orderBy: [{ attribute: "title", direction: "desc" }],
     })
     expect(loaded).toBeGreaterThan(0)
