@@ -110,6 +110,24 @@ test("the collapsed menu and the theme stay after a reload, already in the serve
     expect(await width()).toBeLessThan(wide / 3)
     expect(await sideways(page)).toBe(0)
 
+    // Пункти, що не вміщуються, прокручує саме меню, а не документ
+    await page.goto(`${app.origin}/`)
+    await page.setViewportSize({ width: 1280, height: 160 })
+    const over = await menu(page).evaluate((node) => {
+      const nav = node.querySelector("nav")!
+      const before = document.documentElement.scrollHeight
+      const link = nav.querySelector("a")!
+      for (let n = 0; n < 40; n++) nav.append(link.cloneNode(true))
+      return {
+        inside: nav.scrollHeight - nav.clientHeight,
+        document: document.documentElement.scrollHeight - before,
+      }
+    })
+    expect(over.inside).toBeGreaterThan(0)
+    expect(over.document).toBe(0)
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+
     await page.setViewportSize(PHONE)
     await openMenu(page)
     expect(await width()).toBeGreaterThan(wide - 5)

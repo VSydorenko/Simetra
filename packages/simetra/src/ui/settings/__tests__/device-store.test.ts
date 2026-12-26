@@ -71,6 +71,17 @@ describe("the store of a user", () => {
     expect(store.read("theme")).toBe("system")
     store.write("theme", "dark")
     expect(store.read("theme")).toBe("dark")
+    // Після виходу й нового входу у вкладці — теж, а іншій людині — ні.
+    expect(createDeviceStore(window, A).read("theme")).toBe("dark")
+    expect(createDeviceStore(window, B).read("theme")).toBe("system")
+
+    // Місце звільнилось, і новіше вибрала інша вкладка.
+    vi.restoreAllMocks()
+    const key = `simetra:theme:${A}`
+    localStorage.setItem(key, '{"format":1,"value":"light"}')
+    store.subscribe(() => {})
+    window.dispatchEvent(new StorageEvent("storage", { key }))
+    expect(store.read("theme")).toBe("light")
   })
 
   it("a key out of the table is refused", () => {

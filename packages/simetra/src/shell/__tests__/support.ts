@@ -19,7 +19,6 @@ import type {
 import {
   DeviceSettingsProvider,
   NavigationProvider,
-  type FirstFrameSettings,
   SelectedScopeProvider,
   type SelectedScope,
 } from "simetra/ui"
@@ -129,7 +128,6 @@ export function memoryRouter(options: {
   extra?: () => ReactElement | null
   frame?: (page: ReactElement) => ReactElement
   history?: RouterHistory
-  firstFrame?: FirstFrameSettings
 }) {
   const page = createElement(Outlet)
   const hostsHolder = options.holder ?? options.data ?? createRuntimeHolder()
@@ -143,7 +141,7 @@ export function memoryRouter(options: {
           { holder: hostsHolder },
           createElement(
             DeviceSettingsProvider,
-            { firstFrame: options.firstFrame },
+            null,
             createElement(
               SelectedScopeProvider,
               { value: options.selectedScope ?? {} },

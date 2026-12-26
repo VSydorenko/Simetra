@@ -132,6 +132,10 @@ export function firstFrameSettings(
 
 // ------------------------------------------------------------------- store
 
+// Сховище закрите чи повне: вибір живе до кінця вкладки, також після виходу. Ключ
+// запису несе людину, тож чужого звідси не дістати.
+const kept = new Map<string, string>()
+
 /** The settings of one user in one browser tab. */
 export interface DeviceStore {
   read<K extends DeviceSettingKey>(key: K): DeviceSettings[K]
@@ -148,8 +152,6 @@ export function createDeviceStore(
   subject: string
 ): DeviceStore {
   const listeners = new Set<() => void>()
-  // Сховище закрите чи повне: значення живе до кінця вкладки.
-  const kept = new Map<string, string>()
   const nameOf = (key: DeviceSettingKey) => `simetra:${key}:${subject}`
 
   const rawOf = (name: string): string | null => {
@@ -186,7 +188,9 @@ export function createDeviceStore(
     for (const listener of [...listeners]) listener()
   }
   const onStorage = (event: StorageEvent) => {
-    // `null` — сховище очищено цілком.
+    // Інша вкладка вибрала пізніше. `null` — сховище очищено цілком.
+    if (event.key === null) kept.clear()
+    else kept.delete(event.key)
     if (event.key === null || NAMES.some((key) => nameOf(key) === event.key))
       changed()
   }

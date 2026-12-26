@@ -272,10 +272,18 @@ describe("the look of the first frame", () => {
     expect(rootTag(html)).toContain('data-theme="dark"')
     expect(rootTag(html)).toContain('data-density="compact"')
     expect(collapsed(html)).toBe(true)
-    // Те саме значення їде клієнтові: його перший кадр повторює HTML.
-    expect(await router.options.dehydrate?.()).toMatchObject({
-      settings: { theme: "dark", density: "compact", menuCollapsed: true },
+    // Те саме значення доходить до клієнта: його перший кадр повторює HTML.
+    const state = JSON.parse(JSON.stringify(await router.options.dehydrate?.()))
+    const client = getRouter()
+    vi.stubGlobal("document", { hidden: true })
+    await client.options.hydrate?.(state)
+    const { host } = client.options.context
+    expect(host.settings).toEqual({
+      theme: "dark",
+      density: "compact",
+      menuCollapsed: true,
     })
+    host.holder.current()?.dispose()
   })
 
   it.each([

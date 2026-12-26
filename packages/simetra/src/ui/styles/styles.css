@@ -2386,6 +2386,8 @@
   }
 
   .simetra-frame-menu__sections {
+    /* Схований текст згорнутого меню лишається всередині прокрутки */
+    position: relative;
     flex: 1;
     min-height: 0;
     padding: var(--spacing) calc(var(--spacing) * 2) calc(var(--spacing) * 2);
@@ -2633,6 +2635,19 @@
         overflow: hidden;
         clip-path: inset(50%);
         white-space: nowrap;
+      }
+
+      /* У 56 px відмова не читалась би: вона стає поруч */
+      & .simetra-frame-menu__refusal:not(:empty) {
+        position: absolute;
+        bottom: calc(var(--spacing) * 2);
+        inset-inline-start: 100%;
+        box-sizing: border-box;
+        width: var(--spacing-sidebar);
+        padding: calc(var(--spacing) * 2);
+        border: 1px solid var(--color-line);
+        border-radius: var(--radius-md);
+        background: var(--color-surface);
       }
 
       & .simetra-frame-section {
