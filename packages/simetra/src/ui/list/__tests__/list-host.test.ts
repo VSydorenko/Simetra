@@ -254,6 +254,12 @@ describe("ListHost", () => {
       (h) => h.textContent
     )
     expect(headers).toEqual(["title", "status", "subject", ""])
+    // Сортується й перелік, а посилання на два види — ні.
+    expect(
+      [...c.querySelectorAll('[role="columnheader"]')]
+        .filter((header) => header.querySelector("button") !== null)
+        .map((header) => header.textContent)
+    ).toEqual(["title", "status"])
     const row = rowOf(c, 1)
     expect(stateOf(row)).toBe("synced")
     expect(row.querySelector('[data-field="title"]')?.textContent).toBe("t1")
@@ -1528,7 +1534,7 @@ describe("колонки списку", () => {
     expect(rowOf(c, 1)).toBeNull()
     expect(rowOf(c, 2).textContent).toContain(text("state.deletionMarked"))
     // Ознака проведення — теж за id: у вузькому рядку її каже слово.
-    expect(rowOf(c, 2).querySelector(".simetra-list__word")?.textContent).toBe(
+    expect(rowOf(c, 2).querySelector(".simetra-list__flag")?.textContent).toBe(
       text("posting.posted")
     )
     expect(c.querySelector('[data-filter="deletion_mark"]')).not.toBeNull()

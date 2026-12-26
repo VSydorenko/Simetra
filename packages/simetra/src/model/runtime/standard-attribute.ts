@@ -2,8 +2,6 @@ import {
   parseStandardElementId,
   standardElementId,
 } from "../schemas/element-id"
-import { postAction, publishAction } from "../kinds/actions"
-import { USER_PLATFORM_COLUMNS } from "../kinds/catalog"
 import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
 
 /**
@@ -41,15 +39,17 @@ export function isFormField(attribute: CatalogEntryAttribute): boolean {
  * fields, yet a person has to see them. The deletion mark is not one of them:
  * it is shown on the record itself.
  */
-export function recordFlags(
+// Перелік іменами, щоб слово й піктограму кожної вимагав компілятор; з переходами
+// дій у реєстрі видів його звіряє тест.
+export const RECORD_FLAGS = ["posted", "published", "invalid"] as const
+
+export type RecordFlagName = (typeof RECORD_FLAGS)[number]
+
+/** The {@link RECORD_FLAGS} the object has. */
+export const recordFlags = (
   entry: CatalogEntry
-): readonly { logicalName: string; attribute: CatalogEntryAttribute }[] {
-  return [
-    postAction.transition!.column,
-    publishAction.transition!.column,
-    USER_PLATFORM_COLUMNS.invalid.logicalName,
-  ].flatMap((logicalName) => {
-    const attribute = standardAttribute(entry, logicalName)
-    return attribute === undefined ? [] : [{ logicalName, attribute }]
+): readonly { flag: RecordFlagName; attribute: CatalogEntryAttribute }[] =>
+  RECORD_FLAGS.flatMap((flag) => {
+    const attribute = standardAttribute(entry, flag)
+    return attribute === undefined ? [] : [{ flag, attribute }]
   })
-}

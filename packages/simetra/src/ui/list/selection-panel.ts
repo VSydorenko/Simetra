@@ -25,8 +25,10 @@ export function SelectionPanel(props: {
   view: SelectionPanelView
   /** Number of rows whose change is not saved: `failed` and `conflict`. */
   problemRows: number
+  /** The rows are those of a searched text. */
+  isSearched?: boolean
 }): ReactElement {
-  const { view, problemRows } = props
+  const { view, problemRows, isSearched = false } = props
   const { message } = useTexts()
   return createElement(
     "div",
@@ -36,6 +38,11 @@ export function SelectionPanel(props: {
     },
     createElement(HostStatus, {
       view,
+      // Повтор того самого пошуку скінчиться так само: допомагає відбір.
+      readErrorText:
+        isSearched && view.error?.code === "command.timeout"
+          ? "outcome.searchTooLong"
+          : undefined,
       dataRefresh: view.needsRefresh
         ? { label: "action.refreshList", onClick: view.refresh }
         : undefined,

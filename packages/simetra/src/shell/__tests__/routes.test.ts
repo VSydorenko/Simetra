@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import type { RouterHistory } from "@tanstack/react-router"
 import { createElement, useSyncExternalStore } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { standardElementId } from "simetra/model"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import {
@@ -31,6 +32,11 @@ import {
   pressEscape,
   stubDialog,
 } from "../../ui/__tests__/dialog-stub"
+import {
+  OBJECT,
+  documentsCatalog,
+  documentsEntry,
+} from "../../ui/settings/__tests__/documents.support"
 import { simetraApp } from "../app"
 import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
@@ -137,6 +143,47 @@ describe("entityListRoute", () => {
         .querySelector('[data-region="list"]')
         ?.getAttribute("data-view-state")
     ).toBe("ready")
+  })
+
+  // Перший кадр хоста вже має вибрані колонки: інакше вони перескочили б.
+  it("preloads the columns the person chose beside the rows", async () => {
+    const { rights, ...documents } = documentsEntry(await documentsCatalog())
+    expect(rights).toBeDefined()
+    const statusId = standardElementId(taskEntry.id, { logicalName: "status" })
+    const listed = {
+      ...taskEntry,
+      attributes: taskEntry.attributes.map((a) =>
+        a.name === "status" ? { ...a, id: statusId } : a
+      ),
+    }
+    const { app, fake, holder } = harness({ objects: [listed, org, documents] })
+    fake.insert(OBJECT, {
+      ref: key(500),
+      description: "listVariant",
+      documentKind: "listVariant",
+      target: taskEntry.id,
+      sharing: "personal",
+      deletionMark: false,
+      createdAt: "2031-01-01T00:00:00Z",
+      updatedAt: "2031-01-01T00:00:00Z",
+      body: { kind: "listVariant", format: 1, columns: [statusId] },
+    })
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      initial: "/tasks",
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(app.object(task))),
+      ],
+    })
+    await router.load()
+    const { container } = render(element)
+    expect(
+      [...container.querySelectorAll<HTMLElement>("[data-column]")].map(
+        (header) => header.dataset.column
+      )
+    ).toEqual(["status"])
+    await flush()
   })
 
   it("does not preload without a runtime in the context", async () => {
@@ -354,13 +401,83 @@ describe("routerNavigation", () => {
     expect(router.state.location.href).toBe("/tasks")
   })
 
+  // Адреса попереду екрана, доки рядки їдуть: «Назад» скасовує пошук, якого
+  // людина ще не побачила, а пауза набору не пише в адресу чужої сторінки.
+  describe("the search while its rows are on the way", () => {
+    async function searching() {
+      const { app, fake, holder } = harness({
+        objects: OBJECTS.map((entry) => ({
+          ...entry,
+          search: { fields: ["title"], mode: "contains" },
+        })),
+      })
+      const { router, element } = memoryRouter({
+        app,
+        data: holder,
+        initial: "/tasks",
+        routes: (root) => [
+          route(root, "/tasks", entityListRoute(app.object(task))),
+          route(root, "/other", entityListRoute(app.object(task))),
+        ],
+      })
+      await router.load()
+      const { container } = render(element)
+      await flush()
+      const input = container.querySelector<HTMLInputElement>(
+        ".simetra-search input"
+      )!
+      const release = () =>
+        act(async () => {
+          fake.mode = "auto"
+          fake.deliverAll()
+          await settle()
+        })
+      return { router, fake, container, input, release }
+    }
+
+    it("«Back» leaves the field with the text of the page", async () => {
+      const { router, fake, container, input, release } = await searching()
+      await act(() => router.navigate({ to: "/tasks?sort=-title" as never }))
+      await flush()
+      fake.mode = "manual"
+      fireEvent.change(input, { target: { value: "t2" } })
+      fireEvent.keyDown(input, { key: "Enter" })
+      await vi.waitFor(() =>
+        expect(router.latestLocation.search).toHaveProperty("q", "t2")
+      )
+      act(() => router.history.back())
+      await release()
+      await vi.waitFor(() => expect(input.value).toBe(""))
+      expect(router.state.location.search).toEqual({})
+      expect(container.querySelector("[data-searching]")).toBeNull()
+    })
+
+    it("a pause that ends after the person has left writes nothing", async () => {
+      const { router, fake, input, release } = await searching()
+      fireEvent.change(input, { target: { value: "t2" } })
+      fake.mode = "manual"
+      act(() => void router.navigate({ to: "/other?sort=-title" as never }))
+      await vi.waitFor(() =>
+        expect(router.latestLocation.pathname).toBe("/other")
+      )
+      fireEvent.keyDown(input, { key: "Enter" })
+      await release()
+      expect(router.state.location.search).toEqual({ sort: "-title" })
+    })
+  })
+
   // Списків об'єкта два: вертатись треба в другий, а не в перший знайдений.
   it("the way back leads to the very list and address, through a new record too", async () => {
-    const { app, runtime, events, holder } = harness()
+    const { app, runtime, events, holder } = harness({
+      objects: OBJECTS.map((entry) => ({
+        ...entry,
+        search: { fields: ["title"], mode: "contains" },
+      })),
+    })
     const preload = vi.spyOn(runtime, "preload")
     const entity = app.object(task)
     const LIST =
-      "/tasks/mine?sort=-title&filter=%7B%22title%22%3A%7B%22eq%22%3A%22t2%22%7D%7D"
+      "/tasks/mine?sort=-title&filter=%7B%22title%22%3A%7B%22eq%22%3A%22t2%22%7D%7D&q=t"
     const { router, navigation, element } = memoryRouter({
       app,
       data: holder,
@@ -384,7 +501,12 @@ describe("routerNavigation", () => {
     render(element)
     await flush()
     expect(preload.mock.calls[0]![0]).toMatchObject({
-      where: { attribute: "title", op: "eq", value: "t2" },
+      where: {
+        and: [
+          { attribute: "title", op: "eq", value: "t2" },
+          { attribute: "title", op: "contains", value: "t" },
+        ],
+      },
       orderBy: [{ attribute: "title", direction: "desc" }],
     })
     expect(loaded).toBeGreaterThan(0)

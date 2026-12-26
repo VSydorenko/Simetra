@@ -93,8 +93,6 @@ const SERVER_ONLY = [
   // Реквізит-номер для перевірки префікса в T3
   // (`docs/architecture/numbering.md` «Префікс»): клієнт його не бачить
   "numbering",
-  // Обов'язковість при проведенні — межа команди `post` у T3
-  "requiredOnPost",
   // Опис з метаданих — для каталогу інструментів агента T3
   // (`docs/architecture/metadata-pipeline.md` «Каталог рантайму»)
   "description",
@@ -204,6 +202,9 @@ describe("buildClientCatalog", () => {
         "ref",
         "load",
         "maxBytes",
+        "requiredOnPost",
+        "nonNegative",
+        "autonumber",
         "parentConstraint",
         "creatorMembership",
         "rootCreate",
@@ -227,6 +228,25 @@ describe("buildClientCatalog", () => {
         )
       })
     })
+  })
+
+  // Міра регістра буває від'ємною, а номера в нього немає: підказок вводу
+  // його поля не несуть.
+  it("a register field carries no input hint", () => {
+    const fields = clients.flatMap((client) =>
+      (client.registers ?? []).flatMap((r) => [
+        ...r.fields,
+        ...r.virtualTables.flatMap((t) => t.columns),
+      ])
+    )
+    expect(fields.length).toBeGreaterThan(0)
+    const hints = ["positive", "nonNegative", "minValue", "maxValue"]
+    for (const field of fields)
+      expect(Object.keys(field)).not.toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(`^(${[...hints, "autonumber"].join("|")})$`),
+        ])
+      )
   })
 
   it("each register equals its runtime register without the server-only keys", () => {

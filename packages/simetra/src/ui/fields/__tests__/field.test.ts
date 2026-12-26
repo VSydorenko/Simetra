@@ -9,7 +9,14 @@ import {
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
 import { MessagesProvider } from "../../messages"
-import { FieldEditor, FieldView, HostFieldView } from "../field"
+import { RefusalText } from "../../refusal"
+import {
+  FieldEditor,
+  FieldView,
+  HostFieldEditor,
+  HostFieldView,
+  requiredFor,
+} from "../field"
 
 afterEach(cleanup)
 
@@ -24,6 +31,7 @@ const PAIR = {
   typeColumn: "f_type",
   targets: [{ object: { kind: "Catalog" as const, name: "P" }, label: "p" }],
 }
+const FILLED = { type: "Integer" as const, notNull: true as const }
 const NUMERIC = { type: "Numeric" as const, precision: 12, scale: 2 }
 
 const shown = (
@@ -167,6 +175,25 @@ function edit(attribute: CatalogEntryAttribute, value: unknown = null) {
   )
   return { onChange, ...view }
 }
+/** Хост, який тримає значення, як чернетка картки. */
+function held(attribute: CatalogEntryAttribute, start: unknown) {
+  const onChange = vi.fn()
+  let replace!: (value: unknown) => void
+  function Host() {
+    const [value, setValue] = useState(start)
+    replace = setValue
+    return createElement(FieldEditor, {
+      attribute,
+      value,
+      onChange: (...given: [unknown, unknown?]) => {
+        onChange(...given)
+        setValue(given[0])
+      },
+    })
+  }
+  const { container } = render(createElement(Host))
+  return { onChange, replace, input: control(container)! }
+}
 const control = (c: HTMLElement) =>
   c.querySelector(
     "input[data-field], textarea[data-field], button[data-field]"
@@ -226,6 +253,94 @@ describe("FieldEditor — редагування за таблицею §5.3", (
       path: "f",
       pathKind: "attribute",
     })
+  })
+
+  // Межі судять віддане: «0» на шляху до «0,5» — ще не відмова.
+  it.each<[string, Partial<CatalogEntryAttribute>, string, string | undefined]>(
+    [
+      ["positive", { positive: true }, "0", "number-positive"],
+      ["positive", { positive: true }, "0.00", "number-positive"],
+      ["positive", { positive: true }, "-3", "number-positive"],
+      ["positive", { positive: true }, "0.01", undefined],
+      ["positive, порожнє", { positive: true }, "", undefined],
+      ["nonNegative", { nonNegative: true }, "0", undefined],
+      ["nonNegative", { nonNegative: true }, "-0.01", "number-non-negative"],
+      ["minValue", { minValue: 5 }, "4.99", "number-min"],
+      ["maxValue", { maxValue: "10" }, "10.01", "number-max"],
+      ["без меж", {}, "-3", undefined],
+    ]
+  )("%s: %s, введено %s", (_, bounds, typed, reason) => {
+    const { input, onChange } = held(attr({ ...NUMERIC, ...bounds }), "7")
+    fireEvent.change(input, { target: { value: typed } })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange.mock.lastCall).toHaveLength(1)
+    fireEvent.blur(input)
+    expect(onChange.mock.lastCall?.[1]?.reason).toBe(reason)
+  })
+
+  it("межу названо людині числом її мови", () => {
+    const { input, onChange } = held(attr({ ...NUMERIC, minValue: 5.5 }), "7")
+    fireEvent.change(input, { target: { value: "1" } })
+    fireEvent.blur(input)
+    const { container } = render(
+      createElement(RefusalText, { error: onChange.mock.lastCall![1] })
+    )
+    expect(container.textContent).toBe("Must be no less than 5.50.")
+  })
+
+  it("значення, яке хост уже замінив, вихід із поля не повертає", () => {
+    const { input, onChange, replace } = held(
+      attr({ ...NUMERIC, positive: true }),
+      "7"
+    )
+    fireEvent.change(input, { target: { value: "-3" } })
+    act(() => replace("7"))
+    onChange.mockClear()
+    fireEvent.blur(input)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("номер дає система: підказка в порожньому полі, а не в умові відбору", () => {
+    const attribute = attr({ type: "String", autonumber: true })
+    const hint = (condition: boolean) => {
+      const { container } = render(
+        createElement(HostFieldEditor, {
+          ...{ attribute, condition, value: null, onChange: vi.fn() },
+        })
+      )
+      return control(container)!.placeholder
+    }
+    expect(hint(false)).toBe("Assigned by the system")
+    expect(hint(true)).toBe("")
+  })
+
+  it.each<[string, Partial<CatalogEntryAttribute>, string | undefined]>([
+    ["обов'язкове", { required: true }, "save"],
+    ["для проведення", { requiredOnPost: true }, "post"],
+    ["номер дає система", { required: true, autonumber: true }, undefined],
+    [
+      "з типовим: стерте не збережеться",
+      { ...FILLED, defaultValue: 1 },
+      "save",
+    ],
+    ["заповнює база", FILLED, undefined],
+    [
+      "Boolean не стирають",
+      { ...FILLED, type: "Boolean", defaultValue: false },
+      undefined,
+    ],
+    ["необов'язкове", { required: false }, undefined],
+  ])("позначка: %s", (_, overrides, expected) => {
+    expect(requiredFor(attr({ required: false, ...overrides }))).toBe(expected)
+  })
+
+  it("незаймане поле меж не судить: збережене старе значення — не помилка людини", () => {
+    const { container, onChange } = edit(
+      attr({ ...NUMERIC, positive: true }),
+      "-3"
+    )
+    fireEvent.blur(control(container)!)
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   /** Правка браузера: виділене замінено, про що він попереджає подією. */

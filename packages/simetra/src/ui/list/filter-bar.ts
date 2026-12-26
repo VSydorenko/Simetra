@@ -24,8 +24,12 @@ export interface FilterBarProps {
   rowScope: RowScope | null
   /** Gets a change of the filter in force, never a filter of its own. */
   onFilter(change: (filter: Conditions) => Conditions): void
+  /** The search line, at the start of the bar. */
+  search?: ReactNode
   /** The label of the order. */
   order?: ReactNode
+  /** The choice of columns, before {@link create}. */
+  columnsButton?: ReactNode
   /** The action that adds a row, at the end of the bar. */
   create?: ReactNode
   /** Names from the address that are not in force. */
@@ -74,6 +78,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
     createElement(
       "div",
       { className: "simetra-filter__row" },
+      props.search ?? null,
       createElement(Popover, {
         trigger: [
           createElement(ListFilter, {
@@ -148,6 +153,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       createElement(
         "div",
         { className: "simetra-filter__end" },
+        props.columnsButton ?? null,
         props.create ?? null
       )
     ),
@@ -168,6 +174,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
             { role: "status" },
             `${message("filter.dropped")}: ${dropped
               .map((name) => {
+                if (name === "q") return message("search.label")
                 const column = byName(name)
                 return column === undefined ? name : titleOf(column)
               })

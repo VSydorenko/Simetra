@@ -332,6 +332,7 @@ function ConditionValue(props: {
           attribute,
           value,
           rowScope,
+          condition: true,
           "aria-invalid": props.refused.has(label) || undefined,
           onChange: (next, error) => {
             props.onRefused(label, error)

@@ -16,6 +16,29 @@ const defaultVariantBodySchema = z.strictObject({
 /** Body of a default variant document: which variant opens for the target. */
 export type DefaultVariantBody = z.infer<typeof defaultVariantBodySchema>
 
+/** Скільки колонок тримає один вибір: межа від хибного запису, а не від людини. */
+const LIST_COLUMNS_MAX = 200
+
+const listVariantBodySchema = z.strictObject({
+  kind: z.literal("listVariant"),
+  format: z.literal(1),
+  /**
+   * Id реквізитів у порядку показу. Рядок, а не UUID: стандартний реквізит має
+   * складений id. Чи є такий у каталозі, судить читач: його може знати новіша
+   * збірка.
+   */
+  columns: z
+    .array(z.string().min(1).max(200))
+    .min(1)
+    .max(LIST_COLUMNS_MAX)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "A column is named once.",
+    }),
+})
+
+/** Body of a list variant document: the columns a person chose for a list. */
+export type ListVariantBody = z.infer<typeof listVariantBodySchema>
+
 /** Strict body schemas by document kind, then by format version. */
 export type DocumentBodySchemas = Readonly<
   Record<string, Readonly<Record<number, z.ZodType>>>
@@ -24,17 +47,25 @@ export type DocumentBodySchemas = Readonly<
 /** The body schemas of the platform. */
 export const DOCUMENT_BODY_SCHEMAS = {
   defaultVariant: { 1: defaultVariantBodySchema },
+  listVariant: { 1: listVariantBodySchema },
 } satisfies DocumentBodySchemas
 
 /** A document kind the platform has a body schema for. */
 export type DocumentKind = keyof typeof DOCUMENT_BODY_SCHEMAS
 
-/** The body of a document of kind `K`, in any format the registry has. */
-export type DocumentBody<K extends DocumentKind = DocumentKind> = {
-  [I in K]: z.infer<
+type AnyBody = {
+  [I in DocumentKind]: z.infer<
     (typeof DOCUMENT_BODY_SCHEMAS)[I][keyof (typeof DOCUMENT_BODY_SCHEMAS)[I]]
   >
-}[K]
+}[DocumentKind]
+
+/** The body of a document of kind `K`, in any format the registry has. */
+// `Extract`, а не доступ за ключем: тіло виду, ще не відомого правилам, і так
+// мусить бути одним із тіл реєстру.
+export type DocumentBody<K extends DocumentKind = DocumentKind> = Extract<
+  AnyBody,
+  { kind: K }
+>
 
 /** Why a document body is refused. */
 export type DocumentBodyRefusal = "body-shape" | "format-unknown"

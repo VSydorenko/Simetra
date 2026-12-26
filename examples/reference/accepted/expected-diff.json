@@ -14,6 +14,13 @@
     "detail": "boolean NOT NULL DEFAULT true"
   },
   {
+    "op": "alter",
+    "class": "constraint",
+    "table": "income_expenses",
+    "name": "income_expenses_accrual_kind_check",
+    "detail": "CHECK ((accrual_kind = ANY (ARRAY['regular'::text, 'bonus'::text, 'correction'::text]))) → CHECK ((accrual_kind = ANY (ARRAY['bonus'::text, 'correction'::text, 'regular'::text])))"
+  },
+  {
     "op": "drop",
     "class": "constraint",
     "table": "income_expenses",
@@ -123,7 +130,7 @@
     "class": "constraint",
     "table": "income_expenses_turnovers_month",
     "name": "income_expenses_turnovers_month_accrual_kind_check",
-    "detail": "CHECK ((accrual_kind = ANY (ARRAY['regular'::text, 'bonus'::text, 'correction'::text])))"
+    "detail": "CHECK ((accrual_kind = ANY (ARRAY['bonus'::text, 'correction'::text, 'regular'::text])))"
   },
   {
     "op": "add",
@@ -418,6 +425,13 @@
     "table": "service_accrual",
     "name": "version",
     "detail": "bigint NOT NULL DEFAULT 1"
+  },
+  {
+    "op": "alter",
+    "class": "constraint",
+    "table": "service_accrual",
+    "name": "service_accrual_accrual_kind_check",
+    "detail": "CHECK ((accrual_kind = ANY (ARRAY['regular'::text, 'bonus'::text, 'correction'::text]))) → CHECK ((accrual_kind = ANY (ARRAY['bonus'::text, 'correction'::text, 'regular'::text])))"
   },
   {
     "op": "add",

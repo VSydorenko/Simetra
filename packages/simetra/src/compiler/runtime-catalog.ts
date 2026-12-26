@@ -524,7 +524,9 @@ function registersOf(
 /**
  * Форма колонки читання для хешу: лише те, що міняє дротову форму значення.
  * Логічні імена, мітки й імена цілей пар не входять — вони міняються
- * перейменуванням, а форма передачі називає колонки й мітки бази.
+ * перейменуванням, а форма передачі називає колонки й мітки бази. Порядок
+ * значень переліку форми теж не міняє: інакше перестановка зробила б регістр і
+ * звіт застарілими у відкритій вкладці.
  */
 function readShapeOf(a: RuntimeAttribute) {
   return {
@@ -537,7 +539,9 @@ function readShapeOf(a: RuntimeAttribute) {
     ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
     ...(a.enumValues === undefined
       ? {}
-      : { enumLabels: a.enumValues.map((v) => v.label) }),
+      : {
+          enumLabels: a.enumValues.map((v) => v.label).sort(compareStrings),
+        }),
     ...(a.pair === undefined
       ? {}
       : {
@@ -740,6 +744,11 @@ function runtimeObject(
       references: contract.references,
       header: true,
       requiredOnPost: new Set(onPost?.header.flatMap((h) => h.columns)),
+      hints: {
+        numbered: facts.model.contracts.numbering.find(
+          (n) => n.objectId === object.id && n.autonumber
+        )?.column,
+      },
       // Мітки стандартних реквізитів — з проєкції подання, не з файлу вдруге.
       overrides: block?.standardAttributes,
     },
@@ -841,6 +850,7 @@ function runtimeObject(
                 .filter((r) => r.sectionId === source.id)
                 .flatMap((r) => r.columns.flatMap((c) => c.columns))
             ),
+            hints: { numbered: undefined },
             overrides: block?.sections?.find((b) => b.sectionId === source.id)
               ?.standardAttributes,
           },
@@ -1202,6 +1212,17 @@ function presentationOf(
   return attribute === undefined ? {} : { presentation: { attribute } }
 }
 
+/** Межі числа оголошеного реквізиту; стандартний реквізит меж не має. */
+const boundsOf = (element: EntityField["element"]) =>
+  element === undefined
+    ? {}
+    : {
+        ...present("positive", element.positive),
+        ...present("nonNegative", element.nonNegative),
+        ...present("minValue", element.minValue),
+        ...present("maxValue", element.maxValue),
+      }
+
 /** Числа, які людина набирає цілими: збіг за рівністю. */
 const SEARCHED_BY_VALUE: readonly RuntimeAttribute["type"][] = [
   "Integer",
@@ -1252,6 +1273,12 @@ function attributes(
     header: boolean
     /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
     requiredOnPost: ReadonlySet<string>
+    /**
+     * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
+     * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
+     * система.
+     */
+    hints?: { readonly numbered: string | undefined }
     /** Перевизначення міток стандартних реквізитів за канонічним іменем. */
     overrides?: PresentationBlock["standardAttributes"]
   },
@@ -1337,6 +1364,14 @@ function attributes(
       ...(field.columns.some((c) => keys.requiredOnPost.has(c))
         ? { requiredOnPost: true as const }
         : {}),
+      ...(keys.hints === undefined
+        ? {}
+        : {
+            ...boundsOf(field.element),
+            ...(field.columns[0] === keys.hints.numbered
+              ? { autonumber: true as const }
+              : {}),
+          }),
       ...(value?.type === "String" && value.length !== undefined
         ? { maxLength: value.length }
         : {}),

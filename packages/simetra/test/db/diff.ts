@@ -282,9 +282,39 @@ const sameColumns = (
   a.length === b.length &&
   a.every((column, i) => column !== null && column === b[i])
 
+const LABEL = /'(?:[^']|'')*'::text/g
+const LABEL_CHECK =
+  /^(CHECK \([^[]*ARRAY\[)('(?:[^']|'')*'::text(?:, '(?:[^']|'')*'::text)*)(\]\)*)$/
+
 /**
- * Перевіряє правило паперового тесту (спека П2 §10.2, М4): змін немає, а
- * кожне видалення — простий FK чи індекс посилання, який вид замінює складеним
+ * `CHECK` переліку, у якому переставлено ті самі мітки (#1023): платформа ставить
+ * їх за абеткою, а прийнята форма — у своєму порядку. Решта тексту мусить бути
+ * тією самою, тож інша мітка, колонка чи форма виразу лишається зміною. Виняток —
+ * лише цього правила: промоція прийнятої таблиці на такому кроці просить дозвіл
+ * (#1568).
+ */
+function sameLabels(
+  accepted: CatalogShape,
+  compiled: CatalogShape,
+  entry: CatalogDiffEntry
+): boolean {
+  if (entry.class !== "constraint") return false
+  const formOf = (catalog: CatalogShape) => {
+    const text = catalog.tables
+      .find((t) => t.name === entry.table)
+      ?.constraints.find((c) => c.name === entry.name)?.definition
+    const [, head, list, tail] = LABEL_CHECK.exec(text ?? "") ?? []
+    return list === undefined
+      ? undefined
+      : [head, ...list.match(LABEL)!.sort(), tail].join("\n")
+  }
+  const before = formOf(accepted)
+  return before !== undefined && before === formOf(compiled)
+}
+
+/**
+ * Перевіряє правило паперового тесту (спека П2 §10.2, М4): змін немає, крім
+ * перестановки тих самих міток у `CHECK` переліку, а кожне видалення — простий FK чи індекс посилання, який вид замінює складеним
  * із носієм скоупу першим на тих самих колонках, або простий неунікальний
  * індекс, що отримав ключ рядка останнім. Для кожного видалення має
  * бути рівно одне таке додавання в тій самій таблиці (для FK — і на ту саму
@@ -303,7 +333,7 @@ export function scopeReplacementViolations(
   const violations: string[] = []
   const used = new Set<CatalogDiffEntry>()
   for (const entry of diff) {
-    if (entry.op === "alter") {
+    if (entry.op === "alter" && !sameLabels(accepted, compiled, entry)) {
       violations.push(`alter ${entry.class} ${entry.table}.${entry.name}`)
     }
     if (entry.op !== "drop") continue

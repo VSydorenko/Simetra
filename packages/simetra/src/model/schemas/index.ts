@@ -90,6 +90,8 @@ export {
   isScalarDefault,
   defaultMayRepeat,
   defaultViolatesValueChecks,
+  violatedBound,
+  type NumberBound,
   isDate,
   isDateTime,
   normalDateTime,

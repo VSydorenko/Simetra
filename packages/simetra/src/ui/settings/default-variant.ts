@@ -1,31 +1,19 @@
 import {
   createElement,
-  useContext,
-  useLayoutEffect,
-  useMemo,
+  useCallback,
   type ReactElement,
   type ReactNode,
 } from "react"
-import { useCardReaders } from "simetra/data/react"
-import { readCard } from "./actions"
-import {
-  DEFAULT_KIND,
-  NOT_READ,
-  defaultDocuments,
-  defaultVariantActions,
-  listReader,
-  shownDefault,
-  type DefaultVariantAnswer,
-  type DefaultVariantState,
-} from "./default-variant-rules"
-import { STALE_CLIENT, openedDocument, type DocumentFields } from "./documents"
-import {
-  BodySchemasContext,
-  useDocumentFields,
-  useDocumentRows,
-  useSettingsDocument,
-  useSettingsDocumentActions,
-} from "./settings-documents"
+import { ChosenDocument, type ChosenDocumentChoice } from "./chosen-document"
+import type { ChosenAnswer, ChosenState } from "./chosen-document-rules"
+
+/** What is known of the default variant of the target. */
+export type DefaultVariantState =
+  | { readonly state: "ready"; readonly variant: string }
+  | Exclude<ChosenState, { state: "ready" }>
+
+/** How `set` and `clear` ended; `error` is for `RefusalText`. */
+export type DefaultVariantAnswer = ChosenAnswer
 
 /** Which variant opens by default for the target, and the choice of it. */
 export type DefaultVariantChoice =
@@ -62,11 +50,6 @@ export interface DefaultVariantProps {
   /** Draws what depends on the default variant. */
   children(choice: DefaultVariantChoice): ReactNode
 }
-
-const UNAVAILABLE = {
-  available: false,
-  current: { state: "none" },
-} as const satisfies DefaultVariantChoice
 
 /**
  * The default variant of the person for one target: reads it, sets it and
@@ -118,69 +101,39 @@ const UNAVAILABLE = {
  * ```
  */
 export function DefaultVariant(props: DefaultVariantProps): ReactNode {
-  const fields = useDocumentFields()
-  return fields === undefined
-    ? props.children(UNAVAILABLE)
-    : // Інша ціль — інший вибір: дія, що чекає, не має писати в нову.
-      createElement(Chosen, { key: props.target, ...props, fields })
+  const { target, children } = props
+  return createElement(ChosenDocument<"defaultVariant">, {
+    kind: "defaultVariant",
+    target,
+    anew: true,
+    children: (choice) =>
+      createElement(Offered, { choice, children }) as ReactNode,
+  })
 }
 
-function Chosen({
-  fields,
-  target,
+/** The choice in the words of a variant. */
+function Offered({
+  choice,
   children,
-}: DefaultVariantProps & { fields: DocumentFields }): ReactElement {
-  const view = useDocumentRows(fields, DEFAULT_KIND, target)
-  const items = useMemo(
-    () => defaultDocuments(view.rows, fields, target),
-    [view.rows, fields, target]
+}: {
+  choice: ChosenDocumentChoice<"defaultVariant">
+  children: DefaultVariantProps["children"]
+}): ReactElement {
+  const set = choice.available ? choice.set : undefined
+  // Дія стала, доки сталий вибір: хост кладе її в залежності ефектів.
+  const setVariant = useCallback(
+    (variant: string) => set!({ kind: "defaultVariant", format: 1, variant }),
+    [set]
   )
-  const id = items[0]?.id ?? null
-  const opened = useSettingsDocument({ kind: DEFAULT_KIND, id })
-  const current = shownDefault(view, id === null ? undefined : opened)
-
-  const { open } = useCardReaders()
-  // Новий рантайм — інша людина: перелік, на який чекала дія, їй не належить.
-  const reader = useMemo(() => listReader(), [open])
-  // Ефект розмітки: між кадром і звичайним ефектом дія взяла б за нове читання
-  // кадр, старіший за неї.
-  useLayoutEffect(() => reader.show(view), [reader, view])
-  useLayoutEffect(() => () => reader.show(undefined), [reader])
-
-  const schemas = useContext(BodySchemasContext)
-  // Об'єкт є, тож дії є.
-  const actions = useSettingsDocumentActions()!
-  const choice = useMemo(
-    () =>
-      defaultVariantActions({
-        target,
-        actions,
-        async list() {
-          const read = await reader.reread()
-          if (read === undefined || read.status === "purged")
-            return { error: NOT_READ }
-          if (read.isStale) return { error: STALE_CLIENT }
-          if (read.status === "error") return { error: read.error ?? NOT_READ }
-          return {
-            items: defaultDocuments(read.rows, fields, target),
-            atEnd: read.atEnd === true,
-          }
-        },
-        async open(key) {
-          const { read, card } = await readCard(open, {
-            object: fields.object,
-            id: key,
-          })
-          return read && card !== undefined
-            ? openedDocument(card, fields, DEFAULT_KIND, schemas, () => {})
-            : {
-                state: "failed",
-                error: card?.error ?? NOT_READ,
-                retry: undefined,
-              }
-        },
-      }),
-    [target, actions, reader, fields, open, schemas]
-  )
-  return children({ available: true, current, ...choice }) as ReactElement
+  if (!choice.available) return children(choice) as ReactElement
+  const { current, clear } = choice
+  return children({
+    available: true,
+    current:
+      current.state === "ready"
+        ? { state: "ready", variant: current.body.variant }
+        : current,
+    set: setVariant,
+    clear,
+  }) as ReactElement
 }

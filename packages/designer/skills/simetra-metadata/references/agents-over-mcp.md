@@ -135,16 +135,17 @@ Groups give totals without reading the rows:
   - `Integer`, `SmallInt`, `BigInt`, `Numeric`, `Boolean`, `Date`,
     `DateTime`, the key and the line number: `eq`, `ne`, `in`, `lt`, `lte`,
     `gt`, `gte`, `isNull`; sortable.
-  - `Ref` (polymorphic and enumeration too), `UUID`, the version and
-    `parent`: `eq`, `ne`, `in`, `isNull`; not sortable.
+  - An enumeration: equality and order, by the order of its values in the
+    metadata: `lt` is "declared earlier".
+  - `Ref` (polymorphic too), `UUID`, the version and `parent`: `eq`, `ne`,
+    `in`, `isNull`; not sortable.
   - `Bytes`, `Json`, `RichText`, `Raw` and arrays: `isNull` only; not
     sortable.
 - A refused operator or `orderBy` field is `command.invalid` with `path` and a
   `reason`:
   - `only-isNull`: the field takes `isNull` only.
   - `equality-only`: the type has no order; compare with `eq`, `ne`, `in`. To
-    sort by a reference, sort by its presentation attribute if it has one; for
-    an enumeration use `in` instead of a comparison.
+    sort by a reference, sort by its presentation attribute if it has one.
   - `text-only`: `contains` and `startsWith` apply to `String` and `Text`; use
     equality or order.
 - An attribute is a logical name, the key name or the version name. A

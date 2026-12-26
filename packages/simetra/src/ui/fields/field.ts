@@ -7,6 +7,7 @@ import {
 import type { RowView } from "simetra/data/react"
 import {
   encodeItemValue,
+  violatedBound,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogIndex,
@@ -14,6 +15,7 @@ import {
 } from "simetra/model"
 import {
   fieldKind,
+  numberText,
   resolveText,
   valueText,
   type FieldKind,
@@ -21,13 +23,13 @@ import {
 } from "simetra/ui/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
-import type { FieldControl } from "../primitives/field"
+import type { FieldControl, RequiredFor } from "../primitives/field"
 import { TextArea, TextInput } from "../primitives/input"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
 import { DateField, DateTimeField } from "./date-time"
-import { inputRefusal, type InputReason } from "./input-refusal"
+import { INPUT_REASONS, inputRefusal, type InputReason } from "./input-refusal"
 import { NumberInput } from "./number"
 import { RefField, useRefLabel } from "./ref-field"
 import { refLabel, type HostTarget } from "./ref-label"
@@ -167,6 +169,8 @@ type HostEditorProps = Omit<FieldEditorProps, "target"> & {
   target?: HostTarget
   /** The name of the control; a host of many rows gives each row its own. */
   name?: string
+  /** The value is a condition, never written: no bounds and no hint of a write. */
+  condition?: boolean
 }
 
 /**
@@ -269,6 +273,36 @@ function read(kind: FieldKind, text: string): unknown {
 export const FieldEditor: (props: FieldEditorProps) => ReactNode =
   HostFieldEditor
 
+/** The bound a typed number breaks; a text the codec refuses breaks none. */
+function brokenBound(attribute: CatalogEntryAttribute, value: unknown) {
+  if (typeof value !== "number" && typeof value !== "string") return undefined
+  if (value === "") return undefined
+  const encoded = encodeItemValue(attribute, value, attribute.name, "attribute")
+  return "error" in encoded ? undefined : violatedBound(attribute, value)
+}
+
+/**
+ * An attribute with a default of its own is not `required`, yet a cleared field
+ * is refused. A Boolean cannot be cleared; a value the database fills has no
+ * default in the catalog and may stay empty.
+ */
+const clearedInVain = (attribute: CatalogEntryAttribute): boolean =>
+  attribute.notNull === true &&
+  attribute.defaultValue !== undefined &&
+  attribute.type !== "Boolean"
+
+/** What the lack of a value stops, for an attribute a person enters. */
+export const requiredFor = (
+  attribute: CatalogEntryAttribute
+): RequiredFor | undefined =>
+  attribute.autonumber === true
+    ? undefined
+    : attribute.required || clearedInVain(attribute)
+      ? "save"
+      : attribute.requiredOnPost === true
+        ? "post"
+        : undefined
+
 /** {@link FieldEditor} for a host that reads the targets with its rows. */
 export function HostFieldEditor({
   attribute,
@@ -278,6 +312,7 @@ export function HostFieldEditor({
   rowScope,
   target,
   name = attribute.name,
+  condition = false,
   ...control
 }: HostEditorProps): ReactNode {
   const { message } = useTexts()
@@ -308,11 +343,16 @@ export function HostFieldEditor({
     "aria-labelledby": control["aria-labelledby"],
     "aria-describedby": control["aria-describedby"],
     "aria-invalid": control["aria-invalid"],
+    "aria-required": control["aria-required"],
     name,
     "data-field": attribute.name,
     disabled,
   }
   const text = value === null || value === undefined ? "" : String(value)
+  const hint =
+    attribute.autonumber === true && !condition
+      ? message("field.autonumber")
+      : undefined
   switch (kind) {
     case "object":
       return createElement(RefField, {
@@ -363,6 +403,20 @@ export function HostFieldEditor({
         attribute,
         value,
         onChange: (next) => emit(read(kind, next)),
+        placeholder: hint,
+        // Судиться значення хоста: набране він міг уже замінити чи скинути.
+        onLeave: () => {
+          const bound = condition ? undefined : brokenBound(attribute, value)
+          if (bound === undefined) return
+          const limit =
+            bound === "minValue" || bound === "maxValue"
+              ? numberText(attribute, attribute[bound], options)
+              : undefined
+          onChange(
+            value,
+            inputRefusal(attribute.name, INPUT_REASONS[bound], limit)
+          )
+        },
       })
     default:
       return createElement(TextInput, {
@@ -370,6 +424,7 @@ export function HostFieldEditor({
         type: "text",
         // `maxLength` перевіряє кодек: атрибут input обрізав би вставку мовчки.
         value: text,
+        placeholder: hint,
         onChange: (e: ChangeEvent<HTMLInputElement>) =>
           emit(read(kind, e.target.value)),
       })

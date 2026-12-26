@@ -43,11 +43,16 @@ export function useDocumentFields(): DocumentFields | undefined {
   return useMemo(() => documentFields(catalog), [catalog])
 }
 
-/** The rows of one kind and target, read anew every time they are shown. */
+/**
+ * The rows of one kind and target. `anew` — read again every time they are
+ * shown; without it a list still held is shown as it is, and the core reads it
+ * again on its own terms.
+ */
 export function useDocumentRows(
   fields: DocumentFields,
   kind: DocumentKind,
-  target: string
+  target: string,
+  anew: boolean
 ): UseRowsResult {
   const result = useRows({
     object: fields.object,
@@ -57,9 +62,9 @@ export function useDocumentRows(
   // Вигляд, який ще утримано, монтування саме не перечитує, а сигналів об'єкт
   // не має. Перше читання вже в дорозі — друге поруч із ним зайве.
   useEffect(() => {
-    if (result.status !== "loading") result.refresh()
+    if (anew && result.status !== "loading") result.refresh()
     // `refresh` новий на кожен знімок: залежність від нього читала б без кінця.
-  }, [fields, kind, target])
+  }, [fields, kind, target, anew])
   return result
 }
 
@@ -143,7 +148,7 @@ function Listed({
   target,
   children,
 }: SettingsDocumentsProps & { fields: DocumentFields }): ReactElement {
-  const result = useDocumentRows(fields, kind, target)
+  const result = useDocumentRows(fields, kind, target, true)
   const { status, error, isStale } = result
   return children({
     available: true,

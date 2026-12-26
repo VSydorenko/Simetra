@@ -27,7 +27,11 @@ const shown = (quantity: number) => quantity.toFixed(3)
 /** Дата й рядки в картці нової накладної. */
 async function enter(
   page: Page,
-  lines: readonly (readonly [product: string, quantity: string])[]
+  lines: readonly (readonly [
+    product: string,
+    quantity: string,
+    typed?: string,
+  ])[]
 ) {
   // Перша частина дати — ліворуч: у вузькому полі середина припадає на час
   await page
@@ -36,11 +40,11 @@ async function enter(
   await page.keyboard.type("12252026")
   await page.keyboard.press("Tab")
   await page.keyboard.type("0900AM")
-  for (const [i, [product, quantity]] of lines.entries()) {
+  for (const [i, [product, quantity, typed = product]] of lines.entries()) {
     await page.locator('[data-do="addLine"]').click()
     // Доступна назва поля рядка — назва колонки й номер рядка
     const field = page.getByRole("combobox", { name: `Product ${i + 1}` })
-    await field.fill(product)
+    await field.fill(typed)
     await page.getByRole("option", { name: product, exact: true }).click()
     await expect(field).toHaveValue(product)
     await page
@@ -65,8 +69,12 @@ test("a receipt with two lines is created from the menu and shown in the list", 
       "New record — Goods receipts — Template application"
     )
 
+    // Перший товар людина знаходить за кодом, без нулів попереду
+    const [product] = await app.query(
+      "SELECT code FROM app.product WHERE description = 'Product 3'"
+    )
     await enter(page, [
-      ["Product 3", "3"],
+      ["Product 3", "3", String(product!.code).replace(/^0+/, "")],
       ["Product 4", "2.5"],
     ])
     await page.getByRole("button", { name: "Save", exact: true }).click()
@@ -86,7 +94,15 @@ test("a receipt with two lines is created from the menu and shown in the list", 
       { product: "Product 4", quantity: 2.5 },
     ])
     await page.getByRole("link", { name: "Goods receipts" }).click()
-    await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible()
+    const row = page.locator(`[data-row-key="${id}"]`)
+    await expect(row).toBeVisible()
+    // Номер починається з нулів, а людина набирає лише його кінець
+    const number = await row.locator('[data-field="number"]').textContent()
+    await page
+      .getByRole("textbox", { name: "Search" })
+      .fill(number!.replace(/^0+/, ""))
+    await expect(page).toHaveURL(/[?&]q=/)
+    await expect(row).toBeVisible()
   } finally {
     await context.close()
   }
@@ -537,6 +553,14 @@ test("a phone: the line buttons are on the screen, and Cancel asks before the in
     const box = (await remove.boundingBox())!
     expect(box.x + box.width).toBeLessThanOrEqual(390)
     await expect(quantity).toBeInViewport({ ratio: 1 })
+
+    // Межу числа поле каже саме, до збереження
+    await quantity.fill("-3")
+    await quantity.press("Tab")
+    await expect(page.getByText("Must be greater than zero.")).toBeVisible()
+    await quantity.fill("3")
+    await quantity.press("Tab")
+    await expect(page.getByText("Must be greater than zero.")).toHaveCount(0)
 
     // Невибраний клієнт лишається з відмовою, а перший натиск під полем діє
     const client = page.getByRole("combobox", { name: "Client" })

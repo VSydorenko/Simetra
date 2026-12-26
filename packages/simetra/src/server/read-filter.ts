@@ -1,11 +1,13 @@
 import {
   UUID_TEXT,
   encodePair,
+  enumPlace,
   filterOperatorRefusal,
   isWithinType,
   searchNormalization,
   searchPrefixNormalization,
   type CommandError,
+  type EnumValues,
   type Filter,
   type FilterFieldType,
   type FilterCondition,
@@ -52,6 +54,39 @@ const COMPARISON: Partial<Record<FilterOperator, string>> = {
 
 /** Частина умови: текст або значення, яке ще треба зв'язати. */
 type Part = string | { value: string | null; cast: string }
+
+export type Bind = (value: string | null, cast?: string) => string
+
+const bound = (parts: readonly Part[], bind: Bind): string =>
+  parts
+    .map((part) =>
+      typeof part === "string" ? part : bind(part.value, part.cast)
+    )
+    .join("")
+
+/*
+ * Місце значення перерахування (`enumPlace` T0): у колонці стоїть мітка, а
+ * порядок — у метаданих, тож перестановка значень схеми не міняє. Мітка, якої
+ * каталог не знає, — після відомих, а не `NULL`: умова мовчки прибрала б рядок,
+ * якого читання не вміє розібрати, замість відмови.
+ */
+function placeOf(column: string, values: EnumValues): Part[] {
+  return [
+    `CASE WHEN ${column} IS NOT NULL THEN coalesce(array_position(ARRAY[`,
+    ...values.flatMap(({ label }, i): Part[] => [
+      ...(i === 0 ? [] : [", "]),
+      { value: label, cast: LABEL_CAST },
+    ]),
+    `]::text[], ${column}), ${values.length + 1}) END`,
+  ]
+}
+
+/** What a column sorts by: itself, or the place of an enumeration value. */
+export function orderExpression(column: FilterColumn, bind: Bind): string {
+  const name = qualified(column.column)
+  const values = column.attribute?.enumValues
+  return values === undefined ? name : bound(placeOf(name, values), bind)
+}
 
 class Refusal {
   constructor(readonly error: CommandError) {}
@@ -218,9 +253,16 @@ function condition(
     const equals = pairEquals(column, value, valuePath)
     return op === "eq" ? equals : ["NOT ", ...equals]
   }
+  const operand = scalar(column, value, valuePath)
+  const values = column.attribute?.enumValues
+  if (values !== undefined && op !== "eq" && op !== "ne")
+    return [
+      ...placeOf(name, values),
+      ` ${COMPARISON[op]} ${enumPlace(values, value)}`,
+    ]
   return [
     `${name} ${COMPARISON[op]} `,
-    { value: scalar(column, value, valuePath), cast: column.castType },
+    { value: operand, cast: column.castType },
   ]
 }
 
@@ -254,7 +296,7 @@ function node(
 export function renderFilter(
   filter: Filter,
   columns: ReadonlyMap<string, FilterColumn>,
-  bind: (value: string | null, cast: string) => string,
+  bind: Bind,
   path: string
 ): { sql: string } | { error: CommandError } {
   let parts: Part[]
@@ -265,13 +307,7 @@ export function renderFilter(
     throw error
   }
   // Зв'язування — лише після перевірки всього дерева.
-  return {
-    sql: parts
-      .map((part) =>
-        typeof part === "string" ? part : bind(part.value, part.cast)
-      )
-      .join(""),
-  }
+  return { sql: bound(parts, bind) }
 }
 
 /**

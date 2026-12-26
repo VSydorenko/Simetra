@@ -1,30 +1,38 @@
 import type { RowView } from "simetra/data"
 import type { UseRowsResult } from "simetra/data/react"
-import { normalDateTime } from "simetra/model"
+import {
+  normalDateTime,
+  type DocumentBody,
+  type DocumentKind,
+} from "simetra/model"
 import { TAKEN, type SettingsDocumentActions } from "./actions"
 import {
   STALE_CLIENT,
   documentItems,
   type DocumentFields,
   type DocumentItem,
+  type SettingsBodyBase,
   type SettingsDocument,
   type SettingsError,
 } from "./documents"
 
 /*
- * Правила типового варіанта без React (спека налаштувань інтерфейсу §5.7):
- * який документ чинний, як його встановити й зняти. Пише лише через дії порту
- * (`documentActions`), власного запису тут немає.
+ * Правила єдиного вибору людини для цілі — типовий варіант, колонки списку — без
+ * React (спека налаштувань інтерфейсу §5.7): який документ виду чинний, як його
+ * встановити й зняти. Пише лише через дії порту (`documentActions`), власного
+ * запису тут немає.
  */
 
-export const DEFAULT_KIND = "defaultVariant"
-
-type OpenedDefault = SettingsDocument<typeof DEFAULT_KIND>
-
-/** What is known of the default variant of the target. */
-export type DefaultVariantState =
+/** What is known of the choice of the person for the target. */
+export type ChosenState<K extends DocumentKind = DocumentKind> =
   | { readonly state: "reading" }
-  | { readonly state: "ready"; readonly variant: string }
+  | {
+      readonly state: "ready"
+      readonly body: DocumentBody<K>
+      /** The document in force, for {@link SeenChoice}. */
+      readonly id: string
+      readonly base: SettingsBodyBase
+    }
   | {
       readonly state: "none"
       readonly reason?: "format-unknown" | "damaged"
@@ -36,7 +44,7 @@ export type DefaultVariantState =
     }
 
 /** How `set` and `clear` ended; `error` is for `RefusalText`. */
-export type DefaultVariantAnswer =
+export type ChosenAnswer =
   { readonly ok: true } | { readonly ok: false; readonly error: SettingsError }
 
 /** Читання не дало відповіді, тож дія нічого не писала. */
@@ -46,14 +54,15 @@ export const NOT_READ = {
 } as const
 
 /**
- * The documents of the default variant of the target, the one in force first:
- * the latest changed, of one moment the larger id.
+ * The documents of the choice of the target, the one in force first: the
+ * latest changed, of one moment the larger id.
  */
 // Порядку вигляду правило не довіряє: за рівного часу сервер ставить першим
 // менший id, а після власного запису рядок лишається на місці.
-export function defaultDocuments(
+export function chosenDocuments(
   rows: readonly RowView[],
   fields: DocumentFields,
+  kind: DocumentKind,
   target: string
 ): readonly DocumentItem[] {
   const moment = (row: RowView) => {
@@ -66,16 +75,16 @@ export function defaultDocuments(
       (a, b) => later(moment(a), moment(b)) || later(a.key, b.key)
     ),
     fields,
-    DEFAULT_KIND,
+    kind,
     target
   )
 }
 
 /** What the person has, by the list and the document in force, if any. */
-export function shownDefault(
+export function shownChoice<K extends DocumentKind>(
   view: Pick<UseRowsResult, "status" | "error" | "isStale" | "refresh">,
-  current: OpenedDefault | undefined
-): DefaultVariantState {
+  current: { id: string; opened: SettingsDocument<K> } | undefined
+): ChosenState<K> {
   if (view.isStale)
     return { state: "failed", error: STALE_CLIENT, retry: undefined }
   if (current === undefined) {
@@ -88,54 +97,91 @@ export function shownDefault(
         }
       : { state: "none" }
   }
-  switch (current.state) {
+  const { id, opened } = current
+  switch (opened.state) {
     case "ready":
-      return { state: "ready", variant: current.body.variant }
+      return { state: "ready", body: opened.body, id, base: opened.base }
     case "unreadable":
-      return { state: "none", reason: current.reason }
+      return { state: "none", reason: opened.reason }
     case "absent":
       return { state: "none" }
     default:
-      return current
+      return opened
   }
 }
 
 /** The list as the server has it now; `atEnd` — these are all of them. */
-export interface FreshDefaults {
+export interface FreshChoices {
   readonly items: readonly DocumentItem[]
   readonly atEnd: boolean
 }
 
+/**
+ * What the person saw when choosing: the document in force, or `null` — there
+ * was none. With it the first write goes at once, without reading the list
+ * again, so a choice made right before leaving the screen is not lost.
+ */
+export type SeenChoice = {
+  readonly id: string
+  readonly base: SettingsBodyBase
+} | null
+
 /** What a choice works through: the actions and the fresh reads of the port. */
-export interface DefaultVariantPorts {
+export interface ChosenPorts<K extends DocumentKind> {
+  readonly kind: K
   readonly target: string
   readonly actions: SettingsDocumentActions
-  readonly list: () => Promise<
-    FreshDefaults | { readonly error: SettingsError }
-  >
-  readonly open: (id: string) => Promise<OpenedDefault>
+  readonly list: () => Promise<FreshChoices | { readonly error: SettingsError }>
+  readonly open: (id: string) => Promise<SettingsDocument<K>>
 }
 
-/** Setting and clearing the default variant, one at a time. */
-export function defaultVariantActions(ports: DefaultVariantPorts): {
-  set(variant: string): Promise<DefaultVariantAnswer>
-  clear(): Promise<DefaultVariantAnswer>
-} {
-  const { target, actions, list, open } = ports
+export interface ChosenActions<K extends DocumentKind> {
+  set(body: DocumentBody<K>, seen?: SeenChoice): Promise<ChosenAnswer>
+  clear(seen?: SeenChoice): Promise<ChosenAnswer>
+}
+
+/** Setting and clearing the choice, one at a time. */
+export function chosenActions<K extends DocumentKind>(
+  ports: ChosenPorts<K>
+): ChosenActions<K> {
+  const { kind, target, actions, list, open } = ports
   let tail: Promise<unknown> = Promise.resolve()
+  // Документ, який створив сам вибір: екран міг ще не прочитати його, і друга
+  // дія від «нічого немає» створила б другий.
+  let own: Exclude<SeenChoice, null> | undefined
+  // Ключ створення, про яке невідомо, чи воно записалось: повтор з іншим дав би
+  // другий документ.
+  let unsettled: string | undefined
 
   // Рішення беруть зі свіжого переліку, тож друге чекає записів першого: разом
   // вони створили б два документи.
-  function inTurn(run: () => Promise<DefaultVariantAnswer>) {
+  function inTurn(run: () => Promise<ChosenAnswer>) {
     const done = tail.then(run)
     tail = done.catch(() => {})
     return done
   }
 
-  async function choose(variant: string): Promise<DefaultVariantAnswer> {
+  async function create(body: DocumentBody<K>) {
+    const key = unsettled ?? crypto.randomUUID()
+    const created = await actions.create({
+      key,
+      target,
+      // Назву людина не бачить, а реквізит обов'язковий.
+      name: kind,
+      body,
+    })
+    unsettled =
+      !created.ok && "fate" in created.error && created.error.fate === "unknown"
+        ? key
+        : undefined
+    if (created.ok && created.base !== undefined)
+      own = { id: key, base: created.base }
+    return created
+  }
+
+  async function choose(body: DocumentBody<K>): Promise<ChosenAnswer> {
     const fresh = await list()
     if ("error" in fresh) return { ok: false, error: fresh.error }
-    const body = { kind: DEFAULT_KIND, format: 1, variant } as const
     const current = fresh.items[0]
     if (current !== undefined) {
       // Перелік каже лише, який документ чинний; чи він ще є і яка в нього
@@ -156,20 +202,27 @@ export function defaultVariantActions(ports: DefaultVariantPorts): {
         // Поверх нечитаного не пишемо: новий документ новіший, тож діє він.
       }
     }
-    const created = await actions.create({
-      key: crypto.randomUUID(),
-      target,
-      // Назву людина не бачить, а реквізит обов'язковий.
-      name: DEFAULT_KIND,
-      body,
-    })
+    const created = await create(body)
     // Документ, знайдений за ключем після втраченої відповіді, показує лише
     // нове читання. Його збій записаного не скасовує.
     if (created.ok) await list().catch(() => {})
     return answerOf(created)
   }
 
-  async function clearAll(): Promise<DefaultVariantAnswer> {
+  /** The first write, over what the person saw. */
+  async function chooseSeen(
+    body: DocumentBody<K>,
+    seen: SeenChoice
+  ): Promise<ChosenAnswer> {
+    const at = seen ?? own
+    return answerOf(
+      await (at === undefined
+        ? create(body)
+        : actions.save({ id: at.id, base: at.base, body }))
+    )
+  }
+
+  async function clearAll(): Promise<ChosenAnswer> {
     for (;;) {
       const fresh = await list()
       if ("error" in fresh) return { ok: false, error: fresh.error }
@@ -187,20 +240,35 @@ export function defaultVariantActions(ports: DefaultVariantPorts): {
   }
 
   return {
-    set: (variant) =>
+    set: (body, seen) =>
       inTurn(async () => {
-        const first = await choose(variant)
+        const first = await (seen === undefined
+          ? choose(body)
+          : chooseSeen(body, seen))
         // Чинний тим часом змінили чи зняли. Повтор того самого запису писав
         // би в документ, якого вже немає, тож рішення — наново, від переліку.
         return !first.ok && first.error.code === "command.conflict"
-          ? choose(variant)
+          ? choose(body)
           : first
       }),
-    clear: () => inTurn(clearAll),
+    clear: (seen) =>
+      inTurn(async () => {
+        const at = seen === undefined ? undefined : (seen ?? own)
+        own = undefined
+        unsettled = undefined
+        // Побачений — одразу, без переліку: сторінку могли вже залишити, а
+        // перелік читає її компонент. Решту, якщо вона є, прибирає він.
+        if (at !== undefined) {
+          const removed = await actions.remove({ id: at.id, base: at.base })
+          if (!removed.ok && removed.error.code !== "command.conflict")
+            return answerOf(removed)
+        }
+        return clearAll()
+      }),
   }
 }
 
-const answerOf = (result: DefaultVariantAnswer): DefaultVariantAnswer =>
+const answerOf = (result: ChosenAnswer): ChosenAnswer =>
   result.ok ? { ok: true } : { ok: false, error: result.error }
 
 /**

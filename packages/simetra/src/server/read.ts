@@ -57,6 +57,8 @@ import { isRegister, withObject, type ReadTarget } from "./errors"
 import {
   renderFilter,
   topLevelParentEq,
+  orderExpression,
+  type Bind,
   type FilterColumn,
 } from "./read-filter"
 
@@ -404,6 +406,7 @@ function orderClause(
   key: OrderKey,
   columns: ReadonlyMap<string, FilterColumn>,
   orderBy: OrderBy | undefined,
+  bind: Bind,
   defaults: readonly string[] = []
 ): { sql: string } | { error: CommandError } {
   const entries = orderBy ?? []
@@ -417,7 +420,7 @@ function orderClause(
   const terms: string[] =
     orderBy === undefined ? defaults.map((column) => `t.${ident(column)}`) : []
   for (const [i, entry] of entries.entries()) {
-    const term = orderTerm(columns, entry, i)
+    const term = orderTerm(columns, entry, i, bind)
     if ("error" in term) return term
     terms.push(term.sql)
   }
@@ -432,7 +435,8 @@ function orderClause(
 function orderTerm(
   columns: ReadonlyMap<string, FilterColumn>,
   entry: OrderBy[number],
-  i: number
+  i: number,
+  bind: Bind
 ): { column: FilterColumn; sql: string } | { error: CommandError } {
   const column = columns.get(entry.attribute)
   const path = `orderBy.${i}.attribute`
@@ -446,7 +450,7 @@ function orderTerm(
   const direction = entry.direction === "desc" ? " DESC" : ""
   const nulls =
     entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
-  return { column, sql: `t.${ident(column.column)}${direction}${nulls}` }
+  return { column, sql: `${orderExpression(column, bind)}${direction}${nulls}` }
 }
 
 /**
@@ -460,16 +464,20 @@ function orderTerm(
 function sourceOrder(
   key: readonly string[],
   columns: ReadonlyMap<string, FilterColumn>,
-  orderBy: OrderBy | undefined
+  orderBy: OrderBy | undefined,
+  bind: Bind
 ): { sql: string } | { error: CommandError } {
   const terms: string[] = []
   const named = new Set<string>()
   let others = 0
   for (const [i, entry] of (orderBy ?? []).entries()) {
-    const term = orderTerm(columns, entry, i)
+    const term = orderTerm(columns, entry, i, bind)
     if ("error" in term) return term
     terms.push(term.sql)
-    named.add(term.column.column)
+    // Невідомі каталогу мітки стоять на одному місці: порядок між ними дає лише
+    // сама колонка ключа.
+    if (term.column.attribute?.enumValues === undefined)
+      named.add(term.column.column)
     if (!key.includes(term.column.column)) others++
   }
   if (others > ORDER_BY_MAX) return invalid("orderBy", "structural")
@@ -868,7 +876,8 @@ function buildObjectPlan(
   const order = orderClause(
     { name: object.keyName, column: object.key },
     columns,
-    query.orderBy
+    query.orderBy,
+    bind
   )
   if ("error" in order) return order
   let tail = `${where} ORDER BY ${order.sql} LIMIT ${bind(String(query.limit))}`
@@ -995,6 +1004,7 @@ function buildSectionPlan(
     { name: section.keyName, column: section.key },
     columns,
     query.orderBy,
+    bind,
     [section.lineNumber]
   )
   if ("error" in order) return order
@@ -1210,7 +1220,7 @@ function buildRegisterPlan(
     const text = `SELECT count(*) AS n FROM (SELECT 1 FROM ${from}${where} LIMIT ${limit}) c`
     return { statement: { text, params }, result: "count" }
   }
-  const order = sourceOrder(key, filterColumns, query.orderBy)
+  const order = sourceOrder(key, filterColumns, query.orderBy, bind)
   if ("error" in order) return order
   let text = `SELECT ${sourceRowProjection(columns)} AS row FROM ${from}${where}${order.sql} LIMIT ${bind(String(query.limit))}`
   if (query.offset !== undefined) {

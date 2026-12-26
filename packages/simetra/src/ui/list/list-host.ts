@@ -11,7 +11,7 @@ import {
   type UIEvent,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
-import { isUnknownValue } from "simetra/data"
+import { isUnknownValue, type DataRuntime } from "simetra/data"
 import {
   fieldOrderable,
   postAction,
@@ -46,6 +46,11 @@ import { stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { flagsOf, type RecordFlag } from "../record-flags"
 import { useReturnFocus } from "../return-focus"
+import { preloadChoice } from "../settings/preload-choice"
+import {
+  ChosenDocument,
+  type ChosenDocumentChoice,
+} from "../settings/chosen-document"
 import {
   selectedScopeFilter,
   useSelectedScope,
@@ -56,15 +61,19 @@ import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
 import {
   readListAddress,
+  searchText,
   writeListAddress,
   type ListAddress,
   type ListSearch,
   type ListSelection,
 } from "./list-address"
 import { columnWidth, rowWidth } from "./column-width"
+import { ChoiceNotice, ColumnsButton } from "./columns-button"
 import { FilterBar } from "./filter-bar"
-import { availableColumns, declaredOrder, usualColumns } from "./list-columns"
+import { useListChoice } from "./list-choice"
+import { availableColumns, declaredOrder } from "./list-columns"
 import { OrderLabel } from "./order-label"
+import { SearchField } from "./search-field"
 import { SelectionPanel } from "./selection-panel"
 import { SortButton, ariaSort, directionOf, nextSort } from "./sort-button"
 import { StateCell } from "./state-cell"
@@ -87,14 +96,15 @@ export interface ListHostProps {
   /**
    * The filter and the sort of the page address, for a list that is the page.
    * Without `onSearch` the list keeps them itself. `onSearch` gets a change of
-   * the latest address, which may be ahead of `search` while the rows are read.
+   * the latest address, which may be ahead of `search` while the rows are read;
+   * its promise gives the address once it has settled.
    */
   search?: ListSearch
   /** `replace` — in the place of the current history entry. */
   onSearch?(
     change: (latest: ListSearch) => ListSearch,
     options: { replace: boolean }
-  ): void
+  ): Promise<ListSearch> | void
   /** `Ref` attributes whose targets come with the rows; by default every single-target `Ref` column. */
   include?: readonly string[]
 }
@@ -143,6 +153,7 @@ export function resolveList(
     fixed,
     usual,
     keyName: entry.keyName,
+    fields: entry.search,
   })
   const [first, ...rest] = [...fixed, ...address.conditions]
   return {
@@ -170,6 +181,17 @@ export function listQuery(
 ): { where?: Filter; orderBy: OrderBy; include?: readonly string[] } {
   return resolveList(entry, catalog, options).query
 }
+
+/**
+ * Reads the columns the person chose for the list, for a route loader: beside
+ * the read of {@link listQuery}, so the list opens with them at once. It never
+ * rejects: without the choice the list opens all the same.
+ */
+export const preloadListColumns = (
+  runtime: DataRuntime,
+  entry: CatalogEntry,
+  catalog: CatalogIndex
+): Promise<void> => preloadChoice(runtime, catalog, "listVariant", entry.id)
 
 /** What {@link edgeLoader} reads from `useRows`. */
 export type EdgeView = Pick<
@@ -345,11 +367,16 @@ export function ListRow(props: ListRowProps): ReactElement {
                   : { row: target, entry },
             }),
         column === bearer
-          ? words.map(({ name, word }) =>
+          ? words.map(({ name, word, glyph }) =>
               createElement(
                 "span",
-                { key: name, className: "simetra-list__word" },
-                message(word)
+                { key: name, className: "simetra-list__flag" },
+                createElement(glyph, { size: "1em", "aria-hidden": true }),
+                createElement(
+                  "span",
+                  { className: "simetra-hidden-text" },
+                  message(word)
+                )
               )
             )
           : null
@@ -380,6 +407,7 @@ const leadColumn = (
   columns[0]
 
 const NO_ROWS: readonly RowView[] = []
+const NO_COLUMNS: readonly FieldColumn[] = []
 
 /**
  * The rows and the order a list shows, by value: another one is another list,
@@ -391,6 +419,43 @@ function listKey(object: string, query: ReturnType<typeof listQuery>): string {
     [object, query.where ?? null, query.orderBy],
     (_, v: unknown) => (typeof v === "bigint" ? String(v) : v)
   )
+}
+
+/** Чому список порожній і що з цим зробити. */
+function NothingFound(props: {
+  text: string | undefined
+  isFiltered: boolean
+  onClearSearch(): void
+  onResetFilter(): void
+}): ReactElement {
+  const { text, isFiltered } = props
+  const { message } = useTexts()
+  if (text === undefined && !isFiltered)
+    return createElement(EmptyState, { title: message("state.emptyList") })
+  return createElement(EmptyState, {
+    title:
+      text === undefined
+        ? message("state.emptyFiltered")
+        : `${message(isFiltered ? "state.emptySearchFiltered" : "state.emptySearch")}: «${text}»`,
+    action: createElement(
+      "div",
+      { className: "simetra-empty__actions" },
+      text === undefined
+        ? null
+        : createElement(
+            Button,
+            { onClick: props.onClearSearch },
+            message("action.clearSearch")
+          ),
+      isFiltered
+        ? createElement(
+            Button,
+            { onClick: props.onResetFilter },
+            message("action.resetFilter")
+          )
+        : null
+    ),
+  })
 }
 
 const isProblem = (row: RowView) => stateTone(row.state) !== undefined
@@ -406,11 +471,24 @@ const isProblem = (row: RowView) => stateTone(row.state) !== undefined
  * stylesheet `simetra/ui/styles.css`, the only owner of the sizes.
  */
 export function ListHost(props: ListHostProps): ReactElement {
-  const { object } = props
+  const { id } = useCatalogEntry(props.object)
+  // Рядки читаються вже зараз, поруч із вибором: запит від нього не залежить.
+  return createElement(ChosenDocument<"listVariant">, {
+    kind: "listVariant",
+    target: id,
+    anew: false,
+    children: (choice) => createElement(ListScreen, { ...props, choice }),
+  }) as ReactElement
+}
+
+function ListScreen(
+  props: ListHostProps & { choice: ChosenDocumentChoice<"listVariant"> }
+): ReactElement {
+  const { object, choice } = props
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
-  const { message, title } = useTexts()
+  const { title } = useTexts()
   const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
   const titleId = useId()
   const presentation = catalog.presentationById.get(entry.id)
@@ -419,10 +497,10 @@ export function ListHost(props: ListHostProps): ReactElement {
     () => availableColumns(entry, presentation),
     [entry, presentation]
   )
-  const columns = useMemo(
-    () => usualColumns(entry, presentation),
-    [entry, presentation]
-  )
+  const chosen = useListChoice(entry, presentation, choice)
+  const reasonId = useId()
+  // Доки вибір читається, колонок не показуємо: вони перескочили б.
+  const columns = chosen.columns ?? NO_COLUMNS
   const selectedScope = useSelectedScope()
   const timezone = useTimeZone()
   // Вбудований список адреси не має: відбір живе разом із ним.
@@ -483,8 +561,8 @@ export function ListHost(props: ListHostProps): ReactElement {
           }).address
         )
       )
-    if (props.onSearch === undefined) setOwnSearch(update)
-    else props.onSearch(update, options)
+    if (props.onSearch !== undefined) return props.onSearch(update, options)
+    setOwnSearch(update)
   }
   // Новий запис історії: «Назад» скасовує відбір. Сортування — заміна: три
   // натиски на заголовок не коштують трьох «Назад».
@@ -496,11 +574,20 @@ export function ListHost(props: ListHostProps): ReactElement {
     })
   const onSort = (name: string) =>
     go(
-      ({ sort, filter }) => ({
-        sort: nextSort(name, sort, usualOrder(entry, catalog, props.orderBy)),
-        filter,
+      (latest) => ({
+        ...latest,
+        sort: nextSort(
+          name,
+          latest.sort,
+          usualOrder(entry, catalog, props.orderBy)
+        ),
       }),
       { replace: true }
+    )
+  // Заміна запису: «Назад» не проходить літеру за літерою.
+  const onSearchText = (text: string) =>
+    go((latest) => ({ ...latest, text }), { replace: true })?.then(({ q }) =>
+      searchText(q)
     )
   // Одна назва колонки для заголовка, мітки, форми й відкинутого з адреси.
   const titleOf = ({ name, attribute }: FieldColumn) =>
@@ -615,7 +702,7 @@ export function ListHost(props: ListHostProps): ReactElement {
           className: "simetra-list__wide",
           style: { minWidth: contentWidth },
         },
-        header
+        chosen.columns === undefined ? null : header
       ),
       content
     )
@@ -633,7 +720,8 @@ export function ListHost(props: ListHostProps): ReactElement {
     view.atStart !== false &&
     view.atEnd !== false
   const body =
-    view.status === "loading" && rows.length === 0
+    chosen.columns === undefined ||
+    (view.status === "loading" && rows.length === 0)
       ? still(
           createElement(
             "div",
@@ -654,19 +742,12 @@ export function ListHost(props: ListHostProps): ReactElement {
               createElement(
                 "div",
                 { role: "gridcell" },
-                createElement(
-                  EmptyState,
-                  address.filter.size === 0
-                    ? { title: message("state.emptyList") }
-                    : {
-                        title: message("state.emptyFiltered"),
-                        action: createElement(
-                          Button,
-                          { onClick: () => onFilter(() => new Map()) },
-                          message("action.resetFilter")
-                        ),
-                      }
-                )
+                createElement(NothingFound, {
+                  text: address.text,
+                  isFiltered: address.filter.size > 0,
+                  onClearSearch: () => void onSearchText(""),
+                  onResetFilter: () => onFilter(() => new Map()),
+                })
               )
             )
           )
@@ -721,6 +802,7 @@ export function ListHost(props: ListHostProps): ReactElement {
       createElement(SelectionPanel, {
         view,
         problemRows: rows.filter(isProblem).length,
+        isSearched: address.text !== undefined,
       })
     ),
     createElement(FilterBar, {
@@ -730,6 +812,34 @@ export function ListHost(props: ListHostProps): ReactElement {
       filter: address.filter,
       rowScope,
       onFilter,
+      search:
+        entry.search === undefined
+          ? undefined
+          : createElement(SearchField, {
+              text: searchText(search?.q),
+              hint: entry.search.fields
+                .flatMap((name) => {
+                  const column = known.find((one) => one.name === name)
+                  return column === undefined ? [] : [titleOf(column)]
+                })
+                .join(", "),
+              onSearch: onSearchText,
+            }),
+      columnsButton: choice.available
+        ? createElement(ColumnsButton, {
+            store: choice.object,
+            available,
+            shown: columns,
+            titleOf,
+            edit: chosen.edit,
+            reasonId,
+            // Вузький список шапки не має: інших ознак ширини тут не треба.
+            isNarrow: () => {
+              const head = grid.current?.querySelector(".simetra-list__head")
+              return head != null && getComputedStyle(head).display === "none"
+            },
+          })
+        : null,
       create: createElement(CreateButton, { object, entry }),
       order: createElement(OrderLabel, {
         shown: ordered && {
@@ -749,13 +859,20 @@ export function ListHost(props: ListHostProps): ReactElement {
           address.sort === undefined
             ? undefined
             : () =>
-                go(({ filter }) => ({ filter }), {
+                go((latest) => ({ ...latest, sort: undefined }), {
                   replace: true,
                 }),
       }),
       dropped: address.dropped,
       onForget: () => go((latest) => latest, { replace: true }),
     }),
+    choice.available
+      ? createElement(ChoiceNotice, {
+          store: choice.object,
+          problem: chosen.problem,
+          id: reasonId,
+        })
+      : null,
     createElement(
       "div",
       {

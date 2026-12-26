@@ -183,6 +183,7 @@ import {
   type RightsState,
   type Values,
   type ViewHandle,
+  type PreloadedView,
   type ViewSnapshot,
   type ViewSpec,
   type WritableAnswer,
@@ -235,7 +236,7 @@ export interface CoreSession {
    * `preloadTtlMs`); resolves after its first load. Throws `data.views-limit`
    * synchronously, before the promise.
    */
-  preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
+  preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
   /**
    * The list strategy of an object (`docs/architecture/data-read.md`
    * «Адаптер джерела»): what the runtime settings say, `window` by

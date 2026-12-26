@@ -184,6 +184,16 @@ describe("view registry and holds", () => {
     expect(inspect.violations()).toEqual([])
   })
 
+  it("a preload answers with the rows it has read, a closed core with none", async () => {
+    const { core, fake } = setup()
+    seed(fake, 1, 2)
+    const read = await core.preload(keys(1))
+    expect(read.status).toBe("ready")
+    expect(read.rows.map((row) => row.key)).toEqual([key(1)])
+    core.close("signed-out")
+    expect(await core.preload(keys(2))).toEqual({ status: "purged", rows: [] })
+  })
+
   it("holds a preload until the first subscription or ttlMs", async () => {
     const { core, fake, inspect } = setup()
     seed(fake, 1, 2)

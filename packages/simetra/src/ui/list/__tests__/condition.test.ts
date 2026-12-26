@@ -67,3 +67,24 @@ it("межа числа показана мовою, а застосована �
   fireEvent.submit(container.querySelector("form")!)
   expect(onApply).toHaveBeenCalledWith("f", { from: "1234.5" })
 })
+
+// Від'ємну кількість не запишеш, але шукати її можна.
+it("умова меж реквізиту не судить", () => {
+  const onApply = vi.fn()
+  const { container } = inUkrainian(
+    createElement(ConditionForm, {
+      columns: [
+        column({ type: "Numeric", precision: 12, scale: 2, positive: true }),
+      ],
+      titleOf: () => "Сума",
+      filter: new Map([["f", { from: "1.00" }]]),
+      rowScope: null,
+      onApply,
+    })
+  )
+  const from = screen.getByLabelText<HTMLInputElement>("Від")
+  fireEvent.change(from, { target: { value: "-5" } })
+  fireEvent.blur(from)
+  fireEvent.submit(container.querySelector("form")!)
+  expect(onApply).toHaveBeenCalledWith("f", { from: "-5" })
+})

@@ -51,6 +51,30 @@ test("a filtered and sorted list survives a card and opens from its link", async
     await other.goto(address)
     await expect.poll(() => names(other)).toEqual(descending)
     await expect(other.locator('[data-filter="description"]')).toBeVisible()
+
+    // Рядок пошуку: слова в будь-якому порядку, разом із відбором
+    await other.goto(`${app.origin}/clients`)
+    await other.waitForSelector("html[data-hydrated]")
+    const search = other.getByRole("textbox", { name: "Search" })
+    await search.fill("ONLY b-")
+    await expect
+      .poll(() => new URL(other.url()).searchParams.get("q"))
+      .toBe("ONLY b-")
+    const searched = other.url()
+    await expect(other.locator("[data-searching]")).toHaveCount(0)
+    await other.locator("[data-row-key]").first().click()
+    await expect(other).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
+    await other.getByRole("button", { name: "To list" }).click()
+    await expect(other).toHaveURL(searched)
+    await expect(search).toHaveValue("ONLY b-")
+
+    await search.fill("no such client")
+    await expect(
+      other.getByText("Nothing found for the search: «no such client»")
+    ).toBeVisible()
+    await other.getByRole("button", { name: "Clear search" }).last().click()
+    await expect(search).toHaveValue("")
+    await expect(other.locator("[data-row-key]").first()).toBeVisible()
   } finally {
     await context.close()
   }
