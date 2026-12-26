@@ -53,6 +53,7 @@ import { DEFAULT_CORE_LIMITS, type RowView } from "../../store/types"
 import {
   DataRuntimeProvider,
   useCan,
+  useCanEach,
   useLiveUpdatesLost,
   useRow,
   useMutation,
@@ -1412,6 +1413,135 @@ describe("useCan", () => {
     act(() => root!.unmount())
   })
 
+  // Той самий суд і та сама підписка, що в `useCan`, над переліком меню.
+  describe("useCanEach", () => {
+    const OTHER = "00000000-0000-4000-8000-0000000000b2"
+    // Різні відповіді: переплутаний порядок видно.
+    const targets = () => [
+      { object: TASK, scope: S },
+      { object: TASK, scope: OTHER },
+      { object: TASK },
+    ]
+    const WITH_SNAPSHOT = ["allowed", "denied", "server-decides"]
+    const WITHOUT = ["awaiting-snapshot", "awaiting-snapshot", "server-decides"]
+
+    const htmlOf = (runtime: DataRuntime) => {
+      const Answers = () => useCanEach("read", targets()).join(" ")
+      return renderToString(
+        createElement(DataRuntimeProvider, {
+          holder: createRuntimeHolder(runtime),
+          children: createElement(Answers),
+        })
+      )
+    }
+
+    it("answers every target in order; a new array on every render neither loops, resubscribes nor changes the result", async () => {
+      const { fake, runtime } = rightsRuntime()
+      const subscribe = vi.spyOn(runtime, "onRightsChange")
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCanEach("read", targets())
+      )
+      expect(probe.frames).toEqual([WITHOUT])
+      await flush()
+      expect(probe.frames).toEqual([WITHOUT, WITH_SNAPSHOT])
+      probe.rerender()
+      expect(probe.frames).toHaveLength(3)
+      expect(probe.last()).toBe(probe.frames[1])
+      expect(subscribe).toHaveBeenCalledTimes(1)
+      expect(fake.rightsReads).toEqual([undefined])
+    })
+
+    it("an empty list gives an empty list", () => {
+      const { runtime } = rightsRuntime()
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCanEach("read", [])
+      )
+      expect(probe.last()).toEqual([])
+    })
+
+    it("a revoked right reaches the hook", async () => {
+      const { fake, runtime, core } = rightsRuntime()
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCanEach("read", targets())
+      )
+      await flush()
+      expect(probe.last()).toEqual(WITH_SNAPSHOT)
+      grant(fake, snapshotOf([]))
+      await reread(core)
+      expect(probe.last()).toEqual(["denied", "denied", "server-decides"])
+    })
+
+    it("follows the runtime of the holder: the new one is judged and listened to, none — server-decides", async () => {
+      const a = rightsRuntime()
+      const b = rightsRuntime()
+      grant(b.fake, snapshotOf([]))
+      const holder = createRuntimeHolder(a.runtime)
+      const probe = mount(holder, () => useCanEach("read", targets()))
+      await flush()
+      expect(probe.last()).toEqual(WITH_SNAPSHOT)
+      act(() => holder.replace(b.runtime))
+      expect(probe.last()).toEqual(WITHOUT)
+      await flush()
+      expect(probe.last()).toEqual(["denied", "denied", "server-decides"])
+      grant(b.fake, snapshotOf([right()]))
+      await reread(b.core)
+      expect(probe.last()).toEqual(WITH_SNAPSHOT)
+      act(() => holder.replace(undefined))
+      expect(probe.last()).toEqual([
+        "server-decides",
+        "server-decides",
+        "server-decides",
+      ])
+    })
+
+    it.each([
+      { name: "with a snapshot", failed: false, expected: WITH_SNAPSHOT },
+      { name: "after a failed read", failed: true, expected: WITHOUT },
+    ])(
+      "preloadRights $name: the HTML and the hydration frame are equal",
+      async ({ failed, expected }) => {
+        const server = rightsRuntime()
+        if (failed) server.fake.rightsError = { code: "command.unavailable" }
+        await server.runtime.preloadRights()
+        const html = htmlOf(server.runtime)
+        expect(html).toBe(expected.join(" "))
+        expect(server.runtime.can("read", TASK, { scope: S })).toBe(
+          failed ? "server-decides" : "allowed"
+        )
+        const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
+
+        const client = rightsRuntime()
+        client.runtime.hydrate(snapshot)
+        const frames: string[] = []
+        const Probe = () => {
+          const answer = useCanEach("read", targets()).join(" ")
+          frames.push(answer)
+          return answer
+        }
+        const container = document.createElement("div")
+        container.innerHTML = html
+        const errors: unknown[] = []
+        let root: ReturnType<typeof hydrateRoot> | undefined
+        client.fake.holdRights = true
+        await act(async () => {
+          root = hydrateRoot(
+            container,
+            createElement(DataRuntimeProvider, {
+              holder: createRuntimeHolder(client.runtime),
+              children: createElement(Probe),
+            }),
+            { onRecoverableError: (error) => errors.push(error) }
+          )
+          await settle()
+        })
+        expect(errors).toEqual([])
+        expect(frames).toEqual([html])
+        expect(container.textContent).toBe(html)
+        act(() => root!.unmount())
+      }
+    )
+  })
+
   it("a catalog without rightsSnapshot: the server render does not await a snapshot", () => {
     const { runtime } = makeRuntime({
       objects: [
@@ -1528,6 +1658,17 @@ describe("useCan", () => {
       // вичерпаною, підписка нового читання не ставить.
       expect(probe.frames).toEqual(["server-decides"])
       expect(fake.rightsReads).toHaveLength(4)
+      // Знімок сервера React того самого рантайму чекає: після гідратації
+      // читання прав іде з новим бюджетом.
+      const Answer = () => String(useCan("read", TASK, { scope: S }))
+      expect(
+        renderToString(
+          createElement(DataRuntimeProvider, {
+            holder: createRuntimeHolder(runtime),
+            children: createElement(Answer),
+          })
+        )
+      ).toBe("awaiting-snapshot")
     })
 
     it("holds the snapshot interval with no rows in the store; unmount drops it", async () => {

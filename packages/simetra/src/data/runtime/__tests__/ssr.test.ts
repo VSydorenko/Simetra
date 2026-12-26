@@ -259,17 +259,17 @@ describe("the snapshot of a runtime", () => {
   })
 })
 
-describe("the rights part with the rightsSnapshot flag", () => {
-  const rightsCatalog = (): ClientCatalog => ({
-    ...catalogOf(OBJECTS),
-    rightsSnapshot: true,
-  })
-  const partsOf = (body: DataRequest) =>
-    (body.request.type === "read" ? body.request.items : []) as {
-      type: string
-      known?: string
-    }[]
+const rightsCatalog = (): ClientCatalog => ({
+  ...catalogOf(OBJECTS),
+  rightsSnapshot: true,
+})
+const partsOf = (body: DataRequest) =>
+  (body.request.type === "read" ? body.request.items : []) as {
+    type: string
+    known?: string
+  }[]
 
+describe("the rights part with the rightsSnapshot flag", () => {
   it("the first packet of the server runtime carries rights without known; the snapshot names the subject and carries rights only under core.rights (client-data.md «SSR-гідратація»)", async () => {
     const fake = serverWorld()
     const server = runtimeOver(fake, { catalog: rightsCatalog() })
@@ -332,6 +332,111 @@ describe("the rights part with the rightsSnapshot flag", () => {
       expect.objectContaining({ code: "data.snapshot-subject-mismatch" })
     )
     expect(other.wire.calls).toHaveLength(0)
+  })
+})
+
+describe("preloadRights: the rights read of a server loader (client-data.md «Кеш прав клієнта»)", () => {
+  /** Whether the promise has resolved: a hang fails an assertion, not a timeout. */
+  const track = (promise: Promise<void>) => {
+    const state = { outcome: "waiting" }
+    promise.then(
+      () => (state.outcome = "resolved"),
+      () => (state.outcome = "rejected")
+    )
+    return state
+  }
+  const typesOf = (wire: Wire) =>
+    wire.calls.map((body) => partsOf(body).map((part) => part.type))
+  const server = (options: Partial<DataRuntimeOptions> = {}) =>
+    runtimeOver(serverWorld(), { catalog: rightsCatalog(), ...options })
+
+  it("resolves with the snapshot held; a later call sends nothing", async () => {
+    const { runtime, wire, core } = server()
+    wire.hold = true
+    const wait = track(runtime.preloadRights())
+    await settle()
+    expect(wait.outcome).toBe("waiting")
+    wire.release()
+    await settle()
+    expect(wait.outcome).toBe("resolved")
+    expect(core.rights()).toBeDefined()
+    const again = track(runtime.preloadRights())
+    await settle()
+    expect(again.outcome).toBe("resolved")
+    expect(typesOf(wire)).toEqual([["rights"]])
+  })
+
+  it.each(["the page first", "the rights first"])(
+    "shares one request with the page of the same tick: %s",
+    async (order) => {
+      const { runtime, wire, core } = server()
+      if (order === "the page first") void runtime.preload(list)
+      const wait = track(runtime.preloadRights())
+      if (order === "the rights first") void runtime.preload(list)
+      await settle()
+      expect(wait.outcome).toBe("resolved")
+      expect(typesOf(wire)).toEqual([["rights", "query"]])
+      expect(core.rights()).toBeDefined()
+      expect(core.view(list).getSnapshot().status).toBe("ready")
+    }
+  )
+
+  it("joins the read in flight: the second call sends nothing, now or later", async () => {
+    const { runtime, wire } = server()
+    wire.hold = true
+    const first = track(runtime.preloadRights())
+    await settle()
+    expect(wire.held).toHaveLength(1)
+    const second = track(runtime.preloadRights())
+    await settle()
+    expect([first.outcome, second.outcome]).toEqual(["waiting", "waiting"])
+    wire.release()
+    await settle()
+    expect([first.outcome, second.outcome]).toEqual(["resolved", "resolved"])
+    expect(typesOf(wire)).toEqual([["rights"]])
+  })
+
+  it("resolves on the first failure of the read, without its retry", async () => {
+    let calls = 0
+    const { runtime, core } = server({
+      transport: () => {
+        calls++
+        return Promise.reject(new Error("network"))
+      },
+    })
+    // Підписник ставить вимогу знімка, тож за збоєм запланований повтор.
+    runtime.onRightsChange(() => {})
+    const wait = track(runtime.preloadRights())
+    await settle()
+    expect(calls).toBe(1)
+    expect(wait.outcome).toBe("resolved")
+    expect(core.rights()).toBeUndefined()
+    // Повтор справді був попереду: обіцянка не чекала саме його.
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(calls).toBeGreaterThan(1)
+  })
+
+  it("without rightsSnapshot in the catalog resolves and sends nothing", async () => {
+    const { runtime, wire } = server({ catalog: catalogOf(OBJECTS) })
+    const wait = track(runtime.preloadRights())
+    await settle()
+    expect(wait.outcome).toBe("resolved")
+    expect(wire.calls).toEqual([])
+  })
+
+  it("resolves when the runtime closes during the read; a closed runtime sends nothing", async () => {
+    const { runtime, wire } = server()
+    wire.hold = true
+    const wait = track(runtime.preloadRights())
+    await settle()
+    expect(wait.outcome).toBe("waiting")
+    runtime.dispose()
+    await settle()
+    expect(wait.outcome).toBe("resolved")
+    const closed = track(runtime.preloadRights())
+    await settle()
+    expect(closed.outcome).toBe("resolved")
+    expect(wire.calls).toHaveLength(1)
   })
 })
 

@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/subsystems.schema.json",
+  "id": "68381177-3c44-41e8-b5f6-8c44f1e791d8",
+  "kind": "Subsystem",
+  "name": "Warehouse",
+  "title": {
+    "uk": "Склад",
+    "en": "Warehouse"
+  },
+  "items": [
+    {
+      "type": "object",
+      "object": {
+        "kind": "Catalog",
+        "name": "Product"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Document",
+        "name": "GoodsReceipt"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Document",
+        "name": "GoodsIssue"
+      }
+    }
+  ]
+}

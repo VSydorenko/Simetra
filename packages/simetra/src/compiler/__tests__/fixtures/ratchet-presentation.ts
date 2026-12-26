@@ -105,6 +105,7 @@ function level(
     {
       type: "group",
       id: id(),
+      title: text("group"),
       collapsible: true,
       ...common(and),
       children: inner,
@@ -128,6 +129,8 @@ function presentationFor(
   const form = (base.form ?? {}) as { elements?: Json[] }
   return {
     ...base,
+    icon: "check",
+    singularTitle: text("one record"),
     form: {
       arrangement: "tabs",
       threshold: 5,

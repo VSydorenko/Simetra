@@ -4,12 +4,14 @@
 // не вживається: він підміняє rAF і оракул кадрів нічого б не бачив.
 // Суб'єкт у браузері — B (рядки за правом `own`); зміну «другого автора» робить
 // інший сеанс того самого суб'єкта через `app.runtimeB`.
-import type { Page } from "@playwright/test"
+import type { Browser, Page } from "@playwright/test"
 import {
   contextWithCookie,
   freshSession,
+  menuLink,
   refuseCountryWrite,
   watchDataFn,
+  watchSignOut,
 } from "./browser"
 import { decodeResponse } from "./serialization"
 import { test, expect, type App } from "./fixtures"
@@ -629,33 +631,71 @@ test.describe("exit guard of the card", () => {
     }))
   const STOPPED: [string, (page: Page) => Promise<void>][] = [
     ["Back", goBack],
-    ["a link", (page) => page.getByRole("link", { name: "Countries" }).click()],
+    ["a link", (page) => menuLink(page, "Countries").click()],
   ]
+  /** Картка з незбереженою правкою, яку покинули: питання відкрите. */
+  async function asked(
+    app: App,
+    browser: Browser,
+    move: (page: Page) => Promise<void>
+  ) {
+    const { id } = await rowOfB(app, ROW)
+    const cookie = await freshSession(app, app.users.b)
+    const context = await contextWithCookie(browser, app, cookie)
+    const page = await context.newPage()
+    await cardFromList(app, page, id)
+    await editor(page, "description").fill(`${ROW} unsaved`)
+    const card = await entry(page)
+    await move(page)
+    await expect(question(page)).toBeVisible()
+    await expect(page).toHaveURL(`${app.origin}/clients/${id}`)
+    return { context, page, card }
+  }
+  async function onLogin(page: Page, card: Awaited<ReturnType<typeof entry>>) {
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.locator("[data-region=login]")).toBeVisible()
+    await expect(question(page)).toHaveCount(0)
+    expect(await entry(page)).toEqual(card)
+  }
+
   for (const [name, move] of STOPPED)
-    test(`sign-out while the question after ${name} is open ends on the login`, async ({
+    test(`sign-out while the question after ${name} is open waits for the answer`, async ({
       app,
       browser,
     }) => {
-      const { id } = await rowOfB(app, ROW)
-      const cookie = await freshSession(app, app.users.b)
-      const context = await contextWithCookie(browser, app, cookie)
-      const page = await context.newPage()
+      const { context, page, card } = await asked(app, browser, move)
       try {
-        await cardFromList(app, page, id)
-        await editor(page, "description").fill(`${ROW} unsaved`)
-        const card = await entry(page)
-        await move(page)
-        await expect(question(page)).toBeVisible()
-        await expect(page).toHaveURL(`${app.origin}/clients/${id}`)
-        // Сторінка під питанням неактивна для миші, тож подія йде напряму: так
-        // само вихід почався б до появи питання й завершився вже під ним
+        const sent = watchSignOut(page)
+        // Сторінка під питанням неактивна для миші, тож подія йде напряму
         await page.locator('[data-action="sign-out"]').dispatchEvent("click")
-        await expect(page).toHaveURL(/\/login$/)
-        await expect(page.locator("[data-region=login]")).toBeVisible()
-        await expect(question(page)).toHaveCount(0)
-        expect(await entry(page)).toEqual(card)
+        // Пауза лише для негативної перевірки: сесія жива, доки людина не вирішила
+        await page.waitForTimeout(500)
+        await expect(question(page)).toBeVisible()
+        expect(sent()).toBe(0)
+        await question(page)
+          .getByRole("button", { name: /Leave|Вийти/ })
+          .click()
+        await onLogin(page, card)
+        expect(sent()).toBe(1)
       } finally {
         await context.close()
       }
     })
+
+  test("a session ended from another tab goes to the login without an answer", async ({
+    app,
+    browser,
+  }) => {
+    const { context, page, card } = await asked(app, browser, goBack)
+    try {
+      const other = await context.newPage()
+      await other.goto(`${app.origin}/`)
+      await other.waitForSelector("html[data-hydrated]")
+      await other.getByRole("button", { name: "Sign out" }).click()
+      await expect(other).toHaveURL(/\/login$/)
+      await onLogin(page, card)
+    } finally {
+      await context.close()
+    }
+  })
 })

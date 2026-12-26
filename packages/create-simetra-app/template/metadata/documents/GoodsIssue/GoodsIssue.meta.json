@@ -102,5 +102,12 @@
         }
       ]
     }
-  ]
+  ],
+  "presentation": {
+    "icon": "package-minus",
+    "singularTitle": {
+      "uk": "Видаткова накладна",
+      "en": "Goods issue"
+    }
+  }
 }

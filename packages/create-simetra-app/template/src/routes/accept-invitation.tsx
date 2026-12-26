@@ -5,4 +5,5 @@ import { AcceptInvitationView } from "../accept-invitation-view"
 // а виклик прийняття — лише з кнопки (спека запрошень §5)
 export const Route = createFileRoute("/accept-invitation")({
   component: () => <AcceptInvitationView />,
+  staticData: { simetraFrame: false },
 })

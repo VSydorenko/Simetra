@@ -36,6 +36,7 @@ function opened(first: ExitRisk, closed?: () => boolean) {
     list: () => undefined,
     newCard: () => undefined,
     useExitGuard: (guard) => void guards.add(guard),
+    leave: (proceed: () => void) => proceed(),
   }
   const { result, rerender, unmount } = renderHook(
     // Функція входу нова щокадру: стабільності хук не вимагає.
@@ -138,6 +139,7 @@ describe("useExitQuestion — перехід", () => {
       list: () => undefined,
       newCard: () => undefined,
       useExitGuard: (guard) => void guards.add(guard),
+      leave: (proceed: () => void) => proceed(),
     }
     // Ризик замкнено в кадрі: перша функція завжди каже `nothing`.
     const { rerender } = renderHook(
@@ -160,6 +162,7 @@ describe("useExitQuestion — перехід", () => {
       list: () => undefined,
       newCard: () => undefined,
       useExitGuard: (next) => void (guard = next),
+      leave: (proceed: () => void) => proceed(),
     }
     const rendered: ExitRisk[] = []
     const never = new Promise<never>(() => {})

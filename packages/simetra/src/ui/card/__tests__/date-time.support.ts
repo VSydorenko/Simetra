@@ -75,6 +75,7 @@ export async function openMoment(
     list: vi.fn(),
     newCard: () => undefined,
     useExitGuard: () => {},
+    leave: (proceed: () => void) => proceed(),
   }
   const holder = createRuntimeHolder(runtime)
   const ui = (shown: boolean) =>

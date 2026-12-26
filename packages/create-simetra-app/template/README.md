@@ -28,7 +28,7 @@ The template ships the demo catalogs `Client` and `Country`, the warehouse
 sample (see "Try the warehouse sample"), their roles, their routes and a seed
 script. The host code does not name them: everything it knows about them is in
 `src/demo-config.ts` (the residency of objects, the page after sign-in, the
-links of the header) and `src/server/object-modules.ts` (the map of object modules).
+menu and the icons) and `src/server/object-modules.ts` (the map of object modules).
 
 ```bash
 node scripts/strip-demo.mjs
@@ -39,7 +39,10 @@ Run it once: a second run refuses, so it never overwrites your files. The script
 `src/server/object-modules.ts`, then regenerates the
 catalogs and the route tree. The `PersonalVariants` catalog and its role
 `PersonalVariantOwner` are not demo objects and stay. Add your own metadata and routes afterwards, and
-fill `src/demo-config.ts` when you need residency or header links. An object is
+fill `src/demo-config.ts` when you need residency, or when `tsc` names an icon
+missing from `FRAME`. The menu shows your `Subsystem` objects: each one that no
+other contains is a section, or name in `FRAME.menu` the one whose nested
+subsystems are the sections. An object is
 visible in the catalogs only when some role reads it, so declare a role together
 with your first catalog.
 
@@ -50,7 +53,7 @@ The files in `test/` name the demo objects: delete or adapt them in your copy.
 `defaultLocale` (`"uk"` or `"en"`) in `metadata/project.meta.json` sets one
 language for every screen. A project without it is in Ukrainian. Run `pnpm generate`
 after a change. The texts of the application's own screens are in `src/texts.ts`;
-the menu shows the `title` of each object.
+the menu shows the `title` of each subsystem and object.
 
 The browser tab ends with the `title` of the project. The platform routes name
 their tab themselves; put `<PageTitle>` of `simetra/ui` on a page of your own.
@@ -58,8 +61,9 @@ their tab themselves; put `<PageTitle>` of `simetra/ui` on a page of your own.
 ## Styles and theme
 
 The root route (`src/routes/__root.tsx`) links the platform stylesheet, the
-Geist font and `src/app.css`: the page background and the layout of the menu and
-of the sign-in screens.
+Geist font and `src/app.css`: the page background and the layout of the home
+page and of the sign-in screens. The menu and the bar are `AppFrame` of `simetra/shell`
+(`src/root-view.tsx`); a route with `staticData: { simetraFrame: false }` has none.
 To change the look, override the theme tokens in `src/app.css`; the [`simetra` README](https://www.npmjs.com/package/simetra)
 describes the tokens, the `<html>` attributes, the row height, Tailwind and the
 supported browsers.

@@ -30,6 +30,12 @@ async function namesFile(declared: boolean): Promise<string> {
       }),
     }),
     ...(declared && {
+      // Імена підсистем коду не реєструють: повна реєстрація їх не називає.
+      "subsystems/Menu/Menu.meta.json": {
+        id: uuid(2),
+        kind: "Subsystem",
+        name: "Menu",
+      },
       "interface-components/Panel/Panel.meta.json": {
         id: uuid(1),
         kind: "InterfaceComponent",

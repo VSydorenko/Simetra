@@ -139,6 +139,7 @@ const overHost =
                 list: vi.fn(),
                 newCard: () => undefined,
                 useExitGuard: () => {},
+                leave: (proceed: () => void) => proceed(),
               },
             },
             createElement(

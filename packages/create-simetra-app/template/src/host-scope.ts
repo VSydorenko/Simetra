@@ -1,6 +1,6 @@
 import { createRuntimeHolder, type RuntimeHolder } from "simetra/data"
 import type { SignalTransport } from "simetra/model"
-import type { SimetraRouterContext } from "simetra/shell"
+import type { FrameUser, SimetraRouterContext } from "simetra/shell"
 import { createTabBus, type TabBus, type TabChannel } from "./tab-bus"
 
 /** Банер «потрібне оновлення застосунку»: клієнт зі застарілим каталогом. */
@@ -48,6 +48,11 @@ export interface HostScope {
   readonly createSignals:
     | ((url: string) => ((subject: string) => SignalTransport) | undefined)
     | undefined
+  /**
+   * Чиє ім'я каже рамка. Пишеться до `holder.replace` рантайму тієї ж людини
+   * (зі знімка — після `hydrateFrom`) і зникає, щойно тримач спорожнів.
+   */
+  user: FrameUser | undefined
   /** Знімок прийнято через `hydrateFrom`: корінь кличе `endHydration()`. */
   hydrated: boolean
   /** Корінь уже завершив гідратацію (ефект може піти двічі під StrictMode). */
@@ -60,6 +65,11 @@ export interface HostScope {
   markHydrated(): void
   /** `beforeLoad` кореня: сесія запиту й рантайм у контексті (різна на сервері й клієнті). */
   establish(context: AppRouterContext): Promise<void>
+  /**
+   * `loader` кореня: на сервері — читання прав для сторінки з рамкою, щоб меню
+   * було вже в HTML; на клієнті нічого.
+   */
+  preloadRights(pathname: string): Promise<void> | undefined
 }
 
 /** Контекст роутера шаблону: те, що читають маршрути T6, і власний стан host-а. */
@@ -68,7 +78,10 @@ export interface AppRouterContext extends SimetraRouterContext {
 }
 
 export function createHostScope(
-  parts: Pick<HostScope, "toLogin" | "onResponseEnd" | "markHydrated"> & {
+  parts: Pick<
+    HostScope,
+    "toLogin" | "onResponseEnd" | "markHydrated" | "preloadRights"
+  > & {
     establish(scope: HostScope, context: AppRouterContext): Promise<void>
     createSignals?: HostScope["createSignals"]
     /** Лише для тестів шини. */
@@ -86,11 +99,16 @@ export function createHostScope(
       createChannel,
     }),
     signalsUrl: undefined,
+    user: undefined,
     createSignals,
     hydrated: false,
     hydrationEnded: false,
     ...rest,
     establish: (context) => establish(scope, context),
   }
+  // Одне місце на вихід тут і в іншій вкладці, розрив сесії й кінець запиту
+  holder.subscribe(() => {
+    if (holder.current() === undefined) scope.user = undefined
+  })
   return scope
 }

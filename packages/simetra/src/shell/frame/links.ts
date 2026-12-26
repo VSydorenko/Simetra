@@ -1,0 +1,99 @@
+import { createLink } from "@tanstack/react-router"
+import {
+  createElement,
+  useId,
+  type ComponentProps,
+  type ReactElement,
+} from "react"
+import type { Section, SectionObject } from "./hooks"
+
+/*
+ * Посилання роутера, але активність каже рамка: `Link` ставить
+ * `aria-current="page"` і на картці, адреса якої лежить під адресою списку.
+ */
+const Anchor = ({
+  current,
+  ...props
+}: ComponentProps<"a"> & { current?: "page" | "true" | undefined }) =>
+  createElement("a", {
+    ...props,
+    // `disabled` ставить роутер кожному власному елементу; в `<a>` його немає.
+    ...{ disabled: undefined },
+    "aria-current": current,
+  })
+
+const RouterAnchor = createLink(Anchor)
+
+/** Шлях — рядок дерева застосунку: його типів T6 не знає (`navigation.ts`). */
+export function FrameLink(
+  props: ComponentProps<typeof Anchor> & {
+    to: string
+    [data: `data-${string}`]: string | undefined
+  }
+) {
+  return createElement(RouterAnchor, props as never)
+}
+
+function SectionItem({ item }: { item: SectionObject }) {
+  return createElement(
+    "li",
+    null,
+    createElement(
+      FrameLink,
+      {
+        to: item.to,
+        className: "simetra-frame-item",
+        current: item.current,
+        "data-object": item.object,
+      },
+      createElement(item.icon, { size: 16, "aria-hidden": true }),
+      createElement("span", null, item.title)
+    )
+  )
+}
+
+function Items(props: { id: string; items: Section["items"] }): ReactElement {
+  return createElement(
+    "ul",
+    {
+      "aria-labelledby": props.id,
+      className: "simetra-frame-section__items",
+    },
+    // Ключ — місце: той самий об'єкт може стояти в розділі двічі.
+    props.items.map((item, place) =>
+      item.type === "object"
+        ? createElement(SectionItem, { key: place, item })
+        : createElement(NestedSection, { key: place, section: item })
+    )
+  )
+}
+
+function NestedSection({ section }: { section: Section }) {
+  const id = useId()
+  return createElement(
+    "li",
+    { className: "simetra-frame-section__nested" },
+    createElement(
+      "span",
+      { id, className: "simetra-frame-section__name" },
+      section.title
+    ),
+    createElement(Items, { id, items: section.items })
+  )
+}
+
+/** Розділ із назвою й посиланнями: одна розмітка для меню й головної. */
+export function SectionList(props: { section: Section; heading: "h2" | "p" }) {
+  const { section, heading } = props
+  const id = useId()
+  return createElement(
+    "div",
+    { className: "simetra-frame-section" },
+    createElement(
+      heading,
+      { id, className: "simetra-frame-section__title" },
+      section.title
+    ),
+    createElement(Items, { id, items: section.items })
+  )
+}

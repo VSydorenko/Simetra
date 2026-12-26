@@ -20,6 +20,7 @@ function newScope() {
     onResponseEnd: vi.fn(),
     markHydrated: vi.fn(),
     establish: () => Promise.resolve(),
+    preloadRights: () => undefined,
   })
 }
 
@@ -114,6 +115,7 @@ describe("signOut", () => {
       onResponseEnd: vi.fn(),
       markHydrated: vi.fn(),
       establish: () => Promise.resolve(),
+      preloadRights: () => undefined,
       createChannel: () => ({
         onmessage: null,
         postMessage: (message) => {
@@ -137,6 +139,7 @@ describe("signOut", () => {
       onResponseEnd: vi.fn(),
       markHydrated: vi.fn(),
       establish: () => Promise.resolve(),
+      preloadRights: () => undefined,
       createChannel,
     })
     const runtime = runtimeOf("user-a")
@@ -150,6 +153,7 @@ describe("signOut", () => {
   it("keeps the runtime when the server refused the sign-out", async () => {
     const scope = newScope()
     const runtime = runtimeOf("user-a")
+    scope.user = { subject: "user-a", name: "Ann Lee" }
     scope.holder.replace(runtime)
     stubFetch(new Response("no", { status: 500 }))
 
@@ -158,6 +162,7 @@ describe("signOut", () => {
       code: "command.internal",
     })
     expect(scope.holder.current()).toBe(runtime)
+    expect(scope.user?.name).toBe("Ann Lee")
     runtime.dispose()
   })
 })
