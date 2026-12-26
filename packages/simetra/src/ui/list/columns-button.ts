@@ -35,8 +35,7 @@ export interface ColumnsButtonProps {
 export function ColumnsButton(props: ColumnsButtonProps): ReactElement | null {
   const { store, edit } = props
   const { message } = useTexts()
-  const can = useCan("create", store)
-  if (can === "denied") return null
+  if (useCan("create", store) === "denied") return null
   const face = [
     createElement(Columns3, { key: "glyph", size: "1em", "aria-hidden": true }),
     createElement(
@@ -165,14 +164,21 @@ function ColumnsForm({
 
 /** Why the choice of columns is not in force or not saved. */
 export function ChoiceNotice({
+  store,
   problem,
   id,
 }: {
+  /** As {@link ColumnsButtonProps.store}. */
+  store: string
   problem: ChoiceProblem | undefined
   id: string
 }): ReactElement | null {
   const { message } = useTexts()
-  if (problem === undefined) return null
+  // Гість публічного списку вибору не має, і база відмовляє йому в читанні: це
+  // не збій, про який треба казати. Доки права невідомі, теж мовчимо.
+  const can = useCan("create", store)
+  if (problem === undefined || can === "denied" || can === "awaiting-snapshot")
+    return null
   const action = (label: string, onClick: () => void) =>
     createElement(Button, { onClick }, label)
   const retry = (run: (() => void) | undefined) =>

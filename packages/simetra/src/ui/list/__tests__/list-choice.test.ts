@@ -24,6 +24,7 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
+import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { en } from "../../model/messages"
 import { NavigationProvider } from "../../navigation"
@@ -67,8 +68,12 @@ const chosen = (...columns: string[]) => ({
   columns,
 })
 
-async function mount(body?: unknown) {
-  const objects = [listed, org, documents]
+async function mount(body?: unknown, options: { denied?: true } = {}) {
+  // Право лише на читання: створити свій документ людина не може.
+  const store = options.denied
+    ? { ...documents, rights: catalogRights() }
+    : documents
+  const objects = [listed, org, store]
   const fake = createFakeSource({ objects, epoch: EPOCH })
   fillColumns(fake)
   fake.insert(TASK, taskValues(1))
@@ -251,6 +256,13 @@ describe("the columns a person chose", () => {
       "true"
     )
     expect(o.run).not.toHaveBeenCalled()
+  })
+
+  it("without the right to keep a choice: no button and no warning", async () => {
+    const o = await mount({ ...chosen(), extra: 1 }, { denied: true })
+    expect(o.headers()).toEqual(["title", "status", "subject"])
+    expect(o.button(en["action.columns"])).toBeUndefined()
+    expect(o.problem()).toBeUndefined()
   })
 
   it("a refused write leaves the columns on the screen and is repeated", async () => {

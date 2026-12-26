@@ -861,7 +861,13 @@ function ListScreen(
       dropped: address.dropped,
       onForget: () => go((latest) => latest, { replace: true }),
     }),
-    createElement(ChoiceNotice, { problem: chosen.problem, id: reasonId }),
+    choice.available
+      ? createElement(ChoiceNotice, {
+          store: choice.object,
+          problem: chosen.problem,
+          id: reasonId,
+        })
+      : null,
     createElement(
       "div",
       {
