@@ -275,16 +275,22 @@ describe("data handler between catalogs A and A′", () => {
     })
   })
 
-  it.each<[string, string, string[]]>([
-    ["a header attribute", "ticket", [attribute.from]],
+  it.each<[string, string, string[], { path?: string; pathKind?: string }]>([
+    [
+      "a header attribute",
+      "ticket",
+      [attribute.from],
+      { path: attribute.from, pathKind: "attribute" },
+    ],
     [
       "a section attribute",
       "ticket_checklist",
       [`${section.from}.${lineAttribute.from}`],
+      {},
     ],
   ])(
     "decodes a not-null violation of %s into A's names",
-    async (_, table, attributes) => {
+    async (_, table, attributes, place) => {
       const column =
         table === "ticket" ? columnOf(attribute.from) : "line_region_id"
       const { runWire } = await harness((text) =>
@@ -298,6 +304,7 @@ describe("data handler between catalogs A and A′", () => {
         code: "command.constraint",
         kind: "notNull",
         attributes,
+        ...place,
         object: refOf(ticket),
       })
     }

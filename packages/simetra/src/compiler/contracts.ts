@@ -103,8 +103,9 @@ export interface PostingContract {
   postMovements: QualifiedName
   unpostMovements: QualifiedName
   /**
-   * Обов'язкові при проведенні реквізити: шапку стереже CHECK таблиці, рядки
-   * ТЧ — лише оболонка (CHECK рядка не знає, чи проведена шапка). Порядок —
+   * Обов'язкові при проведенні реквізити: шапку перевіряє ядро `post` до
+   * рухів, а повз ядро стереже CHECK таблиці; рядки ТЧ — лише оболонка (CHECK
+   * рядка не знає, чи проведена шапка). Порядок —
    * як реквізити у файлі; ТЧ без обов'язкових реквізитів тут немає.
    */
   requiredOnPost: {
@@ -1873,26 +1874,40 @@ function requiredOnPost(
   physical: PhysicalSnapshot,
   elementChecks: ModelStageResult["elementChecks"]
 ): PostingContract["requiredOnPost"] {
+  const header = requiredOnPostHeader(document, physical).map((required) => ({
+    ...required,
+    // Ім'я призначила стадія 3 (з урахуванням колізій), контракт його не
+    // перераховує.
+    check: must(
+      elementChecks.find(
+        (c) =>
+          c.label === "required" &&
+          c.objectId === document.id &&
+          c.attributeId === required.attributeId
+      )
+    ).check,
+  }))
+  const sections = requiredOnPostSections(document, physical)
+  return { header, sections }
+}
+
+/**
+ * Обов'язкові при проведенні реквізити шапки. Окремо від `requiredOnPost` з
+ * тієї ж причини, що й `requiredOnPostSections`: ядро `post` перевіряє їх до
+ * рухів, а будується раніше за контракт проведення.
+ */
+export function requiredOnPostHeader(
+  document: ParsedObject,
+  physical: PhysicalSnapshot
+): { attributeId: string; columns: string[] }[] {
   const data = document.data as { attributes: Attribute[] }
   const table = must(mainTableOf(physical, document.id ?? ""))
-  const header = data.attributes
+  return data.attributes
     .filter((attribute) => attribute.required)
     .map((attribute) => ({
       attributeId: attribute.id ?? "",
       columns: columnsOfElement(table, attribute.id),
-      // Ім'я призначила стадія 3 (з урахуванням колізій), контракт його не
-      // перераховує.
-      check: must(
-        elementChecks.find(
-          (c) =>
-            c.label === "required" &&
-            c.objectId === document.id &&
-            c.attributeId === attribute.id
-        )
-      ).check,
     }))
-  const sections = requiredOnPostSections(document, physical)
-  return { header, sections }
 }
 
 /**

@@ -582,18 +582,28 @@ describe("mapDatabaseError", () => {
     expect(map({ code: "23503", table: t, constraint: c })).toEqual(internal)
   })
 
+  // Рядок ТЧ без номера шляху не має: `lines.qty` вказував би на всю колонку
   it.each([
-    ["sample", "code_col", ["code"]],
-    ["sample", "subject_type", ["subject"]],
-    ["sample_lines", "qty_col", ["lines.qty"]],
-  ])("23502 on %s.%s is command.constraint notNull", (table, column, attrs) => {
-    expect(map({ code: "23502", table, column })).toEqual({
-      code: "command.constraint",
-      kind: "notNull",
-      attributes: attrs,
-      object: ref,
-    })
-  })
+    ["sample", "code_col", ["code"], { path: "code", pathKind: "attribute" }],
+    [
+      "sample",
+      "subject_type",
+      ["subject"],
+      { path: "subject", pathKind: "attribute" },
+    ],
+    ["sample_lines", "qty_col", ["lines.qty"], {}],
+  ])(
+    "23502 on %s.%s is command.constraint notNull",
+    (table, column, attrs, place) => {
+      expect(map({ code: "23502", table, column })).toEqual({
+        code: "command.constraint",
+        kind: "notNull",
+        attributes: attrs,
+        ...place,
+        object: ref,
+      })
+    }
+  )
 
   // Нумерація: `22023` з власним `MESSAGE`, а не `command.invalid` ядра
   it("numbering.overflow is command.invalid number-overflow with the path of the number", () => {
@@ -797,6 +807,8 @@ describe("mapDatabaseError", () => {
         code: "command.constraint",
         kind: "notNull",
         attributes: ["code"],
+        path: "code",
+        pathKind: "attribute",
         object: MIRROR,
       },
     ],
@@ -1105,6 +1117,8 @@ describe("mapDatabaseError in a scope root phase", () => {
       code: "command.constraint",
       kind: "notNull",
       attributes: ["title"],
+      path: "title",
+      pathKind: "attribute",
       object: { kind: "Catalog", name: "OrgMember" },
     })
   })

@@ -2510,23 +2510,38 @@ function postingColumns(contract: CatalogCommandContract, parts: CoreParts) {
 }
 
 /**
- * Умова порожнього значення реквізиту рядка ТЧ — та сама, що в CHECK шапки
+ * Умова порожнього значення реквізиту шапки чи рядка ТЧ — та сама, що в CHECK шапки
  * (`requiredOnPostExpression`): будь-яка колонка `NULL`, а скалярний рядок
  * ще й з самих пробільних символів.
  */
 function emptyCondition(
-  section: CatalogCommandSection,
+  row: "r" | "v_old",
+  table: PhysicalTable,
   columns: readonly string[]
 ): string {
-  const parts = columns.map((c) => `r.${q(c)} IS NULL`)
-  const type = section.table.columns.find((c) => c.name === columns[0])?.type
+  const parts = columns.map((c) => `${row}.${q(c)} IS NULL`)
+  const type = table.columns.find((c) => c.name === columns[0])?.type
   const text =
     columns.length === 1 &&
     type !== undefined &&
     !type.endsWith("[]") &&
     (type === "text" || type.startsWith("character varying"))
-  if (text) parts.push(`r.${q(columns[0]!)} ~ '^\\s*$'`)
+  if (text) parts.push(`${row}.${q(columns[0]!)} ~ '^\\s*$'`)
   return parts.join(" OR ")
+}
+
+/**
+ * Обов'язкові при проведенні реквізити шапки. CHECK шапки судить їх лише на
+ * `UPDATE … posted`, після рухів: реквізит, який рух бере в ресурс, упав би
+ * раніше на `NOT NULL` регістра, і відмова назвала б не поле документа (#1180).
+ */
+function requiredOnPostHeaderLines(contract: CatalogCommandContract): string[] {
+  const { table, posting } = contract
+  return (posting?.requiredHeader ?? []).flatMap(({ columns }) =>
+    ifThen(emptyCondition("v_old", table, columns), [
+      `RAISE EXCEPTION USING ERRCODE = '${E.requiredOnPost.errcode}', MESSAGE = '${E.requiredOnPost.message}', TABLE = ${sqlLiteral(table.name)}, COLUMN = ${sqlLiteral(must(columns[0]))};`,
+    ])
+  )
 }
 
 /**
@@ -2546,7 +2561,7 @@ function requiredOnPostLines(contract: CatalogCommandContract): string[] {
       )
     )
     return required.columns.flatMap(({ columns }) => [
-      `SELECT r.${q(section.lineNumber)} INTO v_line FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${ROOT_ID} AND (${emptyCondition(section, columns)}) ORDER BY r.${q(section.lineNumber)} LIMIT 1;`,
+      `SELECT r.${q(section.lineNumber)} INTO v_line FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${ROOT_ID} AND (${emptyCondition("r", section.table, columns)}) ORDER BY r.${q(section.lineNumber)} LIMIT 1;`,
       ...ifThen("FOUND", [
         `RAISE EXCEPTION USING ERRCODE = '${E.requiredOnPost.errcode}', MESSAGE = '${E.requiredOnPost.message}', TABLE = ${sqlLiteral(section.table.name)}, COLUMN = ${sqlLiteral(must(columns[0]))}, DETAIL = v_line::text;`,
       ]),
@@ -2605,7 +2620,12 @@ function postingStateFunction(
         ]
       : ifThen(`v_old.${columns.posted} IS NOT TRUE`, [notPosted])),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
-    ...(post ? requiredOnPostLines(contract) : []),
+    ...(post
+      ? [
+          ...requiredOnPostHeaderLines(contract),
+          ...requiredOnPostLines(contract),
+        ]
+      : []),
     "v_new := v_old;",
     ...sets.map(([column, to]) => `v_new.${column} := ${to};`),
     ...(parts.updatedBy === undefined
