@@ -7,11 +7,11 @@ const MARKER = `leak-probe-${crypto.randomUUID()}`
 const SECRET = `connection to "db.internal.example" role simetra_runtime failed ${MARKER}`
 
 const loader = vi.hoisted(() => vi.fn())
-const claims = vi.hoisted(() => vi.fn())
+const session = vi.hoisted(() => vi.fn())
 const ssrTransport = vi.hoisted(() => vi.fn())
 
 vi.mock("../src/server/data-fn", () => ({ dataFn: vi.fn() }))
-vi.mock("../src/server/session", () => ({ sessionClaims: claims }))
+vi.mock("../src/server/session", () => ({ pageSession: session }))
 vi.mock("../src/server/ssr-transport", () => ({ ssrTransport }))
 vi.mock("../src/server/auth", () => ({ auth: {}, verifySession: vi.fn() }))
 vi.mock("../src/routes/api/auth/$", async () => {
@@ -71,7 +71,7 @@ async function serializedState(
 
 beforeEach(() => {
   vi.restoreAllMocks()
-  claims.mockResolvedValue(null)
+  session.mockResolvedValue(null)
 })
 
 // Після `beforeEach` вище: його `restoreAllMocks` не має зняти шпигуна stdout
@@ -103,7 +103,7 @@ describe("the server router", () => {
 
   it("a beforeLoad error of the root (session or runtime): the same in the serialized state", async () => {
     loader.mockResolvedValue(undefined)
-    claims.mockRejectedValue(new Error(SECRET))
+    session.mockRejectedValue(new Error(SECRET))
     const { router, serverSsr } = serverRouter()
     await router.load()
     const serialized = await serializedState(serverSsr)
@@ -142,7 +142,7 @@ describe("the server router", () => {
 
   it("a session gives the request its runtime; nothing of it goes into the transported beforeLoad state", async () => {
     loader.mockResolvedValue(undefined)
-    claims.mockResolvedValue({ sub: "user-a" })
+    session.mockResolvedValue({ claims: { sub: "user-a" } })
     ssrTransport.mockReturnValue(() => Promise.reject(new Error("no network")))
     const { router } = serverRouter()
     await router.load()
@@ -158,7 +158,7 @@ describe("the server router", () => {
   })
 
   it("the request runtime is closed by the real serverSsr cleanup, on success and when a loader fails", async () => {
-    claims.mockResolvedValue({ sub: "user-a" })
+    session.mockResolvedValue({ claims: { sub: "user-a" } })
     ssrTransport.mockReturnValue(() => Promise.reject(new Error("no network")))
     for (const outcome of [
       () => loader.mockResolvedValue(undefined),
@@ -178,7 +178,7 @@ describe("the server router", () => {
 
   it("without serverSsr the request runtime cannot be closed, which is a failure", async () => {
     loader.mockResolvedValue(undefined)
-    claims.mockResolvedValue({ sub: "user-a" })
+    session.mockResolvedValue({ claims: { sub: "user-a" } })
     ssrTransport.mockReturnValue(() => Promise.reject(new Error("no network")))
     const router = withHistory(getRouter())
     await router.load()

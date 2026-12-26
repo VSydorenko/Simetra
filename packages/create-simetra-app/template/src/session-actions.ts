@@ -1,6 +1,7 @@
 import { HOME_PATH } from "./demo-config"
 import type { HostScope } from "./host-scope"
 import { createClientRuntime } from "./host-session"
+import { sessionUser } from "./session-user"
 
 /**
  * Закритий перелік відмов дій сесії: текст екрана входу має рядок на кожну.
@@ -37,6 +38,11 @@ async function post(
   }
 }
 
+/** Відповідь входу Better Auth: те, що з неї береться. */
+interface SignInAnswer {
+  user?: { id?: unknown; name?: unknown; email?: unknown }
+}
+
 /**
  * Спільний хвіст усіх способів входу, що дають сесію (пароль, код): тримач
  * заміняє рантайм сам (шов `clientContext`): рантайм попереднього користувача
@@ -49,17 +55,22 @@ async function completeSignIn(
 ): Promise<ActionResult> {
   if (response === undefined) return { ok: false, code: "command.internal" }
   if (!response.ok) return { ok: false, code: refusalCode(response.status) }
-  let body: { user?: { id?: unknown } } | null
+  let body: SignInAnswer | null
   try {
-    body = (await response.json()) as { user?: { id?: unknown } } | null
+    body = (await response.json()) as SignInAnswer | null
   } catch {
     // 2xx не з Better Auth (проксі, сторінка помилки): виняток із `submit` лишив би форму зайнятою
     return { ok: false, code: "command.internal" }
   }
-  const id = body?.user?.id
-  if (typeof id !== "string") return { ok: false, code: "command.internal" }
-  // `sub` сервера — UUID нижнім регістром (`createVerifySession`)
-  scope.holder.replace(createClientRuntime(scope, id.toLowerCase()))
+  const user = body?.user
+  if (typeof user?.id !== "string")
+    return { ok: false, code: "command.internal" }
+  // `sub` сервера — UUID нижнім регістром (`createReadSession`)
+  const subject = user.id.toLowerCase()
+  const runtime = createClientRuntime(scope, subject)
+  // До заміни: перший кадр нового рантайму вже має ім'я його людини
+  scope.user = sessionUser(subject, user)
+  scope.holder.replace(runtime)
   return { ok: true }
 }
 

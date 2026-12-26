@@ -35,6 +35,7 @@ it("still asks the guard of its own host after a window opened from inside is go
     list: () => undefined,
     newCard: () => undefined,
     useExitGuard,
+    leave: (proceed) => proceed(),
   }
   const tree = (over: boolean) =>
     createElement(

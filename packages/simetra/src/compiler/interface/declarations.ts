@@ -1,4 +1,8 @@
-import { KIND_REGISTRY, type KindDefinition } from "simetra/model"
+import {
+  KIND_REGISTRY,
+  type KindDefinition,
+  type Presentation,
+} from "simetra/model"
 import type { SourceObject } from "../compile"
 
 /**
@@ -12,4 +16,13 @@ export function interfaceDeclarationsOf(
   return objects.filter(
     (object) => KIND_REGISTRY[object.kind].interfaceDeclaration === which
   )
+}
+
+/** Іконка об'єкта каталогу: оголошена, інакше — іконка виду з реєстру. */
+export function objectIcon({ kind, name, data }: SourceObject): string {
+  const icon =
+    (data as { presentation?: Presentation }).presentation?.icon ??
+    KIND_REGISTRY[kind].defaultIcon
+  if (icon === undefined) throw new Error(`internal: no icon for ${name}`)
+  return icon
 }

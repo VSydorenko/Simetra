@@ -12,6 +12,11 @@
   },
   "publicRead": "authenticated",
   "presentation": {
+    "icon": "package",
+    "singularTitle": {
+      "uk": "Товар",
+      "en": "Product"
+    },
     "openMode": "window"
   }
 }

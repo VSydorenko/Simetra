@@ -1,6 +1,7 @@
 import {
   createContext,
   createElement,
+  useCallback,
   useContext,
   useMemo,
   type ReactNode,
@@ -85,11 +86,30 @@ export function selectedScopeFilter(
   entry: CatalogEntry,
   selected: SelectedScope
 ): Filter | undefined {
+  const scope = selectedScopeOf(entry, selected)
+  return scope === undefined ? undefined : scopeKeyCondition(entry, scope)
+}
+
+/** Ключ вибраного скоупу, яким звужено `entry`; `undefined` — не звужено. */
+function selectedScopeOf(
+  entry: CatalogEntry,
+  selected: SelectedScope
+): string | undefined {
   const kind = entry.scopeKindName
   // `hasOwn`: `constructor` — допустиме ім'я виду, а не його значення.
   if (kind === undefined || !Object.hasOwn(selected, kind)) return undefined
-  if (scopeFieldOf(entry) === entry.keyName) return undefined
-  return scopeKeyCondition(entry, selected[kind]!)
+  return scopeFieldOf(entry) === entry.keyName ? undefined : selected[kind]
+}
+
+/**
+ * The question «which scope does the list of this object show now»: the key of
+ * the scope selected in the nearest `SelectedScopeProvider`, or `undefined`
+ * when the selection does not narrow the object. Ask the right to read the
+ * object in the same scope.
+ */
+export function useObjectScope(): (entry: CatalogEntry) => string | undefined {
+  const selected = useSelectedScope()
+  return useCallback((entry) => selectedScopeOf(entry, selected), [selected])
 }
 
 /** Where a new record of an object goes. */

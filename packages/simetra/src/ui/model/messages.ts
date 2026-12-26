@@ -226,6 +226,9 @@ export const en = {
   "period.previousQuarter": "Previous quarter",
   "period.thisYear": "This year",
   "period.previousYear": "Previous year",
+  "frame.menu": "Menu",
+  "frame.home": "Home",
+  "action.signOut": "Sign out",
   "app.updateRequired": "An app update is required",
   "app.liveUpdatesLost":
     "Live updates are temporarily unavailable. Changes by others will appear with a delay; you can still save.",
@@ -508,6 +511,9 @@ export const uk: Record<MessageKey, string> = {
   "period.previousQuarter": "Минулий квартал",
   "period.thisYear": "Цей рік",
   "period.previousYear": "Минулий рік",
+  "frame.menu": "Меню",
+  "frame.home": "Головна",
+  "action.signOut": "Вийти",
   "app.updateRequired": "Потрібне оновлення застосунку",
   "app.liveUpdatesLost":
     "Оновлення наживо тимчасово недоступні. Чужі зміни з'являться із затримкою, зберігати можна.",

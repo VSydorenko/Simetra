@@ -118,6 +118,8 @@ const PARAMETERS = {
 }
 
 const presentation = {
+  icon: "users",
+  singularTitle: text("singular"),
   form: {
     arrangement: "tabs",
     threshold: 6,
@@ -126,6 +128,7 @@ const presentation = {
       {
         type: "group",
         id: INTERFACE.group,
+        title: text("group"),
         collapsible: true,
         children: [
           {

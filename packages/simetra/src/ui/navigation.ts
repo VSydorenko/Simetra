@@ -8,14 +8,25 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
  */
 export type ExitBy = "link" | "history"
 
+/**
+ * Repeats a stopped move, at most once. Call it without an argument when the
+ * user agreed to leave: whatever the screen still holds may go. `"saved"` —
+ * the screen repeats the move by itself, because nothing is at risk any more:
+ * nobody agreed to lose an edit made after that, so an exit of
+ * {@link NavigationAdapter.leave} asks this guard again.
+ */
+export type ProceedExit = (why?: "saved") => void
+
 /** A mounted host's answer to a move away from its record. */
 export interface ExitGuard {
   /**
    * Whether a move inside the application may go on, answered at once:
    * `stay` stops it, and the guard keeps `proceed` to repeat the move later,
-   * at most once and past every guard. The next stopped move replaces it.
+   * at most once. The next stopped move replaces it. A repeated navigation goes
+   * past every guard; an exit of {@link NavigationAdapter.leave} asks the
+   * others again.
    */
-  inApp(proceed: () => void, by: ExitBy): "leave" | "stay"
+  inApp(proceed: ProceedExit, by: ExitBy): "leave" | "stay"
   /** Whether the browser should ask before the tab closes or reloads. */
   unload(): boolean
 }
@@ -61,6 +72,13 @@ export interface NavigationAdapter {
    * mounted. A hook; pass the same `guard` object on every render.
    */
   useExitGuard(guard: ExitGuard): void
+  /**
+   * Asks every mounted guard before an exit that is not a navigation, such as
+   * a sign-out: `proceed` runs once, when no guard objects. It may run at once,
+   * after a save, after the answer of the user, or never. The next call
+   * replaces an exit that still waits.
+   */
+  leave(proceed: () => void): void
 }
 
 // Немає типового адаптера: хост без навігації — помилка збірки застосунку,

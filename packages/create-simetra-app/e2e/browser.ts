@@ -43,6 +43,16 @@ export async function contextWithCookie(
   return context
 }
 
+/** Посилання об'єкта в меню рамки: смуга й головна мають такі самі назви. */
+export const menuLink = (page: Page, name: string) =>
+  page
+    .locator("[data-region=frame-menu]")
+    .getByRole("link", { name, exact: true })
+
+/** «До списку» широкого екрана: посилання місця у смузі. */
+export const placeLink = (page: Page) =>
+  page.locator("[data-region=frame-bar] [data-place=list]")
+
 let freshAddress = 0
 
 /**
@@ -77,6 +87,15 @@ export const holdDataFn = (
     // Сторінку могли вже закрити: тоді відповідати нема кому
     await route.continue().catch(() => {})
   })
+
+/** Скільки запитів виходу послала сторінка від цього виклику. */
+export function watchSignOut(page: Page): () => number {
+  let sent = 0
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/auth/sign-out")) sent += 1
+  })
+  return () => sent
+}
 
 /**
  * Відмова запису `Client` без зміни бази: у запиті `run` країну підмінено на

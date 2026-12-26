@@ -98,6 +98,7 @@ async function open(count = 3) {
     list: vi.fn(),
     newCard: () => undefined,
     useExitGuard: () => {},
+    leave: (proceed: () => void) => proceed(),
   }
   const frames: string[] = []
   const ui = (object: string) =>

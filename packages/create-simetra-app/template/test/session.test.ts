@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useJournalCapture } from "./journal-capture"
 
-const verifySession = vi.hoisted(() => vi.fn())
+const readSession = vi.hoisted(() => vi.fn())
 const request = vi.hoisted(() => ({
   current: undefined as undefined | Request,
 }))
@@ -23,13 +23,16 @@ vi.mock("@tanstack/react-start", () => ({
 vi.mock("@tanstack/react-start/server", () => ({
   getRequest: () => request.current,
 }))
-vi.mock("../src/server/auth", () => ({ verifySession }))
+vi.mock("../src/server/auth", () => ({ readSession }))
 
 const journal = useJournalCapture()
-let sessionClaims: typeof import("../src/server/session").sessionClaims
+let pageSession: typeof import("../src/server/session").pageSession
 
 const APP = "https://app.test"
-const USER = { sub: "u1", is_anonymous: false }
+const USER = {
+  claims: { sub: "u1", is_anonymous: false },
+  user: { subject: "u1", name: "Ann Lee" },
+}
 
 const page = (headers: Record<string, string> = {}) => {
   request.current = new Request(`${APP}/clients`, { headers })
@@ -38,36 +41,39 @@ const page = (headers: Record<string, string> = {}) => {
 const RID = "11111111-1111-4111-8111-111111111111"
 
 beforeEach(async () => {
-  verifySession.mockReset().mockResolvedValue(USER)
-  ;({ sessionClaims } = await import("../src/server/session"))
+  readSession.mockReset().mockResolvedValue(USER)
+  ;({ pageSession } = await import("../src/server/session"))
 })
 afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe("session claims (SSR)", () => {
+describe("the session of a page (SSR)", () => {
   it("reads the session of the current request without the origin rule", async () => {
     page({ "sec-fetch-site": "cross-site", origin: "https://evil.test" })
-    expect(await sessionClaims()).toEqual(USER)
-    expect(verifySession).toHaveBeenCalledTimes(1)
+    expect(await pageSession()).toEqual(USER)
+    expect(readSession).toHaveBeenCalledTimes(1)
   })
 
   it("is wrapped by createServerOnlyFn", () => {
-    expect(wrap.wrapped).toContain(sessionClaims)
+    expect(wrap.wrapped).toContain(pageSession)
   })
 
   it("keeps the anonymous and error rules", async () => {
     page()
-    verifySession.mockResolvedValue({ sub: "u1", is_anonymous: true })
-    expect(await sessionClaims()).toBeNull()
-    verifySession.mockRejectedValue(new Error("db.internal"))
-    expect(await sessionClaims()).toBeNull()
+    readSession.mockResolvedValue({
+      ...USER,
+      claims: { sub: "u1", is_anonymous: true },
+    })
+    expect(await pageSession()).toBeNull()
+    readSession.mockRejectedValue(new Error("db.internal"))
+    expect(await pageSession()).toBeNull()
   })
 
   it("journals host.session with the requestId of the boundary, the text only in the cause", async () => {
     page({ "x-simetra-request-id": RID })
-    verifySession.mockRejectedValue(new Error("db.internal"))
-    expect(await sessionClaims()).toBeNull()
+    readSession.mockRejectedValue(new Error("db.internal"))
+    expect(await pageSession()).toBeNull()
     expect(journal.named("host.session")).toMatchObject([
       { SeverityText: "ERROR", Attributes: { requestId: RID } },
     ])
@@ -77,14 +83,14 @@ describe("session claims (SSR)", () => {
   it("carries the trace fields of a valid traceparent and none for an invalid one", async () => {
     const trace = "0af7651916cd43dd8448eb211c80319c"
     const span = "b7ad6b7169203331"
-    verifySession.mockRejectedValue(new Error("x"))
+    readSession.mockRejectedValue(new Error("x"))
     page({
       "x-simetra-request-id": RID,
       traceparent: `00-${trace}-${span}-01`,
     })
-    await sessionClaims()
+    await pageSession()
     page({ "x-simetra-request-id": RID, traceparent: "garbage" })
-    await sessionClaims()
+    await pageSession()
     const [valid, invalid] = journal.named("host.session")
     // Трасові поля запису — `TraceId`/`SpanId` моделі логів, не `Attributes`
     expect(valid).toMatchObject({ TraceId: trace, SpanId: span })
@@ -96,9 +102,9 @@ describe("session claims (SSR)", () => {
   it("carries the exception text in the cause in the full mode", async () => {
     vi.stubEnv("SIMETRA_JOURNAL_FULL", "1")
     vi.resetModules()
-    const { sessionClaims: fresh } = await import("../src/server/session")
+    const { pageSession: fresh } = await import("../src/server/session")
     page({ "x-simetra-request-id": RID })
-    verifySession.mockRejectedValue(new Error("db.internal"))
+    readSession.mockRejectedValue(new Error("db.internal"))
     expect(await fresh()).toBeNull()
     expect(journal.named("host.session")).toMatchObject([
       { Attributes: { requestId: RID, "cause.message": "db.internal" } },

@@ -66,6 +66,7 @@ describe("the interface section", () => {
         {
           type: "group",
           id: ID.group,
+          title: text("group"),
           collapsible: true,
           movable,
           children: [
@@ -138,6 +139,13 @@ describe("the interface section", () => {
     })
   })
 
+  it("carries the declared icon and name of one record; the icon of the kind without them", () => {
+    const { icon, singularTitle } = objectOf(ID.Party)
+    expect([icon, singularTitle]).toStrictEqual(["users", text("singular")])
+    expect(objectOf(ID.Contract).icon).toBe("book")
+    expect(objectOf(ID.Order).icon).toBe("file-text")
+  })
+
   it("carries the contributions, the list and the open mode", () => {
     const { contributions, list, openMode } = objectOf(ID.Party)
     const slot = "extra"
@@ -201,6 +209,7 @@ describe("the interface section", () => {
       "commands",
       "elements",
       "form",
+      "icon",
       "id",
       "list",
     ])

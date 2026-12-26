@@ -149,6 +149,7 @@ export async function opened(
                   guards.push(guard)
                   options.useExitGuard?.(guard)
                 },
+                leave: (proceed: () => void) => proceed(),
               },
             },
             createElement(

@@ -26,8 +26,12 @@ export { CardHost, cardQuery, type CardHostProps } from "./card/card-host"
 export { CardWindow, type CardWindowProps } from "./card/card-window"
 export { NewCardHost, type NewCardHostProps } from "./card/new-card-host"
 export { CatalogProvider, PageTitle, useCatalogEntry } from "./catalog"
-export { MessagesProvider } from "./messages"
-export { SelectedScopeProvider, type SelectedScope } from "./selected-scope"
+export { MessagesProvider, useTexts } from "./messages"
+export {
+  SelectedScopeProvider,
+  useObjectScope,
+  type SelectedScope,
+} from "./selected-scope"
 export { LiveUpdatesNotice } from "./live-updates-notice"
 export { Button, type ButtonProps } from "./primitives/button"
 export { Notice, type NoticeProps } from "./primitives/notice"
@@ -39,6 +43,7 @@ export {
   type ExitBy,
   type ExitGuard,
   type NavigationAdapter,
+  type ProceedExit,
 } from "./navigation"
 export {
   useExitQuestion,

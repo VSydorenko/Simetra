@@ -25,7 +25,7 @@ import { objectEntity } from "../entity-fields"
 import { present } from "../present"
 import { addressesOf, type Address } from "../reference-targets"
 import { objectCommands } from "./commands"
-import { interfaceDeclarationsOf } from "./declarations"
+import { interfaceDeclarationsOf, objectIcon } from "./declarations"
 import { defaultForm, formFieldIds } from "./default-form"
 import { personAttributes } from "./person-attributes"
 import { relatedLists } from "./related-lists"
@@ -128,6 +128,7 @@ function elementsOf(
         return {
           type: "group",
           id: idOf(element, pointer),
+          ...present("title", element.title),
           ...present("collapsible", element.collapsible),
           children: elementsOf(element.children, children, context),
           ...commonOf(element),
@@ -267,12 +268,14 @@ function objectOf(
   lists: ReadonlyMap<string, readonly CatalogRelatedList[]>,
   address: Address
 ): CatalogInterfaceObject {
-  const { form, contributions, list, openMode } =
+  const { singularTitle, form, contributions, list, openMode } =
     (object.data as { presentation?: Presentation }).presentation ?? {}
   const declared = objectEntity(model, object)!.elements
   const context = { address, pinned: personAttributes(model, object, entry) }
   return {
     id: entry.id,
+    icon: objectIcon(object),
+    ...present("singularTitle", singularTitle),
     form:
       form === undefined
         ? defaultForm(entry, lists, context.pinned)

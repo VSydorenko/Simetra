@@ -7,6 +7,8 @@ import type { Browser, Locator, Page } from "@playwright/test"
 import {
   contextWithCookie,
   holdDataFn,
+  menuLink,
+  placeLink,
   refuseCountryWrite,
   settle,
   watchDataFn,
@@ -156,7 +158,7 @@ test("an application theme layer restyles both themes without touching component
     // Кнопка з тлом акценту — на картці; стиль переживає перехід застосунку.
     // Читання списку `Client` запізнюється: доти на екрані ще рядки країн
     await holdDataFn(page, app, () => delay(1_000))
-    await page.getByRole("link", { name: "Clients" }).click()
+    await menuLink(page, "Clients").click()
     await openFirstCard(page)
     const save = action(page, "Save")
     await expect.poll(() => styleOf(save, "border-top-left-radius")).toBe("2px")
@@ -544,7 +546,7 @@ test("at 390 px nothing scrolls sideways and a refused row says so", async ({
     )
     expect(rewritten()).toBe(1)
     expect(await sideways(page)).toBe(0)
-    await page.getByRole("link", { name: "Clients" }).click()
+    await placeLink(page).click()
     await page.getByRole("button", { name: "Leave" }).click()
 
     const failed = page.locator(`[data-row-key="${key}"]`)

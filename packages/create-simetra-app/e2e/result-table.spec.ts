@@ -26,6 +26,7 @@ const rows = Array.from({ length: 200 }, (_, i) => ({
 }))
 const adapter = {
   openCard() {}, list: () => undefined, newCard: () => undefined, useExitGuard() {},
+  leave: (proceed) => proceed(),
 }
 window.given = []
 function Period() {

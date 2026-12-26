@@ -263,10 +263,13 @@
      */
     --duration: 140ms;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-panel: cubic-bezier(0.32, 0.72, 0, 1);
     --duration-popover-enter: 160ms;
     --duration-popover-exit: 100ms;
     --duration-modal-enter: 260ms;
     --duration-overlay-enter: 180ms;
+    --duration-panel-enter: 200ms;
+    --duration-panel-exit: 160ms;
     --duration-spinner: 0.7s;
     --duration-skeleton: 1.3s;
     /* Мерехтіння не довше 5 s, далі скелетон стоїть */
@@ -275,6 +278,9 @@
     --scale-popover: 0.96;
     --scale-modal: 0.97;
     --shift-modal: 8px;
+    /* Панель виїжджає цілою; з «менше руху» стоїть на місці й проявляється */
+    --shift-panel: 100%;
+    --opacity-panel: 1;
 
     /*
      * Псевдоніми shadcn для компонентів застосунку (ADR-0125). `accent` у
@@ -383,11 +389,15 @@
       --duration-popover-exit: 120ms;
       --duration-modal-enter: 120ms;
       --duration-overlay-enter: 120ms;
+      --duration-panel-enter: 120ms;
+      --duration-panel-exit: 120ms;
       --iterations-skeleton: 0;
       --scale-press: 1;
       --scale-popover: 1;
       --scale-modal: 1;
       --shift-modal: 0px;
+      --shift-panel: 0%;
+      --opacity-panel: 0;
     }
   }
 
@@ -396,10 +406,14 @@
     --duration-popover-exit: 120ms;
     --duration-modal-enter: 120ms;
     --duration-overlay-enter: 120ms;
+    --duration-panel-enter: 120ms;
+    --duration-panel-exit: 120ms;
     --iterations-skeleton: 0;
     --scale-press: 1;
     --scale-popover: 1;
     --scale-modal: 1;
     --shift-modal: 0px;
+    --shift-panel: 0%;
+    --opacity-panel: 0;
   }
 }

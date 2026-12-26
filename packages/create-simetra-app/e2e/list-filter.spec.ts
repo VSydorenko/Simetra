@@ -2,7 +2,7 @@
 // Один прохід людини: відібрати → сортувати → картка → «До списку» →
 // посилання в новій вкладці.
 import type { Page } from "@playwright/test"
-import { contextWithCookie } from "./browser"
+import { contextWithCookie, placeLink } from "./browser"
 import { expect, test } from "./fixtures"
 
 const names = (page: Page) =>
@@ -43,7 +43,7 @@ test("a filtered and sorted list survives a card and opens from its link", async
 
     await page.locator("[data-row-key]").first().click()
     await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
-    await page.getByRole("button", { name: "To list" }).click()
+    await placeLink(page).click()
     await expect(page).toHaveURL(address)
     await expect.poll(() => names(page)).toEqual(descending)
 
@@ -64,7 +64,7 @@ test("a filtered and sorted list survives a card and opens from its link", async
     await expect(other.locator("[data-searching]")).toHaveCount(0)
     await other.locator("[data-row-key]").first().click()
     await expect(other).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
-    await other.getByRole("button", { name: "To list" }).click()
+    await placeLink(other).click()
     await expect(other).toHaveURL(searched)
     await expect(search).toHaveValue("ONLY b-")
 

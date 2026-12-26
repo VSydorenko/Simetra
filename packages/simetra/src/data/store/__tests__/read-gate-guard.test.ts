@@ -749,6 +749,7 @@ const INVENTORY: readonly Root[] = [
   [at("writer.ts"), "rereadKey"], // K4
   [at("core.ts"), "startVersion"], // S1
   [at("core.ts"), "requestRights"], // S2
+  [at("core.ts"), "preloadRights"], // S2
   [at("core.ts"), "dispatch"], // S3
 ]
 

@@ -1,0 +1,189 @@
+import type { AnyRoute, RouterHistory } from "@tanstack/react-router"
+import { act, render } from "@testing-library/react"
+import { Building2, ListChecks } from "lucide-react"
+import { createElement, useState, type ReactElement } from "react"
+import type {
+  CatalogEntry,
+  CatalogSubsystem,
+  ClientCatalog,
+} from "simetra/model"
+import type { SelectedScope } from "simetra/ui"
+import { catalogRights } from "../../model/runtime/__tests__/entries"
+import {
+  ORG,
+  S,
+  TASK,
+  org,
+  settle,
+  task,
+} from "../../data/store/__tests__/core-support"
+import { AppFrame, type AppFrameProps } from "../frame/app-frame"
+import { defineFrame, type Frame } from "../frame/define"
+import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
+import { harness, memoryRouter, route } from "./support"
+
+/*
+ * Рамка над двома об'єктами фейкового сервера: `Task` скоуплений, `Org` —
+ * корінь скоупу. Обидва мають контракт прав: без нього кожна відповідь —
+ * «вирішить сервер», і тест прав нічого не доводив би.
+ */
+
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
+
+export const OBJECTS_WITH_RIGHTS: CatalogEntry[] = [
+  { ...task, title: { en: "Tasks" }, rights: catalogRights() },
+  { ...org, title: { en: "Companies" }, rights: catalogRights() },
+]
+
+type Item = string | { object: CatalogEntry } | CatalogSubsystem["items"][0]
+
+/** Підсистеми за іменами: рядок в елементах — вкладена підсистема. */
+export function subsystems(
+  declared: Record<string, Item[]>
+): CatalogSubsystem[] {
+  const names = Object.keys(declared)
+  const idOf = (name: string) => id(900 + names.indexOf(name))
+  return names.map((name) => ({
+    id: idOf(name),
+    name,
+    title: { en: `${name} title` },
+    items: declared[name]!.map((item) => {
+      if (typeof item === "string")
+        return { type: "subsystem" as const, subsystem: idOf(item) }
+      return "type" in item
+        ? item
+        : { type: "object" as const, object: item.object.id }
+    }),
+  }))
+}
+
+export const ICONS = { "list-checks": ListChecks, building: Building2 }
+
+export function interfaceOf(
+  declared: Record<string, Item[]>
+): NonNullable<ClientCatalog["interface"]> {
+  return {
+    objects: OBJECTS_WITH_RIGHTS.map((entry) => ({
+      id: entry.id,
+      icon: entry.id === task.id ? "list-checks" : "building",
+      form: {
+        arrangement: "auto",
+        threshold: 1,
+        customizable: true,
+        elements: [],
+      },
+      commands: [],
+      elements: { attributes: [], relatedLists: [] },
+    })),
+    components: [],
+    subsystems: subsystems(declared),
+  }
+}
+
+/** `Work` має задачі й вкладену `Setup` з організаціями; `Empty` — без об'єктів. */
+export const MENU = {
+  Root: ["Work", "Empty"],
+  Work: [{ object: task }, "Setup"],
+  Setup: [{ object: org }],
+  Empty: [],
+} satisfies Record<string, Item[]>
+
+/** Сторінка зі станом: зникне разом із перемонтуванням. */
+function Counter() {
+  const [count, setCount] = useState(0)
+  return createElement(
+    "button",
+    { "data-count": count, onClick: () => setCount((n) => n + 1) },
+    "count"
+  )
+}
+
+export async function framed(
+  options: {
+    initial?: string
+    menu?: Record<string, Item[]>
+    root?: string
+    selectedScope?: SelectedScope
+    /** Default `AppFrame` with the props. */
+    frame?: (frame: Frame, page: ReactElement) => ReactElement
+    props?: Partial<AppFrameProps>
+    /** Before the first render. */
+    before?: (made: ReturnType<typeof harness>) => void
+    history?: RouterHistory
+  } = {}
+) {
+  const made = harness({
+    objects: OBJECTS_WITH_RIGHTS,
+    interface: interfaceOf(options.menu ?? MENU),
+  })
+  options.before?.(made)
+  const { app, holder } = made
+  const frame = defineFrame(made.catalog, {
+    ...("root" in options ? { menu: options.root } : { menu: "Root" }),
+    icons: ICONS,
+  })
+  const Task = app.object({ kind: "Catalog", name: "Task" })
+  const Org = app.object({ kind: "Catalog", name: "Organization" })
+  const light = (made: { staticData: object }) => ({
+    staticData: made.staticData,
+    component: Counter,
+  })
+  const { router, navigation, element } = memoryRouter({
+    app,
+    data: holder,
+    selectedScope: options.selectedScope ?? { org: S },
+    initial: options.initial ?? "/",
+    history: options.history,
+    routes: (root: AnyRoute) => [
+      route(root, "/", { component: Counter }),
+      route(root, "/tasks", light(entityListRoute(Task))),
+      route(root, "/my-tasks", light(entityListRoute(Task))),
+      route(root, "/tasks/new", light(entityNewRoute(Task))),
+      route(root, "/tasks/$id", entityCardRoute(Task)),
+      route(root, "/companies", light(entityListRoute(Org))),
+      route(root, "/own", { component: Counter }),
+      route(root, "/login", {
+        component: Counter,
+        staticData: { simetraFrame: false },
+      }),
+    ],
+    frame: (page) =>
+      options.frame?.(frame, page) ??
+      createElement(AppFrame, {
+        frame,
+        onSignOut: () => Promise.resolve({ ok: true }),
+        ...options.props,
+        children: page,
+      }),
+  })
+  await router.load()
+  const { container } = render(element)
+  await act(async () => void (await settle()))
+  const all = (selector: string) => [
+    ...container.querySelectorAll<HTMLElement>(selector),
+  ]
+  const one = (selector: string) =>
+    container.querySelector<HTMLElement>(selector)
+  return {
+    ...made,
+    frame,
+    router,
+    navigation,
+    container,
+    all,
+    one,
+    /** Об'єкти меню в порядку показу. */
+    menu: () =>
+      all('[data-region="frame-menu"] [data-object]').map(
+        (link) => link.dataset.object
+      ),
+    go: (to: string) =>
+      act(async () => {
+        await router.navigate({ to })
+        await settle()
+      }),
+  }
+}
+
+export { ORG, TASK }
