@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import type { CanAnswer, CanOptions, PlannedRead } from "../store/rights"
 import { runtimeHandleOf } from "../runtime/handle"
-import { useHolder } from "./provider"
+import { useDataRuntime } from "./provider"
 
 // Відповідь без живого рантайму — літерал, а не `answerOf(undefined)`:
 // значення з `store/rights` у входах `simetra/data` і `simetra/data/react`
@@ -26,12 +26,7 @@ type Ask = (action: string, object: string, options: CanOptions) => CanAnswer
  * рендерили б без кінця.
  */
 function useRightsAnswer<T extends string>(judge: (ask: Ask) => T): T {
-  const holder = useHolder()
-  const runtime = useSyncExternalStore(
-    holder.subscribe,
-    holder.current,
-    holder.current
-  )
+  const runtime = useDataRuntime()
   // Підписка залежить лише від рантайму: нова на кожен рендер щоразу
   // знімала б і ставила утримувача знімка.
   const subscribe = useCallback(

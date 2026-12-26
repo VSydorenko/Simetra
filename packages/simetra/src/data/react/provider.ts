@@ -8,6 +8,7 @@ import {
 import { DataError, what } from "../errors"
 import { runtimeHandleOf } from "../runtime/handle"
 import type { RuntimeHolder } from "../runtime/holder"
+import type { DataRuntime } from "../runtime/runtime"
 import type { CoreSession } from "../store/core"
 import type { CloseReason } from "../store/types"
 
@@ -45,13 +46,19 @@ export function useHolder(): RuntimeHolder {
   return holder
 }
 
+/**
+ * The runtime the holder of the nearest `DataRuntimeProvider` holds now;
+ * `undefined` — none: before a sign-in and after a close. Re-renders when the
+ * holder swaps the runtime.
+ */
+export function useDataRuntime(): DataRuntime | undefined {
+  const holder = useHolder()
+  return useSyncExternalStore(holder.subscribe, holder.current, holder.current)
+}
+
 export function useCoreSource(): CoreSource {
   const holder = useHolder()
-  const runtime = useSyncExternalStore(
-    holder.subscribe,
-    holder.current,
-    holder.current
-  )
+  const runtime = useDataRuntime()
   const reason = useSyncExternalStore(
     holder.subscribe,
     holder.closed,

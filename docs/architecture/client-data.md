@@ -876,7 +876,8 @@ scope })` з причиною `access-changed`: сторінки, `include`, Т�
 
 T5 бачить лише хуки й знімки виглядів, без сесії й сховищ. Вхід
 `simetra/data/react` дає `useRows`, `useRow`, `useCan`, `useMutation`,
-`useWriter`, `useLiveUpdatesLost` і `DataRuntimeProvider`; рантайм хуки беруть з
+`useWriter`, `useLiveUpdatesLost`, `useDataRuntime` (рантайм тримача або
+`undefined`) і `DataRuntimeProvider`; рантайм хуки беруть з
 провайдера через
 публічний тримач `createRuntimeHolder` (`runtime/holder.ts`), який міняє
 рантайм (вихід, зміна суб'єкта, гідратація) і сповіщає хуки — змонтований

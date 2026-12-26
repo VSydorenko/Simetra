@@ -1,4 +1,4 @@
-export { DataRuntimeProvider } from "./provider"
+export { DataRuntimeProvider, useDataRuntime } from "./provider"
 export {
   useCardReader,
   useCardReaders,

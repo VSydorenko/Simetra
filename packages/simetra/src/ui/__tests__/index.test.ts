@@ -97,8 +97,10 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "useCatalogEntry",
     "useExitQuestion",
     "useNavigation",
+    "useObjectScope",
     "useSettingsDocument",
     "useSettingsDocumentActions",
+    "useTexts",
   ])
 })
 
