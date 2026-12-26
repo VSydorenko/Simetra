@@ -1445,6 +1445,27 @@
     "presentation": {
       "type": "object",
       "properties": {
+        "icon": {
+          "description": "Icon of the object in the application frame; without it the icon of the kind is used.",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+        },
+        "singularTitle": {
+          "description": "Name of one record of the object; without it the title of the object is used.",
+          "type": "object",
+          "properties": {
+            "uk": {
+              "description": "Ukrainian text.",
+              "type": "string"
+            },
+            "en": {
+              "description": "English text.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
         "form": {
           "type": "object",
           "properties": {
@@ -2350,6 +2371,21 @@
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
           "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+        },
+        "title": {
+          "description": "Heading of the group; it does not make the group a section of the form.",
+          "type": "object",
+          "properties": {
+            "uk": {
+              "description": "Ukrainian text.",
+              "type": "string"
+            },
+            "en": {
+              "description": "English text.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
         },
         "collapsible": {
           "type": "boolean"

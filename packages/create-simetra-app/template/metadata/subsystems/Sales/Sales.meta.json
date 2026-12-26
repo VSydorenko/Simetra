@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/subsystems.schema.json",
+  "id": "03411d65-dee1-4082-b7f6-648ecf0e8649",
+  "kind": "Subsystem",
+  "name": "Sales",
+  "title": {
+    "uk": "Продажі",
+    "en": "Sales"
+  },
+  "items": [
+    {
+      "type": "object",
+      "object": {
+        "kind": "Catalog",
+        "name": "Client"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Catalog",
+        "name": "Contract"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Catalog",
+        "name": "Country"
+      }
+    }
+  ]
+}

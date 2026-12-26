@@ -77,6 +77,7 @@ export type FormElement =
   | (ElementProps & {
       type: "group"
       id?: string
+      title?: LocalizedString
       collapsible?: boolean
       children: FormElement[]
     })
@@ -125,6 +126,10 @@ const elementSchemas = {
   group: z.strictObject({
     type: z.literal("group"),
     ...optionalId,
+    title: localizedStringSchema.optional().meta({
+      description:
+        "Heading of the group; it does not make the group a section of the form.",
+    }),
     collapsible: z.boolean().optional(),
     ...commonProps,
     get children() {

@@ -71,6 +71,7 @@ const shown = (
   list?: CatalogInterfaceObject["list"]
 ): CatalogInterfaceObject => ({
   id: OWNER,
+  icon: "book",
   form: {
     arrangement: "auto",
     threshold: 1,

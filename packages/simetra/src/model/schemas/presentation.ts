@@ -209,6 +209,14 @@ export type SlotContribution = z.infer<typeof slotContributionSchema>
  */
 export const presentationSchema = z
   .strictObject({
+    icon: iconNameSchema.optional().meta({
+      description:
+        "Icon of the object in the application frame; without it the icon of the kind is used.",
+    }),
+    singularTitle: localizedStringSchema.optional().meta({
+      description:
+        "Name of one record of the object; without it the title of the object is used.",
+    }),
     form: formSchema.optional(),
     list: listDeclarationSchema.optional(),
     commands: z.array(interfaceCommandSchema).optional(),

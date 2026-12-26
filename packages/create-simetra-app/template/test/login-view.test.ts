@@ -2,7 +2,10 @@ import { createElement } from "react"
 import { renderToString } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
-vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({}) }))
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useRouter: () => ({}),
+}))
 
 import { LoginView, SignInRefusal } from "../src/login-view"
 import type { HostScope } from "../src/host-scope"

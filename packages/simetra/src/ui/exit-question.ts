@@ -7,7 +7,12 @@ import {
   useState,
 } from "react"
 import { exitAnswer, type ExitRisk } from "simetra/ui/model"
-import { useNavigation, type ExitBy, type ExitGuard } from "./navigation"
+import {
+  useNavigation,
+  type ExitBy,
+  type ExitGuard,
+  type ProceedExit,
+} from "./navigation"
 
 /** What {@link useExitQuestion} asks its screen; both are read at the moment of the call. */
 export interface ExitQuestionInput {
@@ -43,7 +48,7 @@ export interface ExitQuestion {
 }
 
 interface StoppedExit {
-  readonly proceed: () => void
+  readonly proceed: ProceedExit
   readonly by: ExitBy
 }
 
@@ -121,7 +126,7 @@ export function useExitQuestion(input: ExitQuestionInput): ExitQuestion {
     if (latest.current.closed?.()) return
     // Втрачати вже нічого: посилання повторюється саме, а «Назад» і «Вперед»
     // забуто — їх відкіт у браузері ще може тривати.
-    if (move?.by === "link") move.proceed()
+    if (move?.by === "link") move.proceed("saved")
   })
   useEffect(() => {
     unmounted.current = false

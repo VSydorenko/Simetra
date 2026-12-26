@@ -39,6 +39,7 @@ export function harness(
   options: {
     create?: boolean
     objects?: typeof OBJECTS
+    interface?: ClientCatalog["interface"]
     /** `presentation.openMode` of every object. */
     openMode?: CatalogInterfaceObject["openMode"]
   } = {}
@@ -53,12 +54,14 @@ export function harness(
   const { openMode } = options
   const catalog: ClientCatalog = {
     ...testCatalog(objects),
+    ...(options.interface && { interface: options.interface }),
     ...(openMode === undefined
       ? {}
       : {
           interface: {
             objects: objects.map(({ id }) => ({
               id,
+              icon: "book",
               form: {
                 arrangement: "auto" as const,
                 threshold: 1,
@@ -85,6 +88,7 @@ export function harness(
   })
   return {
     app,
+    catalog,
     fake,
     runtime,
     wire,
@@ -107,7 +111,7 @@ export function browserHistory(initial: string): RouterHistory {
  * An in-memory router, or one over `history`. `routes` builds the child routes of the root;
  * `data` is the router context (`null` — no runtime), `holder` what the
  * hosts read; `selectedScope` goes to the loaders and to the hosts;
- * `extra` renders beside the outlet.
+ * `extra` renders beside the outlet, `frame` around it.
  */
 export function memoryRouter(options: {
   app: SimetraApp
@@ -117,8 +121,10 @@ export function memoryRouter(options: {
   initial: string
   routes: (root: AnyRoute) => unknown[]
   extra?: () => ReactElement | null
+  frame?: (page: ReactElement) => ReactElement
   history?: RouterHistory
 }) {
+  const page = createElement(Outlet)
   const hostsHolder = options.holder ?? options.data ?? createRuntimeHolder()
   const root = createRootRouteWithContext<SimetraRouterContext>()({
     component: () =>
@@ -131,7 +137,7 @@ export function memoryRouter(options: {
           createElement(
             SelectedScopeProvider,
             { value: options.selectedScope ?? {} },
-            createElement(Outlet)
+            options.frame?.(page) ?? page
           ),
           options.extra?.() ?? null
         )
@@ -145,6 +151,7 @@ export function memoryRouter(options: {
       options.history ??
       createMemoryHistory({ initialEntries: [options.initial] }),
     context: { data: options.data, selectedScope: options.selectedScope },
+    defaultNotFoundComponent: () => null,
   })
   const navigation = routerNavigation(router)
   const element = createElement(

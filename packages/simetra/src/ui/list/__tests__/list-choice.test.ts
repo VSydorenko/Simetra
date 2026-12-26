@@ -127,6 +127,7 @@ async function mount(
             list: () => undefined,
             newCard: () => undefined,
             useExitGuard: () => {},
+            leave: (proceed: () => void) => proceed(),
           },
         },
         createElement(

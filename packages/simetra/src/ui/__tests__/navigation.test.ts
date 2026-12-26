@@ -27,6 +27,7 @@ describe("навігація", () => {
       list: () => undefined,
       newCard: () => undefined,
       useExitGuard: () => {},
+      leave: (proceed: () => void) => proceed(),
     }
     let got: NavigationAdapter | undefined
     function Probe() {

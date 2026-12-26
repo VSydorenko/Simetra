@@ -86,6 +86,7 @@ async function opened(posted: boolean) {
     list: () => undefined,
     newCard: () => undefined,
     useExitGuard: () => {},
+    leave: (proceed: () => void) => proceed(),
   }
   const { container } = render(
     createElement(

@@ -17,6 +17,11 @@
     }
   ],
   "presentation": {
+    "icon": "file-text",
+    "singularTitle": {
+      "uk": "Договір",
+      "en": "Contract"
+    },
     "form": {
       "elements": [
         {

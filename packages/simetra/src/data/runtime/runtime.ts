@@ -56,6 +56,18 @@ export interface DataRuntime {
    * `rows` mean «there are none» only with `status` `ready` or `refreshing`. Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
+  /**
+   * Reads the rights snapshot for a server loader, so that the server HTML
+   * and the first client frame answer {@link DataRuntime.can} from it. Never
+   * rejects: resolves on the first outcome of the read — the snapshot, a
+   * failure (the answers stay `"awaiting-snapshot"` in the HTML) or the close
+   * of the runtime — without waiting for retries. Called in the same tick as
+   * {@link DataRuntime.preload}, in either order, it shares the request of the
+   * page; it joins a read already in flight. Resolves at once, sending
+   * nothing, when the snapshot is held, the catalog has no `rightsSnapshot`,
+   * or the runtime is closed.
+   */
+  preloadRights(): Promise<void>
   /** The list strategy of `object` (`"<kind>.<name>"`): `window` unless the settings name it. */
   residencyOf(object: string): "full" | "window"
   readonly disposed: boolean
@@ -722,6 +734,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       if (closedWith === undefined) core.resume()
     },
     preload: (spec, preloadOptions) => core.preload(spec, preloadOptions),
+    preloadRights: () => core.preloadRights(),
     residencyOf: (object) => core.residencyOf(object),
     can: (action, object, canOptions) =>
       canOf(action, object, canOptions, undefined),

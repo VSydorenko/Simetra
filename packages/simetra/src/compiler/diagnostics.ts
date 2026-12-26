@@ -115,6 +115,7 @@ export const COMPILER_RULES = [
   "interface.standard-command-unknown",
   "interface.standard-command-duplicate",
   "interface.subsystem-command-unknown",
+  "interface.subsystem-cycle",
   "interface.code-name-undeclared",
   "interface.condition-operator",
   "interface.condition-lazy",

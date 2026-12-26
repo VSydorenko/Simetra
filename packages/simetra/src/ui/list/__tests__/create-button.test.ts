@@ -115,6 +115,7 @@ async function opened(
                 list: vi.fn(),
                 newCard: () => (route ? open : undefined),
                 useExitGuard: () => {},
+                leave: (proceed: () => void) => proceed(),
               },
             },
             createElement(

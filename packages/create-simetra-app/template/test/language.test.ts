@@ -15,24 +15,27 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   Scripts: () => null,
 }))
 
-import { uk } from "simetra/ui/model"
+import { resolveTitle, uk } from "simetra/ui/model"
 import { AcceptInvitationView } from "../src/accept-invitation-view"
 import { app } from "../src/app"
-import { NAV_LINKS } from "../src/demo-config"
+import { frame } from "../src/frame"
 import type { HostScope } from "../src/host-scope"
 import { LoginView } from "../src/login-view"
 import { RootError } from "../src/root-view"
 import { Route } from "../src/routes/__root"
 
 describe('an application with defaultLocale "uk"', () => {
-  it("names the menu by the titles of the objects", () => {
-    expect(NAV_LINKS.map(({ object }) => app.title(object))).toEqual([
-      "Клієнти",
-      "Договори",
-      "Країни",
-      "Товари",
-      "Прибуткові накладні",
-      "Видаткові накладні",
+  it("names the sections and the objects of the menu", () => {
+    const { locale } = app
+    const menu = frame.sections.map(({ subsystem, items }) => [
+      resolveTitle("section", subsystem.title, subsystem.name, { locale }),
+      ...items.flatMap((item) =>
+        item.type === "object" ? [app.title(item.entry)] : []
+      ),
+    ])
+    expect(menu).toEqual([
+      ["Продажі", "Клієнти", "Договори", "Країни"],
+      ["Склад", "Товари", "Прибуткові накладні", "Видаткові накладні"],
     ])
   })
 

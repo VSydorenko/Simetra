@@ -2,6 +2,7 @@ import { useRouter } from "@tanstack/react-router"
 import { useState, type FormEvent } from "react"
 import { Button, Notice, PageTitle, TextField } from "simetra/ui"
 import { HOME_PATH } from "./demo-config"
+import { EntryPage } from "./entry-page"
 import type { HostScope } from "./host-scope"
 import type { LoginMethods } from "./server/login-methods"
 import {
@@ -97,7 +98,7 @@ export function LoginView({
   }
 
   return (
-    <div data-region="login" className="app-page">
+    <EntryPage region="login">
       <PageTitle>{texts.signIn}</PageTitle>
       {!methods.password ? null : (
         <form
@@ -169,6 +170,6 @@ export function LoginView({
         </Button>
       ))}
       {error === undefined ? null : <SignInRefusal code={error} />}
-    </div>
+    </EntryPage>
   )
 }

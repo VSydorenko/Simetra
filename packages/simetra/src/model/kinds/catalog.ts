@@ -763,6 +763,7 @@ export const catalogKind: KindDefinition = {
   compositeIndexes: true,
   saveMode: "autosave",
   presentation: true,
+  defaultIcon: "book",
   identifiedElements: presentationIdentifiedElements,
   search: true,
   searchDisabled: (obj) => roleOf(obj).noSearch === true,
