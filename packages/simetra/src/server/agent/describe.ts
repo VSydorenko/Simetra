@@ -48,6 +48,13 @@ export interface AgentAttributeDescription extends AgentColumnDescription {
   maxValue?: number | string
   /** The system gives the value when the attribute is empty. */
   autonumber?: true
+  /**
+   * The condition on the target of `ref`: `attribute` of the target equals the
+   * own `from`, otherwise the write is refused `choice.mismatch`. `header` —
+   * `from` of a tabular section attribute is in the header, not in the row. An
+   * empty `from` sets no condition.
+   */
+  choice?: RuntimeAttribute["choice"]
   /** May be set on create / on update. */
   insert: boolean
   update: boolean
@@ -182,6 +189,7 @@ function attributeOf(
     ...(a.minValue === undefined ? {} : { minValue: a.minValue }),
     ...(a.maxValue === undefined ? {} : { maxValue: a.maxValue }),
     ...(a.autonumber === undefined ? {} : { autonumber: a.autonumber }),
+    ...(a.choice === undefined ? {} : { choice: a.choice }),
     insert: a.insert,
     update: a.update,
     ...(a.generated === undefined ? {} : { generated: a.generated }),

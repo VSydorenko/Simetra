@@ -6,6 +6,7 @@ import {
   type CatalogCommandContract,
 } from "./contracts"
 import {
+  choiceChecks,
   coreFunction,
   defaultOf,
   inputLines,
@@ -48,6 +49,11 @@ export function memberCheckFunction(
       : [reference.typeColumn, reference.idColumn]
     ).every((c) => !forced.has(c))
   )
+  const row = newRow({
+    scope,
+    ownScopeKind: table.columns.find((c) => c.name === membership.scopeColumn)
+      ?.origin.scopeKindId,
+  })
   return coreFunction(
     memberCheckFunctionName(table),
     "p_member jsonb, p_scope uuid",
@@ -69,15 +75,10 @@ export function memberCheckFunction(
           `v_new.${q(c)} := CASE WHEN $1 ? ${sqlLiteral(c)} THEN v_in.${q(c)} ELSE ${defaultOf(table, c)} END;`
       ),
       `${scope} := $2;`,
-      ...referenceChecks(
-        references,
-        newRow({
-          scope,
-          ownScopeKind: table.columns.find(
-            (c) => c.name === membership.scopeColumn
-          )?.origin.scopeKindId,
-        }),
-        fail
+      ...referenceChecks(references, row, fail),
+      // Перевірка відповідає колонкою, тож причини `choice.mismatch` не несе.
+      ...choiceChecks(references, row, fail, (column) =>
+        fail(sqlLiteral(column))
       ),
       "RETURN NULL;",
     ]

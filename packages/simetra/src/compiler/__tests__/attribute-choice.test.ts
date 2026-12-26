@@ -16,12 +16,16 @@ import {
   uuid,
 } from "./helpers"
 import {
+  MEMBER_FILE,
+  ORGANIZATION_FILE,
   ROLE_FILE,
+  catalog as rightsCatalog,
   commandCoreLayer,
   grant,
   objects,
   policyDomain,
   role,
+  rootCreationDomain,
   writeRoles,
 } from "./fixtures/rights"
 
@@ -200,6 +204,121 @@ describe("choice", () => {
       type: "Ref",
       ref: { object: model!.objects.find((o) => o.name === "Client")!.id },
     })
+  })
+
+  // Хост звіряє базу за каталогом (`kernelHash`), а план — за текстом SQL: умова
+  // міняє лише тіло `save` свого об'єкта, решта бази лишається собою.
+  it("changes only the save function of its own object", async () => {
+    // Одні й ті самі файли: помічник `attribute` дає новий id щоразу
+    const own = files({
+      header: { owner: "client" },
+      line: { payer: "client" },
+    })
+    const plain = new Map(own)
+    plain.set(
+      ISSUE,
+      JSON.stringify(
+        JSON.parse(own.get(ISSUE)!, (key, value: unknown) =>
+          key === "choice" ? undefined : value
+        )
+      )
+    )
+    const built = async (input: ReadonlyMap<string, string>) => {
+      const { model } = await compile(withRights(input))
+      return {
+        units: new Map(model!.sqlUnits.map((u) => [u.identity, u.sql])),
+        hashes: buildRuntimeCatalog(model!).objects.map((o) => [
+          o.name,
+          o.kernelHash,
+        ]),
+      }
+    }
+    const [without, withChoice] = [await built(plain), await built(own)]
+    expect([...withChoice.units.keys()]).toEqual([...without.units.keys()])
+    expect(
+      [...withChoice.units.keys()].filter(
+        (id) => withChoice.units.get(id) !== without.units.get(id)
+      )
+    ).toEqual(["function:public.issue_save(jsonb,int8,jsonb)"])
+    expect(withChoice.hashes).toEqual(without.hashes)
+    expect(
+      [...without.units.values()].filter((sql) =>
+        /choice\.mismatch|v_fits|v_moved/.test(sql)
+      )
+    ).toEqual([])
+  })
+
+  // Створення кореня — другий шлях запису тих самих реквізитів
+  it("judges the root of a scope and the record of its creator", async () => {
+    const pact = { owner: "customer" }
+    const layer = (choice: Json) => ({
+      "catalogs/Customer/Customer.meta.json": rightsCatalog(
+        uuid(8750),
+        "Customer",
+        "customer",
+        { scope: "none" }
+      ),
+      "catalogs/Pact/Pact.meta.json": rightsCatalog(
+        uuid(8751),
+        "Pact",
+        "pact",
+        { scope: "none", owners: [{ kind: "Catalog", name: "Customer" }] }
+      ),
+      ...Object.fromEntries(
+        [ORGANIZATION_FILE, MEMBER_FILE].map((path) => {
+          const held = JSON.parse(rootCreationDomain().get(path)!) as {
+            attributes?: Json[]
+          }
+          const base = path === MEMBER_FILE ? 8760 : 8770
+          return [
+            path,
+            {
+              ...held,
+              attributes: [
+                ...(held.attributes ?? []),
+                {
+                  id: uuid(base),
+                  name: "customer",
+                  physicalName: "customer_id",
+                  ...refTo("Customer"),
+                },
+                {
+                  id: uuid(base + 1),
+                  name: "pact",
+                  physicalName: "pact_id",
+                  ...refTo("Pact", choice),
+                },
+              ],
+            },
+          ]
+        })
+      ),
+    })
+    const bodies = async (choice: Json) => {
+      const files = rootCreationDomain()
+      for (const [path, json] of Object.entries(layer(choice)))
+        files.set(path, JSON.stringify(json))
+      const { model, diagnostics } = await compile(files)
+      expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+      return [
+        "organization_create_root",
+        "org_member_simetra_member_check",
+      ].map(
+        (name) =>
+          model!.sqlUnits.find((u) =>
+            u.identity.startsWith(`function:public.${name}(`)
+          )!.sql
+      )
+    }
+    const [root, member] = await bodies({ choice: pact })
+    expect(root).toContain(
+      `MESSAGE = 'choice.mismatch', TABLE = 'organization', COLUMN = 'pact_id'`
+    )
+    // Перевірка членства відповідає колонкою: і невидима, і чужа ціль — нею
+    expect(member!.match(/RETURN 'pact_id';/g)).toHaveLength(3)
+    const [plainRoot, plainMember] = await bodies({})
+    expect(plainRoot).not.toContain("choice.mismatch")
+    expect(plainMember!.match(/RETURN 'pact_id';/g)).toHaveLength(1)
   })
 
   it.each<[string, Parameters<typeof files>[0], [string, string][]]>([

@@ -151,6 +151,12 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "23502",
     message: "document.required-on-post",
   },
+  // Посилання не відповідає `choice` реквізиту (§5.6 спеки серверного
+  // життєвого циклу): `TABLE` і `COLUMN` дають реквізит, `DETAIL` — номер рядка ТЧ.
+  choiceMismatch: {
+    errcode: "P0001",
+    message: "choice.mismatch",
+  },
   conflict: {
     errcode: "P0001",
     message: "command.conflict",

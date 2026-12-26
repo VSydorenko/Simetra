@@ -50,6 +50,9 @@ test("a goods issue offers the contracts of its client, and a contract is create
   await create("Contract", { description: a2, owner: a })
   await create("Contract", { description: b1, owner: b })
 
+  const issues = () =>
+    app.query("SELECT client_id FROM app.goods_issue WHERE comment = $1", [tag])
+
   const context = await contextWithCookie(browser, app, app.users.b.cookie)
   try {
     const page = await context.newPage()
@@ -99,6 +102,27 @@ test("a goods issue offers the contracts of its client, and a contract is create
     await offered([b1])
     await expect(contract).toHaveValue(a2)
 
+    // Сервер чужого договору не приймає: відмова біля поля, введене ціле
+    await page.locator('[data-field="date"]').fill("2026-12-20T10:00")
+    await page.locator('[data-field="comment"]').fill(tag)
+    const save = page.getByRole("button", { name: "Save", exact: true })
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await save.click()
+      await expect(contract).toHaveAccessibleDescription(
+        /This record does not match the other fields/
+      )
+      await expect(contract).toBeInViewport()
+      await expect(contract).toHaveValue(a2)
+      await expect(client).toHaveValue(clientB)
+    }
+    expect(await issues()).toEqual([])
+    await choose(contract, b1)
+    await save.click()
+    await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
+    expect(await issues()).toEqual([{ client_id: b }])
+    await page.setViewportSize({ width: 1280, height: 844 })
+
     // Договір із картки: клієнта вибирають у полі власника
     const own = `Deal ${tag} 4`
     await open("contracts/new")
@@ -114,6 +138,7 @@ test("a goods issue offers the contracts of its client, and a contract is create
     ).toEqual([{ owner_id: b }])
   } finally {
     await context.close()
+    await app.query("DELETE FROM app.goods_issue WHERE comment = $1", [tag])
     await app.query("DELETE FROM app.contract WHERE owner_id IN ($1, $2)", [
       a,
       b,

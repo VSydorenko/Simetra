@@ -326,6 +326,8 @@ export const en = {
   "outcome.subordinateForbidden":
     "You have no right to do this with one of the subordinate records.",
   "outcome.fillIn": "Fill in this field.",
+  "outcome.choiceMismatch":
+    "This record does not match the other fields. Choose another one.",
   "outcome.constraint":
     "The values break a data rule, such as a duplicate or a missing value. Correct them and try again.",
   "outcome.rejected":
@@ -678,6 +680,8 @@ export const uk: Record<MessageKey, string> = {
   "outcome.subordinateForbidden":
     "Немає права зробити це з одним із підлеглих записів.",
   "outcome.fillIn": "Заповніть це поле.",
+  "outcome.choiceMismatch":
+    "Цей запис не відповідає іншим полям. Виберіть інший.",
   "outcome.constraint":
     "Значення порушують правило даних: наприклад, повтор або пропущене значення. Виправте їх і спробуйте ще раз.",
   "outcome.rejected":
