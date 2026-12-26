@@ -516,16 +516,51 @@ describe("a record in a window over its list", () => {
     expect(grid.contains(document.activeElement)).toBe(true)
   })
 
-  it("a link leaves the window in place while its page loads", async () => {
+  it("a link leaves the window in place while its page loads, and Esc does not cancel it", async () => {
     const o = await onRecord()
     act(() => void o.router.navigate({ to: "/slow" } as never))
     await drain()
     expect(o.history.location.pathname).toBe("/slow")
     expect(title().value).toBe("t2")
+    await escape()
     act(() => o.arrive())
     await drain()
     expect(theWindow()).toBeNull()
     expect(o.place()).toEqual({ href: "/slow", index: 3 })
+  })
+
+  it("Esc does not cancel a link that keeps the history state of the window", async () => {
+    const o = await onRecord()
+    act(() => void o.router.navigate({ to: "/slow", state: true } as never))
+    await drain()
+    expect(o.router.latestLocation.state).toHaveProperty("simetraRecord")
+    await escape()
+    act(() => o.arrive())
+    await drain()
+    expect(o.place()).toEqual({ href: "/slow", index: 3 })
+  })
+
+  it("Esc between a move to the list without the record and its frame does not cancel it", async () => {
+    const o = await onRecord()
+    const target = { to: ".", search: { sort: "-title" }, state: {} }
+    await act(async () => {
+      void o.router.navigate(target as never)
+      // Мить, коли роутер уже знає нову адресу, а React ще не малював.
+      for (
+        let n = 0;
+        n < 50 && "simetraRecord" in o.router.latestLocation.state;
+        n++
+      )
+        await Promise.resolve()
+      expect(o.router.latestLocation.search).toEqual({ sort: "-title" })
+      expect(theWindow()).not.toBeNull()
+      // Новий запис історії вже в браузері: крок назад пішов би з нього.
+      o.history.flush()
+      pressEscape()
+    })
+    await drain()
+    expect(theWindow()).toBeNull()
+    expect(o.place()).toEqual({ href: "/tasks?sort=-title", index: 3 })
   })
 
   it("a pause of the search that ends under the window keeps it open", async () => {

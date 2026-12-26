@@ -95,15 +95,16 @@ export function RecordsOver(props: {
     // відкриває ефект, уже після гідратації.
     key === undefined
       ? null
-      : createElement(RecordWindow, { key, entity, id: key })
+      : createElement(RecordWindow, { key, entity, here, id: key })
   )
 }
 
 function RecordWindow(props: {
   entity: EntityDescriptor
+  here: string
   id: string
 }): ReactElement {
-  const { entity, id } = props
+  const { entity, here, id } = props
   const object = entity.ref
   const router = useRouter()
   const outer = useNavigation()
@@ -114,7 +115,11 @@ function RecordWindow(props: {
     object,
     id,
     onClose() {
-      const { __TSR_key: at } = router.latestLocation.state
+      const { pathname, state } = router.latestLocation
+      // Перехід уже почався, і вікно забере він: крок назад скасував би його.
+      if (!isSamePath(pathname, here) || recordOver(state, object) !== id)
+        return
+      const { __TSR_key: at } = state
       if (closed.current === at) return
       closed.current = at
       router.history.go(-1, { ignoreBlocker: true })
