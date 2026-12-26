@@ -54,6 +54,8 @@ export interface SimetraAppOptions {
 export interface SimetraApp {
   /** The interface language: `defaultLocale` of the project, the same on the server and in the browser. */
   readonly locale: ClientCatalog["defaultLocale"]
+  /** The text function given to `simetraApp`: with `locale`, the options of `resolveText`. */
+  readonly translate?: Translate
   /**
    * The title of an object in the interface language, as the hosts show it; a
    * `TypeError` for an object outside the catalog.
@@ -93,6 +95,7 @@ export function simetraApp(
   }
   return {
     locale,
+    translate,
     title(ref) {
       const { name, entry } = known(ref)
       return resolveTitle(`catalog.${name}`, entry.title, entry.name, {
