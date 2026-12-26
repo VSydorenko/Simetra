@@ -11,12 +11,17 @@ import {
 } from "@tanstack/react-router"
 import { createElement, type ReactElement } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { CatalogInterfaceObject, ClientCatalog } from "simetra/model"
+import type {
+  CatalogEntry,
+  CatalogInterfaceObject,
+  ClientCatalog,
+} from "simetra/model"
 import {
   NavigationProvider,
   SelectedScopeProvider,
   type SelectedScope,
 } from "simetra/ui"
+import { defaultForm } from "../../compiler/interface/default-form"
 import {
   createRuntimeHolder,
   type RuntimeHolder,
@@ -33,6 +38,10 @@ import type { SimetraRouterContext } from "../context"
 import { routerNavigation } from "../navigation"
 
 export const catalog: ClientCatalog = testCatalog(OBJECTS)
+
+/** The form the compiler gives an object that declares none. */
+export const formOf = (entry: CatalogEntry) =>
+  defaultForm(entry, new Map(), new Set())
 
 /** An app and a runtime over the fake server. */
 export function harness(
@@ -59,27 +68,10 @@ export function harness(
       ? {}
       : {
           interface: {
-            objects: objects.map(({ id, attributes, tabularSections }) => ({
-              id,
+            objects: objects.map((entry) => ({
+              id: entry.id,
               icon: "book",
-              form: {
-                arrangement: "auto" as const,
-                threshold: 1,
-                customizable: false,
-                elements: [
-                  ...attributes.flatMap(({ id: attribute }) =>
-                    attribute === undefined
-                      ? []
-                      : [{ type: "field" as const, attribute, movable: true }]
-                  ),
-                  ...tabularSections.map((section) => ({
-                    type: "table" as const,
-                    section: section.id,
-                    children: [],
-                    movable: true,
-                  })),
-                ],
-              },
+              form: formOf(entry),
               commands: [],
               openMode,
               elements: { attributes: [], relatedLists: [] },

@@ -16,6 +16,8 @@ const change = (app: App, step: typeof grantRole) =>
 test.beforeAll(({ app }) => change(app, grantRole))
 test.afterAll(({ app }) => change(app, revokeRole))
 
+const NAME = "Tabs client"
+
 test("a client's tabs keep the input, and a refused save opens the tab with the field", async ({
   app,
   browser,
@@ -36,7 +38,7 @@ test("a client's tabs keep the input, and a refused save opens the tab with the 
 
     await page.goto(`${app.origin}/clients/new`)
     await page.waitForSelector("html[data-hydrated]")
-    await description.fill("Tabs client")
+    await description.fill(NAME)
     await tab("Contacts").click()
     await expect(description).toBeHidden()
     await page.getByRole("button", { name: "Add a line" }).click()
@@ -71,8 +73,12 @@ test("a client's tabs keep the input, and a refused save opens the tab with the 
     expect(errors).toEqual([])
   } finally {
     await context.close()
+    // Інші сценарії бачать рівно `B_ROWS` клієнтів B
+    await app.query("DELETE FROM app.client WHERE description = $1", [NAME])
   }
 })
+
+const NOTE = "Half-typed date"
 
 test("a half-typed date survives the movements tab", async ({
   app,
@@ -85,6 +91,7 @@ test("a half-typed date survives the movements tab", async ({
     await page.waitForSelector("html[data-hydrated]")
     const date = page.locator('[data-field="date"]')
     await date.fill("2026-12-20T10:00")
+    await page.locator('[data-field="comment"]').fill(NOTE)
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect(page).toHaveURL(/\/goods-receipts\/[0-9a-f-]{36}$/)
 
@@ -102,5 +109,6 @@ test("a half-typed date survives the movements tab", async ({
     expect(await halfTyped()).toBe(true)
   } finally {
     await context.close()
+    await app.query("DELETE FROM app.goods_receipt WHERE comment = $1", [NOTE])
   }
 })
