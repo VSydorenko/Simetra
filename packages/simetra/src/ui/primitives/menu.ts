@@ -55,7 +55,8 @@ const OFFSET = 4
 
 /** The button «…»: opens the menu of its handle about `of`. */
 export function MenuButton(props: {
-  handle: MenuHandle
+  /** Absent for the `button` of a {@link MenuList}: it is inside its menu. */
+  handle?: MenuHandle
   of: string
   /** The accessible name of the button. */
   label: string
@@ -72,7 +73,8 @@ export function MenuButton(props: {
   return createElement(
     BaseMenu.Trigger<Opener>,
     {
-      ...{ handle, payload, id: triggerId },
+      ...(handle === undefined ? {} : { handle }),
+      ...{ payload, id: triggerId },
       ...{ "data-action": action },
       ...(children === undefined
         ? {
@@ -99,8 +101,10 @@ export function MenuList(props: {
   choices?: readonly MenuChoice[] | undefined
   /** The side of the button the menu keeps to. */
   align?: "start" | "end"
+  /** The only button of the menu. */
+  button?: ReactElement
 }): ReactElement {
-  const { handle, itemsOf, choices = [], align = "end" } = props
+  const { handle, itemsOf, choices = [], align = "end", button } = props
   const chosen = useRef<Opener & { readonly id: string }>(undefined)
   const [closed, setClosed] = useState(0)
   const now = useRef(itemsOf)
@@ -131,39 +135,46 @@ export function MenuList(props: {
     },
     children: ({ payload }) =>
       createElement(
-        BaseMenu.Portal,
+        Fragment,
         null,
+        // Кнопка поза коренем не має `aria-expanded` у HTML сервера, а після
+        // гідратації дістає: єдина кнопка стоїть у корені.
+        button,
         createElement(
-          BaseMenu.Positioner,
-          {
-            className: "simetra-select__positioner",
-            align,
-            sideOffset: OFFSET,
-          },
+          BaseMenu.Portal,
+          null,
           createElement(
-            BaseMenu.Popup,
-            { className: "simetra-select__popup" },
-            choices.map((choice) =>
-              createElement(Choice, { key: choice.id, choice })
-            ),
-            payload === undefined
-              ? null
-              : itemsOf(payload.of).map(
-                  ({ id, label: text, disabled = false }) =>
-                    createElement(
-                      BaseMenu.Item,
-                      {
-                        key: id,
-                        ...{ "data-do": id },
-                        className: "simetra-select__item simetra-menu__item",
-                        disabled,
-                        onClick: () => {
-                          chosen.current = { ...payload, id }
+            BaseMenu.Positioner,
+            {
+              className: "simetra-select__positioner",
+              align,
+              sideOffset: OFFSET,
+            },
+            createElement(
+              BaseMenu.Popup,
+              { className: "simetra-select__popup" },
+              choices.map((choice) =>
+                createElement(Choice, { key: choice.id, choice })
+              ),
+              payload === undefined
+                ? null
+                : itemsOf(payload.of).map(
+                    ({ id, label: text, disabled = false }) =>
+                      createElement(
+                        BaseMenu.Item,
+                        {
+                          key: id,
+                          ...{ "data-do": id },
+                          className: "simetra-select__item simetra-menu__item",
+                          disabled,
+                          onClick: () => {
+                            chosen.current = { ...payload, id }
+                          },
                         },
-                      },
-                      text
-                    )
-                )
+                        text
+                      )
+                  )
+            )
           )
         )
       ),
@@ -192,20 +203,16 @@ export function Menu(props: {
   const { label, items, choices, action, children, busy } = props
   const handle = useMenuHandle()
   if (items.length === 0) return null
-  return createElement(
-    Fragment,
-    null,
-    createElement(
+  return createElement(MenuList, {
+    ...{ handle, choices },
+    itemsOf: () => items,
+    align: children === undefined ? "end" : "start",
+    button: createElement(
       MenuButton,
-      { handle, of: "", label, action, busy },
+      { of: "", label, action, busy },
       children
     ),
-    createElement(MenuList, {
-      ...{ handle, choices },
-      itemsOf: () => items,
-      align: children === undefined ? "end" : "start",
-    })
-  )
+  })
 }
 
 function Choice({ choice }: { choice: MenuChoice }) {
