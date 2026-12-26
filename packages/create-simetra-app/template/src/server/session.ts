@@ -1,5 +1,6 @@
 import { createServerOnlyFn } from "@tanstack/react-start"
 import { getRequest } from "@tanstack/react-start/server"
+import { firstFrameSettings, type FirstFrameSettings } from "simetra/ui"
 import { readSession, type PageSession } from "./auth"
 import { journal } from "./journal"
 
@@ -34,4 +35,10 @@ const readSessionInProcess = createServerOnlyFn(
 /** Те, що кличе серверна гілка `beforeLoad` кореня: сесія поточного запиту. */
 export const pageSession = createServerOnlyFn(() =>
   readSessionInProcess(getRequest())
+)
+
+/** Тема, щільність і меню людини `subject` з cookie запиту: їх має вже перший HTML. */
+export const pageSettings = createServerOnlyFn(
+  (subject: string): FirstFrameSettings =>
+    firstFrameSettings(getRequest().headers.get("cookie"), subject)
 )

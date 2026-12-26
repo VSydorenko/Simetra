@@ -2,6 +2,7 @@ import { createRouter } from "@tanstack/react-router"
 import { createIsomorphicFn } from "@tanstack/react-start"
 import type { DataSnapshot } from "simetra/data"
 import type { FrameUser } from "simetra/shell"
+import type { FirstFrameSettings } from "simetra/ui"
 import { markHydrated } from "#instrument"
 import { sanitizeMatchErrors } from "./host-errors"
 import {
@@ -18,7 +19,7 @@ import { NotFound } from "./root-view"
 import { routeTree } from "./routeTree.gen"
 import { signalsConfig } from "./server/config"
 import { logRouteError } from "./server/route-error"
-import { pageSession } from "./server/session"
+import { pageSession, pageSettings } from "./server/session"
 import { clientSignals } from "./signals-client"
 import { ssrTransport } from "./server/ssr-transport"
 
@@ -29,6 +30,8 @@ const establishSession = createIsomorphicFn()
   .server(async (scope, context: AppRouterContext) => {
     const session = await pageSession()
     scope.user = session?.user
+    scope.settings =
+      session === null ? undefined : pageSettings(session.claims.sub)
     establishServerSession(scope, context, session?.claims ?? null, (claims) =>
       ssrTransport(claims)
     )
@@ -83,6 +86,8 @@ interface Dehydrated {
   data: Json
   /** Поруч зі знімком, а не в ньому: знімок — дані, а це — сесія. */
   user?: FrameUser
+  /** Що сервер узяв із cookie: перший кадр клієнта повторює HTML. */
+  settings?: FirstFrameSettings
   /** Лише адреса: не змінна збірки, а те, що сервер читає з оточення. */
   signalsUrl?: string
 }
@@ -147,13 +152,16 @@ export function getRouter() {
             ? null
             : (runtime.dehydrate() as unknown as Json),
         ...(scope.user === undefined ? {} : { user: scope.user }),
+        ...(scope.settings === undefined ? {} : { settings: scope.settings }),
         ...(signalsUrl === undefined ? {} : { signalsUrl }),
       }
     },
     hydrate: (dehydrated) => {
-      const { data, user, signalsUrl } = dehydrated as Dehydrated
+      const { data, user, settings, signalsUrl } = dehydrated as Dehydrated
       // До рантайму й навіть без знімка: вхід з форми теж створює рантайм із сигналами
       if (typeof signalsUrl === "string") scope.signalsUrl = signalsUrl
+      // Теж до знімка: `<html>` сервера вже має цей вигляд
+      scope.settings = settings
       if (data === null) return
       try {
         scope.holder.hydrateFrom(data as unknown as DataSnapshot, (subject) =>

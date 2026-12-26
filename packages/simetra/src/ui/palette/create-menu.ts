@@ -1,5 +1,5 @@
 import { ChevronDown, Plus, type LucideIcon } from "lucide-react"
-import { createElement, Fragment, type ReactElement } from "react"
+import { createElement, type ReactElement } from "react"
 import type { CatalogEntry } from "simetra/model"
 import { useSingularTitles } from "../card/record-heading"
 import { useCatalogIndex } from "../catalog"
@@ -66,27 +66,26 @@ export function CreateMenu(props: CreateMenuProps): ReactElement | null {
   const { message } = useTexts()
   const creates = useOfferedCreates(props.objects)
   const label = message("action.create")
-  return createElement(Menu, {
-    label,
-    action: "create-menu",
-    button: createElement(
-      Fragment,
-      null,
-      createElement(Plus, { size: 16, "aria-hidden": true }),
-      createElement("span", { className: "simetra-create-menu__text" }, label),
-      createElement(ChevronDown, {
-        className: "simetra-create-menu__text",
-        size: 14,
-        "aria-hidden": true,
-      })
-    ),
-    items: creates.map(({ object, title, icon, reason, create }) => ({
-      id: object,
-      label: title,
-      icon,
-      disabled: reason !== undefined,
-      note: reason,
-      onSelect: create,
-    })),
-  })
+  return createElement(
+    Menu,
+    {
+      label,
+      action: "create-menu",
+      items: creates.map(({ object, title, icon, reason, create }) => ({
+        id: object,
+        label: title,
+        icon,
+        disabled: reason !== undefined,
+        note: reason,
+        onSelect: create,
+      })),
+    },
+    createElement(Plus, { size: 16, "aria-hidden": true }),
+    createElement("span", { className: "simetra-create-menu__text" }, label),
+    createElement(ChevronDown, {
+      className: "simetra-create-menu__text",
+      size: 14,
+      "aria-hidden": true,
+    })
+  )
 }

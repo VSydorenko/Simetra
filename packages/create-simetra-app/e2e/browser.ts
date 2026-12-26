@@ -53,6 +53,12 @@ export const menuLink = (page: Page, name: string) =>
 export const placeLink = (page: Page) =>
   page.locator("[data-region=frame-bar] [data-place=list]")
 
+/** «Вийти» — пункт меню користувача в рамці. */
+export async function pressSignOut(page: Page) {
+  await page.locator('[data-action="user-menu"]').click()
+  await page.locator('[data-do="sign-out"]').click()
+}
+
 let freshAddress = 0
 
 /**

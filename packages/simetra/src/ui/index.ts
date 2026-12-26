@@ -100,4 +100,16 @@ export {
   type DefaultVariantChoice,
   type DefaultVariantProps,
 } from "./settings/default-variant"
+export {
+  DeviceSettingsProvider,
+  appearanceAttributes,
+  useDeviceSetting,
+} from "./settings/device-settings"
+export {
+  firstFrameSettings,
+  type DeviceSettingKey,
+  type DeviceSettings,
+  type FirstFrameSettings,
+} from "./settings/device-store"
+export { UserMenu, type UserMenuProps } from "./user-menu"
 export { UnreadableText } from "./settings/unreadable-text"
