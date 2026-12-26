@@ -494,6 +494,17 @@ describe("CardHost — показ", () => {
       before: async (_, fake) => void fake.edit(TASK, K, { number: 42 }),
     })
     expect(o.c.querySelector(".simetra-card__name")?.textContent).toBe("42")
+    // Представлення порожнє: ключ людині нічого не каже.
+    cleanup()
+    const unnamed = await opened({
+      objects: [numbered, ...OBJECTS.slice(1)],
+      before: async (_, fake) => void fake.edit(TASK, K, { number: null }),
+    })
+    expect(unnamed.c.querySelector(".simetra-card__name")?.textContent).toBe(
+      en["card.unnamed"]
+    )
+    // Вбудована картка вкладки браузера не називає.
+    expect(document.querySelector("title")).toBeNull()
   })
 
   it("шапка в порядку каталогу; редаговане лише з update: true; ТЧ у порядку номера рядка, без права зміни лише для читання", async () => {
@@ -2646,7 +2657,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     const names = (o: Opened) =>
       [...o.c.querySelectorAll("h1, h2")].map((h) => h.textContent)
     // Представлення в записі каталогу немає, тож рядок називає його ключ.
-    expect(names(own)).toEqual([`Task ${K}`, "lines"])
+    expect(names(own)).toEqual([`Task ${en["card.unnamed"]}`, "lines"])
     expect(button(own.c, "action.save")).toBeUndefined()
     expect(own.c.textContent).toContain(uk["action.save"])
     cleanup()
@@ -2663,7 +2674,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(label(app, "title")).toBe("Тема")
     expect(label(app, "notes")).toBe("notes")
     expect(headers(app)).toContain("Штук")
-    expect(names(app)).toEqual([`Задача ${K}`, "Рядки"])
+    expect(names(app)).toEqual([`Задача ${en["card.unnamed"]}`, "Рядки"])
   })
 })
 

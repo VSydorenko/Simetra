@@ -21,7 +21,12 @@ import {
   type Filter,
   type OrderBy,
 } from "simetra/model"
-import { useTimeZone, useCatalogEntry, useCatalogIndex } from "../catalog"
+import {
+  PageTitle,
+  useTimeZone,
+  useCatalogEntry,
+  useCatalogIndex,
+} from "../catalog"
 import {
   HostFieldView,
   headerColumns,
@@ -68,6 +73,8 @@ import { VirtualList } from "./virtual-list"
 export interface ListHostProps {
   /** Logical object name `"<kind>.<name>"`. */
   object: string
+  /** The host is the page: it names the browser tab too (`PageTitle`). An embedded host leaves the tab alone. */
+  page?: boolean
   /**
    * The condition of the application: the list shows only the rows that match
    * it, and the user cannot remove it. It narrows what is shown and protects
@@ -404,6 +411,7 @@ export function ListHost(props: ListHostProps): ReactElement {
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
   const { message, title } = useTexts()
+  const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
   const titleId = useId()
   const presentation = catalog.presentationById.get(entry.id)
   const known = useMemo(() => headerColumns(entry), [entry])
@@ -707,8 +715,9 @@ export function ListHost(props: ListHostProps): ReactElement {
       createElement(
         "h1",
         { id: titleId, className: "simetra-list__title" },
-        title(`catalog.${object}`, entry.title, entry.name)
+        objectTitle
       ),
+      props.page ? createElement(PageTitle, null, objectTitle) : null,
       createElement(SelectionPanel, {
         view,
         problemRows: rows.filter(isProblem).length,

@@ -187,8 +187,12 @@ export function buildClientCatalog(
     snapshotHash: runtime.snapshotHash,
     sortLanguage: runtime.sortLanguage,
     timezone: runtime.timezone,
-    // З моделі, а не з каталогу рантайму: сервер мови інтерфейсу не читає.
+    // З моделі, а не з каталогу рантайму: сервер ні мови, ні назви застосунку не читає.
     defaultLocale: model.project.defaultLocale,
+    application: {
+      name: model.project.name,
+      ...present("title", model.project.title),
+    },
     ...present("rightsSnapshot", runtime.rightsSnapshot),
     ...present("invitations", runtime.invitations),
     ...present("adoptedFacts", runtime.adoptedFacts),

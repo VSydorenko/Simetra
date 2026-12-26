@@ -531,7 +531,7 @@ export function LinesTable(props: {
       : createElement(
           "p",
           { "data-hint": "no-lines", className: "simetra-card__section-note" },
-          message("state.emptyList")
+          message("lines.empty")
         ),
     blocked === undefined
       ? createElement(

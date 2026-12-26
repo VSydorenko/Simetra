@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Button, Notice, RefusalText } from "simetra/ui"
+import { Button, Notice, PageTitle, RefusalText } from "simetra/ui"
 import { errorCodeOf } from "simetra/ui/model"
 import { acceptFromFragment, type AcceptResult } from "./accept-invitation"
 import { texts } from "./texts"
@@ -55,6 +55,7 @@ export function AcceptInvitationView({
 
   return (
     <main className="app-page">
+      <PageTitle>{texts.invitation}</PageTitle>
       <h1>{texts.invitation}</h1>
       {result?.ok === true ? (
         <p data-accepted>{texts.invitationAccepted}</p>

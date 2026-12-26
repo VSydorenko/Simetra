@@ -22,7 +22,7 @@ import type {
   CommandError,
 } from "simetra/model"
 import { isUnknownValue } from "simetra/data"
-import { useCatalogEntry, useCatalogIndex } from "../catalog"
+import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   includedTarget,
   useRefsReading,
@@ -94,6 +94,8 @@ export interface CardHostProps {
   object: string
   /** The row key. */
   id: string
+  /** The host is the page: it names the browser tab too (`PageTitle`). An embedded host leaves the tab alone. */
+  page?: boolean
 }
 
 /**
@@ -890,22 +892,22 @@ function cardActs(
  * stylesheet `simetra/ui/styles.css`, the only owner of the sizes.
  */
 export function CardHost(props: CardHostProps): ReactElement {
-  const { object, id } = props
+  const { object, id, page } = props
   // Чернетка належить одному власнику (рантайм, об'єкт, ключ): інший власник
   // — новий екземпляр із чистою формою й поколінням, а не скидання в рендері.
   // Тож і незакомічений рендер іншого ключа не чіпає поточної чернетки.
   const owner = draftOwner(useWriter(), object, id)
-  return createElement(CardBody, { key: owner, object, id })
+  return createElement(CardBody, { key: owner, object, id, page })
 }
 
 function CardBody(props: CardHostProps): ReactElement {
-  const { object, id } = props
+  const { object, id, page } = props
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const card = useRow({ object, id, ...query })
   const { state: draft, form } = useCardForm({ object, id, ...query }, entry)
-  return createElement(RecordScreen, { object, id, card, draft, form })
+  return createElement(RecordScreen, { object, id, page, card, draft, form })
 }
 
 type ScreenProps = Omit<Parameters<typeof CardScreen>[0], "posting">
@@ -946,6 +948,8 @@ export function CardScreen(props: {
   form: FormController
   /** What stands under the heading: the scope of a new record. */
   scope?: ReactElement
+  /** The card names the browser tab. */
+  page?: boolean | undefined
   /** Gets the element of the card. */
   place?: RefObject<HTMLDivElement | null>
   /** The rights of the posting, for an object with it. */
@@ -968,7 +972,7 @@ export function CardScreen(props: {
     atRisk: form.atRisk,
     closed: () => card.now().purged,
   })
-  const { title } = useTexts()
+  const { message, title } = useTexts()
   const headingId = useId()
   const row = card.row
   const shown = draft.shown
@@ -1027,6 +1031,16 @@ export function CardScreen(props: {
     actions,
     atField ? refusedFields[0]?.name : undefined
   )
+  const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
+  // Представлення — значення рядка, тож лише з `shown`: `refPresentation`
+  // схованого рядка дала б його ключ, а закритого вигляду — значення.
+  const presentation = shown && refPresentation(shown, entry)
+  const name = creating
+    ? message("card.new")
+    : // Ключ людині нічого не каже: запис без представлення — «Без назви».
+      presentation === shown?.key
+      ? shown && message("card.unnamed")
+      : presentation
   return createElement(
     "div",
     {
@@ -1049,24 +1063,18 @@ export function CardScreen(props: {
     createElement(
       "h1",
       { id: headingId, className: "simetra-card__heading" },
-      createElement(
-        "span",
-        { className: "simetra-card__object" },
-        title(`catalog.${object}`, entry.title, entry.name)
-      ),
+      createElement("span", { className: "simetra-card__object" }, objectTitle),
       " ",
-      // Представлення — значення рядка, тож лише з `shown`: `refPresentation`
-      // схованого рядка дала б його ключ, а закритого вигляду — значення.
-      createElement(
-        "span",
-        { className: "simetra-card__name" },
-        creating
-          ? createElement(Text, { messageKey: "card.new" })
-          : shown === undefined
-            ? null
-            : refPresentation(shown, entry)
-      )
+      createElement("span", { className: "simetra-card__name" }, name)
     ),
+    // Ім'я запису першим: у вузькій вкладці видно лише початок.
+    props.page
+      ? createElement(
+          PageTitle,
+          null,
+          name ? `${name} — ${objectTitle}` : objectTitle
+        )
+      : null,
     props.scope ?? null,
     createElement(
       "div",

@@ -170,6 +170,7 @@ test("the project language is in the server HTML and in the first frame", async 
       for (const shown of [html, page]) {
         await expect(shown.locator("html")).toHaveAttribute("lang", "uk")
         await expect(shown.locator(region).first()).toContainText(text)
+        await expect(shown).toHaveTitle(/Застосунок із шаблону$/)
       }
       expect(errors).toEqual([])
     }

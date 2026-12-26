@@ -210,7 +210,7 @@ describe("таблиця рядків — введення", () => {
   it("усі види клітинок: один документ, рядки сервера — введені, у показаному порядку", async () => {
     const o = await open()
     type(o, "title", "first")
-    expect(o.text('[data-hint="no-lines"]')).toBe(en["state.emptyList"])
+    expect(o.text('[data-hint="no-lines"]')).toBe(en["lines.empty"])
     o.add("1")
     o.add("2")
     expect(o.c.querySelector('[data-hint="no-lines"]')).toBeNull()
