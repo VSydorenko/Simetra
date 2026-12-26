@@ -64,10 +64,12 @@ import {
   type NavigationAdapter,
 } from "../../navigation"
 import {
+  answer,
+  askedQuestion as question,
   confirmDiscard,
   pressEscape,
-  stubDialog,
-} from "../../__tests__/dialog-stub"
+  settleFocus,
+} from "../../__tests__/dialog.support"
 import { installStyles } from "../../__tests__/stylesheet"
 import { CardHost } from "../card-host"
 import { useFormProbe, type FormProbe } from "./form-probe"
@@ -81,8 +83,6 @@ const K = key(1)
 // рядка, який ядро може показати.
 const EPOCH = "e".repeat(64)
 const text = (k: MessageKey) => en[k]
-
-stubDialog()
 
 const runtimes: DataRuntime[] = []
 afterEach(() => {
@@ -1638,7 +1638,7 @@ describe("картка — закриття, сховування, несумі�
     let answer: string | undefined
     act(() => void (answer = guard.inApp(() => {}, "link")))
     expect(answer).toBe("leave")
-    expect(o.c.querySelector("dialog")).toBeNull()
+    expect(question()).toBeNull()
   })
 
   it("hidden — ні значень рядка, ні чернетки в DOM; «Зберегти» вимкнено; чернетку збережено", async () => {
@@ -2696,20 +2696,18 @@ describe("CardHost — сторож виходу", () => {
     const o = await opened()
     type(o.c, "title", "mine")
     click(o.c, "action.cancel")
-    expect(question(o)?.textContent).toContain(text("discard.title"))
+    expect(question()?.textContent).toContain(text("discard.title"))
     expect(input(o.c, "title")?.value).toBe("mine")
-    click(o.c, "exit.stay")
-    expect(question(o)).toBeNull()
+    answer(text("exit.stay"))
+    expect(question()).toBeNull()
     expect(input(o.c, "title")?.value).toBe("mine")
     click(o.c, "action.cancel")
     confirmDiscard()
     expect(input(o.c, "title")?.value).toBe("t1")
-    expect(question(o)).toBeNull()
+    expect(question()).toBeNull()
     expect(button(o.c, "action.cancel")).toBeUndefined()
   })
 
-  const question = (o: Opened) =>
-    o.c.querySelector<HTMLDialogElement>("dialog[open]")
   const guardOf = (o: Opened) => o.guards.at(-1)!
   /** Asks the guard as the adapter does; `moved` is the repeated move. */
   function leave(o: Opened, by: ExitBy = "link") {
@@ -2739,8 +2737,9 @@ describe("CardHost — сторож виходу", () => {
     const { answer, moved } = leave(o)
     expect(answer).toBe("stay")
     expect(guardOf(o).unload()).toBe(true)
-    expect(question(o)?.textContent).toContain(text("exit.title"))
-    expect(document.activeElement).toBe(button(o.c, "exit.stay"))
+    expect(question()?.textContent).toContain(text("exit.title"))
+    await settleFocus()
+    expect(document.activeElement).toBe(button(question()!, "exit.stay"))
     expect(moved).not.toHaveBeenCalled()
   })
 
@@ -2753,9 +2752,9 @@ describe("CardHost — сторож виходу", () => {
     expect(new Set(o.guards).size).toBe(1)
   })
 
-  it.each<[string, (o: Opened) => void]>([
-    ["«Лишитися»", (o) => click(o.c, "exit.stay")],
-    ["Esc", (o) => act(() => pressEscape(question(o)!))],
+  it.each<[string, () => void]>([
+    ["«Лишитися»", () => answer(text("exit.stay"))],
+    ["Esc", pressEscape],
   ])(
     "%s — картка лишається, фокус там, де був; збереження її не закриває",
     async (_, stay) => {
@@ -2763,8 +2762,9 @@ describe("CardHost — сторож виходу", () => {
       type(o.c, "title", "mine")
       input(o.c, "title")!.focus()
       const { moved } = leave(o)
-      stay(o)
-      expect(question(o)).toBeNull()
+      stay()
+      expect(question()).toBeNull()
+      await settleFocus()
       expect(document.activeElement).toBe(input(o.c, "title"))
       click(o.c, "action.save")
       await flush()
@@ -2774,15 +2774,16 @@ describe("CardHost — сторож виходу", () => {
     }
   )
 
-  it("браузер закрив вікно без `cancel` — наступний перехід питає знову", async () => {
+  it("повторний Esc — питання зникло, наступний перехід питає знову", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
     leave(o)
-    act(() => pressEscape(question(o)!, true))
-    await act(() => new Promise<void>((done) => setTimeout(done, 5)))
-    expect(o.c.querySelector("dialog")).toBeNull()
+    pressEscape()
+    pressEscape()
+    await settleFocus()
+    expect(question()).toBeNull()
     leave(o)
-    expect(question(o)).not.toBeNull()
+    expect(question()).not.toBeNull()
   })
 
   it.each<ExitBy>(["link", "history"])(
@@ -2792,8 +2793,8 @@ describe("CardHost — сторож виходу", () => {
       type(o.c, "title", "mine")
       const first = leave(o)
       const last = leave(o, by)
-      click(o.c, "exit.leave")
-      expect(question(o)).toBeNull()
+      answer(text("exit.leave"))
+      expect(question()).toBeNull()
       expect(last.moved).toHaveBeenCalledTimes(1)
       act(() => o.unmount())
       expect(last.moved).toHaveBeenCalledTimes(1)
@@ -2811,12 +2812,12 @@ describe("CardHost — сторож виходу", () => {
       await saving(o)
       const { answer, moved } = leave(o, by)
       expect(answer).toBe("stay")
-      expect(question(o)).toBeNull()
+      expect(question()).toBeNull()
       expect(guardOf(o).unload()).toBe(true)
       expect(moved).not.toHaveBeenCalled()
       await answered(o)
       expect(moved).toHaveBeenCalledTimes(times)
-      expect(question(o)).toBeNull()
+      expect(question()).toBeNull()
     }
   )
 
@@ -2829,7 +2830,7 @@ describe("CardHost — сторож виходу", () => {
     )
     await answered(o)
     expect(draftState(o.c)).toBe("failed")
-    expect(question(o)).not.toBeNull()
+    expect(question()).not.toBeNull()
     expect(moved).not.toHaveBeenCalled()
   })
 
@@ -2838,7 +2839,7 @@ describe("CardHost — сторож виходу", () => {
     await saving(o)
     type(o.c, "title", "later")
     leave(o)
-    expect(question(o)).not.toBeNull()
+    expect(question()).not.toBeNull()
   })
 
   it("правка й перехід тієї самої події — питання, кадру ще не було", async () => {
@@ -2848,7 +2849,7 @@ describe("CardHost — сторож виходу", () => {
       fireEvent.change(input(o.c, "title")!, { target: { value: "mine" } })
       expect(guardOf(o).inApp(moved, "link")).toBe("stay")
     })
-    expect(question(o)).not.toBeNull()
+    expect(question()).not.toBeNull()
   })
 
   it("«Зберегти» й перехід тієї самої події — чекає, а не питає; вихід після успіху", async () => {
@@ -2860,7 +2861,7 @@ describe("CardHost — сторож виходу", () => {
       fireEvent.click(button(o.c, "action.save")!)
       expect(guardOf(o).inApp(moved, "link")).toBe("stay")
     })
-    expect(question(o)).toBeNull()
+    expect(question()).toBeNull()
     await answered(o)
     expect(moved).toHaveBeenCalledTimes(1)
   })
@@ -2877,8 +2878,8 @@ describe("CardHost — сторож виходу", () => {
     expect(draftState(o.c)).toBe("failed")
     expect(guardOf(o).unload()).toBe(true)
     expect(leave(o).answer).toBe("stay")
-    expect(question(o)).not.toBeNull()
-    click(o.c, "exit.stay")
+    expect(question()).not.toBeNull()
+    answer(text("exit.stay"))
     click(o.c, "action.cancel")
     confirmDiscard()
     await flush()
@@ -2891,8 +2892,9 @@ describe("CardHost — сторож виходу", () => {
     leave(o)
     await act(() => o.events.rightsNarrowed({ hold: true }))
     expect(draftState(o.c)).toBe("hidden")
-    expect(question(o)).not.toBeNull()
-    expect(o.c.innerHTML).not.toContain("secret")
+    expect(question()).not.toBeNull()
+    // Разом із порталом питання.
+    expect(document.body.innerHTML).not.toContain("secret")
     expect(leave(o).answer).toBe("stay")
   })
 
@@ -2902,7 +2904,7 @@ describe("CardHost — сторож виходу", () => {
     const { moved } = leave(o)
     await act(() => o.events.rowRemoved(TASK, K))
     await flush()
-    expect(o.c.querySelector("dialog")).toBeNull()
+    expect(question()).toBeNull()
     expect(moved).toHaveBeenCalledTimes(1)
   })
 
@@ -2919,10 +2921,10 @@ describe("CardHost — сторож виходу", () => {
         const o = await opened()
         type(o.c, "title", "mine")
         const { moved } = leave(o, by)
-        expect(question(o)).not.toBeNull()
+        expect(question()).not.toBeNull()
         act(() => close(o))
         expect(draftState(o.c)).toBe("purged")
-        expect(o.c.querySelector("dialog")).toBeNull()
+        expect(question()).toBeNull()
         act(() => o.unmount())
         expect(moved).not.toHaveBeenCalled()
       }
@@ -2942,7 +2944,7 @@ describe("CardHost — сторож виходу", () => {
           expect(guardOf(o).inApp(moved, by)).toBe("leave")
         })
         expect(draftState(o.c)).toBe("purged")
-        expect(o.c.querySelector("dialog")).toBeNull()
+        expect(question()).toBeNull()
         expect(moved).not.toHaveBeenCalled()
       }
     )
@@ -2962,7 +2964,7 @@ describe("CardHost — сторож виходу", () => {
       expect(guardOf(o).unload()).toBe(true)
       expect(guardOf(o).inApp(moved, "link")).toBe("stay")
     })
-    expect(question(o)).toBeNull()
+    expect(question()).toBeNull()
     await answered(o)
     expect(moved).toHaveBeenCalledTimes(1)
   })

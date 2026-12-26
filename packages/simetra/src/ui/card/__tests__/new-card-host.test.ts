@@ -24,7 +24,6 @@ import {
   catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
-import { stubDialog } from "../../__tests__/dialog-stub"
 import {
   CREATE_RIGHTS,
   LOST,
@@ -40,8 +39,6 @@ import {
 // Екран нового запису над справжнім ядром. Правила форми судять тести
 // контролера; тут — що бачить людина, у який скоуп іде запис і коли міняється
 // адреса. Оракул запису — `run` на дроті й рядок сервера.
-
-stubDialog()
 
 describe("NewCardHost — створення", () => {
   it("автора ставить сервер (`createdBy`): запис зберігається й поля не несе", async () => {

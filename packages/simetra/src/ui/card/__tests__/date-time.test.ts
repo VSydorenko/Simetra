@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { afterEach, beforeAll, describe, expect, it } from "vitest"
 import { en } from "simetra/ui/model"
 import type { DataRuntime } from "../../../data/runtime/runtime"
-import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard } from "../../__tests__/dialog.support"
 import { useProcessZone } from "../../fields/__tests__/zone.support"
 import { ListHost } from "../../list/list-host"
 import { CardHost } from "../card-host"
@@ -12,7 +12,6 @@ import { openMoment } from "./date-time.support"
 
 // Проєкт у Києві, процес — у Нью-Йорку: пояс середовища показав би інший день.
 useProcessZone("America/New_York")
-stubDialog()
 
 const runtimes: DataRuntime[] = []
 afterEach(() => {

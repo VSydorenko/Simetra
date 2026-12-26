@@ -99,13 +99,17 @@ test("Tailwind's base moves neither the exit dialog nor the table rows", async (
           <thead><tr><th>Name</th></tr></thead>
           <tbody><tr><td>One</td></tr><tr><td>Two</td></tr></tbody>
         </table>
-        <dialog class="simetra-dialog">Leave without saving?</dialog>`
+        <div class="simetra-dialog__backdrop"></div>
+        <div class="simetra-dialog simetra-dialog--question" role="alertdialog">
+          <h2 class="simetra-dialog__title">Leave without saving?</h2>
+          <p class="simetra-dialog__text">Entered values go.</p>
+          <div class="simetra-dialog__actions">
+            <button class="simetra-button">Stay</button>
+          </div>
+        </div>`
     )
     return page.evaluate(() => {
-      const dialog = document.querySelector("dialog")!
-      dialog.showModal()
-      // Вхід зсуває вікно: міряється місце, на якому воно стає
-      for (const motion of dialog.getAnimations()) motion.finish()
+      const dialog = document.querySelector(".simetra-dialog")!
       const box = dialog.getBoundingClientRect()
       const { clientWidth, clientHeight } = document.documentElement
       return {

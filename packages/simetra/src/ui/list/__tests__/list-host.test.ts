@@ -52,7 +52,6 @@ import { en, type MessageKey } from "simetra/ui/model"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
-import { stubDialog } from "../../__tests__/dialog-stub"
 import {
   CLIENT,
   CLIENT_ID,
@@ -414,7 +413,6 @@ describe("ListHost", () => {
   })
 
   it("вибраний скоуп: лише його рядки, корінь — усі; інше значення — інший вигляд, а незбережена правка картки лишається", async () => {
-    stubDialog()
     const harness = makeRuntime({
       objects: OBJECTS.map((o) => ({
         ...o,
