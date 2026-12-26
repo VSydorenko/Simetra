@@ -20,6 +20,7 @@ import {
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
+import { runtimeHandleOf } from "../../../data/runtime/handle"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
 import {
@@ -955,16 +956,20 @@ describe("картка — запис", () => {
   })
 
   it("введене, якого форма не прийняла, не зникає мовчки: картка каже про це до наступного прийнятого", async () => {
-    const o = await opened()
+    const live: DataRuntime[] = []
+    const o = await opened({
+      before: async (runtime) => void live.push(runtime),
+    })
     const lost = () =>
       o.c.querySelector('[data-status="status"] [data-hint="input-lost"]')
         ?.textContent ?? null
     type(o.c, "title", "mine")
     expect(lost()).toBeNull()
     act(() => {
-      // Ядро вже чекає перечитування, а нового кадру ще немає: людина пише в
-      // старий.
-      void o.events.refreshNeeded(TASK, K)
+      // Ядро вже знає про новішу версію рядка, а нового кадру ще немає: людина
+      // пише в старий.
+      const { core } = runtimeHandleOf(live[0]!)
+      core.commit((w) => w.markStale(TASK, [K], 99), core.token())
       fireEvent.change(input(o.c, "notes")!, { target: { value: "typed" } })
     })
     expect(lost()).toBe(text("state.inputLost"))
