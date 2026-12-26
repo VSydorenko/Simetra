@@ -18,7 +18,7 @@ export const searchSchema = z
   .strictObject({
     fields: z.array(z.string().min(1)).optional().meta({
       description:
-        "Logical names of header attributes (standard and custom) to search by; omitted means the kind's default presentation fields.",
+        "Logical names of header attributes (standard and custom) to search by; omitted means the kind's default fields: a catalog's main presentation and code, a document's number.",
     }),
     mode: z.enum(SEARCH_MODES).optional().meta({
       description:

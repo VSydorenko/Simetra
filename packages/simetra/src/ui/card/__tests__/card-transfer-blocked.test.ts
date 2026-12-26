@@ -25,7 +25,7 @@ import { MessagesProvider } from "../../messages"
 import { documentServer } from "../../model/__tests__/document-server"
 import { NavigationProvider } from "../../navigation"
 import { SelectedScopeProvider } from "../../selected-scope"
-import { stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
 import { NewCardHost } from "../new-card-host"
 
 // Картка нового запису в `conflict`. Хук справжній: тест лише бере його
@@ -145,21 +145,22 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
 
 describe("стандартна картка: чому введених рядків не перенести", () => {
   it.each([
-    ["en", en, "Goods"],
-    ["uk", uk, "Товари"],
+    ["en", en],
+    ["uk", uk],
   ] as const)(
-    "%s: причина й назва ТЧ стоять при діях до натискання",
-    async (locale, texts, title) => {
+    "%s: причина стоїть при діях до натискання, єдиної ТЧ не названо",
+    async (locale, texts) => {
       const { server, button, reason, state } = await conflicted(
         locale,
         "lines"
       )
-      const text = `${texts["lines.transferBlocked"]} ${title}`
+      const text = `${texts["lines.transferBlocked"]}.`
       expect(reason()?.textContent).toBe(text)
       expect(button(texts["action.transfer"]).ariaDisabled).toBe("true")
       expect(server.runs()).toHaveLength(1)
 
       act(() => void fireEvent.click(button(texts["action.takeServer"])))
+      confirmDiscard()
       expect(state()).toBe("idle")
       expect(reason()).toBeNull()
     }

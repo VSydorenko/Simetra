@@ -12,11 +12,8 @@ import {
   type PeriodDates,
   type PeriodSelection,
 } from "simetra/model"
-import {
-  DateField,
-  dateRefusalText,
-  type DateReason,
-} from "../fields/date-time"
+import { DateField } from "../fields/date-time"
+import { inputRefusalText, type InputReason } from "../fields/input-refusal"
 import { valueText } from "simetra/ui/model"
 import { useTextOptions, useTexts } from "../messages"
 import { Field, labelIdOf, type FieldControl } from "../primitives/field"
@@ -44,7 +41,7 @@ const BOUND_LABELS = { from: "period.start", to: "period.end" } as const
 
 /** Обидві видимі межі: віддаються лише разом. */
 interface Draft extends PeriodDates {
-  readonly unfinished: Partial<Record<Bound, DateReason>>
+  readonly unfinished: Partial<Record<Bound, InputReason>>
   /** Людина дала межі, які ще не віддано. */
   readonly touched: boolean
 }
@@ -144,7 +141,7 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
     const refusal =
       reason === undefined
         ? undefined
-        : dateRefusalText({ code: "command.invalid", reason })
+        : inputRefusalText({ code: "command.invalid", reason })
     return createElement(Field, {
       key: name,
       label: message(BOUND_LABELS[name]),

@@ -24,6 +24,7 @@ import {
   type RuntimeRootCreate,
   type RuntimeSection,
   type ObjectTable,
+  filterOperatorAllowed,
   sortLanguageOf,
 } from "simetra/model"
 import {
@@ -75,6 +76,7 @@ import { reportSection } from "./reports/catalog"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
+import { resolveSearch } from "./search-fields"
 import { findStandardColumn } from "./standard-column"
 
 /** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
@@ -764,6 +766,7 @@ function runtimeObject(
     ...storageOf(object),
     ...rightsOf(object.id, header, contract, facts),
     ...presentationOf(object, fields),
+    ...searchOf(object, header, facts.model),
     saveMode: effectiveSaveMode(
       object.kind,
       object.data as { saveMode?: SaveMode }
@@ -1197,6 +1200,45 @@ function presentationOf(
     (f) => f.standard?.logicalName === logicalName
   )?.name
   return attribute === undefined ? {} : { presentation: { attribute } }
+}
+
+/** Числа, які людина набирає цілими: збіг за рівністю. */
+const SEARCHED_BY_VALUE: readonly RuntimeAttribute["type"][] = [
+  "Integer",
+  "SmallInt",
+  "BigInt",
+  "Numeric",
+]
+
+/**
+ * Поля пошуку для екрана. Лінивий реквізит читання в умові відхиляє, і список
+ * упав би; поле, якому не підходить ні режим, ні рівність числа, шукати нічим.
+ */
+function searchOf(
+  object: SourceObject,
+  header: readonly RuntimeAttribute[],
+  model: CompiledModel
+): Pick<RuntimeObject, "search"> {
+  const { fields, mode } = resolveSearch(
+    object,
+    model.project.naming.attributeCase,
+    model.numberings.get(object.id)
+  )
+  const names = fields.flatMap(({ origin }) => {
+    const attribute = header.find((a) =>
+      "standard" in origin
+        ? a.name === origin.standard
+        : a.id === origin.elementId
+    )
+    return attribute !== undefined &&
+      attribute.load !== "lazy" &&
+      attribute.array !== true &&
+      (filterOperatorAllowed(attribute, mode) ||
+        SEARCHED_BY_VALUE.includes(attribute.type))
+      ? [attribute.name]
+      : []
+  })
+  return names.length === 0 ? {} : { search: { fields: names, mode } }
 }
 
 function attributes(

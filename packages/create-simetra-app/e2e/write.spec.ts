@@ -16,7 +16,7 @@ import { test, expect, type App } from "./fixtures"
 
 const OBJECT = { kind: "Catalog", name: "Client" } as const
 const SAVE = /Save|Зберегти/
-const TAKE_SERVER = /Take server version|Взяти серверне/
+const TAKE_SERVER = /Discard all my changes|Відкинути всі мої зміни/
 
 /** Стан картки в одному кадрі: усе, чим картка могла б блимнути. */
 interface CardFrame {
@@ -232,8 +232,9 @@ test.describe("scenario 5: save conflicts with another session's change", () => 
 
       const take = page.getByRole("button", { name: TAKE_SERVER })
       await expect(take).toBeEnabled()
-      const before = (await cardFrames(page)).length
       await take.click()
+      const before = (await cardFrames(page)).length
+      await page.getByRole("button", { name: "Discard", exact: true }).click()
       await expect(editor(page, "description")).toHaveValue(SERVER)
       await page.waitForTimeout(500)
 

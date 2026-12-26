@@ -218,7 +218,7 @@ describe.concurrent("search index: derived from the search fields", () => {
     const after = await compiled({
       [NOTES]: {
         ...(notes() as unknown as Json),
-        search: { fields: ["note"] },
+        search: { fields: ["note"], mode: "startsWith" },
       },
     })
     await inTarget(EMPTY, async (url) => {
@@ -355,6 +355,43 @@ describe.concurrent("search index: derived from the search fields", () => {
     })
   })
 
+  // Поле пошуку, яке читає лише `contains`, індексу не має: наявна база знімає
+  // колонку без переписування таблиці, а `code` нового довідника її не дістає.
+  it("a secondary field under contains drops its derived column without a rewrite", async () => {
+    const withSearch = (mode: string) =>
+      compiled({
+        [PARTY]: {
+          ...(party() as unknown as Json),
+          search: { fields: ["description", "code"], mode },
+        },
+      })
+    const before = await withSearch("startsWith")
+    const after = await withSearch("contains")
+    await inTarget(EMPTY, async (url) => {
+      await establish(url, before)
+      expect(await searchColumnOf(url, "party", "code_search")).toBeDefined()
+      const artifact = planned(await plan(url, after))
+      const [drop] = stepMatching(artifact, /DROP COLUMN "?code_search/)
+      expect(drop?.class).toBe("catalogOnly")
+      expect(artifact.steps.map((step) => step.class)).not.toContain(
+        "tableRewrite"
+      )
+      expect(artifact.requiredPermissions).toEqual([])
+
+      await applyArtifact(url, artifact, after)
+
+      expect(await searchColumnOf(url, "party", "code_search")).toBeUndefined()
+      expect(
+        await searchColumnOf(url, "party", "description_search")
+      ).toBeDefined()
+      // Типові поля дають ту саму фізику: код шукають, а колонки в нього немає
+      const defaults = await compiled({ [PARTY]: party() })
+      expect(
+        planned(await plan(url, defaults)).steps.map((step) => step.sql)
+      ).toEqual([])
+    })
+  })
+
   it("a field leaving search while its column changes type: the drop goes first", async () => {
     const before = await compiled({ [PARTY]: party() })
     const after = await compiled({
@@ -393,7 +430,7 @@ describe.concurrent("search index: derived from the search fields", () => {
     const after = await compiled({
       [NOTES]: {
         ...(notes(text) as unknown as Json),
-        search: { fields: ["note"] },
+        search: { fields: ["note"], mode: "startsWith" },
       },
     })
     await inTarget(EMPTY, async (url) => {
@@ -439,7 +476,7 @@ describe.concurrent("search index: derived from the search fields", () => {
     const before = await compiled({
       [PARTY]: {
         ...(party([note]) as unknown as Json),
-        search: { fields: ["description", "note"] },
+        search: { fields: ["description", "note"], mode: "startsWith" },
       },
     })
     const after = await compiled({

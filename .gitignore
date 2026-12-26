@@ -12,6 +12,8 @@ node_modules
 
 # Testing
 coverage
+# Звіт vitest із `--reporter=json`: несе шляхи машини
+.vitest/
 
 # Turbo
 .turbo

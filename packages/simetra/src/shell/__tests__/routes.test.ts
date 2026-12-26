@@ -26,7 +26,11 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../model/runtime/__tests__/entries"
-import { pressEscape, stubDialog } from "../../ui/__tests__/dialog-stub"
+import {
+  confirmDiscard,
+  pressEscape,
+  stubDialog,
+} from "../../ui/__tests__/dialog-stub"
 import { simetraApp } from "../app"
 import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
@@ -629,6 +633,7 @@ describe("сторож виходу на справжньому роутері",
     type(o, "mine too")
     expect(closeTab()).toBe(true)
     await press(o, "Cancel")
+    confirmDiscard()
     expect(closeTab()).toBe(false)
     expect(o.blocks.mock.calls.length).toBe(mounted)
     await back()

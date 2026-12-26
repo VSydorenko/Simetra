@@ -33,7 +33,7 @@ import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
-import { stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
 import { SelectedScopeProvider } from "../../selected-scope"
 import { CardHost } from "../card-host"
 import { NewCardHost } from "../new-card-host"
@@ -171,6 +171,8 @@ const overHost =
       press: (name) => {
         expect(button(name), name).toBeDefined()
         act(() => void fireEvent.click(button(name)!))
+        // Картка питає; власний екран вирішує про це сам.
+        if (name === "cancel" || name === "takeServer") confirmDiscard()
       },
     }
   }

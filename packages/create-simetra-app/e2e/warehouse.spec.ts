@@ -29,7 +29,10 @@ async function enter(
   page: Page,
   lines: readonly (readonly [product: string, quantity: string])[]
 ) {
-  await page.getByRole("textbox", { name: "date" }).click()
+  // Перша частина дати — ліворуч: у вузькому полі середина припадає на час
+  await page
+    .getByRole("textbox", { name: "date" })
+    .click({ position: { x: 14, y: 15 } })
   await page.keyboard.type("12252026")
   await page.keyboard.press("Tab")
   await page.keyboard.type("0900AM")
@@ -490,7 +493,10 @@ test("two people change one receipt: the second sees both sets of lines and keep
       .toEqual([7])
 
     await save(me)
-    const transfer = me.getByRole("button", { name: "Transfer my changes" })
+    // Та сама дія стоїть двічі: угорі картки й поруч із вибором рядків
+    const transfer = me
+      .getByRole("group", { name: "Lines" })
+      .getByRole("button", { name: "Transfer my changes" })
     await expect(
       me.getByRole("rowheader", { name: "1 only in yours" })
     ).toBeVisible()
@@ -511,5 +517,44 @@ test("two people change one receipt: the second sees both sets of lines and keep
   } finally {
     await mine.close()
     await theirs.close()
+  }
+})
+
+test("a phone: the line buttons are on the screen, and Cancel asks before the input goes", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`${app.origin}/goods-receipts/new`)
+    await page.waitForSelector("html[data-hydrated]")
+    await enter(page, [["Product 3", "3"]])
+    const quantity = page.getByRole("textbox", { name: "Quantity 1" })
+    const remove = page.locator('[data-do="removeLine"]')
+    // Без прокрутки рамки таблиці вбік
+    const box = (await remove.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    await expect(quantity).toBeInViewport({ ratio: 1 })
+
+    // Невибраний клієнт лишається з відмовою, а перший натиск під полем діє
+    const client = page.getByRole("combobox", { name: "Client" })
+    await client.click()
+    await page.keyboard.type("nobody")
+    await page.locator('[data-do="addLine"]').click()
+    await expect(client).toHaveValue("nobody")
+    await expect(page.getByRole("combobox", { name: "Product 2" })).toHaveCount(
+      1
+    )
+    await page.locator('[data-do="removeLine"]').last().click()
+
+    await page.getByRole("button", { name: "Cancel" }).click()
+    await page.getByRole("button", { name: "Stay" }).click()
+    await expect(quantity).toHaveValue("3.000")
+    await remove.click()
+    await expect(quantity).toHaveCount(0)
+  } finally {
+    await context.close()
   }
 })

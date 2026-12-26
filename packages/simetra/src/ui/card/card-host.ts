@@ -1,6 +1,7 @@
 import {
   createElement,
   Fragment,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -40,6 +41,7 @@ import {
 } from "../fields"
 import {
   draftOwner,
+  exitAnswer,
   isTabularTooLarge,
   linesInOrder,
   type CardDraftState,
@@ -73,7 +75,7 @@ import { Movements } from "./movements"
 import {
   SectionBox,
   SectionTable,
-  cellProps,
+  ReadLine,
   useLineTargets,
 } from "./section-frame"
 import {
@@ -350,7 +352,7 @@ function Section(props: {
 }): ReactElement {
   const { object, section, data, card, rowScope } = props
   const headingId = useId()
-  const columns = cardFields(section)
+  const columns = useMemo(() => cardFields(section), [section])
   const lines = linesInOrder(section, data?.lines)
   const targetOf = useLineTargets(columns, lines)
   const error = card.error
@@ -377,23 +379,11 @@ function Section(props: {
       SectionTable,
       { object, section, headingId, columns },
       ...lines.map((line) =>
-        createElement(
-          "tr",
-          { key: line.key, "data-line-key": line.key },
-          ...columns.map((column) =>
-            createElement(
-              "td",
-              cellProps(column),
-              createElement(RefView, {
-                attribute: column.attribute,
-                value: line.values[column.name],
-                unknown: isUnknownValue(line.values, column.name),
-                rowScope,
-                target: targetOf(column, line.values),
-              })
-            )
-          )
-        )
+        createElement(ReadLine, {
+          key: line.key,
+          ...{ columns, line, rowScope },
+          target: targetOf,
+        })
       )
     )
   )
@@ -467,8 +457,9 @@ function TransferBlocked(props: {
 }): ReactElement {
   const { object, sections } = props
   const { message, title } = useTexts()
-  const names = useCatalogEntry(object)
-    .tabularSections.filter(({ name }) => sections.has(name))
+  const entry = useCatalogEntry(object)
+  const names = entry.tabularSections
+    .filter(({ name }) => sections.has(name))
     .map((s) => title(`catalog.${object}.${s.name}`, s.title, s.name))
   return createElement(
     Notice,
@@ -476,7 +467,9 @@ function TransferBlocked(props: {
     createElement(
       "span",
       { "data-hint": "transfer-blocked" },
-      `${message("lines.transferBlocked")} ${names.join(", ")}`
+      entry.tabularSections.length === 1
+        ? `${message("lines.transferBlocked")}.`
+        : `${message("lines.transferBlocked")}: ${names.join(", ")}`
     )
   )
 }
@@ -538,7 +531,7 @@ const ITEMS = {
     acts.cancel
       ? item("action.cancel", { variant: "ghost", onClick: acts.cancel })
       : null,
-  // «Взяти серверне» — те саме скидання чернетки й мутації, що й
+  // «Відкинути всі мої зміни» — те саме скидання чернетки й мутації, що й
   // «Скасувати»: поля повертаються до серверного рядка. Перечитування не
   // чекає: доти поля на мить показують стару базу.
   takeServer: ({ acts }: ItemProps) =>
@@ -849,12 +842,48 @@ function useRefusalFocus(
   }
 }
 
+/**
+ * While the pointer is down a new refusal takes no place: the field left by the
+ * press says it at once, and the button under the pointer would move away
+ * before the click.
+ */
+function useHeldLayout(root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const press = ({ target }: Event) => {
+      const card = root.current
+      if (card === null || !(target instanceof Node) || !card.contains(target))
+        return
+      // Ті, що вже стоять, місце тримають: без них форма зсунулась би вгору.
+      for (const shown of card.querySelectorAll<HTMLElement>(
+        ".simetra-field__error"
+      ))
+        shown.dataset.settled = ""
+      card.dataset.pressing = ""
+    }
+    // Натиск (`click`) приходить після `pointerup`, у тому самому ході.
+    const release = () =>
+      setTimeout(() => delete root.current?.dataset.pressing, 0)
+    // Перехоплення на вікні: перелік посилання закривається й дає відмову ще у
+    // своєму обробнику на документі.
+    window.addEventListener("pointerdown", press, true)
+    window.addEventListener("pointerup", release, true)
+    window.addEventListener("pointercancel", release, true)
+    return () => {
+      window.removeEventListener("pointerdown", press, true)
+      window.removeEventListener("pointerup", release, true)
+      window.removeEventListener("pointercancel", release, true)
+    }
+  }, [root])
+}
+
 /** The actions of the frame: each answers the input the form did not take. */
 function cardActs(
   draft: FormState,
   form: FormController,
   asked: () => void,
-  answered: () => void
+  answered: () => void,
+  /** Asks before the entered values go; without any it drops at once. */
+  discard: () => void
 ): CardActs {
   const act = (run: (() => boolean) | undefined, before?: () => void) =>
     run === undefined
@@ -871,7 +900,14 @@ function cardActs(
       form.save()
     },
     retry: act(draft.retry, asked),
-    cancel: act(draft.cancel),
+    cancel: act(
+      draft.cancel === undefined
+        ? undefined
+        : () => {
+            discard()
+            return true
+          }
+    ),
     transfer: act(draft.transfer),
     dismiss: act(draft.dismiss),
     reread: act(draft.reread),
@@ -972,6 +1008,15 @@ export function CardScreen(props: {
     atRisk: form.atRisk,
     closed: () => card.now().purged,
   })
+  // Скинуте не повернути, як і лишене на виході: питає та сама таблиця сторожа.
+  const [discarding, setDiscarding] = useState(false)
+  // Скидати стало нічого (запис дійшов): питання не чекає наступної правки.
+  if (discarding && draft.cancel === undefined) setDiscarding(false)
+  const discard = () => {
+    if (exitAnswer(form.atRisk(), "inApp") === "leave")
+      form.getState().cancel?.()
+    else setDiscarding(true)
+  }
   const { message, title } = useTexts()
   const headingId = useId()
   const row = card.row
@@ -1018,6 +1063,7 @@ export function CardScreen(props: {
 
   const ownRoot = useRef<HTMLDivElement | null>(null)
   const root = props.place ?? ownRoot
+  useHeldLayout(root)
   useLayoutEffect(() => {
     // Картка стала на місце форми свого запису: фокус — туди, де він був.
     if (id !== undefined && !creating) takeFocus(object, id, root.current)
@@ -1031,6 +1077,7 @@ export function CardScreen(props: {
     actions,
     atField ? refusedFields[0]?.name : undefined
   )
+  const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
   const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
   // Представлення — значення рядка, тож лише з `shown`: `refPresentation`
   // схованого рядка дала б його ключ, а закритого вигляду — значення.
@@ -1103,7 +1150,7 @@ export function CardScreen(props: {
         object,
         card,
         draft,
-        acts: cardActs(draft, form, asked, () => setInputLost(false)),
+        acts,
         posting,
         actionsRef: actions,
       })
@@ -1145,18 +1192,20 @@ export function CardScreen(props: {
             return createElement(
               Fragment,
               { key: section.name },
-              lines.choice === undefined
-                ? null
-                : createElement(LinesChoiceBar, {
-                    ...{ object, section, choice: lines.choice },
-                    dropped: lines.server?.read
-                      ? lines.server.differences.serverOnly.length
-                      : 0,
-                  }),
               createElement(LinesTable, {
                 object,
                 section,
                 shown: lines,
+                decision:
+                  lines.choice === undefined
+                    ? null
+                    : createElement(LinesChoiceBar, {
+                        ...{ object, section, choice: lines.choice },
+                        transfer: acts.transfer,
+                        dropped: lines.server?.read
+                          ? lines.server.differences.serverOnly.length
+                          : 0,
+                      }),
                 refusalLead: refusalLead(lines.error, draft),
                 rowScope,
                 change,
@@ -1183,9 +1232,19 @@ export function CardScreen(props: {
       : createElement(Movements, { object, id, draft }),
     question.asking
       ? createElement(ExitDialog, {
+          about: "exit",
           onStay: question.stay,
           onLeave: question.leave,
         })
-      : null
+      : discarding
+        ? createElement(ExitDialog, {
+            about: "discard",
+            onStay: () => setDiscarding(false),
+            onLeave: () => {
+              setDiscarding(false)
+              form.getState().cancel?.()
+            },
+          })
+        : null
   )
 }

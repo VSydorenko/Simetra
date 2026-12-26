@@ -10,6 +10,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactElement,
+  type ReactNode,
 } from "react"
 import { isUnknownValue } from "simetra/data"
 import {
@@ -46,7 +47,9 @@ import {
   SectionTable,
   cellProps,
   columnId,
+  useColumnTitles,
   useLineTargets,
+  type ColumnTitles,
 } from "./section-frame"
 import { ValueBox } from "./value-box"
 
@@ -133,6 +136,7 @@ interface LineProps {
   acts: LineActs
   /** How the line differs from the one on the server, in a conflict. */
   mark: LineMark | undefined
+  titles: ColumnTitles
 }
 
 const NO_TARGETS: LineProps["targets"] = {}
@@ -150,7 +154,7 @@ const sameLine = (before: LineProps, after: LineProps) =>
 
 const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, last } = props
-  const { errors, blocked, rowScope, targets, acts, mark } = props
+  const { errors, blocked, rowScope, targets, acts, mark, titles } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
   const act = (
@@ -172,10 +176,10 @@ const Line = memo(function Line(props: LineProps): ReactElement {
     )
   return createElement(
     "tr",
-    { "data-line-key": line.key },
+    { role: "row", "data-line-key": line.key },
     createElement(
       "th",
-      { id, scope: "row" },
+      { id, role: "rowheader", scope: "row" },
       place,
       createElement(MarkText, { mark })
     ),
@@ -195,6 +199,8 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         "td",
         {
           ...cellProps(column),
+          role: "cell",
+          "data-label": titles[name],
           "data-differs": mark?.fields.has(name) ? "" : undefined,
         },
         createElement(
@@ -237,7 +243,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
     }),
     createElement(
       "td",
-      null,
+      { role: "cell" },
       blocked
         ? null
         : createElement(
@@ -276,6 +282,8 @@ export function LinesTable(props: {
   object: string
   section: CatalogEntrySection
   shown: FormSection
+  /** What the user has to decide about the section, under its heading. */
+  decision?: ReactNode
   /** What the refusal in `shown` left undone, said before it. */
   refusalLead: MessageKey | undefined
   /** The scope of the record: it narrows the targets of the references. */
@@ -324,6 +332,7 @@ export function LinesTable(props: {
     [given === null, given?.kind, given?.value]
   )
   const targetOf = useLineTargets(columns, lines)
+  const titles = useColumnTitles(object, section, columns)
 
   const now = useRef({ change, lines, name: section.name })
   useLayoutEffect(() => {
@@ -454,8 +463,9 @@ export function LinesTable(props: {
     {
       ...{ object, section, headingId, place: box },
       ...{ onFocus, onBlur, onKeyDown },
-      ...(server === undefined ? {} : { side: message("lines.yours") }),
+      ...(server === undefined ? {} : { side: "mine" as const }),
     },
+    props.decision ?? null,
     createElement(NoticeBand, {
       tone: error === undefined ? undefined : stateTone("failed"),
       code: error?.code,
@@ -517,6 +527,7 @@ export function LinesTable(props: {
           last: index === lines.length - 1,
           errors: lineErrors[line.key],
           mark: marks?.get(line.key),
+          titles,
           blocked: blocked !== undefined,
           rowScope,
           targets: targetsOf(columns, (column) =>
