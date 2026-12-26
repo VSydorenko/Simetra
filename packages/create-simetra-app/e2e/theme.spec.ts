@@ -432,6 +432,8 @@ test("a band moves nothing under the title of a wide list and takes its own row 
   try {
     await open(app, page, "/countries")
     const band = page.locator('[data-region=panel] [data-tone="danger"]')
+    // Міряється рядок відбору, а не сітка: тут відмову дістає й читання
+    // налаштувань, і смуга вибору колонок під відбором зсуває сітку сама.
     // Верх рядка відбору на телефоні й на широкому екрані. Прокрутка завжди одна —
     // у списку: сторінка не вища за вікно.
     const tops = async () => {
