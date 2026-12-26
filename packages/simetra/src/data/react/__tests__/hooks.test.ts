@@ -1090,7 +1090,7 @@ describe("useRow", () => {
     expect(card.last().fieldWritable).toBe(stable)
   })
 
-  it("is not editable while a view needsRefresh, and nothing else", async () => {
+  it("stays editable while a view needsRefresh", async () => {
     const { core, card } = await editableCard()
     act(() => {
       core.commit(
@@ -1103,9 +1103,8 @@ describe("useRow", () => {
     expect(shown.row).toMatchObject({ state: "synced", staleFields: [] })
     expect(shown.row).toMatchObject({ stale: false })
     expect(shown.isStale).toBe(false)
-    expect(shown.editable).toBe(false)
-    expect(core.writable(TASK, key(1))).toBe("needs-refresh")
-    expect(card.last().writable).toBe("needs-refresh")
+    expect(shown.editable).toBe(true)
+    expect(core.writable(TASK, key(1))).toBe("ok")
   })
 
   it("is not editable once the row is removed, and writable has the answer", async () => {

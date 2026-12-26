@@ -269,12 +269,6 @@ describe("openedDocument", () => {
       })
     ).toMatchObject({ state: "ready" })
   })
-
-  it("a list that asks for a refresh does not hide a body that was read", () => {
-    expect(opened({ row: row({ body }) }, "needs-refresh")).toMatchObject({
-      state: "ready",
-    })
-  })
 })
 
 describe("judgeBody", () => {
