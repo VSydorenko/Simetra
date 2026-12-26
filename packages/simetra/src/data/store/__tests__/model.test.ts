@@ -500,7 +500,7 @@ describe("core model", () => {
     "judges a window with a page size of its own (pinned seed)",
     async () => {
       wideDemands.any = {}
-      const run = propertyRun("core-model/sized", { seed: 1, runs: WRITE_RUNS })
+      const run = propertyRun("core-model/sized", { seed: 1, runs: RUNS })
       runState.pinnedRandom = innerSeed(run, true)
       try {
         await fc.assert(
