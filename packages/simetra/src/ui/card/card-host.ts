@@ -917,7 +917,12 @@ function DocumentScreen(props: ScreenProps): ReactElement {
     object,
     rowScopeOf(entry, id ?? "", draft.values)
   )
-  return createElement(CardScreen, { ...props, posting })
+  // Ключ нового кореня скоупу дає сервер, а пакет «створити й провести» мусить
+  // його нести: корінь проводиться лише збереженим.
+  return createElement(
+    CardScreen,
+    isNew(draft) && entry.rootCreate === true ? props : { ...props, posting }
+  )
 }
 
 /**
