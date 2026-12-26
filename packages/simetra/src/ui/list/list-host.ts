@@ -61,7 +61,7 @@ import {
   useSelectedScope,
   type SelectedScope,
 } from "../selected-scope"
-import { LIST_HEIGHT } from "./geometry"
+import { LIST_HEIGHT, PAGE_LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
 import {
@@ -785,6 +785,7 @@ function ListScreen(
             setVisibleRange: onRange,
             rowState: (row: RowView) => row.state,
             height: LIST_HEIGHT,
+            serverHeight: props.page ? PAGE_LIST_HEIGHT : undefined,
             header,
             contentWidth,
             renderRow: (row: RowView, index: number) =>

@@ -61,6 +61,12 @@ export interface VirtualListProps<Row extends VirtualListRow = RowView> {
    * host may stretch the area: the visible range reads the real height.
    */
   height: number
+  /**
+   * The viewport the server draws rows for, px; by default `height`. A host
+   * whose CSS stretches the area gives a larger one, so a tall window has its
+   * rows in the first frame.
+   */
+  serverHeight?: number
   /** A CSS length the scroll area is never taller than: few rows leave no gap. */
   maxHeight?: string
 }
@@ -189,7 +195,10 @@ function Scroller<Row extends VirtualListRow>(
     useFlushSync: true,
     // SSR і перший клієнтський рендер: той самий прямокутник — той самий
     // діапазон рядків, без зміни DOM після гідратації.
-    initialRect: { width: 1000, height },
+    initialRect: {
+      width: 1000,
+      height: hydrating ? (props.serverHeight ?? height) : height,
+    },
     initialOffset: initial,
     // Нижчі рядки коротшають вміст, і браузер біля кінця сам обрізає прокрутку,
     // а її подія йде раніше за спостерігач розміру. Тож висота звіряється до

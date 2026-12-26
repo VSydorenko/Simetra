@@ -221,6 +221,13 @@ const rowFrames = (page: Page): Promise<HydrationFrame[]> =>
 for (const { name, viewport, density, height } of [
   { name: "compact", viewport: DESKTOP, density: "compact", height: 34 },
   { name: "phone", viewport: PHONE, density: undefined, height: 59 },
+  // Область вища за 600 px: рядки до низу є вже в HTML сервера
+  {
+    name: "tall window",
+    viewport: { width: 1280, height: 1200 },
+    density: undefined,
+    height: 40,
+  },
 ]) {
   test(`${name} rows stand still through hydration, then scroll without gaps`, async ({
     app,

@@ -17,3 +17,10 @@ export const TABLE_HEAD_HEIGHT = 34
  * many rows the server draws. A list that is the page takes the free height.
  */
 export const LIST_HEIGHT = 600
+
+/**
+ * How high an area the server draws rows for when the list is the page, px: the
+ * server does not know the window, and a full HD one is higher than
+ * {@link LIST_HEIGHT}.
+ */
+export const PAGE_LIST_HEIGHT = 1200

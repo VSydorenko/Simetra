@@ -398,7 +398,6 @@
     overflow-wrap: anywhere;
   }
 
-  /* Стан пошуку в переліку; без тексту місця не займає */
   .simetra-combobox {
     position: relative;
     display: block;
@@ -420,6 +419,7 @@
     pointer-events: none;
   }
 
+  /* Стан пошуку в переліку; без тексту місця не займає */
   .simetra-combobox__status {
     color: var(--color-text-secondary);
   }
@@ -635,7 +635,9 @@
     gap: calc(var(--spacing) * 2.5);
   }
 
+  /* Довга причина переноситься, а не забирає місце смуги */
   .simetra-list__create-reason {
+    max-width: 30cqi;
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
   }
@@ -1172,7 +1174,11 @@
     }
 
     .simetra-list__title {
-      flex: 1;
+      flex: 1 1 auto;
+    }
+
+    .simetra-list__create-reason {
+      max-width: none;
     }
 
     .simetra-list__create {
@@ -1196,10 +1202,24 @@
       inset-inline: var(--spacing-page-x);
       inset-block-end: 0;
       overflow: hidden;
-      color: var(--color-text-secondary);
-      font-size: var(--text-xs);
-      text-overflow: ellipsis;
-      white-space: nowrap;
+
+      .simetra-notice {
+        color: var(--color-text-secondary);
+        font-size: var(--text-xs);
+      }
+
+      .simetra-notice__text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+
+    /* Те саме слово праворуч каже комірка стану */
+    .simetra-list__row[data-marked]
+      > .simetra-list__cell[data-bearer]
+      > .simetra-hidden-text:first-child {
+      display: none;
     }
 
     .simetra-list__head {
@@ -1243,7 +1263,7 @@
 
     .simetra-list__row[data-marked]
       > .simetra-list__cell[data-bearer]
-      > [data-field] {
+      > :is([data-field], .simetra-mark) {
       color: var(--color-text-tertiary);
       text-decoration: line-through;
     }
