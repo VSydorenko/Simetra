@@ -1,0 +1,115 @@
+import { Menu } from "lucide-react"
+import {
+  createElement,
+  Fragment,
+  type MouseEvent,
+  type ReactElement,
+} from "react"
+import { Button, useTexts } from "simetra/ui"
+import type { Frame } from "./define"
+import { usePlace, type Place } from "./hooks"
+import { FrameLink } from "./links"
+
+export interface FrameBarProps {
+  frame: Frame
+  /** Whether the menu is open on a phone. */
+  menuOpen?: boolean | undefined
+  /** The press of the menu button, shown on a phone; without it there is none. */
+  onMenu?: (() => void) | undefined
+}
+
+/** The bar over the page: the menu button of a phone and the place of {@link usePlace}. */
+export function FrameBar(props: FrameBarProps): ReactElement {
+  const { frame, menuOpen = false, onMenu } = props
+  const { message } = useTexts()
+  return createElement(
+    "header",
+    { className: "simetra-frame-bar", "data-region": "frame-bar" },
+    onMenu === undefined
+      ? null
+      : createElement(
+          "div",
+          { className: "simetra-frame-bar__menu" },
+          createElement(
+            Button,
+            {
+              variant: "ghost",
+              "data-action": "menu",
+              "aria-expanded": menuOpen,
+              onClick: onMenu,
+            },
+            createElement(Menu, { size: 16, "aria-hidden": true }),
+            createElement(
+              "span",
+              { className: "simetra-hidden-text" },
+              message("frame.menu")
+            )
+          )
+        ),
+    createElement(
+      "div",
+      { className: "simetra-frame-bar__place" },
+      createElement(PlaceText, { place: usePlace(frame) })
+    )
+  )
+}
+
+const here = (text: string) =>
+  createElement("span", { className: "simetra-frame-bar__here" }, text)
+
+const slash = createElement(
+  "span",
+  { className: "simetra-frame-bar__slash", "aria-hidden": true },
+  "/"
+)
+
+function PlaceText({ place }: { place: Place }): ReactElement | null {
+  const { page, section, object } = place
+  const { message } = useTexts()
+  if (page === "home") return here(message("frame.home"))
+  if (object === undefined) return null
+  if (page === "list") {
+    return createElement(
+      Fragment,
+      null,
+      section === undefined
+        ? null
+        : createElement(Fragment, null, section, slash),
+      here(object.title)
+    )
+  }
+  const { to, open } = object
+  const list =
+    to === undefined || open === undefined
+      ? object.title
+      : createElement(
+          FrameLink,
+          {
+            to,
+            className: "simetra-frame-bar__list",
+            "data-place": "list",
+            onClick: (event: MouseEvent) => {
+              // Новій вкладці — сама адреса списку, решті — список, як його
+              // залишено: перехід робить навігація, а не посилання.
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return
+              event.preventDefault()
+              open()
+            },
+          },
+          object.title
+        )
+  return createElement(
+    Fragment,
+    null,
+    list,
+    page === "new"
+      ? createElement(Fragment, null, slash, here(message("card.new")))
+      : null
+  )
+}
