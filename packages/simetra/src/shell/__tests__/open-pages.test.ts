@@ -84,7 +84,7 @@ describe("the visits", () => {
     expect(stored()).toEqual([])
   })
 
-  it("a record in a window is recent, not open", async () => {
+  it("each record seen in a window or a panel is recent, none is open", async () => {
     const o = await start("/tasks")
     await step(() =>
       o.router.navigate({
@@ -93,6 +93,15 @@ describe("the visits", () => {
       } as never)
     )
     expect(recent(o)).toEqual(["t3"])
+    // Інший рядок поруч із панеллю замінює запис історії.
+    await step(() =>
+      o.router.navigate({
+        to: "/tasks",
+        replace: true,
+        state: { simetraRecord: { object: TASK, key: key(2) } },
+      } as never)
+    )
+    expect(recent(o)).toEqual(["t2", "t3"])
     expect(open(o)).toEqual([])
   })
 

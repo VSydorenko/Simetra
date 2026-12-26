@@ -3,8 +3,10 @@ import type { MessageKey } from "simetra/ui/model"
 
 /** `reason` of the refusals only an input gives; the rest is the codec's. */
 export const INPUT_REASONS = {
-  /** The person has not finished the date: the browser gives no text of it. */
+  /** The person has not finished the date, or it is none. */
   unfinished: "date-unfinished",
+  /** Every part of the date is there, but there is no such day or time. */
+  noSuchDate: "date-nonexistent",
   /** The clock of the zone skipped this local time. */
   nonexistent: "time-nonexistent",
   /** A text was typed into a reference and no row was chosen. */
@@ -20,6 +22,7 @@ export type InputReason = (typeof INPUT_REASONS)[keyof typeof INPUT_REASONS]
 
 const REASON_TEXTS: Readonly<Record<InputReason, MessageKey>> = {
   "date-unfinished": "value.dateUnfinished",
+  "date-nonexistent": "value.dateNonexistent",
   "time-nonexistent": "value.timeNonexistent",
   "ref-not-chosen": "ref.notChosen",
   "number-positive": "value.positive",

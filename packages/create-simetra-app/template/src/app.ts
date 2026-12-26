@@ -6,7 +6,10 @@ import clientCatalogJson from "../generated/client-catalog.json" with { type: "j
 // тож розбіжності між ними бути не може.
 export const clientCatalog = clientCatalogSchema.parse(clientCatalogJson)
 
-export const app = simetraApp(clientCatalog)
+export const app = simetraApp(clientCatalog, {
+  // Календар полів дати: окремий шматок, вантажиться з першим натиском.
+  calendar: () => import("simetra/ui/calendar"),
+})
 
 /** Хеш каталогу клієнта: ним позначено відмови, що не дійшли до сервера. */
 export const clientHash: string = clientCatalog.snapshotHash

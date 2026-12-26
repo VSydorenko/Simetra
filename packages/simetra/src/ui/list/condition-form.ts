@@ -160,8 +160,7 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
     draftOf(single && filter.get(single.name))
   )
   const [refusal, setRefusal] = useState<string>()
-  // Недописана дата віддає попереднє значення разом із відмовою: без неї форма
-  // мовчки застосувала б старе.
+  // Недописана дата віддає набраний текст із відмовою: значенням він не є.
   const [refused, setRefused] = useState<ReadonlyMap<string, CommandError>>(
     new Map()
   )

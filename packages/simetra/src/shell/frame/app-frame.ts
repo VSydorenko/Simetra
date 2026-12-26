@@ -10,6 +10,7 @@ import {
 } from "react"
 import { useDataRuntime } from "simetra/data/react"
 import { blockInput } from "simetra/ui"
+import { RECORD_PANEL } from "../record-window"
 import { FrameBar, type FrameBarProps } from "./bar"
 import { FrameMenu, type FrameMenuProps } from "./menu"
 
@@ -29,7 +30,7 @@ export interface AppFrameProps
  * a data runtime and no route on the screen has `staticData.simetraFrame:
  * false`; the page keeps its state when they come or go. The place of the page
  * is the `<main>` of the document: a page inside renders none of its own. It
- * takes no input while `onSignOut` runs.
+ * and a record panel beside it take no input while `onSignOut` runs.
  */
 export function AppFrame(props: AppFrameProps): ReactElement {
   const { frame, user, onSignOut, search, create, notice, children } = props
@@ -48,8 +49,12 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   const page = useRef<HTMLElement>(null)
   const [signingOut, setSigningOut] = useState(false)
   useLayoutEffect(() => {
-    if (signingOut && page.current !== null)
-      return blockInput(page.current, { follow: true })
+    if (!signingOut || page.current === null) return
+    // Панель запису — теж місце вводу цієї сторінки, хоч і стоїть у порталі.
+    const undo = [page.current, ...document.querySelectorAll(RECORD_PANEL)].map(
+      (one) => blockInput(one, { follow: true })
+    )
+    return () => undo.forEach((free) => free())
   }, [signingOut])
   const signOut = async () => {
     setSigningOut(true)

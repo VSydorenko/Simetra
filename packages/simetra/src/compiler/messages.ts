@@ -1387,6 +1387,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Приберіть load: "lazy": поліморфна пара читається цілком, а масив ТЧ без лінивого поля стер би його значення.',
     },
   },
+  "attribute.total-type": {
+    en: () =>
+      "total applies only to a scalar Integer, SmallInt, BigInt or Numeric",
+    uk: () =>
+      "total можна задати лише скалярним Integer, SmallInt, BigInt і Numeric",
+    hint: {
+      en: "Remove total: only a column of numbers has a sum under the lines. To show one, set total on a scalar numeric attribute of the tabular section.",
+      uk: "Приберіть total: суму під рядками має лише колонка чисел. Щоб показати її, задайте total скалярному числовому реквізиту табличної частини.",
+    },
+  },
   "type.rich-text-array": {
     en: () => "A RichText value cannot be an array",
     uk: () => "Значення RichText не може бути масивом",

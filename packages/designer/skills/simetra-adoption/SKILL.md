@@ -497,4 +497,4 @@ export const Route = createFileRoute("/clients/new")(entityNewRoute(Client))
   such a route gives them as `address` to `listQuery` and as `search`/`onSearch` to `ListHost`, with `page: true` for the browser tab name (a page of your own renders `<PageTitle>`), and awaits `preloadListColumns` beside the rows. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
 - Do not add a data-fetching loader, a query or a store by hand: the route
   helpers use the data runtime of the request in the router context.
-- `entityNewRoute` makes the list offer "Create"; it needs the card route; the scope is that of `SelectedScopeProvider`. Lines of tabular sections are entered in the same form.
+- `entityNewRoute` makes the list offer "Create"; it needs the card route; the scope is that of `SelectedScopeProvider`. Lines of tabular sections are entered in the same form. The calendar button of date fields needs `calendar: () => import("simetra/ui/calendar")` in the options of `simetraApp` and the packages `react-aria-components` and `@internationalized/date`; without it dates are typed.

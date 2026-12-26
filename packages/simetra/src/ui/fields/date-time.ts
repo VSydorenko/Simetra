@@ -1,147 +1,189 @@
 import {
   createElement,
+  useEffect,
   useId,
+  useRef,
   useState,
   useSyncExternalStore,
   type ChangeEvent,
   type ComponentProps,
-  type FocusEvent,
   type KeyboardEvent,
   type ReactElement,
 } from "react"
 import { momentToZonedTime, zonedTimeToMoment } from "simetra/model"
-import { shortClock, zonedTimeOf } from "simetra/ui/model"
-import { useTimeZone } from "../catalog"
+import {
+  dateInputText,
+  dayOfInput,
+  readDateInput,
+  shortClock,
+  withDay,
+  zonedTimeOf,
+} from "simetra/ui/model"
+import { useCalendarSource, useTimeZone } from "../catalog"
+import { useTextOptions, useTexts } from "../messages"
 import { TextInput } from "../primitives/input"
+import { DateCalendar } from "./date-calendar"
 import { INPUT_REASONS, type InputReason } from "./input-refusal"
 
 /*
- * Дата й дата з часом у поясі проєкту. Момент ↔ місцевий час рахує лише T0;
- * тут — текст для поля браузера та пам'ять поля, показ — `valueText`.
+ * Дата й дата з часом у поясі проєкту. Момент ↔ місцевий час рахує лише T0,
+ * запис і читання — `simetra/ui/model`; тут — пам'ять поля й календар.
  */
-
-// Браузер веде частку секунди в мілісекундах: довший запис лишив би поле
-// порожнім. Мікросекунди тримає пам'ять поля.
-const inputText = (local: string) =>
-  shortClock(local.replace(/(\.\d{3})\d+$/, "$1"))
 
 /** What a date input holds beside its `value`. */
 interface Memory {
   /** The last `value` the input did not give itself. */
   readonly given: unknown
-  /** What the input gave last: its value and the text it stands for. */
+  /** What the input gave last; without `text` it shows the text of the value. */
   readonly own?: {
     readonly value: unknown
-    readonly text: string
-    readonly unfinished: boolean
+    readonly text?: string
+    /** The text is refused, so it stays as it was typed. */
+    readonly refused?: boolean
   }
-  /** The host showed a refusal of the field. */
-  readonly refused: boolean
-  /** A new number is a new DOM element: see {@link DateInput}. */
-  readonly mount: number
 }
 
 export type DateInputProps = Omit<
   ComponentProps<typeof TextInput>,
-  "type" | "value" | "onChange" | "onBlur" | "onKeyDown" | "onKeyUp" | "step"
+  | "type"
+  | "value"
+  | "onChange"
+  | "onBlur"
+  | "onKeyDown"
+  | "ref"
+  | "placeholder"
+  | "inputMode"
 > & {
   value: unknown
-  /** `reason` — the refusal; `value` is then what the draft keeps. */
+  /** `reason` — the refusal; `value` is then the typed text. */
   onChange(value: unknown, reason?: InputReason): void
 }
 
 /**
- * Рідне поле дати, яке не губить недописаного. Недописану дату браузер віддає
- * як `""` з `badInput`, тобто так само, як стерту: `null` замість відмови стер
- * би збережене. Доки дату дописують, поле тримає `""` і не чіпає набраного:
- * повернене значення затерло б його.
+ * The text input of a date in the interface language. What is typed goes to the
+ * host at once, a text that is no date with its refusal, so nothing typed is
+ * lost; the words of the refusal wait until the person goes on.
  */
 export function DateInput({
-  type,
+  withTime,
   value,
   text,
   read,
   onChange,
+  "aria-invalid": invalid,
+  "aria-describedby": describedBy,
   ...input
 }: DateInputProps & {
-  type: "date" | "datetime-local"
+  withTime: boolean
   /** The text of a value for the input. */
   text(value: unknown): string
-  /** The value of a finished text; `given` is {@link Memory.given}. */
-  read(text: string, given: unknown): { value: unknown; reason?: InputReason }
+  /** The value of a read text of ISO; `given` is {@link Memory.given}. */
+  read(local: string, given: unknown): { value: unknown; reason?: InputReason }
 }): ReactElement {
-  const refused = input["aria-invalid"] === true
-  const [memory, setMemory] = useState<Memory>({
-    given: value,
-    refused,
-    mount: 0,
-  })
-  const { own } = memory
-  const unfinished = own?.unfinished === true
-  // Недописане тримає значення, яке було: «Скасувати» його не міняє, і про
-  // скидання каже лише зникла відмова.
-  const dropped = unfinished && memory.refused && !refused
-  if (
-    dropped ||
-    !Object.is(value, own === undefined ? memory.given : own.value)
-  )
-    // Порожнє значення не стирає в WebKit набраних частин: стирає новий елемент.
-    setMemory({
-      given: value,
-      refused,
-      mount: memory.mount + (unfinished ? 1 : 0),
-    })
-  else if (refused !== memory.refused) setMemory({ ...memory, refused })
+  const options = useTextOptions()
+  const { message } = useTexts()
+  const source = useCalendarSource()
+  const element = useRef<HTMLInputElement>(null)
+  const hintId = useId()
+  const [memory, setMemory] = useState<Memory>({ given: value })
+  /** Людина ще набирає: слова відмови були б уже на першій цифрі. */
+  const [typing, setTyping] = useState(false)
+  // Вимкнене «Зберегти» фокуса з поля не забирає, а людина чекає пояснення.
+  useEffect(() => {
+    if (!typing) return
+    const onPress = ({ target }: Event) => {
+      if (element.current?.contains(target as Node) !== true) setTyping(false)
+    }
+    document.addEventListener("pointerdown", onPress)
+    return () => document.removeEventListener("pointerdown", onPress)
+  }, [typing])
+  // Значення замінили ззовні: набране вже не про нього.
+  if (!Object.is(value, memory.own ? memory.own.value : memory.given))
+    setMemory({ given: value })
+  const shown = memory.own?.text ?? text(value)
 
-  const give = (next: string, isUnfinished: boolean) => {
-    const answer: ReturnType<typeof read> = isUnfinished
-      ? { value, reason: INPUT_REASONS.unfinished }
-      : next === ""
-        ? { value: null }
-        : read(next, memory.given)
+  const give = (typed: string) => {
+    const answer = (): ReturnType<typeof read> => {
+      if (typed.trim() === "") return { value: null }
+      const reading = readDateInput(typed, withTime, options)
+      switch (reading.kind) {
+        case "read":
+          return read(reading.local, memory.given)
+        case "unfinished":
+          return { value: typed, reason: INPUT_REASONS.unfinished }
+        case "nonexistent":
+          return { value: typed, reason: INPUT_REASONS.noSuchDate }
+      }
+    }
+    const { value: next, reason } = answer()
     setMemory({
       ...memory,
-      own: { value: answer.value, text: next, unfinished: isUnfinished },
+      own: { value: next, text: typed, refused: reason !== undefined },
     })
-    if (answer.reason === undefined) onChange(answer.value)
-    else onChange(answer.value, answer.reason)
+    setTyping(true)
+    if (reason === undefined) onChange(next)
+    else onChange(next, reason)
   }
-  // Доки `value` лишається `""`, браузер події зміни не дає: ні коли порожнє
-  // поле дописують частково, ні коли стирають останню частину недописаного.
-  const settle = ({ value: next, validity }: HTMLInputElement) => {
-    if (next === "" && validity.badInput !== unfinished)
-      give(next, validity.badInput)
+  const pick = (day: string) => {
+    const next = withTime ? withDay(shown, day, options) : text(day)
+    // Часу за людину не ставимо: лишається його дописати.
+    const isShort =
+      withTime && readDateInput(next, true, options).kind === "unfinished"
+    give(isShort ? `${next} ` : next)
   }
-  return createElement(TextInput, {
+  const day = message("value.dayHint")
+  const hint = withTime ? `${day} ${message("value.clockHint")}` : day
+  const control = createElement(TextInput, {
     ...input,
-    key: memory.mount,
-    type,
-    // Секунди не губляться: `step` за замовчуванням ховав би їх у списку.
-    ...(type === "datetime-local" ? { step: "any" } : {}),
-    value: own === undefined ? text(value) : own.text,
-    onChange: ({ target }: ChangeEvent<HTMLInputElement>) =>
-      give(target.value, target.value === "" && target.validity.badInput),
-    onBlur: ({ currentTarget }: FocusEvent<HTMLInputElement>) =>
-      settle(currentTarget),
-    // Сполучення клавіш зберігає чи веде геть, а Esc закриває вікно запису,
+    ref: element,
+    type: "text",
+    autoComplete: "off",
+    inputMode: "numeric",
+    placeholder: hint,
+    "aria-invalid": typing ? undefined : invalid,
+    "aria-describedby": [describedBy, hintId]
+      .filter((id) => id !== undefined)
+      .join(" "),
+    value: shown,
+    onChange: ({ target }: ChangeEvent<HTMLInputElement>) => give(target.value),
+    onBlur: () => {
+      setTyping(false)
+      // Прочитане стає записом мови, решта лишається набраним.
+      if (memory.own !== undefined && memory.own.refused !== true)
+        setMemory({ ...memory, own: { value: memory.own.value } })
+    },
+    // Сполучення клавіш зберігає чи веде геть, а `Esc` закриває вікно запису,
     // коли фокус іще в полі.
     onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
       if (
         event.ctrlKey ||
         event.metaKey ||
-        event.altKey ||
         event.key === "Enter" ||
         event.key === "Escape"
       )
-        settle(event.currentTarget)
-    },
-    // Стерту всю дату видно одразу, доки фокус у полі: інакше відмова тримала б
-    // «Зберегти» вимкненим. Лише для недописаного, бо інакше відмову давала б
-    // уже перша цифра.
-    onKeyUp: (event: KeyboardEvent<HTMLInputElement>) => {
-      if (unfinished) settle(event.currentTarget)
+        setTyping(false)
     },
   })
+  return createElement(
+    "span",
+    { className: "simetra-date", "data-typing": typing ? "" : undefined },
+    source === undefined
+      ? control
+      : createElement(DateCalendar, {
+          source,
+          input: element,
+          value: dayOfInput(shown, options),
+          typed: shown,
+          disabled: input.disabled === true,
+          onPick: pick,
+          children: control,
+        }),
+    createElement(
+      "span",
+      { id: hintId, className: "simetra-hidden-text" },
+      source === undefined ? hint : `${hint}. ${message("calendar.key")}`
+    )
+  )
 }
 
 /** `UTC+3`, `UTC-3:30`; секунди має лише старий місцевий час. */
@@ -215,7 +257,7 @@ const useForeignBrowser = (zone: string): boolean =>
   )
 
 /**
- * The editor of a `DateTime`: a native input over the local time of the project.
+ * The editor of a `DateTime`: the local time of the project.
  * It names the zone when the browser lives in another one, and the offset when
  * the shown local time happens twice.
  */
@@ -230,16 +272,17 @@ export function DateTimeField({
   const note = [foreign ? zone : undefined, repeatedOffset(value, zone)]
     .filter((part) => part !== undefined)
     .join(", ")
+  const options = useTextOptions()
   const text = (shown: unknown) => {
     if (shown === null || shown === undefined) return ""
     const zoned = zonedTimeOf(shown, zone)
     // Відмовлений текст — уже місцевий час: моментом його не читають.
-    return inputText(zoned === undefined ? String(shown) : zoned.local)
+    return dateInputText(zoned?.local ?? String(shown), options)
   }
   const read = (local: string, given: unknown) => {
     const before = zonedTimeOf(given, zone)
-    // Той самий показ — той самий момент: поле не бачить мікросекунд і зсуву.
-    if (before !== undefined && inputText(before.local) === inputText(local))
+    // Той самий показ — той самий момент: зсуву в тексті немає.
+    if (before !== undefined && shortClock(before.local) === local)
       return { value: given }
     const found = zonedTimeToMoment(local, zone)
     switch (found.kind) {
@@ -266,7 +309,7 @@ export function DateTimeField({
     { className: "simetra-date-time" },
     createElement(DateInput, {
       ...input,
-      type: "datetime-local",
+      withTime: true,
       value,
       text,
       read,
@@ -285,14 +328,16 @@ export function DateTimeField({
   )
 }
 
-const dateText = (value: unknown) =>
-  value === null || value === undefined ? "" : String(value)
-
 /** The editor of a `Date`: a day without a time zone. */
-export const DateField = (props: DateInputProps): ReactElement =>
-  createElement(DateInput, {
+export function DateField(props: DateInputProps): ReactElement {
+  const options = useTextOptions()
+  return createElement(DateInput, {
     ...props,
-    type: "date",
-    text: dateText,
-    read: (text) => ({ value: text }),
+    withTime: false,
+    text: (value) =>
+      value === null || value === undefined
+        ? ""
+        : dateInputText(String(value), options),
+    read: (local) => ({ value: local }),
   })
+}

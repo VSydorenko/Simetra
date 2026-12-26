@@ -3035,3 +3035,37 @@ describe("CardHost — сторож виходу", () => {
     expect(guard.inApp(vi.fn(), "link")).toBe("leave")
   })
 })
+
+describe("текст із переносами рядка", () => {
+  const TITLE = "one\r\ntwo"
+  // Мішані переноси: імпорт склеїв тексти з різних систем.
+  const NOTES = "a\r\nb\nc\rd"
+  const broken = async () => {
+    const o = await opened()
+    await foreignChange(o, { title: TITLE, notes: NOTES })
+    expect(input(o.c, "title")!.tagName).toBe("TEXTAREA")
+    return o
+  }
+
+  it("правка іншої частини лишає кожен перенос, яким він був", async () => {
+    const o = await broken()
+    type(o.c, "title", "one\ntwo!")
+    type(o.c, "notes", "a\nb\nc\nd!")
+    click(o.c, "action.save")
+    await flush()
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({
+      title: `${TITLE}!`,
+      notes: `${NOTES}!`,
+    })
+  })
+
+  it("не торкнуте поле не йде на сервер; правка туди й назад дає рівно початкове", async () => {
+    const o = await broken()
+    type(o.c, "notes", "a\nb\nc\ndx")
+    type(o.c, "notes", "a\nb\nc\nd")
+    click(o.c, "action.save")
+    await flush()
+    expect(runs(o).map(({ values }) => values)).toEqual([{ notes: NOTES }])
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: TITLE })
+  })
+})
