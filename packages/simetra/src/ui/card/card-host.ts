@@ -94,7 +94,7 @@ export interface CardHostProps {
   object: string
   /** The row key. */
   id: string
-  /** The host is the page: it names the browser tab too (`PageTitle`). An embedded host leaves the tab alone. */
+  /** The host is the page: it names the browser tab (`PageTitle`) and offers the way to the list. An embedded host does neither. */
   page?: boolean
 }
 
@@ -999,7 +999,7 @@ export function CardScreen(props: {
   form: FormController
   /** What stands under the heading: the scope of a new record. */
   scope?: ReactElement
-  /** The card names the browser tab. */
+  /** The card is the page: it names the browser tab and offers the way to the list. */
   page?: boolean | undefined
   /** Gets the element of the card. */
   place?: RefObject<HTMLDivElement | null>
@@ -1121,7 +1121,7 @@ export function CardScreen(props: {
       "data-stage": creating ? draft.stage : undefined,
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
-    createElement(BackToList, { object }),
+    props.page ? createElement(BackToList, { object }) : null,
     createElement(
       "h1",
       { id: headingId, className: "simetra-card__heading" },

@@ -27,7 +27,6 @@ import {
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
-import { stubDialog } from "../../__tests__/dialog-stub"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
 import { CardHost } from "../card-host"
@@ -74,8 +73,6 @@ vi.mock("simetra/data/react", async (original) => {
     }),
   }
 })
-
-stubDialog()
 
 const K = key(1)
 const objects = [

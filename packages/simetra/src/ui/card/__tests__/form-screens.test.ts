@@ -33,7 +33,7 @@ import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
-import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard } from "../../__tests__/dialog.support"
 import { SelectedScopeProvider } from "../../selected-scope"
 import { CardHost } from "../card-host"
 import { NewCardHost } from "../new-card-host"
@@ -45,8 +45,6 @@ import { openOwnNewScreen, openOwnScreen } from "./own-screen"
 
 const K = key(1)
 const EPOCH = "e".repeat(64)
-
-stubDialog()
 
 type Action = "save" | "cancel" | "takeServer" | "transfer" | "retry"
 

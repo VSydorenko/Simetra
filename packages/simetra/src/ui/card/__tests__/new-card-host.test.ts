@@ -24,7 +24,6 @@ import {
   catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
-import { stubDialog } from "../../__tests__/dialog-stub"
 import {
   CREATE_RIGHTS,
   LOST,
@@ -40,8 +39,6 @@ import {
 // Екран нового запису над справжнім ядром. Правила форми судять тести
 // контролера; тут — що бачить людина, у який скоуп іде запис і коли міняється
 // адреса. Оракул запису — `run` на дроті й рядок сервера.
-
-stubDialog()
 
 describe("NewCardHost — створення", () => {
   it("автора ставить сервер (`createdBy`): запис зберігається й поля не несе", async () => {
@@ -272,7 +269,11 @@ describe("NewCardHost — наслідок невідомий", () => {
   })
 
   it("корінь скоупу: наслідок сказано і після «Скасувати показ», зберегти вдруге не можна", async () => {
-    const o = await opened({ object: "Catalog.Organization", scope: {} })
+    const o = await opened({
+      object: "Catalog.Organization",
+      scope: {},
+      page: true,
+    })
     o.loseAnswer()
     await save(o)
     expect(o.stage()).toBe("final")
@@ -459,12 +460,25 @@ describe("NewCardHost — склад і скоуп", () => {
 describe("NewCardHost — права", () => {
   it("до вибраного скоупу людина не належить: форми немає, є відмова й шлях до списку", async () => {
     const o = await opened({
+      page: true,
       rights: snapshotOf([readRow(T, { action: "create" })], [T]),
     })
     expect(o.input("title")).toBeNull()
     expect(o.c.querySelector('[data-hint="create-denied"]')).not.toBeNull()
     click(o, "action.openList")
     expect(o.openList).toHaveBeenCalledWith(TASK)
+  })
+
+  it("вбудована форма шляху до списку не дає — ні відкрита, ні закрита", async () => {
+    const open = await opened()
+    expect(open.stage()).toBe("new")
+    expect(open.button("action.openList")).toBeUndefined()
+    cleanup()
+    const closed = await opened({
+      rights: snapshotOf([readRow(T, { action: "create" })], [T]),
+    })
+    expect(closed.stage()).toBe("closed")
+    expect(closed.button("action.openList")).toBeUndefined()
   })
 
   // Довідники прав: команду дозволяє `administerRights`, а дії `create` немає.
@@ -526,6 +540,7 @@ describe("NewCardHost — права", () => {
 
   it("створювати можна, а читати ні: «створено», без значень і без помилки", async () => {
     const o = await opened({
+      page: true,
       rights: snapshotOf([readRow(S, { action: "create" })]),
     })
     type(o, "title", "first")

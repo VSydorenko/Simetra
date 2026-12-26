@@ -10,6 +10,10 @@ export interface ButtonProps {
   pressed?: boolean
   type?: "button" | "submit"
   onClick?(): void
+  /** The name of a button that shows only an icon. */
+  "aria-label"?: string | undefined
+  /** The hint under the mouse; an icon alone does not say what it does. */
+  title?: string | undefined
   /** The `id` of the text that says why the button is disabled. */
   "aria-describedby"?: string | undefined
   /** The button opens and closes a part of the screen. */
@@ -53,6 +57,8 @@ export function Button(props: ButtonProps): ReactElement {
       className: "simetra-button",
       "aria-busy": busy || undefined,
       "aria-pressed": pressed,
+      "aria-label": props["aria-label"],
+      title: props.title,
       "aria-describedby": props["aria-describedby"],
       "aria-expanded": props["aria-expanded"],
       "aria-controls": props["aria-controls"],
