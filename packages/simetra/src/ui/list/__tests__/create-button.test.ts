@@ -45,13 +45,13 @@ afterEach(() => {
 })
 const flush = () => act(async () => void (await settle()))
 
-const create = { create: { right: "create" as const } }
-const rights = catalogRights({
-  actions: [
-    { action: "read", extents: [{ form: "any" }] },
-    { action: "create", extents: [{ form: "any" }] },
-  ],
-})
+const rightsOf = (action: "create" | "administerRights") =>
+  catalogRights({
+    actions: [
+      { action: "read", extents: [{ form: "any" }] },
+      { action, extents: [{ form: "any" }] },
+    ],
+  })
 
 async function opened(
   options: {
@@ -65,14 +65,17 @@ async function opened(
     /** Скоупи, до яких людина належить. */
     member?: string[]
     holdRights?: boolean
+    /** Право, яким каталог обмежує створення. */
+    right?: "create" | "administerRights"
   } = {}
 ) {
   const { object = TASK, rows = 1, route = true, mayCreate } = options
+  const { right = "create" } = options
   const objects = OBJECTS.map((o) => ({
     ...o,
-    operationFacts: create,
+    operationFacts: { create: { right } },
     ...(o === org ? { rootCreate: true as const } : {}),
-    ...(mayCreate === undefined ? {} : { rights }),
+    ...(mayCreate === undefined ? {} : { rights: rightsOf(right) }),
     ...(o === task ? options.entry : {}),
   }))
   const fake = createFakeSource({ objects })
@@ -84,7 +87,7 @@ async function opened(
         [
           readRow(S),
           readRow(T),
-          ...mayCreate.map((scope) => readRow(scope, { action: "create" })),
+          ...mayCreate.map((scope) => readRow(scope, { action: right })),
         ],
         options.member ?? [S, T]
       )
@@ -167,6 +170,18 @@ describe("«Створити» у списку", () => {
     expect(o.button).not.toBeNull()
     expect(o.disabled).toBe(false)
   })
+
+  // Довідники прав: команду дозволяє `administerRights`, а дії `create` немає.
+  it.each([
+    [[S], true],
+    [[], false],
+  ])(
+    "право створювати називає каталог; є в скоупах %j — кнопка: %s",
+    async (mayCreate, offered) => {
+      const o = await opened({ mayCreate, right: "administerRights" })
+      expect(o.button !== null).toBe(offered)
+    }
+  )
 
   it("скоуп не вибрано: вимкнена, причина каже, що вибрати; натиск нікуди не веде", async () => {
     const o = await opened({ scope: {} })

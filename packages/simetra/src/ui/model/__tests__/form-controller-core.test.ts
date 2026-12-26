@@ -53,10 +53,14 @@ function formOf(runtime: DataRuntime, entry: CatalogEntry): FormController {
         writer.perform(TASK, "update", { key: K, ...base }, content),
       posting: {
         posted: "posted",
-        marked: "deletionMark",
         post: (content, base) =>
           writer.perform(TASK, "post", { key: K, ...base }, content),
         unpost: (base) => writer.perform(TASK, "unpost", { key: K, ...base }),
+      },
+      marking: {
+        marked: "deletionMark",
+        set: (mark, base) =>
+          writer.perform(TASK, "markDeletion", { key: K, ...base }, { mark }),
       },
     },
   })
@@ -303,6 +307,81 @@ describe("проведення збереженого документа", () =>
       expect(now.shown).not.toHaveProperty("mutation")
     }
   )
+})
+
+describe("позначка на видалення", () => {
+  const marked = async (mark: boolean, posted = false) => {
+    const o = await openedDocument(posted)
+    await o.events.foreignChange(TASK, K, { deletionMark: mark })
+    await settle()
+    expect(o.form.getState().marked).toBe(mark)
+    return o
+  }
+
+  it.each([
+    { act: "mark", from: false, posted: false },
+    { act: "mark", from: false, posted: true },
+    { act: "unmark", from: true, posted: false },
+  ] as const)(
+    "подвійний натиск «$act», проведений: $posted — одна операція",
+    async ({ act, from, posted }) => {
+      const o = await marked(from, posted)
+      const state = o.form.getState()
+      expect([state.mark === undefined, state.unmark === undefined]).toEqual([
+        from,
+        !from,
+      ])
+      expect([state[act]!(), state[act]!()]).toEqual([true, false])
+      expect(o.form.getState()).toMatchObject({ state: "saving", action: act })
+      await settle()
+      expect(o.sent()).toEqual([["markDeletion"]])
+      expect(o.server()).toMatchObject({ deletionMark: !from, posted: false })
+      expect(o.form.getState()).toMatchObject({
+        ...{ state: "idle", marked: !from, posted: false },
+      })
+    }
+  )
+
+  it.each([false, true])(
+    "з правками дії немає, введене лишається; позначено: %s",
+    async (mark) => {
+      const o = await marked(mark)
+      const before = o.form.getState()
+      type(o.form, "title", "mine")
+      const now = o.form.getState()
+      expect([now.mark, now.unmark]).toEqual([undefined, undefined])
+      // Кнопка попереднього кадру правок теж не обходить.
+      expect((before.mark ?? before.unmark)!()).toBe(false)
+      expect(o.sent()).toEqual([])
+      expect(now.values).toMatchObject({ title: "mine" })
+    }
+  )
+
+  it.each([
+    { act: "mark", from: false },
+    { act: "unmark", from: true },
+  ] as const)(
+    "«$act», відповідь загублено: перечитаний рядок — успіх без помилки",
+    async ({ act, from }) => {
+      const o = await marked(from)
+      o.fake.afterWrite = "unknown"
+      o.form.getState()[act]!()
+      await settle()
+      const now = o.form.getState()
+      expect(now).toMatchObject({ state: "idle", marked: !from })
+      expect(now.error).toBeUndefined()
+    }
+  )
+
+  it("«mark» не дійшла: рядок без позначки успіхом не є", async () => {
+    const o = await marked(false)
+    o.wire.replies.push(
+      failedWrite({ code: "command.unavailable", fate: "unknown" })
+    )
+    o.form.getState().mark!()
+    await settle()
+    expect(o.form.getState()).toMatchObject({ state: "unknown", marked: false })
+  })
 })
 
 describe("рядки збереженого документа", () => {

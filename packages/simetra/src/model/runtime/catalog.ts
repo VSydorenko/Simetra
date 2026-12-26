@@ -660,7 +660,15 @@ const operationFactSchema = z.strictObject({
 export const catalogOperationFactsSchema = z.strictObject({
   create: operationFactSchema.optional(),
   update: operationFactSchema.optional(),
-  markDeletion: operationFactSchema.optional(),
+  markDeletion: operationFactSchema
+    .extend({
+      /**
+       * The mark also goes to the subordinate records in both directions. A
+       * fact of the object: a single record may have none.
+       */
+      subordinates: z.literal(true).optional(),
+    })
+    .optional(),
   delete: operationFactSchema.optional(),
   publish: operationFactSchema.optional(),
   unpublish: operationFactSchema.optional(),
@@ -683,6 +691,9 @@ export function operationFactsOf(
     const target = operations[operation]
     if (target !== undefined) facts[operation] = { right: target.context }
   }
+  // Ім'я функції переліку — справа T3; клієнту досить знати, що вона є.
+  if (facts.markDeletion && operations.markDeletion?.targets !== undefined)
+    facts.markDeletion.subordinates = true
   return facts
 }
 

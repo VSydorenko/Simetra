@@ -9,7 +9,6 @@ import {
   type ReactElement,
 } from "react"
 import {
-  useCan,
   useCardReaders,
   useRow,
   useWriter,
@@ -27,6 +26,7 @@ import { RefusalText } from "../refusal"
 import { useNewRecordScope } from "../selected-scope"
 import { BackToList } from "./back-to-list"
 import { RecordScreen, cardQuery } from "./card-host"
+import { useOperationRight } from "../operation-right"
 import { leaveFocus } from "./focus-handover"
 import { useNewCardForm } from "./use-new-card-form"
 
@@ -54,7 +54,7 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
   const { open, reason } = useCardReaders()
   const selected = useNewRecordScope(entry)
   const [chosen, setChosen] = useState(selected.scope)
-  const can = useCan("create", object, { scope: chosen ?? null })
+  const can = useOperationRight(entry, "create", chosen ?? null)
   const owner = draftOwner(writer, object, `new ${chosen ?? ""}`)
   // Право судить відкриття форми, а не її життя: перечитані права не сміють
   // прибрати введене з екрана. Збереження без права відмовить сервер.

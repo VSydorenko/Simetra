@@ -21,6 +21,7 @@
           "read",
           "create",
           "update",
+          "markDeletion",
           "post",
           "unpost"
         ],
@@ -38,7 +39,8 @@
         "actions": [
           "read",
           "create",
-          "update"
+          "update",
+          "markDeletion"
         ],
         "extent": "any"
       }

@@ -21,6 +21,8 @@ export const en = {
   "state.refreshing": "Updating…",
   "state.purged": "Access changed — data hidden",
   "state.emptyList": "No records yet",
+  "state.marking": "Marking for deletion…",
+  "state.unmarking": "Removing the deletion mark…",
   "state.deletionMarked": "Marked for deletion",
   "state.published": "Published",
   "state.invalid": "Invalid",
@@ -50,6 +52,8 @@ export const en = {
   "posting.posted": "Posted",
   "posting.posting": "Posting…",
   "posting.unposting": "Undoing the posting…",
+  "posting.notMarked":
+    "The document is not marked for deletion: its posting was not undone.",
   "posting.closedUpdate":
     "The document is posted. To change it you need the right to change documents.",
   "posting.closedUnpost":
@@ -112,6 +116,8 @@ export const en = {
   "action.post": "Post",
   "action.saveAndPost": "Save and post",
   "action.unpost": "Undo posting",
+  "action.markDeletion": "Mark for deletion",
+  "action.unmarkDeletion": "Remove the deletion mark",
   "action.open": "Open",
   "action.openList": "To list",
   "action.filter": "Filter",
@@ -162,6 +168,19 @@ export const en = {
     "The changes are not saved yet. If you leave now, they may be lost.",
   "exit.stay": "Stay",
   "exit.leave": "Leave",
+  "mark.title": "Mark for deletion?",
+  "mark.posted":
+    "The posting of the document will be undone and its movements removed. Removing the mark does not post it again.",
+  "mark.published":
+    "The record will no longer be published. Removing the mark does not publish it again.",
+  "mark.subordinates": "Its subordinate records, if any, will be marked too.",
+  "mark.stay": "Do not mark",
+  "mark.confirm": "Mark",
+  "unmark.title": "Remove the deletion mark?",
+  "unmark.subordinates":
+    "The mark will also be removed from all subordinate records, if any, including those marked separately.",
+  "unmark.stay": "Keep the mark",
+  "unmark.confirm": "Remove the mark",
   "discard.title": "Discard your changes?",
   "discard.text":
     "Everything you entered and have not saved will be lost. It cannot be brought back.",
@@ -224,6 +243,12 @@ export const en = {
   "outcome.notPosted": "The document is not posted.",
   "outcome.deletionMarked":
     "The document is marked for deletion, so it cannot be posted.",
+  "outcome.predefined":
+    "The application defines this record or a subordinate one, so it cannot be marked for deletion.",
+  "outcome.subordinatesTooMany":
+    "There are too many subordinate records for one action. Go in parts, from the lowest level up.",
+  "outcome.subordinateForbidden":
+    "You have no right to do this with one of the subordinate records.",
   "outcome.fillIn": "Fill in this field.",
   "outcome.constraint":
     "The values break a data rule, such as a duplicate or a missing value. Correct them and try again.",
@@ -278,6 +303,8 @@ export const uk: Record<MessageKey, string> = {
   "state.refreshing": "Оновлення…",
   "state.purged": "Доступ змінився — дані приховано",
   "state.emptyList": "Записів ще немає",
+  "state.marking": "Позначаємо на видалення…",
+  "state.unmarking": "Знімаємо позначку…",
   "state.deletionMarked": "Позначено на видалення",
   "state.published": "Опубліковано",
   "state.invalid": "Недійсний",
@@ -307,6 +334,8 @@ export const uk: Record<MessageKey, string> = {
   "posting.posted": "Проведено",
   "posting.posting": "Проводимо…",
   "posting.unposting": "Скасовуємо проведення…",
+  "posting.notMarked":
+    "Документ не позначено на видалення: проведення не скасовано.",
   "posting.closedUpdate":
     "Документ проведено. Щоб змінити його, потрібне право змінювати документи.",
   "posting.closedUnpost":
@@ -368,6 +397,8 @@ export const uk: Record<MessageKey, string> = {
   "action.post": "Провести",
   "action.saveAndPost": "Зберегти й провести",
   "action.unpost": "Скасувати проведення",
+  "action.markDeletion": "Позначити на видалення",
+  "action.unmarkDeletion": "Зняти позначку",
   "action.open": "Відкрити",
   "action.openList": "До списку",
   "action.filter": "Відбір",
@@ -417,6 +448,19 @@ export const uk: Record<MessageKey, string> = {
   "exit.text": "Зміни ще не збережено. Якщо вийти зараз, їх можна втратити.",
   "exit.stay": "Лишитися",
   "exit.leave": "Вийти",
+  "mark.title": "Позначити на видалення?",
+  "mark.posted":
+    "Проведення документа буде скасовано, а рухи зникнуть. Зняття позначки проведення не поверне.",
+  "mark.published":
+    "Запис буде знято з публікації. Зняття позначки її не поверне.",
+  "mark.subordinates": "Підлеглі записи, якщо вони є, теж буде позначено.",
+  "mark.stay": "Не позначати",
+  "mark.confirm": "Позначити",
+  "unmark.title": "Зняти позначку?",
+  "unmark.subordinates":
+    "Її буде знято й з підлеглих записів, якщо вони є, зокрема з позначених раніше окремо.",
+  "unmark.stay": "Лишити позначку",
+  "unmark.confirm": "Зняти",
   "discard.title": "Відкинути ваші зміни?",
   "discard.text":
     "Усе, що ви ввели й не зберегли, зникне. Повернути його не можна.",
@@ -477,6 +521,12 @@ export const uk: Record<MessageKey, string> = {
   "outcome.notPosted": "Документ не проведено.",
   "outcome.deletionMarked":
     "Документ позначено на видалення, тож провести його не можна.",
+  "outcome.predefined":
+    "Цей або підлеглий запис визначено застосунком, тож позначити його на видалення не можна.",
+  "outcome.subordinatesTooMany":
+    "Підлеглих записів забагато для однієї дії. Дійте частинами, починаючи з найнижчого рівня.",
+  "outcome.subordinateForbidden":
+    "Немає права зробити це з одним із підлеглих записів.",
   "outcome.fillIn": "Заповніть це поле.",
   "outcome.constraint":
     "Значення порушують правило даних: наприклад, повтор або пропущене значення. Виправте їх і спробуйте ще раз.",

@@ -467,6 +467,32 @@ describe("NewCardHost — права", () => {
     expect(o.openList).toHaveBeenCalledWith(TASK)
   })
 
+  // Довідники прав: команду дозволяє `administerRights`, а дії `create` немає.
+  it.each([
+    ["administerRights", true],
+    ["read", false],
+  ])(
+    "право створювати називає каталог; є %s — форма: %s",
+    async (has, open) => {
+      const o = await opened({
+        entry: {
+          operationFacts: { create: { right: "administerRights" } },
+          rights: catalogRights({
+            actions: ["read", "administerRights"].map((action) => ({
+              action,
+              extents: [{ form: "any" as const }],
+            })),
+          }),
+        },
+        rights: snapshotOf([readRow(S), readRow(S, { action: has })]),
+      })
+      expect(o.input("title") !== null).toBe(open)
+      expect(o.c.querySelector('[data-hint="create-denied"]') !== null).toBe(
+        !open
+      )
+    }
+  )
+
   it("доки форми немає, екран іде за вибором: дозволений скоуп відкриває її, забраний вибір просить вибрати", async () => {
     const o = await opened({
       scope: { org: S },

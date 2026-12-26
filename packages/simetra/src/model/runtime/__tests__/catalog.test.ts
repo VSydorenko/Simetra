@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 import {
   catalogEntrySchema,
+  operationFactsOf,
   runtimeCatalogSchema,
   runtimeObjectSchema,
   runtimeSectionSchema,
@@ -314,6 +315,24 @@ describe("runtimeObjectSchema: operationFacts", () => {
 
   it("accepts the facts of operations", () => {
     expect(pathsOf(withFacts(FACTS))).toEqual([])
+  })
+
+  it.each([
+    ["with targets", { targets: task("mark_targets") }, true],
+    ["without", {}, false],
+  ])("subordinates of markDeletion: %s", (_, extra, expected) => {
+    const operations = {
+      markDeletion: {
+        ...{ function: task("mark"), context: "markDeletion" as const },
+        ...extra,
+      },
+    }
+    expect(operationFactsOf(operations)).toEqual({
+      markDeletion: {
+        right: "markDeletion",
+        ...(expected ? { subordinates: true } : {}),
+      },
+    })
   })
 
   it("refuses facts without operations", () => {

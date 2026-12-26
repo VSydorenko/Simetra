@@ -9,21 +9,30 @@ import type { MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 
-/** What the user is about to lose the entered values by. */
+/** The title, the button that keeps everything as it is, the one that acts. */
 const TEXTS = {
-  exit: ["exit.title", "exit.text", "exit.leave"],
-  discard: ["discard.title", "discard.text", "discard.confirm"],
+  exit: ["exit.title", "exit.stay", "exit.leave"],
+  discard: ["discard.title", "exit.stay", "discard.confirm"],
+  mark: ["mark.title", "mark.stay", "mark.confirm"],
+  unmark: ["unmark.title", "unmark.stay", "unmark.confirm"],
 } as const satisfies Record<string, readonly MessageKey[]>
 
-/** The question before entered values go; not exported from `simetra/ui`. */
-export function ExitDialog(props: {
+const MARKS: ReadonlySet<keyof typeof TEXTS> = new Set(["mark", "unmark"])
+
+/**
+ * The question before the card does what cannot be taken back; not exported
+ * from `simetra/ui`.
+ */
+export function QuestionDialog(props: {
   about: keyof typeof TEXTS
+  /** What will happen, one sentence each. */
+  text: readonly MessageKey[]
   onStay(): void
   onLeave(): void
 }): ReactElement {
   const { onStay, onLeave } = props
   const { message } = useTexts()
-  const [title, text, leave] = TEXTS[props.about]
+  const [title, stay, leave] = TEXTS[props.about]
   const id = useId()
   const ref = useRef<HTMLDialogElement>(null)
   // `close()` до того, як React прибере елемент: лише він повертає фокус туди,
@@ -38,7 +47,7 @@ export function ExitDialog(props: {
     {
       ref,
       className: "simetra-dialog",
-      "data-region": "exit-question",
+      "data-region": MARKS.has(props.about) ? "mark-question" : "exit-question",
       "aria-labelledby": `${id}-title`,
       "aria-describedby": `${id}-text`,
       onCancel: onStay,
@@ -57,12 +66,12 @@ export function ExitDialog(props: {
     createElement(
       "p",
       { id: `${id}-text`, className: "simetra-dialog__text" },
-      message(text)
+      props.text.map((key) => message(key)).join(" ")
     ),
     createElement(
       "div",
       { className: "simetra-dialog__actions" },
-      createElement(Button, { onClick: onStay }, message("exit.stay")),
+      createElement(Button, { onClick: onStay }, message(stay)),
       createElement(Button, { onClick: onLeave }, message(leave))
     )
   )

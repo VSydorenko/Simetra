@@ -106,6 +106,8 @@ const STATE_OUTCOMES = new Map<string | undefined, OutcomeKey>([
   ["posted", "outcome.posted"],
   ["not-posted", "outcome.notPosted"],
   ["deletion-marked", "outcome.deletionMarked"],
+  ["predefined", "outcome.predefined"],
+  ["subordinates-too-many", "outcome.subordinatesTooMany"],
 ])
 
 function codeOutcome(error: {
@@ -119,7 +121,10 @@ function codeOutcome(error: {
       ? STATE_OUTCOMES.get(error.reason)
       : error.code === "command.constraint" && error.kind === "notNull"
         ? "outcome.fillIn"
-        : undefined)
+        : // Права бракує не на цей запис, а на підлеглий.
+          error.code === "command.forbidden" && error.reason === "subordinate"
+          ? "outcome.subordinateForbidden"
+          : undefined)
   if (named !== undefined) return named
   const { code } = error
   // Поза таблицею за типом — лише код викликача; незнайомий рядок із мережі

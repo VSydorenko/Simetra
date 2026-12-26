@@ -218,6 +218,33 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     // Правка рядків перепроводить його: відкриті рухи вже нові
     await expect(movement).toContainText("4.000")
     expect(await stock()).toEqual(["Expense 4", "Receipt 5"])
+
+    // Позначка проведеного скасовує проведення, тож спершу питає
+    const marked = page.locator('[data-hint="deletion-marked"]')
+    await press("Mark for deletion")
+    await expect(page.getByRole("dialog")).toContainText("will be undone")
+    await press("Do not mark")
+    await expect(posted).toBeVisible()
+    expect(await stock()).toEqual(["Expense 4", "Receipt 5"])
+    await press("Mark for deletion")
+    await press("Mark")
+    await expect(marked).toBeVisible()
+    await expect(posted).toHaveCount(0)
+    expect(await stock()).toEqual(["Receipt 5"])
+    // Без перезавантаження: та сама кнопка знімає й знову ставить, уже без питання
+    await press("Remove the deletion mark")
+    await expect(marked).toHaveCount(0)
+    await press("Mark for deletion")
+    await expect(marked).toBeVisible()
+    await page.getByRole("button", { name: "To list" }).click()
+    const row = page.locator(`[data-row-key="${issue}"]`)
+    await expect(row).toContainText("Marked for deletion")
+    // Зняття питання не має й проведення не повертає
+    await open(`goods-issues/${issue}`)
+    await press("Remove the deletion mark")
+    await expect(marked).toHaveCount(0)
+    await expect(posted).toHaveCount(0)
+    expect(await stock()).toEqual(["Receipt 5"])
   } finally {
     await context.close()
   }
