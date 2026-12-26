@@ -404,8 +404,8 @@ const rank = (at: number): string => String(at).padStart(6, "0")
 
 /**
  * Значення ключової колонки з типом, за яким його впорядковує база. Ключ —
- * фізичні колонки: пара дає дві (мітку виду й id), перерахування стоїть у
- * порядку оголошення, а решта типів без порядку `orderBy` (`Ref`) — як ключ.
+ * фізичні колонки: пара дає дві (мітку виду й id), перерахування — мітку, а
+ * решта типів без порядку `orderBy` (`Ref`) — як ключ.
  */
 function keyValue(
   attribute: CatalogEntryAttribute,
@@ -433,11 +433,13 @@ function keyValue(
       of: nullable((value) => (value as { id: string }).id),
     }
   }
+  // Колонка ключа джерела стоїть у ньому сама, тож порядок тут — міток.
   if (enumValues !== undefined) {
+    const labels = enumValues.map((v) => v.label).sort()
     return {
       type: "Key",
       of: nullable((value) =>
-        rank(enumValues.findIndex((v) => v.name === value))
+        rank(labels.indexOf(enumValues.find((v) => v.name === value)!.label))
       ),
     }
   }

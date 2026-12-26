@@ -370,6 +370,8 @@ describe("CustomTable physics round-trip", () => {
     // Далі поле пошуку під `contains`, яке не є головним представленням,
     // втратило нормалізовану колонку й індекс (ADR-0097): у фікстурі це
     // `description_search` таблиці `item`, решта знімка та сама.
+    // Далі значення перерахувань ідуть у порядку оголошення: у знімку
+    // інший лише порядок міток у `CHECK` переліку.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -397,7 +399,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "35f44a220afe1ab530994910edf95865b063887f3294c5e698656dcb6371037e"
+      "928150f0c569322b63ec52a43338f4448639edef0d2c686bb19485836ab80366"
     )
   })
 })

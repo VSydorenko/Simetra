@@ -110,7 +110,8 @@ export function compareForms(
     case "boolean":
       return Number(a) - Number(b)
     case "pair": {
-      // Пара й ім'я перерахування — лише рівність: порядку таблиця не дає.
+      // Лише рівність: порядку таблиця не дає. Ім'я перерахування — теж, його
+      // порядок дає `enumPlace`.
       const x = a as Pair
       const y = b as Pair
       return x.type === y.type && x.id === y.id ? 0 : 1

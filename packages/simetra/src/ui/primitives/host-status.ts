@@ -123,6 +123,8 @@ export function HostStatus(props: {
             Fragment,
             null,
             offersReadRetry(view) ? action("action.retry", view.refresh) : null,
+            // Прочитати далі може лише нова збірка: повтор дав би те саме.
+            readError?.code === "command.stale-client" ? reload() : null,
             purged ? null : props.actions,
             // «Повторити» вже перечитує те саме: другої такої кнопки поруч немає.
             purged || offersReadRetry(view) || dataRefresh === undefined

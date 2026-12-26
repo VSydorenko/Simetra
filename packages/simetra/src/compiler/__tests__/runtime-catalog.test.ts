@@ -1302,6 +1302,28 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     ).toEqual([{ name: check!.name, kind: "check", columns: ["level"] }])
   })
 
+  // Порядок значень — лише в метаданих (#1023): він міняє сортування, а не базу.
+  it("another order of the values changes the catalog and no table", async () => {
+    const files = policyDomain(runtimeValuesLayer())
+    const { model: before } = await checksOf(files)
+    const path = [...files.keys()].find((name) =>
+      files.get(name)!.includes('"lvl_low"')
+    )!
+    const meta = JSON.parse(files.get(path)!) as { values: unknown[] }
+    expect(meta.values.length).toBeGreaterThan(1)
+    meta.values.reverse()
+    const { model: after } = await checksOf(
+      new Map(files).set(path, JSON.stringify(meta))
+    )
+    const valuesOf = (m: typeof before) =>
+      buildRuntimeCatalog(m)
+        .objects.find((o) => o.name === "Gauge")!
+        .attributes.find((a) => a.name === "level")!
+        .enumValues!.map((v) => v.name)
+    expect(valuesOf(after)).toEqual(valuesOf(before).reverse())
+    expect(after.physical).toEqual(before.physical)
+  })
+
   // Мапа — не частина знімка: хеш фікстури той самий, що до появи мапи
   // (обчислений на коміті до неї). Літерал хешу змінює будь-яка нова чи
   // змінена згенерована одиниця, зміна фікстури, платформних таблиць знімка,
@@ -1312,7 +1334,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "f695c8d35cedf4cd32fadce8d5ceadb610a525d4a384154b3282f28fbe29775e"
+      "1555fb6d0a6a00120697a3afbc41a3cc377a49628f0c65c4f3525bd73de0ed87"
     )
   })
 })

@@ -121,6 +121,48 @@ export function cursorOf(
 }
 
 /**
+ * Whether the cursor holds a sort value this version of the application does
+ * not know. The server gives every sort column, `null` when empty, so a value
+ * that is missing is unknown too: a JSON snapshot drops an own `undefined`.
+ */
+export const unknownCursor = (
+  orderBy: OrderBy,
+  keyName: string,
+  { values }: WindowCursor
+): boolean =>
+  orderBy.some(
+    ({ attribute }) => attribute !== keyName && values[attribute] === undefined
+  )
+
+/**
+ * The keyset condition of a page of `form` next to `cursor`: the one place
+ * that builds it. A sort value this version of the application does not know
+ * cannot be named to the server, and taken for NULL it would silently end the
+ * list there; so the read is refused with `command.stale-client`, without a
+ * request and without the sticky mark of the object: the shown rows stay, and
+ * the object is still written.
+ */
+export function pageCondition(
+  { object, spec }: Form,
+  cursor: WindowCursor,
+  direction: "after" | "before"
+): Filter {
+  const orderBy =
+    (spec as Extract<ViewSpec, { kind: "full" | "window" }>).orderBy ?? []
+  if (unknownCursor(orderBy, object.entry.keyName, cursor))
+    throw new CommandFailure({
+      code: "command.stale-client",
+      object: object.ref,
+    })
+  return keysetFilter(
+    orderBy,
+    { ...cursor, direction },
+    object.entry.keyName,
+    nullableOf(object.info)
+  )
+}
+
+/**
  * The order of a read that walks the list backwards: every direction and the
  * place of NULL mirrored, the key last (descending). The server appends the
  * key ascending itself, so the mirror has to name it.
@@ -173,15 +215,8 @@ function pageQuery(
   const keyName = o.entry.keyName
   const query: OrderBy =
     direction === "after" ? orderBy : reversedOrder(orderBy, keyName)
-  const keyset: Filter | undefined =
-    cursor === undefined
-      ? undefined
-      : keysetFilter(
-          orderBy,
-          { ...cursor, direction },
-          keyName,
-          nullableOf(o.info)
-        )
+  const keyset =
+    cursor === undefined ? undefined : pageCondition(form, cursor, direction)
   const where: Filter | undefined =
     spec.where === undefined
       ? keyset
