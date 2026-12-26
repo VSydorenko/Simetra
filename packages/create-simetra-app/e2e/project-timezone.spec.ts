@@ -1,7 +1,6 @@
 // Дата з часом у поясі проєкту (модель інтерфейсу §5.4) на накладці з
-// реквізитом `DateTime`: проєкт у Києві, браузер — у Нью-Йорку. Лише справжній
-// браузер знає недописану дату (`validity.badInput`), тож тут вона з
-// клавіатури. Суб'єкт — B: його рядків у списку три, і вони перші.
+// реквізитом `DateTime`: проєкт у Києві й українською, браузер — у Нью-Йорку й
+// англійською. Суб'єкт — B: його рядків у списку три, і вони перші.
 import type { Browser, BrowserContext, Page } from "@playwright/test"
 import { contextWithCookie } from "./browser"
 import { expect, test, type App } from "./fixtures"
@@ -23,8 +22,12 @@ const refusal = (page: Page) =>
 const save = (page: Page) => page.getByRole("button", { name: SAVE })
 const cell = (page: Page, id: string) =>
   page.locator(`[data-row-key="${id}"] [data-field="dueAt"]`)
-const badInput = (page: Page) =>
-  due(page).evaluate((node) => (node as HTMLInputElement).validity.badInput)
+/** Людина заміняє весь текст поля з клавіатури. */
+async function retype(page: Page, text: string): Promise<void> {
+  await due(page).focus()
+  await page.keyboard.press("Control+a")
+  await page.keyboard.type(text)
+}
 
 /** Рядок B, у якого `due_at` — цей момент. */
 async function rowOfB(
@@ -88,7 +91,7 @@ test("the same date in the server HTML, after hydration, after a save and a relo
   try {
     const html = await server.newPage()
     await html.goto(app.origin + card(id))
-    await expect(due(html)).toHaveValue("2026-12-31T23:30")
+    await expect(due(html)).toHaveValue("31.12.2026 23:30")
     // Пояс браузера сервер не знає: назву додає лише клієнт
     await expect(html.locator("[data-field-slot=dueAt]")).not.toContainText(
       PROJECT_ZONE
@@ -109,17 +112,14 @@ test("the same date in the server HTML, after hydration, after a save and a relo
     await expect(cell(list, id)).toHaveText("31.12.2026 23:30")
     await list.goto(app.origin + card(id))
     await list.waitForSelector("html[data-hydrated]")
-    await expect(due(list)).toHaveValue("2026-12-31T23:30")
+    await expect(due(list)).toHaveValue("31.12.2026 23:30")
     await expect(list.locator("[data-field-slot=dueAt]")).toContainText(
       PROJECT_ZONE
     )
 
     // 31 грудня за Києвом, а в поясі браузера — ще ранок того ж дня
-    await due(list).focus()
-    await list.keyboard.type("12302026")
-    await list.keyboard.press("Tab")
-    await list.keyboard.type("1145PM")
-    await expect(due(list)).toHaveValue("2026-12-30T23:45")
+    await retype(list, "30.12.2026 23:45")
+    await expect(due(list)).toHaveValue("30.12.2026 23:45")
     await save(list).click()
     await expect
       .poll(async () => (await stored(app, id)).due)
@@ -131,9 +131,9 @@ test("the same date in the server HTML, after hydration, after a save and a relo
     )
     await list.reload()
     await list.waitForSelector("html[data-hydrated]")
-    await expect(due(list)).toHaveValue("2026-12-30T23:45")
+    await expect(due(list)).toHaveValue("30.12.2026 23:45")
     await html.goto(app.origin + card(id))
-    await expect(due(html)).toHaveValue("2026-12-30T23:45")
+    await expect(due(html)).toHaveValue("30.12.2026 23:45")
     expect(errors).toEqual([])
   } finally {
     await server.close()
@@ -211,7 +211,7 @@ test("a control: another date in the server HTML is a hydration error", async ({
   }
 })
 
-test("a cleared month of a saved date writes nothing and erases nothing", async ({
+test("a part of a saved date erased writes nothing and erases nothing", async ({
   app,
   browser,
 }) => {
@@ -220,22 +220,28 @@ test("a cleared month of a saved date writes nothing and erases nothing", async 
   try {
     const page = await open(context, app, card(id))
     await due(page).focus()
+    await page.keyboard.press("End")
     await page.keyboard.press("Backspace")
-    expect(await badInput(page)).toBe(true)
-    await expect(refusal(page)).toBeVisible()
+    // Слова чекають, поки людина піде далі, а зберегти вже не можна
+    await expect(refusal(page)).toBeHidden()
     await expect(save(page)).toHaveAttribute("aria-disabled", "true")
-    // Решта набраного ціла: дописаний місяць дає всю дату
-    await page.keyboard.type("10")
-    await expect(due(page)).toHaveValue("2026-10-31T23:30")
+    await page.keyboard.press("Tab")
+    await expect(refusal(page)).toBeVisible()
+    await expect(due(page)).toHaveValue("31.12.2026 23:3")
+    // Решта набраного ціла: дописана цифра дає всю дату
+    await due(page).focus()
+    await page.keyboard.press("End")
+    await page.keyboard.type("5")
+    await expect(due(page)).toHaveValue("31.12.2026 23:35")
     await expect(refusal(page)).toHaveCount(0)
 
-    await due(page).focus()
     await page.keyboard.press("Backspace")
+    await page.keyboard.press("Tab")
     await expect(refusal(page)).toBeVisible()
     await page.getByRole("button", { name: CANCEL }).click()
     // Картка питає, перш ніж скинути введене
     await page.getByRole("button", { name: DISCARD }).click()
-    await expect(due(page)).toHaveValue("2026-12-31T23:30")
+    await expect(due(page)).toHaveValue("31.12.2026 23:30")
     await expect(refusal(page)).toHaveCount(0)
     expect((await stored(app, id)).due).toBe("2026-12-31T21:30:00.000Z")
   } finally {
@@ -243,7 +249,7 @@ test("a cleared month of a saved date writes nothing and erases nothing", async 
   }
 })
 
-test("a date cleared in every part is saved as empty by one click", async ({
+test("an erased date is saved as empty by one click", async ({
   app,
   browser,
 }) => {
@@ -252,13 +258,8 @@ test("a date cleared in every part is saved as empty by one click", async ({
   try {
     const page = await open(context, app, card(id))
     await due(page).focus()
-    // Місяць, день, рік, година, хвилини, AM/PM
+    await page.keyboard.press("Control+a")
     await page.keyboard.press("Backspace")
-    for (let part = 1; part < 6; part += 1) {
-      await page.keyboard.press("Tab")
-      await page.keyboard.press("Backspace")
-    }
-    expect(await badInput(page)).toBe(false)
     // Фокус із поля не виводили
     await expect(due(page)).toBeFocused()
     await expect(refusal(page)).toHaveCount(0)
@@ -280,30 +281,28 @@ test("a partly typed empty date is refused, not saved as empty", async ({
     const page = await open(context, app, card(id))
     await description(page).fill("B-only 2 edited")
     await due(page).focus()
-    await page.keyboard.type("1231")
-    expect(await badInput(page)).toBe(true)
-    await expect(save(page)).not.toHaveAttribute("aria-disabled", "true")
+    await page.keyboard.type("3112")
+    await expect(refusal(page)).toBeHidden()
     // Сполучення клавіш, що зберігало б, коли фокус ще в полі
     await page.keyboard.press("Control")
     await expect(refusal(page)).toBeVisible()
     await expect(save(page)).toHaveAttribute("aria-disabled", "true")
     // Набране лишається й після виходу з поля
     await description(page).focus()
-    expect(await badInput(page)).toBe(true)
+    await expect(due(page)).toHaveValue("3112")
 
-    // Без клавіші відмову дає втрата фокуса: ще до натискання «Зберегти»
     await page.getByRole("button", { name: CANCEL }).click()
     // Картка питає, перш ніж скинути введене
     await page.getByRole("button", { name: DISCARD }).click()
     await expect(refusal(page)).toHaveCount(0)
-    expect(await badInput(page)).toBe(false)
+    await expect(due(page)).toHaveValue("")
     await description(page).fill("B-only 2 edited")
     await due(page).focus()
-    await page.keyboard.type("1231")
-    await expect(refusal(page)).toHaveCount(0)
-    await save(page).click()
+    await page.keyboard.type("3112")
+    // «Зберегти» вже вимкнено: натиск лише веде фокус із поля
+    await save(page).click({ force: true })
     await expect(refusal(page)).toBeVisible()
-    expect(await badInput(page)).toBe(true)
+    await expect(due(page)).toHaveValue("3112")
     await expect(page.locator("[data-region=card]")).toHaveAttribute(
       "data-draft",
       "idle"
@@ -312,6 +311,55 @@ test("a partly typed empty date is refused, not saved as empty", async ({
       due: null,
       description: "B-only 2",
     })
+  } finally {
+    await context.close()
+  }
+})
+
+test("the calendar speaks the language of the application in a window too, and Esc closes it alone", async ({
+  app,
+  browser,
+}) => {
+  const id = await rowOfB(app, "B-only 0", null)
+  const context = await contextOfB(app, browser)
+  const calendar = (page: Page) => page.locator(".simetra-calendar")
+  try {
+    const page = await open(context, app, card(id))
+    await due(page).focus()
+    // Лише цифри: на клавіатурі телефона крапки може не бути
+    await page.keyboard.type("251220261430")
+    await page.keyboard.press("Alt+ArrowDown")
+    await expect(calendar(page).locator(":focus")).toHaveText("25")
+    await expect(
+      calendar(page).locator(".simetra-calendar__month")
+    ).toContainText("грудень 2026")
+    await expect(calendar(page).locator("th").first()).toHaveText("П")
+    await page.keyboard.press("ArrowLeft")
+    await page.keyboard.press("Enter")
+    await expect(due(page)).toBeFocused()
+    await expect(due(page)).toHaveValue("24.12.2026 14:30")
+
+    await page.goto(`${app.origin}/contracts/new`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.locator('input[data-field="owner"]').fill("Нова")
+    await page.getByRole("option", { name: "Створити «Нова»" }).click()
+    const window = page.locator(".simetra-dialog--window")
+    const inside = window.locator('input[data-field="dueAt"]')
+    await inside.focus()
+    await page.keyboard.press("Alt+ArrowDown")
+    await expect(calendar(page).locator(":focus")).toHaveCount(1)
+    await page.keyboard.press("Enter")
+    // Дня без часу замало: його дописують, а курсор уже за датою
+    await expect(inside).toBeFocused()
+    await page.keyboard.type("0915")
+    await page.keyboard.press("Alt+ArrowDown")
+    await expect(calendar(page).locator(":focus")).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(calendar(page)).toHaveCount(0)
+    await expect(window).toHaveCount(1)
+    await expect(inside).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(inside).toHaveValue(/^\d\d\.\d\d\.\d{4} 09:15$/)
   } finally {
     await context.close()
   }

@@ -33,6 +33,13 @@ export {
   type Translate,
 } from "./text"
 export {
+  dateInputText,
+  dayOfInput,
+  readDateInput,
+  withDay,
+  type DateReading,
+} from "./date-input"
+export {
   fieldKind,
   numberText,
   parseNumber,

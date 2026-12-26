@@ -1,0 +1,146 @@
+import { CalendarDays } from "lucide-react"
+import {
+  createElement,
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type RefObject,
+} from "react"
+import type { CalendarModule, CalendarSource } from "../calendar-source"
+import { useTimeZone } from "../catalog"
+import { useTextOptions, useTexts } from "../messages"
+import { AnchoredPopover } from "../primitives/anchored-popover"
+
+export interface DateCalendarProps {
+  source: CalendarSource
+  /** The input of the field: it keeps the focus until the calendar is there. */
+  input: RefObject<HTMLInputElement | null>
+  /** The day of the typed text. */
+  value: string | undefined
+  /** The typed text: a change means the person has gone on typing. */
+  typed: string
+  disabled: boolean
+  onPick(this: void, day: string): void
+}
+
+/**
+ * The calendar button of a date field. A press or `Alt+Down` in the input loads
+ * the calendar and then opens it; the field works meanwhile, and whoever has
+ * typed or left is not interrupted. The button is out of the `Tab` order: a date
+ * is one stop.
+ */
+export function DateCalendar(props: DateCalendarProps): ReactElement {
+  const { source, input, value, typed, disabled, onPick } = props
+  const { message } = useTexts()
+  const { locale } = useTextOptions()
+  const timezone = useTimeZone()
+  const [module, setModule] = useState<CalendarModule>()
+  const [state, setState] = useState<"closed" | "loading" | "failed" | "open">(
+    "closed"
+  )
+  /** Останній натиск, який ще чекає свого календаря. */
+  const wanted = useRef<object>(undefined)
+  const cancel = () => {
+    wanted.current = undefined
+    setState((now) => (now === "loading" ? "closed" : now))
+  }
+  const open = () => {
+    if (state === "loading" || disabled) return
+    if (module !== undefined) return setState("open")
+    const press = {}
+    wanted.current = press
+    setState("loading")
+    source().then(
+      (loaded) => {
+        setModule(loaded)
+        if (wanted.current === press) setState("open")
+      },
+      () => {
+        if (wanted.current === press) setState("failed")
+      }
+    )
+  }
+  const latest = useRef({ open, cancel })
+  useEffect(() => {
+    latest.current = { open, cancel }
+  })
+  // Клавіша й вихід — події самого поля: воно належить `DateInput`.
+  useEffect(() => {
+    const node = input.current
+    if (node === null) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowDown" || !event.altKey) return
+      // Рядки таблиці й перелік довкола своєї стрілки не дістають.
+      event.preventDefault()
+      event.stopPropagation()
+      latest.current.open()
+    }
+    const onLeave = () => latest.current.cancel()
+    node.addEventListener("keydown", onKey)
+    node.addEventListener("blur", onLeave)
+    return () => {
+      node.removeEventListener("keydown", onKey)
+      node.removeEventListener("blur", onLeave)
+    }
+  }, [input])
+  useEffect(() => latest.current.cancel(), [typed])
+  // Розмонтоване поле календаря вже не чекає.
+  useEffect(() => () => void (wanted.current = undefined), [])
+
+  const label = message("calendar.open")
+  return createElement(
+    Fragment,
+    null,
+    createElement(
+      "button",
+      {
+        type: "button",
+        className: "simetra-date__button",
+        "data-action": "calendar",
+        "data-state": state,
+        tabIndex: -1,
+        disabled,
+        "aria-label":
+          state === "failed"
+            ? `${message("calendar.failed")} ${message("action.retry")}`
+            : label,
+        "aria-haspopup": "dialog",
+        "aria-expanded": state === "open",
+        "aria-busy": state === "loading" || undefined,
+        // Фокус лишається, де був: на телефоні поле відкрило б клавіатуру.
+        onMouseDown: (event) => event.preventDefault(),
+        onClick: open,
+      },
+      createElement(CalendarDays, { size: 16, "aria-hidden": true })
+    ),
+    // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
+    createElement(
+      "span",
+      { role: "status", className: "simetra-date__status" },
+      state === "failed"
+        ? `${message("calendar.failed")} ${message("action.retry")}?`
+        : null
+    ),
+    state === "open" && module !== undefined
+      ? createElement(AnchoredPopover, {
+          label: message("calendar.label"),
+          anchor: input,
+          onClose: () => setState("closed"),
+          children: createElement(module.Calendar, {
+            value,
+            locale,
+            timezone,
+            label: message("calendar.label"),
+            previous: message("calendar.previous"),
+            next: message("calendar.next"),
+            onPick: (day) => {
+              setState("closed")
+              onPick(day)
+            },
+          }),
+        })
+      : null
+  )
+}

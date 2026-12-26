@@ -113,6 +113,7 @@ describe("simetra", () => {
       "./shell/agent-oauth/schema.sql",
       "./shell/mcp",
       "./ui",
+      "./ui/calendar",
       "./ui/model",
       "./ui/styles.css",
       "./ui/theme.css",
@@ -144,6 +145,8 @@ describe("simetra", () => {
       "dist/ui/theme.css",
       "dist/ui/model/index.js",
       "dist/ui/model/index.d.ts",
+      "dist/ui/calendar/index.js",
+      "dist/ui/calendar/index.d.ts",
       "dist/shell/index.js",
       "dist/shell/index.d.ts",
       "dist/shell/agent-oauth/index.js",
@@ -243,7 +246,7 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, centrifuge, the MCP SDK, oidc-provider, srvx and eslint as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, the calendar library, centrifuge, the MCP SDK, oidc-provider, srvx and eslint as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
@@ -253,6 +256,8 @@ describe("simetra", () => {
       "oidc-provider": "9.12.2",
       srvx: "1.0.8",
       "@base-ui/react": "^1.10.0",
+      "@internationalized/date": "^3.12.4",
+      "react-aria-components": "^1.23.0",
       "lucide-react": "^1.94.0",
       centrifuge: "^5.8.0",
       eslint: "^10.14.0",
@@ -266,7 +271,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual(Array(11).fill(true))
+    ).toEqual(Array(13).fill(true))
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )
@@ -613,6 +618,8 @@ describe("simetra/data", () => {
           p !== "eslint" &&
           p !== "@base-ui/react" &&
           p !== "lucide-react" &&
+          p !== "@internationalized/date" &&
+          p !== "react-aria-components" &&
           p !== "oidc-provider" &&
           p !== "srvx"
       ),
@@ -636,13 +643,17 @@ describe("simetra/data", () => {
           p !== "centrifuge" &&
           p !== "eslint" &&
           p !== "oidc-provider" &&
-          p !== "srvx"
+          p !== "srvx" &&
+          // Календар — окремий вхід: без нього `simetra/ui` їх не потребує
+          p !== "@internationalized/date" &&
+          p !== "react-aria-components"
       ),
       "simetra/data/react",
       // Порівняння пари «номер і епоха» належить ядру (`rowNewerThanBase`), а
       // T5 імпортує вниз: чернетка кличе його, а не повторює.
       "simetra/data",
       // Субшляхи peer-а названо поіменно: лише ті, що є в переліку T5
+      "@base-ui/react/autocomplete",
       "@base-ui/react/button",
       "@base-ui/react/select",
       "@base-ui/react/combobox",
@@ -657,15 +668,30 @@ describe("simetra/data", () => {
       // Модулі форми — окремий вхід, а не копія в `dist/ui/index`.
       "simetra/ui/model",
     ])
-    const specifiers = [
-      ...(await packedSources(tarballs.simetra, "dist/ui/", ".js")).values(),
-    ].flatMap(bareSpecifiers)
+    const sources = async (suffix: string) =>
+      [...(await packedSources(tarballs.simetra, "dist/ui/", suffix))].filter(
+        ([f]) => !f.startsWith("dist/ui/calendar/")
+      )
+    const specifiers = (await sources(".js")).flatMap(([, source]) =>
+      bareSpecifiers(source)
+    )
+    // Типи теж: застосунок без календаря не ставить його бібліотеки
+    for (const [f, source] of await sources(".d.ts"))
+      expect(source, f).not.toMatch(/react-aria|@internationalized/)
     expect(specifiers).toContain("@tanstack/react-virtual")
     expect(specifiers).toContain("@base-ui/react/button")
     expect(specifiers).toContain("@base-ui/react/select")
     expect(specifiers).toContain("@base-ui/react/combobox")
     expect(specifiers).toContain("simetra/ui/model")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
+  })
+
+  it("the calendar entry imports its library, React and nothing of the platform", async () => {
+    const js = await packedSources(tarballs.simetra, "dist/ui/calendar/", ".js")
+    expect([...js.keys()]).toEqual(["dist/ui/calendar/index.js"])
+    expect(new Set([...js.values()].flatMap(bareSpecifiers))).toEqual(
+      new Set(["@internationalized/date", "react", "react-aria-components"])
+    )
   })
 
   it("the ui entry does not expose the card draft hook", async () => {

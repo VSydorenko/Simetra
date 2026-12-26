@@ -19,8 +19,8 @@ interface Format {
   /** What a person may type between the groups. */
   readonly groupInput: string
   readonly decimal: string
-  /** The text of a calendar date `YYYY-MM-DD`. */
-  date(year: string, month: string, day: string): string
+  /** A date is `25.12.2026`; without it — `2026-12-25`. */
+  readonly isDayFirst: boolean
 }
 
 // Англійська дата — ISO: `12/25` і `25/12` читають по-різному.
@@ -28,7 +28,7 @@ const en: Format = {
   group: ",",
   groupInput: ",",
   decimal: ".",
-  date: (year, month, day) => `${year}-${month}-${day}`,
+  isDayFirst: false,
 }
 
 // Нерозривний пробіл: число не ділиться між рядками тексту.
@@ -36,11 +36,15 @@ const uk: Format = {
   group: "\u00a0",
   groupInput: "\\s",
   decimal: ",",
-  date: (year, month, day) => `${day}.${month}.${year}`,
+  isDayFirst: true,
 }
 
 /** Мова без власного формату читає `en`, як і тексти платформи. */
 const formatOf = (locale: string): Format => (locale === "uk" ? uk : en)
+
+/** Whether the language writes the day before the year: what a date input reads by. */
+export const isDayFirst = ({ locale }: Pick<TextOptions, "locale">): boolean =>
+  formatOf(locale).isDayFirst
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 const NUMBER = /^(-?)(\d+)(?:\.(\d+))?$/
@@ -124,10 +128,17 @@ export function shortClock(local: string): string {
   return clock.replace(/(T\d{2}:\d{2}):00$/, "$1")
 }
 
+/** The text of a calendar date `YYYY-MM-DD`; any other text stays as it is. */
+export const dayText = (
+  date: string,
+  { locale }: Pick<TextOptions, "locale">
+): string => dateText(date, formatOf(locale))
+
 function dateText(date: string, format: Format): string {
   const [, year, month, day] = DATE.exec(date) ?? []
   // Недописане чи відхилене значення чернетки показують як є.
-  return year === undefined ? date : format.date(year, month!, day!)
+  if (year === undefined) return date
+  return format.isDayFirst ? `${day}.${month}.${year}` : date
 }
 
 /**

@@ -26,6 +26,11 @@ export { CardHost, cardQuery, type CardHostProps } from "./card/card-host"
 export { CardWindow, type CardWindowProps } from "./card/card-window"
 export { NewCardHost, type NewCardHostProps } from "./card/new-card-host"
 export { blockInput } from "./block-input"
+export type {
+  CalendarModule,
+  CalendarProps,
+  CalendarSource,
+} from "./calendar-source"
 export { CatalogProvider, PageTitle, useCatalogEntry } from "./catalog"
 export { MessagesProvider, useTexts } from "./messages"
 export {

@@ -40,13 +40,7 @@ async function enter(
     typed?: string,
   ])[]
 ) {
-  // Перша частина дати — ліворуч: у вузькому полі середина припадає на час
-  await page
-    .getByRole("textbox", { name: "date" })
-    .click({ position: { x: 14, y: 15 } })
-  await page.keyboard.type("12252026")
-  await page.keyboard.press("Tab")
-  await page.keyboard.type("0900AM")
+  await page.getByRole("textbox", { name: "date" }).fill("2026-12-25 09:00")
   for (const [i, [product, quantity, typed = product]] of lines.entries()) {
     await page.locator('[data-do="addLine"]').click()
     // Доступна назва поля рядка — назва колонки й номер рядка

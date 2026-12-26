@@ -26,6 +26,9 @@ it("simetra/ui exports exactly the public names, types included", () => {
   expect(exportedNames("../index.ts")).toEqual([
     "Button",
     "ButtonProps",
+    "CalendarModule",
+    "CalendarProps",
+    "CalendarSource",
     "CardHost",
     "CardHostProps",
     "CardWindow",

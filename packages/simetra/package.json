@@ -49,6 +49,7 @@
   },
   "peerDependencies": {
     "@base-ui/react": "^1.10.0",
+    "@internationalized/date": "^3.12.4",
     "@modelcontextprotocol/server": "2.4.0",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-virtual": "^3.14.26",
@@ -57,10 +58,17 @@
     "lucide-react": "^1.94.0",
     "oidc-provider": "9.12.2",
     "react": "^19.3.1",
+    "react-aria-components": "^1.23.0",
     "react-dom": "^19.3.1",
     "srvx": "1.0.8"
   },
   "peerDependenciesMeta": {
+    "@internationalized/date": {
+      "optional": true
+    },
+    "react-aria-components": {
+      "optional": true
+    },
     "@modelcontextprotocol/server": {
       "optional": true
     },
@@ -100,6 +108,7 @@
     "@base-ui/react": "1.10.0",
     "@eslint/css": "2.0.1",
     "@eslint/js": "^10.0.1",
+    "@internationalized/date": "^3.12.4",
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@tanstack/react-router": "1.170.46",
@@ -121,6 +130,7 @@
     "oidc-provider": "9.12.2",
     "pg": "8.23.1",
     "react": "19.3.1",
+    "react-aria-components": "1.23.0",
     "react-dom": "19.3.1",
     "srvx": "1.0.8",
     "tsdown": "0.23.5",
@@ -142,6 +152,7 @@
     "./ui/theme.css": "./src/ui/styles/theme.css",
     "./ui/styles.css": "./src/ui/styles/styles.css",
     "./ui/model": "./src/ui/model/index.ts",
+    "./ui/calendar": "./src/ui/calendar/index.ts",
     "./shell": "./src/shell/index.ts",
     "./shell/agent-oauth": "./src/shell/agent-oauth/index.ts",
     "./shell/agent-oauth/schema.sql": "./src/shell/agent-oauth/schema.sql",
@@ -193,6 +204,10 @@
       "./ui/model": {
         "types": "./dist/ui/model/index.d.ts",
         "import": "./dist/ui/model/index.js"
+      },
+      "./ui/calendar": {
+        "types": "./dist/ui/calendar/index.d.ts",
+        "import": "./dist/ui/calendar/index.js"
       },
       "./shell": {
         "types": "./dist/shell/index.d.ts",

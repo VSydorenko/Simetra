@@ -384,7 +384,7 @@ describe("таблиця рядків — введення", () => {
     }
     expect(said("qty")).toEqual(["true", "required"])
     expect(said("price")).toEqual([null, "required to post the document"])
-    expect(said("due")).toEqual([null, null])
+    expect(said("due")).toEqual([null, "YYYY-MM-DD"])
     const marked = o.c.querySelectorAll(
       '[data-section="lines"] thead [data-required]'
     )
@@ -1174,12 +1174,11 @@ describe("таблиця рядків — клавіатура", () => {
     const o = await open()
     o.add("1")
     const due = o.at(0, "due")
-    // jsdom не знає недописаного: `badInput` ставить тест.
-    Object.defineProperty(due, "validity", { value: { badInput: true } })
     // Порожню дату рядок у спокої не показує, недописану — мусить.
     const cell = due.closest("td")!
     expect(cell.hasAttribute("data-empty")).toBe(true)
     focus(due, "0.due")
+    act(() => void fireEvent.change(due, { target: { value: "2026-1" } }))
     await pressEnter()
     expect(cell.hasAttribute("data-empty")).toBe(false)
     expect(focused()).toBe("1.qty")

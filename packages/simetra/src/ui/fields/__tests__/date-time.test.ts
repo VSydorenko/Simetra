@@ -94,29 +94,19 @@ function mounted(attribute: CatalogEntryAttribute, saved: string | null) {
   }
   const view = render(inZone(createElement(Host)))
   const input = () => view.container.querySelector("input")!
-  // jsdom не знає недописаного: `badInput` тут ставить тест, а справжній
-  // браузер перевіряє e2e.
-  const partial = (badInput: boolean) =>
-    Object.defineProperty(input(), "validity", {
-      configurable: true,
-      value: { badInput },
-    })
   return {
     input,
     given,
-    note: () => view.container.querySelector("span")?.textContent ?? null,
+    note: () =>
+      view.container.querySelector(".simetra-date-time__zone")?.textContent ??
+      null,
     /** The host replaces the value: a re-read, «Take server version», «Cancel». */
     replace: (value: unknown) => act(() => host(value)),
-    type(text: string) {
-      partial(false)
-      fireEvent.change(input(), { target: { value: text } })
-    },
-    /** One part of a whole date is cleared: the browser gives `""`. */
-    clearPart() {
-      partial(true)
-      fireEvent.change(input(), { target: { value: "" } })
-    },
-    partial,
+    type: (text: string) =>
+      void fireEvent.change(input(), { target: { value: text } }),
+    /** Whether the words of a refusal still wait for the person to go on. */
+    typing: () =>
+      view.container.querySelector(".simetra-date[data-typing]") !== null,
   }
 }
 
@@ -131,11 +121,10 @@ const UNFINISHED = refusal("at", "date-unfinished")
 describe("поле DateTime: місцевий час ↔ момент", () => {
   it("вводить і показує час проєкту, а не браузера", () => {
     const o = mounted(AT, "2026-07-15T10:00:07.123Z")
-    expect(o.input().type).toBe("datetime-local")
-    expect(o.input().value).toBe("2026-07-15T13:00:07.123")
+    expect(o.input().value).toBe("2026-07-15 13:00:07.123")
     // Правка хвилин не губить секунд і мілісекунд.
-    o.type("2026-07-15T13:05:07.123")
-    o.type("2026-12-31T23:30")
+    o.type("2026-07-15 13:05:07.123")
+    o.type("2026-12-31 23:30")
     expect(o.given).toEqual([
       ["2026-07-15T10:05:07.123Z"],
       ["2026-12-31T21:30:00Z"],
@@ -143,50 +132,39 @@ describe("поле DateTime: місцевий час ↔ момент", () => {
   })
 
   it.each([
-    ["2026-07-15T10:00:07.120456Z", "2026-07-15T13:00:07.12"],
-    ["2026-07-15T10:00:00.000456Z", "2026-07-15T13:00"],
-    ["2026-07-15T10:00:00+00:00", "2026-07-15T13:00"],
+    ["2026-07-15T10:00:07.120456Z", "2026-07-15 13:00:07.120456"],
+    ["2026-07-15T10:00:00.000456Z", "2026-07-15 13:00:00.000456"],
+    ["2026-07-15T10:00:00+00:00", "2026-07-15 13:00"],
   ])("%s: змінили й повернули — момент той самий", (saved, local) => {
     const o = mounted(AT, saved)
     expect(o.input().value).toBe(local)
-    o.type("2026-08-15T13:00")
-    // Браузер віддає той самий час і з нульовими секундами.
-    o.type(local === "2026-07-15T13:00" ? `${local}:00` : local)
+    o.type("2026-08-15 13:00")
+    // Той самий час і тоді, коли його набрано з нульовими секундами.
+    o.type(local === "2026-07-15 13:00" ? `${local}:00` : local)
     expect(o.given).toEqual([["2026-08-15T10:00:00Z"], [saved]])
   })
 
   it("«взяти серверне» замінює пам'ять: повертається новий момент", () => {
     const o = mounted(AT, "2026-07-15T10:00:07.120456Z")
-    o.type("2026-08-15T13:00")
+    o.type("2026-08-15 13:00")
     o.replace("2026-07-15T10:00:07.120999Z")
-    o.type("2026-08-15T13:00")
-    o.type("2026-07-15T13:00:07.12")
+    o.type("2026-08-15 13:00")
+    o.type("2026-07-15 13:00:07.120999")
     expect(o.given.at(-1)).toEqual(["2026-07-15T10:00:07.120999Z"])
   })
 
   it("неіснуючий час — відмова з причиною, введене на місці", () => {
     const o = mounted(AT, "2026-03-28T10:00:00Z")
-    o.type("2026-03-29T03:30")
+    o.type("2026-03-29 03:30")
     expect(o.given).toEqual([
       ["2026-03-29T03:30", refusal("at", "time-nonexistent")],
     ])
-    expect(o.input().value).toBe("2026-03-29T03:30")
+    expect(o.input().value).toBe("2026-03-29 03:30")
     cleanup()
     // Після розмонтування поле дістає введений текст, а не момент.
     expect(mounted(AT, "2026-03-29T03:30").input().value).toBe(
-      "2026-03-29T03:30"
+      "2026-03-29 03:30"
     )
-  })
-
-  it("рік, якого момент не має, відхиляє кодек", () => {
-    const o = mounted(AT, null)
-    o.type("10000-07-15T13:00")
-    expect(o.given).toEqual([
-      [
-        "10000-07-15T13:00",
-        { code: "command.invalid", path: "at", pathKind: "attribute" },
-      ],
-    ])
   })
 })
 
@@ -195,20 +173,20 @@ describe("поле DateTime: повторений час", () => {
 
   it("новий час — перший із двох, зсув видно", () => {
     const o = mounted(AT, null)
-    o.type("2026-10-25T03:30")
+    o.type("2026-10-25 03:30")
     expect(o.given).toEqual([["2026-10-25T00:30:00Z"]])
     expect(o.note()).toContain("UTC+3")
-    o.type("2026-10-25T04:30")
+    o.type("2026-10-25 04:30")
     expect(o.note()).not.toContain("UTC")
   })
 
   it.each<[string, (o: ReturnType<typeof mounted>) => void]>([
-    ["стерли хвилини", (o) => o.clearPart()],
+    ["стерли хвилини", (o) => o.type("2026-10-25 03:")],
     // Чернетка вже тримає момент з іншим зсувом.
     [
       "через однозначний час",
       (o) => {
-        o.type("2026-10-25T02:30")
+        o.type("2026-10-25 02:30")
         expect(o.given).toEqual([["2026-10-24T23:30:00Z"]])
       },
     ],
@@ -216,7 +194,7 @@ describe("поле DateTime: повторений час", () => {
     const o = mounted(AT, SECOND)
     expect(o.note()).toContain("UTC+2")
     before(o)
-    o.type("2026-10-25T03:45")
+    o.type("2026-10-25 03:45")
     expect(o.given.at(-1)).toEqual(["2026-10-25T01:45:00Z"])
   })
 })
@@ -226,8 +204,8 @@ describe.each<[string, CatalogEntryAttribute, string, string, string]>([
     "DateTime",
     AT,
     "2026-07-15T10:00:00Z",
-    "2026-07-15T13:00",
-    "2026-08-15T13:00",
+    "2026-07-15 13:00",
+    "2026-08-15 13:00",
   ],
   [
     "Date",
@@ -237,18 +215,24 @@ describe.each<[string, CatalogEntryAttribute, string, string, string]>([
     "2026-08-15",
   ],
 ])("недописана дата: %s", (_, attribute, saved, local, other) => {
-  it("стерли частину — відмова з попереднім значенням, набране не чіпають", () => {
+  it("набране йде в чернетку з відмовою, а дописане — значенням", () => {
     const o = mounted(attribute, saved)
-    o.clearPart()
-    expect(o.given).toEqual([[saved, UNFINISHED]])
-    // Повернене значення затерло б решту набраного.
-    expect(o.input().value).toBe("")
-    fireEvent.blur(o.input())
-    expect(o.given).toHaveLength(1)
+    o.type("2026-08")
+    expect(o.given).toEqual([["2026-08", UNFINISHED]])
+    expect(o.input().value).toBe("2026-08")
     o.type(other)
-    expect(o.given).toHaveLength(2)
     expect(o.given[1]).toHaveLength(1)
     expect(o.input().value).toBe(other)
+    cleanup()
+    // Після розмонтування поле показує набране: воно в чернетці.
+    expect(mounted(attribute, "2026-08").input().value).toBe("2026-08")
+  })
+
+  it("такого дня немає — інша відмова", () => {
+    const o = mounted(attribute, saved)
+    const text = attribute === AT ? "2026-02-31 10:00" : "2026-02-31"
+    o.type(text)
+    expect(o.given).toEqual([[text, refusal("at", "date-nonexistent")]])
   })
 
   it.each<[string, (input: HTMLInputElement) => void]>([
@@ -262,55 +246,46 @@ describe.each<[string, CatalogEntryAttribute, string, string, string]>([
       "⌘",
       (input) => void fireEvent.keyDown(input, { key: "Meta", metaKey: true }),
     ],
-    [
-      "Alt",
-      (input) => void fireEvent.keyDown(input, { key: "Alt", altKey: true }),
-    ],
     ["Enter", (input) => void fireEvent.keyDown(input, { key: "Enter" })],
-  ])("порожнє поле, дописане частково: %s дає відмову", (_n, leave) => {
+    ["Esc", (input) => void fireEvent.keyDown(input, { key: "Escape" })],
+  ])("слова відмови чекають, поки людина піде далі: %s", (_n, leave) => {
     const o = mounted(attribute, null)
+    o.type("2026-1")
+    expect(o.typing()).toBe(true)
+    expect(o.input().getAttribute("aria-invalid")).toBeNull()
     leave(o.input())
-    expect(o.given).toEqual([])
-    o.partial(true)
-    // Доки людина набирає, відмови немає.
-    fireEvent.keyDown(o.input(), { key: "1" })
-    fireEvent.keyUp(o.input(), { key: "1" })
-    expect(o.given).toEqual([])
-    leave(o.input())
-    expect(o.given).toEqual([[null, UNFINISHED]])
+    expect(o.typing()).toBe(false)
+    expect(o.input().getAttribute("aria-invalid")).toBe("true")
+    expect(o.input().value).toBe("2026-1")
   })
 
-  it("стерли все — null без відмови, доки фокус іще в полі", () => {
+  it("стерли все — null без відмови", () => {
     const o = mounted(attribute, saved)
-    o.clearPart()
-    // Далі браузер події зміни не дає: значення вже було `""`.
-    o.partial(false)
-    fireEvent.keyUp(o.input(), { key: "Backspace" })
-    expect(o.given).toEqual([[saved, UNFINISHED], [null]])
+    o.type("")
+    expect(o.given).toEqual([[null]])
   })
 
-  it("«скасувати» повертає збережене й прибирає набране", () => {
-    const o = mounted(attribute, saved)
-    o.clearPart()
-    o.replace(saved)
-    expect(o.input().value).toBe(local)
-
-    cleanup()
-    const empty = mounted(attribute, null)
-    empty.partial(true)
-    fireEvent.blur(empty.input())
-    const typed = empty.input()
-    empty.replace(null)
-    // Порожнє значення набраних частин не стирає: їх стирає новий елемент.
-    expect(empty.input()).not.toBe(typed)
+  it("«скасувати» повертає збережене, чуже значення замінює набране", () => {
+    for (const before of [saved, null]) {
+      const o = mounted(attribute, before)
+      o.type("2026-1")
+      fireEvent.blur(o.input())
+      o.replace(before)
+      expect(o.input().value).toBe(before === null ? "" : local)
+      o.type("2026-1")
+      o.replace(saved)
+      expect(o.input().value).toBe(local)
+      cleanup()
+    }
   })
 
-  it("чуже значення замінює недописане", () => {
+  it("прочитане стає записом мови лише з виходом із поля", () => {
     const o = mounted(attribute, null)
-    o.partial(true)
+    const typed = attribute === AT ? "202608151300" : "20260815"
+    o.type(typed)
+    expect(o.input().value).toBe(typed)
     fireEvent.blur(o.input())
-    o.replace(saved)
-    expect(o.input().value).toBe(local)
+    expect(o.input().value).toBe(other)
   })
 })
 
@@ -323,7 +298,7 @@ describe("назва поясу біля поля", () => {
   })
   const note = (timezone: string) => {
     const { container } = render(inZone(field, timezone))
-    return container.querySelector("span")
+    return container.querySelector(".simetra-date-time__zone")
   }
 
   it("є лише тоді, коли пояс браузера інший, і описує поле", () => {
@@ -331,12 +306,12 @@ describe("назва поясу біля поля", () => {
     expect(shown?.textContent).toBe("Europe/Kyiv")
     expect(
       document.querySelector("input")!.getAttribute("aria-describedby")
-    ).toBe(`why ${shown!.id}`)
+    ).toContain(`why ${shown!.id}`)
     cleanup()
     expect(note("America/New_York")).toBeNull()
     expect(
       document.querySelector("input")!.getAttribute("aria-describedby")
-    ).toBe("why")
+    ).toMatch(/^why \S+$/)
   })
 
   /** A browser that cannot tell its own zone: the engine then rejects it. */
@@ -417,11 +392,11 @@ describe("назва поясу біля поля", () => {
   })
 
   it.each([
-    ["en", "2026-12-31 23:3075,000.00"],
-    ["uk", "31.12.2026 23:3075\u00a0000,00"],
+    ["en", "2026-12-31 23:30", "YYYY-MM-DD hh:mm", "75,000.00"],
+    ["uk", "31.12.2026 23:30", "ДД.ММ.РРРР гг:хх", "75\u00a0000,00"],
   ])(
     "HTML сервера дорівнює кадру гідратації (%s); назва з'являється після неї",
-    async (locale, shown) => {
+    async (locale, moment, hint, number) => {
       const page = inZone(
         createElement(
           MessagesProvider,
@@ -441,8 +416,8 @@ describe("назва поясу біля поля", () => {
       const container = document.createElement("div")
       container.innerHTML = renderToString(page)
       process.env.TZ = "America/New_York"
-      expect(container.textContent).toBe(shown)
-      expect(container.querySelector("input")!.value).toBe("2026-12-31T23:30")
+      expect(container.textContent).toBe(`${hint}${moment}${number}`)
+      expect(container.querySelector("input")!.value).toBe(moment)
       const errors: unknown[] = []
       const spy = vi
         .spyOn(console, "error")
@@ -453,7 +428,7 @@ describe("назва поясу біля поля", () => {
         })
       )
       expect(errors).toEqual([])
-      expect(container.textContent).toBe(`Europe/Kyiv${shown}`)
+      expect(container.textContent).toBe(`${hint}Europe/Kyiv${moment}${number}`)
       await act(async () => root.unmount())
       spy.mockRestore()
     }
