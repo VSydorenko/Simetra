@@ -81,6 +81,36 @@ const sideways = (page: Page) =>
     return root.scrollWidth - root.clientWidth
   })
 
+test("a reload of a card: the bar of the server HTML names the record, and hydration keeps it", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    await page.locator("[data-row-key]").first().click()
+    const heading = page.locator(".simetra-card__name")
+    await expect(heading).not.toBeEmpty()
+    const name = await heading.innerText()
+    const response = await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    const raw = await page.evaluate(
+      (html) =>
+        new DOMParser()
+          .parseFromString(html, "text/html")
+          .querySelector("[data-region=frame-bar]")?.textContent,
+      await response!.text()
+    )
+    expect(raw).toContain(name)
+    expect(
+      await page
+        .locator("[data-region=frame-bar]")
+        .evaluate((b) => b.textContent)
+    ).toBe(raw)
+  } finally {
+    await context.close()
+  }
+})
+
 test("at 390 px the menu slides in and closes by Esc, a press outside and a link", async ({
   app,
   browser,
@@ -205,16 +235,29 @@ test("at 390 px a long title does not widen the page, and the application notice
   const { context, page } = await opened(app, browser, "/clients/new", PHONE)
   try {
     const place = page.locator('[data-region=frame-bar] [data-place="list"]')
-    // Назви прикладу короткі, тож довгу ставимо самі
+    const here = page.locator(
+      "[data-region=frame-bar] .simetra-frame-bar__here"
+    )
+    // Назви прикладу короткі, тож довгу ставимо самі. Спершу — назву запису:
+    // дорога до списку поруч із нею лишається цілою
+    const record = await here.evaluate((node) => {
+      const before = node.textContent
+      node.textContent = "Replace the pump in the north building before winter"
+      return before
+    })
+    expect(await sideways(page)).toBe(0)
+    expect(
+      await place.evaluate((node) => node.scrollWidth - node.clientWidth)
+    ).toBe(0)
+    await here.evaluate((node, text) => {
+      node.textContent = text
+    }, record)
     await place.evaluate((node) => {
       node.textContent =
         "Requests for reimbursement of travel expenses of employees"
     })
     expect(await sideways(page)).toBe(0)
     // Місце, де людина зараз, стискається останнім
-    const here = page.locator(
-      "[data-region=frame-bar] .simetra-frame-bar__here"
-    )
     expect(
       await here.evaluate((node) => node.scrollWidth - node.clientWidth)
     ).toBe(0)

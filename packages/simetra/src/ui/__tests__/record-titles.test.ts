@@ -218,8 +218,14 @@ it("an object the user may not read is denied and is not read; one out of the ca
     [key(3)]: "<unavailable>",
   })
   expect(allowed.asked("Country")).toBeGreaterThan(0)
+  // До знімка прав — «читається», а не «недоступний»: такий зник би з переліку.
+  const before = (made: typeof allowed) =>
+    made.frames
+      .map((frame) => frame[key(1)])
+      .filter((t, i, all) => t !== all[i - 1])
+  expect(before(allowed)).toEqual(["<reading>", "Ukraine"])
   const denied = mount(input, "country")
   await flush()
-  expect(denied.last()[key(1)]).toBe("<denied>")
+  expect(before(denied)).toEqual(["<reading>", "<denied>"])
   expect(denied.asked("Country")).toBe(0)
 })

@@ -81,7 +81,8 @@ function usePage(): { page: Page | undefined; object: string | undefined } {
 const useCardKey = (): string | undefined =>
   useRouterState({
     select: ({ matches }) => {
-      const card = matches.find(
+      // Останній, як в `usePage`: ключ і об'єкт — з одного маршруту.
+      const card = matches.findLast(
         ({ staticData }) => staticData?.simetraCard !== undefined
       )
       return (card?.params as { id?: string } | undefined)?.id
