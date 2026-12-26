@@ -517,7 +517,7 @@ test.describe("exit guard of the card", () => {
 
   /** «Назад» без очікування навігації: зупинений перехід її не завершує. */
   const goBack = (page: Page) => page.evaluate(() => window.history.back())
-  const question = (page: Page) => page.getByRole("dialog")
+  const question = (page: Page) => page.getByRole("alertdialog")
   /** Знімок стану обгортки `fetch` на сторінці. */
   const probe = (page: Page) =>
     page.evaluate(() => {

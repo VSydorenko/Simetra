@@ -222,7 +222,7 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     // Позначка проведеного скасовує проведення, тож спершу питає
     const marked = page.locator('[data-hint="deletion-marked"]')
     await press("Mark for deletion")
-    await expect(page.getByRole("dialog")).toContainText("will be undone")
+    await expect(page.getByRole("alertdialog")).toContainText("will be undone")
     await press("Do not mark")
     await expect(posted).toBeVisible()
     expect(await stock()).toEqual(["Expense 4", "Receipt 5"])

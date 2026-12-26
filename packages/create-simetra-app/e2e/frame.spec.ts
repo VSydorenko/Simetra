@@ -152,7 +152,7 @@ test("sign-out with an unsaved edit asks first; staying keeps the session and th
     )
     await field.fill("never saved")
     const signOut = page.getByRole("button", { name: "Sign out" })
-    const question = page.getByRole("dialog")
+    const question = page.getByRole("alertdialog")
 
     await signOut.click()
     await question.getByRole("button", { name: "Stay" }).click()
@@ -231,6 +231,67 @@ test("at 390 px a long title does not widen the page, and the application notice
     await expect(page.locator("[data-frame-notice][data-pressed]")).toHaveCount(
       1
     )
+  } finally {
+    await context.close()
+  }
+})
+
+test("at 390 px the question of «Sign out» stands over the open menu: Esc closes it alone, a press answers it", async ({
+  app,
+  browser,
+}) => {
+  const cookie = await freshSession(app, app.users.b)
+  const { context, page } = await opened(
+    app,
+    browser,
+    "/clients",
+    PHONE,
+    cookie
+  )
+  try {
+    const sent = watchSignOut(page)
+    await page.locator("[data-row-key]").first().click()
+    const field = page.locator(
+      '[data-region=card] input[data-field="description"]'
+    )
+    await field.fill("never saved")
+    const question = page.getByRole("alertdialog")
+    await openMenu(page)
+    await menu(page).locator('[data-action="sign-out"]').click()
+    await expect(question).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(question).toHaveCount(0)
+    await expect(menu(page)).toBeVisible()
+    await expect(field).toHaveValue("never saved")
+    expect(sent()).toBe(0)
+
+    // Справжній натиск: під меню чи тлом він не дійшов би до кнопки
+    await menu(page).locator('[data-action="sign-out"]').click()
+    await question.getByRole("button", { name: "Leave" }).click()
+    await expect(page).toHaveURL(`${app.origin}/login`)
+    expect(sent()).toBe(1)
+  } finally {
+    await context.close()
+  }
+})
+
+test("a record window covers the bar and the menu", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/products")
+  try {
+    await page.locator("[data-row-key]").first().click()
+    await expect(page.getByRole("dialog")).toBeVisible()
+    const uncovered = await page.evaluate(() =>
+      ["frame-bar", "frame-menu"].filter((region) => {
+        const node = document.querySelector(`[data-region=${region}]`)!
+        const box = node.getBoundingClientRect()
+        const top = document.elementFromPoint(box.left + 20, box.top + 20)
+        return top !== null && node.contains(top)
+      })
+    )
+    expect(uncovered).toEqual([])
   } finally {
     await context.close()
   }

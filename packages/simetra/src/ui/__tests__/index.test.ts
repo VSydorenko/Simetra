@@ -28,6 +28,8 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "ButtonProps",
     "CardHost",
     "CardHostProps",
+    "CardWindow",
+    "CardWindowProps",
     "CatalogProvider",
     "CopyCodeButton",
     "DefaultVariant",

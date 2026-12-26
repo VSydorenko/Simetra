@@ -43,6 +43,31 @@ interface ListBehind {
   simetraList?: { object: string; href: string }
 }
 
+/**
+ * Запис, відкритий у вікні над своїм списком, — теж у стані запису історії:
+ * адреса лишається адресою списку, «Назад» закриває вікно, F5 його лишає. Стан
+ * несе лише об'єкт і ключ: значення звідти показали б чужі дані.
+ */
+export interface RecordOver {
+  simetraRecord?: { object: string; key: string }
+}
+
+/**
+ * Ключ запису `object`, відкритого у вікні. Стан судиться як чужий вхід: його
+ * могла лишити інша версія застосунку чи інший список.
+ */
+export function recordOver(state: object, object: string): string | undefined {
+  const { simetraRecord: record } = state as { simetraRecord?: unknown }
+  if (typeof record !== "object" || record === null) return undefined
+  const { object: of, key } = record as Record<string, unknown>
+  return of === object && typeof key === "string" && key !== ""
+    ? key
+    : undefined
+}
+
+export const isSamePath = (a: string, b: string) =>
+  a.replace(/\/+$/, "") === b.replace(/\/+$/, "")
+
 function listBehind(router: AnyRouter, object: string): ListBehind {
   // `latestLocation` і маршрут за її шляхом: `state.matches` під час переходу ще
   // тримає попередню сторінку.

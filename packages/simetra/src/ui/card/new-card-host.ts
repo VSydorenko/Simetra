@@ -33,7 +33,7 @@ import { useNewCardForm } from "./use-new-card-form"
 export interface NewCardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
   object: string
-  /** The host is the page: it names the browser tab too (`PageTitle`). An embedded host leaves the tab alone. */
+  /** The host is the page: it names the browser tab (`PageTitle`) and offers the way to the list. An embedded host does neither. */
   page?: boolean
 }
 
@@ -132,7 +132,7 @@ function NoForm(props: {
       "data-object": object,
       "data-stage": "closed",
     },
-    createElement(BackToList, { object }),
+    props.page ? createElement(BackToList, { object }) : null,
     createElement(
       "h1",
       { id: headingId, className: "simetra-card__heading" },

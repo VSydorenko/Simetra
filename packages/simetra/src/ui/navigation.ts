@@ -35,6 +35,11 @@ export interface ExitGuard {
 export interface OpenCardOptions {
   replace?: boolean
   /**
+   * The user asks for the page: the card opens there even when the object opens
+   * in a window.
+   */
+  page?: boolean
+  /**
    * For a move the user did not start: the card is loaded first, the screen
    * stays in use meanwhile, and the move happens only if this still says `true`
    * right before it.

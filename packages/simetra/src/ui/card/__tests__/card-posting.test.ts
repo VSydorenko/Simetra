@@ -29,10 +29,11 @@ import { standardElementId } from "../../../model/schemas"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
-import { stubDialog } from "../../__tests__/dialog-stub"
+import {
+  askedQuestion as question,
+  settleFocus,
+} from "../../__tests__/dialog.support"
 import { CardHost } from "../card-host"
-
-stubDialog()
 
 /*
  * Що права кажуть людині про документ ДО введення. Знімок прав справжній, від
@@ -110,8 +111,9 @@ async function opened(
     )
   )
   await act(async () => void (await settle()))
+  // Питання модальне: поки воно є, натиснути можна лише його кнопки.
   const button = (k: MessageKey) =>
-    [...container.querySelectorAll("button")].find(
+    [...(question() ?? container).querySelectorAll("button")].find(
       (b) => b.textContent === en[k]
     )
   return {
@@ -303,7 +305,6 @@ describe("позначка на видалення", () => {
         },
       },
     }))
-  const question = () => document.querySelector("dialog")
   const said = () => question()?.querySelector("p")?.textContent
 
   it.each<{ posted: boolean; without?: Right; offered: boolean }>([
@@ -374,6 +375,7 @@ describe("позначка на видалення", () => {
     const o = await opened(true, undefined, withMark())
     await o.press("action.markDeletion")
     expect(said()).toBe(en["mark.posted"])
+    await settleFocus()
     expect(document.activeElement?.textContent).toBe(en["mark.stay"])
     await o.press("mark.stay")
     expect(question()).toBeNull()
@@ -475,7 +477,7 @@ describe("позначка на видалення", () => {
       ...{ deletionMark: false, published: true },
     })
     await o.press("action.markDeletion")
-    expect(document.querySelectorAll("dialog")).toHaveLength(1)
+    expect(document.querySelectorAll('[role="alertdialog"]')).toHaveLength(1)
     expect(said()).toBe(
       `${en["mark.posted"]} ${en["mark.published"]} ${en["mark.subordinates"]}`
     )

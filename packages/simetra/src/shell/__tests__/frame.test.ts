@@ -9,7 +9,12 @@ import {
   settle,
   task,
 } from "../../data/store/__tests__/core-support"
-import { stubDialog } from "../../ui/__tests__/dialog-stub"
+import {
+  answer as pressAnswer,
+  askedQuestion,
+  pressEscape,
+  settleFocus,
+} from "../../ui/__tests__/dialog.support"
 import {
   NavigationProvider,
   useNavigation,
@@ -276,21 +281,15 @@ describe("AppFrame", () => {
   })
 
   describe("sign-out", () => {
-    stubDialog()
     const CARD = `/tasks/${key(1)}`
     const field = (o: Framed) =>
       o.one("input[data-field=title]") as HTMLInputElement
-    const answer = async (o: Framed, name: string) => {
-      const button = o
-        .all("dialog[open] button")
-        .find((b) => b.textContent === name)
-      expect(button, name).toBeDefined()
-      await act(async () => {
-        fireEvent.click(button!)
+    const answer = (name: string) =>
+      act(async () => {
+        pressAnswer(name)
         await settle()
       })
-    }
-    const asked = (o: Framed) => o.one("dialog[open]") !== null
+    const asked = () => askedQuestion() !== null
     const button = (o: Framed) => o.one("[data-action=sign-out]")!
     const refusal = (o: Framed) => o.one(".simetra-frame-menu__refusal")!
 
@@ -299,15 +298,15 @@ describe("AppFrame", () => {
       const o = await framed({ initial: CARD, props: { onSignOut } })
       act(() => void fireEvent.change(field(o), { target: { value: "mine" } }))
       await press(o, "[data-action=sign-out]")
-      expect(asked(o)).toBe(true)
+      expect(asked()).toBe(true)
       expect(onSignOut).toHaveBeenCalledTimes(0)
-      await answer(o, "Stay")
-      expect(asked(o)).toBe(false)
+      await answer("Stay")
+      expect(asked()).toBe(false)
       expect(field(o).value).toBe("mine")
       expect(onSignOut).toHaveBeenCalledTimes(0)
 
       await press(o, "[data-action=sign-out]")
-      await answer(o, "Leave")
+      await answer("Leave")
       expect(onSignOut).toHaveBeenCalledTimes(1)
     })
 
@@ -332,7 +331,7 @@ describe("AppFrame", () => {
           () => void fireEvent.change(field(o), { target: { value: "mine" } })
         )
         await press(o, "[data-action=sign-out]")
-        await answer(o, "Leave")
+        await answer("Leave")
         expect(refusal(o).dataset.code).toBe(code)
         expect(refusal(o).textContent).toContain(text)
         expect(refusal(o).textContent).not.toBe("")
@@ -353,12 +352,28 @@ describe("AppFrame", () => {
       await press(o, "[data-action=menu]")
       expect(o.one("[data-region=frame-menu]")!.dataset.state).toBe("open")
       await press(o, "[data-action=sign-out]")
-      expect(asked(o)).toBe(true)
-      expect(o.one("dialog[open]")!.closest("[inert]")).toBeNull()
-      await answer(o, "Stay")
-      expect(asked(o)).toBe(false)
+      expect(asked()).toBe(true)
+      expect(askedQuestion()!.closest("[inert]")).toBeNull()
+      await answer("Stay")
+      expect(asked()).toBe(false)
       expect(field(o).value).toBe("mine")
       expect(onSignOut).toHaveBeenCalledTimes(0)
+    })
+
+    it("Esc in the question over the open menu closes the question alone", async () => {
+      const o = await framed({ initial: CARD })
+      act(() => void fireEvent.change(field(o), { target: { value: "mine" } }))
+      await press(o, "[data-action=menu]")
+      await press(o, "[data-action=sign-out]")
+      await settleFocus()
+      expect(askedQuestion()!.contains(document.activeElement)).toBe(true)
+      await act(async () => {
+        pressEscape()
+        await settle()
+      })
+      expect(asked()).toBe(false)
+      expect(o.one("[data-region=frame-menu]")!.dataset.state).toBe("open")
+      expect(field(o).value).toBe("mine")
     })
 
     it("the button is busy while the request runs and takes no second press", async () => {
@@ -398,6 +413,23 @@ describe("AppFrame", () => {
       o.one("[data-region=frame-menu]")!.dataset.state
     const inert = (o: Framed, selector: string) =>
       o.one(selector)!.closest("[inert]") !== null
+
+    // Вікно платформи Esc далі не пускає, а чуже може.
+    it.each([
+      ["div", "dialog"],
+      ["div", "alertdialog"],
+      ["dialog", undefined],
+    ])(
+      "Esc in a window of the application (%s, %s) is not for the menu",
+      async (tag, role) => {
+        const o = await opened()
+        const own = document.createElement(tag)
+        if (role !== undefined) own.setAttribute("role", role)
+        o.container.append(own)
+        fireEvent.keyDown(own, { key: "Escape" })
+        expect(state(o)).toBe("open")
+      }
+    )
 
     it("takes the focus to the item of the page, to the first one on a page out of the menu", async () => {
       await opened("/companies")

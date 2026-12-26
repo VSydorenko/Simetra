@@ -25,7 +25,6 @@ import {
   catalogEntrySection,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
-import { stubDialog } from "../../__tests__/dialog-stub"
 import {
   CLIENT,
   CLIENT_ID,
@@ -41,8 +40,6 @@ import { CardHost } from "../card-host"
  * Поле посилання в картці: ціль читається разом із рядком, людині видно
  * представлення, а не ключ, і пошук цілі звужено скоупом рядка.
  */
-
-stubDialog()
 
 const CONTRACT = "Document.Contract"
 const INVOICE = "Document.Invoice"

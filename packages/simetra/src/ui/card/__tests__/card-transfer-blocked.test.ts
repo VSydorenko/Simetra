@@ -25,7 +25,7 @@ import { MessagesProvider } from "../../messages"
 import { documentServer } from "../../model/__tests__/document-server"
 import { NavigationProvider } from "../../navigation"
 import { SelectedScopeProvider } from "../../selected-scope"
-import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard } from "../../__tests__/dialog.support"
 import { NewCardHost } from "../new-card-host"
 
 // Картка нового запису в `conflict`. Хук справжній: тест лише бере його
@@ -41,8 +41,6 @@ vi.mock("../use-new-card-form", async (importOriginal) => {
     },
   }
 })
-
-stubDialog()
 
 const runtimes: DataRuntime[] = []
 afterEach(() => {

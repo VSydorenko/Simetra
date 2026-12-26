@@ -22,7 +22,7 @@ import {
   catalogEntrySection,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
-import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
+import { answer, confirmDiscard } from "../../__tests__/dialog.support"
 import {
   CLIENT,
   CLIENT_ID,
@@ -70,7 +70,6 @@ vi.mock("../../fields", async (importOriginal) => {
     },
   }
 })
-stubDialog()
 beforeEach(() => void (drawn.length = 0))
 
 const plain = (
@@ -476,7 +475,7 @@ describe("введене не губиться мовчки", () => {
     o.add("5")
     click(o, "action.cancel")
     expect(o.shown("qty")).toEqual(["5"])
-    click(o, "exit.stay")
+    answer(en["exit.stay"])
     expect(o.shown("qty")).toEqual(["5"])
     click(o, "action.cancel")
     confirmDiscard()

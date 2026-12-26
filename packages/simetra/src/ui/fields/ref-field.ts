@@ -119,6 +119,7 @@ function RefPicker({
         onChange(value ?? null)
     },
     onType: setTyped,
+    revertible: typed !== null && typed !== label,
     onIdleEnter: () => {
       retry.current?.()
       // Форма довкола пішла б без набраного: спершу вибір.

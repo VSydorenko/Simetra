@@ -52,7 +52,6 @@ import { en, type MessageKey } from "simetra/ui/model"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
-import { stubDialog } from "../../__tests__/dialog-stub"
 import {
   CLIENT,
   CLIENT_ID,
@@ -160,7 +159,7 @@ const flush = () => act(async () => void (await settle()))
 
 function navigation() {
   const adapter = {
-    openCard: vi.fn<(object: string, key: string) => void>(),
+    openCard: vi.fn<NavigationAdapter["openCard"]>(),
     list: vi.fn(),
     newCard: () => undefined,
     useExitGuard: () => {},
@@ -415,7 +414,6 @@ describe("ListHost", () => {
   })
 
   it("вибраний скоуп: лише його рядки, корінь — усі; інше значення — інший вигляд, а незбережена правка картки лишається", async () => {
-    stubDialog()
     const harness = makeRuntime({
       objects: OBJECTS.map((o) => ({
         ...o,
@@ -554,6 +552,19 @@ describe("ListHost", () => {
       [TASK, key(2)],
     ])
   })
+
+  it.each([{ ctrlKey: true }, { metaKey: true }])(
+    "клік і Enter із %j просять картку сторінкою",
+    async (held) => {
+      const { view, nav } = await ready()
+      fireEvent.click(rowOf(view.container, 2), held)
+      fireEvent.keyDown(rowOf(view.container, 2), { key: "Enter", ...held })
+      expect(nav.openCard.mock.calls).toEqual([
+        [TASK, key(2), { page: true }],
+        [TASK, key(2), { page: true }],
+      ])
+    }
+  )
 
   it("stale рядка — значення видно й «Може бути застарілим»", async () => {
     const { view, events } = await ready()
@@ -1133,7 +1144,10 @@ describe("ListRow — стани мутації", () => {
     expect(button(row, text("action.copyCode"))).toBeUndefined()
     fireEvent.click(cell)
     fireEvent.keyDown(row, { key: "Enter" })
-    expect(onOpen.mock.calls).toEqual([[key(1)], [key(1)]])
+    expect(onOpen.mock.calls).toEqual([
+      [key(1), false],
+      [key(1), false],
+    ])
   })
 
   it.each(["synced", "pending", "failed", "conflict", "unknown", "stale"])(

@@ -31,7 +31,6 @@ import {
   catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
-import { stubDialog } from "../../__tests__/dialog-stub"
 import { CardHost } from "../../card/card-host"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
@@ -41,8 +40,6 @@ import { NavigationProvider } from "../../navigation"
  * Перелік збігів живе в порталі `body`, тож кадр — увесь `document.body`
  * (зразок — `card-select-exit.test.ts`).
  */
-
-stubDialog()
 
 const CLIENT = "Catalog.Client"
 const CLIENT_ID = "00000000-0000-4000-8000-000000000301"

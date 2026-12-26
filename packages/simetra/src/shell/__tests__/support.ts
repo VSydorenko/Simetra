@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-router"
 import { createElement, type ReactElement } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { ClientCatalog } from "simetra/model"
+import type { CatalogInterfaceObject, ClientCatalog } from "simetra/model"
 import {
   NavigationProvider,
   SelectedScopeProvider,
@@ -40,6 +40,8 @@ export function harness(
     create?: boolean
     objects?: typeof OBJECTS
     interface?: ClientCatalog["interface"]
+    /** `presentation.openMode` of every object. */
+    openMode?: CatalogInterfaceObject["openMode"]
   } = {}
 ) {
   const own = options.objects ?? OBJECTS
@@ -49,9 +51,31 @@ export function harness(
         operationFacts: { create: { right: "create" as const } },
       }))
     : own
+  const { openMode } = options
   const catalog: ClientCatalog = {
     ...testCatalog(objects),
     ...(options.interface && { interface: options.interface }),
+    ...(openMode === undefined
+      ? {}
+      : {
+          interface: {
+            objects: objects.map(({ id }) => ({
+              id,
+              icon: "book",
+              form: {
+                arrangement: "auto" as const,
+                threshold: 1,
+                customizable: false,
+                elements: [],
+              },
+              commands: [],
+              openMode,
+              elements: { attributes: [], relatedLists: [] },
+            })),
+            components: [],
+            subsystems: [],
+          },
+        }),
   }
   const app = simetraApp(catalog)
   // Епоха — умова підтвердження запису: без неї відповідь не має рядка.

@@ -16,6 +16,7 @@
     "singularTitle": {
       "uk": "Товар",
       "en": "Product"
-    }
+    },
+    "openMode": "window"
   }
 }
