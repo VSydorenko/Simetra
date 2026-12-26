@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
-import { createElement, StrictMode } from "react"
+import { createElement, StrictMode, type FunctionComponent } from "react"
 import { afterEach, expect, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
@@ -84,6 +84,10 @@ export async function opened(
     /** `DEFAULT` колонок ТЧ на сервері. */
     lineDefaults?: Record<string, unknown>
     timezone?: string
+    /** Що стоїть замість `NewCardHost`; вікно — портал, тож `c` тоді — сторінка. */
+    host?: FunctionComponent<{ object: string }>
+    /** Хук сторожа застосунку поруч із записаним сюди. */
+    useExitGuard?: (guard: ExitGuard) => void
   } = {}
 ) {
   const { rights } = options
@@ -141,16 +145,25 @@ export async function opened(
                 openCard,
                 list: (object: string) => () => openList(object),
                 newCard: () => undefined,
-                useExitGuard: (guard: ExitGuard) => void guards.push(guard),
+                useExitGuard: (guard: ExitGuard) => {
+                  guards.push(guard)
+                  options.useExitGuard?.(guard)
+                },
               },
             },
             createElement(
               DataRuntimeProvider,
               { holder },
-              createElement(NewCardHost, {
-                object: options.object ?? TASK,
-                ...(options.page === undefined ? {} : { page: options.page }),
-              })
+              options.host === undefined
+                ? createElement(NewCardHost, {
+                    object: options.object ?? TASK,
+                    ...(options.page === undefined
+                      ? {}
+                      : { page: options.page }),
+                  })
+                : createElement(options.host, {
+                    object: options.object ?? TASK,
+                  })
             )
           )
         )
@@ -160,7 +173,7 @@ export async function opened(
   }
   const view = render(tree(options.scope ?? { org: S }))
   await flush()
-  const c = view.container
+  const c = options.host === undefined ? view.container : document.body
   const button = (k: MessageKey) =>
     [...c.querySelectorAll("button")].find((b) => b.textContent === en[k])
   return {
@@ -196,6 +209,8 @@ export async function opened(
     stage: () =>
       c.querySelector<HTMLElement>('[data-region="card"]')!.dataset.stage,
     status: () => c.querySelector('[data-status="status"]')?.textContent,
+    /** Новий кадр із тими самими даними. */
+    rerender: () => view.rerender(tree(options.scope ?? { org: S })),
     leaves: () => guards.at(-1)!.inApp(() => {}, "link"),
     select: async (scope: SelectedScope) => {
       view.rerender(tree(scope))
