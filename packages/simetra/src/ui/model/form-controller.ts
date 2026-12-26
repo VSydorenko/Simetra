@@ -223,7 +223,7 @@ export type LinesSide = "mine" | "server"
 
 /** The choice between the entered and the server lines of one section. */
 export interface LinesChoice {
-  /** There is no default. A newer server version drops the choice. */
+  /** There is no default. A newer server version drops the choice, and so does an edit of the lines after `"server"`. */
   readonly chosen: LinesSide | undefined
   /**
    * `"mine"` is not available: saving the entered lines would lose a value this
@@ -994,6 +994,17 @@ export function existingForm(
       linesInOrder(section, entryOf(now.tabularSections, section.name)?.lines)
     const edit = lineEdit(section, change, lines)
     if (typeof edit === "string") return edit
+    // «Серверна» — згода втратити рядки, якими вони були: набране після неї
+    // перенесення прибрало б мовчки. «Мої» набране лишають.
+    if (choices !== undefined && choices.sides[section.name] === "server")
+      choices = {
+        ...choices,
+        sides: Object.fromEntries(
+          Object.entries(choices.sides).filter(
+            ([name]) => name !== section.name
+          )
+        ),
+      }
     apply({
       type: "lines",
       section: section.name,

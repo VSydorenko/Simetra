@@ -442,6 +442,11 @@ describe("рядки збереженого документа", () => {
   it("«Взяти з сервера»: чужі рядки, а правка шапки ціла; рядків запис не несе", async () => {
     const o = await conflicted([STORED[1]!, ADDED])
     o.choice()!.choose("server")
+    // Набране після згоди мовчки не зникає: вибір треба зробити знову.
+    expect(change(o.form, qty(B, 77))).toEqual(["ok"])
+    expect(o.choice()!.chosen).toBeUndefined()
+    expect(o.form.getState().transfer).toBeUndefined()
+    o.choice()!.choose("server")
     expect(o.form.getState().transfer!()).toBe(true)
     expect(shown(o.form)).toEqual([2, 3])
     expect(o.form.getState()).toMatchObject({
