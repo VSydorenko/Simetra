@@ -17,6 +17,8 @@ export type ExitAnswer = "leave" | "wait" | "ask"
 /** What {@link atRisk} judges: the draft and both mutations a card may show. */
 export interface ExitFacts extends Pick<DraftFacts, "own" | "row"> {
   readonly draft: Pick<DraftView, "state" | "unsent">
+  /** `false` — the own attempt carried no entered value, so its refusal loses none. */
+  readonly carries?: boolean
 }
 
 function mutationRisk(
@@ -28,14 +30,28 @@ function mutationRisk(
 }
 
 /** What leaving the record now would lose. Names no value of the row. */
-export function atRisk({ draft, own, row }: ExitFacts): ExitRisk {
+export function atRisk({
+  draft,
+  own,
+  row,
+  carries = true,
+}: ExitFacts): ExitRisk {
   // Скинута чернетка: повертатися нема до чого.
   if (draft.state === "purged") return "nothing"
   // Мутація рядка рахується й поруч із правками, хоча картка її тоді не
   // показує: відмова журналу — теж незбережена робота (#807).
   const onRow =
     row !== undefined && "mutation" in row ? row.mutation : undefined
-  const risks = [mutationRisk(own), mutationRisk(onRow)]
+  // Відмова дії без правок нічого введеного не тримає; рядок показує ту саму
+  // спробу. Невідомий наслідок питає далі: людина ще не знає, що сталося.
+  const empty = (mutation: MutationStatus | RowMutation | undefined) =>
+    !carries &&
+    own !== undefined &&
+    mutation?.id === own.id &&
+    ["failed", "conflict"].includes(mutationState(mutation))
+  const risks = [own, onRow].map((mutation) =>
+    empty(mutation) ? "nothing" : mutationRisk(mutation)
+  )
   if (draft.unsent || risks.includes("unsaved")) return "unsaved"
   return risks.includes("saving") ? "saving" : "nothing"
 }

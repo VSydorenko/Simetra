@@ -499,14 +499,7 @@ export function mapDatabaseError(
         table === undefined || error.column === undefined
           ? undefined
           : pathOf(table, error.column)
-      return path === undefined
-        ? INTERNAL
-        : {
-            code: "command.constraint",
-            kind: "notNull",
-            attributes: [path],
-            object: refOf(table!.object),
-          }
+      return path === undefined ? INTERNAL : notNullOf(table!, path)
     }
     case "23505":
     case "23514": {
@@ -552,8 +545,24 @@ function recorderOwnerOf(
 }
 
 /**
- * Обов'язковий при проведенні реквізит рядка ТЧ (проведення «Ядра проведення»):
- * `TABLE`/`COLUMN` дають реквізит, `DETAIL` — номер рядка 1…N, а шлях на дроті
+ * Порожній обов'язковий реквізит. Шлях є лише в шапки: `path` рядка ТЧ без
+ * номера рядка вказував би на всю колонку.
+ */
+function notNullOf(table: Table, attribute: string): CommandError {
+  const refusal = {
+    code: "command.constraint" as const,
+    kind: "notNull" as const,
+    attributes: [attribute],
+    object: refOf(table.object),
+  }
+  return table.prefix === ""
+    ? { ...refusal, path: attribute, pathKind: "attribute" }
+    : refusal
+}
+
+/**
+ * Обов'язковий при проведенні реквізит (проведення «Ядра проведення»):
+ * `TABLE`/`COLUMN` дають реквізит, `DETAIL` рядка ТЧ — номер рядка 1…N, а шлях на дроті
  * — індекс масиву від 0. Номер, що не є цілим, шлях не дає: решта відповіді та
  * сама.
  */
@@ -568,12 +577,7 @@ function requiredOnPostOf(
       ? undefined
       : pathOf(table, error.column)
   if (table === undefined || attribute === undefined) return INTERNAL
-  const base = {
-    code: "command.constraint" as const,
-    kind: "notNull" as const,
-    attributes: [attribute],
-    object: refOf(table.object),
-  }
+  const base = notNullOf(table, attribute)
   const line = error.detail
   if (table.prefix === "" || line === undefined || !isVersion(line)) {
     return base

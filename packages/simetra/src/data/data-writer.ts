@@ -200,10 +200,9 @@ export interface DataWriter {
    * for them.
    *
    * `post` with `values` saves and posts in one transaction; a refusal of
-   * either writes nothing. An `update` of a posted row of an object with
-   * reopening posts it again in the same package; without a confirmed row it
-   * first re-reads the key and settles `failed` (`command.unavailable`) when
-   * there is none. While another own mutation of the row has not settled, `post`
+   * either writes nothing. An `update` is one operation over a posted row too:
+   * the server posts the row again itself, and a refusal of that posting
+   * (`operation` `post`) writes nothing. While another own mutation of the row has not settled, `post`
    * (and `retry` of a refused one) settles `refused` with `data.key-busy`,
    * without the journal and the transport: await its `settled` and post again.
    *

@@ -13,7 +13,7 @@ the workspace one.
 
 ```bash
 pnpm install
-pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs, interface code names)
+pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs, interface code names, entity types)
 pnpm db:setup     # prepare the development database (see below)
 pnpm build
 ```
@@ -24,17 +24,19 @@ version.
 
 ### Start without the demo objects
 
-The template ships the demo catalogs `Client` and `Country`, their role, their
-routes and a seed script. The host code does not name them: everything it
-knows about them is in `src/demo-config.ts` (the residency of objects, the
-page after sign-in, the links of the header).
+The template ships the demo catalogs `Client` and `Country`, the warehouse
+sample (see "Try the warehouse sample"), their roles, their routes and a seed
+script. The host code does not name them: everything it knows about them is in
+`src/demo-config.ts` (the residency of objects, the page after sign-in, the
+links of the header) and `src/server/object-modules.ts` (the map of object modules).
 
 ```bash
 node scripts/strip-demo.mjs
 ```
 
 Run it once: a second run refuses, so it never overwrites your files. The script removes the demo metadata, the routes, `scripts/seed.mjs` and the
-`seed` script, writes an empty `src/demo-config.ts`, then regenerates the
+`seed` script, writes an empty `src/demo-config.ts` and
+`src/server/object-modules.ts`, then regenerates the
 catalogs and the route tree. The `PersonalVariants` catalog and its role
 `PersonalVariantOwner` are not demo objects and stay. Add your own metadata and routes afterwards, and
 fill `src/demo-config.ts` when you need residency or header links. An object is
@@ -102,6 +104,46 @@ SIMETRA_DB_SETUP_ALLOW=drift pnpm db:setup
 `SIMETRA_SUPERUSER_DATABASE_URL` and the `SIMETRA_*_DEV_PASSWORD` variables;
 `SIMETRA_TEST_TAG` is optional. Without them it refuses with
 `template.test-env-missing` or `template.test-env-invalid`.
+
+## Give the first role
+
+A new user has only the roles assigned to every user. The first global role of a
+new database comes from the maintenance tool, once; it refuses with
+`maintenance.not-first` when a global assignment exists. Take the id of the user
+from `app.users` and connect as the login that applied the plan. With the
+development stack, load `.env.dev` first; otherwise set
+`SIMETRA_OWNER_DATABASE_URL` yourself:
+
+```bash
+set -a; . ./.env.dev; set +a # development stack only
+SIMETRA_DATABASE_URL="$SIMETRA_OWNER_DATABASE_URL" pnpm exec simetra rights-maintenance \
+  '{"action":"firstGlobalAssignment","user":"<user id>","role":"Administrator"}' metadata --yes
+```
+
+`Administrator` has full access. It gives every other global role, such as
+`WarehouseKeeper`, with a `create` command on the `GlobalRoleAssignments`
+catalog: `subject` is the user id, `archetype` is the role id from
+`metadata/roles/`. After `strip-demo.mjs` the project has neither role: declare a
+global role of your own first.
+
+## Try the warehouse sample
+
+The sample is the `Product` catalog, the documents `GoodsReceipt` and
+`GoodsIssue` with lines, and the balance register `Stock`. `pnpm seed` adds a few
+products and no stock: stock comes only from a posted receipt.
+
+1. Sign in as a user with `Administrator` or `WarehouseKeeper`.
+2. Open "Goods receipts", create a receipt with a date and a line, and save it.
+3. Press "Post" on the card. The card then says "Posted"; "Undo posting" takes the
+   movements back.
+4. Create and post a goods issue the same way. Ask for more than there is: the
+   card names the product, the resource and the register that fall short.
+
+Posting writes the movements that `posting.movements` of the document declares.
+The modules next to the documents (`GoodsReceipt.module.ts`, `GoodsIssue.module.ts`)
+then read the balance and refuse with
+`command.rejected`, `reason` `stock-shortage` and the product in `shortage`, when
+an issue takes more than there is or an undone receipt is already issued.
 
 ## Refuse a write from a `beforeWrite` hook
 

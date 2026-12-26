@@ -133,11 +133,12 @@ function risk(
   edits: Edits,
   own: string,
   row: RowView | undefined,
-  purged = false
+  purged = false,
+  carries = true
 ): ExitRisk {
   if (!(own in OWN)) throw new Error(`no such own mutation: ${own}`)
   const facts: DraftFacts = { row, purged, editable: true, own: OWN[own] }
-  return atRisk({ ...facts, draft: draftWith(edits).view(facts) })
+  return atRisk({ ...facts, carries, draft: draftWith(edits).view(facts) })
 }
 
 describe("що буде втрачено", () => {
@@ -190,6 +191,24 @@ describe("що буде втрачено", () => {
     expect(risk(edits, own, rowWith(row))).toBe(expected)
     // На `hidden` умова та сама: чернетка жива.
     expect(risk(edits, own, rowWith(row, "hidden"))).toBe(expected)
+  })
+
+  // Відмова дії без правок нічого введеного не тримає; рядок несе ту саму спробу.
+  it.each<[Edits, string, RowName | "own failed", ExitRisk]>([
+    ["no edits", "failed", "own failed", "nothing"],
+    ["no edits", "conflict", "none", "nothing"],
+    ["no edits", "pending", "none", "saving"],
+    ["no edits", "failed", "failed", "unsaved"],
+    ["edits", "failed", "own failed", "unsaved"],
+  ])("%s, власна без вмісту %s, рядок %s — %s", (edits, own, row, expected) => {
+    const shown =
+      row === "own failed"
+        ? ({
+            ...rowWith("failed"),
+            mutation: { ...ROW.failed, id: "m1" },
+          } as RowView)
+        : rowWith(row)
+    expect(risk(edits, own, shown, false, false)).toBe(expected)
   })
 
   it.each<[string, RowView | undefined, boolean]>([

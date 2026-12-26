@@ -33,7 +33,7 @@ function opened(first: ExitRisk, closed?: () => boolean) {
   const guards = new Set<ExitGuard>()
   const adapter: NavigationAdapter = {
     openCard: () => {},
-    openList: () => {},
+    list: () => undefined,
     newCard: () => undefined,
     useExitGuard: (guard) => void guards.add(guard),
   }
@@ -135,7 +135,7 @@ describe("useExitQuestion — перехід", () => {
     const guards = new Set<ExitGuard>()
     const adapter: NavigationAdapter = {
       openCard: () => {},
-      openList: () => {},
+      list: () => undefined,
       newCard: () => undefined,
       useExitGuard: (guard) => void guards.add(guard),
     }
@@ -157,7 +157,7 @@ describe("useExitQuestion — перехід", () => {
     let guard: ExitGuard | undefined
     const adapter: NavigationAdapter = {
       openCard: () => {},
-      openList: () => {},
+      list: () => undefined,
       newCard: () => undefined,
       useExitGuard: (next) => void (guard = next),
     }

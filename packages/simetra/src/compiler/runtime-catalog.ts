@@ -473,6 +473,7 @@ function registersOf(
       kind: object.kind,
       name: object.name,
       kindLabel: must(data.kindLabel, `${object.name} kindLabel`),
+      ...present("title", labelsOf(object.data).title),
       ...(data.registerType === undefined
         ? {}
         : { registerType: data.registerType }),

@@ -179,7 +179,6 @@ describe("buildClientCatalog", () => {
         "creatorMembership",
         "rootCreate",
         "operationFacts",
-        "reopen",
         "scopeKindId",
         "scopeKindName",
         "publicRead",
@@ -308,13 +307,13 @@ describe("operationFacts of a client entry", () => {
   const factsOf = (domain: number, name: string) =>
     clients[domain]!.objects.find((o) => o.name === name)!.operationFacts
 
-  it("a posting document: post, unpost and reopen", () => {
+  it("a posting document: post and unpost", () => {
     expect(factsOf(2, "TaskReport")).toEqual({
       create: { right: "create" },
       update: { right: "update" },
       markDeletion: { right: "markDeletion" },
       post: { right: "post" },
-      unpost: { right: "unpost", reopen: true },
+      unpost: { right: "unpost" },
     })
   })
 
@@ -361,7 +360,11 @@ describe("clientCatalogSchema", () => {
   // У спільній частині — лише факти, без імен функцій і вільних рядків.
   it.each<[string, unknown, boolean]>([
     ["a standard action", { update: { right: "update" } }, true],
-    ["reopen of unpost", { unpost: { right: "unpost", reopen: true } }, true],
+    [
+      "a fact besides the right",
+      { unpost: { right: "unpost", reopen: true } },
+      false,
+    ],
     ["a word outside the actions", { update: { right: "anything" } }, false],
     [
       "a function name",
@@ -371,11 +374,6 @@ describe("clientCatalogSchema", () => {
           function: { schema: "public", name: "task_save" },
         },
       },
-      false,
-    ],
-    [
-      "reopen of another operation",
-      { post: { right: "post", reopen: true } },
       false,
     ],
     ["a platform operation", { issueInvitation: { right: "update" } }, false],

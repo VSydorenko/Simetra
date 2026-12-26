@@ -88,7 +88,7 @@ export function createPerform(context: PerformContext) {
     const pair = { expectedVersion, versionEpoch }
     switch (action) {
       case "update":
-        return overlay.update(name, key, values, pair, true)
+        return overlay.update(name, key, values, pair)
       case "post":
         return overlay.post(name, key, values, pair)
       case "unpost":

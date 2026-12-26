@@ -25,7 +25,7 @@ const rows = Array.from({ length: 200 }, (_, i) => ({
   cells: Array.from({ length: ${COLUMNS} }, (_, c) => ref("c" + i + "-" + c)),
 }))
 const adapter = {
-  openCard() {}, openList() {}, newCard: () => undefined, useExitGuard() {},
+  openCard() {}, list: () => undefined, newCard: () => undefined, useExitGuard() {},
 }
 window.given = []
 function Period() {

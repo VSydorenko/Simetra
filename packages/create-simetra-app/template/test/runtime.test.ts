@@ -7,6 +7,7 @@ const created = vi.hoisted(() => ({
   options: [] as {
     defer: (work: Promise<unknown>) => void
     database: unknown
+    objectModules: unknown
     diagnostics: DiagnosticSink
   }[],
   handlerOptions: [] as { diagnostics: DiagnosticSink }[],
@@ -98,6 +99,14 @@ describe("runtime binding", () => {
     created.options[0]!.diagnostics([record])
     created.handlerOptions[0]!.diagnostics([record])
     expect(journal.named("host.probe")).toHaveLength(2)
+  })
+
+  // Без модулів проведення не судить залишок: видаткова мовчки йде в мінус
+  it("gives the runtime the object modules of the application", async () => {
+    const { getDataHandler } = await load()
+    const { objectModules } = await import("../src/server/object-modules")
+    await getDataHandler()
+    expect(created.options[0]?.objectModules).toBe(objectModules)
   })
 
   it("gives one runtime to getRuntime and the data handler", async () => {

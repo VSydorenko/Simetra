@@ -29,16 +29,10 @@ import {
 import {
   commandPackage,
   isRowKey,
-  readsRow,
   type PerformableAction,
 } from "./command-package"
 import { NO_DEFECTS, type Defects } from "./defects"
-import {
-  differentEpochs,
-  heldEpoch,
-  isVersionEpoch,
-  markedSince,
-} from "./epoch"
+import { heldEpoch, isVersionEpoch, markedSince } from "./epoch"
 import {
   outside,
   outsideStatus,
@@ -98,8 +92,6 @@ interface Base {
   readonly version: number
   /** The version epoch `version` belongs to; `null` — not known. */
   readonly epoch: string | null
-  /** Підтверджені значення рядка, не старішого за версію викликача; `undefined` — такого немає. */
-  readonly row?: Values
 }
 
 /*
@@ -207,17 +199,12 @@ export interface Overlay {
    * `dismiss` or `retry`, the row stays): a view whose filter refuses it drops the row without a
    * re-read, one that still accepts it keeps it in place. A changed sort field
    * shows in `needsRefresh` of the view as soon as the row shows it.
-   *
-   * `performed` — the call is an `update` of `perform`: over an object with
-   * reopening its package posts a posted row again, so the row is read first
-   * when it is not confirmed (`client-write.md` «Пакет команди»).
    */
   update(
     object: ObjectName,
     key: Key,
     values: Values,
-    options: UpdateOptions,
-    performed?: boolean
+    options: UpdateOptions
   ): Mutation
   /**
    * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the id is
@@ -357,8 +344,6 @@ interface Attempt {
    * спроби»), never set without it; `null` — not known, nothing is sent.
    */
   epoch: string | null
-  /** Підтверджений рядок, над яким складено пакет ({@link readsRow}). */
-  row: Values | undefined
   /** The one retry of the version path was taken (`client-write.md` «Конфлікт»). */
   rebased: boolean
   token: GenerationToken
@@ -487,8 +472,6 @@ interface JournalEntry {
   readonly action: PerformableAction
   /** Команда створює рядок: `create` чи `post` нового рядка. */
   readonly creates: boolean
-  /** Склад пакета залежить від підтвердженого рядка ({@link readsRow}). */
-  readonly overRow: boolean
   /** The mark of a `markDeletion`; `undefined` for the other actions. */
   readonly mark: boolean | undefined
   /** A `create` of a scope kind root: no id is sent (P4 spec §6.13). */
@@ -548,7 +531,7 @@ type EntrySpec = Pick<
   Partial<
     Pick<
       JournalEntry,
-      "overRow" | "mark" | "creatorMember" | "based" | "cells" | "callEpoch"
+      "mark" | "creatorMember" | "based" | "cells" | "callEpoch"
     >
   >
 
@@ -1007,7 +990,6 @@ export function createOverlay(deps: {
       live: true,
       version: 0,
       epoch: null,
-      row: undefined,
       rebased: false,
       token: session.childToken(() => attempt.live),
       entry: undefined,
@@ -1213,7 +1195,6 @@ export function createOverlay(deps: {
     const queued = admitted.answer === "queue"
     const attempt = newAttempt(spec)
     const entry: JournalEntry = {
-      overRow: false,
       mark: undefined,
       creatorMember: undefined,
       based: false,
@@ -1644,15 +1625,7 @@ export function createOverlay(deps: {
       version: entry.expectedVersion,
       epoch: entry.callEpoch,
     }
-    if (row === undefined) return caller
-    // Рядок, старіший за версію викликача, — стан, якого вже немає: пакет за ним
-    // провів би документ, проведення якого тим часом скасовано. Номери різних
-    // епох не порівнянні, тож їх судить сервер: він відмовить за епохою.
-    if (entry.cells.size === 0)
-      return row.version < entry.expectedVersion &&
-        !differentEpochs(row.versionEpoch, entry.callEpoch)
-        ? caller
-        : { ...caller, row: row.values }
+    if (row === undefined || entry.cells.size === 0) return caller
     let checked = 0
     for (const [field, cell] of entry.cells) {
       if (!Object.hasOwn(row.values, field) || !fresh(field)) continue
@@ -1669,13 +1642,8 @@ export function createOverlay(deps: {
       checked: true,
       version: row.version,
       epoch: row.versionEpoch ?? null,
-      row: row.values,
     }
   }
-
-  /** Чи бракує спробі підтвердженого рядка для клітинок або для складу пакета. */
-  const unread = (entry: JournalEntry, base: Base): boolean =>
-    !base.checked || (entry.overRow && base.row === undefined)
 
   /**
    * The base of an attempt against the confirmed row of the store
@@ -1799,7 +1767,6 @@ export function createOverlay(deps: {
       creatorMember: entry.creatorMember,
       tabularSections: entry.content?.tabularSections,
       mark: entry.mark,
-      row: attempt.row,
     })
     source.run({ package: command, epoch: attempt.epoch }).then(
       (result) => {
@@ -2243,8 +2210,7 @@ export function createOverlay(deps: {
     // застаріла; рядок не підтверджено — немає, прихований, з позначкою епохи
     // чи новішої версії, іншої епохи чи поточна невідома) — спершу
     // перечитування ключа формою картки й звірка з його відповіддю.
-    // Те саме, коли від рядка залежить склад пакета.
-    if (admitted.answer === "start" && unread(entry, base)) {
+    if (admitted.answer === "start" && !base.checked) {
       entry.state = "pending"
       queue.busy = attempt
       changed(entry)
@@ -2284,7 +2250,7 @@ export function createOverlay(deps: {
           return
         }
         const base = answered(entry, outcome)
-        if (!base.diverged && unread(entry, base)) {
+        if (!base.diverged && !base.checked) {
           settle(entry, attempt, {
             kind: "refused",
             state: "failed",
@@ -2326,7 +2292,6 @@ export function createOverlay(deps: {
     }
     attempt.version = base.version
     attempt.epoch = base.epoch
-    attempt.row = entry.overRow ? base.row : undefined
     entry.state = "pending"
     queueFor(entry.object, entry.key).busy = attempt
     changed(entry)
@@ -2696,8 +2661,7 @@ export function createOverlay(deps: {
     object: ObjectName,
     key: Key,
     values: Values,
-    options: UpdateOptions,
-    performed: boolean
+    options: UpdateOptions
   ): Mutation {
     const o = objectOf(object)
     const on = ident(o.name)
@@ -2764,7 +2728,6 @@ export function createOverlay(deps: {
       key,
       action,
       creates: false,
-      overRow: performed && readsRow(o.entry, action),
       root: false,
       content: Object.freeze({ values: sent }),
       based,
@@ -2882,14 +2845,14 @@ export function createOverlay(deps: {
   }
 
   return {
-    update: (object, key, values, options, performed = false) =>
-      save("update", object, key, values, options, performed),
+    update: (object, key, values, options) =>
+      save("update", object, key, values, options),
 
     create: (object, values, options, tabularSections) =>
       insert("create", object, values, options, tabularSections),
 
     post: (object, key, values, options) =>
-      save("post", object, key, values, options, false),
+      save("post", object, key, values, options),
 
     postNew: (object, values, options, tabularSections) =>
       insert("post", object, values, options, tabularSections),

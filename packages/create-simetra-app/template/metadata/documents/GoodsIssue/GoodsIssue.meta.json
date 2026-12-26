@@ -1,0 +1,106 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/documents.schema.json",
+  "id": "f53156a9-403c-45a9-96c8-2abc32eea583",
+  "kind": "Document",
+  "name": "GoodsIssue",
+  "physicalName": "goods_issue",
+  "kindLabel": "goods_issue",
+  "scope": "none",
+  "title": {
+    "uk": "Видаткові накладні",
+    "en": "Goods issues"
+  },
+  "posting": {
+    "movements": [
+      {
+        "register": {
+          "kind": "AccumulationRegister",
+          "name": "Stock"
+        },
+        "source": {
+          "tabularSection": "lines"
+        },
+        "movementType": "Expense",
+        "fields": {
+          "product": "row.product",
+          "quantity": "row.quantity"
+        }
+      }
+    ]
+  },
+  "registerMovements": [
+    {
+      "kind": "AccumulationRegister",
+      "name": "Stock"
+    }
+  ],
+  "attributes": [
+    {
+      "id": "b16868cf-26dd-40b7-a118-2c63ddd9f4e4",
+      "name": "client",
+      "physicalName": "client_id",
+      "title": {
+        "uk": "Контрагент",
+        "en": "Client"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Client"
+      }
+    },
+    {
+      "id": "ef0ae042-8785-450b-90af-d69cff8b320f",
+      "name": "comment",
+      "physicalName": "comment",
+      "title": {
+        "uk": "Коментар",
+        "en": "Comment"
+      },
+      "type": "String",
+      "length": 200
+    }
+  ],
+  "tabularSections": [
+    {
+      "id": "a50d4719-5941-42b9-889a-e877b54b5c40",
+      "name": "lines",
+      "physicalName": "goods_issue_lines",
+      "title": {
+        "uk": "Рядки",
+        "en": "Lines"
+      },
+      "attributes": [
+        {
+          "id": "9b8de7a1-3c3a-480b-823b-45c59c7627f6",
+          "name": "product",
+          "physicalName": "product_id",
+          "title": {
+            "uk": "Товар",
+            "en": "Product"
+          },
+          "type": "Ref",
+          "ref": {
+            "kind": "Catalog",
+            "name": "Product"
+          },
+          "required": true
+        },
+        {
+          "id": "a48571da-bc7e-43cb-9310-b38d42f8a557",
+          "name": "quantity",
+          "physicalName": "quantity",
+          "title": {
+            "uk": "Кількість",
+            "en": "Quantity"
+          },
+          "type": "Numeric",
+          "precision": 15,
+          "scale": 3,
+          "required": true,
+          "positive": true
+        }
+      ]
+    }
+  ]
+}

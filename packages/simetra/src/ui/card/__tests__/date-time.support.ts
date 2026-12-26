@@ -72,7 +72,7 @@ export async function openMoment(
   runtimes.push(runtime)
   const nav = {
     openCard: vi.fn(),
-    openList: vi.fn(),
+    list: vi.fn(),
     newCard: () => undefined,
     useExitGuard: () => {},
   }

@@ -187,9 +187,9 @@ describe("a lost answer of a posting command of the client", () => {
     data.dispose()
   })
 
-  // Рядка сховище не має, епохи версій ще ніхто не дав: склад вирішує
-  // перечитування, а факти об'єкта й колонка переходу — зі справжнього каталогу.
-  it("a save of a posted row the client has not read posts it again", async () => {
+  // Рядка сховище не має: клієнт про проведення не знає й нічого не перечитує,
+  // а рухи замінює сервер (ADR-0216).
+  it("a save of a posted row the client has not read is one update: the server posts it again", async () => {
     const { data, writer, runs } = client("c")
     const { id, hours } = await draft()
     await commands.run(sessionOf(env.users.c!), {
@@ -205,8 +205,8 @@ describe("a lost answer of a posting command of the client", () => {
       { values: { date: "2031-02-02T00:00:00.000Z" } }
     )
     expect(await saved.settled).toMatchObject({ ok: true })
-    expect(runs.map((run) => run.batch?.map((op) => op.action))).toEqual([
-      ["update", "post"],
+    expect(runs.map((run) => run.batch ?? [run.operation])).toMatchObject([
+      [{ action: "update" }],
     ])
     expect(await hours()).toEqual(["1:10.00", "10.00"])
     data.dispose()

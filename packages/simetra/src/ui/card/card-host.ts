@@ -42,6 +42,7 @@ import {
   draftOwner,
   isTabularTooLarge,
   type CardDraftState,
+  type FormAction,
   type FormChange,
   type FormController,
   type FormStage,
@@ -51,7 +52,6 @@ import {
 } from "simetra/ui/model"
 import { useExitQuestion } from "../exit-question"
 import { useTexts } from "../messages"
-import { useNavigation } from "../navigation"
 import { Button, type ButtonProps } from "../primitives/button"
 import { Field as FieldFrame } from "../primitives/field"
 import { HostStatus } from "../primitives/host-status"
@@ -61,6 +61,7 @@ import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
+import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
 import { takeFocus } from "./focus-handover"
@@ -71,6 +72,17 @@ import {
   cellProps,
   useLineTargets,
 } from "./section-frame"
+import {
+  PostingNote,
+  ShortageDetail,
+  canBePosted,
+  fieldsBesidePosting,
+  postingColumns,
+  refusalLead,
+  useRefusalPlace,
+  usePostingRights,
+  type PostingRights,
+} from "./posting"
 import { ValueBox } from "./value-box"
 
 export interface CardHostProps {
@@ -133,11 +145,17 @@ const hasEditor = (
   column: FieldColumn,
   card: UseRowResult,
   draft: FormState,
-  catalog: CatalogIndex
+  catalog: CatalogIndex,
+  posting: PostingRights | undefined
 ) =>
   isNew(draft)
     ? hasNewEditor(column, draft, catalog)
     : column.attribute.update &&
+      // Зміна проведеного без одного з трьох прав буде відхилена: кажемо це до
+      // введення. Уведене раніше лишається в редакторі, як і деінде.
+      (draft.posted !== true ||
+        posting?.closed === undefined ||
+        draft.edited.has(column.name)) &&
       (card.fieldWritable(column.name) === "ok" ||
         draft.edited.has(column.name)) &&
       isEditableType(column.attribute, catalog) &&
@@ -155,13 +173,20 @@ function Field(props: {
   rowScope: RowScope | null | undefined
   /** The targets of the card are not read yet: see `useRefsReading`. */
   refsReading: boolean
+  posting: PostingRights | undefined
 }): ReactElement {
   const { object, column, shown, card, draft, onInput, rowScope, refsReading } =
     props
   const { attribute, name } = column
   const { title } = useTexts()
   const unread = isUnread(column, draft)
-  const editable = hasEditor(column, card, draft, useCatalogIndex())
+  const editable = hasEditor(
+    column,
+    card,
+    draft,
+    useCatalogIndex(),
+    props.posting
+  )
   const value = draft.values[name]
   const left = draft.leftOut.find(({ field }) => field === name)
   // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
@@ -182,7 +207,7 @@ function Field(props: {
     createElement(FieldFrame, {
       label: title(`catalog.${object}.${name}`, attribute.title, name),
       labelBy: labelBy(attribute),
-      // Біля поля — його відмова: кодек T0 чи `command.invalid` з `path`.
+      // Біля поля — його відмова: кодек T0, `command.invalid` з `path` чи обмеження бази.
       error:
         error === undefined
           ? undefined
@@ -383,7 +408,14 @@ const sectionOf = (draft: FormState, { name }: CatalogEntrySection) =>
 /** What the buttons do in this frame; `undefined` — the form does not offer it. */
 type CardActs = Pick<
   FormState,
-  "cancel" | "transfer" | "dismiss" | "retry" | "reread" | "acknowledge"
+  | "cancel"
+  | "transfer"
+  | "dismiss"
+  | "retry"
+  | "reread"
+  | "acknowledge"
+  | "post"
+  | "unpost"
 > & {
   readonly save: () => void
 }
@@ -393,7 +425,13 @@ interface ItemProps {
   card: UseRowResult
   draft: FormState
   acts: CardActs
+  /** Only for the saved row of an object with posting. */
+  posting: PostingRights | undefined
 }
+
+/** «Post» stands on the card: it is then the main button instead of «Save». */
+const offersPost = ({ draft, posting }: ItemProps) =>
+  posting !== undefined && posting.post !== "denied" && draft.posted === false
 
 const item = (messageKey: MessageKey, props: ButtonProps) =>
   createElement(Button, props, createElement(Text, { messageKey }))
@@ -427,14 +465,42 @@ function TransferBlocked(props: {
 const ITEMS = {
   // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й
   // контракт сесії») не пише: вимогу оновити застосунок каже стан хоста.
-  save: ({ card, draft, acts }: ItemProps) =>
-    card.isStale
+  save: (props: ItemProps) => {
+    const { card, draft, acts } = props
+    const { action = "save" } = draft
+    return card.isStale
       ? null
       : item("action.save", {
-          variant: "primary",
-          busy: draft.state === "saving",
+          ...(offersPost(props) ? {} : { variant: "primary" as const }),
+          busy: draft.state === "saving" && action === "save",
           onClick: acts.save,
           disabled: !draft.canSave,
+        })
+  },
+  // З правками — збереження й проведення разом: проводиться те, що видно.
+  post: (props: ItemProps) => {
+    const { card, draft, acts, posting } = props
+    return card.isStale || !offersPost(props)
+      ? null
+      : item(draft.edited.size > 0 ? "action.saveAndPost" : "action.post", {
+          variant: "primary",
+          busy: draft.state === "saving" && draft.action === "post",
+          onClick: acts.post,
+          disabled:
+            acts.post === undefined || posting?.post === "awaiting-snapshot",
+        })
+  },
+  unpost: ({ card, draft, acts, posting }: ItemProps) =>
+    card.isStale ||
+    posting === undefined ||
+    posting.unpost === "denied" ||
+    draft.posted !== true
+      ? null
+      : item("action.unpost", {
+          busy: draft.state === "saving" && draft.action === "unpost",
+          onClick: acts.unpost,
+          disabled:
+            acts.unpost === undefined || posting.unpost === "awaiting-snapshot",
         }),
   // «Повторити» — лише `retry` ядра, без умови редагованості (ЗП-1).
   // Чернетка дає її лише без правок: правки шле «Зберегти» (ЗП-2).
@@ -463,14 +529,6 @@ const ITEMS = {
       : null,
   acknowledge: ({ acts }: ItemProps) =>
     item("action.acknowledge", { onClick: acts.acknowledge }),
-  // Рядка більше немає: лишається тільки піти. Чернетку вже скинуто, тож
-  // сторож виходу не питає.
-  openList: ({ object }: ItemProps) => {
-    const navigation = useNavigation()
-    return item("action.openList", {
-      onClick: () => navigation.openList(object),
-    })
-  },
 }
 
 interface CardStateEntry {
@@ -488,11 +546,14 @@ interface CardStateEntry {
 
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
-  idle: { items: ["save", "cancel"] },
+  idle: { items: ["post", "save", "unpost", "cancel"] },
   // `label` називає картку й тоді, коли рядок показує іншу мутацію: відмова
   // запису поза карткою старша за власну спробу чернетки.
-  saving: { label: "pending", items: ["save"] },
-  failed: { label: "failed", items: ["save", "retry", "cancel"] },
+  saving: { label: "pending", items: ["post", "save", "unpost"] },
+  failed: {
+    label: "failed",
+    items: ["post", "save", "unpost", "retry", "cancel"],
+  },
   conflict: {
     unreadKey: "state.refreshing",
     items: ["save", "takeServer", "transfer"],
@@ -506,7 +567,7 @@ export const CARD_STATES = {
 export const NEW_CARD_STAGES = {
   new: ["save", "cancel"],
   checking: ["reread"],
-  final: ["dismiss", "openList"],
+  final: ["dismiss"],
 } satisfies Record<
   Exclude<FormStage, "existing">,
   readonly (keyof typeof ITEMS)[]
@@ -520,8 +581,8 @@ function itemsOf({
   if (draft.stage !== "existing") return NEW_CARD_STAGES[draft.stage]
   if (card.row === undefined) return []
   // `removed` — стан рядка, а не чернетки: її `purged` ділить із винятком
-  // безпеки, чию дію дає смуга стану.
-  if (card.row.state === "removed") return ["openList"]
+  // безпеки, чию дію дає смуга стану. Лишається тільки піти до списку.
+  if (card.row.state === "removed") return []
   const { items }: CardStateEntry = CARD_STATES[draft.state]
   return acts.acknowledge === undefined ? items : [...items, "acknowledge"]
 }
@@ -529,7 +590,7 @@ function itemsOf({
 function Actions(
   props: ItemProps & { actionsRef: RefObject<HTMLDivElement | null> }
 ) {
-  const { object, card, draft, acts, actionsRef } = props
+  const { object, card, draft, acts, posting, actionsRef } = props
   const items = itemsOf(props)
   if (items.length === 0) return null
   return createElement(
@@ -546,7 +607,14 @@ function Actions(
           sections: draft.transferBlockedBy,
         }),
     items.map((name) =>
-      createElement(ITEMS[name], { key: name, object, card, draft, acts })
+      createElement(ITEMS[name], {
+        key: name,
+        object,
+        card,
+        draft,
+        acts,
+        posting,
+      })
     )
   )
 }
@@ -567,13 +635,21 @@ function newRecordKey(draft: FormState): MessageKey | undefined {
   return draft.reread === undefined ? "state.created" : "state.createdUnread"
 }
 
+/** The text of an own attempt in flight, when it is not a save. */
+const ACTION_TEXTS = {
+  save: null,
+  post: "posting.posting",
+  unpost: "posting.unposting",
+} satisfies Record<FormAction, MessageKey | null>
+
 /**
  * The read state of the card and the state of its draft: one component with
  * the list, so the card passes only its own text, refresh and refusal.
  */
 function Status(
-  props: Pick<ItemProps, "card" | "draft"> & {
+  props: Pick<ItemProps, "object" | "card" | "draft" | "posting"> & {
     entry: CatalogEntry
+    rowScope: RowScope | null | undefined
     /** The refusal of the write that no field shows. */
     refusal: FormState["error"]
     /** The title of the field it is about, when the card shows the field. */
@@ -595,7 +671,12 @@ function Status(
     ? newRecordKey(draft)
     : row === undefined
       ? undefined
-      : (unreadKey ?? stateMessageKey(state.label ?? row.state))
+      : (unreadKey ??
+        (draft.state === "saving"
+          ? ACTION_TEXTS[draft.action ?? "save"]
+          : null) ??
+        stateMessageKey(state.label ?? row.state))
+  const place = useRefusalPlace(props.object, entry, refusal)
   // Причину каже смуга відмови: назва стану поруч повторила б її.
   const told =
     refusal !== undefined &&
@@ -641,10 +722,25 @@ function Status(
       { "data-hint": name },
       createElement(Text, { messageKey })
     )
+  // «Заповніть це поле» без назви поля нічого не каже: лишається загальний текст.
+  const said =
+    refusal?.code === "command.constraint" &&
+    refusalField === undefined &&
+    place === undefined
+      ? { ...refusal, kind: undefined }
+      : refusal
   return createElement(HostStatus, {
     view,
-    refusal,
-    refusalField,
+    refusal: said,
+    refusalField: refusalField ?? place,
+    refusalLead: refusalLead(refusal, draft),
+    refusalDetail:
+      refusal !== undefined && "shortage" in refusal && refusal.shortage
+        ? createElement(ShortageDetail, {
+            shortage: refusal.shortage,
+            rowScope: props.rowScope,
+          })
+        : null,
     tone,
     // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
     dataRefresh:
@@ -657,6 +753,9 @@ function Status(
       key === undefined || told
         ? null
         : createElement("span", null, createElement(Text, { messageKey: key })),
+      props.posting === undefined
+        ? null
+        : createElement(PostingNote, { entry, draft, rights: props.posting }),
       // Стан мутації старший за `stale` у назві, але факт застарілості рядка
       // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан →
       // показ → дії»).
@@ -747,6 +846,8 @@ function cardActs(
     dismiss: act(draft.dismiss),
     reread: act(draft.reread),
     acknowledge: act(draft.acknowledge),
+    post: act(draft.post, asked),
+    unpost: act(draft.unpost),
   }
 }
 
@@ -775,8 +876,28 @@ function CardBody(props: CardHostProps): ReactElement {
   const catalog = useCatalogIndex()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const card = useRow({ object, id, ...query })
-  const { state: draft, form } = useCardForm({ object, id, ...query })
-  return createElement(CardScreen, { object, id, card, draft, form })
+  const { state: draft, form } = useCardForm(
+    { object, id, ...query },
+    canBePosted(entry) ? postingColumns(entry) : undefined
+  )
+  const screen = { object, id, card, draft, form }
+  // Права питає лише документ, що проводиться: решті карток знімок не потрібен.
+  return canBePosted(entry)
+    ? createElement(DocumentScreen, screen)
+    : createElement(CardScreen, screen)
+}
+
+/** {@link CardScreen} of an object with posting: with the rights of its actions. */
+function DocumentScreen(
+  props: Parameters<typeof CardScreen>[0] & { id: string }
+): ReactElement {
+  const { object, id, draft } = props
+  const entry = useCatalogEntry(object)
+  const posting = usePostingRights(
+    object,
+    rowScopeOf(entry, id, draft.shown?.values ?? {})
+  )
+  return createElement(CardScreen, { ...props, posting })
 }
 
 /**
@@ -793,19 +914,23 @@ export function CardScreen(props: {
   scope?: ReactElement
   /** Gets the element of the card. */
   place?: RefObject<HTMLDivElement | null>
+  /** The rights of the posting, for the saved row of an object with it. */
+  posting?: PostingRights
 }): ReactElement {
-  const { object, id, card, draft, form } = props
+  const { object, id, card, draft, form, posting } = props
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const creating = isNew(draft)
+  // Ознаку й момент ховає лише той, хто каже їх рядком «Проведено».
+  const saysPosted = posting !== undefined
   const fields = useMemo(
     () =>
       // Чого створення не пише, на новому записі не показуємо: значення в
       // такого поля ще немає.
-      cardFields(entry).filter(
+      (saysPosted ? fieldsBesidePosting(entry) : cardFields(entry)).filter(
         ({ attribute }) => !creating || attribute.insert
       ),
-    [entry, creating]
+    [entry, creating, saysPosted]
   )
   const question = useExitQuestion({
     atRisk: form.atRisk,
@@ -834,7 +959,7 @@ export function CardScreen(props: {
   const refusedFields = fields.filter(
     (column) =>
       fieldErrors[column.name] !== undefined &&
-      hasEditor(column, card, draft, catalog)
+      hasEditor(column, card, draft, catalog, posting)
   )
   const atField =
     error !== undefined &&
@@ -887,6 +1012,7 @@ export function CardScreen(props: {
       "data-stage": creating ? draft.stage : undefined,
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
+    createElement(BackToList, { object }),
     createElement(
       "h1",
       { id: headingId, className: "simetra-card__heading" },
@@ -913,9 +1039,12 @@ export function CardScreen(props: {
       "div",
       { "data-region": "card-status", className: "simetra-card__bar" },
       createElement(Status, {
+        object,
         card,
         draft,
         entry,
+        rowScope,
+        posting,
         refusal: atField || refusedSections.length > 0 ? undefined : error,
         refusedSections: refusedSections.map((s) =>
           title(`catalog.${object}.${s.name}`, s.title, s.name)
@@ -934,6 +1063,7 @@ export function CardScreen(props: {
         card,
         draft,
         acts: cardActs(draft, form, asked, () => setInputLost(false)),
+        posting,
         actionsRef: actions,
       })
     ),
@@ -960,6 +1090,7 @@ export function CardScreen(props: {
               onInput,
               rowScope,
               refsReading,
+              posting,
             })
           )
         ),

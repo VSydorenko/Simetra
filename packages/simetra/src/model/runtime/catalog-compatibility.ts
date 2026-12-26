@@ -319,6 +319,7 @@ export const REGISTER_COMPATIBILITY_RULES = {
   kind: "equal",
   name: "equal",
   kindLabel: "equal",
+  title: "notJudged",
   registerType: "equal",
   scopeKind: "equal",
   fields: "registerColumns",

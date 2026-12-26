@@ -34,6 +34,8 @@ export interface PeriodPickerProps {
   /** A date is given when the field is left or on Enter, never on a key. */
   onChange(value: PeriodSelection): void
   readonly disabled?: boolean
+  /** `false` while the dates in the fields are not given out: unfinished or reversed. */
+  onReady?(ready: boolean): void
 }
 
 type Bound = "from" | "to"
@@ -131,6 +133,10 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
     if ("named" in value && resolved !== undefined)
       props.onChange({ from: resolved.from, to: resolved.to })
   }
+
+  const ready = !dates || !draft.touched
+  const { onReady } = props
+  useLayoutEffect(() => onReady?.(ready), [onReady, ready])
 
   const errorId = `${id}-error`
   const bound = (name: Bound) => {
