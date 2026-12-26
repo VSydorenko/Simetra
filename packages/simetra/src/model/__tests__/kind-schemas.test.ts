@@ -263,6 +263,24 @@ describe("catalogSchema", () => {
   })
 })
 
+describe("catalogSchema folders", () => {
+  const rulesOf = (input: Record<string, unknown>) =>
+    (
+      catalogSchema.safeParse({ kind: "Catalog", name: "Item", ...input }).error
+        ?.issues ?? []
+    ).map((i) => [(i as { params?: { rule?: string } }).params?.rule, i.path])
+
+  it.each([
+    ["role", { role: "users" }],
+    ["membership", { membership: { user: "user" } }],
+  ])("catalog.folders-incompatible with %s", (field, extra) => {
+    expect(rulesOf({ hierarchyType: "FoldersAndItems", ...extra })).toEqual([
+      ["catalog.folders-incompatible", [field]],
+    ])
+    expect(rulesOf({ hierarchyType: "ItemsOnly", ...extra })).toEqual([])
+  })
+})
+
 describe("catalogSchema storage", () => {
   const base = { kind: "Catalog", name: "Attachment" }
   const storage = { maxBytes: 1024, mediaTypes: ["image/png"] }

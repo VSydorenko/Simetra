@@ -1343,6 +1343,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : "choice порівнює два посилання на той самий об'єкт: назвіть реквізит Ref з одним ref, без allowedTypes і array, або стандартне посилання з однією ціллю (owner, parent), чи приберіть пару.",
     },
   },
+  "catalog.folders-incompatible": {
+    en: (p) =>
+      `A catalog with hierarchyType "FoldersAndItems" cannot use ${p.field}`,
+    uk: (p) =>
+      `Довідник із hierarchyType "FoldersAndItems" не може мати ${p.field}`,
+    hint: {
+      en: 'A group holds only standard attributes, while role and membership need values that a group does not have. Set hierarchyType to "ItemsOnly" or "None", or remove role or membership.',
+      uk: 'Група має лише стандартні реквізити, а role і membership вимагають значень, яких у групи немає. Задайте hierarchyType "ItemsOnly" чи "None" або приберіть role чи membership.',
+    },
+  },
   "storage.incompatible": {
     en: (p) => `A catalog with storage cannot use ${p.field}`,
     uk: (p) => `Довідник зі storage не може мати ${p.field}`,

@@ -45,6 +45,7 @@ export const SCHEMA_RULES = [
   "type.rich-text-unique",
   "type.rich-text-indexed",
   "type.rich-text-place",
+  "catalog.folders-incompatible",
   "storage.incompatible",
   "storage.media-type",
   "numbering.exclusive",
