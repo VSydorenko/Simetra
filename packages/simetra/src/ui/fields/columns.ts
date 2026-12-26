@@ -71,6 +71,17 @@ export function cardFields(
     : columnsOf(entry, () => true)
 }
 
+/** The columns of a section a form names, in its order; without names — all. */
+export function namedColumns(
+  section: CatalogEntrySection,
+  names: readonly string[] | undefined
+): FieldColumn[] {
+  const columns = cardFields(section)
+  return (
+    names?.flatMap((name) => columns.filter((c) => c.name === name)) ?? columns
+  )
+}
+
 /** A `Ref` column that points to objects of one catalog entry. */
 export const isObjectRef = (attribute: CatalogEntryAttribute): boolean =>
   attribute.type === "Ref" &&

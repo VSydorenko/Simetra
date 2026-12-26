@@ -20,7 +20,7 @@ import {
 import { AppFrame, type AppFrameProps } from "../frame/app-frame"
 import { defineFrame, type Frame } from "../frame/define"
 import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
-import { harness, memoryRouter, route } from "./support"
+import { formOf, harness, memoryRouter, route } from "./support"
 
 /*
  * Рамка над двома об'єктами фейкового сервера: `Task` скоуплений, `Org` —
@@ -78,12 +78,7 @@ export function interfaceOf(
     objects: OBJECTS_WITH_RIGHTS.map((entry) => ({
       id: entry.id,
       icon: entry.id === task.id ? "list-checks" : "building",
-      form: {
-        arrangement: "auto",
-        threshold: 1,
-        customizable: true,
-        elements: [],
-      },
+      form: formOf(entry),
       commands: [],
       elements: { attributes: [], relatedLists: [] },
     })),

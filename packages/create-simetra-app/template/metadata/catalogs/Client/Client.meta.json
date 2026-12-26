@@ -95,6 +95,10 @@
           "children": [
             {
               "type": "field",
+              "attribute": "code"
+            },
+            {
+              "type": "field",
               "attribute": "description"
             },
             {

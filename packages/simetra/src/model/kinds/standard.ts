@@ -1,6 +1,6 @@
 import type { KindAction, RightsExtentForm, StandardAction } from "./actions"
 import type { z } from "zod"
-import type { Attribute } from "../schemas/attribute"
+import { choiceConditions, type Attribute } from "../schemas/attribute"
 import type { CatalogRoleName } from "../schemas/catalog"
 import type { FkAction } from "../schemas/custom-table"
 import {
@@ -152,6 +152,10 @@ export type ReferenceRole =
   | "attribute.allowedType"
   /** `defaultValue` одиночного `Ref` на перерахування — ім'я значення. */
   | "attribute.enumDefault"
+  /** Реквізит цілі в `choice` реквізиту — ключ пари. */
+  | "choice.attribute"
+  /** Свій реквізит у `choice` реквізиту — значення пари. */
+  | "choice.from"
   | "constant.ref"
   | "constant.allowedType"
   | "constant.enumDefault"
@@ -1256,6 +1260,64 @@ export function customActionReferences(obj: {
       role: "customAction.header" as const,
     }))
   })
+}
+
+type ChoiceHolder = Pick<Attribute, "name" | "ref" | "choice">
+
+/**
+ * Обидва імена кожної пари `choice`: ключ — реквізит цілі, значення — свій
+ * реквізит. Місце в них одне, тож значення несе проміжок на весь рядок: без
+ * нього перейменування переписало б ключ замість значення. Лише ТЧ з файлу:
+ * стандартна ТЧ оголошених реквізитів не має.
+ */
+export function choiceReferences(obj: {
+  attributes: readonly ChoiceHolder[]
+  tabularSections: readonly {
+    name: string
+    attributes: readonly ChoiceHolder[]
+  }[]
+}): FoundElementReference[] {
+  const of = (
+    attributes: readonly ChoiceHolder[],
+    base: string,
+    section?: string
+  ): FoundElementReference[] => {
+    const row =
+      section === undefined
+        ? undefined
+        : new Set(attributes.map(({ name }) => name))
+    return attributes.flatMap(({ ref, choice }, index) =>
+      choiceConditions(choice, row).flatMap(({ attribute, from, header }) => {
+        const place = {
+          pointer: `${base}/attributes/${index}/choice/${attribute}`,
+          required: true as const,
+          model: true as const,
+        }
+        return [
+          {
+            ...place,
+            name: attribute,
+            // Без `ref` схема `choice` відхиляє.
+            owner: ref!,
+            role: "choice.attribute" as const,
+          },
+          {
+            ...place,
+            name: from,
+            role: "choice.from" as const,
+            span: { start: 0, end: from.length },
+            ...(section === undefined || header === true ? {} : { section }),
+          },
+        ]
+      })
+    )
+  }
+  return [
+    ...of(obj.attributes, ""),
+    ...obj.tabularSections.flatMap(({ name, attributes }, index) =>
+      of(attributes, `/tabularSections/${index}`, name)
+    ),
+  ]
 }
 
 /** Об'єкт, що несе носії прав: його реквізити й стандартні колонки виду. */

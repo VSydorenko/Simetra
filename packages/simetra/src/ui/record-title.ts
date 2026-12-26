@@ -7,25 +7,76 @@ import {
   type TargetState,
   type UseTargetsInput,
 } from "simetra/data/react"
-import type { CatalogEntry } from "simetra/model"
-import { useCatalogIndex } from "./catalog"
+import { standardAttribute, type CatalogEntry } from "simetra/model"
+import { valueText, zonedTimeOf } from "simetra/ui/model"
+import { useCatalogIndex, useTimeZone } from "./catalog"
 import { refPresentation } from "./fields"
-import { useTexts } from "./messages"
+import { useTextOptions, useTexts } from "./messages"
+
+/** The title of a row; `undefined` — the row shows no values. */
+type TitleOf = (
+  row: RowView | undefined,
+  entry: CatalogEntry
+) => string | undefined
 
 /**
- * The title of a record, one rule for the heading of its card, the bar and the
- * lists of records: its main presentation, or `unnamed` when it has none — a key
- * tells a person nothing. `undefined` — the row shows no values.
+ * The title of a record, one rule for the heading of its card, the browser tab,
+ * the bar and the lists of records: «№ 000123 від 21.12.2026» for a kind with a
+ * number and a date, else the presentation of the row. `undefined` — the row
+ * shows no values: its key would say nothing. The function is stable.
  */
-export function recordTitle(
-  row: RowView | undefined,
-  entry: CatalogEntry,
-  unnamed: string
-): string | undefined {
-  if (row === undefined || row.state === "hidden" || row.state === "removed")
-    return undefined
-  const text = refPresentation(row, entry)
-  return text === row.key ? unnamed : text
+export function useRecordTitle(): TitleOf {
+  const { message } = useTexts()
+  const options = useTextOptions()
+  const timezone = useTimeZone()
+  return useMemo(() => {
+    /** Номер і дата; `undefined` — запис зветься інакше або їх ще не прочитано. */
+    const numbered = (
+      values: Readonly<Record<string, unknown>>,
+      entry: CatalogEntry
+    ): string | undefined => {
+      const number = standardAttribute(entry, "number")
+      const date = standardAttribute(entry, "date")
+      if (
+        number === undefined ||
+        date === undefined ||
+        // Застосунок назвав записи інакше: його назва старша.
+        entry.presentation?.attribute !== number.name
+      )
+        return undefined
+      const own = values[number.name]
+      const moment = values[date.name]
+      // Час у назві зайвий: у полі він є.
+      const day =
+        zonedTimeOf(moment, timezone)?.local.split("T")[0] ??
+        moment ??
+        undefined
+      // Непрочитаного номера «Без номера» не називаємо.
+      if (own === undefined || day === undefined) return undefined
+      const text = valueText({ ...date, type: "Date" }, day, {
+        ...options,
+        timezone,
+      })
+      const digits =
+        own === null || own === ""
+          ? message("card.noNumber")
+          : `${message("card.number")} ${String(own as string | number | bigint)}`
+      return text.type === "text"
+        ? `${digits} ${message("card.dated")} ${text.text}`
+        : digits
+    }
+    return (row, entry) => {
+      if (
+        row === undefined ||
+        row.state === "hidden" ||
+        row.state === "removed"
+      )
+        return undefined
+      const text = numbered(row.values, entry) ?? refPresentation(row, entry)
+      // Ключ людині нічого не каже: запис без представлення — «Без назви».
+      return text === row.key ? message("card.unnamed") : text
+    }
+  }, [message, options, timezone])
 }
 
 /**
@@ -42,9 +93,9 @@ export type RecordTitle =
 function titleOf(
   { row, read, isStale }: TargetState,
   entry: CatalogEntry,
-  unnamed: string
+  title: TitleOf
 ): RecordTitle {
-  const text = recordTitle(row, entry, unnamed)
+  const text = title(row, entry)
   if (text !== undefined) return { state: "named", text }
   if (read === "failed" || isStale) return { state: "unreadable" }
   if (row?.state === "removed" || read === "closed")
@@ -64,8 +115,7 @@ export function useRecordTitles(
   input: readonly UseTargetsInput[]
 ): (object: string, key: string) => RecordTitle {
   const { byRef } = useCatalogIndex()
-  const { message } = useTexts()
-  const unnamed = message("card.unnamed")
+  const title = useRecordTitle()
   // Перелік міг пережити об'єкт, а ядро на невідоме ім'я кидає виняток.
   const known = input.filter(({ object }) => byRef.has(object))
   // Без скоупу: запис може бути з іншого, ніж вибраний, а рядок судить сервер.
@@ -86,9 +136,9 @@ export function useRecordTitles(
       const state = stateOf(object, key)
       return entry === undefined || state === undefined
         ? { state: "unavailable" }
-        : titleOf(state, entry, unnamed)
+        : titleOf(state, entry, title)
     }
-  }, [objects, rights, stateOf, byRef, unnamed])
+  }, [objects, rights, stateOf, byRef, title])
 }
 
 const waits = (right: CanAnswer | undefined) => right === "awaiting-snapshot"

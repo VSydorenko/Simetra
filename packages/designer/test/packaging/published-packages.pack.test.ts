@@ -649,6 +649,8 @@ describe("simetra/data", () => {
       "@base-ui/react/popover",
       "@base-ui/react/dialog",
       "@base-ui/react/alert-dialog",
+      "@base-ui/react/menu",
+      "@base-ui/react/tabs",
       // Межа ярусів дозволяє T5 імпортувати вниз; T0 залежить лише від `zod`,
       // а план вимагає кодек T0 (каталог клієнта) у хостах.
       "simetra/model",
