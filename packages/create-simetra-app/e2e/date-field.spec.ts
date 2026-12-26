@@ -73,11 +73,11 @@ test("one stop of Tab in a line; the calendar in a line and over the filter clos
   try {
     await page.locator('[data-do="addLine"]').click()
     const line = page.locator("[data-line-key]").first()
-    const day = line.locator('[data-field="deliverOn"]')
+    const day = line.locator('input[data-field="deliverOn"]')
     const height = async (of: string) =>
       (await line.locator(of).boundingBox())!.height
-    expect(await height('[data-field="deliverOn"]')).toBe(
-      await height('[data-field="note"]')
+    expect(await height('input[data-field="deliverOn"]')).toBe(
+      await height('input[data-field="note"]')
     )
     await day.focus()
     await page.keyboard.type("20261205")
@@ -86,7 +86,7 @@ test("one stop of Tab in a line; the calendar in a line and over the filter clos
     await page.keyboard.press("Escape")
     await expect(day).toBeFocused()
     await page.keyboard.press("Tab")
-    await expect(line.locator('[data-field="note"]')).toBeFocused()
+    await expect(line.locator('input[data-field="note"]')).toBeFocused()
     await expect(day).toHaveValue("2026-12-05")
 
     await page.goto(`${app.origin}/orders`)
