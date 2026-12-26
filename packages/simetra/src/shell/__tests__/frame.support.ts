@@ -36,6 +36,12 @@ export const OBJECTS_WITH_RIGHTS: CatalogEntry[] = [
     ...task,
     title: { en: "Tasks" },
     presentation: { attribute: "title" },
+    // Без ТЧ: та сама читає шапку без `include` і сховала б зайвий вигляд.
+    tabularSections: [],
+    // Посилання серед полів картки: вона читає його ціль разом із шапкою.
+    attributes: task.attributes.map((one) =>
+      one.name === "org" ? { ...one, service: undefined } : one
+    ),
     rights: catalogRights(),
   },
   { ...org, title: { en: "Companies" }, rights: catalogRights() },

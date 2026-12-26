@@ -9,6 +9,8 @@ import {
   settle,
   task,
 } from "../../data/store/__tests__/core-support"
+import { runtimeHandleOf } from "../../data/runtime/handle"
+import { inspectCore } from "../../data/store/core"
 import {
   answer as pressAnswer,
   askedQuestion,
@@ -224,17 +226,17 @@ describe("the place and the current item", () => {
     const o = await framed({ initial: `/tasks/${key(1)}` })
     const here = () => o.one(".simetra-frame-bar__here")?.textContent
     expect(here()).toBe("t1")
-    // Смуга читає вигляд самої картки: без рамки частин стільки ж.
+    // Смуга читає вигляд самої картки: без рамки їх стільки ж.
     const alone = await framed({
       initial: `/tasks/${key(1)}`,
       frame: (_, page) => page,
     })
-    const reads = (made: typeof o) =>
-      made.fake.requestParts
-        .flat()
-        .filter((part) => JSON.stringify(part).includes(key(1))).length
-    expect(reads(alone)).toBeGreaterThan(0)
-    expect(reads(o)).toBe(reads(alone))
+    const views = (made: typeof o) =>
+      inspectCore(runtimeHandleOf(made.runtime).core)
+        .sync()
+        .filter((s) => s.target.kind === "view").length
+    expect(views(alone)).toBeGreaterThan(0)
+    expect(views(o)).toBe(views(alone))
     await act(() => o.events.accessLost())
     expect(o.one('[data-region="frame-bar"]')!.textContent).not.toContain("t1")
   })
