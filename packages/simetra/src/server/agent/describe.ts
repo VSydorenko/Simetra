@@ -20,6 +20,12 @@ export interface AgentColumnDescription {
   ref?: MetadataRef
   /** The targets of a polymorphic `Ref` (`allowedTypes`). */
   allowedTypes?: MetadataRef[]
+}
+
+/** An attribute in a description: what an agent needs to build a query and values. */
+export interface AgentAttributeDescription extends AgentColumnDescription {
+  required: boolean
+  maxLength?: number
   /**
    * The condition on the target of `ref`: `attribute` of the target equals the
    * own `from`, otherwise the write is refused `choice.mismatch`. `header` —
@@ -27,12 +33,6 @@ export interface AgentColumnDescription {
    * empty `from` sets no condition.
    */
   choice?: RuntimeAttribute["choice"]
-}
-
-/** An attribute in a description: what an agent needs to build a query and values. */
-export interface AgentAttributeDescription extends AgentColumnDescription {
-  required: boolean
-  maxLength?: number
   /** May be set on create / on update. */
   insert: boolean
   update: boolean
@@ -135,7 +135,6 @@ function columnOf(
     ...(a.pair === undefined
       ? {}
       : { allowedTypes: a.pair.targets.map((t) => t.object) }),
-    ...(a.choice === undefined ? {} : { choice: a.choice }),
   }
 }
 
@@ -152,6 +151,7 @@ function attributeOf(
     ...columnOf(catalog, a),
     required: a.required,
     ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
+    ...(a.choice === undefined ? {} : { choice: a.choice }),
     insert: a.insert,
     update: a.update,
     ...(a.generated === undefined ? {} : { generated: a.generated }),
