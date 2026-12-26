@@ -1580,7 +1580,7 @@ describe("entityNewRoute", () => {
       expect(offered()).toEqual(["Alpha", ...ACTIONS])
       await o.save()
       expect(o.creates()).toBe(1)
-      expect(offered().filter((one) => ACTIONS.includes(one!))).toEqual([])
+      expect(offered()).toEqual(["Alpha"])
       // Рядків ТЧ до прочитаного запису не правлять: лишається поле шапки.
       expect(await o.lists()).toEqual([["Alpha"]])
       o.wire.hold = false
@@ -1657,6 +1657,25 @@ describe("entityNewRoute", () => {
       await flush()
       await flush()
       expect(o.at().pathname).toMatch(/^\/tasks\/[0-9a-f-]{36}$/)
+      o.history.destroy()
+    })
+
+    it("offers no window while the fate of the next save is unknown", async () => {
+      const o = await creating()
+      o.wire.hold = true
+      await o.save()
+      fireEvent.change(o.title(), { target: { value: "second" } })
+      o.wire.hold = false
+      await act(async () => o.wire.release())
+      await flush()
+      await flush()
+      expect((await o.lists())[0]).toEqual(["Alpha", ...ACTIONS])
+      o.fake.afterWrite = "unknown"
+      o.fake.hold = (read) => read.object === TASK
+      await o.save()
+      expect(o.at().pathname).toBe("/tasks/new")
+      expect(o.container.querySelector('[data-state="unknown"]')).not.toBeNull()
+      expect((await o.lists())[0]).toEqual(["Alpha"])
       o.history.destroy()
     })
   })

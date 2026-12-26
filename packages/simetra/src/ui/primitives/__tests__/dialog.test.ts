@@ -177,6 +177,7 @@ describe("Question", () => {
     expect(onClose).toHaveBeenCalledOnce()
     expect(askedQuestion()).not.toBeNull()
     pressMouse(screen.getByText("Leave"), 2)
+    expect(askedQuestion()).not.toBeNull()
     expect(
       fireEvent.keyDown(screen.getByText("Stay"), {
         key: "Enter",

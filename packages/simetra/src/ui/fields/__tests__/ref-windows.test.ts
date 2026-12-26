@@ -983,6 +983,7 @@ describe("«Назад» із відкритими вікнами", () => {
     pressMouse(leave())
     expect(asked()).toBe(OF_DOCUMENT)
     pressMouse(leave(), 2)
+    expect(asked()).toBe(OF_DOCUMENT)
     for (const label of [en["exit.stay"], en["exit.leave"]])
       expect(
         fireEvent.keyDown(button(askedQuestion()!, label), {
