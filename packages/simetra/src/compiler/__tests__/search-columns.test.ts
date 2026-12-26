@@ -228,6 +228,40 @@ describe("search fields: normalized column and prefix index", () => {
     expect(prefixIndexes(table)).toEqual(["title_search text_pattern_ops"])
   })
 
+  // Тека, яку introspect записав до режиму: колонки в неї вже не мало б бути,
+  // але UNIQUE автора над нею в базі є, і модель ремонту не сміє його губити.
+  it("under contains the repair model keeps the column an author's key stands on", async () => {
+    const log = (uniques: object[]) =>
+      metaFiles({
+        "project.meta.json": project(),
+        [LOG]: customTable("Log", {
+          columns: [
+            {
+              ...{ id: uuid(1), name: "id", physicalName: "id" },
+              ...{ type: "UUID", notNull: true },
+            },
+            { id: uuid(2), name: "title", physicalName: "title", type: "Text" },
+          ],
+          primaryKey: { columns: ["id"] },
+          uniques,
+          search: { fields: ["title"] },
+        }),
+      })
+    const broken = await compile(
+      log([{ name: "log_title_key", columns: ["titleSearch"] }]),
+      { repair: true }
+    )
+    expect(
+      broken.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => d.code)
+    ).toEqual(["customTable.index-derived-column"])
+    const columns = (model: CompiledModel) =>
+      searchColumns(tableOf(model, "log")).map((c) => c.name)
+    expect(columns(broken.model!)).toEqual(["title_search"])
+    expect(columns((await compile(log([]))).model!)).toEqual([])
+  })
+
   it("a CustomTable without declared fields has no search column", async () => {
     const table = tableOf(
       await modelOf({
