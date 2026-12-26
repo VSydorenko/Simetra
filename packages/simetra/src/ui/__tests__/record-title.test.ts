@@ -4,15 +4,15 @@ import { createElement } from "react"
 import { afterEach, expect, it } from "vitest"
 import type { CatalogEntry } from "simetra/model"
 import type { ShownRow } from "simetra/ui/model"
-import { testCatalog } from "../../../data/store/testing/test-runtime"
+import { testCatalog } from "../../data/store/testing/test-runtime"
 import {
   OBJECT_ID,
   catalogEntry,
   catalogEntryAttribute,
-} from "../../../model/runtime/__tests__/entries"
-import { standardElementId } from "../../../model/schemas"
-import { CatalogProvider } from "../../catalog"
-import { useRecordName } from "../record-heading"
+} from "../../model/runtime/__tests__/entries"
+import { standardElementId } from "../../model/schemas"
+import { CatalogProvider } from "../catalog"
+import { useRecordTitle } from "../record-title"
 
 afterEach(cleanup)
 
@@ -35,14 +35,15 @@ const titled = { ...document, presentation: { attribute: "title" } }
 
 const named = (
   entry: CatalogEntry,
-  values: Record<string, unknown> | undefined
+  values: Record<string, unknown> | undefined,
+  state = "synced"
 ) => {
   const shown =
     values === undefined
       ? undefined
-      : ({ key: "k", state: "synced", values } as unknown as ShownRow)
+      : ({ key: "k", state, values } as unknown as ShownRow)
   function Name() {
-    return useRecordName(entry, shown) ?? "—"
+    return useRecordTitle()(shown, entry) ?? "—"
   }
   const catalog = { ...testCatalog([entry]), timezone: "Europe/Kyiv" }
   return render(
@@ -77,4 +78,12 @@ it.each<[string, CatalogEntry, Record<string, unknown> | undefined, string]>([
   ["рядок не показано", document, undefined, "—"],
 ])("%s", (_, entry, values, expected) => {
   expect(named(entry, values)).toBe(expected)
+})
+
+it.each([
+  ["pending", "Bolt"],
+  ["hidden", "—"],
+  ["removed", "—"],
+])("a %s row: %s", (state, expected) => {
+  expect(named(catalogObject, { title: "Bolt" }, state)).toBe(expected)
 })

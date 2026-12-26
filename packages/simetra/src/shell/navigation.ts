@@ -1,4 +1,5 @@
 import type { AnyRouter, RouterHistory } from "@tanstack/react-router"
+import { useRouterState } from "@tanstack/react-router"
 import { useEffect } from "react"
 import type { ExitGuard, NavigationAdapter, ProceedExit } from "simetra/ui"
 
@@ -65,8 +66,21 @@ export function recordOver(state: object, object: string): string | undefined {
     : undefined
 }
 
+/**
+ * Одна форма шляху: адресу роутер тримає розкодованою, а шлях маршруту — ні, і
+ * параметр не латинкою чи з пропуском робив би з однієї сторінки дві.
+ */
+function plainPath(path: string): string {
+  const trimmed = path.replace(/\/+$/, "")
+  try {
+    return decodeURI(trimmed)
+  } catch {
+    return trimmed
+  }
+}
+
 export const isSamePath = (a: string, b: string) =>
-  a.replace(/\/+$/, "") === b.replace(/\/+$/, "")
+  plainPath(a) === plainPath(b)
 
 function listBehind(router: AnyRouter, object: string): ListBehind {
   // `latestLocation` і маршрут за її шляхом: `state.matches` під час переходу ще
@@ -212,5 +226,23 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
       }
       ask()
     },
+    useLeaving: () =>
+      useRouterState({ router, select: isLeaving } as never) as boolean,
   }
+}
+
+/** Чи вантажиться сторінка з іншим шляхом, доки на екрані ще ця. */
+function isLeaving({
+  status,
+  location,
+  matches,
+}: Pick<AnyRouter["state"], "status" | "location" | "matches">): boolean {
+  // Показану сторінку каже `matches`: `resolvedLocation` роутер міняє вже після
+  // її кадру, тож нова картка народжувалася б без введення й без фокуса.
+  const shown = matches.at(-1)?.pathname
+  return (
+    status === "pending" &&
+    shown !== undefined &&
+    !isSamePath(location.pathname, shown)
+  )
 }

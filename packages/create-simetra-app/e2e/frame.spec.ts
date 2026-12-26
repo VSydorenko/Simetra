@@ -5,6 +5,7 @@ import type { Browser, Page } from "@playwright/test"
 import {
   contextWithCookie,
   freshSession,
+  holdDataFn,
   menuLink,
   watchSignOut,
 } from "./browser"
@@ -81,6 +82,36 @@ const sideways = (page: Page) =>
     const root = document.documentElement
     return root.scrollWidth - root.clientWidth
   })
+
+test("a reload of a card: the bar of the server HTML names the record, and hydration keeps it", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    await page.locator("[data-row-key]").first().click()
+    const heading = page.locator(".simetra-card__name")
+    await expect(heading).not.toBeEmpty()
+    const name = await heading.innerText()
+    const response = await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    const raw = await page.evaluate(
+      (html) =>
+        new DOMParser()
+          .parseFromString(html, "text/html")
+          .querySelector("[data-region=frame-bar]")?.textContent,
+      await response!.text()
+    )
+    expect(raw).toContain(name)
+    expect(
+      await page
+        .locator("[data-region=frame-bar]")
+        .evaluate((b) => b.textContent)
+    ).toBe(raw)
+  } finally {
+    await context.close()
+  }
+})
 
 test("at 390 px the menu slides in and closes by Esc, a press outside and a link", async ({
   app,
@@ -172,6 +203,63 @@ test("sign-out with an unsaved edit asks first; staying keeps the session and th
   }
 })
 
+test("a slow move: the menu is already on the new item, the card takes no typing; «Back» returns it alive", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    await page.locator("[data-row-key]").first().click()
+    const card = page.locator("[data-region=card]")
+    const field = card.locator('input[data-field="description"]')
+    await expect(field).toBeEditable()
+    const value = await field.inputValue()
+    expect(value).not.toBe("")
+    // Той самий вузол: перемонтована картка мітки не має
+    await field.evaluate((node) => node.setAttribute("data-probe", ""))
+    const address = page.url()
+    await page.waitForLoadState("networkidle")
+
+    let release = () => {}
+    const released = new Promise<void>((go) => (release = go))
+    await holdDataFn(page, app, () => released)
+    await field.focus()
+    await menuLink(page, "Products").click()
+    await expect(page).toHaveURL(`${app.origin}/products`)
+    await expect(menuLink(page, "Products")).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+    await expect(menuLink(page, "Clients")).not.toHaveAttribute(
+      "aria-current",
+      /.*/
+    )
+    await expect(card.locator("[inert] [data-probe]")).toHaveCount(1)
+    // Натиск у поле й набір: ні фокуса, ні літер
+    const box = (await field.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.keyboard.type("lost")
+    await expect(field).toHaveValue(value)
+
+    await page.goBack()
+    await expect(page).toHaveURL(address)
+    await expect(inert(page)).toHaveCount(0)
+    await expect(card.locator("[data-probe]")).toHaveValue(value)
+    await field.press("End")
+    await page.keyboard.type(" kept")
+    await expect(field).toHaveValue(`${value} kept`)
+
+    release()
+    await page.waitForLoadState("networkidle")
+    await expect(card.locator("[data-probe]")).toHaveValue(`${value} kept`)
+    expect(errors).toEqual([])
+  } finally {
+    await context.close()
+  }
+})
+
 for (const viewport of [DESKTOP, PHONE])
   test(`a list in the frame has one scroll at ${viewport.width} px`, async ({
     app,
@@ -206,16 +294,29 @@ test("at 390 px a long title does not widen the page, and the application notice
   const { context, page } = await opened(app, browser, "/clients/new", PHONE)
   try {
     const place = page.locator('[data-region=frame-bar] [data-place="list"]')
-    // Назви прикладу короткі, тож довгу ставимо самі
+    const here = page.locator(
+      "[data-region=frame-bar] .simetra-frame-bar__here"
+    )
+    // Назви прикладу короткі, тож довгу ставимо самі. Спершу — назву запису:
+    // дорога до списку поруч із нею лишається цілою
+    const record = await here.evaluate((node) => {
+      const before = node.textContent
+      node.textContent = "Replace the pump in the north building before winter"
+      return before
+    })
+    expect(await sideways(page)).toBe(0)
+    expect(
+      await place.evaluate((node) => node.scrollWidth - node.clientWidth)
+    ).toBe(0)
+    await here.evaluate((node, text) => {
+      node.textContent = text
+    }, record)
     await place.evaluate((node) => {
       node.textContent =
         "Requests for reimbursement of travel expenses of employees"
     })
     expect(await sideways(page)).toBe(0)
     // Місце, де людина зараз, стискається останнім
-    const here = page.locator(
-      "[data-region=frame-bar] .simetra-frame-bar__here"
-    )
     expect(
       await here.evaluate((node) => node.scrollWidth - node.clientWidth)
     ).toBe(0)

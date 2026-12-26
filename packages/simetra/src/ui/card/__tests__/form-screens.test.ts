@@ -140,6 +140,7 @@ const overHost =
                 newCard: () => undefined,
                 useExitGuard: () => {},
                 leave: (proceed: () => void) => proceed(),
+                useLeaving: () => false,
               },
             },
             createElement(
