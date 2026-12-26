@@ -77,6 +77,7 @@ import type {
   Values,
   WritePolicy,
   Writer,
+  WrittenVersions,
 } from "./types"
 import type { RereadOutcome } from "./sync/flight"
 import type { rereadKey } from "./writer"
@@ -396,7 +397,10 @@ interface Attempt {
  * rule of `rows` are added there, once for every path.
  */
 type Settle =
-  | Omit<Extract<MutationResult, { ok: true }>, "key" | "versionEpoch">
+  | ({
+      readonly ok: true
+      readonly rows: Extract<MutationResult, { ok: true }>["rows"]
+    } & WrittenVersions)
   | Extract<MutationResult, { ok: false }>
 
 /** The state a refusal leaves in the journal. */
@@ -412,9 +416,9 @@ type Outcome =
   | {
       readonly kind: "ok"
       readonly rows: Extract<Settle, { ok: true }>["rows"]
-      readonly writtenVersions: Extract<Settle, { ok: true }>["writtenVersions"]
       /** The values of the row the own write confirmed: they wait to be judged. */
       readonly confirmed?: Values | undefined
+      readonly written: WrittenVersions
     }
   | {
       readonly kind: "refused"
@@ -1020,15 +1024,9 @@ export function createOverlay(deps: {
         attempt.result = Object.freeze(
           result.ok
             ? {
-                ok: true,
+                ...result,
                 key: attempt.key,
                 rows: result.rows.map((row) => shownRow(object, row)),
-                writtenVersions: result.writtenVersions,
-                // Епоха без номера — не пара: невідомі вони лише разом.
-                versionEpoch:
-                  result.writtenVersions.at(-1) === undefined
-                    ? undefined
-                    : attempt.written?.epoch,
               }
             : result
         )
@@ -1094,17 +1092,20 @@ export function createOverlay(deps: {
       what`${action} on ${object} was erased before it started`
     )
 
-  /**
-   * The `writtenVersions` of a committed attempt, per operation: `undefined`
-   * where the server gave none or answered in another epoch than the current
-   * one — its version compares with no row of the session.
-   */
-  // Епоху судить мить осідання: перед ним може стояти перечитування.
-  const writtenBy = ({ written }: Attempt): readonly (number | undefined)[] => {
-    const proves = epochProves(written?.epoch, session.versions.current())
-    return (written?.after ?? [null]).map((after) =>
-      proves ? (after ?? undefined) : undefined
-    )
+  /** What a committed attempt left on its row, see {@link WrittenVersions}. */
+  // Епоху судить мить осідання: перед ним може стояти перечитування. Сесія ще
+  // без епохи суперечити відповіді не може, а пара порівнюється лише зі своєю
+  // епохою. Епохою сесії вона не стає: її дає читання (`Session.acceptEpoch`).
+  function writtenBy({ written }: Attempt): WrittenVersions {
+    const after = written?.after ?? [null]
+    const epoch = written?.epoch
+    const current = session.versions.current()
+    const known = after.filter((version) => version !== null)
+    return epoch === undefined ||
+      known.length < after.length ||
+      (current !== null && epoch !== current)
+      ? { writtenVersions: after.map(() => undefined), versionEpoch: undefined }
+      : { writtenVersions: known, versionEpoch: epoch }
   }
 
   /**
@@ -1134,7 +1135,7 @@ export function createOverlay(deps: {
           ? {
               ok: true,
               rows: lastRow(attempt),
-              writtenVersions: writtenBy(attempt),
+              ...writtenBy(attempt),
             }
           : {
               ok: false,
@@ -1356,7 +1357,9 @@ export function createOverlay(deps: {
    * that shows the server a value its author has not seen.
    */
   function moveVersions(entry: JournalEntry, attempt: Attempt) {
-    const after = writtenBy(attempt).at(-1)
+    // Без епохи сесії невідомо, над якою версією зроблено позначку в черзі.
+    if (!epochProves(attempt.written?.epoch, session.versions.current())) return
+    const after = writtenBy(attempt).writtenVersions.at(-1)
     if (after === undefined) return
     let newer = false
     for (const next of queueOf(entry.object, entry.key)?.entries ?? []) {
@@ -1432,7 +1435,7 @@ export function createOverlay(deps: {
         attempt.resolve({
           ok: true,
           rows: outcome.rows,
-          writtenVersions: outcome.writtenVersions,
+          ...outcome.written,
         })
         // Після `leave` черга вже може не мати записів, та в індексі вона
         // лишається: її тримає спроба (`busy`), доки місце не викличе
@@ -1841,7 +1844,7 @@ export function createOverlay(deps: {
         settle(entry, attempt, {
           kind: "ok",
           rows: shown === undefined ? lastRow(attempt) : rows,
-          writtenVersions: writtenBy(attempt),
+          written: writtenBy(attempt),
         })
         release(entry, attempt)
       }, tokenOf(attempt))
@@ -1862,7 +1865,7 @@ export function createOverlay(deps: {
       settle(entry, attempt, {
         kind: "ok",
         rows: lastRow(attempt),
-        writtenVersions: writtenBy(attempt),
+        written: writtenBy(attempt),
       })
       release(entry, attempt)
     }
@@ -1901,7 +1904,7 @@ export function createOverlay(deps: {
         settle(entry, attempt, {
           kind: "ok",
           rows: marked(entry, attempt) ? lastRow(attempt) : rows,
-          writtenVersions: writtenBy(attempt),
+          written: writtenBy(attempt),
           confirmed: row.values,
         })
         release(entry, attempt)
@@ -1915,7 +1918,7 @@ export function createOverlay(deps: {
           settle(entry, attempt, {
             kind: "ok",
             rows: marked(entry, attempt) ? lastRow(attempt) : rows,
-            writtenVersions: writtenBy(attempt),
+            written: writtenBy(attempt),
           })
           release(entry, attempt)
         }, tokenOf(attempt))
@@ -1959,7 +1962,7 @@ export function createOverlay(deps: {
         settle(entry, attempt, {
           kind: "ok",
           rows: lastRow(attempt, row),
-          writtenVersions: writtenBy(attempt),
+          written: writtenBy(attempt),
           // Рядок перечитування підтверджує власний запис так само, як рядок
           // `run` (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): суд — по спорожнінні черги.
           confirmed: row?.values,
