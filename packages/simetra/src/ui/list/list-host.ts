@@ -232,7 +232,8 @@ export interface ListRowProps {
   catalog: CatalogIndex
   /** The targets of the view are not read yet: see `useRefsReading`. */
   refsReading?: boolean
-  onOpen(key: string): void
+  /** `page` — the gesture asks for the page: `Ctrl` or `Cmd` was held. */
+  onOpen(key: string, page: boolean): void
   /** «Remove» of a `removed` row. */
   onRemove(): void
   /** The client is incompatible (`isStale` of the view): the panel says so. */
@@ -300,7 +301,8 @@ export function ListRow(props: ListRowProps): ReactElement {
       })
     )
   }
-  const open = () => props.onOpen(row.key)
+  const open = (event: { ctrlKey: boolean; metaKey: boolean }) =>
+    props.onOpen(row.key, event.ctrlKey || event.metaKey)
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
@@ -321,7 +323,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       "data-marked": marked ? "" : undefined,
       onClick: open,
       onKeyDown: (event: KeyboardEvent) => {
-        if (event.key === "Enter") open()
+        if (event.key === "Enter") open(event)
       },
     },
     ...props.columns.map((column) => {
@@ -606,7 +608,10 @@ function ListScreen(
   )
 
   const openCard = useCallback(
-    (key: string) => navigation.openCard(object, key),
+    (key: string, page: boolean) =>
+      page
+        ? navigation.openCard(object, key, { page })
+        : navigation.openCard(object, key),
     [navigation, object]
   )
   // Виняток безпеки закриває рядки сам, а не лише покладається на порожній
