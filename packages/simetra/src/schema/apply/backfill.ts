@@ -35,6 +35,7 @@ import {
   notNullColumns,
   notNullViolation,
   nullDatum,
+  folderStructureRows,
   type FolderCheck,
   type FolderColumn,
   type FolderFillCount,
@@ -582,8 +583,10 @@ function folderRefusal(
     keys: found.keys.join(", "),
     ...(folder === undefined ? {} : { folder: quoteIdent(folder) }),
     ...(detail === undefined ? {} : { detail }),
+    ...(structure ? { show: folderStructureRows(check) } : {}),
     ...(check.count === "folderValues"
       ? {
+          show: `SELECT ${[check.key, ...columns].map(quoteIdent).join(", ")} FROM ${qualified(check.table)} WHERE ${quoteIdent(folder!)}`,
           clear: `UPDATE ${qualified(check.table)} SET ${columns
             .map((c) => `${quoteIdent(c)} = NULL`)
             .join(", ")} WHERE ${quoteIdent(folder!)}`,

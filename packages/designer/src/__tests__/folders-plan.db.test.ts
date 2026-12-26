@@ -83,6 +83,7 @@ describe("a base of the previous platform version", () => {
           folder: "is_folder",
           detail: "notNull",
           clear,
+          show: "SELECT id, note FROM app.item WHERE is_folder",
         },
       ])
       expect(await rows(url)).toEqual(before)
@@ -172,6 +173,7 @@ describe("a base of the previous platform version", () => {
           column: "parent_id",
           rows: 1,
           keys: I2,
+          show: "SELECT t.* FROM app.item AS t JOIN app.item AS o ON o.id = t.parent_id WHERE NOT false",
         },
       ])
 
@@ -195,7 +197,8 @@ describe("a base of the previous platform version", () => {
       await addRow(url, I1, false, {}, F1)
       await addRow(url, I2, false, {}, I1)
       await query(url, lines([F1, 1], [F1, 2], [I1, 1]))
-      expect(errorsOf(await planOn(url, wanted))).toMatchObject([
+      const refused = errorsOf(await planOn(url, wanted))
+      expect(refused).toMatchObject([
         {
           code: "plan.folder-item-parent",
           rows: 1,
@@ -209,6 +212,13 @@ describe("a base of the previous platform version", () => {
           rows: 2,
           keys: F1,
         },
+      ])
+      // Запит із відмови показує рівно ті рядки, які вона рахує
+      const shown = refused.map((r) => String((r as { show?: unknown }).show))
+      expect(await query(url, shown[0]!)).toMatchObject([{ id: I2 }])
+      expect(await query(url, shown[1]!)).toMatchObject([
+        { parent_id: F1 },
+        { parent_id: F1 },
       ])
       await query(
         url,

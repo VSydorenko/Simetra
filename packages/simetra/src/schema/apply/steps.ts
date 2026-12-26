@@ -197,6 +197,21 @@ export const FOLDER_KEY_LIMIT = 5
 const relation = (t: TableName): string =>
   `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`
 
+/** Рядки `t`, які порушують правило батька чи рядків ТЧ. */
+const folderStructureFrom = (
+  c: Extract<FolderCheck, { owner: unknown }>
+): string => {
+  const { owner } = c
+  const folder =
+    owner.folder === undefined ? "false" : `o.${quoteIdent(owner.folder)}`
+  return `FROM ${relation(c.table)} AS t JOIN ${relation(owner.table)} AS o ON o.${quoteIdent(owner.key)} = t.${quoteIdent(c.column)} WHERE ${c.count === "itemParent" ? `NOT ${folder}` : folder}`
+}
+
+/** Запит, яким людина побачить усі рядки з відмови, а не лише перші ключі. */
+export const folderStructureRows = (
+  c: Extract<FolderCheck, { owner: unknown }>
+): string => `SELECT t.* ${folderStructureFrom(c)}`
+
 /**
  * Підрахунок порушень правила групи: кількість `n` і ключі перших рядків
  * `keys`. Вираз `CHECK` читає рядок з уже поставленими значеннями плану, тож
@@ -220,10 +235,7 @@ export function folderCheckSql(c: FolderCheck): string {
       ...columns,
     ].join(", ")} FROM ${relation(c.table)}) AS r WHERE ${c.where}`
   } else {
-    const { owner } = c
-    const folder =
-      owner.folder === undefined ? "false" : `o.${quoteIdent(owner.folder)}`
-    rows = `SELECT t.${quoteIdent(c.key)}::pg_catalog.text AS simetra_key FROM ${relation(c.table)} AS t JOIN ${relation(owner.table)} AS o ON o.${quoteIdent(owner.key)} = t.${quoteIdent(c.column)} WHERE ${c.count === "itemParent" ? `NOT ${folder}` : folder}`
+    rows = `SELECT t.${quoteIdent(c.key)}::pg_catalog.text AS simetra_key ${folderStructureFrom(c)}`
   }
   return `WITH violations AS (${rows}) SELECT (SELECT pg_catalog.count(*) FROM violations) AS n, ARRAY(SELECT DISTINCT simetra_key FROM violations ORDER BY simetra_key LIMIT ${FOLDER_KEY_LIMIT}) AS keys`
 }

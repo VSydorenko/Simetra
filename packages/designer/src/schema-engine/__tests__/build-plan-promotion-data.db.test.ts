@@ -582,6 +582,7 @@ describe.concurrent("buildPlan", () => {
             folder: "is_group",
             detail: "promotion",
             clear: "UPDATE app.items SET code = NULL WHERE is_group",
+            show: "SELECT id, code FROM app.items WHERE is_group",
           },
         ])
         const artifact = planned(

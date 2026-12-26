@@ -7520,16 +7520,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: (p) =>
         p.detail === "promotion"
-          ? `No plan was written and no row was changed. In this order: 1) clear the attribute in the folders of the adopted table: ${p.clear}; if the attribute is filled by a data step of the promotion, make the step give NULL for a folder; 2) plan again.`
+          ? `No plan was written and no row was changed. In this order: 1) clear the attribute in the folders of the adopted table: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; if the attribute is filled by a data step of the promotion, make the step give NULL for a folder; 2) plan again.`
           : p.detail === "notNull"
-            ? `No plan was written and no row was changed. The column is still NOT NULL, so a folder cannot be cleared yet. In this order: 1) stay on the previous platform version, or put it back; 2) remove required from the attribute, plan and apply: the plan asks for a permission to drop NOT NULL; 3) clear the attribute in the folders: ${p.clear}; 4) put required back in the metadata file; 5) update the platform, plan and apply.`
-            : `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) clear the attribute in the folders: ${p.clear}; 3) update the platform, plan and apply.`,
+            ? `No plan was written and no row was changed. The column is still NOT NULL, so a folder cannot be cleared yet. In this order: 1) stay on the previous platform version, or put it back; 2) remove required from the attribute, plan and apply: the plan asks for a permission to drop NOT NULL; 3) clear the attribute in the folders: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; 4) put required back in the metadata file, but do not apply it on the previous version; 5) update the platform, plan and apply: the new version requires the attribute of items only.`
+            : `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) clear the attribute in the folders: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; 3) update the platform, plan and apply.`,
       uk: (p) =>
         p.detail === "promotion"
-          ? `План не записано, жодного рядка не змінено. По порядку: 1) очистіть реквізит у групах прийнятої таблиці: ${p.clear}; якщо реквізит заповнює крок даних промоції, нехай крок дає групі NULL; 2) сплануйте знову.`
+          ? `План не записано, жодного рядка не змінено. По порядку: 1) очистіть реквізит у групах прийнятої таблиці: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; якщо реквізит заповнює крок даних промоції, нехай крок дає групі NULL; 2) сплануйте знову.`
           : p.detail === "notNull"
-            ? `План не записано, жодного рядка не змінено. Колонка ще NOT NULL, тож очистити групу поки не можна. По порядку: 1) лишіть попередню версію платформи або поверніть її; 2) зніміть required з реквізиту, сплануйте й застосуйте: план попросить дозвіл на зняття NOT NULL; 3) очистіть реквізит у групах: ${p.clear}; 4) поверніть required у файл метаданих; 5) оновіть платформу, сплануйте й застосуйте.`
-            : `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) очистіть реквізит у групах: ${p.clear}; 3) оновіть платформу, сплануйте й застосуйте.`,
+            ? `План не записано, жодного рядка не змінено. Колонка ще NOT NULL, тож очистити групу поки не можна. По порядку: 1) лишіть попередню версію платформи або поверніть її; 2) зніміть required з реквізиту, сплануйте й застосуйте: план попросить дозвіл на зняття NOT NULL; 3) очистіть реквізит у групах: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 4) поверніть required у файл метаданих, але попередньою версією не застосовуйте; 5) оновіть платформу, сплануйте й застосуйте: нова версія вимагає реквізиту лише в елементів.`
+            : `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) очистіть реквізит у групах: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
     },
   },
   "plan.folder-item-empty": {
@@ -7564,12 +7564,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: (p) =>
         p.folder === undefined
-          ? `No plan was written and no row was changed. The database has no folders yet. In this order: 1) save the current tree if you need it, then clear the parents: UPDATE ${p.table} SET ${p.column} = NULL; 2) plan and apply the change to "FoldersAndItems"; 3) create the folders; 4) move the items into them.`
-          : "No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) in each of these rows choose a folder as the parent, or clear the parent; 3) update the platform, plan and apply.",
+          ? `No plan was written and no row was changed. The database has no folders yet. In this order: 1) save the current tree if you need it, then clear all parents: UPDATE ${p.table} SET ${p.column} = NULL; 2) plan and apply the change to "FoldersAndItems"; 3) create the folders; 4) move the items into them.`
+          : "No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) in each of these rows choose a folder as the parent, or clear the parent; all the rows: ${p.show}; 3) update the platform, plan and apply.",
       uk: (p) =>
         p.folder === undefined
-          ? `План не записано, жодного рядка не змінено. Груп у базі ще немає. По порядку: 1) збережіть теперішнє дерево, якщо воно потрібне, і приберіть батьків: UPDATE ${p.table} SET ${p.column} = NULL; 2) сплануйте й застосуйте перехід на "FoldersAndItems"; 3) створіть групи; 4) перенесіть у них елементи.`
-          : "План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) у кожному з цих рядків виберіть батьком групу або приберіть батька; 3) оновіть платформу, сплануйте й застосуйте.",
+          ? `План не записано, жодного рядка не змінено. Груп у базі ще немає. По порядку: 1) збережіть теперішнє дерево, якщо воно потрібне, і приберіть усіх батьків: UPDATE ${p.table} SET ${p.column} = NULL; 2) сплануйте й застосуйте перехід на "FoldersAndItems"; 3) створіть групи; 4) перенесіть у них елементи.`
+          : "План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) у кожному з цих рядків виберіть батьком групу або приберіть батька; усі рядки: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.",
     },
   },
   "plan.folder-lines": {
@@ -7578,8 +7578,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Таблична частина ${p.table} має рядків, що належать групі: ${p.rows} (перші групи: ${p.keys}). Група має лише стандартні реквізити, без рядків`,
     hint: {
-      en: "No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) delete the lines of these folders, or move them to an item; 3) update the platform, plan and apply.",
-      uk: "План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) видаліть рядки цих груп або перенесіть їх до елемента; 3) оновіть платформу, сплануйте й застосуйте.",
+      en: (p) =>
+        `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) delete the lines of these folders, or move them to an item; all the lines: ${p.show}; 3) update the platform, plan and apply.`,
+      uk: (p) =>
+        `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) видаліть рядки цих груп або перенесіть їх до елемента; усі рядки: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
     },
   },
   "plan.backfill-order": {

@@ -112,6 +112,7 @@ describe("a promotion into a catalog with folders", () => {
           rows: 1,
           keys: CHILD,
           folder: "is_group",
+          show: expect.stringContaining("NOT o.is_group") as unknown,
         },
       ])
 
