@@ -143,6 +143,8 @@ export interface DataCall {
   items: string[]
   /** Об'єкт (UUID) кожного елемента `query`. */
   objects: string[]
+  /** Ключ кожного елемента `query`, що читає один запис. */
+  ids: string[]
   status: number
   /** Тіло відповіді Server Function як текст: звідси читають значення. */
   text: string
@@ -168,7 +170,10 @@ export function watchDataFn(page: Page, app: App) {
             data: {
               subject: string
               request: {
-                items?: Array<{ type: string; query?: { object?: string } }>
+                items?: Array<{
+                  type: string
+                  query?: { object?: string; id?: string }
+                }>
               }
             }
           }
@@ -187,6 +192,7 @@ export function watchDataFn(page: Page, app: App) {
           objects: items.flatMap((item) =>
             item.query?.object === undefined ? [] : [item.query.object]
           ),
+          ids: items.flatMap((item) => item.query?.id ?? []),
           status: response.status(),
           text,
           result,

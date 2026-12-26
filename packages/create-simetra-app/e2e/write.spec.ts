@@ -459,7 +459,10 @@ test.describe("a new record", () => {
       expect(await countOf(app, NAME)).toBe(1)
       await page.goBack()
       await expect(page).toHaveURL(/\/clients\/?$/)
-      await expect(page.getByText(NAME)).toBeVisible()
+      // Меню теж має цю назву — серед «Відкритих»
+      await expect(
+        page.locator("[data-region=list]").getByText(NAME)
+      ).toBeVisible()
     } finally {
       await context.close()
       await app.query("DELETE FROM app.client WHERE description = $1", [NAME])

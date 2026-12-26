@@ -871,7 +871,9 @@ test.describe("M4 acceptance", () => {
         text.includes(aRow!.code) ||
         text.includes(aRow!.description) ||
         A_SEED_VALUE.test(text)
-      for (const o of [list, cardA]) {
+      // І на картці R: запис A, відкритий у сусідній вкладці, стоїть там у
+      // «Відкритих» зі своєю назвою
+      for (const o of all) {
         // Записи DOM — після того, як минув кадр `applied + 1`
         const applied = await appliedFrame(o, snapshotRead.get(o)!)
         const samples = await domSamples(o.page)
@@ -886,9 +888,6 @@ test.describe("M4 acceptance", () => {
           `${o.path}: A values after the new rights (frames after the response)`
         ).toEqual([])
       }
-      for (const sample of await domSamples(cardR.page))
-        expect(shows(sample.text), cardR.path).toBe(false)
-
       // Умова меж після тригера: повторна підписка після зміни прав —
       // `subscribe` на тому самому сокеті, не нове `connect`; епоха рядків та сама
       await noEpochSwitch()
