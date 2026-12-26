@@ -1584,7 +1584,7 @@
   .simetra-card {
     container: simetra-card / inline-size;
     /* Таблиця всередині картки лишає місце, за яке гортають саму сторінку */
-    --spacing-area-max: 60dvh;
+    --spacing-area-max: var(--spacing-area-card);
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
