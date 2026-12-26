@@ -1,6 +1,7 @@
 import {
   createElement,
   Fragment,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -834,6 +835,40 @@ function useRefusalFocus(
   }
 }
 
+/**
+ * While the pointer is down a new refusal takes no place: the field left by the
+ * press says it at once, and the button under the pointer would move away
+ * before the click.
+ */
+function useHeldLayout(root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const press = ({ target }: Event) => {
+      const card = root.current
+      if (card === null || !(target instanceof Node) || !card.contains(target))
+        return
+      // Ті, що вже стоять, місце тримають: без них форма зсунулась би вгору.
+      for (const shown of card.querySelectorAll<HTMLElement>(
+        ".simetra-field__error"
+      ))
+        shown.dataset.settled = ""
+      card.dataset.pressing = ""
+    }
+    // Натиск (`click`) приходить після `pointerup`, у тому самому ході.
+    const release = () =>
+      setTimeout(() => delete root.current?.dataset.pressing, 0)
+    // Перехоплення на вікні: перелік посилання закривається й дає відмову ще у
+    // своєму обробнику на документі.
+    window.addEventListener("pointerdown", press, true)
+    window.addEventListener("pointerup", release, true)
+    window.addEventListener("pointercancel", release, true)
+    return () => {
+      window.removeEventListener("pointerdown", press, true)
+      window.removeEventListener("pointerup", release, true)
+      window.removeEventListener("pointercancel", release, true)
+    }
+  }, [root])
+}
+
 /** The actions of the frame: each answers the input the form did not take. */
 function cardActs(
   draft: FormState,
@@ -1019,6 +1054,7 @@ export function CardScreen(props: {
 
   const ownRoot = useRef<HTMLDivElement | null>(null)
   const root = props.place ?? ownRoot
+  useHeldLayout(root)
   useLayoutEffect(() => {
     // Картка стала на місце форми свого запису: фокус — туди, де він був.
     if (id !== undefined && !creating) takeFocus(object, id, root.current)

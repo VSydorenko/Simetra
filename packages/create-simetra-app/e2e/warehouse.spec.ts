@@ -29,7 +29,10 @@ async function enter(
   page: Page,
   lines: readonly (readonly [product: string, quantity: string])[]
 ) {
-  await page.getByRole("textbox", { name: "date" }).click()
+  // Перша частина дати — ліворуч: у вузькому полі середина припадає на час
+  await page
+    .getByRole("textbox", { name: "date" })
+    .click({ position: { x: 14, y: 15 } })
   await page.keyboard.type("12252026")
   await page.keyboard.press("Tab")
   await page.keyboard.type("0900AM")
@@ -517,6 +520,17 @@ test("a phone: the line buttons are on the screen, and Cancel asks before the in
     const box = (await remove.boundingBox())!
     expect(box.x + box.width).toBeLessThanOrEqual(390)
     await expect(quantity).toBeInViewport({ ratio: 1 })
+
+    // Невибраний клієнт лишається з відмовою, а перший натиск під полем діє
+    const client = page.getByRole("combobox", { name: "Client" })
+    await client.click()
+    await page.keyboard.type("nobody")
+    await page.locator('[data-do="addLine"]').click()
+    await expect(client).toHaveValue("nobody")
+    await expect(page.getByRole("combobox", { name: "Product 2" })).toHaveCount(
+      1
+    )
+    await page.locator('[data-do="removeLine"]').last().click()
 
     await page.getByRole("button", { name: "Cancel" }).click()
     await page.getByRole("button", { name: "Stay" }).click()

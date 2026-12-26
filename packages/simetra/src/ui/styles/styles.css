@@ -1502,6 +1502,10 @@
     margin-block: calc(var(--spacing) * 2);
   }
 
+  .simetra-card[data-pressing] .simetra-field__error:not([data-settled]) {
+    position: absolute;
+  }
+
   /*
    * Вузький екран: рядок ТЧ — блок. Номер і кнопки зверху, під ними поля з
    * назвами: таблиця сховала б кнопки за краєм.
@@ -1537,8 +1541,9 @@
       text-align: start;
     }
 
-    .simetra-card__table--entry > tbody > tr > th {
+    .simetra-card__table--entry > tbody > tr > th[scope="row"] {
       align-self: center;
+      text-align: start;
     }
 
     .simetra-card__table--entry > tbody > tr > td {
@@ -1557,6 +1562,7 @@
       font-size: var(--text-xs);
       content: attr(data-label);
       content: attr(data-label) / "";
+      text-align: start;
     }
 
     .simetra-card__table--entry > tbody > tr > td[data-differs] {
