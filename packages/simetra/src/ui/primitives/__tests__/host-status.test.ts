@@ -17,6 +17,9 @@ const READ_ERROR = { code: "command.unavailable" } as HostStatusView["error"]
 const REFUSAL = { code: "command.forbidden" } as const
 const textOf = (error: Parameters<typeof consequenceText>[0]) =>
   en[consequenceText(error).key]
+const STALE: HostStatusView["error"] = {
+  code: "command.stale-client",
+}
 
 type Props = Parameters<typeof HostStatus>[0]
 
@@ -66,6 +69,13 @@ const CASES: readonly Case[] = [
     polite: en["app.updateRequired"],
     assertive: "",
     actions: () => ["action.reloadPage"],
+  },
+  {
+    name: "a page past a value the client does not know",
+    view: { status: "error", error: STALE },
+    polite: textOf(STALE!),
+    assertive: "",
+    actions: () => ["action.copyCode", "action.reloadPage"],
   },
   {
     name: "stale client",

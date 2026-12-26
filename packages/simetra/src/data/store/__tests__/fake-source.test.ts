@@ -899,18 +899,21 @@ describe("fake server: register pages", () => {
     )
   })
 
-  it("orders an enumeration key column by the declared order", async () => {
+  it("orders by an enumeration as declared, and its bare key column by the label", async () => {
     const fake = registerSetup()
     fake.setRegisterRows(STOCK, "turnovers", [
-      { grade: "High", qty: "1" },
       { grade: "Low", qty: "2" },
+      { grade: "High", qty: "1" },
     ])
     const source = { virtualTable: "turnovers", from: null, to: null }
+    const high = { grade: "High", qty: "1" }
+    const low = { grade: "Low", qty: "2" }
     expect(await read(fake, page({ source }))).toStrictEqual({
-      rows: [
-        { grade: "Low", qty: "2" },
-        { grade: "High", qty: "1" },
-      ],
+      rows: [high, low],
+    })
+    const orderBy = [{ attribute: "grade", direction: "asc" }]
+    expect(await read(fake, page({ source, orderBy }))).toStrictEqual({
+      rows: [low, high],
     })
   })
 

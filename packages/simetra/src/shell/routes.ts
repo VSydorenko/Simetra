@@ -1,4 +1,10 @@
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
+import {
+  useMatch,
+  useNavigate,
+  useParams,
+  useRouter,
+  useSearch,
+} from "@tanstack/react-router"
 import { createElement, useCallback, type ReactElement } from "react"
 import type { Filter, OrderBy } from "simetra/model"
 import {
@@ -50,15 +56,19 @@ export interface EntityListRouteOptions {
   include?: readonly string[]
 }
 
+const isSamePath = (a: string, b: string) =>
+  a.replace(/\/+$/, "") === b.replace(/\/+$/, "")
+
 /** Частина адреси, якою володіє список; решта параметрів — застосунку. */
-const listSearch = ({ sort, filter }: ListSearch): ListSearch => ({
+const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
   ...(sort === undefined ? {} : { sort }),
   ...(filter === undefined ? {} : { filter }),
+  ...(q === undefined ? {} : { q }),
 })
 
 /**
- * The route options of the standard list of an object: the filter and the sort
- * in the page address (`sort`, `filter`), a loader that preloads the list view
+ * The route options of the standard list of an object: the filter, the sort and
+ * the searched text in the page address (`filter`, `sort`, `q`), a loader that preloads the list view
  * (narrowed to `selectedScope` of the router context), the `ListHost`
  * component, `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec §6). Use it as
  * `createFileRoute("/clients/")(entityListRoute(Client))`.
@@ -102,23 +112,34 @@ export function entityListRoute(
     component: function EntityList(): ReactElement {
       const search = useSearch({ strict: false }) as ListSearch
       const navigate = useNavigate()
+      const router = useRouter()
+      const here = useMatch({ strict: false }).pathname
       const onSearch = useCallback(
-        (
+        async (
           change: (latest: ListSearch) => ListSearch,
           { replace }: { replace: boolean }
-        ) =>
-          void navigate({
+        ): Promise<ListSearch> => {
+          const settled = () =>
+            listSearch(router.latestLocation.search as ListSearch)
+          // Людина вже йде на іншу сторінку, а ця ще на екрані, доки та
+          // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
+          if (!isSamePath(router.latestLocation.pathname, here))
+            return settled()
+          await navigate({
             to: ".",
             search: (all: ListSearch) => ({
               // Параметри застосунку лишаються; `undefined` з адреси зникає.
               ...all,
               sort: undefined,
               filter: undefined,
+              q: undefined,
               ...change(listSearch(all)),
             }),
             replace,
-          } as never),
-        [navigate]
+          } as never)
+          return settled()
+        },
+        [navigate, router, here]
       )
       return createElement(ListHost, {
         object: entity.ref,

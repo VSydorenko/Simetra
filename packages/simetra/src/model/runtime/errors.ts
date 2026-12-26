@@ -136,7 +136,7 @@ export const OPERATOR_REASONS = {
   /**
    * `Ref`, `UUID`, `Version`, `Parent` have no order: compare with `eq`, `ne`,
    * `in`. To sort by a reference, sort by its presentation attribute if it has
-   * one; for an enumeration use `in` instead of a comparison.
+   * one.
    */
   equalityOnly: "equality-only",
   /** `contains` and `startsWith` apply to `String` and `Text`: use equality or order. */

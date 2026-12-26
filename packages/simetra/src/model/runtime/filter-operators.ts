@@ -10,10 +10,27 @@ import { FILTER_OPERATORS, type FilterOperator } from "./read"
 export type FilterFieldType =
   LogicalType | "Raw" | "Key" | "Version" | "Parent" | "LineNumber"
 
-/** A field a condition or a sort names; an array of any type only has `isNull`. */
+/**
+ * A field a condition or a sort names; an array of any type only has `isNull`,
+ * and a `Ref` to an enumeration has the order of its values.
+ */
 export interface FilterField {
   type: FilterFieldType
   array?: boolean
+  enumValues?: EnumValues
+}
+
+/** The values of an enumeration in the order of the metadata. */
+export type EnumValues = NonNullable<CatalogEntryAttribute["enumValues"]>
+
+/**
+ * The place of a value of an enumeration in its order, from one; a value the
+ * catalog does not know stands after all it knows. The one rule of the order:
+ * the SQL builder, the evaluator and the row comparator take it.
+ */
+export function enumPlace(values: EnumValues, name: unknown): number {
+  const at = values.findIndex((value) => value.name === name)
+  return (at === -1 ? values.length : at) + 1
 }
 
 type OperatorGroup = "text" | "order" | "equality" | "presence"
@@ -62,7 +79,12 @@ export function filterOperatorRefusal(
   field: FilterField,
   op: FilterOperator
 ): (typeof OPERATOR_REASONS)[keyof typeof OPERATOR_REASONS] | undefined {
-  const group = field.array === true ? "presence" : GROUP_OF[field.type]
+  const group =
+    field.array === true
+      ? "presence"
+      : field.enumValues === undefined
+        ? GROUP_OF[field.type]
+        : "order"
   if (GROUP_OPERATORS[group].includes(op)) return undefined
   // Групу «наявність» веде її власна підказка: «рівність чи порядок» замість
   // `contains` їй не допоможе.

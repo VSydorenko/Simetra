@@ -1,7 +1,5 @@
 import {
   CommandFailure,
-  keysetFilter,
-  nullableOf,
   type CatalogEntrySection,
   frozenValues,
 } from "simetra/model"
@@ -48,6 +46,8 @@ import {
   fetchPage,
   keysOfPages,
   cursorOf,
+  pageCondition,
+  unknownCursor,
   type WindowCursor,
   type WindowLower,
   type WindowState,
@@ -527,16 +527,7 @@ export async function fetchFull(
     const where =
       last === undefined
         ? undefined
-        : keysetFilter(
-            orderBy,
-            {
-              values: last,
-              key: last[o.entry.keyName] as string,
-              direction: "after",
-            },
-            o.entry.keyName,
-            nullableOf(o.info)
-          )
+        : pageCondition(form, cursorOf(orderBy, o.entry.keyName, last), "after")
     const waiting =
       own === undefined
         ? []
@@ -615,6 +606,13 @@ export async function fetchFullAgain(
     { length: Math.ceil(stored.length / size) },
     (_, i) => stored.slice(i * size, (i + 1) * size)
   )
+  const bounds = pages
+    .slice(0, -1)
+    .map((page) => cursorOf(orderBy, o.entry.keyName, page.at(-1)!.values))
+  // Клієнт ставить невідоме значення в кінець, а сервер — на його місце: межі з
+  // нього не назвати, хоч сам список сервер віддає.
+  if (bounds.some((b) => unknownCursor(orderBy, o.entry.keyName, b)))
+    return fetchFull(ctx, form, token, own)
   const snapshots = pages.map((page) =>
     o.rows.knownFor(
       page.map((r) => r.key),
@@ -623,19 +621,9 @@ export async function fetchFullAgain(
   )
   const { items } = await source.read(
     pages.map((_, i) => {
-      const bound = i === 0 ? undefined : stored[i * size - 1]!.values
+      const bound = bounds[i - 1]
       const where =
-        bound === undefined
-          ? undefined
-          : keysetFilter(
-              orderBy,
-              {
-                ...cursorOf(orderBy, o.entry.keyName, bound),
-                direction: "after",
-              },
-              o.entry.keyName,
-              nullableOf(o.info)
-            )
+        bound === undefined ? undefined : pageCondition(form, bound, "after")
       return {
         type: "query" as const,
         query: {

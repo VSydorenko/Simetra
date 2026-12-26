@@ -200,11 +200,6 @@ describe("compareRows", () => {
       { path: "orderBy.0.attribute", reason: "only-isNull" },
     ],
     [
-      "an enumeration",
-      [{ attribute: "status", direction: "asc" }],
-      { path: "orderBy.0.attribute", reason: "equality-only" },
-    ],
-    [
       "a UUID",
       [{ attribute: "owner", direction: "asc" }],
       { path: "orderBy.0.attribute", reason: "equality-only" },
@@ -368,4 +363,39 @@ describe("fieldInfoOfColumns", () => {
       [second!.name, { type: second!.type, attribute: second }],
     ])
   })
+})
+
+describe("the order of an enumeration", () => {
+  // Порядок оголошення — Mid, Zulu, Alpha; «невідоме» — власний ключ без
+  // значення, відсутній ключ — порожньо.
+  const rows = [
+    { ref: key(1), status: undefined },
+    { ref: key(2), status: "Alpha" },
+    { ref: key(3), status: null },
+    { ref: key(4), status: "Mid" },
+    { ref: key(5) },
+    { ref: key(6), status: "Zulu" },
+  ]
+  const sorted = (entry: Omit<OrderBy[number], "attribute">) =>
+    [...rows]
+      .sort(
+        compareRows(
+          [{ attribute: "status", ...entry }],
+          fieldInfoOf(filterObject),
+          "ref",
+          filterCollator("en-US")
+        )
+      )
+      .map(({ ref }) => Number(ref.slice(-2)))
+
+  it.each<[Omit<OrderBy[number], "attribute">, number[]]>([
+    [{ direction: "asc" }, [4, 6, 2, 1, 3, 5]],
+    [{ direction: "asc", nulls: "first" }, [3, 5, 4, 6, 2, 1]],
+    [{ direction: "desc", nulls: "last" }, [1, 2, 6, 4, 3, 5]],
+  ])(
+    "%j: as declared, an unknown value after the known ones and apart from NULL",
+    (entry, expected) => {
+      expect(sorted(entry)).toEqual(expected)
+    }
+  )
 })
