@@ -303,4 +303,30 @@ describe("the look of the first frame", () => {
     const { html } = await served("/login")
     expect(rootTag(html)).not.toMatch(/data-(theme|density)/)
   })
+
+  // `<html>` малює корінь і тоді, коли сторінки немає: вигляду може не бути, а
+  // винятку — ні.
+  it.each<[string, () => unknown, string]>([
+    [
+      "the session read fails",
+      () => pageSession.mockRejectedValue(new Error("no database")),
+      "/clients",
+    ],
+    [
+      "the runtime fails",
+      () =>
+        ssrTransport.mockImplementation(() => {
+          throw new Error("no transport")
+        }),
+      "/clients",
+    ],
+    ["the address is unknown", () => undefined, "/nowhere"],
+  ])("%s: there is still a document in the language", async (_, fail, path) => {
+    request.cookie = cookieOf(A)
+    fail()
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const { html } = await served(path)
+    expect(rootTag(html)).toContain('lang="')
+    error.mockRestore()
+  })
 })
