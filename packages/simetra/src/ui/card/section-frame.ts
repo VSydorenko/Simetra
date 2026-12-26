@@ -91,6 +91,16 @@ export function SectionBox(props: {
   )
 }
 
+/** Under a table without lines. */
+export function NoLines(): ReactElement {
+  const { message } = useTexts()
+  return createElement(
+    "p",
+    { "data-hint": "no-lines", className: "simetra-card__section-note" },
+    message("lines.empty")
+  )
+}
+
 /** The id of the header cell of a column. */
 export const columnId = (headingId: string, column: FieldColumn): string =>
   `${headingId}-${column.name}`
@@ -217,6 +227,12 @@ export function SectionTable(props: {
                 ...cellProps(column),
                 role: "columnheader",
                 scope: "col",
+                // Частка від кількості, а не від вмісту: з першим рядком шапка
+                // не стрибає.
+                style:
+                  entry === true
+                    ? { width: `${100 / columns.length}%` }
+                    : undefined,
               },
               // Ім'я поля в рядку — назва колонки без позначки.
               createElement(

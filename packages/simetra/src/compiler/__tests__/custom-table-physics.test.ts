@@ -374,6 +374,8 @@ describe("CustomTable physics round-trip", () => {
     // інший лише порядок міток у `CHECK` переліку.
     // Далі власні реквізити довідника з групами (`Item`) тримає CHECK
     // `required` чи `folder` замість `NOT NULL` — решта таблиць та сама.
+    // Далі індекс назви довідника з групами починається з `is_folder DESC`:
+    // інший лише він.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -401,7 +403,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "7bb1cfb29d409e7db39ab6829d399ff3f8b8c23e47eb06a8e9409934b63c600a"
+      "e61fbd3d49d18f1c80cd0e8b31396804a60493d0d549f5b3c4a72e976e76fe9f"
     )
   })
 })

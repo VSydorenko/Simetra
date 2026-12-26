@@ -92,6 +92,12 @@ export interface ResultTableProps {
   /** Group columns, pinned at the start; `[]` — flat rows without levels. */
   readonly groupColumns: readonly ResultColumn[]
   readonly columns: readonly ResultColumn[]
+  /**
+   * In a narrow container a flat row has two lines instead of scrolling: the
+   * columns `lead` and `value` by their ids, the rest under them without titles.
+   */
+  readonly narrow?:
+    { readonly lead: string; readonly value: string } | undefined
   /** A tree laid flat: a parent before its children, the grand total first. */
   readonly rows: readonly ResultTableRow[]
   readonly state: ResultTableState

@@ -1,6 +1,6 @@
 // Дані розробника: `Country` і `Client` у заданій кількості (типово 250 —
 // дві повні сторінки по 100 і неповна), по два `Contract` на кожного `Client`
-// та кілька `Product`. Залишку немає:
+// та кілька `Product` у групах. Залишку немає:
 // його робить проведена прибуткова, а не рядок у таблиці регістра. Пише від `simetra_owner` напряму в
 // таблиці виду, повз рантайм: сід — інструмент бази розробника, а не команда.
 // Запуск: `node scripts/seed.mjs [кількість] [owner-uuid]`; без власника рядки
@@ -12,6 +12,9 @@ import pg from "pg"
 import { runSimetra } from "./run-process.mjs"
 
 const PRODUCTS = 5
+
+// Групи товарів: товари лягають у них по черзі
+const PRODUCT_FOLDERS = ["Fasteners", "Paints", "Tools"]
 
 // Стани по черзі: крапку кожного тону видно вже на першій сторінці списку
 const CLIENT_STATUSES = ["active", "lead", "archived"]
@@ -36,11 +39,13 @@ export async function seed(client, { count, owner }) {
   for (let i = 0; i < count; i++) {
     const id = randomUUID()
     await client.query(
-      "INSERT INTO app.client (id, code, description, status, country_id, owner_id) VALUES ($1, $2, $3, $4, $5, $6)",
+      "INSERT INTO app.client (id, code, description, edrpou, status, country_id, owner_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
       [
         id,
         `C${String(i).padStart(8, "0")}`,
         `Client ${i}`,
+        // Вигадане число з восьми цифр, а не код справжньої установи
+        String(99000000 + i),
         CLIENT_STATUSES[i % CLIENT_STATUSES.length],
         countries[i % countries.length],
         owner ?? null,
@@ -57,10 +62,24 @@ export async function seed(client, { count, owner }) {
         ]
       )
   }
+  const folders = []
+  for (const [i, name] of PRODUCT_FOLDERS.entries()) {
+    const id = randomUUID()
+    folders.push(id)
+    await client.query(
+      "INSERT INTO app.product (id, code, description, is_folder) VALUES ($1, $2, $3, true)",
+      [id, `G${String(i + 1).padStart(8, "0")}`, name]
+    )
+  }
   for (let i = 1; i <= PRODUCTS; i++)
     await client.query(
-      "INSERT INTO app.product (id, code, description) VALUES ($1, $2, $3)",
-      [randomUUID(), `P${String(i).padStart(8, "0")}`, `Product ${i}`]
+      "INSERT INTO app.product (id, code, description, parent_id) VALUES ($1, $2, $3, $4)",
+      [
+        randomUUID(),
+        `P${String(i).padStart(8, "0")}`,
+        `Product ${i}`,
+        folders[(i - 1) % folders.length],
+      ]
     )
 }
 
@@ -103,7 +122,7 @@ if (invokedAsCommand()) {
     await seed(client, { count, owner })
     await client.query("COMMIT")
     console.log(
-      `seeded ${count} Country, ${count} Client, ${count * CONTRACTS_PER_CLIENT} Contract and ${PRODUCTS} Product rows`
+      `seeded ${count} Country, ${count} Client, ${count * CONTRACTS_PER_CLIENT} Contract and ${PRODUCTS} Product rows in ${PRODUCT_FOLDERS.length} folders`
     )
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {})

@@ -35,7 +35,7 @@ const NO_SCOPE: SelectedScope = {}
  */
 export function PickWindow(props: PickWindowProps): ReactElement {
   const { object, where, text, onClose, finalFocus, children } = props
-  const { onCreate, scope, current, onPick, refusal } = props
+  const { onCreate, scope, folder, current, onPick, refusal } = props
   const entry = useCatalogEntry(object)
   const { title } = useTexts()
   return createElement(
@@ -51,7 +51,7 @@ export function PickWindow(props: PickWindowProps): ReactElement {
       createElement(PickList, {
         ...{ object, where, text },
         pick: { current, onPick, refusal },
-        create: onCreate === undefined ? null : { onCreate, scope },
+        create: onCreate === undefined ? null : { onCreate, scope, folder },
       }),
       children
     )

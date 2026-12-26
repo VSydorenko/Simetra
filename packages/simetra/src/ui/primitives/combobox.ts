@@ -217,7 +217,13 @@ export interface ComboboxListProps {
    * appears above moves the highlight to another item. Give it to every item
    * or to none.
    */
-  items: readonly { value: string; label: string; index?: number }[]
+  items: readonly {
+    value: string
+    label: string
+    /** Why the item is here, when the label does not say it. */
+    note?: string | undefined
+    index?: number
+  }[]
   /** What stands after the items: {@link ComboboxActions}. */
   children?: ReactNode
 }
@@ -242,6 +248,13 @@ export function ComboboxList(props: ComboboxListProps): ReactElement {
           { className: "simetra-select__text" },
           item.label
         ),
+        item.note === undefined
+          ? null
+          : createElement(
+              "span",
+              { className: "simetra-select__note" },
+              item.note
+            ),
         createElement(
           BaseCombobox.ItemIndicator,
           { className: "simetra-select__glyph" },

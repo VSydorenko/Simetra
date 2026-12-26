@@ -25,13 +25,12 @@ export function standardAttribute(
 export function isFormField(attribute: CatalogEntryAttribute): boolean {
   const { id, service, insert, update } = attribute
   if (service === true) return false
-  return (
-    id === undefined ||
-    parseStandardElementId(id) === undefined ||
-    insert ||
-    update
-  )
+  return id === undefined || !isStandardField(attribute) || insert || update
 }
+
+/** Whether the kind gives the attribute: the application has not declared it. */
+export const isStandardField = ({ id }: CatalogEntryAttribute): boolean =>
+  id === undefined || parseStandardElementId(id) !== undefined
 
 /**
  * The flags that say what state a record is in: posted, published, an invalid

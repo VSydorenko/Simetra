@@ -11,15 +11,18 @@ import { Button } from "../primitives/button"
  */
 export function BackToList({
   object,
+  gone,
 }: {
   object: string
+  /** There is no record to show: the only way on, whatever the width. */
+  gone?: boolean
 }): ReactElement | null {
   const { message } = useTexts()
   const open = useNavigation().list(object)
   if (open === undefined) return null
   return createElement(
     "div",
-    { className: "simetra-card__back" },
+    { className: "simetra-card__back", "data-gone": gone ? "" : undefined },
     createElement(
       Button,
       { variant: "ghost", onClick: open, "data-action": "list" },

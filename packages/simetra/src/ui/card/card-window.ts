@@ -46,6 +46,7 @@ export function CardWindow(props: CardWindowProps): ReactElement {
       label: title(`catalog.${object}`, entry.title, entry.name),
       view,
       subject: id,
+      isOverList: true,
       onClose,
       finalFocus,
       actions: createElement(

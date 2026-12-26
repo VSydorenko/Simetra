@@ -17,6 +17,7 @@ import {
   key,
   org,
   rankedTask,
+  readsOf,
   seed,
   settle,
   task as taskEntry,
@@ -528,11 +529,71 @@ describe("routerNavigation", () => {
       vi.waitFor(() => expect(router.state.location.pathname).toBe(path))
     navigation.newCard(TASK)!()
     await at("/tasks/new")
+    navigation.newCard(TASK, { folder: true, parent: key(3) })!()
+    await vi.waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        ...{ folder: true, parent: key(3) },
+      })
+    )
+    navigation.newCard(TASK, { folder: false })!()
+    await vi.waitFor(() => expect(router.state.location.search).toEqual({}))
     navigation.openCard(TASK, key(1), { replace: true })
     await at(`/tasks/${key(1)}`)
     navigation.list(TASK)!()
     await at("/tasks/mine")
     expect(router.state.location.href).toBe(LIST)
+  })
+})
+
+describe("адреса нового запису", () => {
+  const standard = (name: string, extra: object) =>
+    catalogEntryAttribute({
+      ...{ id: `${taskEntry.id}#${name}`, name, column: name },
+      ...{ type: "Ref", maxLength: undefined, ...extra },
+    })
+  const withFolders = {
+    ...taskEntry,
+    attributes: [
+      ...taskEntry.attributes,
+      standard("parent", {
+        ref: { object: taskEntry.id, constraint: "self_fk" },
+      }),
+      standard("isFolder", { type: "Boolean" }),
+    ],
+  }
+
+  it.each([
+    ["folder=true", true, []],
+    [`folder=true&parent=${key(3)}`, true, [key(3)]],
+    [`parent=${key(3)}`, false, [key(3)]],
+    ["folder=yes&parent=x&tab=1", false, []],
+    ["folder=1&parent=7", false, []],
+    ["folder=false", false, []],
+  ])("%s: група — %s, батька читано — %j", async (address, folder, read) => {
+    const { app, fake, holder } = harness({
+      objects: [withFolders, OBJECTS[1]!],
+    })
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      selectedScope: { org: S },
+      initial: `/tasks/new?${address}`,
+      routes: (root) => [
+        route(
+          root,
+          "/tasks/new",
+          entityNewRoute(app.object({ kind: "Catalog", name: "Task" }))
+        ),
+      ],
+    })
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    expect(container.querySelector("h1")!.textContent!.includes("folder")).toBe(
+      folder
+    )
+    const asked = JSON.stringify(readsOf(fake, TASK))
+    expect([key(3), '"x"'].filter((one) => asked.includes(one))).toEqual(read)
   })
 })
 
