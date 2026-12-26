@@ -10,6 +10,7 @@ import { ZERO_UUID } from "simetra/model"
 import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
 import type { Page } from "@playwright/test"
 import {
+  pressSignOut,
   contextWithCookie,
   expectedHydrationRequests,
   freshSession,
@@ -274,7 +275,7 @@ test.describe("tab bus", () => {
       await settle(second, log, expectedHydrationRequests() + 1)
       const before = log.calls.length
 
-      await first.getByRole("button", { name: "Sign out" }).click()
+      await pressSignOut(first)
       await expect(first).toHaveURL(/\/login$/)
       // Без фокуса й без таймера: друга сторінка дізналася від шини
       await expect(second).toHaveURL(/\/login$/)

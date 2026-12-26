@@ -17,6 +17,7 @@ import { TAB_BUS_CHANNEL } from "../template/src/tab-bus"
 import { revokeRole } from "../scripts/lib/seed.mts"
 import { runTag } from "../../simetra/test/db/connection"
 import {
+  pressSignOut,
   contextWithCookie,
   freshSession,
   holdDataFn,
@@ -608,7 +609,7 @@ test.describe("M4 acceptance", () => {
       await a2.subscribed([CLIENT_CHANNEL])
 
       const signOutAt = Date.now()
-      await a1.getByRole("button", { name: "Sign out" }).click()
+      await pressSignOut(a1)
       await expect(a2.page).toHaveURL(/\/login$/, {
         timeout: left(signOutAt),
       })

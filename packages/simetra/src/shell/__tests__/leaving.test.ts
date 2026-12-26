@@ -467,8 +467,11 @@ describe("sign-out", () => {
       await o.step(() =>
         fireEvent.change(o.field(), { target: { value: "mine" } })
       )
-      const button = () => o.one("[data-action=sign-out]")
+      const button = () => o.one("[data-action=user-menu]")
       await o.step(() => fireEvent.click(button()!))
+      await o.step(() =>
+        fireEvent.click(document.querySelector("[data-do=sign-out]")!)
+      )
       // Доки людина не відповіла на питання, нікуди ще не йдемо.
       expect(blocked(o.field())).toBe(false)
       await o.step(() => pressAnswer("Leave"))

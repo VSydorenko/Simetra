@@ -7,6 +7,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { AppFrame, routerNavigation } from "simetra/shell"
 import {
+  DeviceSettingsProvider,
   LiveUpdatesNotice,
   NavigationProvider,
   Notice,
@@ -106,17 +107,19 @@ export function RootLayout({
     <app.Provider>
       <NavigationProvider adapter={navigation}>
         <DataRuntimeProvider holder={scope.holder}>
-          {/* Те саме значення, що в завантажувачів маршрутів: один вигляд */}
-          <SelectedScopeProvider value={selectedScope}>
-            <AppFrame
-              frame={frame}
-              user={user}
-              onSignOut={onSignOut}
-              notice={<StaleBanner scope={scope} />}
-            >
-              <Outlet />
-            </AppFrame>
-          </SelectedScopeProvider>
+          <DeviceSettingsProvider firstFrame={scope.settings}>
+            {/* Те саме значення, що в завантажувачів маршрутів: один вигляд */}
+            <SelectedScopeProvider value={selectedScope}>
+              <AppFrame
+                frame={frame}
+                user={user}
+                onSignOut={onSignOut}
+                notice={<StaleBanner scope={scope} />}
+              >
+                <Outlet />
+              </AppFrame>
+            </SelectedScopeProvider>
+          </DeviceSettingsProvider>
         </DataRuntimeProvider>
       </NavigationProvider>
     </app.Provider>
