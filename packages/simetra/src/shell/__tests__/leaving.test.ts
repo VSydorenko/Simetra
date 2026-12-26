@@ -7,6 +7,8 @@ import { useNavigation } from "simetra/ui"
 import { failedWrite } from "../../data/__tests__/support"
 import { key, settle } from "../../data/store/__tests__/core-support"
 import { answer as pressAnswer } from "../../ui/__tests__/dialog.support"
+import type { AppFrameProps } from "../frame/app-frame"
+import type { SignOutResult } from "../frame/menu"
 import { TASK, framed } from "./frame.support"
 import { harness, memoryRouter, route } from "./support"
 
@@ -24,7 +26,7 @@ afterEach(() => {
 const CARD = `/tasks/${key(1)}`
 
 /** Рамка зі сторінками, чиї завантажувачі тримає тест. */
-async function moving() {
+async function moving(props?: Partial<AppFrameProps>) {
   let release = () => {}
   let fail: (reason: unknown) => void = () => {}
   const slow = new Promise<void>((resolve, reject) => {
@@ -34,6 +36,7 @@ async function moving() {
   slow.catch(() => {})
   const o = await framed({
     initial: CARD,
+    ...(props && { props }),
     more: (root: AnyRoute) => [
       route(root, "/slow", {
         loader: () => slow,
@@ -249,4 +252,111 @@ describe("useLeaving", () => {
     expect(o.seen.length).toBeGreaterThan(0)
     expect(o.seen).not.toContain(true)
   })
+})
+
+describe("the menu during the move", () => {
+  const current = (o: Awaited<ReturnType<typeof framed>>) =>
+    o
+      .all("[data-region=frame-menu] a[aria-current]")
+      .map((one) => [one.textContent, one.getAttribute("aria-current")])
+
+  it("shows the new place at once and changes it once", async () => {
+    const o = await framed({ initial: CARD })
+    const changes: (string | null)[] = []
+    const observer = new MutationObserver((records) => {
+      for (const { target } of records) changes.push(target.textContent)
+    })
+    observer.observe(o.one("[data-region=frame-menu]")!, {
+      subtree: true,
+      attributeFilter: ["aria-current"],
+    })
+    await o.go("/companies")
+    observer.disconnect()
+    // Старий пункт гасне, новий загоряється — і більше нічого.
+    expect(changes.sort()).toEqual(["Companies", "Tasks"])
+  })
+
+  it("a slow move: the place is the new one, the frame that of the shown page; «Back» returns the place", async () => {
+    let release = () => {}
+    const slow = new Promise<void>((go) => (release = go))
+    const o = await framed({
+      initial: CARD,
+      more: (root) => [
+        route(root, "/slow-login", {
+          loader: () => slow,
+          staticData: { simetraFrame: false },
+          component: () => null,
+        }),
+        route(root, "/slow-companies", {
+          loader: () => slow,
+          staticData: {
+            simetraList: "x",
+            simetraObject: "Catalog.Organization",
+          },
+          component: () => null,
+        }),
+      ],
+    })
+    const step = (run: () => unknown) =>
+      act(async () => {
+        run()
+        await settle()
+      })
+    const shown = () => current(o)
+    const bar = () => o.one(".simetra-frame-bar__place")!.textContent
+    expect(shown()).toEqual([["Tasks", "true"]])
+    await step(() => void o.router.navigate({ to: "/slow-companies" }))
+    expect(o.router.state.status).toBe("pending")
+    expect(o.one("[data-region=card]")).not.toBeNull()
+    expect(shown()).toEqual([["Companies", "page"]])
+    expect(bar()).toBe("Work title/Companies")
+    await step(() => o.router.history.back())
+    expect(shown()).toEqual([["Tasks", "true"]])
+    expect(bar()).toBe("Tasks")
+
+    await step(() => void o.router.navigate({ to: "/slow-login" }))
+    expect(o.router.state.status).toBe("pending")
+    expect(o.one("[data-region=card]")).not.toBeNull()
+    expect(shown()).toEqual([])
+    expect(o.one("[data-region=frame-menu]")).not.toBeNull()
+    await step(release)
+    expect(o.one("[data-region=frame-menu]")).toBeNull()
+  })
+})
+
+describe("sign-out", () => {
+  it.each<[string, (done: (r: SignOutResult) => void, no: () => void) => void]>(
+    [
+      ["a refusal", (done) => done({ ok: false, code: "command.forbidden" })],
+      ["a broken request", (_, no) => no()],
+    ]
+  )(
+    "the page takes no input while the server answers; %s returns it with the edit",
+    async (_, finish) => {
+      let done: (result: SignOutResult) => void = () => {}
+      let no = () => {}
+      const o = await moving({
+        onSignOut: () =>
+          new Promise((resolve, reject) => {
+            done = resolve
+            no = () => reject(new Error("network"))
+          }),
+      })
+      await o.step(() =>
+        fireEvent.change(o.field(), { target: { value: "mine" } })
+      )
+      const button = () => o.one("[data-action=sign-out]")
+      await o.step(() => fireEvent.click(button()!))
+      // Доки людина не відповіла на питання, нікуди ще не йдемо.
+      expect(blocked(o.field())).toBe(false)
+      await o.step(() => pressAnswer("Leave"))
+      expect(blocked(o.field())).toBe(true)
+      expect(blocked(o.one("main [aria-live]"))).toBe(false)
+      expect(blocked(button())).toBe(false)
+      await o.step(() => finish(done, no))
+      expect(o.all("[inert]")).toEqual([])
+      expect(o.field().value).toBe("mine")
+      expect(o.one(".simetra-frame-menu__refusal")!.textContent).not.toBe("")
+    }
+  )
 })

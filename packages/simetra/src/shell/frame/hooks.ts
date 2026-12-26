@@ -52,20 +52,25 @@ const PAGES = [
   ["simetraNew", "new"],
 ] as const
 
-/** Сторінка на екрані й об'єкт маршруту; рядком, щоб кадр був лише на зміну. */
+/**
+ * Сторінка, на яку людина йде чи вже прийшла, і об'єкт маршруту; рядком, щоб
+ * кадр був лише на зміну. За адресою, а не за `matches`: ті міняються аж після
+ * завантаження, і меню доти стояло б на старому місці.
+ */
 function usePage(): { page: Page | undefined; object: string | undefined } {
+  const router = useRouter()
   const found = useRouterState({
-    select: ({ matches }) => {
-      for (const { staticData } of [...matches].reverse()) {
+    select: ({ location }) => {
+      const [routes] = router.getMatchedRoutes(location.pathname)
+      for (const { options } of [...routes].reverse()) {
+        const { staticData } = options
         const page = PAGES.find(([field]) => staticData?.[field] !== undefined)
-        if (page !== undefined && staticData.simetraObject !== undefined)
+        if (page !== undefined && staticData?.simetraObject !== undefined)
           return `${page[1]} ${staticData.simetraObject}`
       }
-      const last = matches.at(-1)
+      const last = routes.at(-1)
       // Невідома адреса має самий корінь, а його шлях теж `/`.
-      return last?.fullPath === "/" && last.routeId !== rootRouteId
-        ? "home"
-        : ""
+      return last?.fullPath === "/" && last.id !== rootRouteId ? "home" : ""
     },
   })
   const [page, object] = found.split(" ")
@@ -161,7 +166,7 @@ const subsystemTitle = (
 ) =>
   title(`catalog.Subsystem.${subsystem.name}`, subsystem.title, subsystem.name)
 
-/** Where the user is, for a bar of your own. */
+/** Where the user is or is going to, for a bar of your own. */
 export interface Place {
   /** The kind of the page; `undefined` — a page of the application itself. */
   readonly page: "home" | "list" | "card" | "new" | undefined
@@ -179,7 +184,10 @@ export interface Place {
     | undefined
 }
 
-/** The place of the page on the screen, by the `staticData` of its route. */
+/**
+ * The place of the page, by the `staticData` of its route. While a page is
+ * loading it is already the place of that page.
+ */
 export function usePlace(frame: Frame): Place {
   const router = useRouter()
   const navigation = useNavigation()
