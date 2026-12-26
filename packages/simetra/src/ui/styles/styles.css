@@ -2330,6 +2330,14 @@
       }
     }
 
+    /* Перенос у звичайному рядку: таблиця лишається рівною, доки його не правлять */
+    .simetra-card__table--entry
+      .simetra-card__value
+      .simetra-input--multiline[data-in-row]:not(:focus) {
+      height: var(--spacing-cell);
+      overflow: hidden;
+    }
+
     .simetra-card__table--entry .simetra-switch {
       margin-inline-start: calc(var(--spacing) * 2.5 + 1px);
     }

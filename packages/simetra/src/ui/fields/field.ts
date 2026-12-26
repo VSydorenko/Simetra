@@ -24,7 +24,6 @@ import {
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
 import type { FieldControl, RequiredFor } from "../primitives/field"
-import { TextArea, TextInput } from "../primitives/input"
 import { Mark } from "../primitives/mark"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
@@ -35,6 +34,7 @@ import { NumberInput } from "./number"
 import { RefField, useRefLabel } from "./ref-field"
 import { refLabel, type HostTarget } from "./ref-label"
 import { pickableTarget, type EditedRecord, type RowScope } from "./ref-search"
+import { TextEditor } from "./text"
 
 /** Число стоїть праворуч: у полі вводу й у колонці списку. */
 export function isNumeric(attribute: CatalogEntryAttribute): boolean {
@@ -412,10 +412,11 @@ export function HostFieldEditor({
         onChange: (e: ChangeEvent<HTMLInputElement>) => emit(e.target.checked),
       })
     case "longText":
-      return createElement(TextArea, {
+      return createElement(TextEditor, {
         ...common,
+        form: "long",
         value: text,
-        onChange: (e: ChangeEvent<HTMLTextAreaElement>) => emit(e.target.value),
+        onText: emit,
       })
     case "enum":
       return createElement(Select, {
@@ -459,14 +460,12 @@ export function HostFieldEditor({
         },
       })
     default:
-      return createElement(TextInput, {
+      return createElement(TextEditor, {
         ...common,
-        type: "text",
-        // `maxLength` перевіряє кодек: атрибут input обрізав би вставку мовчки.
+        form: condition ? "line" : "byValue",
         value: text,
         placeholder: hint,
-        onChange: (e: ChangeEvent<HTMLInputElement>) =>
-          emit(read(kind, e.target.value)),
+        onText: (next) => emit(read(kind, next)),
       })
   }
 }
