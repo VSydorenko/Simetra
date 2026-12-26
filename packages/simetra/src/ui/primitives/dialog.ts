@@ -69,6 +69,20 @@ function useOwnedDialog(ask: () => void) {
   }
 }
 
+/**
+ * The user is busy beside the panel, as in the search of the list: a panel that
+ * closes by itself after a save leaves the focus there.
+ */
+function isFocusOnPage(): boolean {
+  const { activeElement, body } = document
+  return (
+    activeElement !== null &&
+    activeElement !== body &&
+    // Панель і її питання стоять у порталах.
+    activeElement.closest("[data-base-ui-portal]") === null
+  )
+}
+
 /** A window over the page, or a panel beside what stays alive on the page. */
 export type DialogView = "window" | "panel"
 
@@ -118,6 +132,8 @@ export function Dialog(props: DialogProps): ReactElement {
   useEffect(() => {
     if (shown.current === subject) return
     shown.current = subject
+    // Другий натиск подвійного забрав би фокус назад на рядок.
+    dropRestOfPress()
     // Мікрозадачею: питання, що пішло з попереднім вмістом, вертає фокус теж нею,
     // і без черги він лишився б на рядку, який натиснули.
     queueMicrotask(() => popup.current?.focus({ preventScroll: true }))
@@ -162,7 +178,10 @@ export function Dialog(props: DialogProps): ReactElement {
           ref: popup,
           "aria-label": label,
           initialFocus: popup,
-          finalFocus,
+          finalFocus:
+            isPanel && finalFocus !== undefined
+              ? () => !isFocusOnPage() && finalFocus()
+              : finalFocus,
         },
         createElement(
           "div",

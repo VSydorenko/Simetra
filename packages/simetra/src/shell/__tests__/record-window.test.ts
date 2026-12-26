@@ -37,6 +37,7 @@ import {
   answer,
   askedQuestion as question,
   pressEscape,
+  pressMouse,
   settleFocus,
 } from "../../ui/__tests__/dialog.support"
 import { installStyles } from "../../ui/__tests__/stylesheet"
@@ -691,6 +692,32 @@ describe("a record in a panel beside its list", () => {
     expect(o.place()).toEqual(CLOSED)
   })
 
+  it("the second press of a double one on another row is dropped", async () => {
+    const o = await inPanel()
+    pressMouse(o.row(3))
+    await drain()
+    expect(title().value).toBe("t3")
+    // `false` — браузер фокуса на рядок не переносить.
+    expect(fireEvent.mouseDown(o.row(3), { detail: 2 })).toBe(false)
+  })
+
+  it("a panel that closes after a save leaves the focus in the search", async () => {
+    const o = await inPanel()
+    type("mine")
+    o.wire.hold = true
+    await press("Save")
+    await press("Close")
+    const input = o.container.querySelector<HTMLInputElement>(
+      ".simetra-search input"
+    )!
+    act(() => input.focus())
+    act(() => o.wire.release())
+    await drain()
+    expect(theWindow()).toBeNull()
+    await settleFocus()
+    expect(document.activeElement).toBe(input)
+  })
+
   it("Esc in the list closes nothing and reaches the page; in the panel it closes", async () => {
     const o = await inPanel()
     const reached = vi.fn()
@@ -704,6 +731,8 @@ describe("a record in a panel beside its list", () => {
     await escape()
     expect(theWindow()).toBeNull()
     expect(o.place()).toEqual(CLOSED)
+    await settleFocus()
+    expect(document.activeElement).toBe(o.row(2))
   })
 })
 
