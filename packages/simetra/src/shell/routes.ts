@@ -1,5 +1,5 @@
-import { useParams } from "@tanstack/react-router"
-import { createElement, type ReactElement } from "react"
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
+import { createElement, useCallback, type ReactElement } from "react"
 import type { Filter, OrderBy } from "simetra/model"
 import {
   CardHost,
@@ -7,6 +7,7 @@ import {
   NewCardHost,
   cardQuery,
   listQuery,
+  type ListSearch,
 } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
@@ -36,20 +37,28 @@ export interface EntityListRouteOptions {
    * is constant. For one that depends on the user, write your own route: the
    * same `where` in `listQuery` of its loader (it takes
    * `catalogIndex(catalog.objects)`) and in `ListHost`, and the
-   * `staticData` of this one, without which `openList` does not find it. That
-   * `listQuery` takes `selectedScope` of the router context too: the host has
-   * it from `SelectedScopeProvider`, and a loader without it preloads another
-   * view.
+   * `staticData` of this one, without which the card does not find the way to
+   * the list. That `listQuery` takes `selectedScope` of the router context and
+   * `address` of the page too: the host has the first from
+   * `SelectedScopeProvider` and the second from `search`, and a loader without
+   * them preloads another view.
    */
   where?: Filter
   orderBy?: OrderBy
   include?: readonly string[]
 }
 
+/** Частина адреси, якою володіє список; решта параметрів — застосунку. */
+const listSearch = ({ sort, filter }: ListSearch): ListSearch => ({
+  ...(sort === undefined ? {} : { sort }),
+  ...(filter === undefined ? {} : { filter }),
+})
+
 /**
- * The route options of the standard list of an object: a loader that
- * preloads the list view (narrowed to `selectedScope` of the router context), the `ListHost` component, `ssr: true` and the
- * `staticData` the navigation adapter looks up (P4-D spec §6). Use it as
+ * The route options of the standard list of an object: the filter and the sort
+ * in the page address (`sort`, `filter`), a loader that preloads the list view
+ * (narrowed to `selectedScope` of the router context), the `ListHost`
+ * component, `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec §6). Use it as
  * `createFileRoute("/clients/")(entityListRoute(Client))`.
  */
 export function entityListRoute(
@@ -57,12 +66,19 @@ export function entityListRoute(
   options: EntityListRouteOptions = {}
 ) {
   // Дескриптор звіряється на рівні модуля: хибний маршрут падає на імпорті.
-  const { entry, catalog } = entryOf(entity)
+  const { entry, catalog, timezone } = entryOf(entity)
   return {
+    // Лише бере своє: хибне судить `ListHost`, бо людина має про нього дізнатись.
+    validateSearch: (search: Record<string, unknown>): ListSearch =>
+      listSearch(search),
+    loaderDeps: ({ search }: { search: ListSearch }): ListSearch =>
+      listSearch(search),
     loader: async ({
       context,
+      deps,
     }: {
       context: SimetraRouterContext
+      deps: ListSearch
     }): Promise<void> => {
       // Без тримача чи рантайму (анонімний запит, вихід) даних не вантажимо:
       // хост покаже причину закриття сам.
@@ -77,11 +93,38 @@ export function entityListRoute(
         ...listQuery(entry, catalog, {
           ...options,
           selectedScope: context.selectedScope,
+          address: { search: deps, timezone },
         }),
       })
     },
-    component: (): ReactElement =>
-      createElement(ListHost, { object: entity.ref, ...options }),
+    component: function EntityList(): ReactElement {
+      const search = useSearch({ strict: false }) as ListSearch
+      const navigate = useNavigate()
+      const onSearch = useCallback(
+        (
+          change: (latest: ListSearch) => ListSearch,
+          { replace }: { replace: boolean }
+        ) =>
+          void navigate({
+            to: ".",
+            search: (all: ListSearch) => ({
+              // Параметри застосунку лишаються; `undefined` з адреси зникає.
+              ...all,
+              sort: undefined,
+              filter: undefined,
+              ...change(listSearch(all)),
+            }),
+            replace,
+          } as never),
+        [navigate]
+      )
+      return createElement(ListHost, {
+        object: entity.ref,
+        ...options,
+        search,
+        onSearch,
+      })
+    },
     ssr: true as const,
     staticData: { simetraList: entity.id, simetraObject: entity.ref },
   }

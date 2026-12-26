@@ -88,8 +88,12 @@ const objects = [
         ? {
             ...a,
             enumValues: [
-              { name: "Open", label: "label-open" },
-              { name: "SecretName", label: "label-secret" },
+              { name: "Open", label: "open", title: { en: "label-open" } },
+              {
+                name: "SecretName",
+                label: "secret",
+                title: { en: "label-secret" },
+              },
             ],
           }
         : a
@@ -151,7 +155,7 @@ async function opened() {
   const holder = createRuntimeHolder(runtime)
   const adapter = {
     openCard() {},
-    openList() {},
+    list: () => undefined,
     newCard: () => undefined,
     useExitGuard() {},
   }

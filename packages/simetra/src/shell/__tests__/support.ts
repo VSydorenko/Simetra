@@ -35,13 +35,16 @@ import { routerNavigation } from "../navigation"
 export const catalog: ClientCatalog = testCatalog(OBJECTS)
 
 /** An app and a runtime over the fake server. */
-export function harness(options: { create?: boolean } = {}) {
+export function harness(
+  options: { create?: boolean; objects?: typeof OBJECTS } = {}
+) {
+  const own = options.objects ?? OBJECTS
   const objects = options.create
-    ? OBJECTS.map((o) => ({
+    ? own.map((o) => ({
         ...o,
         operationFacts: { create: { right: "create" as const } },
       }))
-    : OBJECTS
+    : own
   const catalog = testCatalog(objects)
   const app = simetraApp(catalog)
   // Епоха — умова підтвердження запису: без неї відповідь не має рядка.

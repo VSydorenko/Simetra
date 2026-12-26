@@ -147,9 +147,10 @@ async function opened(
   const committedBlocks: boolean[] = []
   // Сторож кожного кадру: один об'єкт на весь час життя картки.
   const guards: ExitGuard[] = []
+  const toList = vi.fn()
   const nav: NavigationAdapter = {
     openCard: vi.fn(),
-    openList: vi.fn(),
+    list: (object) => () => toList(object),
     newCard: () => undefined,
     useExitGuard: (guard) => {
       const asks = guard.unload()
@@ -244,6 +245,7 @@ async function opened(
     committedBlocks,
     guards,
     nav,
+    toList,
     unmount: view.unmount,
     frames,
     c,
@@ -1587,13 +1589,11 @@ describe("картка — закриття, сховування, несумі�
     await act(() => o.events.rowRemoved(TASK, K))
     await flush()
     for (const value of values) expect(o.c.innerHTML).not.toContain(value)
-    const actions = o.c.querySelectorAll('[data-region="card-actions"] button')
-    expect([...actions].map((node) => node.textContent)).toEqual([
-      text("action.openList"),
-    ])
-    expect(o.nav.openList).not.toHaveBeenCalled()
+    // Дій немає: лишається посилання на список.
+    expect(o.c.querySelector('[data-region="card-actions"]')).toBeNull()
+    expect(o.toList).not.toHaveBeenCalled()
     click(o.c, "action.openList")
-    expect(o.nav.openList).toHaveBeenCalledExactlyOnceWith(TASK)
+    expect(o.toList).toHaveBeenCalledExactlyOnceWith(TASK)
     const guard = o.guards.at(-1)!
     expect(guard.unload()).toBe(false)
     let answer: string | undefined
@@ -1692,7 +1692,8 @@ describe("картка — закриття, сховування, несумі�
       const secrets = [
         SECRET,
         "body 1",
-        "7341",
+        // Запис із розрядами: сирого числа в показі немає ніколи.
+        "7,341",
         "data-field-error",
         "data-save-error",
       ]

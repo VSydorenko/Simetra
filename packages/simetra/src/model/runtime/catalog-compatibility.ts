@@ -48,7 +48,7 @@ const sameById = <E extends { id: string }>(
 
 // Мітка ролі й набору прав у SQL не йде: старий хост лише покаже стару мітку,
 // тож її, як мітки об'єкта, суд не бере.
-const withoutTitle = <E extends { id: string; title?: unknown }>(
+const withoutTitle = <E extends { title?: unknown }>(
   entries: readonly E[] | undefined
 ) =>
   entries?.map((entry) => {
@@ -181,6 +181,7 @@ export type NestedFieldRule =
   | "contract"
   | "columnLists"
   | "attributes"
+  | "enumValues"
   | "tabularSections"
   | "constraints"
   | "virtualTables"
@@ -285,7 +286,9 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   copy: "equal",
   // Позначку читає лише інтерфейс: T3 її в SQL не кладе.
   service: "notJudged",
-  enumValues: "equal",
+  enumValues: "enumValues",
+  // Ознаку читає лише показ числа.
+  identifier: "notJudged",
   pair: "equal",
   ref: "equal",
   load: "columnLists",
@@ -458,6 +461,16 @@ function recordFits<T extends object>(
         break
       case "equal":
         if (!sameValue(h[key], a[key])) return false
+        break
+      case "enumValues":
+        // Назва значення — підпис, як назва реквізиту: на дроті її немає.
+        if (
+          !sameValue(
+            withoutTitle(h[key] as RuntimeAttribute["enumValues"]),
+            withoutTitle(a[key] as RuntimeAttribute["enumValues"])
+          )
+        )
+          return false
         break
       case "contract":
         if (!contractFits(host as RuntimeObject, applied as RuntimeObject)) {

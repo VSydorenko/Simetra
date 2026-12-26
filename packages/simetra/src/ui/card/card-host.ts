@@ -52,7 +52,6 @@ import {
 } from "simetra/ui/model"
 import { useExitQuestion } from "../exit-question"
 import { useTexts } from "../messages"
-import { useNavigation } from "../navigation"
 import { Button, type ButtonProps } from "../primitives/button"
 import { Field as FieldFrame } from "../primitives/field"
 import { HostStatus } from "../primitives/host-status"
@@ -62,6 +61,7 @@ import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
+import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
 import { takeFocus } from "./focus-handover"
@@ -529,14 +529,6 @@ const ITEMS = {
       : null,
   acknowledge: ({ acts }: ItemProps) =>
     item("action.acknowledge", { onClick: acts.acknowledge }),
-  // Рядка більше немає: лишається тільки піти. Чернетку вже скинуто, тож
-  // сторож виходу не питає.
-  openList: ({ object }: ItemProps) => {
-    const navigation = useNavigation()
-    return item("action.openList", {
-      onClick: () => navigation.openList(object),
-    })
-  },
 }
 
 interface CardStateEntry {
@@ -575,7 +567,7 @@ export const CARD_STATES = {
 export const NEW_CARD_STAGES = {
   new: ["save", "cancel"],
   checking: ["reread"],
-  final: ["dismiss", "openList"],
+  final: ["dismiss"],
 } satisfies Record<
   Exclude<FormStage, "existing">,
   readonly (keyof typeof ITEMS)[]
@@ -589,8 +581,8 @@ function itemsOf({
   if (draft.stage !== "existing") return NEW_CARD_STAGES[draft.stage]
   if (card.row === undefined) return []
   // `removed` — стан рядка, а не чернетки: її `purged` ділить із винятком
-  // безпеки, чию дію дає смуга стану.
-  if (card.row.state === "removed") return ["openList"]
+  // безпеки, чию дію дає смуга стану. Лишається тільки піти до списку.
+  if (card.row.state === "removed") return []
   const { items }: CardStateEntry = CARD_STATES[draft.state]
   return acts.acknowledge === undefined ? items : [...items, "acknowledge"]
 }
@@ -1020,6 +1012,7 @@ export function CardScreen(props: {
       "data-stage": creating ? draft.stage : undefined,
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
+    createElement(BackToList, { object }),
     createElement(
       "h1",
       { id: headingId, className: "simetra-card__heading" },
