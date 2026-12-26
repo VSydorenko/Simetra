@@ -116,6 +116,7 @@ async function opened(
                 newCard: () => (route ? open : undefined),
                 useExitGuard: () => {},
                 leave: (proceed: () => void) => proceed(),
+                useLeaving: () => false,
               },
             },
             createElement(

@@ -165,6 +165,7 @@ async function opened(
       useEffect(() => void committedBlocks.push(asks))
     },
     leave: (proceed: () => void) => proceed(),
+    useLeaving: () => false,
   }
   // Кадр — commit піддерева картки (як у тесті списку): DOM уже змінено.
   const frames: string[] = []

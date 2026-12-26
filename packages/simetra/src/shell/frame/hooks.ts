@@ -57,37 +57,44 @@ const PAGES = [
   ["simetraNew", "new"],
 ] as const
 
-/** Сторінка на екрані й об'єкт маршруту; рядком, щоб кадр був лише на зміну. */
-function usePage(): { page: Page | undefined; object: string | undefined } {
+/**
+ * Сторінка, на яку людина йде чи вже прийшла, об'єкт маршруту й ключ картки, усе
+ * з однієї адреси: старий ключ під новим об'єктом прочитав би чужий запис. Рядком, щоб
+ * кадр був лише на зміну. За адресою, а не за `matches`: ті міняються аж після
+ * завантаження, і меню доти стояло б на старому місці.
+ */
+function usePage(): {
+  page: Page | undefined
+  object: string | undefined
+  key: string | undefined
+} {
+  const router = useRouter()
   const found = useRouterState({
-    select: ({ matches }) => {
-      for (const { staticData } of [...matches].reverse()) {
+    select: ({ location }) => {
+      const [routes, params] = router.getMatchedRoutes(location.pathname)
+      for (const { options } of [...routes].reverse()) {
+        const { staticData } = options
         const page = PAGES.find(([field]) => staticData?.[field] !== undefined)
-        if (page !== undefined && staticData.simetraObject !== undefined)
-          return `${page[1]} ${staticData.simetraObject}`
+        if (page !== undefined && staticData?.simetraObject !== undefined)
+          return [
+            page[1],
+            staticData.simetraObject,
+            ...(page[1] === "card" ? [String(params.id ?? "")] : []),
+          ].join(" ")
       }
-      const last = matches.at(-1)
+      const last = routes.at(-1)
       // Невідома адреса має самий корінь, а його шлях теж `/`.
-      return last?.fullPath === "/" && last.routeId !== rootRouteId
-        ? "home"
-        : ""
+      return last?.fullPath === "/" && last.id !== rootRouteId ? "home" : ""
     },
   })
-  const [page, object] = found.split(" ")
-  return { page: (page || undefined) as Page | undefined, object }
+  const [page, object, ...key] = found.split(" ")
+  return {
+    page: (page || undefined) as Page | undefined,
+    object,
+    // Адресу пише й людина: у ключі може бути пробіл.
+    key: key.join(" ") || undefined,
+  }
 }
-
-/** Ключ запису, чия картка на екрані. */
-const useCardKey = (): string | undefined =>
-  useRouterState({
-    select: ({ matches }) => {
-      // Останній, як в `usePage`: ключ і об'єкт — з одного маршруту.
-      const card = [...matches]
-        .reverse()
-        .find(({ staticData }) => staticData?.simetraCard !== undefined)
-      return (card?.params as { id?: string } | undefined)?.id
-    },
-  })
 
 const hrefOf = (router: AnyRouter, to: string) =>
   router.history.createHref(router.buildLocation({ to } as never).publicHref)
@@ -178,7 +185,7 @@ const subsystemTitle = (
 ) =>
   title(`catalog.Subsystem.${subsystem.name}`, subsystem.title, subsystem.name)
 
-/** Where the user is, for a bar of your own. */
+/** Where the user is or is going to, for a bar of your own. */
 export interface Place {
   /** The kind of the page; `undefined` — a page of the application itself. */
   readonly page: "home" | "list" | "card" | "new" | undefined
@@ -198,18 +205,21 @@ export interface Place {
   readonly record: string | undefined
 }
 
-/** The place of the page on the screen, by the `staticData` of its route. */
+/**
+ * The place of the page, by the `staticData` of its route. While a page is
+ * loading it is already the place of that page.
+ */
 export function usePlace(frame: Frame): Place {
   const router = useRouter()
   const navigation = useNavigation()
   const { title } = useTexts()
-  const { page, object } = usePage()
+  const { page, object, key } = usePage()
   const section = frame.sections.find((one) =>
     objectsOf(one).some(({ entry }) => refOf(entry) === object)
   )
   const entry = object === undefined ? undefined : frame.objects.get(object)
   const to = object && findRoute(router, "simetraList", object)?.fullPath
-  const record = useCardTitle(object, useCardKey())
+  const record = useCardTitle(object, key)
   return {
     page,
     record,

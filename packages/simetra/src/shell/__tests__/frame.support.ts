@@ -108,6 +108,8 @@ function Counter() {
 export async function framed(
   options: {
     initial?: string
+    /** The same objects by id, with facts a test needs. */
+    objects?: CatalogEntry[]
     menu?: Record<string, Item[]>
     root?: string
     selectedScope?: SelectedScope
@@ -117,10 +119,12 @@ export async function framed(
     /** Before the first render. */
     before?: (made: ReturnType<typeof harness>) => void
     history?: RouterHistory
+    /** Routes beside the ones of the frame. */
+    more?: (root: AnyRoute) => unknown[]
   } = {}
 ) {
   const made = harness({
-    objects: OBJECTS_WITH_RIGHTS,
+    objects: options.objects ?? OBJECTS_WITH_RIGHTS,
     interface: interfaceOf(options.menu ?? MENU),
   })
   options.before?.(made)
@@ -148,11 +152,13 @@ export async function framed(
       route(root, "/tasks/new", light(entityNewRoute(Task))),
       route(root, "/tasks/$id", entityCardRoute(Task)),
       route(root, "/companies", light(entityListRoute(Org))),
+      route(root, "/companies/$id", entityCardRoute(Org)),
       route(root, "/own", { component: Counter }),
       route(root, "/login", {
         component: Counter,
         staticData: { simetraFrame: false },
       }),
+      ...(options.more?.(root) ?? []),
     ],
     frame: (page) =>
       options.frame?.(frame, page) ??

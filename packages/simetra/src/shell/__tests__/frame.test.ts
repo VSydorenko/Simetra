@@ -245,6 +245,25 @@ describe("the place and the current item", () => {
     expect(o.one('[data-region="frame-bar"]')!.textContent).not.toContain("t1")
   })
 
+  it("a slow move to a card of another object: neither the old name nor a read of the old key", async () => {
+    const o = await framed({ initial: `/tasks/${key(1)}` })
+    const bar = () => o.one('[data-region="frame-bar"]')!.textContent
+    expect(bar()).toContain("t1")
+    o.fake.hold = () => true
+    await act(async () => {
+      void o.router.navigate({ to: `/companies/${S}` })
+      await settle()
+    })
+    // Картка ще стара, а смуга вже каже нове місце.
+    expect(o.one("[data-region=card]")!.dataset.object).toBe(TASK)
+    expect(bar()).toBe("MenuCompanies")
+    const asked = o.events
+      .viewRequests(ORG)
+      .map(({ query }) => JSON.stringify(query))
+    expect(asked.length + o.fake.pending.length).toBeGreaterThan(0)
+    expect(asked.filter((text) => text.includes(key(1)))).toEqual([])
+  })
+
   it("the object in the bar opens the list with the address it was left with", async () => {
     const o = await framed({ initial: "/my-tasks?q=x" })
     await act(async () => {
@@ -553,7 +572,7 @@ describe("the frame in parts", () => {
     }).catch((error: unknown) => error)
     const shown = o instanceof Error ? o.message : (o as Framed).container
     expect(typeof shown === "string" ? shown : shown.textContent).toContain(
-      "(shell.navigation-leave-missing)"
+      "(ui.navigation-method-missing)"
     )
   })
 

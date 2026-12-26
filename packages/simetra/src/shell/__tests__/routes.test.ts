@@ -1242,6 +1242,11 @@ describe("entityNewRoute", () => {
       target: { value: "first" },
     })
     o.container.querySelector<HTMLElement>('[data-field="title"]')!.focus()
+    // jsdom дає фокус і під `inert`, браузер — ні: судимо мить фокуса.
+    const focused: boolean[] = []
+    const onFocusIn = ({ target }: Event) =>
+      void focused.push((target as Element).closest("[inert]") === null)
+    document.addEventListener("focusin", onFocusIn)
     act(() => void fireEvent.click(o.button(/^Save$/)!))
     await flush()
     await flush()
@@ -1256,6 +1261,8 @@ describe("entityNewRoute", () => {
     expect(document.activeElement).toBe(
       o.container.querySelector('[data-field="title"]')
     )
+    document.removeEventListener("focusin", onFocusIn)
+    expect(focused).toEqual([true])
     await act(async () => {
       o.history.back()
       await new Promise((go) => setTimeout(go, 50))

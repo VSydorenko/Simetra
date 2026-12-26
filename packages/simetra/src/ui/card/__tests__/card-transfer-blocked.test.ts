@@ -84,6 +84,7 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
               newCard: () => undefined,
               useExitGuard: () => {},
               leave: (proceed: () => void) => proceed(),
+              useLeaving: () => false,
             },
           },
           createElement(
