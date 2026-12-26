@@ -178,16 +178,13 @@ export function linesUntouched(
 /**
  * Whether saving the entered lines over the server ones would lose a value this
  * version of the application does not know: it would be written over, or its
- * line, removed by someone else, would come back without it. `base` — the lines
- * the edit began from, when there were any.
+ * line, removed by someone else, would come back without it.
  */
 export function losesUnknown(
   section: CatalogEntrySection,
-  { changed, enteredOnly }: LinesComparison,
-  base: readonly Line[] = []
+  { changed, enteredOnly }: LinesComparison
 ): boolean {
   const names = writtenNames(section)
-  const began = byKey(section, base)
   return (
     changed.some(({ entered, fields }) =>
       fields.some(
@@ -195,14 +192,12 @@ export function losesUnknown(
           serverUnknown === true && valueOf(entered, name) !== undefined
       )
     ) ||
-    // Новий рядок людини має лише введене: пропуск у ньому — порожнє.
-    enteredOnly.some((line) => {
-      const key = keyOf(section, line)
-      return (
-        key !== undefined &&
-        began.has(key) &&
-        names.some((name) => valueOf(line, name) === undefined)
+    // Невідоме декодер лишає власним полем зі значенням `undefined`, а порожнє
+    // нового рядка — відсутнім.
+    enteredOnly.some((line) =>
+      names.some(
+        (name) => Object.hasOwn(line, name) && line[name] === undefined
       )
-    })
+    )
   )
 }

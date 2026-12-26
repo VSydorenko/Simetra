@@ -726,11 +726,7 @@ export function existingForm(
         linesUntouched(section, valuesOf(began), valuesOf(stored)))
     )
       return undefined
-    const mineBlocked = losesUnknown(
-      section,
-      differences,
-      began && valuesOf(began)
-    )
+    const mineBlocked = losesUnknown(section, differences)
     // Вибір належить показаній версії: у новішій могли з'явитись чужі рядки,
     // яких людина не бачила.
     const seen = draftBase(version, versionEpoch)

@@ -358,36 +358,27 @@ describe("чи змінив рядки хтось інший: база прав�
 })
 
 describe("чи загубить збереження моїх рядків невідоме значення", () => {
-  const unknown = without(line(A), "status")
+  // Так невідоме лишає декодер; у новому рядку порожнього поля немає зовсім.
+  const unknown = line(A, { status: undefined })
 
-  it.each<[string, readonly Line[], readonly Line[], readonly Line[], boolean]>(
+  it.each<[string, readonly Line[], readonly Line[], boolean]>([
+    ["усе відоме", [line(A)], [line(A, { note: "x" })], false],
+    ["моє значення лягло б на невідоме", [line(A)], [unknown], true],
+    // Непослане поле сервер лишає як було.
     [
-      ["усе відоме", [line(A)], [line(A, { note: "x" })], [line(A)], false],
-      [
-        "моє значення лягло б на невідоме",
-        [line(A)],
-        [unknown],
-        [line(A)],
-        true,
-      ],
-      // Непослане поле сервер лишає як було.
-      [
-        "мій рядок невідомого теж не несе",
-        [{ ...unknown, note: "x" }],
-        [unknown],
-        [unknown],
-        false,
-      ],
-      [
-        "видалений іншим рядок вернувся б без нього",
-        [unknown],
-        [],
-        [unknown],
-        true,
-      ],
-      ["новий рядок із пропуском — порожнє", [unknown], [], [], false],
-    ]
-  )("%s", (_, entered, server, base, expected) => {
-    expect(losesUnknown(SECTION, compare(entered, server), base)).toBe(expected)
+      "мій рядок невідомого теж не несе",
+      [{ ...unknown, note: "x" }],
+      [unknown],
+      false,
+    ],
+    ["видалений іншим рядок вернувся б без нього", [unknown], [], true],
+    [
+      "новий рядок із пропуском — порожнє",
+      [without(line(A), "status")],
+      [],
+      false,
+    ],
+  ])("%s", (_, entered, server, expected) => {
+    expect(losesUnknown(SECTION, compare(entered, server))).toBe(expected)
   })
 })
