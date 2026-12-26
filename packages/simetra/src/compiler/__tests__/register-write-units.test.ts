@@ -159,14 +159,18 @@ describe("buildRegisterWriteUnits", () => {
     )
     expect(lock).toBeGreaterThan(0)
     expect(read).toBeGreaterThan(lock)
-    const judge = texts[read + 1]!
-    expect(statements[read + 1]!.type).toBe("if")
-    expect(judge).toMatch(/IS NOT TRUE$/)
-    // Той самий суд, що й до замка: там він відмовляє без черги на замок
-    expect(texts.slice(0, lock)).toContain(judge)
-    expect(statements[read + 2]!.expressions.map((e) => e.query)).toContain(
-      "'no-right'"
-    )
+    // Межа тенанта, тоді право: кожен суд — `IF` з відмовою за ним
+    const judges = [read + 1, read + 3]
+    for (const at of judges) {
+      expect(statements[at]!.type).toBe("if")
+      expect(texts[at]).toMatch(/IS NOT TRUE$/)
+      expect(statements[at + 1]!.expressions.map((e) => e.query)).toContain(
+        "'no-right'"
+      )
+      // Той самий суд, що й до замка: там він відмовляє без черги на замок
+      expect(texts.slice(0, lock)).toContain(texts[at])
+    }
+    expect(texts[judges[0]!]).toContain("v_filter.org_id = ANY")
   })
 
   // Елемент масиву за індексом Postgres шукає від початку, тож набір ішов би
