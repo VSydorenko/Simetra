@@ -5,6 +5,7 @@ import type { Browser, Page } from "@playwright/test"
 import {
   contextWithCookie,
   freshSession,
+  holdDataFn,
   menuLink,
   watchSignOut,
 } from "./browser"
@@ -166,6 +167,63 @@ test("sign-out with an unsaved edit asks first; staying keeps the session and th
     await expect(page.locator("[data-region=login]")).toBeVisible()
     await expect(menu(page)).toHaveCount(0)
     expect(sent()).toBe(1)
+  } finally {
+    await context.close()
+  }
+})
+
+test("a slow move: the menu is already on the new item, the card takes no typing; «Back» returns it alive", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    await page.locator("[data-row-key]").first().click()
+    const card = page.locator("[data-region=card]")
+    const field = card.locator('input[data-field="description"]')
+    await expect(field).toBeEditable()
+    const value = await field.inputValue()
+    expect(value).not.toBe("")
+    // Той самий вузол: перемонтована картка мітки не має
+    await field.evaluate((node) => node.setAttribute("data-probe", ""))
+    const address = page.url()
+    await page.waitForLoadState("networkidle")
+
+    let release = () => {}
+    const released = new Promise<void>((go) => (release = go))
+    await holdDataFn(page, app, () => released)
+    await field.focus()
+    await menuLink(page, "Products").click()
+    await expect(page).toHaveURL(`${app.origin}/products`)
+    await expect(menuLink(page, "Products")).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+    await expect(menuLink(page, "Clients")).not.toHaveAttribute(
+      "aria-current",
+      /.*/
+    )
+    await expect(card.locator("[inert] [data-probe]")).toHaveCount(1)
+    // Натиск у поле й набір: ні фокуса, ні літер
+    const box = (await field.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.keyboard.type("lost")
+    await expect(field).toHaveValue(value)
+
+    await page.goBack()
+    await expect(page).toHaveURL(address)
+    await expect(inert(page)).toHaveCount(0)
+    await expect(card.locator("[data-probe]")).toHaveValue(value)
+    await field.press("End")
+    await page.keyboard.type(" kept")
+    await expect(field).toHaveValue(`${value} kept`)
+
+    release()
+    await page.waitForLoadState("networkidle")
+    await expect(card.locator("[data-probe]")).toHaveValue(`${value} kept`)
+    expect(errors).toEqual([])
   } finally {
     await context.close()
   }
