@@ -15,6 +15,8 @@ export interface DeviceSettings {
   openPages: readonly OpenPage[]
   /** The records opened last, the latest first. */
   recentRecords: readonly RecordRef[]
+  /** The tab the user left open in the card of a record, the latest first. */
+  cardTabs: readonly CardTab[]
 }
 
 /** A record on the device: never its name, which only the core reads. */
@@ -27,6 +29,11 @@ export interface RecordRef {
 export interface OpenPage extends RecordRef {
   /** The turn of the last visit: the page with the least one is closed first. */
   readonly used: number
+}
+
+/** `tab` — the id of a form element or of a tab of the platform. */
+export interface CardTab extends RecordRef {
+  readonly tab: string
 }
 
 /** A key of {@link DeviceSettings}; the port refuses any other. */
@@ -128,6 +135,14 @@ const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
     initial: NO_RECORDS,
     scoped: true,
     judge: recordsBy((ref) => ref),
+  },
+  // Скоупу не має: запис і так один, а його вкладки від вибору не залежать.
+  cardTabs: {
+    format: 1,
+    initial: NO_RECORDS,
+    judge: recordsBy((ref, { tab }) =>
+      isText(tab) ? { ...ref, tab } : undefined
+    ),
   },
 }
 const NAMES = Object.keys(KEYS) as DeviceSettingKey[]
