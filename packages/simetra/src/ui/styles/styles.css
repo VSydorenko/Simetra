@@ -1261,9 +1261,16 @@
       display: inline-flex;
     }
 
+    /* Слово стану — на лінії назви, її ж висотою рядка; стан зміни — під ним */
     .simetra-list__marks {
       display: grid;
       justify-items: end;
+      color: var(--color-text);
+      font-size: var(--text-sm);
+    }
+
+    .simetra-list__marks > :first-child {
+      line-height: calc(var(--text-md) * var(--leading-text));
     }
 
     .simetra-list__state > :not(:only-child) {
@@ -1324,6 +1331,10 @@
       align-self: center;
       justify-items: end;
       text-align: end;
+    }
+
+    .simetra-list__row > .simetra-list__state:has(> .simetra-list__marks) {
+      align-self: start;
     }
   }
 
