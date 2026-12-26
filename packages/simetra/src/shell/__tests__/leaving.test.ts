@@ -147,9 +147,10 @@ describe("the page that is being left", () => {
   it("a page that never loads: another item of the menu opens", async () => {
     const o = await moving()
     await o.start()
-    await o.step(() =>
-      fireEvent.click(o.one('[data-region=frame-menu] a[href="/companies"]')!)
-    )
+    const item = o.one('[data-region=frame-menu] a[href="/companies"]')!
+    // `fireEvent` натискає й під `inert`, людина — ні.
+    expect(blocked(item)).toBe(false)
+    await o.step(() => fireEvent.click(item))
     expect(o.router.state.status).toBe("idle")
     expect(o.router.state.location.pathname).toBe("/companies")
     expect(o.one("[data-region=card]")).toBeNull()
