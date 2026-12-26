@@ -1,21 +1,26 @@
 import {
   createElement,
+  useMemo,
   type FocusEvent,
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
   type Ref,
 } from "react"
+import { isUnknownValue } from "simetra/data"
 import { useTargets, type RowView } from "simetra/data/react"
 import type { CatalogEntrySection } from "simetra/model"
 import { useCatalogIndex } from "../catalog"
 import {
+  RefView,
   isNumeric,
   isObjectRef,
   type FieldColumn,
   type HostTarget,
+  type RowScope,
 } from "../fields"
 import { useTexts } from "../messages"
+import { MarkText, type LineMark } from "./line-marks"
 
 /*
  * Спільне двох таблиць ТЧ: рядків запису (`card-host.ts::Section`) і рядків,
@@ -66,6 +71,31 @@ export const cellProps = ({ name, attribute }: FieldColumn) => ({
   "data-numeric": isNumeric(attribute) ? "" : undefined,
 })
 
+/** The titles of the columns by name, as the header says them. */
+export type ColumnTitles = Readonly<Record<string, string>>
+
+export function useColumnTitles(
+  object: string,
+  section: CatalogEntrySection,
+  columns: readonly FieldColumn[]
+): ColumnTitles {
+  const { title } = useTexts()
+  return useMemo(
+    () =>
+      Object.fromEntries(
+        columns.map(({ name, attribute }) => [
+          name,
+          title(
+            `catalog.${object}.${section.name}.${name}`,
+            attribute.title,
+            name
+          ),
+        ])
+      ),
+    [object, section, columns, title]
+  )
+}
+
 /** The table of a section in its scrolling frame. */
 export function SectionTable(props: {
   object: string
@@ -80,7 +110,7 @@ export function SectionTable(props: {
   children?: ReactNode
 }): ReactElement {
   const { object, section, headingId, columns, entry, controls } = props
-  const { title } = useTexts()
+  const titles = useColumnTitles(object, section, columns)
   // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
   // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
   // видимі колонки. Контрол же прокручує рамку до себе сам, і зупинка на ній
@@ -96,6 +126,9 @@ export function SectionTable(props: {
     createElement(
       "table",
       {
+        // Ролі явні: на вузькому екрані рядок стає блоком, і без них диктор
+        // таблиці не почув би.
+        role: "table",
         "data-section": section.name,
         "aria-labelledby": headingId,
         className:
@@ -105,30 +138,27 @@ export function SectionTable(props: {
       },
       createElement(
         "thead",
-        null,
+        { role: "rowgroup" },
         createElement(
           "tr",
-          null,
-          entry === true ? createElement("td") : null,
+          { role: "row" },
+          entry === true ? createElement("td", { role: "cell" }) : null,
           ...columns.map((column) =>
             createElement(
               "th",
               {
                 ...cellProps(column),
                 id: columnId(headingId, column),
+                role: "columnheader",
                 scope: "col",
               },
-              title(
-                `catalog.${object}.${section.name}.${column.name}`,
-                column.attribute.title,
-                column.name
-              )
+              titles[column.name]
             )
           ),
-          entry === true ? createElement("td") : null
+          entry === true ? createElement("td", { role: "cell" }) : null
         )
       ),
-      createElement("tbody", null, props.children)
+      createElement("tbody", { role: "rowgroup" }, props.children)
     )
   )
 }
@@ -178,4 +208,61 @@ export function useLineTargets(
     // `null` сказав би полю читати ціль самому.
     return row ?? "absent"
   }
+}
+
+/** One line for display only; with `place` it stands in a table of entry. */
+export function ReadLine(props: {
+  columns: readonly FieldColumn[]
+  line: {
+    readonly key: string
+    readonly values: Readonly<Record<string, unknown>>
+  }
+  rowScope: RowScope | null | undefined
+  target(
+    column: FieldColumn,
+    values: Readonly<Record<string, unknown>>
+  ): HostTarget | undefined
+  titles?: ColumnTitles
+  /** The number of the line, from 1. */
+  place?: number
+  /** How the line differs from the other side, in a conflict. */
+  mark?: LineMark | undefined
+}): ReactElement {
+  const { columns, line, rowScope, target, titles, place, mark } = props
+  return createElement(
+    "tr",
+    {
+      role: "row",
+      ...(place === undefined
+        ? { "data-line-key": line.key }
+        : { "data-server-line": line.key }),
+    },
+    place === undefined
+      ? null
+      : createElement(
+          "th",
+          { role: "rowheader", scope: "row" },
+          place,
+          createElement(MarkText, { mark })
+        ),
+    ...columns.map((column) =>
+      createElement(
+        "td",
+        {
+          ...cellProps(column),
+          role: "cell",
+          "data-label": titles?.[column.name],
+          "data-differs": mark?.fields.has(column.name) ? "" : undefined,
+        },
+        createElement(RefView, {
+          attribute: column.attribute,
+          value: line.values[column.name],
+          unknown: isUnknownValue(line.values, column.name),
+          rowScope,
+          target: target(column, line.values),
+        })
+      )
+    ),
+    place === undefined ? null : createElement("td", { role: "cell" })
+  )
 }

@@ -16,6 +16,7 @@ import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Combobox, ComboboxList, ComboboxStatus } from "../primitives/combobox"
 import type { FieldControl } from "../primitives/field"
+import { INPUT_REASONS, type InputReason } from "./input-refusal"
 import { refLabel, type HostTarget } from "./ref-label"
 import { refPresentation } from "./ref-presentation"
 import {
@@ -32,7 +33,8 @@ const TYPING_PAUSE_MS = 250
 export interface RefFieldProps extends FieldControl {
   attribute: CatalogEntryAttribute
   value: unknown
-  onChange(value: string | null): void
+  /** With `reason` the text typed is no choice: `value` is the one before it. */
+  onChange(value: unknown, reason?: InputReason): void
   disabled?: boolean
   rowScope?: RowScope | null
   /** Under `"reading"` the field shows no key and reads nothing itself. */
@@ -71,7 +73,16 @@ function RefPicker({
   )
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState<string | null>(null)
+  // Хост зняв відмову сам (скасовано правки): набране вже ні до чого.
+  const refused = control["aria-invalid"] === true
+  const [wasRefused, setWasRefused] = useState(refused)
+  if (refused !== wasRefused) {
+    setWasRefused(refused)
+    if (!refused && !open) setTyped(null)
+  }
   const input = useRef<HTMLInputElement>(null)
+  /** A choice was given since the list opened. */
+  const chose = useRef(false)
   // Повтор читання стоїть у переліку, а клавіатура людини — у полі.
   const retry = useRef<(() => void) | null>(null)
   return createElement(Combobox, {
@@ -83,9 +94,23 @@ function RefPicker({
     value: key,
     text: typed ?? label,
     open,
-    onOpenChange: (next) => {
+    onOpenChange: (next, by) => {
       setOpen(next)
-      if (!next) setTyped(null)
+      if (next) {
+        chose.current = false
+        return
+      }
+      // Набране без вибору не зникає мовчки: запис пішов би без нього.
+      const text = typed?.trim() ?? ""
+      if (by === "leave" && text !== "" && text !== label) {
+        chose.current = false
+        onChange(value, INPUT_REASONS.notChosen)
+        return
+      }
+      setTyped(null)
+      // Вибір уже віддано, а `value` цього кадру — ще попереднє.
+      if (chose.current) chose.current = false
+      else if (typed !== null && refused) onChange(value)
     },
     onType: setTyped,
     onIdleEnter: () => {
@@ -95,6 +120,8 @@ function RefPicker({
     onChoose: (next) => {
       // Колонка NOT NULL порожнього не вміщає: вибір лишається.
       if (next === null && attribute.notNull === true) return false
+      setTyped(null)
+      chose.current = true
       onChange(next)
       return true
     },

@@ -16,7 +16,7 @@ import { test, expect, type App } from "./fixtures"
 
 const OBJECT = { kind: "Catalog", name: "Client" } as const
 const SAVE = /Save|Зберегти/
-const TAKE_SERVER = /Take server version|Взяти серверне/
+const TAKE_SERVER = /Discard all my changes|Відкинути всі мої зміни/
 
 /** Стан картки в одному кадрі: усе, чим картка могла б блимнути. */
 interface CardFrame {

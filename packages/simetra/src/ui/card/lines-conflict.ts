@@ -12,11 +12,12 @@ import type {
 import { RefView, cardFields, type RowScope } from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
-import { MarkText, lineMarks } from "./line-marks"
+import { lineMarks } from "./line-marks"
 import {
+  ReadLine,
   SectionBox,
   SectionTable,
-  cellProps,
+  useColumnTitles,
   useLineTargets,
 } from "./section-frame"
 
@@ -32,8 +33,10 @@ export function LinesChoiceBar(props: {
   choice: LinesChoice
   /** How many server lines the entered ones do not have. */
   dropped: number
+  /** «Transfer my changes», once every section has its side. */
+  transfer: (() => boolean) | undefined
 }): ReactElement {
-  const { object, section, choice, dropped } = props
+  const { object, section, choice, dropped, transfer } = props
   const { message, title } = useTexts()
   const priceId = useId()
   const price = choice.mineBlocked
@@ -77,7 +80,17 @@ export function LinesChoiceBar(props: {
           price
         ),
     // Ціна — лише «моїх», тож стоїть одразу за ними.
-    side("server", "lines.takeServer")
+    side("server", "lines.takeServer"),
+    // Та сама дія, що вгорі картки: на телефоні між ними вся шапка.
+    createElement(
+      Button,
+      {
+        "data-do": "transfer",
+        disabled: transfer === undefined,
+        onClick: () => void transfer?.(),
+      },
+      message("action.transfer")
+    )
   )
 }
 
@@ -91,7 +104,8 @@ export function ServerLinesTable(props: {
   const { object, section, server, rowScope } = props
   const headingId = useId()
   const { message, title } = useTexts()
-  const columns = cardFields(section)
+  const columns = useMemo(() => cardFields(section), [section])
+  const titles = useColumnTitles(object, section, columns)
   const lines = server.read ? server.lines : []
   const targetOf = useLineTargets(columns, lines)
   const box = { object, section, headingId, side: message("lines.onServer") }
@@ -127,36 +141,15 @@ export function ServerLinesTable(props: {
     createElement(
       SectionTable,
       { object, section, headingId, columns, entry: true },
-      ...lines.map((line, index) => {
-        const mark = marks.get(line.key)
-        return createElement(
-          "tr",
-          { key: line.key, "data-server-line": line.key },
-          createElement(
-            "th",
-            { scope: "row" },
-            index + 1,
-            createElement(MarkText, { mark })
-          ),
-          ...columns.map((column) =>
-            createElement(
-              "td",
-              {
-                ...cellProps(column),
-                "data-differs": mark?.fields.has(column.name) ? "" : undefined,
-              },
-              createElement(RefView, {
-                attribute: column.attribute,
-                value: line.values[column.name],
-                unknown: isUnknownValue(line.values, column.name),
-                rowScope,
-                target: targetOf(column, line.values),
-              })
-            )
-          ),
-          createElement("td")
-        )
-      })
+      ...lines.map((line, index) =>
+        createElement(ReadLine, {
+          key: line.key,
+          ...{ columns, line, rowScope, titles },
+          target: targetOf,
+          place: index + 1,
+          mark: marks.get(line.key),
+        })
+      )
     ),
     // Реквізит без колонки теж різниться: вибір наосліп затер би його.
     ...differences.changed.flatMap(({ entered, server: stored, fields }) => {

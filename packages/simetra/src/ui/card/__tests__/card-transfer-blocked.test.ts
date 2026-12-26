@@ -25,7 +25,7 @@ import { MessagesProvider } from "../../messages"
 import { documentServer } from "../../model/__tests__/document-server"
 import { NavigationProvider } from "../../navigation"
 import { SelectedScopeProvider } from "../../selected-scope"
-import { stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
 import { NewCardHost } from "../new-card-host"
 
 // Картка нового запису в `conflict`. Хук справжній: тест лише бере його
@@ -160,6 +160,7 @@ describe("стандартна картка: чому введених рядк�
       expect(server.runs()).toHaveLength(1)
 
       act(() => void fireEvent.click(button(texts["action.takeServer"])))
+      confirmDiscard()
       expect(state()).toBe("idle")
       expect(reason()).toBeNull()
     }

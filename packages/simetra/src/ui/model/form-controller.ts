@@ -290,7 +290,7 @@ export interface FormState extends Pick<
    */
   change(changes: readonly FormChange[]): readonly FormAnswer[]
   /**
-   * «Cancel» and «Take server version»: drops every edit and takes the refusal
+   * «Cancel» and «Discard all my changes»: drops every edit and takes the refusal
    * out of the journal.
    */
   readonly cancel: (() => boolean) | undefined

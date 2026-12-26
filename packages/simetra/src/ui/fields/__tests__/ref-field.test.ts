@@ -156,16 +156,21 @@ async function mount(options: Options = {}) {
         (input) => `${input.name}=${input.value};`
       ),
     ].join("\n")
-  const host: { setRowScope?: (next: RowScope | undefined) => void } = {}
+  const host: {
+    setRowScope?: (next: RowScope | undefined) => void
+    reset?: () => void
+  } = {}
   function Host() {
     const [value, setValue] = useState<unknown>(options.value ?? null)
+    const [refusal, setRefusal] = useState<string>()
+    host.reset = () => setRefusal(undefined)
     const [rowScope, setRowScope] = useState(
       "rowScope" in options ? options.rowScope : ROW_SCOPE
     )
     host.setRowScope = setRowScope
     return createElement(Field, {
       label: "Client",
-      error: options.refused === true ? "Refused" : undefined,
+      error: options.refused === true ? "Refused" : refusal,
       children: (control) =>
         createElement(FieldEditor, {
           ...control,
@@ -173,9 +178,10 @@ async function mount(options: Options = {}) {
           value,
           rowScope,
           target: options.row,
-          onChange: (next) => {
+          onChange: (next, error) => {
             changes.push(next)
             setValue(next)
+            setRefusal(error?.reason)
           },
         }),
     })
@@ -212,6 +218,8 @@ async function mount(options: Options = {}) {
       await act(async () => host.setRowScope!(next))
       await flush()
     },
+    /** The host drops the edit: the refusal goes with it. */
+    reset: () => act(() => host.reset!()),
     events: serverEvents(runtime),
     /** The `where` of every read of the target, in order. */
     reads: () =>
@@ -403,6 +411,63 @@ describe("RefField — choosing", () => {
     await press(o, "Escape")
     expect(o.input.value).toBe("Beta")
     expect(o.changes).toEqual([])
+  })
+
+  /** The user goes on to another control. */
+  const goOn = async () => {
+    const next = document.body.appendChild(document.createElement("button"))
+    await act(async () => next.focus())
+    await flush()
+    next.remove()
+  }
+  /** The pause of typing in real time. */
+  const searched = async () => {
+    await act(async () => void (await new Promise((r) => setTimeout(r, 300))))
+    await flush()
+  }
+  const refusal = () =>
+    document.querySelector(".simetra-field__error")?.textContent
+
+  it("a typed text without a choice stays with a refusal, and the value is the one before", async () => {
+    const o = await mount({ value: key(3), target: client(UNSCOPED) })
+    await type(o, "Al")
+    await goOn()
+    expect(o.input.value).toBe("Al")
+    expect(refusal()).toBe("ref-not-chosen")
+    expect(o.changes).toEqual([key(3)])
+  })
+
+  it.each<[string, (o: Mounted) => Promise<void> | void, string]>([
+    [
+      "a choice",
+      async (o) => {
+        act(() => o.input.focus())
+        await open(o)
+        await searched()
+        await click("Alpha")
+      },
+      "Alpha",
+    ],
+    [
+      "the same choice again",
+      async (o) => {
+        act(() => o.input.focus())
+        await type(o, "Be")
+        await searched()
+        await click("Beta")
+      },
+      "Beta",
+    ],
+    ["Escape", (o) => press(o, "Escape"), "Beta"],
+    ["the host that dropped the edit", (o) => o.reset(), "Beta"],
+  ])("%s takes the refusal away", async (_, answer, shown) => {
+    const o = await mount({ value: key(3), target: client(UNSCOPED) })
+    await type(o, "Al")
+    await goOn()
+    await answer(o)
+    await flush()
+    expect(refusal()).toBeUndefined()
+    expect(o.input.value).toBe(shown)
   })
 
   it("erased text clears a column that takes an empty value", async () => {

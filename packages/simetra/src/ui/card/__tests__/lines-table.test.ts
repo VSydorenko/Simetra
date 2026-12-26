@@ -22,7 +22,7 @@ import {
   catalogEntrySection,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
-import { stubDialog } from "../../__tests__/dialog-stub"
+import { confirmDiscard, stubDialog } from "../../__tests__/dialog-stub"
 import {
   CLIENT,
   CLIENT_ID,
@@ -432,6 +432,51 @@ describe("таблиця рядків — збереження", () => {
     })
     expect(o.editors()).toBe(0)
     expect(o.text("[data-blocked]")).toBe(en["lines.root"])
+  })
+})
+
+describe("введене не губиться мовчки", () => {
+  it("«Скасувати» на новому документі питає й береже шапку та рядки", async () => {
+    const o = await open()
+    o.add("5")
+    click(o, "action.cancel")
+    expect(o.shown("qty")).toEqual(["5"])
+    click(o, "exit.stay")
+    expect(o.shown("qty")).toEqual(["5"])
+    click(o, "action.cancel")
+    confirmDiscard()
+    expect(o.rows()).toEqual([])
+  })
+
+  it("набране в посиланні рядка без вибору лишається з відмовою, і запис не йде", async () => {
+    const o = await open()
+    o.add("5")
+    const field = o.at(0, "client")
+    act(() => field.focus())
+    act(
+      () =>
+        void fireEvent.input(field, {
+          target: { value: "Alp" },
+          inputType: "insertText",
+        })
+    )
+    // Перехід далі не блокується.
+    act(() => o.at(0, "qty").focus())
+    await flush()
+    expect(field.value).toBe("Alp")
+    expect(o.rows()[0]!.textContent).toContain(en["ref.notChosen"])
+    expect(o.enabled("action.save")).toBe(false)
+    click(o, "action.save")
+    await flush()
+    expect(o.server.runs()).toHaveLength(0)
+    act(() => field.focus())
+    await act(async () => void fireEvent.keyDown(field, { key: "ArrowDown" }))
+    // Пауза набору: перелік шукає за тим самим текстом.
+    await act(async () => void (await new Promise((r) => setTimeout(r, 300))))
+    await flush()
+    await choose("Alpha")
+    expect(o.rows()[0]!.textContent).not.toContain(en["ref.notChosen"])
+    expect(o.enabled("action.save")).toBe(true)
   })
 })
 

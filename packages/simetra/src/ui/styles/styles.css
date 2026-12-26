@@ -1502,6 +1502,70 @@
     margin-block: calc(var(--spacing) * 2);
   }
 
+  /*
+   * Вузький екран: рядок ТЧ — блок. Номер і кнопки зверху, під ними поля з
+   * назвами: таблиця сховала б кнопки за краєм.
+   */
+  @container simetra-card (max-width: 619.98px) {
+    .simetra-card__table--entry,
+    .simetra-card__table--entry > tbody {
+      display: block;
+    }
+
+    .simetra-card__table--entry > thead {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .simetra-card__table--entry > tbody > tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+      border-bottom: 1px solid var(--color-line-subtle);
+    }
+
+    .simetra-card__table--entry > tbody > tr:last-child {
+      border-bottom: 0;
+    }
+
+    .simetra-card__table--entry > tbody > tr > :is(th, td) {
+      display: block;
+      height: auto;
+      padding-inline: 0;
+      border: 0;
+      text-align: start;
+    }
+
+    .simetra-card__table--entry > tbody > tr > th {
+      align-self: center;
+    }
+
+    .simetra-card__table--entry > tbody > tr > td {
+      grid-column: 1 / -1;
+    }
+
+    .simetra-card__table--entry > tbody > tr > td:last-child {
+      grid-area: 1 / 2;
+    }
+
+    /* Назву диктор уже чує з заголовка колонки. */
+    .simetra-card__table--entry > tbody > tr > td[data-label]::before {
+      display: block;
+      padding-bottom: var(--spacing);
+      color: var(--color-text-secondary);
+      font-size: var(--text-xs);
+      content: attr(data-label);
+      content: attr(data-label) / "";
+    }
+
+    .simetra-card__table--entry > tbody > tr > td[data-differs] {
+      padding-inline-start: calc(var(--spacing) * 2);
+    }
+  }
+
   @container simetra-card (min-width: 620px) {
     .simetra-card__fields {
       grid-template-columns: repeat(2, minmax(0, 1fr));

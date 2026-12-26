@@ -78,6 +78,7 @@ export const en = {
   "lines.mineBlocked":
     "Your lines cannot be kept: the server has a value this version of the app does not know. Reload the page.",
   "ref.noMatches": "Nothing found",
+  "ref.notChosen": "Choose from the list or clear the text.",
   "ref.failed": "Could not load the matches",
   "ref.denied": "No right to read the list of choices",
   "ref.unknownScope":
@@ -101,7 +102,6 @@ export const en = {
   "filter.more": "and more:",
   "filter.remove": "Remove filter",
   "filter.noValue": "Enter a value",
-  "filter.notChosen": "Choose from the list or clear",
   "filter.refused": "This value does not fit the field",
   "filter.dropped": "Part of the filter in the address was not applied",
   "action.create": "Create",
@@ -111,7 +111,7 @@ export const en = {
   "action.dismiss": "Dismiss",
   "action.retry": "Retry",
   "action.cancel": "Cancel",
-  "action.takeServer": "Take server version",
+  "action.takeServer": "Discard all my changes",
   "action.transfer": "Transfer my changes",
   "action.remove": "Remove",
   "action.addLine": "Add a line",
@@ -128,6 +128,10 @@ export const en = {
     "The changes are not saved yet. If you leave now, they may be lost.",
   "exit.stay": "Stay",
   "exit.leave": "Leave",
+  "discard.title": "Discard your changes?",
+  "discard.text":
+    "Everything you entered and have not saved will be lost. It cannot be brought back.",
+  "discard.confirm": "Discard",
   "value.yes": "Yes",
   "value.no": "No",
   "value.notSelected": "Not selected",
@@ -294,6 +298,7 @@ export const uk: Record<MessageKey, string> = {
   "lines.mineBlocked":
     "Лишити ваші рядки не можна: на сервері є значення, якого ця версія застосунку не знає. Перезавантажте сторінку.",
   "ref.noMatches": "Нічого не знайдено",
+  "ref.notChosen": "Виберіть із переліку або зітріть.",
   "ref.failed": "Не вдалося завантажити збіги",
   "ref.denied": "Немає права читати перелік для вибору",
   "ref.unknownScope":
@@ -317,7 +322,6 @@ export const uk: Record<MessageKey, string> = {
   "filter.more": "ще",
   "filter.remove": "Прибрати відбір",
   "filter.noValue": "Задайте значення",
-  "filter.notChosen": "Виберіть із переліку або зітріть",
   "filter.refused": "Таке значення полю не підходить",
   "filter.dropped": "Частину відбору з адреси не застосовано",
   "action.create": "Створити",
@@ -327,7 +331,7 @@ export const uk: Record<MessageKey, string> = {
   "action.dismiss": "Скасувати показ",
   "action.retry": "Повторити",
   "action.cancel": "Скасувати",
-  "action.takeServer": "Взяти серверне",
+  "action.takeServer": "Відкинути всі мої зміни",
   "action.transfer": "Перенести мої зміни",
   "action.remove": "Прибрати",
   "action.addLine": "Додати рядок",
@@ -343,6 +347,10 @@ export const uk: Record<MessageKey, string> = {
   "exit.text": "Зміни ще не збережено. Якщо вийти зараз, їх можна втратити.",
   "exit.stay": "Лишитися",
   "exit.leave": "Вийти",
+  "discard.title": "Відкинути ваші зміни?",
+  "discard.text":
+    "Усе, що ви ввели й не зберегли, зникне. Повернути його не можна.",
+  "discard.confirm": "Відкинути",
   "value.yes": "Так",
   "value.no": "Ні",
   "value.notSelected": "Не вибрано",
