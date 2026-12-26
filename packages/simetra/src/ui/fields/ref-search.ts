@@ -123,9 +123,44 @@ function narrowing(
   return conditions
 }
 
+const DIGITS = /^\d+$/
+
+/**
+ * Збіг за повним кодом: людина в накладній часто знає саме його. Лише рівність —
+ * її читає звичайний індекс коду, а початок коду без власної колонки пошуку
+ * звів би й пошук за назвою до скану скоупу.
+ */
+function codeMatch(
+  target: CatalogEntry,
+  shown: CatalogEntryAttribute,
+  text: string
+): Filter | undefined {
+  const code = standardAttribute(target, "code")
+  if (code === undefined || target.search?.fields.includes(code.name) !== true)
+    return undefined
+  const attribute = code.name
+  if (code.type !== "String") {
+    if (!DIGITS.test(text)) return undefined
+    const value = code.type === "Integer" ? Number(text) : text
+    return "error" in encodeFilterValue(code, value, "where", "structural")
+      ? undefined
+      : { attribute, op: "eq", value }
+  }
+  // Автоматичний код доповнено нулями до довжини, а людина пам'ятає «1».
+  const padded = DIGITS.test(text)
+    ? text.padStart(code.maxLength ?? 0, "0")
+    : text
+  // Початок коду, який сам є представленням, уже шукають.
+  const values = [...new Set([...(code === shown ? [] : [text]), padded])]
+  return values.length === 1
+    ? { attribute, op: "eq", value: values[0] }
+    : { attribute, op: "in", value: values }
+}
+
 /**
  * The query of the matches of `text` among the rows of `target`, a target
- * {@link pickableTarget} gave for `attribute`; an empty text narrows nothing.
+ * {@link pickableTarget} gave for `attribute`: the presentation starts with it,
+ * or it is the whole code. An empty text narrows nothing.
  */
 export function refQuery(
   attribute: CatalogEntryAttribute,
@@ -143,7 +178,13 @@ export function refQuery(
     if ("error" in encodeFilterValue(shown, text, "where", "structural")) {
       return { state: "noMatches" }
     }
-    conditions.push({ attribute: shown.name, op: "startsWith", value: text })
+    const starts: Filter = {
+      attribute: shown.name,
+      op: "startsWith",
+      value: text,
+    }
+    const byCode = codeMatch(target, shown, text)
+    conditions.push(byCode === undefined ? starts : { or: [starts, byCode] })
   }
   const [first, ...rest] = conditions
   return {

@@ -138,8 +138,8 @@ export function defineSearchIndexPlanCases(): void {
       // Чужий скоуп — ті самі найменування: рядок чужого скоупу в результаті
       // чи в читанні видно одразу.
       await client.query(
-        `INSERT INTO public.${TABLE} (id, org_id, description)
-         SELECT gen_random_uuid(), s.id,
+        `INSERT INTO public.${TABLE} (id, org_id, code, description)
+         SELECT gen_random_uuid(), s.id, lpad(g::text, 9, '0'),
                 CASE WHEN g % 2 = 0 THEN upper(md5(g::text))
                      ELSE translate(md5(g::text), '0123456789abcdef', $3) END
          FROM unnest($1::uuid[], $2::int[]) AS s(id, size)
@@ -281,6 +281,51 @@ export function defineSearchIndexPlanCases(): void {
         expect(await readKeys(where)).toEqual(keys)
       }
     )
+
+    // Вибір посилання: початок назви або повний код. Без обох умов індексу «або»
+    // став би сканом скоупу на кожну паузу набору.
+    it("a start or a whole code reads both indexes, not the scope", async () => {
+      const scope = own.at(-1)!
+      const where: Filter = {
+        and: [
+          { attribute: scopeAttribute, op: "eq", value: scope.id },
+          { attribute: "deletionMark", op: "eq", value: false },
+          {
+            or: [
+              {
+                attribute: "description",
+                op: "startsWith",
+                value: PREFIXES[0],
+              },
+              { attribute: "code", op: "in", value: ["777", "000000777"] },
+            ],
+          },
+        ],
+      }
+      const { scans, ms } = await explain(where)
+      const arms = scans.flatMap((n) => n.arms)
+      const read = readRows(scans)
+      console.info(
+        `search-index-plan postgres start or code: ${ms} ms, read ${read}`
+      )
+      expect(scans.map((n) => n.type)).toEqual(["Bitmap Heap Scan"])
+      expect(arms).toEqual([
+        {
+          index: searchIndex,
+          condition: expect.stringContaining("description_search ~>=~"),
+        },
+        {
+          index: expect.stringContaining("code"),
+          condition: expect.stringMatching(/code\S* = ANY/),
+        },
+      ])
+      const keys = await expected(
+        `org_id = $1 AND (description LIKE upper($2) || '%' OR code = '000000777')`,
+        [scope.id, PREFIXES[0]]
+      )
+      expect(await readKeys(where)).toEqual(keys)
+      expect(read).toBeLessThan(scope.size / 100)
+    })
 
     it.each(own.map((scope) => ({ scope })))(
       "contains scans only its scope of $scope.size rows, without the search index",

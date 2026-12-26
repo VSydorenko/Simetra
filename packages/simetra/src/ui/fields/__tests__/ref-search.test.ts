@@ -190,6 +190,85 @@ describe("refQuery: текст і позначка", () => {
   })
 })
 
+// Ім'я реквізиту — у стилі проєкту: код знаходить id, а не ім'я.
+describe("refQuery: повний код", () => {
+  const withCode = (
+    code: Partial<CatalogEntryAttribute>,
+    over: Partial<CatalogEntry> = {}
+  ) =>
+    target({
+      ...unscoped,
+      attributes: [
+        catalogEntryAttribute({
+          name: "label",
+          column: "label",
+          maxLength: 10,
+        }),
+        catalogEntryAttribute({
+          id: `${TARGET_ID}#code`,
+          ...{ name: "item_code", column: "item_code", ...code },
+        }),
+      ],
+      search: { fields: ["label", "item_code"], mode: "contains" },
+      ...over,
+    })
+  const text = withCode({ type: "String", maxLength: 5 })
+  const starts = (value: string, attribute = "label") => ({
+    ...{ attribute, op: "startsWith", value },
+  })
+  const code = (op: "eq" | "in", value: unknown) => ({
+    ...{ attribute: "item_code", op, value },
+  })
+
+  it.each<[string, CatalogEntry, string, object]>([
+    [
+      "артикул — як набрано",
+      text,
+      "A-7",
+      { or: [starts("A-7"), code("eq", "A-7")] },
+    ],
+    [
+      "цифри — ще й з нулями до довжини коду",
+      text,
+      "12",
+      { or: [starts("12"), code("in", ["12", "00012"])] },
+    ],
+    [
+      "повний код — раз",
+      text,
+      "00012",
+      { or: [starts("00012"), code("eq", "00012")] },
+    ],
+    [
+      "код сам є представленням",
+      { ...text, presentation: { attribute: "item_code" } },
+      "12",
+      { or: [starts("12", "item_code"), code("eq", "00012")] },
+    ],
+    [
+      "числовий код",
+      withCode({ type: "Integer", maxLength: undefined }),
+      "12",
+      { or: [starts("12"), code("eq", 12)] },
+    ],
+    [
+      "числовий код літер не має",
+      withCode({ type: "Integer", maxLength: undefined }),
+      "A-7",
+      starts("A-7"),
+    ],
+    // Поля пошуку оголошує застосунок: код поза ними не шукають.
+    [
+      "код поза полями пошуку",
+      { ...text, search: { fields: ["label"], mode: "contains" } },
+      "12",
+      starts("12"),
+    ],
+  ])("%s", (_, entry, typed, where) => {
+    expect(refQuery(plain, entry, null, typed)).toMatchObject({ where })
+  })
+})
+
 describe("refRowTest", () => {
   const values = (
     n: number,
