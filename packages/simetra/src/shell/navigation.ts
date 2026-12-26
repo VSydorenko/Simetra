@@ -117,10 +117,10 @@ function blockExits(
       const isHere = () =>
         isSamePath(history.location.pathname, currentLocation.pathname) &&
         history.location.state.__TSR_index === currentLocation.state.__TSR_index
-      // Мікрозадачею: розмонтування в тому самому такті повторює перехід
-      // раніше, ніж історія прочитає відповідь `stay`, а та повернула б їй
-      // місце картки поверх повтореного. Сторожів питає теж вона: правка,
-      // що з'явилась у тому самому такті, ще встигає.
+      // Мікрозадачею: відпущений у тому самому такті перехід пішов би раніше,
+      // ніж історія прочитає відповідь `stay`, а та повернула б їй місце
+      // картки поверх повтореного. Сторожів питає теж вона: правка, що
+      // з'явилась у тому самому такті, ще встигає.
       const stopped = (by: ExitBy, move: () => void) =>
         !ask(by, () => isHere() && move(), queueMicrotask)
       if (action === "PUSH" || action === "REPLACE") {

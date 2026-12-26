@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react"
 import type { AnyRoute, RouterHistory } from "@tanstack/react-router"
-import { createElement, useReducer, useRef } from "react"
+import { createElement, useEffect, useReducer, useRef } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   NavigationProvider,
@@ -27,6 +27,7 @@ interface Screen {
  */
 function stack(names: string[]) {
   const mounted: Record<string, Screen> = {}
+  const effects: Record<string, (() => void) | undefined> = {}
   const Record = ({ name }: { name: string }) => {
     const risk = useRef<ExitRisk>("nothing")
     const [, draw] = useReducer((n: number) => n + 1, 0)
@@ -37,6 +38,8 @@ function stack(names: string[]) {
         draw()
       },
     }
+    // Ефекти екрана йдуть після ефекту сторожа, що повторює вихід.
+    useEffect(() => effects[name]?.())
     return null
   }
   let shown = names
@@ -52,6 +55,7 @@ function stack(names: string[]) {
   }
   return {
     Page,
+    effects,
     risk: (name: string, next: ExitRisk) =>
       act(() => mounted[name]!.risk(next)),
     press: (name: string, answer: "stay" | "leave") =>
@@ -479,11 +483,12 @@ describe("one queue for every exit", () => {
     o.risk("window", "saving")
     await o.link()
     // Вікно створення віддає ключ у поле документа, щойно запис збережено.
-    act(() => {
-      o.risk("window", "nothing")
-      o.risk("document", "unsaved")
-    })
-    await drain()
+    let given = 0
+    o.effects.window = () => {
+      if (given++ === 0) o.risk("document", "unsaved")
+    }
+    await o.saved("window")
+    expect(given).toBeGreaterThan(0)
     expect(o.asking()).toEqual(["document"])
     expect(o.place()).toEqual(HERE)
   })

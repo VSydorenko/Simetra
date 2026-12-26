@@ -1070,13 +1070,13 @@ describe("сторож виходу на справжньому роутері",
     async function both() {
       const o = await onCard()
       type(o, "mine")
-      const { unmount } = render(o.over(() => unmount()))
+      const { unmount } = render(o.over(() => {}))
       await drain()
       act(
         () =>
           void fireEvent.change(inWindow()!, { target: { value: "in window" } })
       )
-      return o
+      return { ...o, closeWindow: () => act(unmount) }
     }
     const EXITS: [
       string,
@@ -1110,6 +1110,17 @@ describe("сторож виходу на справжньому роутері",
         expect(where(o)).toEqual(target)
       }
     )
+
+    it("перше питання — вікна: власник його закрив, і питання немає", async () => {
+      const o = await both()
+      await link(o)
+      expect(question()).not.toBeNull()
+      o.closeWindow()
+      await drain()
+      expect(question()).toBeNull()
+      expect(where(o)).toEqual(at(CARD, 2))
+      expect(title(o).value).toBe("mine")
+    })
 
     it("рантайм закрито за другого питання — лише вхід", async () => {
       const o = await both()
