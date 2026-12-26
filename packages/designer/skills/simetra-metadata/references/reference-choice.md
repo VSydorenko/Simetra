@@ -21,7 +21,15 @@ attribute `contract` offers the contracts of that client:
   `attribute.choice-not-allowed`.
 - In a tabular section the own name is read from the row when the row declares
   it, else from the header.
-- An empty own value narrows nothing. The chosen value stays when the record
-  changes.
-- It is a convenience, not a protection: the server does not check it
-  (https://github.com/VSydorenko/Simetra/issues/1262).
+- An empty own value sets no condition. The form keeps the chosen value when the
+  record changes; clear it in the `beforeWrite` hook of the object module or in the form if it
+  must not stay. An SQL handler of the event runs after the check, too late for it.
+- The server checks it on every write command: a target that does not match is
+  refused with `command.rejected`, `reason` `choice.mismatch` and `path` of the
+  attribute (`contract`, `lines.2.contract`). Send a matching target, change the
+  paired attribute, or send `null`.
+- The check runs when the reference or its paired attribute changes. A record
+  that already breaks the rule can still be edited in its other fields. A target
+  the user cannot read is refused with `command.invalid` on the same `path`.
+- After you add or change `choice`, run `generate`, then update the database
+  together with the new host: the rule lives in the generated write functions.

@@ -302,7 +302,7 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   identifier: "notJudged",
   pair: "equal",
   ref: "equal",
-  // Умову вибору читає лише екран; `equal` — коли її перевірятиме сервер (#1262).
+  // Умову вибору судить ядро бази, а T3 її з каталогу не читає.
   choice: "notJudged",
   load: "columnLists",
   maxBytes: "equal",

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "a7af8eb55caf791609e186b915461ca812ad262750a92a3ef8fa5b37392d12d3",
+  "snapshotHash": "3b6c987c68c612428f77d6c1c0dcb36a6bcf508a5bb52eb564901dba5fdd54f5",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -3516,6 +3516,10 @@
           ]
         },
         "list": {
+          "columns": [
+            "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
+            "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#code"
+          ],
           "sort": [
             {
               "attribute": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
@@ -3850,6 +3854,11 @@
           ]
         },
         "list": {
+          "columns": [
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent"
+          ],
           "sort": [
             {
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",

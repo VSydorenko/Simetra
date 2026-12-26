@@ -1,6 +1,7 @@
 import {
   KIND_REGISTRY,
   authorColumns,
+  choiceConditions,
   deletionMarkColumn,
   keyColumn,
   lineNumberColumn,
@@ -214,6 +215,8 @@ export type CommandReference =
       users?: true
       /** Ціль — прийнята таблиця: запитові з `act` ядро її не читає (`actBranches`). */
       adopted?: true
+      /** Умови `choice` реквізиту; немає — ціль судить лише видимість. */
+      choice?: CommandChoice[]
     }
   | {
       form: "pair"
@@ -229,6 +232,14 @@ export type CommandReference =
         adopted?: true
       }[]
     }
+
+/** Умова `choice` у колонках: `column` цілі дорівнює власній `from`. */
+export interface CommandChoice {
+  column: string
+  from: string
+  /** `from` реквізиту ТЧ — колонка шапки, а не рядка. */
+  header?: true
+}
 
 /**
  * Контракти ядра (спека П4 §6.6): лише основні таблиці об'єктів з
@@ -394,6 +405,10 @@ export function catalogCommandContracts(input: {
                     sections.find(
                       (s) => s.id === section.origin.tabularSectionId
                     )?.attributes ?? [],
+                  header: {
+                    table,
+                    attributes: (object.data as Catalog).attributes,
+                  },
                   reference,
                 }
               )
@@ -533,6 +548,7 @@ function sectionContract(
   facts: {
     style: AttributeCase
     attributes: readonly Attribute[]
+    header: ChoiceHeader
     reference: ReferenceResolver
   }
 ): CatalogCommandSection {
@@ -552,7 +568,11 @@ function sectionContract(
     ...(scopeColumn === undefined ? {} : { scopeColumn }),
     rowKeys: command.insert.filter((c) => !fixed.has(c)),
     updateColumns: command.update.filter((c) => c !== lineNumber),
-    references: facts.reference.attributes(facts.attributes, table),
+    references: facts.reference.attributes(
+      facts.attributes,
+      table,
+      facts.header
+    ),
   }
 }
 
@@ -668,18 +688,48 @@ interface ReferenceResolver {
   pair(
     refs: readonly MetadataRef[]
   ): Extract<CommandReference, { form: "pair" }>["targets"]
-  /** Посилання реквізитів `Ref` таблиці; колонку знаходить `origin.elementId`. */
+  /**
+   * Посилання реквізитів `Ref` таблиці; колонку знаходить `origin.elementId`.
+   * `header` — шапка об'єкта, коли `table` — його ТЧ.
+   */
   attributes(
     attributes: readonly ReferenceSource[],
-    table: PhysicalTable
+    table: PhysicalTable,
+    header?: ChoiceHeader
   ): CommandReference[]
+}
+
+/** Шапка, з якої `choice` реквізиту ТЧ бере своє значення. */
+interface ChoiceHeader {
+  table: PhysicalTable
+  attributes: readonly NamedElement[]
+}
+
+type NamedElement = Pick<Attribute, "id"> & { name?: string }
+
+/**
+ * Колонка реквізиту шапки за логічним іменем: оголошеного — за елементом,
+ * стандартного — за походженням. Імена й типи `choice` звірив `checkChoice`.
+ */
+function headerColumn(
+  { table, attributes }: ChoiceHeader,
+  name: string
+): string {
+  const own = attributes.find((a) => a.name === name)
+  return must(
+    table.columns.find((c) =>
+      own === undefined
+        ? c.origin.standard === name
+        : c.origin.elementId === own.id
+    )
+  ).name
 }
 
 /** Що резолвер читає з реквізиту: елемент реєстру з `id` має те саме. */
 export type ReferenceSource = Pick<
   Attribute,
   "id" | "array" | "crossScope" | "ref" | "allowedTypes"
-> & { type: string }
+> & { type: string; name?: string; choice?: Attribute["choice"] }
 
 /**
  * Цілі посилань — з метаданих, не з FK: масив `Ref` FK не має, а мітки пари
@@ -727,10 +777,36 @@ export function referenceResolver(
         },
       ]
     })
+  const choiceOf = (
+    { ref, choice }: ReferenceSource,
+    own: ChoiceHeader,
+    header: ChoiceHeader | undefined
+  ): { choice?: CommandChoice[] } => {
+    if (ref === undefined || choice === undefined) return {}
+    const target = must(resolve(ref))
+    const targetHeader = {
+      table: target.table,
+      attributes: (target.object.data as Catalog).attributes,
+    }
+    const row =
+      header === undefined
+        ? undefined
+        : new Set(own.attributes.flatMap((a) => a.name ?? []))
+    return {
+      choice: choiceConditions(choice, row).map((pair) => ({
+        column: headerColumn(targetHeader, pair.attribute),
+        from: headerColumn(
+          pair.header === true ? must(header) : own,
+          pair.from
+        ),
+        ...(pair.header === true ? { header: true as const } : {}),
+      })),
+    }
+  }
   return {
     single,
     pair,
-    attributes: (attributes, table) =>
+    attributes: (attributes, table, header) =>
       attributes.flatMap((attribute): CommandReference[] => {
         if (attribute.type !== "Ref") return []
         // Пара — дві колонки одного елемента в порядку `_type`, `_id`.
@@ -753,6 +829,7 @@ export function referenceResolver(
                   array,
                   scopeHeld: holdsScope(table, column),
                   ...cross,
+                  ...choiceOf(attribute, { table, attributes }, header),
                 },
               ]
         }

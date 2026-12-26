@@ -855,6 +855,22 @@ describe("errors (Р-F3-9)", () => {
     expect(r.outcome).toBe("fix_input")
   })
 
+  // Відмова ядра — і на проведенні: загальна підказка `post` назвала б
+  // правило застосунку
+  it.each([undefined, "post"] as const)(
+    "choice.mismatch has its own hint, operation %s",
+    (operation) => {
+      const error = {
+        code: "command.rejected" as const,
+        reason: "choice.mismatch",
+        ...(operation === undefined ? {} : { operation }),
+      }
+      const { hint, outcome } = agentError("command.rejected", "", { error })
+      expect(hint).toContain("choice.mismatch")
+      expect(outcome).toBe("fix_input")
+    }
+  )
+
   it("handler-reads-adopted has its own hint: the object, the rule and the way out", async () => {
     const refused = async (reason: string) => {
       const error = {

@@ -16,6 +16,9 @@
     "singularTitle": {
       "uk": "Країна",
       "en": "Country"
+    },
+    "list": {
+      "columns": ["description", "code"]
     }
   }
 }

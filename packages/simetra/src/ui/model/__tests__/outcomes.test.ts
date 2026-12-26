@@ -86,6 +86,15 @@ describe("таблиця наслідків", () => {
   })
 
   it.each([
+    ["choice.mismatch", "outcome.choiceMismatch"],
+    ["credit-limit", "outcome.rejected"],
+  ] as const)("command.rejected з причиною %s → %s", (reason, expected) => {
+    expect(consequenceText({ code: "command.rejected", reason }).key).toBe(
+      expected
+    )
+  })
+
+  it.each([
     ["notNull", "outcome.fillIn"],
     ["unique", "outcome.constraint"],
   ] as const)("command.constraint %s → %s", (kind, expected) => {

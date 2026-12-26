@@ -374,6 +374,12 @@ export function mapDatabaseError(
           }
     }
   }
+  if (
+    code === E.choiceMismatch.errcode &&
+    message === E.choiceMismatch.message
+  ) {
+    return choiceMismatchOf(catalog, phase, error)
+  }
   switch (code) {
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {
@@ -613,16 +619,42 @@ function requiredOnPostOf(
       : pathOf(table, error.column)
   if (table === undefined || attribute === undefined) return INTERNAL
   const base = notNullOf(table, attribute)
-  const line = error.detail
+  const path = linePathOf(table, attribute, error.detail)
+  return path === undefined ? base : { ...base, path, pathKind: "attribute" }
+}
+
+/** Шлях реквізиту рядка ТЧ за номером рядка від 1; номера немає — `undefined`. */
+function linePathOf(
+  table: Table,
+  attribute: string,
+  line: string | undefined
+): string | undefined {
   if (table.prefix === "" || line === undefined || !isVersion(line)) {
-    return base
+    return undefined
   }
   const section = attribute.slice(0, attribute.indexOf("."))
   const name = attribute.slice(section.length + 1)
+  return `${section}.${Number(line) - 1}.${name}`
+}
+
+/** Посилання не відповідає `choice`: місце — як у обов'язкового при проведенні. */
+function choiceMismatchOf(
+  catalog: RuntimeCatalog,
+  phase: ErrorPhase | undefined,
+  error: DatabaseError
+): CommandError {
+  const table = tableOf(catalog, phase, error.table)
+  const attribute =
+    table === undefined || error.column === undefined
+      ? undefined
+      : pathOf(table, error.column)
+  if (table === undefined || attribute === undefined) return INTERNAL
   return {
-    ...base,
-    path: `${section}.${Number(line) - 1}.${name}`,
+    code: "command.rejected",
+    reason: E.choiceMismatch.message,
+    path: linePathOf(table, attribute, error.detail) ?? attribute,
     pathKind: "attribute",
+    object: refOf(table.object),
   }
 }
 

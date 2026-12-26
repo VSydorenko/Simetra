@@ -18,6 +18,9 @@
       "uk": "Товар",
       "en": "Product"
     },
+    "list": {
+      "columns": ["description", "code", "parent"]
+    },
     "openMode": "window"
   }
 }

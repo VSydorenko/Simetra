@@ -1320,6 +1320,38 @@ describe("mapDatabaseError of posting", () => {
     }
   )
 
+  const mismatch = { ...required, code: "P0001", message: "choice.mismatch" }
+
+  it.each([
+    ["1", "lines.0.qty"],
+    ["3", "lines.2.qty"],
+    [undefined, "lines.qty"],
+    ["1; DROP", "lines.qty"],
+  ])("choice.mismatch at row %s is command.rejected at %s", (detail, path) => {
+    expect(
+      mapDatabaseError(
+        db({ ...mismatch, ...(detail === undefined ? {} : { detail }) }),
+        docCatalog,
+        docPhase
+      )
+    ).toEqual({
+      code: "command.rejected",
+      reason: "choice.mismatch",
+      path,
+      pathKind: "attribute",
+      object: DOC,
+    })
+  })
+
+  it.each([{ column: "nope" }, { table: "nope" }])(
+    "choice.mismatch on an unknown place %o is command.internal",
+    (place) => {
+      expect(
+        mapDatabaseError(db({ ...mismatch, ...place }), docCatalog, docPhase)
+      ).toEqual(internal)
+    }
+  )
+
   it("required-on-post on an unknown column is command.internal", () => {
     expect(
       mapDatabaseError(

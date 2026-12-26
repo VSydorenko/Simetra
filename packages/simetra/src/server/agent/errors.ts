@@ -199,6 +199,16 @@ const EXACT_HINTS: readonly {
     hint: "Nothing was saved: a folder has only the standard attributes, and the attribute named in path belongs to items. Resend without it. If the input did not give it, the code of the application did: ask the user to have the developer skip folders there.",
   },
   {
+    where: {
+      code: "command.rejected",
+      reason: COMMAND_CORE_ERRORS.choiceMismatch.message,
+    },
+    hint:
+      "Nothing was saved: the reference named in `path` does not match the `choice` of its attribute (choice.mismatch). " +
+      "`choice` pairs an attribute of the target with an attribute of this object, and the two must be equal. " +
+      "Send a target that matches, or change the paired attribute, or send null for the reference.",
+  },
+  {
     where: { code: "command.rejected", operation: "post" },
     hint: "Nothing was saved, because the document could not be posted: a rule of the application refused, its reason is in the error. Fix the input it names and resend. To save a posted document without posting it, send [unpost, update] in one call.",
   },
