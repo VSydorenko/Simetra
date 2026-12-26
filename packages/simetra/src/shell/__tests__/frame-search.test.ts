@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ORG, TASK, key, settle } from "../../data/store/__tests__/core-support"
+import {
+  answer,
+  askedQuestion,
+  settleFocus,
+} from "../../ui/__tests__/dialog.support"
+import { OBJECTS_WITH_RIGHTS, framed } from "./frame.support"
+
+// Що рамка дає палітрі й меню «Створити», і коли діє `Ctrl K`. Правила самої
+// палітри — у `ui/palette`, справжні клавіші й телефон — в e2e.
+
+beforeEach(() => void vi.spyOn(window, "scrollTo").mockReturnValue())
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+type Framed = Awaited<ReturnType<typeof framed>>
+
+const OBJECTS = OBJECTS_WITH_RIGHTS.map((entry) => ({
+  ...entry,
+  search: { fields: ["title"], mode: "contains" as const },
+  operationFacts: { create: { right: "create" as const } },
+  rights: undefined,
+}))
+
+const palette = () =>
+  document.querySelector<HTMLElement>(".simetra-dialog--top")
+const lines = () =>
+  [...document.querySelectorAll<HTMLElement>("[data-line]")].map(
+    (one) => one.dataset.line
+  )
+const settled = () => act(async () => void (await settle()))
+async function shortcut(init: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", {
+    // Та сама клавіша в українській розкладці.
+    ...{ key: "л", code: "KeyK", ctrlKey: true },
+    ...{ bubbles: true, cancelable: true },
+    ...init,
+  })
+  act(() => void (document.activeElement ?? document.body).dispatchEvent(event))
+  await settled()
+  await settleFocus()
+  return event
+}
+async function choose(line: string) {
+  fireEvent.click(document.querySelector(`[data-line="${line}"]`)!)
+  await settled()
+  await settleFocus()
+}
+const type = (text: string) =>
+  act(() => {
+    fireEvent.change(palette()!.querySelector("input")!, {
+      target: { value: text },
+    })
+  })
+
+describe("the palette of the frame", () => {
+  it("offers «Create» with a route, the sections and, for a text, the lists: the page's own first", async () => {
+    const o = await framed({ objects: OBJECTS, initial: "/companies" })
+    await shortcut()
+    expect(lines()).toEqual([
+      `create:${TASK}`,
+      `section:${TASK}`,
+      `section:${ORG}`,
+    ])
+    type("t")
+    expect(lines().filter((one) => one!.startsWith("list:"))).toEqual([
+      `list:${ORG}`,
+      `list:${TASK}`,
+    ])
+    await choose(`list:${TASK}`)
+    expect(o.router.state.location.pathname).toBe("/tasks")
+    expect(o.router.state.location.search).toEqual({ q: "t" })
+  })
+
+  it("Ctrl K opens and closes it, and does nothing over a window; the focus returns", async () => {
+    const o = await framed({ objects: OBJECTS, initial: `/tasks/${key(1)}` })
+    const field = o.one("input[data-field=title]") as HTMLInputElement
+    field.focus()
+    expect((await shortcut()).defaultPrevented).toBe(true)
+    expect(palette()!.contains(document.activeElement)).toBe(true)
+    await shortcut()
+    expect(palette()).toBeNull()
+    expect(document.activeElement).toBe(field)
+
+    const own = document.createElement("div")
+    own.setAttribute("role", "dialog")
+    document.body.append(own)
+    await shortcut()
+    expect(palette()).toBeNull()
+    own.remove()
+  })
+
+  it("a choice over an unsaved edit asks; «Stay» keeps the edit", async () => {
+    const o = await framed({ objects: OBJECTS, initial: `/tasks/${key(1)}` })
+    const field = () => o.one("input[data-field=title]") as HTMLInputElement
+    act(() => void fireEvent.change(field(), { target: { value: "mine" } }))
+    await shortcut()
+    await choose(`section:${ORG}`)
+    expect(palette()).toBeNull()
+    expect(askedQuestion()).not.toBeNull()
+    act(() => answer("Stay"))
+    await settled()
+    expect(field().value).toBe("mine")
+    expect(o.router.state.location.pathname).toBe(`/tasks/${key(1)}`)
+  })
+
+  it("search and create can be removed from the bar, the key too", async () => {
+    const o = await framed({
+      objects: OBJECTS,
+      props: { search: false, create: false },
+    })
+    expect(o.one("[data-action=search]")).toBeNull()
+    expect(o.one("[data-action=create-menu]")).toBeNull()
+    expect((await shortcut()).defaultPrevented).toBe(false)
+    expect(palette()).toBeNull()
+  })
+})
+
+describe("«Create» of the bar", () => {
+  const open = async (o: Framed) => {
+    fireEvent.click(o.one("[data-action=create-menu]")!)
+    await settled()
+    return [...document.querySelectorAll<HTMLElement>("[data-do]")]
+  }
+
+  it("opens the new record of the chosen object", async () => {
+    const o = await framed({ objects: OBJECTS })
+    const items = await open(o)
+    expect(items.map((one) => one.dataset.do)).toEqual([TASK])
+    fireEvent.click(items[0]!)
+    await settled()
+    await settleFocus()
+    expect(o.router.state.location.pathname).toBe("/tasks/new")
+  })
+
+  it("without a selected scope the object is there, disabled, with the reason", async () => {
+    const o = await framed({ objects: OBJECTS, selectedScope: {} })
+    const [item] = await open(o)
+    expect(item!.getAttribute("aria-disabled")).toBe("true")
+    expect(item!.textContent).toContain("first choose")
+  })
+})

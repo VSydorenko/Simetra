@@ -99,6 +99,12 @@ export type ViewSpec =
       where?: Filter
       orderBy?: OrderBy
       include?: readonly string[]
+      /**
+       * The rows of one page: of the first read, of `loadAfter` and
+       * `loadBefore` and of every re-read. An integer from 1 to
+       * `READ_LIMIT_MAX`; default `limits.windowPage`.
+       */
+      pageSize?: number
     }
 
 /** Row state vocabulary (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»). */

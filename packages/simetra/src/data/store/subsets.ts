@@ -223,8 +223,14 @@ export type HeldTarget = Subset | ResultView
 
 export const isResult = (s: HeldTarget): s is ResultView => "result" in s
 
-const specKeyOf = (s: HeldTarget): string =>
-  isResult(s) ? s.result.specKey : s.form.specKey
+/**
+ * Вигляд у журналі рантайму: вид і об'єкт чи регістр. Не `specKey`: у ньому
+ * значення умови, а журнал читає застосунок.
+ */
+const loggedName = (s: HeldTarget): string =>
+  isResult(s)
+    ? `view result ${s.result.register}`
+    : `view ${s.form.spec.kind} ${s.form.object.name}`
 
 /** The name every read of the target carries: its object or its register. */
 export const targetName = (s: HeldTarget): ObjectName =>
@@ -903,7 +909,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             s.targetState = derivedInputChanged(s.targetState, "registry-flag")
           },
           session.token(),
-          `view ${specKeyOf(s)}`
+          loggedName(s)
         )
       return
     }
@@ -931,7 +937,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const token = session.childToken(
       () => s.alive && s.targetState.gen === gen && !lost()
     )
-    const what = `view ${specKeyOf(s)}`
+    const what = loggedName(s)
     const header = isResult(s) ? undefined : headerKey(s)
     session.commit(
       () => {
@@ -1228,7 +1234,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         (ctx.defects.has("page-without-generation") ||
           s.paging.get(direction)?.generation === generation)
     )
-    const what = `view ${s.form.specKey} page ${direction}`
+    const what = `${loggedName(s)} page ${direction}`
     // Позначку знімаємо всередині `commit`, що пише результат, — до
     // сповіщення: підписник цієї сторінки може одразу просити наступну.
     // Покоління нового ланцюжка чи `purge` вона не чіпає.
@@ -1620,7 +1626,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           s.targetState = derivedInputChanged(s.targetState, "registry-flag")
         },
         token,
-        `view ${s.form.specKey}`
+        loggedName(s)
       )
       s.settled = true
       resolveWaiters(s)
@@ -1722,7 +1728,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           s.targetState = derivedInputChanged(s.targetState, "registry-flag")
         },
         session.token(),
-        `view ${form.specKey}`
+        loggedName(s)
       )
     }
     load(s, USER_LOAD)
