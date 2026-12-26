@@ -1,5 +1,6 @@
 import {
   createElement,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -34,7 +35,12 @@ interface Memory {
   /** The last `value` the input did not give itself. */
   readonly given: unknown
   /** What the input gave last; without `text` it shows the text of the value. */
-  readonly own?: { readonly value: unknown; readonly text?: string }
+  readonly own?: {
+    readonly value: unknown
+    readonly text?: string
+    /** The text is refused, so it stays as it was typed. */
+    readonly refused?: boolean
+  }
 }
 
 export type DateInputProps = Omit<
@@ -82,6 +88,15 @@ export function DateInput({
   const [memory, setMemory] = useState<Memory>({ given: value })
   /** Людина ще набирає: слова відмови були б уже на першій цифрі. */
   const [typing, setTyping] = useState(false)
+  // Вимкнене «Зберегти» фокуса з поля не забирає, а людина чекає пояснення.
+  useEffect(() => {
+    if (!typing) return
+    const onPress = ({ target }: Event) => {
+      if (element.current?.contains(target as Node) !== true) setTyping(false)
+    }
+    document.addEventListener("pointerdown", onPress)
+    return () => document.removeEventListener("pointerdown", onPress)
+  }, [typing])
   // Значення замінили ззовні: набране вже не про нього.
   if (!Object.is(value, memory.own ? memory.own.value : memory.given))
     setMemory({ given: value })
@@ -101,7 +116,10 @@ export function DateInput({
       }
     }
     const { value: next, reason } = answer()
-    setMemory({ ...memory, own: { value: next, text: typed } })
+    setMemory({
+      ...memory,
+      own: { value: next, text: typed, refused: reason !== undefined },
+    })
     setTyping(true)
     if (reason === undefined) onChange(next)
     else onChange(next, reason)
@@ -115,48 +133,42 @@ export function DateInput({
   }
   const day = message("value.dayHint")
   const hint = withTime ? `${day} ${message("value.clockHint")}` : day
+  const control = createElement(TextInput, {
+    ...input,
+    ref: element,
+    type: "text",
+    autoComplete: "off",
+    inputMode: "numeric",
+    placeholder: hint,
+    "aria-invalid": typing ? undefined : invalid,
+    "aria-describedby": [describedBy, hintId]
+      .filter((id) => id !== undefined)
+      .join(" "),
+    value: shown,
+    onChange: ({ target }: ChangeEvent<HTMLInputElement>) => give(target.value),
+    onBlur: () => {
+      setTyping(false)
+      // Прочитане стає записом мови, решта лишається набраним.
+      if (memory.own !== undefined && memory.own.refused !== true)
+        setMemory({ ...memory, own: { value: memory.own.value } })
+    },
+    // Сполучення клавіш зберігає чи веде геть, а `Esc` закриває вікно запису,
+    // коли фокус іще в полі.
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.key === "Enter" ||
+        event.key === "Escape"
+      )
+        setTyping(false)
+    },
+  })
   return createElement(
     "span",
     { className: "simetra-date", "data-typing": typing ? "" : undefined },
-    createElement(TextInput, {
-      ...input,
-      ref: element,
-      type: "text",
-      autoComplete: "off",
-      inputMode: "numeric",
-      placeholder: hint,
-      "aria-invalid": typing ? undefined : invalid,
-      "aria-describedby": [describedBy, hintId]
-        .filter((id) => id !== undefined)
-        .join(" "),
-      value: shown,
-      onChange: ({ target }: ChangeEvent<HTMLInputElement>) =>
-        give(target.value),
-      onBlur: () => {
-        setTyping(false)
-        // Прочитане стає записом мови, решта лишається набраним.
-        if (memory.own !== undefined)
-          setMemory({ ...memory, own: { value: memory.own.value } })
-      },
-      // Сполучення клавіш зберігає чи веде геть, а `Esc` закриває вікно запису,
-      // коли фокус іще в полі.
-      onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
-        if (
-          event.ctrlKey ||
-          event.metaKey ||
-          event.key === "Enter" ||
-          event.key === "Escape"
-        )
-          setTyping(false)
-      },
-    }),
-    createElement(
-      "span",
-      { id: hintId, className: "simetra-hidden-text" },
-      source === undefined ? hint : `${hint}. ${message("calendar.key")}`
-    ),
     source === undefined
-      ? null
+      ? control
       : createElement(DateCalendar, {
           source,
           input: element,
@@ -164,7 +176,13 @@ export function DateInput({
           typed: shown,
           disabled: input.disabled === true,
           onPick: pick,
-        })
+          children: control,
+        }),
+    createElement(
+      "span",
+      { id: hintId, className: "simetra-hidden-text" },
+      source === undefined ? hint : `${hint}. ${message("calendar.key")}`
+    )
   )
 }
 

@@ -2,6 +2,7 @@
 // реквізитом `DateTime`: проєкт у Києві й українською, браузер — у Нью-Йорку й
 // англійською. Суб'єкт — B: його рядків у списку три, і вони перші.
 import type { Browser, BrowserContext, Page } from "@playwright/test"
+import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
 import { contextWithCookie } from "./browser"
 import { expect, test, type App } from "./fixtures"
 import { PROJECT_ZONE } from "./moment-overlay"
@@ -321,6 +322,15 @@ test("the calendar speaks the language of the application in a window too, and E
   browser,
 }) => {
   const id = await rowOfB(app, "B-only 0", null)
+  // Договір править лише роль складу: B має її на час цього сценарію
+  const change = (step: typeof grantRole) =>
+    step(
+      app.runtimeAdmin.runtime,
+      app.runtimeAdmin.claims.sub,
+      app.users.b.id,
+      "WarehouseKeeper"
+    )
+  await change(grantRole)
   const context = await contextOfB(app, browser)
   const calendar = (page: Page) => page.locator(".simetra-calendar")
   try {
@@ -362,5 +372,6 @@ test("the calendar speaks the language of the application in a window too, and E
     await expect(inside).toHaveValue(/^\d\d\.\d\d\.\d{4} 09:15$/)
   } finally {
     await context.close()
+    await change(revokeRole)
   }
 })

@@ -223,14 +223,18 @@
 
   /* Поле дати: кнопка календаря стоїть у самому полі, тож клітинка не вища */
   .simetra-date {
-    position: relative;
     display: block;
     flex: 1;
     width: 100%;
     min-width: 0;
   }
 
-  .simetra-date:has(> .simetra-date__button) > .simetra-input {
+  .simetra-date__box {
+    position: relative;
+    display: block;
+  }
+
+  .simetra-date__box > .simetra-input {
     padding-inline-end: calc(var(--spacing) * 8);
   }
 
@@ -350,6 +354,10 @@
   .simetra-calendar__day[data-focus-visible] {
     outline: var(--outline-focus);
     outline-offset: -2px;
+  }
+
+  .simetra-calendar__day[data-selected][data-focus-visible] {
+    outline-color: var(--color-accent-fg);
   }
 
   .simetra-calendar__day[data-outside-month] {
@@ -2332,7 +2340,7 @@
       > .simetra-card__value:not(:hover, :focus-within)
       :is(
         .simetra-select:not([data-popup-open]),
-        .simetra-date > .simetra-input,
+        .simetra-date .simetra-input,
         .simetra-date-time__zone
       ) {
       color: transparent;
@@ -2342,7 +2350,7 @@
       td[data-empty]
       > .simetra-card__value:not(:hover, :focus-within)
       .simetra-date
-      > .simetra-input::placeholder {
+      .simetra-input::placeholder {
       color: transparent;
     }
 

@@ -18,16 +18,22 @@ export function AnchoredPopover(props: {
   /** The accessible name of the content. */
   label: string
   anchor: RefObject<HTMLElement | null>
+  /** The button that opens and closes it: its press is not one outside. */
+  opener: RefObject<HTMLElement | null>
   onClose(this: void): void
   children: ReactNode
 }): ReactElement {
-  const { label, anchor, onClose, children } = props
+  const { label, anchor, opener, onClose, children } = props
   return createElement(
     BasePopover.Root,
     {
       open: true,
-      onOpenChange: (next) => {
-        if (!next) onClose()
+      onOpenChange: (next, details) => {
+        if (next) return
+        const { target } = details.event
+        if (target instanceof Node && opener.current?.contains(target))
+          details.cancel()
+        else onClose()
       },
     },
     createElement(

@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ReactElement,
+  type ReactNode,
   type RefObject,
 } from "react"
 import type { CalendarModule, CalendarSource } from "../calendar-source"
@@ -23,6 +24,8 @@ export interface DateCalendarProps {
   typed: string
   disabled: boolean
   onPick(this: void, day: string): void
+  /** The input itself: the button stands in it. */
+  children: ReactNode
 }
 
 /**
@@ -32,7 +35,7 @@ export interface DateCalendarProps {
  * is one stop.
  */
 export function DateCalendar(props: DateCalendarProps): ReactElement {
-  const { source, input, value, typed, disabled, onPick } = props
+  const { source, input, value, typed, disabled, onPick, children } = props
   const { message } = useTexts()
   const { locale } = useTextOptions()
   const timezone = useTimeZone()
@@ -46,8 +49,12 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
     wanted.current = undefined
     setState((now) => (now === "loading" ? "closed" : now))
   }
+  const box = useRef<HTMLSpanElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
   const open = () => {
     if (state === "loading" || disabled) return
+    // Другий натиск кнопки закриває те, що відкрив перший.
+    if (state === "open") return setState("closed")
     if (module !== undefined) return setState("open")
     const press = {}
     wanted.current = press
@@ -66,7 +73,7 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
   useEffect(() => {
     latest.current = { open, cancel }
   })
-  // Клавіша й вихід — події самого поля: воно належить `DateInput`.
+  // Клавіша — подія самого поля: воно належить `DateInput`.
   useEffect(() => {
     const node = input.current
     if (node === null) return
@@ -77,14 +84,24 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
       event.stopPropagation()
       latest.current.open()
     }
-    const onLeave = () => latest.current.cancel()
     node.addEventListener("keydown", onKey)
-    node.addEventListener("blur", onLeave)
-    return () => {
-      node.removeEventListener("keydown", onKey)
-      node.removeEventListener("blur", onLeave)
-    }
+    return () => node.removeEventListener("keydown", onKey)
   }, [input])
+  // Людина взялася за інше: фокус чи натиск деінде. Не `blur` поля: мишею його
+  // могли й не фокусувати.
+  useEffect(() => {
+    if (state !== "loading") return
+    const onElsewhere = ({ target }: Event) => {
+      if (box.current?.contains(target as Node) !== true)
+        latest.current.cancel()
+    }
+    document.addEventListener("focusin", onElsewhere)
+    document.addEventListener("pointerdown", onElsewhere)
+    return () => {
+      document.removeEventListener("focusin", onElsewhere)
+      document.removeEventListener("pointerdown", onElsewhere)
+    }
+  }, [state])
   useEffect(() => latest.current.cancel(), [typed])
   // Розмонтоване поле календаря вже не чекає.
   useEffect(() => () => void (wanted.current = undefined), [])
@@ -94,26 +111,32 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
     Fragment,
     null,
     createElement(
-      "button",
-      {
-        type: "button",
-        className: "simetra-date__button",
-        "data-action": "calendar",
-        "data-state": state,
-        tabIndex: -1,
-        disabled,
-        "aria-label":
-          state === "failed"
-            ? `${message("calendar.failed")} ${message("action.retry")}`
-            : label,
-        "aria-haspopup": "dialog",
-        "aria-expanded": state === "open",
-        "aria-busy": state === "loading" || undefined,
-        // Фокус лишається, де був: на телефоні поле відкрило б клавіатуру.
-        onMouseDown: (event) => event.preventDefault(),
-        onClick: open,
-      },
-      createElement(CalendarDays, { size: 16, "aria-hidden": true })
+      "span",
+      { ref: box, className: "simetra-date__box" },
+      children,
+      createElement(
+        "button",
+        {
+          ref: button,
+          type: "button",
+          className: "simetra-date__button",
+          "data-action": "calendar",
+          "data-state": state,
+          tabIndex: -1,
+          disabled,
+          "aria-label":
+            state === "failed"
+              ? `${message("calendar.failed")} ${message("action.retry")}`
+              : label,
+          "aria-haspopup": "dialog",
+          "aria-expanded": state === "open",
+          "aria-busy": state === "loading" || undefined,
+          // Фокус лишається, де був: на телефоні поле відкрило б клавіатуру.
+          onMouseDown: (event) => event.preventDefault(),
+          onClick: open,
+        },
+        createElement(CalendarDays, { size: 16, "aria-hidden": true })
+      )
     ),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(
@@ -127,6 +150,7 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
       ? createElement(AnchoredPopover, {
           label: message("calendar.label"),
           anchor: input,
+          opener: button,
           onClose: () => setState("closed"),
           children: createElement(module.Calendar, {
             value,

@@ -116,7 +116,14 @@ describe("кнопка календаря", () => {
 
   it.each<[string, (o: ReturnType<typeof mounted>) => void]>([
     ["набирає далі", (o) => o.type("25")],
-    ["пішла з поля", (o) => act(() => void fireEvent.blur(o.input))],
+    [
+      "взялася за інше поле, а це мишею не фокусувала",
+      () => act(() => void fireEvent.focusIn(document.body)),
+    ],
+    [
+      "натиснула деінде",
+      () => act(() => void fireEvent.pointerDown(document.body)),
+    ],
   ])("людина %s — пізній календар не відкривається", async (_, goOn) => {
     let finish: (module: typeof loaded) => void = () => {}
     const o = mounted(() => new Promise((done) => (finish = done)))
@@ -125,6 +132,14 @@ describe("кнопка календаря", () => {
     goOn(o)
     expect(o.button()!.getAttribute("aria-busy")).toBeNull()
     await act(async () => finish(loaded))
+    expect(o.day()).toBeNull()
+  })
+
+  it("другий натиск кнопки закриває календар", async () => {
+    const o = mounted(() => Promise.resolve(loaded))
+    await o.press()
+    expect(o.day()).not.toBeNull()
+    await o.press()
     expect(o.day()).toBeNull()
   })
 

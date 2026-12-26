@@ -1,7 +1,8 @@
-// Поле дати на production-збірці: календар у картці, у вікні запису й у рядку
-// документа, телефон і мова застосунку проти мови браузера. Читання набраного
-// доводять тести `ui/model` і `ui/fields`; тут — справжні фокус, `Esc`, `Tab`,
-// окремий шматок календаря й розкладка.
+// Поле дати на production-збірці: календар у картці, у рядку документа й над
+// відбором, телефон. Вікно запису й мова застосунку проти мови браузера —
+// `project-timezone.spec.ts`; читання набраного доводять тести `ui/model` і
+// `ui/fields`. Тут — справжні фокус, `Esc`, `Tab`, окремий шматок календаря й
+// розкладка.
 import type { Browser, Page } from "@playwright/test"
 import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
 import { contextWithCookie } from "./browser"
@@ -96,7 +97,7 @@ test("one stop of Tab in a line; the calendar in a line and over the filter clos
     const bound = form.locator(".simetra-date input").first()
     if ((await bound.count()) === 0) {
       await form.getByRole("combobox").first().click()
-      await page.getByRole("option", { name: "date", exact: true }).click()
+      await page.getByRole("option", { name: "Date", exact: true }).click()
       await form.getByRole("combobox").last().click()
       await page.getByRole("option", { name: "Dates" }).click()
     }

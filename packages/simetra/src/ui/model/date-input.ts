@@ -39,7 +39,7 @@ function readDay(
   return `${year}-${two(month)}-${two(day)}`
 }
 
-const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?$/
+const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,6}))?)?$/
 const SOLID_CLOCK = /^(\d{2})(\d{2})(\d{2})?$/
 
 /**

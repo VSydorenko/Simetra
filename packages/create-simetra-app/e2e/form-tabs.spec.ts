@@ -95,18 +95,15 @@ test("a half-typed date survives the movements tab", async ({
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect(page).toHaveURL(/\/goods-receipts\/[0-9a-f-]{36}$/)
 
-    // Стерта лише перша частина: значення немає, а решту дати поле тримає
-    const halfTyped = () =>
-      date.evaluate((field) => (field as HTMLInputElement).validity.badInput)
     await date.focus()
+    await page.keyboard.press("End")
     await page.keyboard.press("Backspace")
-    await expect.poll(halfTyped).toBe(true)
     await page.getByRole("tab", { name: "Movements" }).click()
     await expect(
       page.locator('[data-hint="movements-not-posted"]')
     ).toBeVisible()
     await page.getByRole("tab", { name: /^Main/ }).click()
-    expect(await halfTyped()).toBe(true)
+    await expect(date).toHaveValue("2026-12-20 10:0")
   } finally {
     await context.close()
     await app.query("DELETE FROM app.goods_receipt WHERE comment = $1", [NOTE])

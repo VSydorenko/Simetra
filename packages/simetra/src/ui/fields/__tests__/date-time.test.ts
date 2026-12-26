@@ -168,6 +168,14 @@ describe("поле DateTime: місцевий час ↔ момент", () => {
   })
 })
 
+it("відмовлений текст лишається набраним і тоді, коли він схожий на момент", () => {
+  const o = mounted(AT, null)
+  o.type("2026-12-25T14:30:00Z")
+  fireEvent.blur(o.input())
+  expect(o.input().value).toBe("2026-12-25T14:30:00Z")
+  expect(o.given.at(-1)![1]).toMatchObject({ reason: "date-unfinished" })
+})
+
 describe("поле DateTime: повторений час", () => {
   const SECOND = "2026-10-25T01:30:00Z"
 
@@ -245,6 +253,10 @@ describe.each<[string, CatalogEntryAttribute, string, string, string]>([
     [
       "⌘",
       (input) => void fireEvent.keyDown(input, { key: "Meta", metaKey: true }),
+    ],
+    [
+      "натиск деінде, що фокуса не забрав",
+      () => void fireEvent.pointerDown(document.body),
     ],
     ["Enter", (input) => void fireEvent.keyDown(input, { key: "Enter" })],
     ["Esc", (input) => void fireEvent.keyDown(input, { key: "Escape" })],
