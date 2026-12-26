@@ -285,7 +285,7 @@ describe("запис створено, рядка ще не прочитано",
     expect(o.writer.attempts).toHaveLength(1)
   })
 
-  it("«Взяти серверне» знімає розбіжність разом із правками", async () => {
+  it("«Відкинути всі мої зміни» знімає розбіжність разом із правками", async () => {
     const o = opened()
     o.form.save()
     await o.writer.attempts[0]!.succeed()

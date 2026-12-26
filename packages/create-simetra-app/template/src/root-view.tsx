@@ -12,6 +12,7 @@ import {
   LiveUpdatesNotice,
   NavigationProvider,
   Notice,
+  PageTitle,
   RefusalText,
   SelectedScopeProvider,
   type SelectedScope,
@@ -35,6 +36,7 @@ export function RootError({ error }: ErrorComponentProps) {
   return (
     <app.Provider>
       <main role="alert" data-simetra-error={code} className="app-page">
+        <PageTitle />
         <Notice tone="danger" code={code}>
           <RefusalText error={{ code: errorCodeOf(code) }} />
         </Notice>
@@ -47,6 +49,7 @@ export function RootError({ error }: ErrorComponentProps) {
 export function NotFound() {
   return (
     <main className="app-page" data-simetra-not-found>
+      <PageTitle />
       <p>{texts.notFound}</p>
     </main>
   )

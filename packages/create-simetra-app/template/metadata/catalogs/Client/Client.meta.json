@@ -136,7 +136,7 @@
       ]
     },
     "list": {
-      "columns": ["description", "country", "owner"],
+      "columns": ["description", "country"],
       "sort": [
         {
           "attribute": "description",

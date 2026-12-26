@@ -63,7 +63,11 @@ import {
   type ExitGuard,
   type NavigationAdapter,
 } from "../../navigation"
-import { pressEscape, stubDialog } from "../../__tests__/dialog-stub"
+import {
+  confirmDiscard,
+  pressEscape,
+  stubDialog,
+} from "../../__tests__/dialog-stub"
 import { installStyles } from "../../__tests__/stylesheet"
 import { CardHost } from "../card-host"
 import { useFormProbe, type FormProbe } from "./form-probe"
@@ -494,6 +498,17 @@ describe("CardHost — показ", () => {
       before: async (_, fake) => void fake.edit(TASK, K, { number: 42 }),
     })
     expect(o.c.querySelector(".simetra-card__name")?.textContent).toBe("42")
+    // Представлення порожнє: ключ людині нічого не каже.
+    cleanup()
+    const unnamed = await opened({
+      objects: [numbered, ...OBJECTS.slice(1)],
+      before: async (_, fake) => void fake.edit(TASK, K, { number: null }),
+    })
+    expect(unnamed.c.querySelector(".simetra-card__name")?.textContent).toBe(
+      en["card.unnamed"]
+    )
+    // Вбудована картка вкладки браузера не називає.
+    expect(document.querySelector("title")).toBeNull()
   })
 
   it("шапка в порядку каталогу; редаговане лише з update: true; ТЧ у порядку номера рядка, без права зміни лише для читання", async () => {
@@ -1155,8 +1170,9 @@ describe("картка — запис", () => {
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("conflict")
-    const before = o.frames.length
     click(o.c, "action.takeServer")
+    const before = o.frames.length
+    confirmDiscard()
     expect(o.frames.length).toBe(before + 1)
     expect(input(o.c, "title")?.value).toBe("theirs")
     expect(draftState(o.c)).toBe("idle")
@@ -1193,8 +1209,9 @@ describe("картка — запис", () => {
     // Неповторюваний код: ядро не дає `retry`, тож кнопки немає зовсім.
     expect(button(o.c, "action.retry")).toBeUndefined()
     expect(button(o.c, "action.cancel")).toBeDefined()
-    const before = o.frames.length
     click(o.c, "action.cancel")
+    const before = o.frames.length
+    confirmDiscard()
     expect(o.frames.length).toBe(before + 1)
     expect(input(o.c, "title")?.value).toBe("t1")
     expect(input(o.c, "notes")?.value).toBe("body 1")
@@ -1534,6 +1551,7 @@ describe("картка — перечитування і відмова стан
     expect(button(o.c, "action.retry")).toBeUndefined()
     // Мутації в журналі немає, тож відмову знімає лише сама чернетка.
     click(o.c, "action.cancel")
+    confirmDiscard()
     expect(draftState(o.c)).toBe("idle")
     expect(o.c.querySelector("[data-save-error]")).toBeNull()
     expect(slot(o.c, "title").textContent).not.toContain("mine")
@@ -1918,6 +1936,7 @@ describe("картка — заміна рантайму чи рядка ски�
     expect(button(o.c, "action.retry")?.disabled).toBe(false)
     expect(button(o.c, "action.cancel")).toBeDefined()
     click(o.c, "action.cancel")
+    confirmDiscard()
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(draftState(o.c)).toBe("idle")
@@ -1951,11 +1970,13 @@ describe("картка — заміна рантайму чи рядка ски�
     expect(button(o.c, "action.transfer")).toBeUndefined()
     expect(button(o.c, "action.takeServer")).toBeUndefined()
     click(o.c, "action.cancel")
+    confirmDiscard()
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("conflict")
     expect(input(o.c, "notes")?.value).toBe("body 1")
     refusal()
     click(o.c, "action.takeServer")
+    confirmDiscard()
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(draftState(o.c)).toBe("idle")
@@ -2451,6 +2472,7 @@ describe("CardHost — стан, дії й фокус", () => {
     expect(document.activeElement).toBe(input(o.c, "title"))
     button(o.c, "action.cancel")!.focus()
     click(o.c, "action.cancel")
+    confirmDiscard()
     expect(button(o.c, "action.cancel")).toBeUndefined()
     expect(document.activeElement).toBe(card(o.c))
   })
@@ -2645,8 +2667,8 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(headers(own)).toContain("Quantity")
     const names = (o: Opened) =>
       [...o.c.querySelectorAll("h1, h2")].map((h) => h.textContent)
-    // Представлення в записі каталогу немає, тож рядок називає його ключ.
-    expect(names(own)).toEqual([`Task ${K}`, "lines"])
+    // Представлення в записі каталогу немає, тож картка каже «Без назви».
+    expect(names(own)).toEqual([`Task ${uk["card.unnamed"]}`, "lines"])
     expect(button(own.c, "action.save")).toBeUndefined()
     expect(own.c.textContent).toContain(uk["action.save"])
     cleanup()
@@ -2663,11 +2685,27 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(label(app, "title")).toBe("Тема")
     expect(label(app, "notes")).toBe("notes")
     expect(headers(app)).toContain("Штук")
-    expect(names(app)).toEqual([`Задача ${K}`, "Рядки"])
+    expect(names(app)).toEqual([`Задача ${uk["card.unnamed"]}`, "Рядки"])
   })
 })
 
 describe("CardHost — сторож виходу", () => {
+  it("«Скасувати» з уведеним питає; «Лишитися» береже все, без уведеного питання немає", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    click(o.c, "action.cancel")
+    expect(question(o)?.textContent).toContain(text("discard.title"))
+    expect(input(o.c, "title")?.value).toBe("mine")
+    click(o.c, "exit.stay")
+    expect(question(o)).toBeNull()
+    expect(input(o.c, "title")?.value).toBe("mine")
+    click(o.c, "action.cancel")
+    confirmDiscard()
+    expect(input(o.c, "title")?.value).toBe("t1")
+    expect(question(o)).toBeNull()
+    expect(button(o.c, "action.cancel")).toBeUndefined()
+  })
+
   const question = (o: Opened) =>
     o.c.querySelector<HTMLDialogElement>("dialog[open]")
   const guardOf = (o: Opened) => o.guards.at(-1)!
@@ -2840,6 +2878,7 @@ describe("CardHost — сторож виходу", () => {
     expect(question(o)).not.toBeNull()
     click(o.c, "exit.stay")
     click(o.c, "action.cancel")
+    confirmDiscard()
     await flush()
     expect(leave(o).answer).toBe("leave")
   })
@@ -2932,7 +2971,7 @@ describe("CardHost — сторож виходу", () => {
     const stopped = leave(o)
     // Правки вже скинуто, а кадру без них ще немає: новий перехід проходить.
     act(() => {
-      fireEvent.click(button(o.c, "action.cancel")!)
+      o.holder.replace(undefined, "signed-out")
       expect(guardOf(o).inApp(vi.fn(), "link")).toBe("leave")
     })
     act(() => o.unmount())

@@ -138,11 +138,13 @@ describe("RootError", () => {
       error: new Error("command.made-up"),
       reset: () => undefined,
     })
-    const childOf = (node: ReactElement) =>
-      (node.props as { children: ReactElement }).children
-    const band = childOf(childOf(element))
+    const childrenOf = (node: ReactElement) =>
+      [
+        (node.props as { children: ReactElement | ReactElement[] }).children,
+      ].flat()
+    const main = childrenOf(element)[0]!
+    const band = childrenOf(main).find((child) => child.type === Notice)!
     // Кнопку копіювання малює смуга з цього самого коду
-    expect(band.type).toBe(Notice)
     expect(band.props).toMatchObject({ code: "command.made-up" })
   })
 })

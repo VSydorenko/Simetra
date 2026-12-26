@@ -92,7 +92,7 @@ describe("форма над значенням, якого каталог клі
     expect(o.server()).toMatchObject({ status: "Fresh" })
   })
 
-  it("«Взяти серверне» лишає поле закритим, а сусіднє править і зберігає", async () => {
+  it("«Відкинути всі мої зміни» лишає поле закритим, а сусіднє править і зберігає", async () => {
     const o = await opened()
     await conflicted(o)
     expect(o.form.getState().cancel?.()).toBe(true)
