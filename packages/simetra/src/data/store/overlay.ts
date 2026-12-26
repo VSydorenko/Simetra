@@ -397,10 +397,10 @@ interface Attempt {
  * rule of `rows` are added there, once for every path.
  */
 type Settle =
-  | ({
+  | {
       readonly ok: true
       readonly rows: Extract<MutationResult, { ok: true }>["rows"]
-    } & WrittenVersions)
+    }
   | Extract<MutationResult, { ok: false }>
 
 /** The state a refusal leaves in the journal. */
@@ -418,7 +418,6 @@ type Outcome =
       readonly rows: Extract<Settle, { ok: true }>["rows"]
       /** The values of the row the own write confirmed: they wait to be judged. */
       readonly confirmed?: Values | undefined
-      readonly written: WrittenVersions
     }
   | {
       readonly kind: "refused"
@@ -1024,9 +1023,10 @@ export function createOverlay(deps: {
         attempt.result = Object.freeze(
           result.ok
             ? {
-                ...result,
+                ok: true,
                 key: attempt.key,
                 rows: result.rows.map((row) => shownRow(object, row)),
+                ...writtenBy(attempt),
               }
             : result
         )
@@ -1135,7 +1135,6 @@ export function createOverlay(deps: {
           ? {
               ok: true,
               rows: lastRow(attempt),
-              ...writtenBy(attempt),
             }
           : {
               ok: false,
@@ -1435,7 +1434,6 @@ export function createOverlay(deps: {
         attempt.resolve({
           ok: true,
           rows: outcome.rows,
-          ...outcome.written,
         })
         // Після `leave` черга вже може не мати записів, та в індексі вона
         // лишається: її тримає спроба (`busy`), доки місце не викличе
@@ -1844,7 +1842,6 @@ export function createOverlay(deps: {
         settle(entry, attempt, {
           kind: "ok",
           rows: shown === undefined ? lastRow(attempt) : rows,
-          written: writtenBy(attempt),
         })
         release(entry, attempt)
       }, tokenOf(attempt))
@@ -1865,7 +1862,6 @@ export function createOverlay(deps: {
       settle(entry, attempt, {
         kind: "ok",
         rows: lastRow(attempt),
-        written: writtenBy(attempt),
       })
       release(entry, attempt)
     }
@@ -1904,7 +1900,6 @@ export function createOverlay(deps: {
         settle(entry, attempt, {
           kind: "ok",
           rows: marked(entry, attempt) ? lastRow(attempt) : rows,
-          written: writtenBy(attempt),
           confirmed: row.values,
         })
         release(entry, attempt)
@@ -1918,7 +1913,6 @@ export function createOverlay(deps: {
           settle(entry, attempt, {
             kind: "ok",
             rows: marked(entry, attempt) ? lastRow(attempt) : rows,
-            written: writtenBy(attempt),
           })
           release(entry, attempt)
         }, tokenOf(attempt))
@@ -1962,7 +1956,6 @@ export function createOverlay(deps: {
         settle(entry, attempt, {
           kind: "ok",
           rows: lastRow(attempt, row),
-          written: writtenBy(attempt),
           // Рядок перечитування підтверджує власний запис так само, як рядок
           // `run` (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): суд — по спорожнінні черги.
           confirmed: row?.values,
