@@ -100,6 +100,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   kind: r.kind,
   name: r.name,
   kindLabel: r.kindLabel,
+  ...present("title", r.title),
   ...present("registerType", r.registerType),
   ...present("scopeKind", r.scopeKind),
   fields: r.fields.map((f) => ({ ...attributeOf(f), role: f.role })),

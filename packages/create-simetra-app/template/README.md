@@ -134,22 +134,10 @@ products and no stock: stock comes only from a posted receipt.
 
 1. Sign in as a user with `Administrator` or `WarehouseKeeper`.
 2. Open "Goods receipts", create a receipt with a date and a line, and save it.
-3. Post it from the server code of the application, for example in a server
-   function; `test/warehouse.db.test.ts` runs the same commands:
-
-   ```ts
-   const runtime = await getRuntime() // src/server/runtime.ts
-   await runtime.run(claims, {
-     action: "post",
-     object: { kind: "Document", name: "GoodsReceipt" },
-     id,
-     expectedVersion,
-   })
-   ```
-
-   `simetra data-command` cannot post it: the tool does not run object modules,
-   so it refuses the object with the reason `object-module`.
-4. Create and post a goods issue the same way.
+3. Press "Post" on the card. The card then says "Posted"; "Undo posting" takes the
+   movements back.
+4. Create and post a goods issue the same way. Ask for more than there is: the
+   card names the product, the resource and the register that fall short.
 
 Posting writes the movements that `posting.movements` of the document declares.
 The modules next to the documents (`GoodsReceipt.module.ts`, `GoodsIssue.module.ts`)

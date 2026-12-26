@@ -36,6 +36,21 @@ export const en = {
     "A newer version of the app saved this document. Reload the page.",
   "state.documentDamaged":
     "The document is damaged and cannot be shown. You can rename or delete it.",
+  "posting.posted": "Posted",
+  "posting.posting": "Posting…",
+  "posting.unposting": "Undoing the posting…",
+  "posting.closedUpdate":
+    "The document is posted. To change it you need the right to change documents.",
+  "posting.closedUnpost":
+    "The document is posted. To change it you need the right to undo posting.",
+  "posting.closedPost":
+    "The document is posted. To change it you need the right to post.",
+  "posting.notReposted":
+    "Nothing was saved, because the document could not be posted.",
+  "posting.notReopened":
+    "Nothing was saved, because the posting could not be undone.",
+  "posting.shortage": "Not enough:",
+  "lines.line": "line",
   "lines.root": "Save the new record first: it takes no lines before that.",
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
@@ -51,6 +66,9 @@ export const en = {
   "ref.denied": "No right to read the list of choices",
   "ref.unknownScope":
     "The scope of this row is not known yet, so no matches are offered",
+  "action.post": "Post",
+  "action.saveAndPost": "Save and post",
+  "action.unpost": "Undo posting",
   "action.open": "Open",
   "action.openList": "To list",
   "action.create": "Create",
@@ -131,6 +149,11 @@ export const en = {
   "outcome.tabularTooLarge":
     "This table has too many lines to be handled here.",
   "outcome.dataTooLarge": "This data is too large to be shown here.",
+  "outcome.posted": "The document is already posted.",
+  "outcome.notPosted": "The document is not posted.",
+  "outcome.deletionMarked":
+    "The document is marked for deletion, so it cannot be posted.",
+  "outcome.fillIn": "Fill in this field.",
   "outcome.constraint":
     "The values break a data rule, such as a duplicate or a missing value. Correct them and try again.",
   "outcome.rejected":
@@ -197,6 +220,21 @@ export const uk: Record<MessageKey, string> = {
     "Цей документ збережено новішою версією застосунку. Оновіть сторінку.",
   "state.documentDamaged":
     "Документ пошкоджено: показати його не можна. Його можна перейменувати чи видалити.",
+  "posting.posted": "Проведено",
+  "posting.posting": "Проводимо…",
+  "posting.unposting": "Скасовуємо проведення…",
+  "posting.closedUpdate":
+    "Документ проведено. Щоб змінити його, потрібне право змінювати документи.",
+  "posting.closedUnpost":
+    "Документ проведено. Щоб змінити його, потрібне право скасовувати проведення.",
+  "posting.closedPost":
+    "Документ проведено. Щоб змінити його, потрібне право проводити.",
+  "posting.notReposted":
+    "Не збережено нічого, бо провести документ не вдалося.",
+  "posting.notReopened":
+    "Не збережено нічого, бо проведення не вдалося скасувати.",
+  "posting.shortage": "Бракує:",
+  "lines.line": "рядок",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
@@ -212,6 +250,9 @@ export const uk: Record<MessageKey, string> = {
   "ref.denied": "Немає права читати перелік для вибору",
   "ref.unknownScope":
     "Скоуп цього рядка ще невідомий, тому збігів не запропоновано",
+  "action.post": "Провести",
+  "action.saveAndPost": "Записати й провести",
+  "action.unpost": "Скасувати проведення",
   "action.open": "Відкрити",
   "action.openList": "До списку",
   "action.create": "Створити",
@@ -289,6 +330,11 @@ export const uk: Record<MessageKey, string> = {
     "Деякі значення не приймаються. Виправте їх і спробуйте ще раз.",
   "outcome.tabularTooLarge": "У цій таблиці забагато рядків для обробки.",
   "outcome.dataTooLarge": "Ці дані завеликі, щоб показати їх тут.",
+  "outcome.posted": "Документ уже проведено.",
+  "outcome.notPosted": "Документ не проведено.",
+  "outcome.deletionMarked":
+    "Документ позначено на видалення, тож провести його не можна.",
+  "outcome.fillIn": "Заповніть це поле.",
   "outcome.constraint":
     "Значення порушують правило даних: наприклад, повтор або пропущене значення. Виправте їх і спробуйте ще раз.",
   "outcome.rejected":

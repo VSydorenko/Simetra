@@ -497,7 +497,7 @@ describe("fake server: the shared scenarios of posting batches", () => {
       update: { right: "update" },
       markDeletion: { right: "markDeletion" },
       post: { right: "post" },
-      unpost: { right: "unpost", reopen: true },
+      unpost: { right: "unpost" },
     },
   })
   const reports = catalogIndex([report])

@@ -401,6 +401,8 @@ export interface DraftFacts extends ShowFacts {
   readonly clash?: boolean
   /** The names a refusal of the server may give, where they are known. */
   readonly names?: ObjectNames
+  /** The object of the row, `"<kind>.<name>"`: a refusal about another one names no field of it. */
+  readonly object?: string
 }
 
 /** The actions the core gives on the mutation a draft shows; no values of the row. */
@@ -560,11 +562,48 @@ function sectionAt(
   return named && names.sections.has(head) ? head : undefined
 }
 
+/**
+ * Поле шапки, про яке відмова. Лише шлях реквізиту: структурний може збігатися
+ * з іменем поля. Обмеження бази шляху шапки не має, а називає реквізити: один —
+ * це поле, про кілька разом каже картка, а не котресь із них.
+ */
+function fieldAt(failure: CardWriteError | undefined): string | undefined {
+  if (failure === undefined || !("path" in failure || "kind" in failure))
+    return undefined
+  if (failure.code === "command.invalid")
+    return failure.pathKind === "attribute" ? failure.path : undefined
+  // Відмова застосунку (`ctx.reject`) називає поле шляхом.
+  if (failure.code === "command.rejected")
+    return failure.pathKind === "attribute" && !failure.path.includes(".")
+      ? failure.path
+      : undefined
+  if (failure.code !== "command.constraint") return undefined
+  const { attributes = [] } = failure
+  const name =
+    failure.pathKind === "attribute"
+      ? failure.path
+      : attributes.length === 1
+        ? attributes[0]
+        : undefined
+  // Крапка — реквізит рядка ТЧ.
+  return name?.includes(".") === true ? undefined : name
+}
+
+const isForeign = (
+  failure: CardWriteError | undefined,
+  object: string
+): boolean => {
+  const about =
+    failure !== undefined && "object" in failure ? failure.object : undefined
+  return about !== undefined && `${about.kind}.${about.name}` !== object
+}
+
 /** What to say about the values of `draft` after the refusal `failure`. */
 export function problemsOf(
   draft: Draft,
   failure: CardWriteError | undefined,
-  names: ObjectNames = NO_NAMES
+  names: ObjectNames = NO_NAMES,
+  object?: string
 ): {
   readonly fieldErrors: Readonly<Record<string, CommandError>>
   readonly sectionErrors: Readonly<Record<string, CardWriteError>>
@@ -582,6 +621,10 @@ export function problemsOf(
     )
   const { refused } = draft
   const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
+  // Хук пише й інші об'єкти, а шлях рахується від об'єкта відмови: однойменне
+  // поле цієї форми ні до чого.
+  if (object !== undefined && isForeign(failure, object))
+    return { ...none, error: failure }
   const section = sectionAt(failure, names)
   if (failure !== undefined && section !== undefined) {
     const { revision = 0 } = entryOf(draft.sections, section) ?? {}
@@ -590,17 +633,16 @@ export function problemsOf(
     const error = { ...failure, path: section } as CardWriteError
     return { ...none, sectionErrors: { [section]: error }, error }
   }
-  // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
-  if (failure?.code !== "command.invalid" || failure.pathKind !== "attribute")
+  const field = fieldAt(failure)
+  if (failure === undefined || field === undefined)
     return { ...none, error: failure }
   // Знімає проблему лише правка після приходу відмови: набране, доки запис
   // летів, на неї не відповідає, і без показу людина не знала б причини.
-  const { path } = failure
-  if (refused !== undefined && (draft.fields[path]?.revision ?? 0) > refused)
+  if (refused !== undefined && (draft.fields[field]?.revision ?? 0) > refused)
     return { ...none, error: undefined }
   return {
     ...none,
-    fieldErrors: { [path]: failure, ...codecErrors },
+    fieldErrors: { [field]: failure as CommandError, ...codecErrors },
     error: failure,
   }
 }
@@ -620,7 +662,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const problems = problemsOf(draft, failure, facts.names)
+  const problems = problemsOf(draft, failure, facts.names, facts.object)
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))

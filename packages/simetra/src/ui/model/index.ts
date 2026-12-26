@@ -10,6 +10,7 @@ export {
   offersReadRetry,
   type ConsequenceText,
 } from "./outcomes"
+export type { PostingColumns } from "./posting"
 export { draftOwner, type ShowFacts, type ShownRow } from "./basis"
 export {
   atRisk,
@@ -27,6 +28,7 @@ export {
 } from "./text"
 export {
   createFormController,
+  type FormAction,
   type FormAnswer,
   type FormBase,
   type FormChange,

@@ -726,7 +726,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
       judged && status !== undefined && "error" in status
         ? status.error
         : undefined,
-      names
+      names,
+      `${entry.kind}.${entry.name}`
     )
     const unsent = hasEdits(draft, attempt === "saving" ? draft.sent : 0)
     const blocked = linesBlock()
@@ -800,6 +801,13 @@ export function newRecord(ports: NewRecordPorts): FormController {
       serverUnknown: NONE,
       leftOut: [],
       acknowledge: undefined,
+      action: status === undefined ? undefined : "save",
+      carried: status !== undefined,
+      // Проводить документ лише форма прочитаного рядка (#775).
+      posted: undefined,
+      postBlocked: undefined,
+      post: undefined,
+      unpost: undefined,
       reread:
         // Прочитане, а форма ще тут: рядок схований чи рядків ТЧ немає —
         // наслідку це не каже, і людина може спитати ще раз.

@@ -19,7 +19,6 @@ import {
   isMarkNoop,
   performableAction,
   performsOn,
-  readsRow,
   type WriterCommand,
 } from "../command-package"
 
@@ -42,7 +41,6 @@ const other = { ref: lineKey(2), qty: 2 }
 describe("command package: the composition", () => {
   const update = { action: "update", ...over, values }
   const post = { action: "post", object, id: "k1" }
-  const posted = { posted: true }
   const cases: [string, WriterCommand, unknown[]][] = [
     ["post with values", { action: "post", ...over, values }, [update, post]],
     [
@@ -71,17 +69,7 @@ describe("command package: the composition", () => {
       ],
     ],
     [
-      "update over a posted row",
-      { action: "update", ...over, values, row: posted },
-      [update, post],
-    ],
-    [
-      "update over a draft",
-      { action: "update", ...over, values, row: { posted: false } },
-      [update],
-    ],
-    [
-      "update that does not read the row",
+      "update",
       { action: "update", ...over, values, expectedValues: { title: "a" } },
       [{ ...update, expectedValues: { title: "a" } }],
     ],
@@ -93,7 +81,7 @@ describe("command package: the composition", () => {
     // Проведення позначеного скасовує сервер, а не друга операція клієнта.
     [
       "markDeletion of a posted row",
-      { action: "markDeletion", ...over, values: {}, mark: true, row: posted },
+      { action: "markDeletion", ...over, values: {}, mark: true },
       [{ action: "markDeletion", ...over, mark: true }],
     ],
     [
@@ -127,14 +115,6 @@ describe("command package: facts of the object", () => {
       expect(performsOn(entry(), action)).toBe(false)
     }
     expect(performsOn(entry(), "update")).toBe(true)
-  })
-
-  it("only an update over an object with reopening depends on the row", () => {
-    const reopens = entry({ unpost: { ...right, reopen: true } })
-    expect(readsRow(reopens, "update")).toBe(true)
-    expect(readsRow(entry({ unpost: right }), "update")).toBe(false)
-    for (const action of ["post", "unpost", "markDeletion", "create"] as const)
-      expect(readsRow(reopens, action)).toBe(false)
   })
 })
 

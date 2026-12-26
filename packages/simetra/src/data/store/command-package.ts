@@ -3,7 +3,6 @@ import {
   TOPIC_UUID_PATTERN,
   isPlainObject,
   markDeletionAction,
-  postAction,
   sectionLineFields,
   type CatalogEntry,
   type CatalogEntrySection,
@@ -112,18 +111,6 @@ export const MARK_COLUMN: string = (() => {
     throw new Error("markDeletionAction has no transition column")
   return column
 })()
-
-/** Колонка й значення, які лишає `post`, — з реєстру видів. */
-const POSTED = (() => {
-  const transition = postAction.transition
-  if (transition?.to === undefined)
-    throw new Error("postAction has no one-way transition")
-  return { column: transition.column, to: transition.to }
-})()
-
-/** Чи стоїть рядок там, де його лишає `post`. */
-const isPosted = (values: Values): boolean =>
-  values[POSTED.column] === POSTED.to
 
 /**
  * Looks an action name up in {@link WRITER_ACTIONS}; throws a `DataError`
@@ -264,16 +251,6 @@ export const performsOn = (
   (action !== "post" && action !== "unpost") ||
   entry.operationFacts?.[action] !== undefined
 
-/**
- * Whether the package of the action depends on the row: a save of an object
- * with reopening posts a posted row again.
- */
-export const readsRow = (
-  entry: CatalogEntry,
-  action: PerformableAction
-): boolean =>
-  action === "update" && entry.operationFacts?.unpost?.reopen === true
-
 /** One command of the user, as the journal hands it over at the start of an attempt. */
 export interface WriterCommand {
   readonly action: PerformableAction
@@ -288,8 +265,6 @@ export interface WriterCommand {
   /** The lines of a new row; they go in its `create`, one array per section. */
   readonly tabularSections?: SectionLines | undefined
   readonly mark?: boolean | undefined
-  /** The confirmed values of the target; required when {@link readsRow}. */
-  readonly row?: Values | undefined
 }
 
 /**
@@ -333,9 +308,7 @@ export function commandPackage(command: WriterCommand): CommandPackage {
         ? seal([{ action, object, id, expectedVersion }])
         : seal([update, { action, object, id }])
     case "update":
-      return command.row !== undefined && isPosted(command.row)
-        ? seal([update, { action: "post", object, id }])
-        : seal([update])
+      return seal([update])
     case "unpost":
       return seal([{ action, object, id, expectedVersion }])
     case "markDeletion":
