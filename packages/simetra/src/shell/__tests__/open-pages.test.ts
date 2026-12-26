@@ -12,6 +12,7 @@ import {
   settleFocus,
 } from "../../ui/__tests__/dialog.support"
 import { AppFrame } from "../frame/app-frame"
+import { FrameBar } from "../frame/bar"
 import { RecentRecords } from "../frame/record-items"
 import type { Frame } from "../frame/define"
 import { TASK, framed } from "./frame.support"
@@ -394,8 +395,8 @@ describe("the records in the palette", () => {
   it("the open pages by the last use without the one shown, then the recent ones that are not open", async () => {
     keep("openPages", [
       { object: TASK, key: key(1), used: 1 },
-      { object: TASK, key: key(2), used: 3 },
-      { object: TASK, key: key(3), used: 2 },
+      { object: TASK, key: key(2), used: 2 },
+      { object: TASK, key: key(3), used: 3 },
     ])
     keep("recentRecords", kept(key(2), key(4), key(1)))
     const o = await framed({
@@ -404,7 +405,7 @@ describe("the records in the palette", () => {
       before: (made) => seed(made.fake, 4, 4),
     })
     await search(o)
-    expect(found("open")).toEqual(["t2", "t3"])
+    expect(found("open")).toEqual(["t3", "t2"])
     expect(found("records")).toEqual(["t4"])
   })
 
@@ -424,7 +425,18 @@ describe("the records in the palette", () => {
     expect(names()).toEqual([])
   })
 
-  it("adds no request for the names, and opening it writes no visit", async () => {
+  it("the bar alone writes no visit: the menu does", async () => {
+    const o = await framed({
+      initial: card(1),
+      frame: (frame, page) =>
+        createElement(Fragment, null, createElement(FrameBar, { frame }), page),
+    })
+    await search(o)
+    expect(field(o).value).toBe("t1")
+    expect(stored()).toEqual([])
+  })
+
+  it("adds no request for the names, and a page closed in another tab does not come back", async () => {
     const run = async (withSearch: boolean) => {
       localStorage.clear()
       keep("openPages", kept(key(1), key(2)))

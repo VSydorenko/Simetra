@@ -25,7 +25,9 @@ export interface FrameBarProps {
 
 /**
  * The bar over the page: the menu button of a phone, the place of
- * {@link usePlace}, the search with its `Ctrl K` and «Create».
+ * {@link usePlace}, the search with its `Ctrl K` and «Create». Render it below
+ * `DeviceSettingsProvider`: the palette changes the theme and lists the records
+ * this browser keeps.
  */
 export function FrameBar(props: FrameBarProps): ReactElement {
   const { frame, menuOpen = false, onMenu, search, create } = props
