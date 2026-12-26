@@ -600,6 +600,7 @@ describe.concurrent("buildPlan", () => {
             { schema: "app", name: "item" },
             "payload",
           ],
+          ["after", "itemParent", { schema: "app", name: "item" }, "parent_id"],
         ])
       })
 

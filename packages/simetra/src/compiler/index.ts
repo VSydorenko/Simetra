@@ -92,7 +92,7 @@ export {
   authorTriggerName,
   authorUpdateTriggerName,
 } from "./author-units"
-export { hierarchyNames } from "./hierarchy-units"
+export { folderLinesNames, hierarchyNames } from "./hierarchy-units"
 export { languageStateNames } from "./language-state-units"
 export {
   numberingArgsFit,

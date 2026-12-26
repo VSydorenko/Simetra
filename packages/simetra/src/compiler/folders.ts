@@ -1,20 +1,19 @@
 import {
-  isObjectOrigin,
-  tabularParentColumn,
   type Attribute,
   type AttributeCase,
   type PhysicalSnapshot,
 } from "simetra/model"
 import type { QualifiedName } from "./contracts"
 import { compareStrings } from "./diagnostics"
-import { hierarchyTables } from "./hierarchy-units"
-import type { ParsedObject } from "./stages/files"
 import {
-  folderColumnOf,
-  type ElementCheckLabel,
-  type ModelStageResult,
-} from "./stages/model"
-import { styleFreeColumn } from "./standard-column"
+  folderLinesNames,
+  folderSections,
+  hierarchyNames,
+  hierarchyTables,
+  type GuardNames,
+} from "./hierarchy-units"
+import type { ParsedObject } from "./stages/files"
+import { type ElementCheckLabel, type ModelStageResult } from "./stages/model"
 
 /** A catalog whose rows are folders and items, as the physical model holds it. */
 export interface FolderContract {
@@ -40,8 +39,10 @@ export interface FolderContract {
      */
     requiredCheck?: string
   }[]
+  /** The function and the triggers that keep the parent a folder. */
+  guard: GuardNames
   /** Tabular sections: a folder has no lines. `parent` is the owner column. */
-  sections: { table: QualifiedName; parent: string }[]
+  sections: { table: QualifiedName; parent: string; guard: GuardNames }[]
 }
 
 /**
@@ -56,10 +57,9 @@ export function folderContracts(
 ): FolderContract[] {
   const byId = new Map(objects.map((o) => [o.id ?? "", o]))
   return hierarchyTables(physical, objects, attributeCase)
-    .flatMap(({ table, parent, key }): FolderContract[] => {
+    .flatMap(({ table, parent, key, folder }): FolderContract[] => {
       const { objectId } = table.origin
       const object = byId.get(objectId)
-      const folder = object === undefined ? undefined : folderColumnOf(object)
       if (object === undefined || folder === undefined) return []
       const { attributes } = object.data as { attributes: Attribute[] }
       return [
@@ -96,17 +96,12 @@ export function folderContracts(
               ...(requiredCheck === undefined ? {} : { requiredCheck }),
             }
           }),
-          sections: physical.tables
-            .filter(
-              (t) =>
-                isObjectOrigin(t.origin) &&
-                t.origin.objectId === objectId &&
-                t.origin.tabularSectionId !== undefined
-            )
-            .map((t) => ({
-              table: { schema: t.schema, name: t.name },
-              parent: styleFreeColumn(t, tabularParentColumn()).name,
-            })),
+          guard: hierarchyNames(table),
+          sections: folderSections(physical, table).map((section) => ({
+            table: { schema: section.table.schema, name: section.table.name },
+            parent: section.parent,
+            guard: folderLinesNames(section.table),
+          })),
         },
       ]
     })

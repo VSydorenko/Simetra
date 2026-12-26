@@ -1,22 +1,9 @@
 import { describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
-import {
-  folderStructureChecks,
-  parsePlan,
-  readBackfillCounts,
-  serializePlan,
-  type FolderCheck,
-} from "simetra/schema"
-import { createApplyDatabase } from "../schema-engine"
+import { parsePlan, serializePlan } from "simetra/schema"
 import { uuid } from "../../../simetra/test/support"
 import { applyOn, applyPlanned, inTarget, planOn, query } from "./support/db"
-import {
-  addRow,
-  beforeFolders,
-  itemModel,
-  own,
-  type Hierarchy,
-} from "./folders-plan.support"
+import { addRow, beforeFolders, itemModel, own } from "./folders-plan.support"
 
 /**
  * Правило «група має лише стандартні реквізити» на наявній базі: план або
@@ -39,6 +26,12 @@ async function deploy(url: string, model: CompiledModel): Promise<void> {
   const outcome = await applyOn(url, model)
   expect(outcome.status, JSON.stringify(outcome.diagnostics)).toBe("committed")
 }
+
+/** Рядки ТЧ: власник і номер. */
+const lines = (...rows: [string, number][]) =>
+  `insert into app.item_lines (id, parent_id, line_number, qty) values ${rows
+    .map(([owner, n]) => `(gen_random_uuid(), '${owner}', ${n}, 1)`)
+    .join(", ")}`
 
 const errorsOf = (outcome: Awaited<ReturnType<typeof planOn>>) =>
   outcome.diagnostics
@@ -70,9 +63,9 @@ const nullable = async (url: string, column: string) =>
 describe("a base of the previous platform version", () => {
   it("required: the plan refuses with the steps, the steps work to the end", async () => {
     const wanted = await itemModel([note({ required: true })])
-    const relaxed = await beforeFolders(await itemModel([note()]))
+    const relaxed = await beforeFolders([note()])
     await target(async (url) => {
-      await deploy(url, await beforeFolders(wanted))
+      await deploy(url, await beforeFolders([note({ required: true })]))
       expect(await nullable(url, "note")).toBe(false)
       expect(await constraints(url)).toEqual(["item_note_nonempty"])
       await addRow(url, F1, true, { note: "'-'" })
@@ -123,7 +116,7 @@ describe("a base of the previous platform version", () => {
   it("optional: the plan refuses, clearing the folders is enough", async () => {
     const wanted = await itemModel([note()])
     await target(async (url) => {
-      await deploy(url, await beforeFolders(wanted))
+      await deploy(url, await beforeFolders([note()]))
       await addRow(url, F1, true, { note: "'x'" })
       await addRow(url, F2, true)
       await addRow(url, I1, false)
@@ -144,7 +137,7 @@ describe("a base of the previous platform version", () => {
   it("DROP NOT NULL asks for the relaxation permission without folders too", async () => {
     const wanted = await itemModel([rate({ required: true })])
     await target(async (url) => {
-      await deploy(url, await beforeFolders(wanted))
+      await deploy(url, await beforeFolders([rate({ required: true })]))
       await addRow(url, I1, false, { rate: "1" })
       const outcome = await planOn(url, wanted)
       if (outcome.status !== "planned") throw new Error(outcome.status)
@@ -161,30 +154,26 @@ describe("a base of the previous platform version", () => {
     })
   })
 
-  it("ItemsOnly becomes folders: item parents and lines of folders are counted", async () => {
-    const attributes = [note({ required: true })]
-    const wanted = await itemModel(attributes)
-    const count = async (url: string, hierarchy: Hierarchy) => {
-      const live = await itemModel(attributes, hierarchy)
-      const checks = folderStructureChecks(wanted.folders[0]!, live.physical)
-      const read = await createApplyDatabase({ readOnly: true }).transaction(
-        { url },
-        "rollback",
-        (tx) => readBackfillCounts(tx, checks)
-      )
-      if ("refusal" in read) throw new Error(read.refusal.message)
-      const values = [...read.counts.rows.values()]
-      const keys = [...read.counts.keys.values()]
-      return checks.map((c: FolderCheck, i) => [c.count, values[i], keys[i]])
-    }
+  // Без власних реквізитів план не ставить жодного CHECK: порушення рахує
+  // запобіжник, а не обмеження.
+  it("ItemsOnly becomes folders: item parents are refused, and the steps work", async () => {
+    const wanted = await itemModel([])
     await target(async (url) => {
-      await deploy(url, await itemModel(attributes, "ItemsOnly"))
+      await deploy(url, await itemModel([], "ItemsOnly"))
       await query(
         url,
-        `insert into app.item (id, parent_id, note)
-         values ('${I1}', null, 'a'), ('${I2}', '${I1}', 'b')`
+        `insert into app.item (id, parent_id)
+         values ('${I1}', null), ('${I2}', '${I1}')`
       )
-      expect(await count(url, "ItemsOnly")).toEqual([["itemParent", 1, [I2]]])
+      expect(errorsOf(await planOn(url, wanted))).toEqual([
+        {
+          code: "plan.folder-item-parent",
+          table: "app.item",
+          column: "parent_id",
+          rows: 1,
+          keys: I2,
+        },
+      ])
 
       // Вихід: прибрати батьків, оновити, створити групу, перенести
       await query(url, "UPDATE app.item SET parent_id = NULL")
@@ -194,24 +183,83 @@ describe("a base of the previous platform version", () => {
         url,
         `update app.item set parent_id = '${F1}' where id = '${I2}'`
       )
-      expect(await count(url, "FoldersAndItems")).toEqual([
-        ["itemParent", 0, []],
-        ["folderLines", 0, []],
-      ])
-
-      await query(
-        url,
-        `update app.item set parent_id = '${I2}' where id = '${I1}';
-         insert into app.item_lines (id, parent_id, line_number, qty) values
-           ('${uuid(11)}', '${F1}', 1, 1), ('${uuid(12)}', '${F1}', 2, 1),
-           ('${uuid(13)}', '${I1}', 1, 1);`
-      )
-      expect(await count(url, "FoldersAndItems")).toEqual([
-        ["itemParent", 1, [I1]],
-        ["folderLines", 2, [F1]],
-      ])
+      expect(await planOn(url, wanted)).toMatchObject({ status: "unchanged" })
     })
   })
+
+  it("item parents and lines of folders are refused together, and the steps work", async () => {
+    const wanted = await itemModel([])
+    await target(async (url) => {
+      await deploy(url, await beforeFolders([]))
+      await addRow(url, F1, true)
+      await addRow(url, I1, false, {}, F1)
+      await addRow(url, I2, false, {}, I1)
+      await query(url, lines([F1, 1], [F1, 2], [I1, 1]))
+      expect(errorsOf(await planOn(url, wanted))).toMatchObject([
+        {
+          code: "plan.folder-item-parent",
+          rows: 1,
+          keys: I2,
+          folder: "is_folder",
+        },
+        {
+          code: "plan.folder-lines",
+          table: "app.item_lines",
+          column: "parent_id",
+          rows: 2,
+          keys: F1,
+        },
+      ])
+      await query(
+        url,
+        `update app.item set parent_id = '${F1}' where id = '${I2}';
+         delete from app.item_lines where parent_id = '${F1}'`
+      )
+      await deploy(url, wanted)
+      await expect(query(url, lines([F1, 1]))).rejects.toMatchObject({
+        message: "folder.lines",
+      })
+    })
+  })
+
+  // Запобіжник наявних рядків не судить, тож їх рахує сторож після нього.
+  it.each([
+    [
+      "itemParent",
+      I2,
+      `insert into app.item (id, parent_id) values ('${I2}', '${I1}')`,
+    ],
+    ["folderLines", F1, lines([F1, 1])],
+  ])(
+    "%s that appears between the plan and the apply rolls the apply back",
+    async (detail, keys, sql) => {
+      const wanted = await itemModel([])
+      await target(async (url) => {
+        await deploy(url, await beforeFolders([]))
+        await addRow(url, F1, true)
+        await addRow(url, I1, false)
+        const outcome = await planOn(url, wanted)
+        if (outcome.status !== "planned")
+          throw new Error(JSON.stringify(errorsOf(outcome)))
+        const parsed = await parsePlan(serializePlan(outcome.artifact))
+        expect(parsed).toMatchObject({
+          ok: true,
+          artifact: { steps: outcome.artifact.steps },
+        })
+        await query(url, sql)
+        const applied = await applyPlanned(url, wanted, outcome.artifact)
+        expect(applied.status).toBe("failed")
+        expect(errorsOf(applied as never)).toMatchObject([
+          { code: "apply.folder-violation", detail, rows: 1, keys },
+        ])
+        // Відкочено разом із запобіжником: зміна групи знову проходить
+        await query(
+          url,
+          `update app.item set is_folder = true where id = '${I1}'`
+        )
+      })
+    }
+  )
 })
 
 describe("a base with folders", () => {
@@ -366,7 +414,7 @@ describe("a base with folders", () => {
       ]
     }
     await target(async (url) => {
-      await deploy(url, await beforeFolders(old))
+      await deploy(url, await beforeFolders([note()]))
       // Група зі значенням: база попередньої версії ще приймає її
       expect(
         await failure(

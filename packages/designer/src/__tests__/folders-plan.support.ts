@@ -58,13 +58,27 @@ export async function itemModel(
 }
 
 /**
- * Та сама модель, як її складала попередня версія платформи: обов'язковий
- * реквізит — `NOT NULL` (рядок — ще й `CHECK` непорожнього), а групу не тримає
- * ніщо. Похідна від тієї самої моделі, а не друга компіляція, тож id рівні.
+ * Довідник з групами, як його складала попередня версія платформи:
+ * обов'язковий реквізит — `NOT NULL` (рядок — ще й `CHECK` непорожнього), а
+ * групу не тримає ніщо. Тригери ієрархії тоді були ті самі, що й зараз без
+ * груп, тож їх дає модель `ItemsOnly`.
  */
 export async function beforeFolders(
-  model: CompiledModel
+  attributes: Record<string, unknown>[]
 ): Promise<CompiledModel> {
+  const model = await itemModel(attributes)
+  const flat = await itemModel(attributes, "ItemsOnly")
+  const guards = model.folders.flatMap((f) => [
+    f.guard,
+    ...f.sections.map((s) => s.guard),
+  ])
+  const held = (identity: string) =>
+    guards.some((g) => identity.includes(g.insert))
+  const sqlUnits = model.sqlUnits.flatMap((unit) =>
+    held(unit.identity)
+      ? flat.sqlUnits.filter((u) => u.identity === unit.identity)
+      : [unit]
+  )
   const tables = model.physical.tables.map((table) => {
     const contract = model.folders.find(
       (f) =>
@@ -73,7 +87,7 @@ export async function beforeFolders(
         isObjectOrigin(table.origin)
     )
     if (contract === undefined) return table
-    const held = new Set(
+    const checks = new Set(
       contract.attributes.flatMap((a) => [a.check, a.requiredCheck])
     )
     const required = contract.attributes.filter(
@@ -86,7 +100,7 @@ export async function beforeFolders(
         columns.has(c.name) ? { ...c, notNull: true } : c
       ),
       checks: [
-        ...table.checks.filter((c) => !held.has(c.name)),
+        ...table.checks.filter((c) => !checks.has(c.name)),
         ...required
           .filter((a) =>
             table.checks
@@ -103,6 +117,12 @@ export async function beforeFolders(
   const old: CompiledModel = {
     ...model,
     physical: { ...model.physical, tables },
+    sqlUnits,
+    creationOrder: model.creationOrder.filter(
+      (node) =>
+        node.type !== "unit" ||
+        sqlUnits.some(({ identity }) => identity === node.identity)
+    ),
     folders: [],
   }
   return {

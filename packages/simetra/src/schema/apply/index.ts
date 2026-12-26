@@ -207,8 +207,6 @@ export {
   backfillWriteTables,
   columnKey,
   defaultsBeforeNotNull,
-  folderRefusal,
-  folderStructureChecks,
   triggerReplacements,
   isPlatformTrigger,
   planBackfills,

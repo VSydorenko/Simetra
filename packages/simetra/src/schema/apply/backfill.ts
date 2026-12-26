@@ -210,6 +210,7 @@ export function backfillTargets(p: BackfillInput): BackfillTarget[] {
       ...s.clears,
       ...s.checks.map((c) => c.check),
     ]),
+    ...folderStructureTargets(p),
   ]
 }
 
@@ -455,47 +456,101 @@ const folderCheck = (
   where: `${count === "itemEmpty" ? "NOT " : ""}${quoteIdent(contract.folder)} AND (${row.expression}) IS FALSE`,
 })
 
+/** Правило, яке тримає тригер, і порушення, яких він у наявних рядків не судить. */
+interface FolderStructure {
+  check: FolderCheck
+  /** Таблиця й імена запобіжника: за ними — крок, що його ставить. */
+  table: { schema: string; name: string }
+  guard: FolderContract["guard"]
+}
+
 /**
- * Порушення правил, які тримають тригери: батько — елемент, рядок ТЧ належить
- * групі. `model` — стан, над яким рахують: жива ціль до плану чи бажаний
- * каталог після кроку. Таблиця чи колонка, якої в ньому немає, порушень не
- * має; без колонки «це група» кожен батько — елемент.
+ * Правила, які тримають тригери: батько — елемент, рядок ТЧ належить групі.
+ * `has` — чи є колонка в стані, над яким рахують: жива ціль до плану чи
+ * бажаний каталог після кроку. Чого в ньому немає, те порушень не має; без
+ * колонки «це група» кожен батько — елемент.
  */
-export function folderStructureChecks(
+function folderStructure(
   contract: FolderContract,
-  model: {
-    tables: readonly {
-      schema: string
-      name: string
-      columns: readonly { name: string }[]
-    }[]
-  }
-): FolderCheck[] {
-  const { table, key, parent } = contract
-  const has = (at: { schema: string; name: string }, column: string) =>
-    model.tables.some(
-      (t) =>
-        t.schema === at.schema &&
-        t.name === at.name &&
-        t.columns.some((c) => c.name === column)
-    )
+  has: (table: { schema: string; name: string }, column: string) => boolean
+): FolderStructure[] {
+  const { table, key, parent, guard } = contract
   const folder = has(table, contract.folder) ? contract.folder : undefined
   const owner = { table, key, ...(folder === undefined ? {} : { folder }) }
   return [
     ...(has(table, parent)
-      ? [{ table, column: parent, key, count: "itemParent" as const, owner }]
+      ? [
+          {
+            table,
+            guard,
+            check: {
+              table,
+              column: parent,
+              key,
+              count: "itemParent" as const,
+              owner,
+            },
+          },
+        ]
       : []),
     ...contract.sections
       .filter((s) => folder !== undefined && has(s.table, s.parent))
       .map((s) => ({
         table: s.table,
-        column: s.parent,
-        // Відмова називає групи, а не рядки ТЧ
-        key: s.parent,
-        count: "folderLines" as const,
-        owner,
+        guard: s.guard,
+        check: {
+          table: s.table,
+          column: s.parent,
+          // Відмова називає групи, а не рядки ТЧ
+          key: s.parent,
+          count: "folderLines" as const,
+          owner,
+        },
       })),
   ]
+}
+
+/** Чи дія ставить запобіжник: його функцію чи один із тригерів. */
+const placesGuard = (
+  action: Pick<EngineAction, "produced">,
+  { table, guard }: Pick<FolderStructure, "table" | "guard">
+): boolean =>
+  action.produced.some(
+    (r) =>
+      (r.kind === "trigger" &&
+        r.schema === table.schema &&
+        r.table === table.name &&
+        (r.name === guard.insert || r.name === guard.update)) ||
+      (r.kind === "function" &&
+        r.schema === guard.fn.schema &&
+        r.name === guard.fn.name)
+  )
+
+/**
+ * Порушення, які план рахує на живій цілі для кожного запобіжника, що його він
+ * ставить: сам тригер наявних рядків не судить. Значення, яке запише крок
+ * даних промоції, план не бачить — його рахує сторож після кроку
+ * (`withNotNullChecks`).
+ */
+function folderStructureTargets(p: BackfillInput): FolderCheck[] {
+  const created = createdByPlan(p.actions)
+  const known = (at: { schema: string; name: string }, column: string) =>
+    !created.columns.has(columnKey(at.schema, at.name, column)) &&
+    findTable(p.source, at.schema, at.name)?.columns.some(
+      (c) => c.name === column
+    ) === true
+  const written = (at: { schema: string; name: string }, column: string) =>
+    p.promotion?.dataColumns.has(columnKey(at.schema, at.name, column)) === true
+  return p.folders
+    .filter((f) => !created.tables.has(tableKey(f.table.schema, f.table.name)))
+    .flatMap((f) => folderStructure(f, known).map((s) => ({ ...s, main: f })))
+    .filter(
+      (s) =>
+        p.actions.some((a) => placesGuard(a, s)) &&
+        !written(s.check.table, s.check.column) &&
+        !written(s.main.table, s.main.folder)
+    )
+    .map((s) => s.check)
 }
 
 const FOLDER_CODES = {
@@ -510,7 +565,7 @@ const FOLDER_CODES = {
  * ключі перших рядків і кроки по порядку. Імена — імена цілі, бо кроки
  * виконують на ній.
  */
-export function folderRefusal(
+function folderRefusal(
   check: FolderCheck,
   found: { rows: number; keys: readonly string[] },
   detail?: FolderDetail
@@ -1143,18 +1198,21 @@ export function planBackfills(
           rows,
         })
     }
-    for (const { check, detail } of site.checks) {
-      const rows = rowsOf(check)
-      if (rows === 0) continue
-      const named = p.onTarget?.(check) ?? check
-      refusals.push(
-        folderRefusal(
-          isFolderCheck(named) ? named : check,
-          { rows, keys: p.keys?.(check) ?? [] },
-          detail
-        )
+    for (const { check, detail } of site.checks) refuse(check, detail)
+  }
+  for (const check of folderStructureTargets(p)) refuse(check)
+
+  function refuse(check: FolderCheck, detail?: FolderDetail): void {
+    const rows = rowsOf(check)
+    if (rows === 0) return
+    const named = p.onTarget?.(check) ?? check
+    refusals.push(
+      folderRefusal(
+        isFolderCheck(named) ? named : check,
+        { rows, keys: p.keys?.(check) ?? [] },
+        detail
       )
-    }
+    )
   }
 
   /** Межі заповнення — одні для `NOT NULL` і для `CHECK` елемента. */
@@ -1789,7 +1847,9 @@ export function withShownTriggers(
  *
  * Поле `folders` — те саме для `CHECK` групи довідника на наявній таблиці, і
  * завжди: заповнення перед кроком пише лише `NULL` елементів, а не порожній
- * рядок чи значення групи, яке записала команда після плану.
+ * рядок чи значення групи, яке записала команда після плану. Батька й рядки ТЧ
+ * тримають тригери, тож їх рахує сторож після останнього кроку, що ставить
+ * запобіжник: до нього інша сесія ще могла б записати порушення.
  */
 export function withNotNullChecks(
   steps: readonly PlanStep[],
@@ -1798,46 +1858,63 @@ export function withNotNullChecks(
   folders: readonly FolderContract[]
 ): PlanStep[] {
   const created = createdByPlan(steps)
-  const withFolders = (step: PlanStep): PlanStep => {
-    const guards = folders
-      .filter(
-        (f) => !created.tables.has(tableKey(f.table.schema, f.table.name))
-      )
-      .flatMap((f) =>
-        f.attributes.flatMap((a) =>
-          (
-            [
-              ["folderValues", a.check],
-              ["itemEmpty", a.requiredCheck],
-            ] as const
-          ).flatMap(([count, name]) =>
-            name === undefined || !producesConstraint(step, f.table, name)
-              ? []
-              : [
-                  folderCheck(count, f, a, {
-                    columns: [f.folder, ...a.columns].map((column) => ({
-                      name: column,
-                      from: column,
-                    })),
-                    expression: checkExpression(
-                      findTable(desired, f.table.schema, f.table.name),
-                      name
-                    ),
-                  }),
-                ]
+  // Таблиця, яку створює план, рядків не має
+  const existing = folders.filter(
+    (f) => !created.tables.has(tableKey(f.table.schema, f.table.name))
+  )
+  const after = new Map<number, FolderCheck[]>()
+  for (const structure of existing.flatMap((f) =>
+    folderStructure(
+      f,
+      (at, column) =>
+        findTable(desired, at.schema, at.name)?.columns.some(
+          (c) => c.name === column
+        ) === true
+    )
+  )) {
+    const last = steps.map((s) => placesGuard(s, structure)).lastIndexOf(true)
+    if (last >= 0)
+      after.set(last, [...(after.get(last) ?? []), structure.check])
+  }
+  const withFolders = (step: PlanStep, index: number): PlanStep => {
+    const guards = [
+      ...existing
+        .flatMap((f) =>
+          f.attributes.flatMap((a) =>
+            (
+              [
+                ["folderValues", a.check],
+                ["itemEmpty", a.requiredCheck],
+              ] as const
+            ).flatMap(([count, name]) =>
+              name === undefined || !producesConstraint(step, f.table, name)
+                ? []
+                : [
+                    folderCheck(count, f, a, {
+                      columns: [f.folder, ...a.columns].map((column) => ({
+                        name: column,
+                        from: column,
+                      })),
+                      expression: checkExpression(
+                        findTable(desired, f.table.schema, f.table.name),
+                        name
+                      ),
+                    }),
+                  ]
+            )
           )
         )
-      )
-    return guards.length === 0
-      ? step
-      : {
-          ...step,
-          folders: guards.map((check) => ({ when: "before" as const, check })),
-        }
+        .map((check) => ({ when: "before" as const, check })),
+      ...(after.get(index) ?? []).map((check) => ({
+        when: "after" as const,
+        check,
+      })),
+    ]
+    return guards.length === 0 ? step : { ...step, folders: guards }
   }
   return steps.map((bare, index) => {
     if (bare.origin !== "engine") return bare
-    const step = withFolders(bare)
+    const step = withFolders(bare, index)
     const result = parse(step.sql)
     if (!result.ok)
       throw new Error(`plan step ${step.id} does not parse: ${result.message}`)

@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import {
+  folderLinesNames,
+  hierarchyNames,
   loadSqlParser,
   platformTriggers,
   type SqlParser,
@@ -1575,6 +1577,7 @@ describe("the folder rule of an own attribute", () => {
           requiredCheck: REQUIRED,
         },
       ],
+      guard: hierarchyNames({ schema: "app", name: "items" }),
       sections: [],
     },
   ]
@@ -1688,6 +1691,81 @@ describe("the folder rule of an own attribute", () => {
     expect(
       steps.map((s) => s.folders!.map((g) => [g.when, g.check.count]))
     ).toEqual([[["before", "folderValues"]], [["before", "itemEmpty"]]])
+  })
+
+  // Тригер наявних рядків не судить: сторож — після останнього кроку, що
+  // ставить запобіжник, бо доти інша сесія ще могла б записати порушення.
+  it("counts item parents and lines of folders after the last step of their guard", () => {
+    const names = hierarchyNames({ schema: "app", name: "items" })
+    const own = folderLinesNames({ schema: "app", name: "lines" })
+    const place = (
+      kind: "function" | "trigger",
+      name: string,
+      on: string = "items"
+    ) =>
+      action(`-- ${kind} ${name}`, {
+        produced: [
+          {
+            kind,
+            schema: "app",
+            name,
+            ...(kind === "trigger" ? { table: on } : {}),
+          },
+        ],
+      })
+    const actions = [
+      place("function", names.insert),
+      place("trigger", names.update),
+      place("trigger", own.insert, "lines"),
+      place("trigger", "another", "lines"),
+    ]
+    const state = model(table([column("id"), isFolder, column("parent_id")]), {
+      ...table([column("id"), column("parent_id")]),
+      name: "lines",
+    })
+    const contract = {
+      ...folders[0]!,
+      attributes: [],
+      sections: [
+        {
+          table: { schema: "app", name: "lines" },
+          parent: "parent_id",
+          guard: own,
+        },
+      ],
+    }
+    const p = { actions, source: state, desired: state, folders: [contract] }
+    expect(kinds(p)).toEqual(["itemParent", "folderLines"])
+    expect(codes(plan(p, { itemParent: 1, folderLines: 2 }))).toEqual([
+      "plan.folder-item-parent",
+      "plan.folder-lines",
+    ])
+    const steps = withNotNullChecks(
+      classifySteps(actions, state, parse),
+      parse,
+      state,
+      [contract]
+    )
+    expect(
+      steps.map((s) => s.folders?.map((g) => [g.when, g.check.count]))
+    ).toEqual([
+      undefined,
+      [["after", "itemParent"]],
+      [["after", "folderLines"]],
+      undefined,
+    ])
+    // Запобіжника план не чіпає — рахувати нема чого
+    expect(kinds({ ...p, actions: [] })).toEqual([])
+    // Батька запише крок даних промоції: його рахує лише сторож
+    expect(
+      kinds({
+        ...p,
+        promotion: {
+          tables: new Set(),
+          dataColumns: new Set([columnKey("app", "items", "parent_id")]),
+        },
+      })
+    ).toEqual(["folderLines"])
   })
 
   it("does not judge a table the plan creates", () => {
