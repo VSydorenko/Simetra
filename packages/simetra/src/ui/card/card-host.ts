@@ -41,11 +41,13 @@ import {
 import {
   draftOwner,
   isTabularTooLarge,
+  linesInOrder,
   type CardDraftState,
   type FormAction,
   type FormChange,
   type FormController,
   type FormStage,
+  type FormSection,
   type FormState,
   type MessageKey,
   type ShownRow,
@@ -65,6 +67,7 @@ import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
 import { takeFocus } from "./focus-handover"
+import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import {
   SectionBox,
@@ -77,7 +80,7 @@ import {
   PostingNote,
   ShortageDetail,
   canBePosted,
-  postingColumns,
+  closedByPosting,
   refusalLead,
   useRefusalPlace,
   usePostingRights,
@@ -151,11 +154,7 @@ const hasEditor = (
   isNew(draft)
     ? hasNewEditor(column, draft, catalog)
     : column.attribute.update &&
-      // Зміна проведеного без одного з трьох прав буде відхилена: кажемо це до
-      // введення. Уведене раніше лишається в редакторі, як і деінде.
-      (draft.posted !== true ||
-        posting?.closed === undefined ||
-        draft.edited.has(column.name)) &&
+      !closedByPosting(draft, posting, draft.edited.has(column.name)) &&
       (card.fieldWritable(column.name) === "ok" ||
         draft.edited.has(column.name)) &&
       isEditableType(column.attribute, catalog) &&
@@ -349,11 +348,7 @@ function Section(props: {
   const { object, section, data, card, rowScope } = props
   const headingId = useId()
   const columns = cardFields(section)
-  const lines = [...(data?.lines ?? [])].sort(
-    (a, b) =>
-      Number(a.values[section.lineNumberName]) -
-      Number(b.values[section.lineNumberName])
-  )
+  const lines = linesInOrder(section, data?.lines)
   const targetOf = useLineTargets(columns, lines)
   const error = card.error
   // Таблиця показує причину, а не неповні рядки.
@@ -405,6 +400,27 @@ function Section(props: {
 const sectionOf = (draft: FormState, { name }: CatalogEntrySection) =>
   Object.hasOwn(draft.sections, name) ? draft.sections[name] : undefined
 
+/**
+ * The section as the table of entered lines shows it; `undefined` — the card
+ * shows the lines of its reader without editors. What the user has entered
+ * always stays in the table.
+ */
+function entryLines(
+  section: CatalogEntrySection,
+  { draft, card, posting }: Pick<ItemProps, "draft" | "card" | "posting">
+): FormSection | undefined {
+  const lines = sectionOf(draft, section)
+  if (lines === undefined || isNew(draft) || lines.edited) return lines
+  return section.attributes.some(({ update }) => update) &&
+    card.writable === "ok" &&
+    !closedByPosting(draft, posting, false) &&
+    // Читання ще нічого не дало чи відмовило: це каже показ, а не порожня таблиця.
+    (lines.blocked !== "unread" ||
+      (lines.lines.length > 0 && !isTooLarge(card.error, section)))
+    ? lines
+    : undefined
+}
+
 /** What the buttons do in this frame; `undefined` — the form does not offer it. */
 type CardActs = Pick<
   FormState,
@@ -439,8 +455,8 @@ const item = (messageKey: MessageKey, props: ButtonProps) =>
   createElement(Button, props, createElement(Text, { messageKey }))
 
 /**
- * Why the changes cannot be transferred, and the sections whose entered lines
- * «Take server version» would drop: said before the user chooses.
+ * What the user has to do before the transfer: the sections whose lines wait
+ * for the choice of a side.
  */
 function TransferBlocked(props: {
   object: string
@@ -485,7 +501,9 @@ const ITEMS = {
     return card.isStale || !offersPost(props)
       ? null
       : item(
-          draft.edited.size > 0 || isNew(draft)
+          isNew(draft) ||
+            draft.edited.size > 0 ||
+            Object.values(draft.sections).some(({ edited }) => edited)
             ? "action.saveAndPost"
             : "action.post",
           {
@@ -714,7 +732,7 @@ function Status(
         ...card,
         // Таблиця введених рядків помилки читання не показує.
         error: entry.tabularSections.some(
-          (s) => sectionOf(draft, s) === undefined && isTooLarge(card.error, s)
+          (s) => entryLines(s, props) === undefined && isTooLarge(card.error, s)
         )
           ? undefined
           : card.error,
@@ -885,10 +903,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const catalog = useCatalogIndex()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const card = useRow({ object, id, ...query })
-  const { state: draft, form } = useCardForm(
-    { object, id, ...query },
-    canBePosted(entry) ? postingColumns(entry) : undefined
-  )
+  const { state: draft, form } = useCardForm({ object, id, ...query }, entry)
   return createElement(RecordScreen, { object, id, card, draft, form })
 }
 
@@ -986,7 +1001,8 @@ export function CardScreen(props: {
     error === undefined
       ? []
       : entry.tabularSections.filter(
-          (section) => sectionOf(draft, section)?.error === error
+          (section) =>
+            entryLines(section, { draft, card, posting })?.error === error
         )
 
   // Поле видно, а редактора немає: відмову каже смуга, тож вона називає й поле.
@@ -1113,16 +1129,35 @@ export function CardScreen(props: {
     !withFields
       ? null
       : entry.tabularSections.map((section) => {
-          const lines = sectionOf(draft, section)
+          const lines = entryLines(section, { draft, card, posting })
           if (lines !== undefined)
-            return createElement(LinesTable, {
-              key: section.name,
-              object,
-              section,
-              shown: lines,
-              rowScope,
-              change,
-            })
+            // Місця сталі: таблиця введених рядків конфлікту не помічає й
+            // фокуса не губить.
+            return createElement(
+              Fragment,
+              { key: section.name },
+              lines.choice === undefined
+                ? null
+                : createElement(LinesChoiceBar, {
+                    ...{ object, section, choice: lines.choice },
+                    dropped: lines.server?.read
+                      ? lines.server.differences.serverOnly.length
+                      : 0,
+                  }),
+              createElement(LinesTable, {
+                object,
+                section,
+                shown: lines,
+                refusalLead: refusalLead(lines.error, draft),
+                rowScope,
+                change,
+              }),
+              lines.server === undefined
+                ? null
+                : createElement(ServerLinesTable, {
+                    ...{ object, section, server: lines.server, rowScope },
+                  })
+            )
           // Кінцева форма рядків не показує: читати їх не можна.
           if (creating) return null
           return createElement(Section, {

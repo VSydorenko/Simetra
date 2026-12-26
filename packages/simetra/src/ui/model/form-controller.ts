@@ -6,9 +6,14 @@ import {
   type CardReader,
   type Mutation,
   type MutationStatus,
+  type PerformPayload,
   type WritableAnswer,
 } from "simetra/data"
-import type { CatalogEntrySection, CommandError } from "simetra/model"
+import type {
+  CatalogEntry,
+  CatalogEntrySection,
+  CommandError,
+} from "simetra/model"
 import { valueShow } from "./basis"
 import {
   draftBase,
@@ -28,18 +33,24 @@ import {
   type DraftSection,
   type DraftView,
   type LineEdit,
-  type ObjectNames,
 } from "./draft"
 import { atRisk, type ExitRisk } from "./exit"
-import { compareLines, type Line, type LinesComparison } from "./lines"
+import { checkSections, lineEdit, sentLines } from "./line-changes"
+import {
+  compareLines,
+  linesUntouched,
+  losesUnknown,
+  linesInOrder,
+  type Line,
+  type LinesComparison,
+} from "./lines"
 import { newRecord, type NewRecordPorts } from "./new-record"
 import { postingFacts, type PostingColumns } from "./posting"
 
+type Snapshot = ReturnType<FormReader["getSnapshot"]>
+
 /** What a form reads: a `cardReader` of `simetra/data` for the same row. */
-export type FormReader = Pick<
-  CardReader,
-  "object" | "getSnapshot" | "subscribe" | "now"
->
+export type FormReader = Pick<CardReader, "getSnapshot" | "subscribe" | "now">
 
 /** The base of a save: pass both on, a number is comparable only within its epoch. */
 export interface FormBase {
@@ -47,25 +58,35 @@ export interface FormBase {
   readonly versionEpoch?: string
 }
 
+// Інтерфейс, а не псевдонім: псевдонім TypeScript прийняв би за словник
+// значень, і хост, що віддає вміст у `create` чи `update` писаря, мовчки
+// загубив би рядки.
+/**
+ * What a form writes: the payload of `perform`. `tabularSections` holds only
+ * the sections to write, each whole; without any it is absent, because a new
+ * root refuses even an empty object.
+ */
+export interface FormContent extends Omit<PerformPayload, "mark"> {
+  readonly values: Readonly<Record<string, unknown>>
+}
+
 /**
  * How a form writes its row: one call is one attempt, and nothing else of the
- * writer is needed. `update` passes its arguments to `update` of a data writer
- * as they are, without `baseValues`.
+ * writer is needed. `update` is `perform` of a data writer with the action
+ * `update` over the row of `base`: pass `content` on as its payload unchanged,
+ * because it carries the lines too.
  */
 export interface FormWriter {
-  update(values: Readonly<Record<string, unknown>>, base: FormBase): Mutation
+  update(content: FormContent, base: FormBase): Mutation
   /**
    * Only for an object with posting: `perform` of a data writer with the
-   * actions `post` and `unpost` over the row of `base`. `values` are those of
-   * the header, saved and posted in one transaction; `undefined` — nothing is
+   * actions `post` and `unpost` over the row of `base`. `content` is saved and
+   * posted in one transaction; `undefined` — nothing is
    * edited, the row is posted as it is. Without the group the form offers
    * neither action.
    */
   readonly posting?: PostingColumns & {
-    post(
-      values: Readonly<Record<string, unknown>> | undefined,
-      base: FormBase
-    ): Mutation
+    post(content: FormContent | undefined, base: FormBase): Mutation
     unpost(base: FormBase): Mutation
   }
 }
@@ -77,11 +98,13 @@ export type FormAction = "save" | "post" | "unpost"
  * Why no line of the tabular sections may be edited now, the first reason of
  * this order: `root` — a new root of a scope takes no lines; `saving` — an
  * attempt left, and the lines the server has after it are not read yet: the
- * server may have changed any of them; `existing` — the record is saved
- * already, and the lines of a saved record cannot be edited yet. The texts are
+ * server may have changed any of them; `unread` — the lines of the shown version
+ * are not read whole; `ahead` — the edits began over an older version than the
+ * shown one, so a save gives `conflict`: only a cancel opens the lines. The last
+ * two never close a section the draft holds already. The texts are
  * `lines.<reason>` of the platform messages.
  */
-export type LinesBlock = "root" | "saving" | "existing"
+export type LinesBlock = "root" | "saving" | "unread" | "ahead"
 
 /**
  * Whether an input was taken. `"fixed"` — a new record will not take this field
@@ -173,8 +196,9 @@ export interface FormSection {
   /** The codec refusals of the input, by line key and attribute. */
   readonly lineErrors: DraftSection["errors"]
   /**
-   * The refusal of the server about this section. Show it above the section:
-   * it names no line, because the server may have reordered them.
+   * The refusal of the server about this section. Show it above the section,
+   * not at a cell: the number of a line in its `path` is the order the server
+   * saw, which a hook may have changed.
    */
   readonly error: CardWriteError | undefined
   /**
@@ -185,6 +209,33 @@ export interface FormSection {
    * the server ones.
    */
   readonly server: ServerLines | undefined
+  /**
+   * `conflict`: someone else changed the lines too, so the user has to choose a
+   * side for the whole section before {@link FormState.transfer}. `undefined` —
+   * nothing to choose: the server lines are not read yet, or nobody else
+   * touched them.
+   */
+  readonly choice: LinesChoice | undefined
+}
+
+/** Whose lines of a section stay after the transfer. */
+export type LinesSide = "mine" | "server"
+
+/** The choice between the entered and the server lines of one section. */
+export interface LinesChoice {
+  /** There is no default. A newer server version drops the choice, and so does an edit of the lines after `"server"`. */
+  readonly chosen: LinesSide | undefined
+  /**
+   * `"mine"` is not available: saving the entered lines would lose a value this
+   * version of the application does not know. Only a reload of the page helps;
+   * `"server"` stays available.
+   */
+  readonly mineBlocked: boolean
+  /**
+   * Chooses for the version this state shows; writes nothing. With `"mine"` the
+   * lines of `differences.serverOnly` go away on save: say how many.
+   */
+  choose(side: LinesSide): boolean
 }
 
 /**
@@ -217,16 +268,15 @@ export interface FormState extends Pick<
   /** The key of the row, once the row is known to exist and its key is known. */
   readonly key: string | undefined
   /**
-   * The tabular sections by name, for a form that began as a new record; empty
-   * while the values are hidden or purged, and in the form of a row opened as
-   * existing: show the lines of its reader.
+   * The tabular sections of the object by name; empty while the values are
+   * hidden or purged.
    */
   readonly sections: Readonly<Record<string, FormSection>>
   /**
-   * `conflict`: the sections whose entered lines keep {@link transfer} away,
-   * and which {@link cancel}, «Take server version», would drop. Say so before
-   * the user chooses (`lines.transferBlocked` of the platform messages). A
-   * section nobody touched is never among them.
+   * `conflict`: the sections that keep {@link transfer} away until the user
+   * chooses a side ({@link FormSection.choice}) or their server lines are read.
+   * Say so (`lines.transferBlocked` of the platform messages). A section nobody
+   * else changed is never among them.
    */
   readonly transferBlockedBy: ReadonlySet<string>
   /**
@@ -250,8 +300,9 @@ export interface FormState extends Pick<
    * it. The fields of {@link notTransferable} do not go along: say so before
    * the user presses it, and show {@link leftOut} after. Not available until the server value of every edited field is read in
    * this version. Show both values of each field of `edited`: the server one
-   * is in `shown.values`, the entered one in `values`. Never while the draft
-   * holds a section: an update carries no lines, see {@link transferBlockedBy}.
+   * is in `shown.values`, the entered one in `values`. Never while
+   * {@link transferBlockedBy} names a section: a save over the new base would
+   * drop the lines of someone else.
    */
   readonly transfer: (() => boolean) | undefined
   /** Drops the shown refusal of unknown fate, or one outside the journal; the edits stay. */
@@ -353,9 +404,6 @@ export interface FormSeed {
    * is only shown as a difference, then dropped.
    */
   readonly fixed: ReadonlySet<string>
-  /** The tabular sections of the object. */
-  readonly sections: readonly CatalogEntrySection[]
-  readonly names?: ObjectNames
   /** The lines the write left are not read yet. */
   readonly unread: UnreadLines | undefined
 }
@@ -382,9 +430,29 @@ interface OwnAttempt {
   readonly carries: boolean
 }
 
-/** What an attempt writes; `undefined` — nothing is edited. Only the header yet (#1385). */
-const contentOf = (draft: Draft) =>
-  hasEdits(draft) ? draftValues(draft) : undefined
+/**
+ * What an attempt writes; `undefined` — nothing is edited. An emptied section
+ * goes as an empty array: a section left out keeps its lines on the server.
+ */
+function contentOf(
+  draft: Draft,
+  sections: readonly CatalogEntrySection[]
+): FormContent | undefined {
+  if (!hasEdits(draft)) return undefined
+  const held = sections.flatMap((section) => {
+    const lines = entryOf(draft.sections, section.name)?.lines
+    return lines === undefined
+      ? []
+      : [[section.name, sentLines(section, lines)] as const]
+  })
+  return {
+    values: draftValues(draft),
+    ...(held.length === 0 ? {} : { tabularSections: Object.fromEntries(held) }),
+  }
+}
+
+const valuesOf = (lines: readonly DraftLine[]): readonly Line[] =>
+  lines.map(({ values }) => values)
 
 /** Neither base is newer: an edit made while the attempt flew stands over what it sent. */
 const sameBase = (a: DraftBase | undefined, b: DraftBase): boolean =>
@@ -393,11 +461,17 @@ const sameBase = (a: DraftBase | undefined, b: DraftBase): boolean =>
 /** Whether every tabular section is read in the shown version of the row. */
 export const linesRead = (
   sections: readonly CatalogEntrySection[],
-  { tabularSections }: ReturnType<FormReader["getSnapshot"]>
+  { tabularSections }: Snapshot
 ): boolean =>
-  // Форма наявного рядка переліку ТЧ не має: судить усе, що дав читач.
-  sections.every(({ name }) => entryOf(tabularSections, name)) &&
-  Object.values(tabularSections).every(({ complete }) => complete)
+  sections.every(
+    ({ name }) => entryOf(tabularSections, name)?.complete === true
+  )
+
+/** The lines a draft holds, by section. */
+export const draftLines = (draft: Draft): LinesBySection =>
+  Object.fromEntries(
+    Object.entries(draft.sections).map(([name, { lines }]) => [name, lines])
+  )
 
 export const isFieldChanges = (
   changes: readonly FormChange[]
@@ -407,6 +481,7 @@ export const isFieldChanges = (
 /** The form of an existing row; `seed` — the edits it starts with. */
 export function existingForm(
   ports: {
+    readonly entry: CatalogEntry
     readonly reader: FormReader & Partial<Pick<CardReader, "reread">>
     readonly writer: FormWriter
   },
@@ -414,13 +489,20 @@ export function existingForm(
     draft: freshDraft(0),
     clash: false,
     fixed: new Set(),
-    sections: [],
     unread: undefined,
   }
 ): ExistingForm {
-  const { reader, writer } = ports
-  const { fixed, sections, names } = seed
+  const { entry, reader, writer } = ports
+  const { fixed } = seed
+  const sections = entry.tabularSections
   let { draft, clash, unread } = seed
+  /** The chosen sides, for the server version they were chosen over. */
+  let choices:
+    | {
+        readonly at: DraftBase
+        readonly sides: Readonly<Record<string, LinesSide>>
+      }
+    | undefined
   let leftOut: readonly LeftOut[] = []
   // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
   let own: OwnAttempt | undefined
@@ -428,7 +510,7 @@ export function existingForm(
 
   const statusNow = () => own && mutationStatus(own.mutation)
   const factsOf = (
-    snapshot: ReturnType<FormReader["getSnapshot"]>,
+    snapshot: Snapshot,
     status: MutationStatus | undefined
   ): DraftFacts => ({
     row: snapshot.row,
@@ -436,8 +518,7 @@ export function existingForm(
     editable: snapshot.editable,
     own: status,
     clash,
-    object: reader.object,
-    ...(names === undefined ? {} : { names }),
+    entry,
   })
 
   let last:
@@ -446,7 +527,8 @@ export function existingForm(
         readonly clash: boolean
         readonly leftOut: readonly LeftOut[]
         readonly unread: UnreadLines | undefined
-        readonly snapshot: ReturnType<FormReader["getSnapshot"]>
+        readonly choices: typeof choices
+        readonly snapshot: Snapshot
         readonly status: MutationStatus | undefined
         readonly state: FormState
       }
@@ -460,6 +542,7 @@ export function existingForm(
       last.clash !== clash ||
       last.leftOut !== leftOut ||
       last.unread !== unread ||
+      last.choices !== choices ||
       last.snapshot !== snapshot ||
       last.status !== status
     )
@@ -468,6 +551,7 @@ export function existingForm(
         clash,
         leftOut,
         unread,
+        choices,
         snapshot,
         status,
         state: stateOf(snapshot, status),
@@ -502,6 +586,7 @@ export function existingForm(
     apply({ type: "reset" })
     clash = false
     leftOut = []
+    choices = undefined
     hold(undefined)
   }
 
@@ -552,7 +637,7 @@ export function existingForm(
    * Рядки після власного запису: доки їх не прочитано, правка затерла б мовчки
    * те, що змінив `beforeWrite`, навіть у ТЧ, якої спроба не несла.
    */
-  const readAfterWrite = (snapshot: ReturnType<FormReader["getSnapshot"]>) => {
+  const readAfterWrite = (snapshot: Snapshot) => {
     const { over } = unread ?? {}
     const seen = draftBase(snapshot.version, snapshot.versionEpoch)
     return over === undefined
@@ -569,48 +654,94 @@ export function existingForm(
     )
       unread = undefined
   }
-  const linesBlock = (): LinesBlock =>
-    unread !== undefined || mutationState(statusNow()) === "saving"
-      ? "saving"
-      : "existing"
+  /*
+   * Масив, побудований не з рядків показаної версії, видалив би те, чого людина
+   * не бачила. ТЧ, яку чернетка вже тримає, судить `conflict` збереження.
+   */
+  function linesBlock(
+    name: string,
+    { tabularSections, version, versionEpoch }: Snapshot
+  ): LinesBlock | undefined {
+    if (unread !== undefined || mutationState(statusNow()) === "saving")
+      return "saving"
+    if (entryOf(draft.sections, name) !== undefined) return undefined
+    if (entryOf(tabularSections, name)?.complete !== true) return "unread"
+    const seen = draftBase(version, versionEpoch)
+    return seen === undefined || sameBase(draft.base, seen)
+      ? undefined
+      : "ahead"
+  }
 
   function sectionOf(
     section: CatalogEntrySection,
     view: DraftView,
-    snapshot: ReturnType<FormReader["getSnapshot"]>
-  ): FormSection {
+    snapshot: Snapshot
+  ): Omit<FormSection, "choice"> & {
+    readonly choice: Omit<LinesChoice, "choose"> | undefined
+  } {
     const { name } = section
     const held = entryOf(view.sections, name)
     const server = entryOf(snapshot.tabularSections, name)
-    const complete = server?.complete === true && readAfterWrite(snapshot)
+    const stored = linesInOrder(section, server?.lines)
+    const complete = linesComplete(name, snapshot)
     const sent = complete ? undefined : entryOf(unread?.sent ?? {}, name)
-    const valuesOf = (lines: readonly DraftLine[]) =>
-      lines.map(({ values }) => values)
+    const differences =
+      held === undefined || view.state !== "conflict" || !complete
+        ? undefined
+        : compareLines(section, valuesOf(held.lines), valuesOf(stored))
     return {
-      lines: held?.lines ?? sent ?? server?.lines ?? [],
+      lines: held?.lines ?? sent ?? stored,
       edited: held !== undefined,
-      blocked: linesBlock(),
+      blocked: linesBlock(name, snapshot),
       lineErrors: held?.errors ?? {},
       error: entryOf(view.sectionErrors, name),
       server:
         held === undefined || view.state !== "conflict"
           ? undefined
-          : server === undefined || !complete
+          : differences === undefined
             ? { read: false }
-            : {
-                read: true,
-                lines: server.lines,
-                differences: compareLines(
-                  section,
-                  valuesOf(held.lines),
-                  valuesOf(server.lines)
-                ),
-              },
+            : { read: true, lines: stored, differences },
+      choice:
+        held === undefined || differences === undefined
+          ? undefined
+          : choiceOf(section, held, stored, differences, snapshot),
+    }
+  }
+
+  const linesComplete = (name: string, snapshot: Snapshot) =>
+    entryOf(snapshot.tabularSections, name)?.complete === true &&
+    readAfterWrite(snapshot)
+
+  /** The choice of the section, when someone else changed its lines too. */
+  function choiceOf(
+    section: CatalogEntrySection,
+    { began }: DraftSection,
+    stored: readonly DraftLine[],
+    differences: LinesComparison,
+    { version, versionEpoch }: Snapshot
+  ): Omit<LinesChoice, "choose"> | undefined {
+    if (
+      differences.equal ||
+      (began !== undefined &&
+        linesUntouched(section, valuesOf(began), valuesOf(stored)))
+    )
+      return undefined
+    const mineBlocked = losesUnknown(section, differences)
+    // Вибір належить показаній версії: у новішій могли з'явитись чужі рядки,
+    // яких людина не бачила.
+    const seen = draftBase(version, versionEpoch)
+    const chosen =
+      choices !== undefined && seen !== undefined && sameBase(choices.at, seen)
+        ? entryOf(choices.sides, section.name)
+        : undefined
+    return {
+      mineBlocked,
+      chosen: chosen === "mine" && mineBlocked ? undefined : chosen,
     }
   }
 
   function stateOf(
-    snapshot: ReturnType<FormReader["getSnapshot"]>,
+    snapshot: Snapshot,
     status: MutationStatus | undefined
   ): FormState {
     const view = draftView(draft, factsOf(snapshot, status))
@@ -637,14 +768,54 @@ export function existingForm(
           isUnknownValue(shown.values, field)
       )
     )
-    const heldLines = Object.keys(view.sections)
+    const shownSections =
+      shown === undefined
+        ? []
+        : sections.map((section) => {
+            const { choice, ...rest } = sectionOf(section, view, snapshot)
+            return {
+              section,
+              shown: {
+                ...rest,
+                choice:
+                  choice === undefined
+                    ? undefined
+                    : {
+                        ...choice,
+                        choose: (side: LinesSide) =>
+                          choose(section.name, side, choice.mineBlocked),
+                      },
+              } satisfies FormSection,
+            }
+          })
+    const choose = (name: string, side: LinesSide, mineBlocked: boolean) =>
+      (side === "server" || !mineBlocked) &&
+      seen !== undefined &&
+      consent(() => {
+        const before =
+          choices !== undefined && sameBase(choices.at, seen)
+            ? choices.sides
+            : {}
+        choices = { at: seen, sides: { ...before, [name]: side } }
+        return true
+      })()
+    const held = shownSections.filter(({ shown }) => shown.edited)
+    // Без вибору нова база мовчки затерла б чужі рядки.
+    const undecided =
+      view.state !== "conflict"
+        ? []
+        : held.filter(
+            ({ shown: { server, choice } }) =>
+              server?.read !== true ||
+              (choice !== undefined && choice.chosen === undefined)
+          )
     const transfer =
       view.serverRead &&
-      // Рядків `update` не несе: його успіх прибрав би введені мовчки.
-      heldLines.length === 0 &&
+      undecided.length === 0 &&
       serverUnknown.size === 0 &&
-      view.edited.size > 0 &&
+      (view.edited.size > 0 || held.length > 0) &&
       seen !== undefined &&
+      (held.length === 0 || snapshot.writable === "ok") &&
       [...view.edited].every((field) => snapshot.fieldWritable(field) === "ok")
         ? () => {
             // Розбіжність без відмови в журналі знімати нічого.
@@ -655,7 +826,20 @@ export function existingForm(
               value: view.values[field],
               server: shown?.values[field],
             }))
-            apply({ type: "rebase", base: seen, drop: fixed })
+            apply({
+              type: "rebase",
+              base: seen,
+              drop: fixed,
+              lines: Object.fromEntries(
+                held.map(({ section, shown: { server, choice } }) => [
+                  section.name,
+                  choice?.chosen === "server" || server?.read !== true
+                    ? undefined
+                    : server.lines,
+                ])
+              ),
+            })
+            choices = undefined
             hold(undefined)
             return true
           }
@@ -679,16 +863,10 @@ export function existingForm(
       base: view.base,
       shown,
       values: view.values,
-      sections:
-        shown === undefined
-          ? {}
-          : Object.fromEntries(
-              sections.map((section) => [
-                section.name,
-                sectionOf(section, view, snapshot),
-              ])
-            ),
-      transferBlockedBy: new Set(view.state === "conflict" ? heldLines : []),
+      sections: Object.fromEntries(
+        shownSections.map(({ section, shown }) => [section.name, shown])
+      ),
+      transferBlockedBy: new Set(undecided.map(({ section }) => section.name)),
       edited: view.edited,
       fieldErrors: view.fieldErrors,
       ...(view.error === undefined ? {} : { error: view.error }),
@@ -748,9 +926,20 @@ export function existingForm(
     changes: readonly FormChange[],
     unseenAnswer: WritableAnswer = "stale-row"
   ): readonly FormAnswer[] {
-    if (!isFieldChanges(changes)) return changes.map(linesBlock)
-    return transition(() =>
-      changes.map(({ field, value, error }) => {
+    checkSections(entry, changes)
+    return transition(() => {
+      const before = reader.getSnapshot()
+      const { state: show } = valueShow(factsOf(before, undefined))
+      for (const { section } of changes) {
+        const blocked =
+          section === undefined ? undefined : linesBlock(section, before)
+        // Невидимому рядку відповідає ядро: чому, скаже кожна зміна.
+        if (blocked === "saving" || (blocked && show === "shown"))
+          return changes.map(() => blocked)
+      }
+      return changes.map((one) => {
+        if (one.section !== undefined) return enterLine(seen, one, unseenAnswer)
+        const { field, value, error } = one
         const now = reader.getSnapshot()
         const held = Object.hasOwn(draft.fields, field)
         const { state: show } = valueShow(factsOf(now, undefined))
@@ -776,7 +965,50 @@ export function existingForm(
         })
         return "ok"
       })
-    )
+    })
+  }
+
+  function enterLine(
+    seen: DraftBase | undefined,
+    change: FormLineChange,
+    unseenAnswer: WritableAnswer
+  ): FormAnswer {
+    const now = reader.getSnapshot()
+    if (valueShow(factsOf(now, undefined)).state !== "shown")
+      return unseen(now.writable)
+    const section = sections.find(({ name }) => name === change.section)!
+    const held = entryOf(draft.sections, section.name)
+    if (held === undefined) {
+      if (now.writable !== "ok") return now.writable
+      if (seen === undefined) return unseenAnswer
+      // Кадр відстав від сховища: рядки, над якими іде правка, людина не бачила.
+      const stored = draftBase(now.version, now.versionEpoch)
+      if (stored === undefined || !sameBase(seen, stored)) return "stale-row"
+    }
+    const lines =
+      held?.lines ??
+      linesInOrder(section, entryOf(now.tabularSections, section.name)?.lines)
+    const edit = lineEdit(section, change, lines)
+    if (typeof edit === "string") return edit
+    // «Серверна» — згода втратити рядки, якими вони були: набране після неї
+    // перенесення прибрало б мовчки. «Мої» набране лишають.
+    if (choices !== undefined && choices.sides[section.name] === "server")
+      choices = {
+        ...choices,
+        sides: Object.fromEntries(
+          Object.entries(choices.sides).filter(
+            ([name]) => name !== section.name
+          )
+        ),
+      }
+    apply({
+      type: "lines",
+      section: section.name,
+      edit,
+      lines,
+      base: clash ? undefined : seen,
+    })
+    return "ok"
   }
 
   /*
@@ -786,10 +1018,7 @@ export function existingForm(
    * міг підняти власний запис, відповідь якого ще летить. Рядок лише каже, що
    * показана пара вже не поточна: між епохами «новіша» не має напряму.
    */
-  function keepSeen(
-    seen: ReturnType<typeof draftBase>,
-    { row }: ReturnType<FormReader["getSnapshot"]>
-  ) {
+  function keepSeen(seen: ReturnType<typeof draftBase>, { row }: Snapshot) {
     if (
       seen !== undefined &&
       draft.base !== undefined &&
@@ -803,8 +1032,9 @@ export function existingForm(
 
   /** The attempt of every action: what it carries, its refusal and success are one. */
   function send(action: FormAction, seen?: DraftBase): boolean {
-    const values = contentOf(draft)
-    const base = values === undefined ? seen : draft.base
+    const content = contentOf(draft, sections)
+    const lines = draftLines(draft)
+    const base = content === undefined ? seen : draft.base
     if (base === undefined) return false
     leftOut = []
     const refused = statusNow()
@@ -816,8 +1046,8 @@ export function existingForm(
     const { version: expectedVersion, ...epoch } = base
     apply({ type: "sent" })
     const { generation, sent } = draft
-    const mutation = run(action, values, { expectedVersion, ...epoch })
-    const attempt = { mutation, action, carries: values !== undefined }
+    const mutation = run(action, content, { expectedVersion, ...epoch })
+    const attempt = { mutation, action, carries: content !== undefined }
     hold(attempt)
     void mutation.settled.then((result) => {
       // Відмову з її діями показує журнал; успіх — бухгалтерія чернетки.
@@ -842,7 +1072,14 @@ export function existingForm(
             : undefined,
         })
         if (own === attempt) hold(undefined)
-        unread = { sent: unread?.sent ?? {}, over: base }
+        // Після втрати доступу чернетка вже інша: послане показувати не можна.
+        unread = {
+          sent:
+            draft.generation === generation
+              ? { ...unread?.sent, ...lines }
+              : {},
+          over: base,
+        }
         lookAtLines()
       })
     })
@@ -851,13 +1088,15 @@ export function existingForm(
 
   function run(
     action: FormAction,
-    values: ReturnType<typeof contentOf>,
+    content: FormContent | undefined,
     base: FormBase
   ): Mutation {
     const { posting } = writer
-    if (action === "save") return writer.update(values ?? {}, base)
+    if (action === "save") return writer.update(content ?? { values: {} }, base)
     if (posting === undefined) throw new Error("form: no posting in the ports")
-    return action === "post" ? posting.post(values, base) : posting.unpost(base)
+    return action === "post"
+      ? posting.post(content, base)
+      : posting.unpost(base)
   }
 
   lookAtLines()
@@ -897,15 +1136,21 @@ export function existingForm(
       const { editable } = reader.getSnapshot()
       return atRisk({
         ...now,
-        draft: draftView(draft, { ...now, editable }),
+        draft: draftView(draft, { ...now, entry, editable }),
         carries: own?.carries ?? true,
       })
     },
   }
 }
 
-/** A controller of an existing row with no edits, over its `reader`. */
+/**
+ * A controller of an existing row with no edits, over its `reader`: a
+ * `cardReader` with every tabular section of `entry`, because the lines of one
+ * it leaves out stay blocked.
+ */
 export function createFormController(ports: {
+  /** The object, as the client catalog describes it. */
+  readonly entry: CatalogEntry
   readonly reader: FormReader
   readonly writer: FormWriter
 }): FormController
@@ -915,7 +1160,11 @@ export function createFormController(ports: NewRecordPorts): FormController
 // і викликач інакше мусив би сам писати їхні типи.
 export function createFormController(
   ports:
-    | { readonly reader: FormReader; readonly writer: FormWriter }
+    | {
+        readonly entry: CatalogEntry
+        readonly reader: FormReader
+        readonly writer: FormWriter
+      }
     | NewRecordPorts
 ): FormController {
   return "target" in ports ? newRecord(ports) : existingForm(ports)

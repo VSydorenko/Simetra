@@ -17,13 +17,14 @@ import {
   type CatalogEntrySection,
   type CommandError,
 } from "simetra/model"
-import type {
-  DraftLine,
-  FormChange,
-  FormSection,
-  MessageKey,
+import {
+  refusalPlaces,
+  type DraftLine,
+  type FormChange,
+  type FormSection,
+  type MessageKey,
 } from "simetra/ui/model"
-import { useCatalogIndex } from "../catalog"
+import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   HostFieldEditor,
   RefView,
@@ -38,6 +39,8 @@ import { Button } from "../primitives/button"
 import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
+import { useRefusalPlace } from "./posting"
+import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
   SectionBox,
   SectionTable,
@@ -128,6 +131,8 @@ interface LineProps {
   /** The targets of the references by column. */
   targets: Readonly<Record<string, HostTarget | undefined>>
   acts: LineActs
+  /** How the line differs from the one on the server, in a conflict. */
+  mark: LineMark | undefined
 }
 
 const NO_TARGETS: LineProps["targets"] = {}
@@ -145,7 +150,7 @@ const sameLine = (before: LineProps, after: LineProps) =>
 
 const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, last } = props
-  const { errors, blocked, rowScope, targets, acts } = props
+  const { errors, blocked, rowScope, targets, acts, mark } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
   const act = (
@@ -168,17 +173,30 @@ const Line = memo(function Line(props: LineProps): ReactElement {
   return createElement(
     "tr",
     { "data-line-key": line.key },
-    createElement("th", { id, scope: "row" }, place),
+    createElement(
+      "th",
+      { id, scope: "row" },
+      place,
+      createElement(MarkText, { mark })
+    ),
     ...columns.map((column) => {
       const { name, attribute } = column
       const error = errors?.[name]
       const errorId = `${id}-${name}-error`
-      const edits = !blocked && editable.has(name)
+      // Невідоме цій версії значення поле видало б за порожнє; з відмовою воно —
+      // недописане людиною.
+      const edits =
+        !blocked &&
+        editable.has(name) &&
+        (error !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
       return createElement(
         "td",
-        cellProps(column),
+        {
+          ...cellProps(column),
+          "data-differs": mark?.fields.has(name) ? "" : undefined,
+        },
         createElement(
           ValueBox,
           { attribute, view: !edits },
@@ -258,6 +276,8 @@ export function LinesTable(props: {
   object: string
   section: CatalogEntrySection
   shown: FormSection
+  /** What the refusal in `shown` left undone, said before it. */
+  refusalLead: MessageKey | undefined
   /** The scope of the record: it narrows the targets of the references. */
   rowScope: RowScope | null | undefined
   /**
@@ -267,10 +287,23 @@ export function LinesTable(props: {
   change(changes: readonly FormChange[]): boolean
 }): ReactElement {
   const { object, section, shown, change } = props
-  const { lines, blocked, lineErrors, error } = shown
+  const { lines, blocked, lineErrors, error, server } = shown
+  const marks = useMemo(
+    () =>
+      server?.read === true
+        ? lineMarks(section, server.differences).mine
+        : undefined,
+    [section, server]
+  )
   const { message } = useTexts()
   const catalog = useCatalogIndex()
   const headingId = useId()
+  const entry = useCatalogEntry(object)
+  const place = useRefusalPlace(object, entry, error)
+  // Назва самої ТЧ уже стоїть над відмовою.
+  const inside = refusalPlaces(error, entry).some(
+    (at) => at.section !== undefined && (at.line ?? at.field) !== undefined
+  )
   const columns = useMemo(() => cardFields(section), [section])
   // Поля поза цим переліком запис не бере: редактор обіцяв би зайве.
   const editable = useMemo(() => {
@@ -297,13 +330,12 @@ export function LinesTable(props: {
     now.current = { change, lines, name: section.name }
   })
 
-  const place = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   /** Куди стане фокус після дії над рядками; `added` — у новий рядок. */
   const next = useRef<Spot | "added">(undefined)
   /** Де стояв фокус, коли контрол зник; фокус тим часом на рамці таблиці. */
   const left = useRef<Spot>(undefined)
-  const frame = () =>
-    place.current?.querySelector<HTMLElement>('[role="region"]')
+  const frame = () => box.current?.querySelector<HTMLElement>('[role="region"]')
   // Перед `useReturnFocus`: фокус іде одразу на місце, а не через рамку.
   useLayoutEffect(() => {
     const goal = next.current
@@ -322,10 +354,10 @@ export function LinesTable(props: {
                 ? { by: "do" as const, name: "removeLine" }
                 : { by: "field" as const, name: first.name }),
             }
-      elementAt(place.current, spot)?.focus()
+      elementAt(box.current, spot)?.focus()
       // Хто за час збереження пішов деінде, там і лишається.
     } else if (back !== undefined && document.activeElement === frame())
-      elementAt(place.current, back)?.focus()
+      elementAt(box.current, back)?.focus()
   })
   const onFocus = useReturnFocus((focused) => {
     const spot = spotOf(focused)
@@ -419,7 +451,11 @@ export function LinesTable(props: {
 
   return createElement(
     SectionBox,
-    { object, section, headingId, place, onFocus, onBlur, onKeyDown },
+    {
+      ...{ object, section, headingId, place: box },
+      ...{ onFocus, onBlur, onKeyDown },
+      ...(server === undefined ? {} : { side: message("lines.yours") }),
+    },
     createElement(NoticeBand, {
       tone: error === undefined ? undefined : stateTone("failed"),
       code: error?.code,
@@ -432,6 +468,10 @@ export function LinesTable(props: {
           : createElement(
               "span",
               { "data-section-error": error.code },
+              props.refusalLead === undefined
+                ? null
+                : `${message(props.refusalLead)} `,
+              inside ? `${place}: ` : null,
               createElement(RefusalText, { error })
             )
       ),
@@ -476,6 +516,7 @@ export function LinesTable(props: {
           place: index + 1,
           last: index === lines.length - 1,
           errors: lineErrors[line.key],
+          mark: marks?.get(line.key),
           blocked: blocked !== undefined,
           rowScope,
           targets: targetsOf(columns, (column) =>

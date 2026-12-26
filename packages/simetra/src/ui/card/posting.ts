@@ -1,4 +1,5 @@
 import { createElement, Fragment, type ReactElement } from "react"
+import type { DataWriter } from "simetra/data"
 import { useCan, type CanAnswer } from "simetra/data/react"
 import {
   markDeletionAction,
@@ -8,7 +9,12 @@ import {
   type CatalogEntry,
   type CommandError,
 } from "simetra/model"
-import type { FormState, MessageKey } from "simetra/ui/model"
+import {
+  refusalPlaces,
+  type FormState,
+  type MessageKey,
+  type NewRecordWriter,
+} from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { RefView, type RowScope } from "../fields"
 import { useTexts } from "../messages"
@@ -70,6 +76,34 @@ export function postingColumns(entry: CatalogEntry) {
     at: (Array.isArray(header) ? header : [])
       .map(named)
       .find((attribute) => attribute?.type === "DateTime"),
+  }
+}
+
+/**
+ * How both cards write a saved row, and a new document posts itself: the one
+ * place that hands the content of a form over to `perform`, lines included.
+ */
+export function postingPorts(
+  writer: Pick<DataWriter, "perform">,
+  entry: CatalogEntry
+): Pick<NewRecordWriter, "update" | "posting"> {
+  const object = `${entry.kind}.${entry.name}`
+  return {
+    update: (key, content, base) =>
+      writer.perform(object, "update", { key, ...base }, content),
+    ...(canBePosted(entry)
+      ? {
+          posting: {
+            ...postingColumns(entry),
+            create: (key, content) =>
+              writer.perform(object, "post", { new: true, key }, content),
+            post: (key, content, base) =>
+              writer.perform(object, "post", { key, ...base }, content),
+            unpost: (key, base) =>
+              writer.perform(object, "unpost", { key, ...base }),
+          },
+        }
+      : {}),
   }
 }
 
@@ -190,9 +224,20 @@ export function ShortageDetail(props: {
 }
 
 /**
- * The places a refused data rule or a refusal of the application names, in
- * words: a field of the header, or the section, the line and the field of it.
- * `undefined` — it names none.
+ * Whether what the user enters is closed because the document is posted: one
+ * rule for the fields of the header and for the lines. A change without one of
+ * the three rights will be refused, so the card says it before the input; what
+ * is entered already (`held`) stays in its editor.
+ */
+export const closedByPosting = (
+  { posted }: Pick<FormState, "posted">,
+  rights: PostingRights | undefined,
+  held: boolean
+): boolean => posted === true && rights?.closed !== undefined && !held
+
+/**
+ * The places a refusal names, in words: a field of the header, or the section,
+ * the line and the field of it. `undefined` — it names none the user knows.
  */
 export function useRefusalPlace(
   object: string,
@@ -200,43 +245,30 @@ export function useRefusalPlace(
   error: FormState["error"]
 ): string | undefined {
   const { message, title } = useTexts()
-  if (
-    error?.code !== "command.constraint" &&
-    error?.code !== "command.rejected"
-  )
-    return undefined
-  // Обмеження чужого об'єкта (рухи, підлеглі рядки) полів цієї картки не має.
-  if (error.object && `${error.object.kind}.${error.object.name}` !== object)
-    return undefined
-  const paths =
-    error.path !== undefined && error.pathKind === "attribute"
-      ? [error.path]
-      : (error.attributes ?? [])
-  const named = new Set(entry.attributes.map((a) => a.name))
-  const places = paths.flatMap((path) => {
-    const parts = path.split(".")
-    const section = entry.tabularSections.find((s) => s.name === parts[0])
-    const name = parts.at(-1)!
-    if (section !== undefined && parts.length === 1 && !named.has(name))
-      return [title(`catalog.${object}.${name}`, section.title, name)]
-    const inLine = parts.length > 1
-    const attribute = (inLine ? section : entry)?.attributes.find(
-      (a) => a.name === name
+  const words = refusalPlaces(error, entry).flatMap((place) => {
+    const section = entry.tabularSections.find((s) => s.name === place.section)
+    const path =
+      section === undefined
+        ? `catalog.${object}`
+        : `catalog.${object}.${section.name}`
+    const attribute = (section ?? entry).attributes.find(
+      (a) => a.name === place.field
     )
-    if (attribute === undefined) return []
-    if (!inLine || section === undefined)
-      return [title(`catalog.${object}.${name}`, attribute.title, name)]
-    const table = `catalog.${object}.${section.name}`
+    const field =
+      attribute === undefined
+        ? []
+        : [title(`${path}.${attribute.name}`, attribute.title, attribute.name)]
+    if (section === undefined) return field
     return [
       [
-        title(table, section.title, section.name),
+        title(path, section.title, section.name),
         // Номер рядка в шляху — від нуля, людина лічить від одного.
-        ...(parts.length === 3
-          ? [`${message("lines.line")} ${Number(parts[1]) + 1}`]
-          : []),
-        title(`${table}.${name}`, attribute.title, name),
+        ...(place.line === undefined
+          ? []
+          : [`${message("lines.line")} ${place.line + 1}`]),
+        ...field,
       ].join(", "),
     ]
   })
-  return places.length === 0 ? undefined : places.join("; ")
+  return words.length === 0 ? undefined : words.join("; ")
 }

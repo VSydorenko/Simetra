@@ -1,3 +1,4 @@
+import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   onMutationStatus,
@@ -34,7 +35,7 @@ afterEach(() => {
 function opened() {
   const reader = fakeReader()
   const writer = fakeWriter()
-  const form = createFormController({ reader, writer })
+  const form = createFormController({ entry: catalogEntry(), reader, writer })
   const heard: FormState[] = []
   releases.push(form.subscribe(() => heard.push(form.getState())))
   return { reader, writer, form, heard }
@@ -289,6 +290,7 @@ describe("збереження", () => {
   it("порт кинув: правки й база цілі, спроби немає", () => {
     const { reader } = opened()
     const form = createFormController({
+      entry: catalogEntry(),
       reader,
       writer: {
         update() {
@@ -575,7 +577,11 @@ describe("показ прихованого", () => {
 describe("підписники", () => {
   it("читача тримає лише підписник: один на всіх, жодного без них", () => {
     const reader = fakeReader()
-    const form = createFormController({ reader, writer: fakeWriter() })
+    const form = createFormController({
+      entry: catalogEntry(),
+      reader,
+      writer: fakeWriter(),
+    })
     form.getState()
     expect(reader.held()).toBe(0)
     const first = form.subscribe(() => {})

@@ -174,11 +174,18 @@ async function opened({
 type Opened = Awaited<ReturnType<typeof opened>>
 
 /** Причина, чому рядків не можна правити: видно її текст, а контроли вимкнено. */
-function expectBlocked(o: Opened, reason: "root" | "saving" | "existing") {
+function expectBlocked(o: Opened, reason: "root" | "saving") {
   expect(o.find("[data-blocked]")?.dataset.blocked).toBe(reason)
   expect(o.text("[data-blocked]")).toBe(en[`lines.${reason}` as MessageKey])
   expect(o.offers("addLine")).toBe(false)
   expect(o.locked()).toBe(true)
+}
+
+/** Рядки прочитаного документа знову правляться. */
+function expectOpen(o: Opened) {
+  expect(o.find("[data-blocked]")).toBeNull()
+  expect(o.offers("addLine")).toBe(true)
+  expect(o.locked()).toBe(false)
 }
 
 /** Документ із рядками записано, відповідь утрачено, а рядок ще не прочитано. */
@@ -214,7 +221,7 @@ describe("власний екран: новий документ із рядка
       [b, "20"],
       [hooked, "7"],
     ])
-    expectBlocked(o, "existing")
+    expectOpen(o)
   })
 
   it.each(["до запису", "після запису"])(
@@ -332,7 +339,7 @@ describe("власний екран: чому рядків не можна пр�
     expect(o.shown()).toEqual([[id, "1"]])
 
     await o.release()
-    expectBlocked(o, "existing")
+    expectOpen(o)
     expect(o.server.lines()).toMatchObject([{ ref: id, qty: 1 }])
   })
 
@@ -352,7 +359,7 @@ describe("власний екран: чому рядків не можна пр�
 
     await o.press("reread")
     expect(o.stage()).toEqual(["existing", "idle"])
-    expectBlocked(o, "existing")
+    expectOpen(o)
     expect(o.shown()).toEqual([[id, "10"]])
     expect(o.offers("reread")).toBe(false)
   })
@@ -378,7 +385,7 @@ describe("власний екран: чому рядків не можна пр�
 
     await o.press("reread")
     expect(o.stage()).toEqual(["existing", "idle"])
-    expectBlocked(o, "existing")
+    expectOpen(o)
     expect(o.shown()).toEqual([[id, "10"]])
     expect(o.offers("reread")).toBe(false)
   })

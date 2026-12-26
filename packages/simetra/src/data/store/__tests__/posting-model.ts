@@ -143,6 +143,8 @@ export const emptyPostingCounters = () => ({
   // Обидва шляхи повтору: той самий вміст новим викликом і дія журналу.
   "a create with lines called again": 0,
   "a create with lines retried": 0,
+  "a save with lines": 0,
+  "a post with lines alone": 0,
   "a refusal covered by another action": 0,
 })
 export const postingCounters = emptyPostingCounters()
@@ -159,7 +161,7 @@ interface Call {
   readonly action: Action | "create"
   readonly creates: boolean
   readonly values: Values
-  /** Рядки нового документа; `undefined` — виклик їх не несе. */
+  /** Рядки документа; `undefined` — виклик їх не несе. */
   readonly lines: readonly Values[] | undefined
   readonly mark: boolean
   /** Версія, яку шле виклик; позначку рухають власні записи, яких вона чекала. */
@@ -194,6 +196,10 @@ const linesFor = (n: number): readonly Values[] | undefined =>
         qty: n + i,
       }))
 
+/** Рядки `n`-го виклику над наявним рядком: здебільшого їх немає, інколи порожньо. */
+const editedLines = (n: number): readonly Values[] | undefined =>
+  n % 4 === 1 ? (linesFor(n) ?? []) : undefined
+
 const current = (call: Call) => call.attempts.at(-1)!
 const stateOf = (call: Call) => mutationStatus(current(call).mutation).state
 const REFUSED = ["failed", "conflict", "unknown"]
@@ -221,10 +227,10 @@ export async function runPosting(steps: readonly PostingStep[]) {
 
   /** Операції, які мусить нести дріт виклику. */
   const expected = (call: Call): Record<string, unknown>[] => {
-    const { key: id, values } = call
+    const { key: id, values, lines } = call
     const post = { action: "post", id }
     const version = { expectedVersion: call.sends }
-    const empty = Object.keys(values).length === 0
+    const empty = Object.keys(values).length === 0 && lines === undefined
     if (call.creates)
       return call.action === "post"
         ? [{ action: "create", id }, post]
@@ -271,7 +277,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
   const arrive: ServerPort["run"] = (request) =>
     new Promise((resolve, reject) => arrived.push({ request, resolve, reject }))
 
-  /** Кожна спроба створення шле рядки виклику, з тими самими ключами. */
+  /** Кожна спроба шле рядки виклику, з тими самими ключами. */
   const judgeLines = (call: Call, request: Request) => {
     const wires = request.batch ?? [request.operation]
     const sent = wires.map((wire) => {
@@ -288,6 +294,12 @@ export async function runPosting(steps: readonly PostingStep[]) {
         `call ${call.seq}: sent lines ${JSON.stringify(sent)}, not ${JSON.stringify(want)}`
       )
     if (call.lines === undefined) return
+    if (!call.creates) {
+      postingCounters["a save with lines"]++
+      if (call.action === "post" && Object.keys(call.values).length === 0)
+        postingCounters["a post with lines alone"]++
+      return
+    }
     postingCounters["a create with lines"]++
     if (sentLines.has(call)) postingCounters["a create with lines retried"]++
     else if ([...sentLines].some((c) => c.key === call.key))
@@ -490,13 +502,15 @@ export async function runPosting(steps: readonly PostingStep[]) {
     if (newer.key !== older.key || newer.seq <= older.seq) return false
     if (newer.creates || older.creates) return newer.creates && older.creates
     const fields = Object.keys(older.values)
-    const carries = fields.every((f) => Object.hasOwn(newer.values, f))
+    const carries =
+      fields.every((f) => Object.hasOwn(newer.values, f)) &&
+      (older.lines === undefined || newer.lines !== undefined)
     if (newer.action === older.action) return carries
     const saves = [newer, older].every(
       ({ action }) => action === "update" || action === "post"
     )
-    // Відмову проведення без полів збереження не вирішує.
-    return saves && carries && fields.length > 0
+    // Відмову проведення без вмісту збереження не вирішує.
+    return saves && carries && (fields.length > 0 || older.lines !== undefined)
   }
 
   const check = () => {
@@ -570,7 +584,11 @@ export async function runPosting(steps: readonly PostingStep[]) {
             : s.action === "update" || s.action === "post"
               ? Object.fromEntries(fields.map((f) => [f, `v${made}`]))
               : {}
-        call(s.action, id, false, values, version, s.mark)
+        const lines =
+          s.action === "update" || s.action === "post"
+            ? editedLines(made)
+            : undefined
+        call(s.action, id, false, values, version, s.mark, lines)
         break
       }
       case "make": {

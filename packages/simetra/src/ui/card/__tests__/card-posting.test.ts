@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
@@ -63,6 +63,7 @@ async function opened(
   }))
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted, ...values }))
+  fake.setLines(TASK, K, "lines", [{ ref: key(11), lineNumber: 1, qty: 4 }])
   grant(
     fake,
     snapshotOf([
@@ -103,10 +104,15 @@ async function opened(
     )
   return {
     container,
+    fake,
     post: button("action.post"),
     unpost: button("action.unpost"),
     editable:
       container.querySelector('[data-field-slot="title"] input') !== null,
+    /** Рядки ідуть за полями: редактор є в обох чи в жодному. */
+    lines:
+      container.querySelector('[data-section="lines"] tbody input') !== null,
+    qty: container.querySelector('[data-section="lines"] tbody')?.textContent,
     why: container.querySelector('[data-hint="posted-closed"]')?.textContent,
   }
 }
@@ -140,7 +146,11 @@ it.each<{
 ])(
   "проведений: $posted, бракує права: $without",
   async ({ posted, without, why, ...shown }) => {
-    const { post, unpost, editable, why: said } = await opened(posted, without)
+    const o = await opened(posted, without)
+    const { post, unpost, editable, why: said } = o
+    expect(o.lines).toBe(editable)
+    // Закриті рядки однаково видно.
+    if (!editable) expect(o.qty).toContain("4")
     expect({
       post: post !== undefined,
       unpost: unpost !== undefined,
@@ -190,3 +200,29 @@ it("snake_case: позначений документ не проводитьс�
     posted.container.querySelector('[data-field-slot="posted_at"]')
   ).toBeNull()
 })
+
+it.each([
+  ["action.saveAndPost", true],
+  ["action.save", false],
+] as const)(
+  "змінено лише рядок: %s несе його на сервер",
+  async (press, posted) => {
+    const { container, fake, post } = await opened(false)
+    expect(post).toBeDefined()
+    act(
+      () =>
+        void fireEvent.change(
+          container.querySelector('[data-section="lines"] tbody input')!,
+          { target: { value: "5" } }
+        )
+    )
+    const buttons = [...container.querySelectorAll("button")]
+    expect(buttons.map((b) => b.textContent)).not.toContain(en["action.post"])
+    await act(async () => {
+      buttons.find((b) => b.textContent === en[press])!.click()
+      await settle()
+    })
+    expect(fake.linesOf(TASK, K, "lines")).toMatchObject([{ qty: 5 }])
+    expect(fake.row(TASK, K)!.values).toMatchObject({ posted })
+  }
+)
