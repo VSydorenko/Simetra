@@ -145,15 +145,21 @@ test("the project language is in the server HTML and in the first frame", async 
   app,
   browser,
 }) => {
-  const pages = [
-    ["/login", "[data-region=login]", "Увійти"],
-    ["/clients", "nav", "Клієнти"],
-    ["/clients", "[data-region=list]", "Створити"],
+  const signedOut = (javaScriptEnabled: boolean) =>
+    browser.newContext({ timezoneId: BROWSER_ZONE, javaScriptEnabled })
+  const own = [
+    await contextOfB(app, browser, false),
+    await contextOfB(app, browser),
   ] as const
-  const server = await contextOfB(app, browser, false)
-  const context = await contextOfB(app, browser)
+  const none = [await signedOut(false), await signedOut(true)] as const
+  const pages = [
+    [none, "/login", "[data-region=login]", "Увійти"],
+    [own, "/clients", "nav", "Клієнти"],
+    [own, "/clients", "[data-region=list]", "Створити"],
+    [own, "/no-such-page", "[data-simetra-not-found]", "Такої сторінки немає"],
+  ] as const
   try {
-    for (const [path, region, text] of pages) {
+    for (const [[server, context], path, region, text] of pages) {
       const html = await server.newPage()
       await html.goto(app.origin + path)
       const page = await context.newPage()
@@ -167,8 +173,7 @@ test("the project language is in the server HTML and in the first frame", async 
       expect(errors).toEqual([])
     }
   } finally {
-    await server.close()
-    await context.close()
+    for (const context of [...own, ...none]) await context.close()
   }
 })
 

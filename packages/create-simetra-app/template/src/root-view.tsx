@@ -16,7 +16,7 @@ import {
   SelectedScopeProvider,
   type SelectedScope,
 } from "simetra/ui"
-import { errorCodeOf } from "simetra/ui/model"
+import { errorCodeOf, resolveText } from "simetra/ui/model"
 import { app } from "./app"
 import { NAV_LINKS } from "./demo-config"
 import { errorCode } from "./host-errors"
@@ -43,6 +43,15 @@ export function RootError({ error }: ErrorComponentProps) {
   )
 }
 
+/** Невідома адреса: без нього роутер показує власне англійське «Not Found». */
+export function NotFound() {
+  return (
+    <main className="app-page" data-simetra-not-found>
+      <p>{texts.notFound}</p>
+    </main>
+  )
+}
+
 /**
  * Банер оновлення застосунку; без нього слот віддано смузі обриву оновлень
  * наживо (`docs/architecture/host-template.md` «Рантайм даних»).
@@ -56,9 +65,9 @@ function StaleBanner({ scope }: { scope: HostScope }) {
   if (!stale) return <LiveUpdatesNotice />
   return (
     <div role="alert" data-simetra-stale>
-      <span>{texts.updateRequired}</span>{" "}
+      <span>{resolveText("app.updateRequired", app)}</span>{" "}
       <button type="button" onClick={() => window.location.reload()}>
-        {texts.reload}
+        {resolveText("action.reloadPage", app)}
       </button>
     </div>
   )

@@ -18,8 +18,7 @@ const en = {
   invitation: "Invitation",
   acceptInvitation: "Accept invitation",
   invitationAccepted: "Invitation accepted.",
-  updateRequired: "An app update is required",
-  reload: "Reload the page",
+  notFound: "This page does not exist. Check the address.",
   codeMailSubject: "Your sign-in code",
   codeMailText: (code: string) =>
     `Your sign-in code is ${code}. It expires in 10 minutes.`,
@@ -40,8 +39,7 @@ const uk: typeof en = {
   invitation: "Запрошення",
   acceptInvitation: "Прийняти запрошення",
   invitationAccepted: "Запрошення прийнято.",
-  updateRequired: "Потрібне оновлення застосунку",
-  reload: "Оновити сторінку",
+  notFound: "Такої сторінки немає. Перевірте адресу.",
   codeMailSubject: "Ваш код для входу",
   codeMailText: (code) => `Ваш код для входу: ${code}. Він діє 10 хвилин.`,
 }
