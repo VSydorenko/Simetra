@@ -32,6 +32,9 @@ export function MessagesProvider(props: {
   return createElement(TextContext.Provider, { value }, props.children)
 }
 
+/** Мова й переклад піддерева для функцій без React; не публічний API. */
+export const useTextOptions = (): TextOptions => useContext(TextContext)
+
 /** Тексти хостів у мові піддерева; не публічний API. */
 export function useTexts() {
   const options = useContext(TextContext)

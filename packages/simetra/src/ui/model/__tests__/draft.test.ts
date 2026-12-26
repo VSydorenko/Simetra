@@ -1,4 +1,5 @@
 import fc from "fast-check"
+import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { describe, expect, it } from "vitest"
 import type { CommandError } from "simetra/model"
 import { DataError, what } from "../../../data/errors"
@@ -56,6 +57,7 @@ const factsOver = (
   purged: false,
   editable: true,
   own: undefined,
+  entry: catalogEntry(),
   ...rest,
 })
 
@@ -925,31 +927,22 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
     })
   })
 
-  it("наявний документ: доки ТЧ змінена, шапки не зберегти", () => {
-    const store = draftSteps()
-    edit(store, "title", "mine", 5)
+  it("наявний документ: зміненої ТЧ досить, щоб зберегти", () => {
     const facts = factsOver(rowAt(5))
-    expect(store.view(facts).canSave).toBe(true)
-    editLines(store, cell(A, 7))
-    expect(store.view(facts).canSave).toBe(false)
-    expect(withLines().view(facts).canSave).toBe(false)
-    // Рядки пішли — шапка знову зберігається.
-    editLines(store, { type: "remove", rowId: A })
-    const answer = send(store)
-    edit(store, "title", "later", 5)
-    answer(6)
-    expect(store.view(factsOver(rowAt(6))).canSave).toBe(true)
+    expect(draftSteps().view(facts).canSave).toBe(false)
+    expect(withLines().view(facts).canSave).toBe(true)
+    expect(withLines(codec).view(facts).canSave).toBe(false)
   })
 
   // Новий запис бере `codec` звідси, повз `draftView`.
   it("помилка кодека клітинки забороняє збереження, доки її не виправлено", () => {
     const store = withLines(codec)
-    expect(problemsOf(store.now(), undefined)).toMatchObject({
+    expect(problemsOf(store.now(), undefined, catalogEntry())).toMatchObject({
       codec: true,
       fieldErrors: {},
     })
     editLines(store, cell(A, 7))
-    expect(problemsOf(store.now(), undefined).codec).toBe(false)
+    expect(problemsOf(store.now(), undefined, catalogEntry()).codec).toBe(false)
   })
 
   it("правка однойменної ТЧ відмови поля не знімає", () => {
@@ -989,7 +982,9 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
       store.apply({ type: "refused" })
       expect(store.view(facts).fieldErrors).toEqual({ title: error })
       // Хук писав інший об'єкт: його однойменне поле — не поле цієї форми.
-      expect(store.view({ ...facts, object: "Catalog.Other" })).toMatchObject({
+      expect(
+        store.view({ ...facts, entry: catalogEntry({ name: "Other" }) })
+      ).toMatchObject({
         fieldErrors: {},
         error,
       })
@@ -1122,7 +1117,11 @@ describe("властивості чернетки над випадковими 
       const run = async (steps: readonly Step[]) => {
         const reader = fakeReader()
         const writer = fakeWriter()
-        const form = createFormController({ reader, writer })
+        const form = createFormController({
+          entry: catalogEntry(),
+          reader,
+          writer,
+        })
         let notified = 0
         const listen = () => form.subscribe(() => void notified++)
         let release: (() => void) | undefined = listen()

@@ -1,6 +1,7 @@
 // Приклад «Склад» у браузері: від меню до збереженої накладної з рядками.
 // Рухи й відмову за залишком у базі доводить `template/test/warehouse.db.test.ts`.
 import { randomUUID } from "node:crypto"
+import type { Page } from "@playwright/test"
 import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
 import { contextWithCookie } from "./browser"
 import { expect, test, type App } from "./fixtures"
@@ -18,6 +19,33 @@ const change = (app: App, step: typeof grantRole) =>
 test.beforeAll(({ app }) => change(app, grantRole))
 test.afterAll(({ app }) => change(app, revokeRole))
 
+const quantityOf = (page: Page, line: number) =>
+  page.getByRole("textbox", { name: `Quantity ${line}` })
+/** Кількість у спокої має масштаб реквізиту: `7.000`. */
+const shown = (quantity: number) => quantity.toFixed(3)
+
+/** Дата й рядки в картці нової накладної. */
+async function enter(
+  page: Page,
+  lines: readonly (readonly [product: string, quantity: string])[]
+) {
+  await page.getByRole("textbox", { name: "date" }).click()
+  await page.keyboard.type("12252026")
+  await page.keyboard.press("Tab")
+  await page.keyboard.type("0900AM")
+  for (const [i, [product, quantity]] of lines.entries()) {
+    await page.locator('[data-do="addLine"]').click()
+    // Доступна назва поля рядка — назва колонки й номер рядка
+    const field = page.getByRole("combobox", { name: `Product ${i + 1}` })
+    await field.fill(product)
+    await page.getByRole("option", { name: product, exact: true }).click()
+    await expect(field).toHaveValue(product)
+    await page
+      .getByRole("textbox", { name: `Quantity ${i + 1}` })
+      .fill(quantity)
+  }
+}
+
 test("a receipt with two lines is created from the menu and shown in the list", async ({
   app,
   browser,
@@ -31,24 +59,10 @@ test("a receipt with two lines is created from the menu and shown in the list", 
     await page.locator('[data-action="create"]').click()
     await expect(page).toHaveURL(`${app.origin}/goods-receipts/new`)
 
-    await page.getByRole("textbox", { name: "date" }).click()
-    await page.keyboard.type("12252026")
-    await page.keyboard.press("Tab")
-    await page.keyboard.type("0900AM")
-    for (const [place, product, quantity] of [
-      [1, "Product 3", "3"],
-      [2, "Product 4", "2.5"],
-    ] as const) {
-      await page.locator('[data-do="addLine"]').click()
-      // Доступна назва поля рядка — назва колонки й номер рядка
-      const field = page.getByRole("combobox", { name: `Product ${place}` })
-      await field.fill(product)
-      await page.getByRole("option", { name: product, exact: true }).click()
-      await expect(field).toHaveValue(product)
-      await page
-        .getByRole("textbox", { name: `Quantity ${place}` })
-        .fill(quantity)
-    }
+    await enter(page, [
+      ["Product 3", "3"],
+      ["Product 4", "2.5"],
+    ])
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect(page).toHaveURL(/\/goods-receipts\/[0-9a-f-]{36}$/)
 
@@ -168,6 +182,233 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     )
     await expect(posted).toContainText("Posted")
     expect(await stock()).toEqual(["Expense 5", "Receipt 5"])
+  } finally {
+    await context.close()
+  }
+})
+
+test("a new issue is saved and posted by one press, after its shortage is read and corrected", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const product = randomUUID()
+  const receipt = randomUUID()
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Catalog", name: "Product" },
+    id: product,
+    values: { description: "Nut" },
+  })
+  const object = { kind: "Document", name: "GoodsReceipt" } as const
+  await runtime.run(claims, [
+    {
+      action: "create",
+      object,
+      id: receipt,
+      values: { date: "2026-12-25T09:00:00Z" },
+      tabularSections: {
+        lines: [{ ref: randomUUID(), product, quantity: "5" }],
+      },
+    },
+    { action: "post", object, id: receipt },
+  ])
+  const issues = () =>
+    app.query(
+      "SELECT i.id, i.posted, l.quantity::float8 AS quantity FROM app.goods_issue i JOIN app.goods_issue_lines l ON l.parent_id = i.id WHERE l.product_id = $1",
+      [product]
+    )
+
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.goto(`${app.origin}/goods-issues`)
+    await page.waitForSelector("html[data-hydrated]")
+    // Список людина вже впорядкувала: до нього ж вона має й повернутись
+    const header = page.getByRole("columnheader", { name: "Comment" })
+    await header.getByRole("button").click()
+    await expect(header).toHaveAttribute("aria-sort", "ascending")
+    const address = page.url()
+    await page.locator('[data-action="create"]').click()
+    await enter(page, [["Nut", "8"]])
+    const post = page.getByRole("button", { name: "Save and post" })
+    await post.click()
+    await expect(page.locator("[data-shortage]")).toContainText("Nut")
+    // Відмова не лишила документа, а введене — на місці
+    expect(await issues()).toEqual([])
+    await expect(quantityOf(page, 1)).toHaveValue(shown(8))
+
+    await quantityOf(page, 1).fill("5")
+    await post.click()
+    // Далі це звичайна картка за своєю адресою
+    await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
+    await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
+    const id = page.url().split("/").at(-1)!
+    expect(await issues()).toEqual([{ id, posted: true, quantity: 5 }])
+    await page.getByRole("button", { name: "To list" }).click()
+    await expect(page).toHaveURL(address)
+    await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible()
+  } finally {
+    await context.close()
+  }
+})
+
+/** Свій товар і накладна з рядками; повертає, як читати рядки й рухи. */
+async function given(
+  app: App,
+  names: readonly string[],
+  lines: readonly (readonly [product: number, quantity: string])[]
+) {
+  const { runtime, claims } = app.runtimeAdmin
+  const products = names.map(() => randomUUID())
+  for (const [i, description] of names.entries())
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Catalog", name: "Product" },
+      id: products[i]!,
+      values: { description },
+    })
+  const receipt = randomUUID()
+  const document = (
+    name: "GoodsReceipt" | "GoodsIssue",
+    id: string,
+    of: typeof lines
+  ) =>
+    ({
+      action: "create",
+      object: { kind: "Document", name },
+      id,
+      values: { date: "2026-12-25T09:00:00Z" },
+      tabularSections: {
+        lines: of.map(([product, quantity]) => ({
+          ref: randomUUID(),
+          product: products[product]!,
+          quantity,
+        })),
+      },
+    }) as const
+  await runtime.run(claims, document("GoodsReceipt", receipt, lines))
+  return {
+    receipt,
+    /** Проведена видаткова накладна. */
+    async issued(of: typeof lines) {
+      const id = randomUUID()
+      const create = document("GoodsIssue", id, of)
+      await runtime.run(claims, [
+        create,
+        { action: "post", object: create.object, id },
+      ])
+      return id
+    },
+    stored: async () =>
+      (
+        await app.query(
+          "SELECT p.description AS product, l.quantity::float8 AS quantity FROM app.goods_receipt_lines l JOIN app.product p ON p.id = l.product_id WHERE l.parent_id = $1 ORDER BY l.line_number",
+          [receipt]
+        )
+      ).map(
+        ({ product, quantity }) => `${String(product)} ${String(quantity)}`
+      ),
+    stock: async () =>
+      (
+        await app.query(
+          "SELECT p.description AS product, s.movement_type AS type, s.quantity::float8 AS quantity FROM app.stock s JOIN app.product p ON p.id = s.product_id WHERE s.product_id = ANY ($1) ORDER BY 1, 2",
+          [products]
+        )
+      ).map((row) => [row.product, row.type, row.quantity].join(" ")),
+  }
+}
+
+const press = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true }).click()
+async function openCard(page: Page, app: App, path: string) {
+  await page.goto(`${app.origin}/${path}`)
+  await page.waitForSelector("html[data-hydrated]")
+}
+
+test("the lines of a saved receipt are changed, added and removed, also once it is posted", async ({
+  app,
+  browser,
+}) => {
+  const o = await given(
+    app,
+    ["Washer", "Screw", "Hinge"],
+    [
+      [0, "5"],
+      [1, "1"],
+    ]
+  )
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await openCard(page, app, `goods-receipts/${o.receipt}`)
+    await quantityOf(page, 1).fill("7")
+    await page.locator('[data-do="removeLine"]').nth(1).click()
+    await page.locator('[data-do="addLine"]').click()
+    const product = page.getByRole("combobox", { name: "Product 2" })
+    await product.fill("Hinge")
+    await page.getByRole("option", { name: "Hinge", exact: true }).click()
+    await quantityOf(page, 2).fill("4")
+    await press(page, "Save")
+    await expect.poll(o.stored).toEqual(["Washer 7", "Hinge 4"])
+
+    await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    await expect(quantityOf(page, 1)).toHaveValue(shown(7))
+    await expect(product).toHaveValue("Hinge")
+    await expect(quantityOf(page, 2)).toHaveValue(shown(4))
+    await expect(quantityOf(page, 3)).toHaveCount(0)
+
+    // Проведений править та сама таблиця, і рухи йдуть за рядками
+    await press(page, "Post")
+    await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
+    await quantityOf(page, 1).fill("10")
+    await press(page, "Save")
+    await expect.poll(o.stock).toEqual(["Hinge Receipt 4", "Washer Receipt 10"])
+
+    // Брак називає товар; введене на місці, на сервері нічого не змінилось
+    const issue = await o.issued([[0, "3"]])
+    await openCard(page, app, `goods-issues/${issue}`)
+    await quantityOf(page, 1).fill("99")
+    await press(page, "Save")
+    await expect(page.locator("[data-shortage]")).toContainText("Washer")
+    await expect(quantityOf(page, 1)).toHaveValue(shown(99))
+    expect(await o.stock()).toEqual([
+      "Hinge Receipt 4",
+      "Washer Expense 3",
+      "Washer Receipt 10",
+    ])
+  } finally {
+    await context.close()
+  }
+})
+
+test("a line added in another window is not lost: the save is a conflict", async ({
+  app,
+  browser,
+}) => {
+  const o = await given(app, ["Rivet", "Clamp"], [[0, "5"]])
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const [mine, theirs] = [await context.newPage(), await context.newPage()]
+    for (const page of [mine, theirs])
+      await openCard(page, app, `goods-receipts/${o.receipt}`)
+    await quantityOf(mine, 1).fill("6")
+
+    await theirs.locator('[data-do="addLine"]').click()
+    await theirs.getByRole("combobox", { name: "Product 2" }).fill("Clamp")
+    await theirs.getByRole("option", { name: "Clamp", exact: true }).click()
+    await quantityOf(theirs, 2).fill("2")
+    await press(theirs, "Save")
+    await expect.poll(o.stored).toEqual(["Rivet 5", "Clamp 2"])
+
+    await press(mine, "Save")
+    await expect(mine.locator('[data-region="card"]')).toHaveAttribute(
+      "data-draft",
+      "conflict"
+    )
+    await expect(quantityOf(mine, 1)).toHaveValue(shown(6))
+    expect(await o.stored()).toEqual(["Rivet 5", "Clamp 2"])
   } finally {
     await context.close()
   }

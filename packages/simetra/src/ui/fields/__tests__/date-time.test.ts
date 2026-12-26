@@ -7,6 +7,7 @@ import type { CatalogEntryAttribute, CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { FieldEditor, FieldView } from "../field"
+import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"
 import { inZone, useProcessZone } from "./zone.support"
 
@@ -421,36 +422,46 @@ describe("назва поясу біля поля", () => {
     }
   })
 
-  it("HTML сервера дорівнює кадру гідратації; назва з'являється після неї", async () => {
-    const page = inZone(
-      createElement(
-        "div",
-        null,
-        field,
-        createElement(FieldView, {
-          attribute: AT,
-          value: "2026-12-31T21:30:00Z",
+  it.each([
+    ["en", "2026-12-31 23:3075,000.00"],
+    ["uk", "31.12.2026 23:3075\u00a0000,00"],
+  ])(
+    "HTML сервера дорівнює кадру гідратації (%s); назва з'являється після неї",
+    async (locale, shown) => {
+      const page = inZone(
+        createElement(
+          MessagesProvider,
+          { locale },
+          field,
+          createElement(FieldView, {
+            attribute: AT,
+            value: "2026-12-31T21:30:00Z",
+          }),
+          createElement(FieldView, {
+            attribute: catalogEntryAttribute({ type: "Numeric", scale: 2 }),
+            value: "75000.00",
+          })
+        )
+      )
+      process.env.TZ = "Asia/Tokyo"
+      const container = document.createElement("div")
+      container.innerHTML = renderToString(page)
+      process.env.TZ = "America/New_York"
+      expect(container.textContent).toBe(shown)
+      expect(container.querySelector("input")!.value).toBe("2026-12-31T23:30")
+      const errors: unknown[] = []
+      const spy = vi
+        .spyOn(console, "error")
+        .mockImplementation((...error) => void errors.push(error))
+      const root = await act(async () =>
+        hydrateRoot(container, page, {
+          onRecoverableError: (error) => void errors.push(error),
         })
       )
-    )
-    process.env.TZ = "Asia/Tokyo"
-    const container = document.createElement("div")
-    container.innerHTML = renderToString(page)
-    process.env.TZ = "America/New_York"
-    expect(container.textContent).toBe("2026-12-31 23:30")
-    expect(container.querySelector("input")!.value).toBe("2026-12-31T23:30")
-    const errors: unknown[] = []
-    const spy = vi
-      .spyOn(console, "error")
-      .mockImplementation((...error) => void errors.push(error))
-    const root = await act(async () =>
-      hydrateRoot(container, page, {
-        onRecoverableError: (error) => void errors.push(error),
-      })
-    )
-    expect(errors).toEqual([])
-    expect(container.textContent).toBe("Europe/Kyiv2026-12-31 23:30")
-    await act(async () => root.unmount())
-    spy.mockRestore()
-  })
+      expect(errors).toEqual([])
+      expect(container.textContent).toBe(`Europe/Kyiv${shown}`)
+      await act(async () => root.unmount())
+      spy.mockRestore()
+    }
+  )
 })

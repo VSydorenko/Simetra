@@ -273,15 +273,10 @@ export const DATA_ERROR_TEXT = {
     rule: "The payload of perform is an object or undefined, and tabularSections in it is a plain object of arrays of lines.",
     fix: "Pass payload { values }, { values, tabularSections: { <section>: [{ <key>, <attribute> }] } } or { mark }, or omit it; not null, a string or an array.",
   },
-  "data.perform-tabular-sections-pending": {
-    channel: "caller",
-    rule: "perform takes tabularSections only for a new row: in create, and in post of { new: true, key }.",
-    fix: "Drop tabularSections from the payload of update and of post of an existing row; write its lines on the server, as tabularSections of an update operation of the command runtime (simetra/server).",
-  },
   "data.perform-root-tabular-sections": {
     channel: "caller",
     rule: "A new scope kind root takes no lines: the server creates it from its values and creatorMember only.",
-    fix: "Drop tabularSections from the payload of this create; write the lines after it settles, on the server, as tabularSections of an update operation of the command runtime (simetra/server).",
+    fix: 'Drop tabularSections from the payload of this create; after it settles, pass them to perform("update") of the created row.',
   },
   "data.line-key-invalid": {
     channel: "caller",

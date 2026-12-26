@@ -9,7 +9,7 @@ import {
 import type { CommandError } from "simetra/model"
 import { valueShow, type ShowFacts, type ShownRow } from "./basis"
 import type { Line } from "./lines"
-import { isTabularTooLarge } from "./outcomes"
+import { refusalPlaces, type RefusalTarget } from "./refusal-places"
 
 /**
  * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
@@ -399,10 +399,8 @@ export interface DraftFacts extends ShowFacts {
    * until the user accepts the row.
    */
   readonly clash?: boolean
-  /** The names a refusal of the server may give, where they are known. */
-  readonly names?: ObjectNames
-  /** The object of the row, `"<kind>.<name>"`: a refusal about another one names no field of it. */
-  readonly object?: string
+  /** The object of the row: what a refusal of the server may name. */
+  readonly entry: RefusalTarget
 }
 
 /** The actions the core gives on the mutation a draft shows; no values of the row. */
@@ -462,14 +460,11 @@ export interface DraftView {
   readonly sectionErrors: Readonly<Record<string, CardWriteError>>
   /**
    * The refusal of the last save, when it has one; none once the field or the
-   * section it is about was edited after the refusal came. For a section
-   * `path` is its name alone: the server may have reordered the lines, so a
-   * line number would name another line.
+   * section it is about was edited after the refusal came.
    */
   readonly error?: CardWriteError
   /**
-   * «Save» is allowed now. Never while {@link sections} holds one: an update
-   * carries no lines, and its success would drop them silently.
+   * «Save» is allowed now.
    */
   readonly canSave: boolean
   /**
@@ -534,76 +529,11 @@ function mutationActions(mutation: ShownMutation | undefined): DraftActions {
   }
 }
 
-/** The names of an object that the path of a refusal may begin with. */
-export interface ObjectNames {
-  readonly sections: ReadonlySet<string>
-  readonly fields: ReadonlySet<string>
-}
-
-const NO_NAMES: ObjectNames = { sections: new Set(), fields: new Set() }
-
-/*
- * ТЧ, про яку відмова. ТЧ може мати ім'я реквізиту: тоді голий шлях — про поле,
- * хіба що причина буває лише в ТЧ. Структурний шлях веде до ТЧ лише з номером
- * рядка: інакше це голова конверта з тим самим іменем.
- */
-function sectionAt(
-  failure: CardWriteError | undefined,
-  names: ObjectNames
-): string | undefined {
-  if (failure === undefined || !("path" in failure)) return undefined
-  const [head = "", next] = failure.path?.split(".") ?? []
-  const named =
-    failure.pathKind === "attribute"
-      ? next !== undefined ||
-        !names.fields.has(head) ||
-        isTabularTooLarge(failure)
-      : failure.pathKind === "structural" && /^\d+$/.test(next ?? "")
-  return named && names.sections.has(head) ? head : undefined
-}
-
-/**
- * Поле шапки, про яке відмова. Лише шлях реквізиту: структурний може збігатися
- * з іменем поля. Обмеження бази шляху шапки не має, а називає реквізити: один —
- * це поле, про кілька разом каже картка, а не котресь із них.
- */
-function fieldAt(failure: CardWriteError | undefined): string | undefined {
-  if (failure === undefined || !("path" in failure || "kind" in failure))
-    return undefined
-  if (failure.code === "command.invalid")
-    return failure.pathKind === "attribute" ? failure.path : undefined
-  // Відмова застосунку (`ctx.reject`) називає поле шляхом.
-  if (failure.code === "command.rejected")
-    return failure.pathKind === "attribute" && !failure.path.includes(".")
-      ? failure.path
-      : undefined
-  if (failure.code !== "command.constraint") return undefined
-  const { attributes = [] } = failure
-  const name =
-    failure.pathKind === "attribute"
-      ? failure.path
-      : attributes.length === 1
-        ? attributes[0]
-        : undefined
-  // Крапка — реквізит рядка ТЧ.
-  return name?.includes(".") === true ? undefined : name
-}
-
-const isForeign = (
-  failure: CardWriteError | undefined,
-  object: string
-): boolean => {
-  const about =
-    failure !== undefined && "object" in failure ? failure.object : undefined
-  return about !== undefined && `${about.kind}.${about.name}` !== object
-}
-
 /** What to say about the values of `draft` after the refusal `failure`. */
 export function problemsOf(
   draft: Draft,
   failure: CardWriteError | undefined,
-  names: ObjectNames = NO_NAMES,
-  object?: string
+  entry: RefusalTarget
 ): {
   readonly fieldErrors: Readonly<Record<string, CommandError>>
   readonly sectionErrors: Readonly<Record<string, CardWriteError>>
@@ -621,21 +551,18 @@ export function problemsOf(
     )
   const { refused } = draft
   const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
-  // Хук пише й інші об'єкти, а шлях рахується від об'єкта відмови: однойменне
-  // поле цієї форми ні до чого.
-  if (object !== undefined && isForeign(failure, object))
+  // Про кілька місць разом каже картка, а не котресь із них.
+  const [place, second] = refusalPlaces(failure, entry)
+  if (failure === undefined || place === undefined || second !== undefined)
     return { ...none, error: failure }
-  const section = sectionAt(failure, names)
-  if (failure !== undefined && section !== undefined) {
+  if (place.section !== undefined) {
+    const { section } = place
     const { revision = 0 } = entryOf(draft.sections, section) ?? {}
-    if (refused !== undefined && revision > refused)
-      return { ...none, error: undefined }
-    const error = { ...failure, path: section } as CardWriteError
-    return { ...none, sectionErrors: { [section]: error }, error }
+    return refused !== undefined && revision > refused
+      ? { ...none, error: undefined }
+      : { ...none, sectionErrors: { [section]: failure }, error: failure }
   }
-  const field = fieldAt(failure)
-  if (failure === undefined || field === undefined)
-    return { ...none, error: failure }
+  const { field } = place
   // Знімає проблему лише правка після приходу відмови: набране, доки запис
   // летів, на неї не відповідає, і без показу людина не знала б причини.
   if (refused !== undefined && (draft.fields[field]?.revision ?? 0) > refused)
@@ -662,7 +589,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const problems = problemsOf(draft, failure, facts.names, facts.object)
+  const problems = problemsOf(draft, failure, facts.entry)
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))
@@ -675,11 +602,8 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   // `hidden`, застарілий рядок і несумісний клієнт; кодек лишається фактом
   // самої чернетки.
   const canWrite = editable && !problems.codec
-  // Рядків `update` не несе: успіх самої шапки прибрав би їх мовчки (#1385).
-  const linesEdited = Object.keys(draft.sections).length > 0
   const canSave =
     edits &&
-    !linesEdited &&
     (state === "idle" || state === "failed") &&
     canWrite &&
     base !== undefined

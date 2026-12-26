@@ -724,6 +724,19 @@ describe("judgeCatalogCompatibility", () => {
       })),
     ],
     [
+      "another title of an enumeration value",
+      base,
+      withHeader("status", (a) => ({
+        ...a,
+        enumValues: a.enumValues!.map((v) => ({ ...v, title: { en: "New" } })),
+      })),
+    ],
+    [
+      "another identifier mark of an attribute",
+      base,
+      withHeader("title", (a) => ({ ...a, identifier: true })),
+    ],
+    [
       "another id of an attribute",
       base,
       withHeader("title", (a) => ({ ...a, id: OTHER_ID })),
@@ -973,7 +986,6 @@ const ATTRIBUTE_CHANGES: {
   scale: { scale: 2 },
   generated: { generated: true },
   copy: { copy: true },
-  enumValues: { enumValues: [{ name: "Held", label: "held" }] },
   pair: {
     pair: {
       typeColumn: "renamed_type",

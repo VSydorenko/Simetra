@@ -52,6 +52,16 @@ export function resolveText(
   )
 }
 
+/** A metadata text in the interface language, else in `en`; `undefined` — neither. */
+export function localizedText(
+  text: LocalizedString | undefined,
+  { locale }: Pick<TextOptions, "locale">
+): string | undefined {
+  return text === undefined
+    ? undefined
+    : (own<string | undefined>(text, locale) ?? text.en)
+}
+
 /**
  * The name of an object, attribute or tabular section: `translate`, else the
  * metadata `title` in the interface language, else `title.en`, else the logical
@@ -65,10 +75,6 @@ export function resolveTitle(
   options: TextOptions
 ): string {
   return (
-    translated(options.translate, key) ??
-    (title === undefined
-      ? undefined
-      : (own<string | undefined>(title, options.locale) ?? title.en)) ??
-    name
+    translated(options.translate, key) ?? localizedText(title, options) ?? name
   )
 }

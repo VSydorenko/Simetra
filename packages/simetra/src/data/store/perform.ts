@@ -88,9 +88,9 @@ export function createPerform(context: PerformContext) {
     const pair = { expectedVersion, versionEpoch }
     switch (action) {
       case "update":
-        return overlay.update(name, key, values, pair)
+        return overlay.update(name, key, values, pair, payload.tabularSections)
       case "post":
-        return overlay.post(name, key, values, pair)
+        return overlay.post(name, key, values, pair, payload.tabularSections)
       case "unpost":
         return overlay.unpost(name, key, pair)
       case "markDeletion": {

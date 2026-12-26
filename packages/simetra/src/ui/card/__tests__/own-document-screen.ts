@@ -72,7 +72,8 @@ function openForm({ runtime, entry, scope }: OwnDocumentProps) {
           { new: true, ...(key === undefined ? {} : { key }) },
           content
         ),
-      update: (key, values, base) => writer.update(object, key, values, base),
+      update: (key, content, base) =>
+        writer.perform(object, "update", { key, ...base }, content),
       defaults: () => writer.defaults(object),
     },
   })
