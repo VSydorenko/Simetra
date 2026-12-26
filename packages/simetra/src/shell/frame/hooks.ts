@@ -77,7 +77,7 @@ const hrefOf = (router: AnyRouter, to: string) =>
 
 // Що вже показано в цьому рантаймі. Спільне для всіх читачів розділів, щоб меню
 // й головна не розійшлися; новий рантайм починає з порожнього.
-const shownIn = new WeakMap<DataRuntime, Set<string>>()
+const shownIn = new WeakMap<DataRuntime, ReadonlySet<string>>()
 
 function visible(answer: CanAnswer, wasShown: boolean): boolean {
   // Після збою читання прав відповідь знову чекає знімка: показане лишається,
@@ -118,13 +118,7 @@ export function useSections(frame: Frame): readonly Section[] {
   )
   // Після кадру, а не під час нього: показаним є лише те, що дійшло до екрана.
   useLayoutEffect(() => {
-    if (runtime === undefined) return
-    const known = shownIn.get(runtime) ?? new Set()
-    shownIn.set(runtime, known)
-    for (const { object } of targets) {
-      if (open.has(object)) known.add(object)
-      else known.delete(object)
-    }
+    if (runtime !== undefined) shownIn.set(runtime, open)
   })
   // Без рантайму кожна відповідь — «вирішить сервер», і меню показало б усе.
   if (runtime === undefined) return []

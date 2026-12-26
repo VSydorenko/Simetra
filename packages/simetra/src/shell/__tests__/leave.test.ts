@@ -3,7 +3,12 @@ import { act, cleanup, render } from "@testing-library/react"
 import type { AnyRoute } from "@tanstack/react-router"
 import { createElement, useReducer, useRef } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { useExitQuestion, type ExitQuestion } from "simetra/ui"
+import {
+  useExitQuestion,
+  useNavigation,
+  type ExitGuard,
+  type ExitQuestion,
+} from "simetra/ui"
 import type { ExitRisk } from "simetra/ui/model"
 import { harness, memoryRouter, route } from "./support"
 
@@ -149,6 +154,30 @@ describe("NavigationAdapter.leave", () => {
     o.risk("a", "nothing")
     expect(o.proceed).not.toHaveBeenCalled()
     expect(second).toHaveBeenCalledTimes(1)
+  })
+
+  it("a guard of your own is asked only while its screen is there", async () => {
+    // Без `useExitQuestion`: той сам відпускає вихід після розмонтування.
+    const guard: ExitGuard = { inApp: () => "stay", unload: () => true }
+    const Own = () => {
+      useNavigation().useExitGuard(guard)
+      return null
+    }
+    const { app, holder } = harness()
+    const { router, navigation, element } = memoryRouter({
+      app,
+      data: holder,
+      initial: "/",
+      routes: (root) => [route(root, "/", { component: Own })],
+    })
+    await router.load()
+    const { unmount } = render(element)
+    const proceed = vi.fn()
+    navigation.leave(proceed)
+    expect(proceed).not.toHaveBeenCalled()
+    unmount()
+    navigation.leave(proceed)
+    expect(proceed).toHaveBeenCalledTimes(1)
   })
 
   it("a screen that is gone is not asked; one opened later is", async () => {
