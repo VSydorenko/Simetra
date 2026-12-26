@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "a8ae13a345bc34db68d1eb33f230b084b347a55c6b5783bc9b0f53d3e6370c41",
+  "snapshotHash": "446968c1581670c0cc7fdae887c91a1624c802cf2f3bde4cf71413fb919acb48",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -39,6 +39,328 @@
       "level": "everyUser",
       "assignable": true,
       "fullAccess": false
+    },
+    {
+      "id": "52a3fa79-792e-4d40-ba00-7fb2bfdd9716",
+      "name": "WarehouseKeeper",
+      "level": "global",
+      "assignable": true,
+      "fullAccess": false
+    }
+  ],
+  "registers": [
+    {
+      "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7",
+      "kind": "AccumulationRegister",
+      "name": "Stock",
+      "kindLabel": "stock",
+      "registerType": "Balance",
+      "fields": [
+        {
+          "id": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
+          "name": "product",
+          "title": {
+            "uk": "Товар",
+            "en": "Product"
+          },
+          "column": "product_id",
+          "type": "Ref",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false,
+          "ref": {
+            "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+            "constraint": "stock_product_id_fkey"
+          },
+          "role": "dimension"
+        },
+        {
+          "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+          "name": "quantity",
+          "title": {
+            "uk": "Кількість",
+            "en": "Quantity"
+          },
+          "column": "quantity",
+          "type": "Numeric",
+          "required": false,
+          "notNull": true,
+          "precision": 15,
+          "scale": 3,
+          "insert": false,
+          "update": false,
+          "role": "resource"
+        }
+      ],
+      "movements": {
+        "columns": [
+          {
+            "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#period",
+            "name": "period",
+            "title": {
+              "uk": "Період",
+              "en": "Period"
+            },
+            "column": "period",
+            "type": "DateTime",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#recorder",
+            "name": "recorder",
+            "title": {
+              "uk": "Реєстратор",
+              "en": "Recorder"
+            },
+            "column": "recorder_id",
+            "type": "UUID",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "pair": {
+              "typeColumn": "recorder_type",
+              "targets": [
+                {
+                  "object": {
+                    "kind": "Document",
+                    "name": "GoodsReceipt"
+                  },
+                  "label": "goods_receipt"
+                },
+                {
+                  "object": {
+                    "kind": "Document",
+                    "name": "GoodsIssue"
+                  },
+                  "label": "goods_issue"
+                }
+              ]
+            }
+          },
+          {
+            "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#lineNumber",
+            "name": "lineNumber",
+            "title": {
+              "uk": "Номер рядка",
+              "en": "Line number"
+            },
+            "column": "line_number",
+            "type": "Integer",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#active",
+            "name": "active",
+            "title": {
+              "uk": "Активність",
+              "en": "Active"
+            },
+            "column": "active",
+            "type": "Boolean",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#movementType",
+            "name": "movementType",
+            "title": {
+              "uk": "Вид руху",
+              "en": "Movement type"
+            },
+            "column": "movement_type",
+            "type": "Text",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "maxBytes": 65536
+          },
+          {
+            "id": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
+            "name": "product",
+            "title": {
+              "uk": "Товар",
+              "en": "Product"
+            },
+            "column": "product_id",
+            "type": "Ref",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "ref": {
+              "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+              "constraint": "stock_product_id_fkey"
+            }
+          },
+          {
+            "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+            "name": "quantity",
+            "title": {
+              "uk": "Кількість",
+              "en": "Quantity"
+            },
+            "column": "quantity",
+            "type": "Numeric",
+            "required": false,
+            "notNull": true,
+            "precision": 15,
+            "scale": 3,
+            "insert": false,
+            "update": false
+          }
+        ],
+        "key": [
+          "recorder_type",
+          "recorder_id",
+          "line_number"
+        ]
+      },
+      "virtualTables": [
+        {
+          "kind": "balance",
+          "parameters": [
+            "at",
+            "recorder",
+            "inclusive"
+          ],
+          "columns": [
+            {
+              "id": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
+              "name": "product",
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              },
+              "column": "product_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "stock_product_id_fkey"
+              }
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantity",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "product_id"
+          ]
+        },
+        {
+          "kind": "balanceAndTurnovers",
+          "parameters": [
+            "from",
+            "to"
+          ],
+          "columns": [
+            {
+              "id": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
+              "name": "product",
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              },
+              "column": "product_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "stock_product_id_fkey"
+              }
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantityOpening",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity_opening",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantityReceipt",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity_receipt",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantityExpense",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity_expense",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantityClosing",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity_closing",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "product_id"
+          ]
+        }
+      ],
+      "readHash": "6997278e53fadd10a82bfc3d7d4c0e2e7ef98e8675233acf87f2e733e6cc094b",
+      "signal": true
     }
   ],
   "objects": [
@@ -1436,6 +1758,177 @@
       "tabularSections": []
     },
     {
+      "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+      "name": "Product",
+      "title": {
+        "uk": "Товари",
+        "en": "Products"
+      },
+      "kind": "Catalog",
+      "kindLabel": "product",
+      "table": {
+        "schema": "app",
+        "name": "product"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
+      "kernelHash": "8885a27edf36e1c72395a10600c8aef9ae4505facbf1a98436c836281d4c3de6",
+      "signal": true,
+      "publicRead": "authenticated",
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          }
+        ],
+        "ownership": [],
+        "access": [],
+        "readBoundary": []
+      },
+      "presentation": {
+        "attribute": "description"
+      },
+      "saveMode": "autosave",
+      "attributes": [
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",
+          "name": "code",
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          },
+          "column": "code",
+          "type": "String",
+          "required": false,
+          "maxLength": 9,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
+          "name": "description",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          },
+          "column": "description",
+          "type": "String",
+          "required": false,
+          "notNull": true,
+          "maxLength": 150,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#deletionMark",
+          "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
+          "column": "deletion_mark",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#predefinedName",
+          "name": "predefinedName",
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          },
+          "column": "predefined_name",
+          "type": "Text",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "maxBytes": 65536
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#createdAt",
+          "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
+          "column": "created_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#updatedAt",
+          "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
+          "column": "updated_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        }
+      ],
+      "tabularSections": []
+    },
+    {
       "id": "1220b990-252c-48c4-88e8-bc46b4f9344d",
       "name": "Users",
       "title": {
@@ -1627,6 +2120,612 @@
         }
       ],
       "tabularSections": []
+    },
+    {
+      "id": "f53156a9-403c-45a9-96c8-2abc32eea583",
+      "name": "GoodsIssue",
+      "title": {
+        "uk": "Видаткові накладні",
+        "en": "Goods issues"
+      },
+      "kind": "Document",
+      "kindLabel": "goods_issue",
+      "table": {
+        "schema": "app",
+        "name": "goods_issue"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        },
+        "post": {
+          "right": "post"
+        },
+        "unpost": {
+          "right": "unpost",
+          "reopen": true
+        }
+      },
+      "kernelHash": "7113129331579a4c9e0da27271b15de326d8d53fd201714fbb5c4d01af520874",
+      "signal": true,
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "post",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "unpost",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          }
+        ],
+        "ownership": [],
+        "access": [],
+        "readBoundary": []
+      },
+      "presentation": {
+        "attribute": "number"
+      },
+      "saveMode": "explicit",
+      "attributes": [
+        {
+          "id": "f53156a9-403c-45a9-96c8-2abc32eea583#number",
+          "name": "number",
+          "title": {
+            "uk": "Номер",
+            "en": "Number"
+          },
+          "column": "number",
+          "type": "String",
+          "required": false,
+          "maxLength": 11,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "f53156a9-403c-45a9-96c8-2abc32eea583#date",
+          "name": "date",
+          "title": {
+            "uk": "Дата",
+            "en": "Date"
+          },
+          "column": "date",
+          "type": "DateTime",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "f53156a9-403c-45a9-96c8-2abc32eea583#posted",
+          "name": "posted",
+          "title": {
+            "uk": "Проведений",
+            "en": "Posted"
+          },
+          "column": "posted",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "f53156a9-403c-45a9-96c8-2abc32eea583#postedAt",
+          "name": "postedAt",
+          "title": {
+            "uk": "Проведено",
+            "en": "Posted at"
+          },
+          "column": "posted_at",
+          "type": "DateTime",
+          "required": false,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "f53156a9-403c-45a9-96c8-2abc32eea583#postedBy",
+          "name": "postedBy",
+          "title": {
+            "uk": "Провів",
+            "en": "Posted by"
+          },
+          "column": "posted_by_id",
+          "type": "UUID",
+          "required": false,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "f53156a9-403c-45a9-96c8-2abc32eea583#deletionMark",
+          "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
+          "column": "deletion_mark",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "f53156a9-403c-45a9-96c8-2abc32eea583#createdAt",
+          "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
+          "column": "created_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "f53156a9-403c-45a9-96c8-2abc32eea583#updatedAt",
+          "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
+          "column": "updated_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b16868cf-26dd-40b7-a118-2c63ddd9f4e4",
+          "name": "client",
+          "title": {
+            "uk": "Контрагент",
+            "en": "Client"
+          },
+          "column": "client_id",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+            "constraint": "goods_issue_client_id_fkey"
+          }
+        },
+        {
+          "id": "ef0ae042-8785-450b-90af-d69cff8b320f",
+          "name": "comment",
+          "title": {
+            "uk": "Коментар",
+            "en": "Comment"
+          },
+          "column": "comment",
+          "type": "String",
+          "required": false,
+          "maxLength": 200,
+          "insert": true,
+          "update": true
+        }
+      ],
+      "tabularSections": [
+        {
+          "id": "a50d4719-5941-42b9-889a-e877b54b5c40",
+          "name": "lines",
+          "title": {
+            "uk": "Рядки",
+            "en": "Lines"
+          },
+          "table": {
+            "schema": "app",
+            "name": "goods_issue_lines"
+          },
+          "key": "id",
+          "keyName": "ref",
+          "parent": "parent_id",
+          "parentName": "parent",
+          "lineNumber": "line_number",
+          "lineNumberName": "lineNumber",
+          "parentConstraint": "goods_issue_lines_parent_id_fkey",
+          "attributes": [
+            {
+              "id": "9b8de7a1-3c3a-480b-823b-45c59c7627f6",
+              "name": "product",
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              },
+              "column": "product_id",
+              "type": "Ref",
+              "required": false,
+              "insert": true,
+              "update": true,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "goods_issue_lines_product_id_fkey"
+              }
+            },
+            {
+              "id": "a48571da-bc7e-43cb-9310-b38d42f8a557",
+              "name": "quantity",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity",
+              "type": "Numeric",
+              "required": false,
+              "precision": 15,
+              "scale": 3,
+              "insert": true,
+              "update": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24",
+      "name": "GoodsReceipt",
+      "title": {
+        "uk": "Прибуткові накладні",
+        "en": "Goods receipts"
+      },
+      "kind": "Document",
+      "kindLabel": "goods_receipt",
+      "table": {
+        "schema": "app",
+        "name": "goods_receipt"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        },
+        "post": {
+          "right": "post"
+        },
+        "unpost": {
+          "right": "unpost",
+          "reopen": true
+        }
+      },
+      "kernelHash": "c1666b78e605b58f0370f535cb6f6ef483c10e246639abdef3eb6a073547c96c",
+      "signal": true,
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "post",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "unpost",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          }
+        ],
+        "ownership": [],
+        "access": [],
+        "readBoundary": []
+      },
+      "presentation": {
+        "attribute": "number"
+      },
+      "saveMode": "explicit",
+      "attributes": [
+        {
+          "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#number",
+          "name": "number",
+          "title": {
+            "uk": "Номер",
+            "en": "Number"
+          },
+          "column": "number",
+          "type": "String",
+          "required": false,
+          "maxLength": 11,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#date",
+          "name": "date",
+          "title": {
+            "uk": "Дата",
+            "en": "Date"
+          },
+          "column": "date",
+          "type": "DateTime",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#posted",
+          "name": "posted",
+          "title": {
+            "uk": "Проведений",
+            "en": "Posted"
+          },
+          "column": "posted",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#postedAt",
+          "name": "postedAt",
+          "title": {
+            "uk": "Проведено",
+            "en": "Posted at"
+          },
+          "column": "posted_at",
+          "type": "DateTime",
+          "required": false,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#postedBy",
+          "name": "postedBy",
+          "title": {
+            "uk": "Провів",
+            "en": "Posted by"
+          },
+          "column": "posted_by_id",
+          "type": "UUID",
+          "required": false,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#deletionMark",
+          "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
+          "column": "deletion_mark",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#createdAt",
+          "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
+          "column": "created_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#updatedAt",
+          "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
+          "column": "updated_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "9196faf9-f15a-4310-950e-387089b44a21",
+          "name": "client",
+          "title": {
+            "uk": "Контрагент",
+            "en": "Client"
+          },
+          "column": "client_id",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+            "constraint": "goods_receipt_client_id_fkey"
+          }
+        },
+        {
+          "id": "cc410e1b-d02e-4803-86ad-63c16d05f4cb",
+          "name": "comment",
+          "title": {
+            "uk": "Коментар",
+            "en": "Comment"
+          },
+          "column": "comment",
+          "type": "String",
+          "required": false,
+          "maxLength": 200,
+          "insert": true,
+          "update": true
+        }
+      ],
+      "tabularSections": [
+        {
+          "id": "1f09975c-02ac-4382-991e-fd9de09b5daf",
+          "name": "lines",
+          "title": {
+            "uk": "Рядки",
+            "en": "Lines"
+          },
+          "table": {
+            "schema": "app",
+            "name": "goods_receipt_lines"
+          },
+          "key": "id",
+          "keyName": "ref",
+          "parent": "parent_id",
+          "parentName": "parent",
+          "lineNumber": "line_number",
+          "lineNumberName": "lineNumber",
+          "parentConstraint": "goods_receipt_lines_parent_id_fkey",
+          "attributes": [
+            {
+              "id": "55664404-790a-40a8-b1f1-9273011ef7df",
+              "name": "product",
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              },
+              "column": "product_id",
+              "type": "Ref",
+              "required": false,
+              "insert": true,
+              "update": true,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "goods_receipt_lines_product_id_fkey"
+              }
+            },
+            {
+              "id": "1288beea-22ad-4296-986e-6428efa71898",
+              "name": "quantity",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity",
+              "type": "Numeric",
+              "required": false,
+              "precision": 15,
+              "scale": 3,
+              "insert": true,
+              "update": true
+            }
+          ]
+        }
+      ]
     }
   ],
   "interface": {
@@ -1745,7 +2844,16 @@
             "2762a523-c604-4bbd-9971-bc6cc3cda241",
             "af2bb168-ee0c-4b1d-9729-d48ce691300c"
           ],
-          "relatedLists": []
+          "relatedLists": [
+            {
+              "object": "f53156a9-403c-45a9-96c8-2abc32eea583",
+              "attribute": "b16868cf-26dd-40b7-a118-2c63ddd9f4e4"
+            },
+            {
+              "object": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24",
+              "attribute": "9196faf9-f15a-4310-950e-387089b44a21"
+            }
+          ]
         }
       },
       {
@@ -2098,6 +3206,57 @@
         }
       },
       {
+        "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#command:create",
+            "operation": "create",
+            "right": "create"
+          },
+          {
+            "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#description"
+          ],
+          "relatedLists": []
+        }
+      },
+      {
         "id": "1220b990-252c-48c4-88e8-bc46b4f9344d",
         "form": {
           "arrangement": "auto",
@@ -2141,6 +3300,166 @@
               "attribute": "af2bb168-ee0c-4b1d-9729-d48ce691300c"
             }
           ]
+        }
+      },
+      {
+        "id": "f53156a9-403c-45a9-96c8-2abc32eea583",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "f53156a9-403c-45a9-96c8-2abc32eea583#number",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "f53156a9-403c-45a9-96c8-2abc32eea583#date",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "b16868cf-26dd-40b7-a118-2c63ddd9f4e4",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "ef0ae042-8785-450b-90af-d69cff8b320f",
+              "movable": true
+            },
+            {
+              "type": "table",
+              "section": "a50d4719-5941-42b9-889a-e877b54b5c40",
+              "children": [],
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "f53156a9-403c-45a9-96c8-2abc32eea583#command:create",
+            "operation": "create",
+            "right": "create"
+          },
+          {
+            "id": "f53156a9-403c-45a9-96c8-2abc32eea583#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "f53156a9-403c-45a9-96c8-2abc32eea583#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "f53156a9-403c-45a9-96c8-2abc32eea583#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          },
+          {
+            "id": "f53156a9-403c-45a9-96c8-2abc32eea583#command:post",
+            "operation": "post",
+            "right": "post"
+          },
+          {
+            "id": "f53156a9-403c-45a9-96c8-2abc32eea583#command:unpost",
+            "operation": "unpost",
+            "right": "unpost"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "f53156a9-403c-45a9-96c8-2abc32eea583#number",
+            "f53156a9-403c-45a9-96c8-2abc32eea583#date",
+            "b16868cf-26dd-40b7-a118-2c63ddd9f4e4",
+            "ef0ae042-8785-450b-90af-d69cff8b320f"
+          ],
+          "relatedLists": []
+        }
+      },
+      {
+        "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#number",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#date",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "9196faf9-f15a-4310-950e-387089b44a21",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "cc410e1b-d02e-4803-86ad-63c16d05f4cb",
+              "movable": true
+            },
+            {
+              "type": "table",
+              "section": "1f09975c-02ac-4382-991e-fd9de09b5daf",
+              "children": [],
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#command:create",
+            "operation": "create",
+            "right": "create"
+          },
+          {
+            "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          },
+          {
+            "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#command:post",
+            "operation": "post",
+            "right": "post"
+          },
+          {
+            "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#command:unpost",
+            "operation": "unpost",
+            "right": "unpost"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#number",
+            "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#date",
+            "9196faf9-f15a-4310-950e-387089b44a21",
+            "cc410e1b-d02e-4803-86ad-63c16d05f4cb"
+          ],
+          "relatedLists": []
         }
       }
     ],

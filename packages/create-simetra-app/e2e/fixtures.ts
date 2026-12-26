@@ -22,6 +22,7 @@ import {
 } from "simetra/server"
 import { reportPageErrors } from "./browser"
 import { authOptions } from "../template/src/server/auth"
+import { objectModules } from "../template/src/server/object-modules"
 import type { AuthSettings } from "../template/src/server/config"
 import {
   TEMPLATE,
@@ -277,6 +278,7 @@ async function bringUp(
   const runtime = await createCommandRuntime({
     database: fromPgPool(runtimePool),
     catalog: runtimeCatalog,
+    objectModules,
   })
   const emailOf = (key: string) => `${key}-${runTag()}@e2e.test`
   const spec: SeedSpec = {

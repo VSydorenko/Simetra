@@ -1,6 +1,7 @@
-// Прибирає демо-об'єкти `Client`, `Country` і `ClientFile` із копії шаблону: метадані,
+// Прибирає демо-об'єкти `Client`, `Country`, `ClientFile` і приклад «Склад» із копії шаблону: метадані,
 // маршрути, seed і розділ `seed` у `package.json`. Код хоста демо не знає —
-// його читає лише `src/demo-config.ts`, який скрипт замінює порожньою формою.
+// його читають лише `src/demo-config.ts` і `src/server/object-modules.ts`, які
+// скрипт замінює порожньою формою.
 // Потім перегенеровує каталоги й дерево маршрутів, тож копія з власними
 // метаданими проходить `generate`, `typecheck` і `build`.
 //
@@ -16,12 +17,21 @@ const DEMO_PATHS = [
   "metadata/catalogs/Client",
   "metadata/catalogs/Country",
   "metadata/catalogs/ClientFile",
+  "metadata/catalogs/Product",
+  "metadata/documents/GoodsReceipt",
+  "metadata/documents/GoodsIssue",
+  "metadata/accumulation-registers/Stock",
+  "metadata/roles/WarehouseKeeper",
   "metadata/roles/ClientFileUploader",
   "metadata/roles/ClientOwner",
   "metadata/roles/ClientReader",
   "metadata/roles/Administrator",
   "src/routes/clients",
   "src/routes/countries",
+  "src/routes/products",
+  "src/routes/goods-receipts",
+  "src/routes/goods-issues",
+  "src/server/stock-shortage.ts",
   "scripts/seed.mjs",
 ]
 
@@ -36,6 +46,16 @@ export const HOME_PATH: string = "/"
 
 /** Посилання шапки. */
 export const NAV_LINKS: readonly { to: string; label: string }[] = []
+`
+
+export const EMPTY_OBJECT_MODULES = `import type { ObjectModule } from "simetra/model"
+
+/**
+ * Object modules of the application by the key "<Kind>.<Name>". Write a module
+ * next to the metadata of its object (<Name>.module.ts) with defineObjectModule
+ * and the entity types of generated/entities.d.ts, then add it here.
+ */
+export const objectModules: Readonly<Record<string, ObjectModule<object>>> = {}
 `
 
 // Реєстр Start дописує сам плагін Vite, а не генератор маршрутів: хвіст
@@ -79,6 +99,10 @@ export async function stripDemo(root) {
   for (const path of DEMO_PATHS)
     rmSync(join(root, path), { recursive: true, force: true })
   writeFileSync(join(root, "src/demo-config.ts"), EMPTY_DEMO_CONFIG)
+  writeFileSync(
+    join(root, "src/server/object-modules.ts"),
+    EMPTY_OBJECT_MODULES
+  )
   const manifestPath = join(root, "package.json")
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
   delete manifest.scripts?.seed

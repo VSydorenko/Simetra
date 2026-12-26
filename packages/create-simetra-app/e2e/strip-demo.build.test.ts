@@ -1,7 +1,7 @@
 // Порожній варіант шаблону (`scripts/strip-demo.mjs`): копія без демо-об'єктів
 // з власним довідником проходить `generate`, `typecheck` і збірку. Код хоста
 // демо-об'єктів не знає, тож гейт ловить кожен новий вузол, що назвав
-// `Client` чи `Country` поза `src/demo-config.ts`.
+// демо-об'єкт поза `src/demo-config.ts` і `src/server/object-modules.ts`.
 import { execFile } from "node:child_process"
 import { createRequire } from "node:module"
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
@@ -40,12 +40,21 @@ describe("template without the demo objects", () => {
       "metadata/catalogs/Client",
       "metadata/catalogs/Country",
       "metadata/catalogs/ClientFile",
+      "metadata/catalogs/Product",
+      "metadata/documents/GoodsReceipt",
+      "metadata/documents/GoodsIssue",
+      "metadata/accumulation-registers/Stock",
+      "metadata/roles/WarehouseKeeper",
       "metadata/roles/ClientFileUploader",
       "metadata/roles/ClientOwner",
       "metadata/roles/ClientReader",
       "metadata/roles/Administrator",
       "src/routes/clients",
       "src/routes/countries",
+      "src/routes/products",
+      "src/routes/goods-receipts",
+      "src/routes/goods-issues",
+      "src/server/stock-shortage.ts",
       "scripts/seed.mjs",
     ])
       expect(await exists(join(dir, gone)), gone).toBe(false)
@@ -60,6 +69,10 @@ describe("template without the demo objects", () => {
       expect(text).not.toContain("ClientFile")
       expect(text).not.toContain("ClientReader")
       expect(text).not.toContain("Administrator")
+      expect(text).not.toContain('"Product"')
+      expect(text).not.toContain("Goods")
+      expect(text).not.toContain('"Stock"')
+      expect(text).not.toContain("WarehouseKeeper")
     }
     const tree = await readFile(join(dir, "src/routeTree.gen.ts"), "utf8")
     expect(tree).not.toContain("clients")
