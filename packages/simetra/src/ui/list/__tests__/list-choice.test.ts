@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { DataRuntimeProvider } from "simetra/data/react"
 import {
   CommandFailure,
+  catalogIndex,
   operationFromWire,
   standardElementId,
   type CatalogEntry,
@@ -15,7 +16,9 @@ import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
   TASK,
   key,
+  isPage,
   org,
+  readsOf,
   task,
   taskValues,
 } from "../../../data/store/__tests__/core-support"
@@ -25,6 +28,7 @@ import {
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import { client, reference, target } from "../../__tests__/ref-targets"
 import { CatalogProvider } from "../../catalog"
 import { en } from "../../model/messages"
 import { NavigationProvider } from "../../navigation"
@@ -39,7 +43,8 @@ import {
   fillColumns,
   flush,
 } from "../../settings/__tests__/port.support"
-import { ListHost } from "../list-host"
+import { LIST_HEIGHT } from "../geometry"
+import { ListHost, listQuery, type ListHostProps } from "../list-host"
 
 /** Вибір колонок людиною: від документа в базі до екрана й назад. */
 
@@ -68,15 +73,31 @@ const chosen = (...columns: string[]) => ({
   columns,
 })
 
-async function mount(body?: unknown, options: { denied?: true } = {}) {
+async function mount(
+  body?: unknown,
+  options: {
+    denied?: true
+    /** Об'єкт списку і його цілі замість типових. */
+    entry?: CatalogEntry
+    targets?: readonly CatalogEntry[]
+    seed?(fake: ReturnType<typeof createFakeSource>): void
+    list?: Partial<ListHostProps>
+  } = {}
+) {
   // Право лише на читання: створити свій документ людина не може.
   const store = options.denied
     ? { ...documents, rights: catalogRights() }
     : documents
-  const objects = [listed, org, store]
+  const objects = [
+    options.entry ?? listed,
+    org,
+    store,
+    ...(options.targets ?? []),
+  ]
   const fake = createFakeSource({ objects, epoch: EPOCH })
   fillColumns(fake)
-  fake.insert(TASK, taskValues(1))
+  if (options.seed === undefined) fake.insert(TASK, taskValues(1))
+  else options.seed(fake)
   if (body !== undefined)
     fake.insert(OBJECT, {
       ref: key(500),
@@ -111,7 +132,7 @@ async function mount(body?: unknown, options: { denied?: true } = {}) {
         createElement(
           DataRuntimeProvider,
           { holder: createRuntimeHolder(runtime) },
-          createElement(ListHost, { object: TASK })
+          createElement(ListHost, { object: TASK, ...options.list })
         )
       )
     )
@@ -125,6 +146,7 @@ async function mount(body?: unknown, options: { denied?: true } = {}) {
   return {
     ...view,
     fake,
+    catalog,
     run,
     read,
     button,
@@ -283,5 +305,121 @@ describe("the columns a person chose", () => {
     await flush()
     expect(o.stored()).toEqual([chosen(id("title"), id("status"))])
     expect(o.problem()).toBeUndefined()
+  })
+})
+
+// Автора пише система: у типових колонках його немає, і читати «Користувачів»
+// заради нього не можна (#230).
+describe("an author column", () => {
+  // jsdom не має розкладки: без висоти області список не малює рядків.
+  beforeAll(() => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(LIST_HEIGHT)
+    return () => height.mockRestore()
+  })
+  const PEOPLE = "Catalog.People"
+  const PEOPLE_ID = "00000000-0000-4000-8000-000000000302"
+  const authorId = idOf("createdBy")
+  const authored: CatalogEntry = {
+    ...listed,
+    attributes: [
+      ...listed.attributes,
+      reference("client", client().id),
+      reference("createdBy", PEOPLE_ID, {
+        id: authorId,
+        insert: false,
+        update: false,
+      }),
+    ],
+  }
+  const people = target(PEOPLE_ID, "Catalog", "People", {
+    ...client().attributes[1]!,
+  })
+  const options = {
+    entry: authored,
+    targets: [client(), people],
+    seed: (fake: ReturnType<typeof createFakeSource>) => {
+      fake.insert("Catalog.Client", { ref: key(301), title: "Acme" })
+      for (const [n, title] of [
+        [11, "Ann"],
+        [12, "Bob"],
+      ] as const)
+        fake.insert(PEOPLE, { ref: key(n), title })
+      for (const [n, createdBy] of [
+        [1, key(11)],
+        [2, key(12)],
+        [3, key(11)],
+        // Автора, якого читати не можна, відповідь не несе: у клітинці ключ.
+        [4, key(13)],
+      ] as const)
+        fake.insert(TASK, taskValues(n, { client: key(301), createdBy }))
+    },
+  }
+  const cells = (o: { container: HTMLElement }, name: string) =>
+    [...o.container.querySelectorAll(`[role=row] [data-field="${name}"]`)].map(
+      (cell) => cell.textContent
+    )
+  /** Різні `include`, з якими сервер читав сторінки списку. */
+  const includes = (o: Awaited<ReturnType<typeof mount>>) => [
+    ...new Map(
+      readsOf(o.fake, TASK)
+        .filter((r) => isPage(r))
+        .map(({ query }) => {
+          const { include } = query as { include?: readonly string[] }
+          return [String(include), include]
+        })
+    ).values(),
+  ]
+
+  it("not shown — its target is not read; switched on — read once, the list is not read again", async () => {
+    const o = await mount(undefined, options)
+    expect(o.headers()).not.toContain("createdBy")
+    expect(cells(o, "client")).toEqual(["Acme", "Acme", "Acme", "Acme"])
+    expect(includes(o)).toEqual([["client"]])
+    expect(readsOf(o.fake, PEOPLE)).toHaveLength(0)
+
+    await o.open()
+    const before = readsOf(o.fake, TASK).length
+    o.fake.mode = "manual"
+    await o.toggle("createdBy")
+    // Рядки стоять, а клітинка порожня, доки ціль читається.
+    expect(cells(o, "title")).toHaveLength(4)
+    expect(cells(o, "createdBy")).toEqual(["", "", "", ""])
+    o.fake.mode = "auto"
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(cells(o, "createdBy")).toEqual(["Ann", "Bob", "Ann", key(13)])
+    expect(readsOf(o.fake, PEOPLE)).toHaveLength(1)
+    expect(readsOf(o.fake, TASK)).toHaveLength(before)
+  })
+
+  it("chosen earlier — the list is read by the query of the loader", async () => {
+    const o = await mount(chosen(id("title"), authorId), options)
+    expect(o.headers()).toEqual(["title", "createdBy"])
+    expect(cells(o, "createdBy")).toEqual(["Ann", "Bob", "Ann", key(13)])
+    const { include } = listQuery(authored, catalogIndex(o.catalog.objects))
+    expect(include).toEqual(["client"])
+    expect(includes(o)).toEqual([include])
+    expect(readsOf(o.fake, PEOPLE)).toHaveLength(1)
+  })
+
+  it("with the include of the application — the key, nothing is read apart", async () => {
+    const o = await mount(chosen(id("title"), authorId), {
+      ...options,
+      list: { include: ["client"] },
+    })
+    expect(cells(o, "createdBy")).toEqual([key(11), key(12), key(11), key(13)])
+    expect(readsOf(o.fake, PEOPLE)).toHaveLength(0)
+  })
+
+  it("declared — comes with the rows, ahead of the columns not declared", async () => {
+    const catalog = catalogIndex([authored, client(), people])
+    const presentationById = new Map([
+      [authored.id, { id: authored.id, list: { columns: [authorId] } }],
+    ])
+    expect(
+      listQuery(authored, { ...catalog, presentationById } as never).include
+    ).toEqual(["createdBy", "client"])
   })
 })
