@@ -1482,7 +1482,22 @@ function saveFunction(
       "ELSE",
       ...indent(updateBranch),
       "END IF;",
-      ...tabularLines(contract, scope, ownScopeKind),
+      ...tabularLines(
+        contract,
+        scope,
+        ownScopeKind,
+        // Лише зміна: у створення наявних рядків немає, а хто має тільки
+        // `create`, дістав би зайву відмову.
+        ifThen(
+          `${EXPECTED_VERSION} IS NOT NULL`,
+          rightsIf(
+            contract.actions.update,
+            "update",
+            "v_new",
+            E.forbidden.noRight
+          )
+        )
+      ),
       // Після DML шапки й ТЧ, з версією «після» (реалтайм «Ядро команди»).
       ...parts.signal(
         "v_row",
@@ -1806,7 +1821,9 @@ function headerUpdate(contract: CatalogCommandContract): string[] {
 function tabularLines(
   contract: CatalogCommandContract,
   scope: string | undefined,
-  scopeKindId: string | undefined
+  scopeKindId: string | undefined,
+  /** Суд права над шапкою, який кожна ТЧ повторює після замка своїх рядків. */
+  stillAllowed: readonly string[]
 ): string[] {
   if (contract.tabularSections.length === 0) {
     return ifThen(`${ITEM} ? 'tabular'`, [
@@ -1823,7 +1840,7 @@ function tabularLines(
       invalid(`${sqlLiteral(`${E.invalid.tabular}.`)} || v_key`),
     ]),
     ...contract.tabularSections.flatMap((section) =>
-      sectionLines(contract, section, scope, scopeKindId)
+      sectionLines(contract, section, scope, scopeKindId, stillAllowed)
     ),
   ])
 }
@@ -1832,7 +1849,8 @@ function sectionLines(
   contract: CatalogCommandContract,
   section: CatalogCommandSection,
   scope: string | undefined,
-  scopeKindId: string | undefined
+  scopeKindId: string | undefined,
+  stillAllowed: readonly string[]
 ): string[] {
   const ts = relation(section.table)
   const name = section.table.name
@@ -1974,6 +1992,10 @@ function sectionLines(
     // (політика `DELETE`/`UPDATE` відсікла рядок, видимий замку), інакше
     // мовчки загубив би зміну — це відмова, як нуль рядків шапки.
     `SELECT count(*) FILTER (WHERE l.${key} <> ALL (${local("v_ids")})), count(*) FILTER (WHERE l.${key} = ANY (${local("v_ids")})) INTO v_ts_delete, v_ts_update FROM (SELECT r.${key} FROM ${ts} r WHERE r.${parent} = ${root} ORDER BY r.${key} FOR NO KEY UPDATE) AS l;`,
+    // Право, відкликане до замка, ховає рядки й від нього, і кількості
+    // зійшлися б. Знімок цього оператора не старіший за знімок замка, тож суд
+    // саме тут, а не перед замком.
+    ...stillAllowed,
     `DELETE FROM ${ts} r WHERE r.${parent} = ${root} AND r.${key} <> ALL (${local("v_ids")});`,
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifThen("v_count IS DISTINCT FROM v_ts_delete", [noRight]),

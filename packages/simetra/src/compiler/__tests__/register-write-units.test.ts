@@ -145,6 +145,30 @@ describe("buildRegisterWriteUnits", () => {
     expect(Math.min(...reads)).toBeGreaterThan(lock)
   })
 
+  // Суд до замка не бачить права, відкликаного під час чекання на замок, а суд
+  // між замком і читанням — відкликаного між ними: замок набору його не
+  // спиняє. DB-кейс чекає на замку й другого не розрізняє.
+  it("judges the right to write again right after a replace reads the set", () => {
+    const statements = statementsOf("subject_price")
+    const texts = statements.map((s) => s.expressions[0]?.query ?? "")
+    const lock = texts.findIndex((text) =>
+      text.includes(`pg_advisory_xact_lock(${REGISTER_WRITE_LOCK_SPACE},`)
+    )
+    const read = texts.findIndex(
+      (text, i) => i > lock && text.includes("public.subject_price r")
+    )
+    expect(lock).toBeGreaterThan(0)
+    expect(read).toBeGreaterThan(lock)
+    const judge = texts[read + 1]!
+    expect(statements[read + 1]!.type).toBe("if")
+    expect(judge).toMatch(/IS NOT TRUE$/)
+    // Той самий суд, що й до замка: там він відмовляє без черги на замок
+    expect(texts.slice(0, lock)).toContain(judge)
+    expect(statements[read + 2]!.expressions.map((e) => e.query)).toContain(
+      "'no-right'"
+    )
+  })
+
   // Елемент масиву за індексом Postgres шукає від початку, тож набір ішов би
   // за квадратом: у запиті масив розкриває лише `unnest`.
   it("never reads an array by index inside a query", () => {

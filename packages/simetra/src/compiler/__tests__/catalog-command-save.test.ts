@@ -313,7 +313,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
   // Рядки ТЧ — той самий механізм, що шапка (спека П4 §6.6): замок рядків власника
   // і звірка кількості рядків кожного DML, інакше рядок, який відсікла
   // політика `DELETE`/`UPDATE`, мовчки загубив би зміну.
-  it("ТЧ: замок шапки → UPDATE шапки → замок рядків ТЧ → DELETE → звірка → UPDATE → звірка → INSERT", () => {
+  it("ТЧ: замок шапки → UPDATE шапки → замок рядків ТЧ → суд права → DELETE → звірка → UPDATE → звірка → INSERT", () => {
     const shape = bodyShape(saveSql(domain, "ticket"))
     const ts = `public.${TICKET_CHECKLIST_TABLE}`
     const ofTs = (s: Shape[number]) =>
@@ -345,6 +345,22 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     expect(lockStrengths(shape[rowsLock]!.expressions[0]!.tree)).toEqual([
       "LCS_FORNOKEYUPDATE",
     ])
+    // Суд права — перший оператор після замка й лише для зміни: до замка він
+    // не побачив би відкликання між ними, а створенню відмовляв би тому, хто
+    // має тільки `create`. DB-кейс ні місця суду, ні умови не розрізняє.
+    expect(ifAt(shape, "$2 IS NOT NULL", rowsLock)).toBe(rowsLock + 1)
+    const judged = ifAt(
+      shape,
+      `(${rightsCheck(rightsOf(domain, "ticket"), "update", mainOf(domain, "ticket"), "v_new", "update")}) IS NOT TRUE`,
+      rowsLock
+    )
+    expect(judged).toBe(rowsLock + 2)
+    expect(strings(shape[judged + 1]!.expressions)).toEqual([
+      "42501",
+      "command.forbidden",
+      "no-right",
+    ])
+    expect(remove).toBeGreaterThan(judged)
     // Кожен DML рядків ТЧ: одразу `GET DIAGNOSTICS`, звірка з очікуваною
     // кількістю й відмова `no-right`, як нуль рядків шапки.
     for (const [statement, expected] of [
@@ -1206,7 +1222,8 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     const rights = conditions.filter((c) =>
       nodes(c, "funcname").some((f) => JSON.stringify(f).includes("rights_"))
     )
-    expect(rights).toHaveLength(3)
+    // `v_old`, `v_new` і ще раз `v_new` після замка рядків ТЧ
+    expect(rights).toHaveLength(4)
     for (const c of rights) {
       expect(
         (nodes(c, "targetList") as { ResTarget: { val: unknown } }[][])[0]![0]!
