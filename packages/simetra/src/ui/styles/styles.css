@@ -2261,6 +2261,22 @@
     overflow: hidden;
   }
 
+  /* Над списком, а не поруч у сітці: список не звужується й не стрибає */
+  .simetra-dialog--panel {
+    display: flex;
+    flex-direction: column;
+    inset: 0 0 0 auto;
+    margin: 0;
+    width: min(calc(var(--spacing) * 140), 100%);
+    height: auto;
+    max-height: none;
+    overflow: hidden;
+    border-left: 1px solid var(--color-line);
+    border-radius: 0;
+    box-shadow: var(--shadow-panel);
+    transition: transform var(--duration-panel-enter) var(--ease-panel);
+  }
+
   .simetra-dialog__backdrop {
     position: fixed;
     inset: 0;
@@ -2271,6 +2287,11 @@
   .simetra-dialog[data-starting-style] {
     opacity: 0;
     transform: translateY(var(--shift-modal)) scale(var(--scale-modal));
+  }
+
+  .simetra-dialog--panel[data-starting-style] {
+    opacity: 1;
+    transform: translateX(100%);
   }
 
   .simetra-dialog__backdrop[data-starting-style] {

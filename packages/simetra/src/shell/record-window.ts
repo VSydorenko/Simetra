@@ -1,4 +1,5 @@
 import {
+  useHydrated,
   useRouter,
   useRouterState,
   type RouterEvents,
@@ -20,28 +21,39 @@ import {
   type NavigationAdapter,
 } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
-import { isSamePath, recordOver, type RecordOver } from "./navigation"
+import {
+  isSamePath,
+  openedFrom,
+  recordOver,
+  type RecordOver,
+} from "./navigation"
 
 /** Where the press of a list row opens the record. */
 export function openModeOf(press: {
   /** The gesture asks for the page. */
   page: boolean
-  /** The screen is a phone's; asked only when the answer depends on it. */
-  narrow(): boolean
+  /** Whether the screen is at least so wide; asked only when the answer depends on it. */
+  fits(width: number): boolean
   /** `openMode` of the object in the catalog. */
   declared: CatalogInterfaceObject["openMode"]
-}): "page" | "window" {
-  // `panel` ще не малюється, тож відкриває сторінку.
-  return !press.page && press.declared === "window" && !press.narrow()
-    ? "window"
-    : "page"
+}): "page" | "window" | "panel" {
+  const { page, declared } = press
+  if (page || declared === undefined || declared === "page") return "page"
+  return press.fits(LEAST_WIDTH[declared]) ? declared : "page"
 }
 
-// Та сама межа, за якою стилі розтягують вікно на весь екран.
-const isNarrow = () => window.matchMedia("(max-width: 619.98px)").matches
+/**
+ * Вікно — та сама межа, за якою стилі розтягують його на весь екран. Панель:
+ * поруч із нею (560) і меню (252) списку лишається 388 — пошук, «Відбір» і
+ * колонка назви.
+ */
+const LEAST_WIDTH = { window: 620, panel: 1200 }
+
+const fits = (width: number) =>
+  !window.matchMedia(`(max-width: ${width - 0.02}px)`).matches
 
 /**
- * The list of a route (`children`) and the record open in a window over it. The
+ * The list of a route (`children`) and the record open over it or beside it. The
  * record stands in the state of the history entry, so the address stays that of
  * the list.
  */
@@ -49,36 +61,54 @@ export function RecordsOver(props: {
   entity: EntityDescriptor
   /** The path of the list route. */
   here: string
-  children?: ReactNode
+  /** The list; `current` — the key of the open record. */
+  children(this: void, current: string | undefined): ReactNode
 }): ReactElement {
   const { entity, here, children } = props
   const router = useRouter()
   const outer = useNavigation()
   useStillPage(entity.ref)
-  const list = useMemo<NavigationAdapter>(() => {
+  const declared = useMemo(() => {
     const { entry, catalog } = entryOf(entity)
-    const declared = catalog.presentationById.get(entry.id)?.openMode
+    return catalog.presentationById.get(entry.id)?.openMode
+  }, [entity])
+  const list = useMemo<NavigationAdapter>(() => {
     return {
       ...outer,
       openCard(object, key, options) {
         const page = options?.page === true
         if (
           object !== entity.ref ||
-          openModeOf({ page, narrow: isNarrow, declared }) === "page" ||
+          openModeOf({ page, fits, declared }) === "page" ||
           // Людина вже йде на іншу сторінку: вікну нема над чим стояти.
           !isSamePath(router.latestLocation.pathname, here)
         )
           return outer.openCard(object, key, options)
+        const { state, publicHref } = router.latestLocation
+        const open = recordOver(state, object)
+        if (open === key) return
+        const from = open === undefined ? publicHref : openedFrom(state)
         void router.navigate({
           to: ".",
           search: true,
           hash: true,
-          state: { simetraRecord: { object, key } } satisfies RecordOver,
+          // Інший рядок поруч із панеллю: один «Назад» закриває її, скільки б
+          // записів людина не переглянула.
+          replace: open !== undefined,
+          state: {
+            simetraRecord: {
+              object,
+              key,
+              ...(typeof from === "string" ? { from } : {}),
+            },
+          } satisfies RecordOver,
         } as never)
       },
     }
-  }, [entity, here, outer, router])
-  const key = useRouterState({
+  }, [entity, here, outer, router, declared])
+  // Сервер стану історії не знає: перший кадр сторінки має бути його розміткою.
+  const isHydrated = useHydrated()
+  const opened = useRouterState({
     select: ({ location, resolvedLocation }) => {
       // Доки наступна сторінка вантажиться, на екрані ще ця, з вікном.
       const shown = isSamePath(location.pathname, here)
@@ -87,15 +117,19 @@ export function RecordsOver(props: {
       return shown && recordOver(shown.state, entity.ref)
     },
   }) as string | undefined
+  const key = isHydrated ? opened : undefined
   return createElement(
     Fragment,
     null,
-    createElement(NavigationProvider, { adapter: list }, children),
-    // Сервер стану історії не знає: розмітки це не розводить, бо вікно
-    // відкриває ефект, уже після гідратації.
+    createElement(NavigationProvider, { adapter: list }, children(key)),
     key === undefined
       ? null
-      : createElement(RecordWindow, { key, entity, here, id: key })
+      : createElement(RecordWindow, {
+          entity,
+          here,
+          id: key,
+          view: declared === "panel" ? "panel" : "window",
+        })
   )
 }
 
@@ -103,8 +137,9 @@ function RecordWindow(props: {
   entity: EntityDescriptor
   here: string
   id: string
+  view: "window" | "panel"
 }): ReactElement {
-  const { entity, here, id } = props
+  const { entity, here, id, view } = props
   const object = entity.ref
   const router = useRouter()
   const outer = useNavigation()
@@ -114,15 +149,27 @@ function RecordWindow(props: {
   return createElement(CardWindow, {
     object,
     id,
+    view,
     onClose() {
-      const { pathname, state } = router.latestLocation
+      const { pathname, state, publicHref } = router.latestLocation
       // Перехід уже почався, і вікно забере він: крок назад скасував би його.
       if (!isSamePath(pathname, here) || recordOver(state, object) !== id)
         return
       const { __TSR_key: at } = state
       if (closed.current === at) return
       closed.current = at
-      router.history.go(-1, { ignoreBlocker: true })
+      const from = openedFrom(state)
+      if (from === undefined || from === publicHref)
+        return router.history.go(-1, { ignoreBlocker: true })
+      // Список шукали чи відбирали поруч із записом: крок назад забрав би це.
+      void router.navigate({
+        to: ".",
+        search: true,
+        hash: true,
+        state: {},
+        replace: true,
+        ignoreBlocker: true,
+      } as never)
     },
     onOpenPage: () => outer.openCard(object, id, { replace: true }),
     finalFocus: () => placeInList(object, id),

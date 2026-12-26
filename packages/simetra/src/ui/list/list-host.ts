@@ -121,6 +121,8 @@ export interface ListHostProps {
    * read apart by the list; with `include` given, it shows the key.
    */
   include?: readonly string[]
+  /** The key of the row whose record is open beside the list: it is shown as selected. */
+  current?: string | undefined
 }
 
 /**
@@ -946,7 +948,10 @@ function ListScreen(
                 refsReading,
                 targetOf,
                 onOpen: pick === undefined ? openCard : pickRow,
-                selected: pick && row.key === pick.current,
+                selected:
+                  pick === undefined
+                    ? row.key === props.current || undefined
+                    : row.key === pick.current,
                 onRemove: view.refresh,
                 outdated: view.isStale,
               }),

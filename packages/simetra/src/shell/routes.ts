@@ -73,8 +73,9 @@ const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
  * the searched text in the page address (`filter`, `sort`, `q`), a loader that preloads the list view
  * (narrowed to `selectedScope` of the router context), the `ListHost`
  * component, `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec §6). A row
- * of an object with `presentation.openMode: "window"` opens in a window over the
- * list, on a wide screen and without `Ctrl` or `Cmd`. Use it as
+ * of an object with `presentation.openMode` `"window"` or `"panel"` opens in a
+ * window over the list or in a panel beside it, on a wide screen and without
+ * `Ctrl` or `Cmd`. Use it as
  * `createFileRoute("/clients/")(entityListRoute(Client))`.
  */
 export function entityListRoute(
@@ -132,6 +133,8 @@ export function entityListRoute(
           // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
           if (!isSamePath(router.latestLocation.pathname, here))
             return settled()
+          const isOver =
+            recordOver(router.latestLocation.state, entity.ref) !== undefined
           await navigate({
             to: ".",
             search: (all: ListSearch) => ({
@@ -142,27 +145,26 @@ export function entityListRoute(
               q: undefined,
               ...change(listSearch(all)),
             }),
-            // Пауза пошуку може скінчитись, коли запис уже відкрито у вікні:
-            // нова адреса без стану закрила б його. Вікно лишається, тож це не
-            // вихід, і сторож картки не питає.
+            // Поруч із відкритим записом список живий: нова адреса без стану
+            // закрила б його. Запис лишається, тож це не вихід, і сторож картки
+            // не питає; а новий запис історії «Назад» проходив би, не
+            // закриваючи запису.
             state: true,
-            ignoreBlocker:
-              recordOver(router.latestLocation.state, entity.ref) !== undefined,
-            replace,
+            ignoreBlocker: isOver,
+            replace: replace || isOver,
           } as never)
           return settled()
         },
         [navigate, router, here]
       )
-      return createElement(
-        RecordsOver,
-        { entity, here },
+      return createElement(RecordsOver, { entity, here }, (current) =>
         createElement(ListHost, {
           object: entity.ref,
           page: true,
           ...options,
           search,
           onSearch,
+          current,
         })
       )
     },

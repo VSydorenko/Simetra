@@ -50,16 +50,17 @@ interface ListBehind {
 }
 
 /**
- * Запис, відкритий у вікні над своїм списком, — теж у стані запису історії:
- * адреса лишається адресою списку, «Назад» закриває вікно, F5 його лишає. Стан
- * несе лише об'єкт і ключ: значення звідти показали б чужі дані.
+ * Запис, відкритий у вікні чи панелі свого списку, — теж у стані запису історії:
+ * адреса лишається адресою списку, «Назад» закриває запис, F5 його лишає. Стан
+ * несе об'єкт, ключ і адресу списку (`from`), над якою запис відкрито: значення
+ * звідти показали б чужі дані.
  */
 export interface RecordOver {
-  simetraRecord?: { object: string; key: string }
+  simetraRecord?: { object: string; key: string; from?: string }
 }
 
 /**
- * Ключ запису `object`, відкритого у вікні. Стан судиться як чужий вхід: його
+ * Ключ запису `object`, відкритого над списком. Стан судиться як чужий вхід: його
  * могла лишити інша версія застосунку чи інший список.
  */
 export function recordOver(state: object, object: string): string | undefined {
@@ -70,6 +71,10 @@ export function recordOver(state: object, object: string): string | undefined {
     ? key
     : undefined
 }
+
+/** Адреса списку, над якою відкрито запис; її лише порівнюють. */
+export const openedFrom = (state: object): unknown =>
+  (state as { simetraRecord?: { from?: unknown } }).simetraRecord?.from
 
 /**
  * Одна форма шляху: адресу роутер тримає розкодованою, а шлях маршруту — ні, і
