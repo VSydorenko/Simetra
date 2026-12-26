@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router"
-import { House } from "lucide-react"
+import { House, PanelLeft } from "lucide-react"
 import {
   createElement,
   Fragment,
@@ -11,7 +11,13 @@ import {
   type ReactElement,
 } from "react"
 import { useDataRuntime } from "simetra/data/react"
-import { Button, RefusalText, useNavigation, useTexts } from "simetra/ui"
+import {
+  Button,
+  RefusalText,
+  useDeviceSetting,
+  useNavigation,
+  useTexts,
+} from "simetra/ui"
 import { errorCodeOf } from "simetra/ui/model"
 import type { Frame } from "./define"
 import { usePlace, useSections } from "./hooks"
@@ -65,6 +71,7 @@ export function FrameMenu(props: FrameMenuProps): ReactElement {
   const { message, title } = useTexts()
   const { page } = usePlace(frame)
   const sections = useSections(frame)
+  const [collapsed, setCollapsed] = useDeviceSetting("menuCollapsed")
   const menu = useRef<HTMLElement>(null)
   const scrim = useRef<HTMLDivElement>(null)
   useFocusInside(menu, open)
@@ -91,6 +98,8 @@ export function FrameMenu(props: FrameMenuProps): ReactElement {
         className: "simetra-frame-menu",
         "data-region": "frame-menu",
         "data-state": state,
+        // Лише на широкому екрані: висувне меню завжди повне, це каже стиль.
+        "data-collapsed": collapsed ? "" : undefined,
       },
       createElement(
         "div",
@@ -100,7 +109,25 @@ export function FrameMenu(props: FrameMenuProps): ReactElement {
           { className: "simetra-frame-menu__logo", "aria-hidden": true },
           initials(name).slice(0, 1)
         ),
-        createElement("span", { className: "simetra-frame-menu__name" }, name)
+        createElement("span", { className: "simetra-frame-menu__name" }, name),
+        createElement(
+          "span",
+          { className: "simetra-frame-menu__collapse" },
+          createElement(
+            Button,
+            {
+              variant: "ghost",
+              "data-action": "collapse-menu",
+              onClick: () => setCollapsed(!collapsed),
+            },
+            createElement(PanelLeft, { size: 16, "aria-hidden": true }),
+            createElement(
+              "span",
+              { className: "simetra-hidden-text" },
+              message(collapsed ? "frame.expand" : "frame.collapse")
+            )
+          )
+        )
       ),
       createElement(
         "nav",
@@ -119,6 +146,7 @@ export function FrameMenu(props: FrameMenuProps): ReactElement {
             className: "simetra-frame-item",
             current: page === "home" ? "page" : undefined,
             "data-home": "",
+            title: message("frame.home"),
           },
           createElement(House, { size: 16, "aria-hidden": true }),
           createElement("span", null, message("frame.home"))

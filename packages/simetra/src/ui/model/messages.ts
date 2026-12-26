@@ -228,6 +228,8 @@ export const en = {
   "period.previousYear": "Previous year",
   "frame.menu": "Menu",
   "frame.home": "Home",
+  "frame.collapse": "Collapse the menu",
+  "frame.expand": "Expand the menu",
   "action.signOut": "Sign out",
   "app.updateRequired": "An app update is required",
   "app.liveUpdatesLost":
@@ -513,6 +515,8 @@ export const uk: Record<MessageKey, string> = {
   "period.previousYear": "Минулий рік",
   "frame.menu": "Меню",
   "frame.home": "Головна",
+  "frame.collapse": "Згорнути меню",
+  "frame.expand": "Розгорнути меню",
   "action.signOut": "Вийти",
   "app.updateRequired": "Потрібне оновлення застосунку",
   "app.liveUpdatesLost":

@@ -511,6 +511,25 @@ function WithoutLeave(props: { children: ReactElement }) {
   )
 }
 
+describe("the collapsed menu", () => {
+  it("a press collapses it and the next visit finds it so; the links keep their names", async () => {
+    localStorage.clear()
+    const o = await framed()
+    const region = () => o.one('[data-region="frame-menu"]')!
+    expect(region().hasAttribute("data-collapsed")).toBe(false)
+    const button = () => o.one('[data-action="collapse-menu"]')!
+    fireEvent.click(button())
+    expect(region().hasAttribute("data-collapsed")).toBe(true)
+    expect(button().textContent).toBe("Expand the menu")
+    const link = o.one(`[data-object="${TASK}"]`)!
+    expect([link.textContent, link.title]).toEqual(["Tasks", "Tasks"])
+    cleanup()
+    const again = await framed()
+    expect(again.one("[data-collapsed]")).not.toBeNull()
+    localStorage.clear()
+  })
+})
+
 describe("the frame in parts", () => {
   it("an adapter of your own without leave is refused before the first press of «Sign out»", async () => {
     vi.spyOn(console, "error").mockReturnValue()

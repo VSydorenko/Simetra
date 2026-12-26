@@ -2419,6 +2419,47 @@
   }
 
   /*
+   * Згорнуте меню: лише іконки. Текст лишається для диктора, тож його сховано з
+   * очей, а не з розмітки.
+   */
+  @media (min-width: 760.02px) {
+    .simetra-frame:has(> .simetra-frame-menu[data-collapsed]) {
+      grid-template-columns: var(--spacing-sidebar-collapsed) minmax(0, 1fr);
+    }
+
+    .simetra-frame-menu[data-collapsed] {
+      & .simetra-frame-menu__application {
+        justify-content: center;
+        padding: 0;
+      }
+
+      & .simetra-frame-menu__logo {
+        display: none;
+      }
+
+      & .simetra-frame-item {
+        justify-content: center;
+      }
+
+      & .simetra-frame-menu__name,
+      & .simetra-frame-item > span,
+      & .simetra-frame-section__title,
+      & .simetra-frame-section__name {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      & .simetra-frame-section {
+        margin-top: calc(var(--spacing) * 3);
+      }
+    }
+  }
+
+  /*
    * Телефон: те саме меню за краєм екрана. Закрите — `visibility`, тож його
    * посилання не в порядку Tab і без JavaScript.
    */
@@ -2482,6 +2523,10 @@
     .simetra-frame [data-frame-notice] {
       position: relative;
       z-index: 3;
+    }
+
+    .simetra-frame-menu__collapse {
+      display: none;
     }
 
     .simetra-frame-menu .simetra-frame-item,

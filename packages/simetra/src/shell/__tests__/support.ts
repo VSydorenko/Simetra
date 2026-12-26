@@ -13,7 +13,9 @@ import { createElement, type ReactElement } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import type { CatalogInterfaceObject, ClientCatalog } from "simetra/model"
 import {
+  DeviceSettingsProvider,
   NavigationProvider,
+  type FirstFrameSettings,
   SelectedScopeProvider,
   type SelectedScope,
 } from "simetra/ui"
@@ -123,6 +125,7 @@ export function memoryRouter(options: {
   extra?: () => ReactElement | null
   frame?: (page: ReactElement) => ReactElement
   history?: RouterHistory
+  firstFrame?: FirstFrameSettings
 }) {
   const page = createElement(Outlet)
   const hostsHolder = options.holder ?? options.data ?? createRuntimeHolder()
@@ -135,9 +138,13 @@ export function memoryRouter(options: {
           DataRuntimeProvider,
           { holder: hostsHolder },
           createElement(
-            SelectedScopeProvider,
-            { value: options.selectedScope ?? {} },
-            options.frame?.(page) ?? page
+            DeviceSettingsProvider,
+            { firstFrame: options.firstFrame },
+            createElement(
+              SelectedScopeProvider,
+              { value: options.selectedScope ?? {} },
+              options.frame?.(page) ?? page
+            )
           ),
           options.extra?.() ?? null
         )

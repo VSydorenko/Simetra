@@ -81,6 +81,33 @@ const sideways = (page: Page) =>
     return root.scrollWidth - root.clientWidth
   })
 
+test("the collapsed menu stays so after a reload, already in the server HTML; a phone shows the whole one", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    const width = () => menu(page).evaluate((node) => node.clientWidth)
+    const wide = await width()
+    await page.locator('[data-action="collapse-menu"]').click()
+    expect(await width()).toBeLessThan(wide / 3)
+    const response = await page.reload()
+    expect(await response!.text()).toMatch(
+      /data-region="frame-menu"[^>]*data-collapsed/
+    )
+    await page.waitForSelector("html[data-hydrated]")
+    expect(await width()).toBeLessThan(wide / 3)
+    expect(await sideways(page)).toBe(0)
+
+    await page.setViewportSize(PHONE)
+    await openMenu(page)
+    expect(await width()).toBeGreaterThan(wide - 5)
+    await expect(menuLink(page, "Countries")).toBeVisible()
+  } finally {
+    await context.close()
+  }
+})
+
 test("at 390 px the menu slides in and closes by Esc, a press outside and a link", async ({
   app,
   browser,
