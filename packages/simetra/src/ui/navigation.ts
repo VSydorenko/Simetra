@@ -109,7 +109,7 @@ function checkAdapter(adapter: NavigationAdapter): void {
       throw new TypeError(
         `NavigationProvider: the navigation adapter has no ${method}. ` +
           REQUIRED[method] +
-          "(shell.navigation-leave-missing)"
+          "(ui.navigation-method-missing)"
       )
 }
 

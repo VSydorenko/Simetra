@@ -528,7 +528,7 @@ describe("the frame in parts", () => {
     }).catch((error: unknown) => error)
     const shown = o instanceof Error ? o.message : (o as Framed).container
     expect(typeof shown === "string" ? shown : shown.textContent).toContain(
-      "(shell.navigation-leave-missing)"
+      "(ui.navigation-method-missing)"
     )
   })
 

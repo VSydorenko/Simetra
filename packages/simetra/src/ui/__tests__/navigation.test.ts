@@ -37,7 +37,7 @@ describe("навігація", () => {
       const shown = () => render(createElement(NavigationProvider, { adapter }))
       expect(shown).toThrow(TypeError)
       expect(shown).toThrow(`has no ${method}.`)
-      expect(shown).toThrow("(shell.navigation-leave-missing)")
+      expect(shown).toThrow("(ui.navigation-method-missing)")
       vi.restoreAllMocks()
     }
   )
