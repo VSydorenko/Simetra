@@ -435,9 +435,12 @@ function keyValue(
   }
   // Колонка ключа джерела стоїть у ньому сама, тож порядок тут — міток.
   if (enumValues !== undefined) {
+    const labels = enumValues.map((v) => v.label).sort()
     return {
-      type: "String",
-      of: nullable((value) => enumValues.find((v) => v.name === value)!.label),
+      type: "Key",
+      of: nullable((value) =>
+        rank(labels.indexOf(enumValues.find((v) => v.name === value)!.label))
+      ),
     }
   }
   return {
