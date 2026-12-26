@@ -25,7 +25,7 @@ import { present } from "../present"
 import { addressesOf, type Address } from "../reference-targets"
 import { objectCommands } from "./commands"
 import { interfaceDeclarationsOf } from "./declarations"
-import { defaultForm, isFormField } from "./default-form"
+import { defaultForm, formFieldIds } from "./default-form"
 import { personAttributes } from "./person-attributes"
 import { relatedLists } from "./related-lists"
 
@@ -272,10 +272,9 @@ function objectOf(
     commands: objectCommands(object, entry, model.references),
     ...present("openMode", openMode),
     elements: {
-      attributes: entry.attributes
-        .filter(isFormField)
-        .map(({ id }) => id)
-        .filter((id) => declared.get(id)?.offerToUser !== false),
+      attributes: formFieldIds(entry).filter(
+        (id) => declared.get(id)?.offerToUser !== false
+      ),
       relatedLists: [...(lists.get(entry.id) ?? [])],
     },
   }

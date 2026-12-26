@@ -1,5 +1,5 @@
 import { ListFilter, X } from "lucide-react"
-import { createElement, useRef, type ReactElement } from "react"
+import { createElement, useRef, type ReactElement, type ReactNode } from "react"
 import type { FieldColumn } from "../fields"
 import type { RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
@@ -14,13 +14,18 @@ import type { ListCondition } from "./list-address"
 type Conditions = ReadonlyMap<string, ListCondition>
 
 export interface FilterBarProps {
+  /** The columns a condition is offered for. */
   columns: readonly FieldColumn[]
+  /** Every column an address may name: a condition of any has its label. */
+  known: readonly FieldColumn[]
   titleOf(column: FieldColumn): string
   filter: Conditions
   /** The scope a reference is picked in; `null` — in any. */
   rowScope: RowScope | null
   /** Gets a change of the filter in force, never a filter of its own. */
   onFilter(change: (filter: Conditions) => Conditions): void
+  /** The label of the order. */
+  order?: ReactNode
   /** Names from the address that are not in force. */
   dropped: readonly string[]
   /** Takes them out of the address. */
@@ -59,7 +64,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
     onFilter((latest) => new Map(latest).set(name, condition))
   const remove = (name: string) =>
     onFilter((latest) => new Map([...latest].filter(([one]) => one !== name)))
-  const byName = (name: string) => columns.find((one) => one.name === name)
+  const byName = (name: string) => props.known.find((one) => one.name === name)
 
   return createElement(
     "div",
@@ -136,7 +141,8 @@ export function FilterBar(props: FilterBarProps): ReactElement {
             { variant: "ghost", onClick: () => onFilter(() => new Map()) },
             message("action.resetFilter")
           )
-        : null
+        : null,
+      props.order ?? null
     ),
     dropped.length === 0
       ? null

@@ -4,13 +4,13 @@ import {
   markDeletionAction,
   postAction,
   shortageKeyAttributes,
-  standardElementId,
+  standardAttribute,
   type CatalogEntry,
   type CommandError,
 } from "simetra/model"
 import type { FormState, MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
-import { RefView, cardFields, type RowScope } from "../fields"
+import { RefView, type RowScope } from "../fields"
 import { useTexts } from "../messages"
 
 const POSTED = postAction.transition!.column
@@ -61,10 +61,7 @@ export function usePostingRights(
  * id, not by the name: the naming style of the project changes the name.
  */
 export function postingColumns(entry: CatalogEntry) {
-  const named = (logicalName: string) => {
-    const id = standardElementId(entry.id, { logicalName })
-    return entry.attributes.find((a) => a.id === id)
-  }
+  const named = (logicalName: string) => standardAttribute(entry, logicalName)
   const { header } = postAction.effects
   return {
     posted: named(POSTED)?.name ?? POSTED,
@@ -77,13 +74,25 @@ export function postingColumns(entry: CatalogEntry) {
 }
 
 /**
- * The fields of a card with the line «Posted»: without the flag and the
- * moment, which the line says.
+ * «Marked for deletion» of any object. A document says why it cannot be posted
+ * in the same line: its button is disabled.
  */
-export function fieldsBesidePosting(entry: CatalogEntry) {
-  const { posted, at } = postingColumns(entry)
-  return cardFields(entry).filter(
-    ({ name }) => name !== posted && name !== at?.name
+export function MarkNote(props: {
+  entry: CatalogEntry
+  draft: FormState
+}): ReactElement | null {
+  const { entry, draft } = props
+  const { message } = useTexts()
+  const mark = standardAttribute(entry, MARKED)
+  if (mark === undefined || draft.shown?.values[mark.name] !== true) return null
+  return createElement(
+    "span",
+    { "data-hint": "deletion-marked" },
+    message(
+      draft.postBlocked === "deletion-marked"
+        ? "outcome.deletionMarked"
+        : "state.deletionMarked"
+    )
   )
 }
 
@@ -95,12 +104,6 @@ export function PostingNote(props: {
 }): ReactElement | null {
   const { entry, draft, rights } = props
   const { message } = useTexts()
-  if (draft.postBlocked !== undefined)
-    return createElement(
-      "span",
-      { "data-hint": "post-blocked" },
-      message("outcome.deletionMarked")
-    )
   if (draft.posted !== true) return null
   const { at } = postingColumns(entry)
   const moment = at && draft.shown?.values[at.name]

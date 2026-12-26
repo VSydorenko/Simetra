@@ -176,7 +176,7 @@ it("snake_case: позначений документ не проводитьс�
   })
   expect(marked.post?.getAttribute("aria-disabled")).toBe("true")
   expect(
-    marked.container.querySelector('[data-hint="post-blocked"]')?.textContent
+    marked.container.querySelector('[data-hint="deletion-marked"]')?.textContent
   ).toBe(en["outcome.deletionMarked"])
   cleanup()
   const posted = await opened(true, undefined, documents, {

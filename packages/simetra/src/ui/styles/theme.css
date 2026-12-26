@@ -243,6 +243,18 @@
      * Таблиця результату. Ширина колонок стала: шапка й рядки — різні
      * контейнери, а закріплена колонка стоїть на відстані попередніх.
      */
+    /*
+     * Найменша ширина колонки списку за типом значення. Дата, момент і число
+     * вміщаються цілком; текст, довший за колонку, обрізається.
+     */
+    --spacing-column-text: 200px;
+    --spacing-column-choice: 140px;
+    --spacing-column-number: 120px;
+    --spacing-column-date: 110px;
+    --spacing-column-moment: 150px;
+    --spacing-column-flag: 120px;
+    --spacing-column-gap: 20px;
+
     --spacing-result-group: 200px;
     --spacing-result-cell: 150px;
 

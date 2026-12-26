@@ -12,7 +12,11 @@ import {
   type ReactNode,
 } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
-import type { ClientCatalog } from "simetra/model"
+import {
+  standardElementId,
+  type CatalogEntry,
+  type ClientCatalog,
+} from "simetra/model"
 import {
   createRuntimeHolder,
   type RuntimeHolder,
@@ -24,6 +28,7 @@ import {
   TASK,
   isPage,
   key,
+  org,
   readsOf,
   seed,
   S,
@@ -519,7 +524,9 @@ describe("ListHost", () => {
     expect(area().scrollTop).toBe(10 * ROW_HEIGHT)
 
     // Фокус стояв у списку, який зникає: на `body` він не лишається.
-    act(() => first.querySelector<HTMLElement>('[role="row"]')!.focus())
+    act(() =>
+      first.querySelector<HTMLElement>('[data-row-key] [role="row"]')!.focus()
+    )
     expect(first.contains(document.activeElement)).toBe(true)
     rerender(list(other, warm))
     expect(area()).not.toBe(first)
@@ -1446,5 +1453,71 @@ describe("колонка-посилання без рядка цілі", () => {
     expect(container.querySelector('[data-field="client"]')!.textContent).toBe(
       key(11)
     )
+  })
+})
+
+describe("колонки списку", () => {
+  const markId = standardElementId(task.id, { logicalName: "deletionMark" })
+  // Стиль проєкту — `snake_case`: позначку впізнають за id.
+  const marked: CatalogEntry = {
+    ...task,
+    rights: catalogRights(),
+    attributes: [
+      ...task.attributes.map((a) => ({
+        ...a,
+        id: a.id ?? standardElementId(task.id, { logicalName: a.name }),
+      })),
+      catalogEntryAttribute({
+        id: markId,
+        name: "deletion_mark",
+        column: "deletion_mark",
+        type: "Boolean",
+        maxLength: undefined,
+        insert: false,
+        update: false,
+      }),
+    ],
+  }
+
+  it("відбір і порядок за непоказаною колонкою діють і мають мітки; позначений рядок названо", async () => {
+    const harness = makeRuntime({
+      objects: [marked, { ...org, rights: catalogRights() }],
+    })
+    for (const n of [1, 2])
+      harness.fake.insert(TASK, {
+        ...taskValues(n),
+        deletion_mark: n === 2,
+      })
+    const { container: c } = render(
+      createElement(
+        CatalogProvider,
+        { catalog: harness.catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder: createRuntimeHolder(harness.runtime) },
+            createElement(ListHost, {
+              object: TASK,
+              search: {
+                sort: "-deletion_mark",
+                filter: { deletion_mark: { eq: true } },
+              },
+              onSearch: vi.fn(),
+            })
+          )
+        )
+      )
+    )
+    await flush()
+    const headers = [...c.querySelectorAll('[role="columnheader"]')]
+    expect(headers.map((h) => h.textContent)).not.toContain("deletion_mark")
+    expect(rowOf(c, 1)).toBeNull()
+    expect(rowOf(c, 2).textContent).toContain(text("state.deletionMarked"))
+    expect(c.querySelector('[data-filter="deletion_mark"]')).not.toBeNull()
+    expect(
+      c.querySelector('[data-region="order"][data-needed]')?.textContent
+    ).toContain("deletion_mark")
   })
 })

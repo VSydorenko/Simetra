@@ -62,7 +62,11 @@ export interface SimetraApp {
  * T5 hosts read the same object, so they cannot disagree (P4-D spec §5).
  */
 export function simetraApp(catalog: ClientCatalog): SimetraApp {
-  const index = catalogIndex(catalog.objects)
+  const index = catalogIndex(
+    catalog.objects,
+    catalog.registers,
+    catalog.interface
+  )
   return {
     object(ref) {
       const name = `${ref.kind}.${ref.name}`

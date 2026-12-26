@@ -13,6 +13,7 @@ import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue } from "simetra/data"
 import {
   fieldOrderable,
+  standardAttribute,
   type CatalogEntry,
   type CatalogIndex,
   type Filter,
@@ -52,7 +53,10 @@ import {
   type ListSearch,
   type ListSelection,
 } from "./list-address"
+import { columnWidth, rowWidth } from "./column-width"
 import { FilterBar } from "./filter-bar"
+import { availableColumns, declaredOrder, usualColumns } from "./list-columns"
+import { OrderLabel } from "./order-label"
 import { SelectionPanel } from "./selection-panel"
 import { SortButton, ariaSort, directionOf, nextSort } from "./sort-button"
 import { StateCell } from "./state-cell"
@@ -68,7 +72,7 @@ export interface ListHostProps {
    * preloads the list gives the same condition to {@link listQuery}.
    */
   where?: Filter
-  /** Sort order; by the key by default. */
+  /** Sort order; by default the declared one (`list.sort`), then by the key. */
   orderBy?: OrderBy
   /**
    * The filter and the sort of the page address, for a list that is the page.
@@ -84,6 +88,17 @@ export interface ListHostProps {
   /** `Ref` attributes whose targets come with the rows; by default every single-target `Ref` column. */
   include?: readonly string[]
 }
+
+/** Порядок списку без сортування людини: маршрут, оголошення, ключ. */
+const usualOrder = (
+  entry: CatalogEntry,
+  catalog: CatalogIndex,
+  own: OrderBy | undefined
+): OrderBy =>
+  own ??
+  declaredOrder(entry, catalog.presentationById.get(entry.id)) ?? [
+    { attribute: entry.keyName, direction: "asc" },
+  ]
 
 /** What {@link listQuery} and the host build the read from. */
 export type ListQueryOptions = Pick<
@@ -111,9 +126,7 @@ export function resolveList(
     selectedScopeFilter(entry, options.selectedScope ?? {}),
     options.where,
   ].filter((condition) => condition !== undefined)
-  const usual: OrderBy = options.orderBy ?? [
-    { attribute: entry.keyName, direction: "asc" },
-  ]
+  const usual = usualOrder(entry, catalog, options.orderBy)
   const address = readListAddress(columns, options.address?.search ?? {}, {
     // Без адреси поясу ніхто не читає.
     timezone: options.address?.timezone ?? "UTC",
@@ -176,6 +189,10 @@ export interface ListRowProps {
   /** Position in the rows of the view, not in the rendered window. */
   index: number
   columns: readonly FieldColumn[]
+  /** The column that names the row. */
+  lead?: FieldColumn | undefined
+  /** The name of the deletion mark, if the object has one. */
+  mark?: string | undefined
   catalog: CatalogIndex
   /** The targets of the view are not read yet: see `useRefsReading`. */
   refsReading?: boolean
@@ -248,6 +265,7 @@ export function ListRow(props: ListRowProps): ReactElement {
     )
   }
   const open = () => props.onOpen(row.key)
+  const marked = props.mark !== undefined && row.values[props.mark] === true
   return createElement(
     "div",
     {
@@ -255,6 +273,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       "aria-rowindex": rowIndex,
       tabIndex: 0,
       className: "simetra-list__row",
+      "data-marked": marked ? "" : undefined,
       onClick: open,
       onKeyDown: (event: KeyboardEvent) => {
         if (event.key === "Enter") open()
@@ -276,9 +295,15 @@ export function ListRow(props: ListRowProps): ReactElement {
         {
           key: column.name,
           role: "gridcell",
-          className: "simetra-list__cell",
-          "data-numeric": isNumeric(column.attribute) ? "" : undefined,
+          ...cellProps(column, column === props.lead),
         },
+        marked && column === props.lead
+          ? createElement(
+              "span",
+              { className: "simetra-hidden-text" },
+              `${message("state.deletionMarked")}: `
+            )
+          : null,
         createElement(HostFieldView, {
           attribute: column.attribute,
           value: row.values[column.name],
@@ -297,6 +322,22 @@ export function ListRow(props: ListRowProps): ReactElement {
     })
   )
 }
+
+/** Ширина й вигляд клітинки: одні для шапки й рядка. */
+const cellProps = (column: FieldColumn, lead: boolean) => ({
+  className: "simetra-list__cell",
+  "data-numeric": isNumeric(column.attribute) ? "" : undefined,
+  "data-lead": lead ? "" : undefined,
+  style: { flexBasis: columnWidth(column) },
+})
+
+/** The column that names a row: the presentation, else the first one. */
+const leadColumn = (
+  entry: CatalogEntry,
+  columns: readonly FieldColumn[]
+): FieldColumn | undefined =>
+  columns.find(({ name }) => name === entry.presentation?.attribute) ??
+  columns[0]
 
 const NO_ROWS: readonly RowView[] = []
 
@@ -331,7 +372,16 @@ export function ListHost(props: ListHostProps): ReactElement {
   const navigation = useNavigation()
   const { message, title } = useTexts()
   const titleId = useId()
-  const columns = useMemo(() => headerColumns(entry), [entry])
+  const presentation = catalog.presentationById.get(entry.id)
+  const known = useMemo(() => headerColumns(entry), [entry])
+  const available = useMemo(
+    () => availableColumns(entry, presentation),
+    [entry, presentation]
+  )
+  const columns = useMemo(
+    () => usualColumns(entry, presentation),
+    [entry, presentation]
+  )
   const selectedScope = useSelectedScope()
   const timezone = useTimeZone()
   // Вбудований список адреси не має: відбір живе разом із ним.
@@ -406,7 +456,7 @@ export function ListHost(props: ListHostProps): ReactElement {
   const onSort = (name: string) =>
     go(
       ({ sort, filter }) => ({
-        sort: nextSort(name, sort, props.orderBy ?? []),
+        sort: nextSort(name, sort, usualOrder(entry, catalog, props.orderBy)),
         filter,
       }),
       { replace: true }
@@ -460,6 +510,48 @@ export function ListHost(props: ListHostProps): ReactElement {
     }
   })
 
+  const ordered = known.find(({ name }) => name === query.orderBy[0]?.attribute)
+  const sortable = columns.filter(({ attribute }) => fieldOrderable(attribute))
+  const lead = leadColumn(entry, columns)
+  const contentWidth = rowWidth(columns)
+  const header = createElement(
+    "div",
+    { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
+    ...columns.map((column) => {
+      const direction = directionOf(query.orderBy, column.name)
+      return createElement(
+        "span",
+        {
+          key: column.name,
+          role: "columnheader",
+          ...cellProps(column, column === lead),
+          "aria-sort": ariaSort(direction),
+        },
+        sortable.includes(column)
+          ? createElement(SortButton, {
+              title: titleOf(column),
+              direction,
+              onSort: () => onSort(column.name),
+            })
+          : titleOf(column)
+      )
+    }),
+    createElement("span", {
+      role: "columnheader",
+      className: "simetra-list__state",
+    })
+  )
+  /** Шапка над вмістом без рядків: вбік вони їдуть разом, як і рядки. */
+  const still = (content: ReactElement) =>
+    createElement(
+      "div",
+      { className: "simetra-list__still" },
+      createElement("div", { style: { minWidth: contentWidth } }, header),
+      content
+    )
+
+  const mark = standardAttribute(entry, "deletionMark")?.name
+
   // Порожньо — лише коли вибірку прочитано й рядків у ній немає. Судить стан
   // хука, а не `data-view-state`: той зводить помилку й виняток безпеки до
   // `ready`.
@@ -470,36 +562,40 @@ export function ListHost(props: ListHostProps): ReactElement {
     view.atEnd !== false
   const body =
     view.status === "loading" && rows.length === 0
-      ? createElement(
-          "div",
-          {
-            "data-loading": "list",
-            className: "simetra-list__loading",
-            style: { height: LIST_HEIGHT },
-          },
-          createElement(Skeleton, { lines: 8 })
+      ? still(
+          createElement(
+            "div",
+            {
+              "data-loading": "list",
+              className: "simetra-list__loading",
+              style: { height: LIST_HEIGHT },
+            },
+            createElement(Skeleton, { lines: 8 })
+          )
         )
       : isEmpty
         ? // Сітка має лише рядки, тож і порожній стан — рядок з однією
           // коміркою.
-          createElement(
-            "div",
-            { role: "row", style: { height: LIST_HEIGHT } },
+          still(
             createElement(
               "div",
-              { role: "gridcell" },
+              { role: "row", style: { height: LIST_HEIGHT } },
               createElement(
-                EmptyState,
-                address.filter.size === 0
-                  ? { title: message("state.emptyList") }
-                  : {
-                      title: message("state.emptyFiltered"),
-                      action: createElement(
-                        Button,
-                        { onClick: () => onFilter(() => new Map()) },
-                        message("action.resetFilter")
-                      ),
-                    }
+                "div",
+                { role: "gridcell" },
+                createElement(
+                  EmptyState,
+                  address.filter.size === 0
+                    ? { title: message("state.emptyList") }
+                    : {
+                        title: message("state.emptyFiltered"),
+                        action: createElement(
+                          Button,
+                          { onClick: () => onFilter(() => new Map()) },
+                          message("action.resetFilter")
+                        ),
+                      }
+                )
               )
             )
           )
@@ -515,11 +611,15 @@ export function ListHost(props: ListHostProps): ReactElement {
             setVisibleRange: onRange,
             rowState: (row: RowView) => row.state,
             height: LIST_HEIGHT,
+            header,
+            contentWidth,
             renderRow: (row: RowView, index: number) =>
               createElement(ListRow, {
                 row,
                 index,
                 columns,
+                lead,
+                mark,
                 catalog,
                 refsReading,
                 onOpen: openCard,
@@ -542,11 +642,32 @@ export function ListHost(props: ListHostProps): ReactElement {
       title(`catalog.${object}`, entry.title, entry.name)
     ),
     createElement(FilterBar, {
-      columns,
+      columns: available,
+      known,
       titleOf,
       filter: address.filter,
       rowScope,
       onFilter,
+      order: createElement(OrderLabel, {
+        shown: ordered && {
+          title: titleOf(ordered),
+          direction: directionOf(query.orderBy, ordered.name)!,
+        },
+        needed: address.sort !== undefined && !columns.includes(ordered!),
+        columns: sortable.map((column) => ({
+          name: column.name,
+          title: titleOf(column),
+          direction: directionOf(query.orderBy, column.name),
+        })),
+        onSort,
+        onClear:
+          address.sort === undefined
+            ? undefined
+            : () =>
+                go(({ filter }) => ({ filter }), {
+                  replace: true,
+                }),
+      }),
       dropped: address.dropped,
       onForget: () => go((latest) => latest, { replace: true }),
     }),
@@ -574,34 +695,6 @@ export function ListHost(props: ListHostProps): ReactElement {
         tabIndex: -1,
         className: "simetra-list__grid",
       },
-      createElement(
-        "div",
-        { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
-        ...columns.map((column) => {
-          const direction = directionOf(query.orderBy, column.name)
-          return createElement(
-            "span",
-            {
-              key: column.name,
-              role: "columnheader",
-              className: "simetra-list__cell",
-              "data-numeric": isNumeric(column.attribute) ? "" : undefined,
-              "aria-sort": ariaSort(direction),
-            },
-            fieldOrderable(column.attribute)
-              ? createElement(SortButton, {
-                  title: titleOf(column),
-                  direction,
-                  onSort: () => onSort(column.name),
-                })
-              : titleOf(column)
-          )
-        }),
-        createElement("span", {
-          role: "columnheader",
-          className: "simetra-list__state",
-        })
-      ),
       body
     )
   )
