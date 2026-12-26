@@ -82,7 +82,7 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
           {
             adapter: {
               openCard: vi.fn(),
-              openList: vi.fn(),
+              list: vi.fn(),
               newCard: () => undefined,
               useExitGuard: () => {},
             },

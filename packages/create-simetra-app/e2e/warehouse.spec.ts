@@ -219,6 +219,11 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     const page = await context.newPage()
     await page.goto(`${app.origin}/goods-issues`)
     await page.waitForSelector("html[data-hydrated]")
+    // Список людина вже впорядкувала: до нього ж вона має й повернутись
+    const header = page.getByRole("columnheader", { name: "Comment" })
+    await header.getByRole("button").click()
+    await expect(header).toHaveAttribute("aria-sort", "ascending")
+    const address = page.url()
     await page.locator('[data-action="create"]').click()
     await enter(page, [["Nut", "8"]])
     const post = page.getByRole("button", { name: "Save and post" })
@@ -236,7 +241,8 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
     const id = page.url().split("/").at(-1)!
     expect(await issues()).toEqual([{ id, posted: true, quantity: 5 }])
-    await page.getByRole("link", { name: "Goods issues" }).click()
+    await page.getByRole("button", { name: "To list" }).click()
+    await expect(page).toHaveURL(address)
     await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible()
   } finally {
     await context.close()

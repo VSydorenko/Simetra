@@ -95,7 +95,7 @@ async function open(count = 3) {
   const holder = createRuntimeHolder(runtime)
   const nav = {
     openCard: vi.fn(),
-    openList: vi.fn(),
+    list: vi.fn(),
     newCard: () => undefined,
     useExitGuard: () => {},
   }

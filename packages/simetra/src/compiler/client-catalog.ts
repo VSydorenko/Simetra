@@ -37,6 +37,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   ...present("generated", a.generated),
   ...present("copy", a.copy),
   ...present("service", a.service),
+  ...present("identifier", a.identifier),
   ...present("enumValues", a.enumValues),
   ...present("pair", a.pair),
   ...present("ref", a.ref),
