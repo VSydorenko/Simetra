@@ -183,14 +183,23 @@ describe("choice", () => {
   ])("reaches the client catalog: %s", async (_, input, name, header, line) => {
     const { model, diagnostics } = await compile(withRights(files(input)))
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    const entry = buildClientCatalog(
+    const { objects: entries } = buildClientCatalog(
       buildRuntimeCatalog(model!),
       model!
-    ).objects.find((o) => o.name === name)!
+    )
+    const entryOf = (object: string) => entries.find((o) => o.name === object)!
+    const entry = entryOf(name)
     const choiceIn = (attributes: typeof entry.attributes) =>
       attributes.find((a) => a.name === "contract")?.choice
     expect(choiceIn(entry.attributes)).toEqual(header)
     expect(choiceIn(entry.tabularSections[0]!.attributes)).toEqual(line)
+    // Без цілі у власника умова була б, а порівнювати й вибирати не було б чого.
+    expect(
+      entryOf("Contract").attributes.find((a) => a.name === "owner")
+    ).toMatchObject({
+      type: "Ref",
+      ref: { object: model!.objects.find((o) => o.name === "Client")!.id },
+    })
   })
 
   it.each<[string, Parameters<typeof files>[0], [string, string][]]>([
