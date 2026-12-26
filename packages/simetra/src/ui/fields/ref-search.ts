@@ -1,5 +1,5 @@
 import {
-  encodeItemValue,
+  encodeFilterValue,
   filterOperatorAllowed,
   scopeFieldOf,
   standardElementId,
@@ -141,8 +141,8 @@ export function refQuery(
   if (narrowed === undefined) return { state: "unknownScope" }
   const conditions: Filter[] = [...narrowed]
   if (text !== "") {
-    // Операнд, якого колонка не вміщає, відхиляють і сервер, і обчислювач.
-    if ("error" in encodeItemValue(shown, text, "where", "structural")) {
+    // Текст, якого база не зберігає, відхиляють і сервер, і обчислювач.
+    if ("error" in encodeFilterValue(shown, text, "where", "structural")) {
       return { state: "noMatches" }
     }
     conditions.push({ attribute: shown.name, op: "startsWith", value: text })

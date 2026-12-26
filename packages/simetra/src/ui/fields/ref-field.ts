@@ -212,7 +212,7 @@ function Found({
     orderBy,
     residency: "window",
   })
-  // Тексту, якого колонка не вміщає, не шлемо: вигляд лишається чинним.
+  // Тексту, якого база не зберігає, не шлемо: вигляд лишається чинним.
   const next = judged.state === "query" ? text : sent
   useEffect(() => {
     if (next === sent) return
