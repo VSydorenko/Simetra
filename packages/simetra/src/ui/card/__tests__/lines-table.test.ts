@@ -847,7 +847,10 @@ describe("таблиця рядків — швидкодія", () => {
     const CONTRACT = "Catalog.Contract"
     const CONTRACT_ID = "00000000-0000-4000-8000-000000000302"
     const title = catalogEntryAttribute({ name: "title", column: "title" })
-    const contracts = target(CONTRACT_ID, "Catalog", "Contract", title)
+    // Права й скоуп — щоб чужа зміна рядка дійшла до клієнта.
+    const contracts = target(CONTRACT_ID, "Catalog", "Contract", title, {
+      ...{ rights: catalogRights(), scopeKindId, scopeKindName, scopeColumn },
+    })
     contracts.attributes.push(reference("client", CLIENT_ID))
     const byClient = { attribute: "client", from: "client" }
     const o = await open({
@@ -856,7 +859,8 @@ describe("таблиця рядків — швидкодія", () => {
         clients(fake)
         NAMES.forEach((name, i) =>
           fake.insert(CONTRACT, {
-            ...{ ref: key(21 + i), title: `${name} 1`, client: key(11 + i) },
+            ...{ ref: key(21 + i), org: S, title: `${name} 1` },
+            client: key(11 + i),
           })
         )
       },
@@ -886,17 +890,26 @@ describe("таблиця рядків — швидкодія", () => {
     expect(new Set(drawn.map((name) => name.split(".")[1]))).toEqual(
       new Set(o.keys())
     )
-    const list = async (name: string) => {
-      const field = o.at(0, name)
-      act(() => field.focus())
-      await act(async () => void fireEvent.keyDown(field, { key: "ArrowDown" }))
-      await flush()
-      const names = offered().map((one) => one.textContent)
-      await act(async () => void fireEvent.keyDown(field, { key: "Escape" }))
-      return names
+    const press = (name: string, code: string) => {
+      act(() => o.at(0, name).focus())
+      return act(
+        async () => void fireEvent.keyDown(o.at(0, name), { key: code })
+      )
     }
-    expect(await list("contract")).toEqual(["Beta 1"])
-    expect(await list("own")).toEqual(["Alpha 1"])
+    const names = () => offered().map((one) => one.textContent)
+    await press("own", "ArrowDown")
+    await flush()
+    expect(names()).toEqual(["Alpha 1"])
+    await press("own", "Escape")
+    await press("contract", "ArrowDown")
+    await flush()
+    expect(names()).toEqual(["Beta 1"])
+    // Договір віддали іншому клієнтові: вигляд рядок тримає, поле — ні.
+    await act(() =>
+      o.events.foreignChange(CONTRACT, key(22), { client: key(11) })
+    )
+    await flush()
+    expect(names()).toEqual([])
   })
 
   it("набір в одній клітинці серед 200 рядків малює один рядок", async () => {
