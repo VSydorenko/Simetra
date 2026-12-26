@@ -645,6 +645,7 @@ describe("simetra/data", () => {
       // Субшляхи peer-а названо поіменно: лише ті, що є в переліку T5
       "@base-ui/react/button",
       "@base-ui/react/select",
+      "@base-ui/react/autocomplete",
       "@base-ui/react/combobox",
       "@base-ui/react/popover",
       "@base-ui/react/dialog",
