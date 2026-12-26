@@ -56,7 +56,7 @@ import {
   type MessageKey,
   type ShownRow,
 } from "simetra/ui/model"
-import { blockInput } from "../block-input"
+import { useBlockedInput } from "../block-input"
 import { useExitQuestion } from "../exit-question"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
@@ -1186,11 +1186,8 @@ export function CardScreen(props: {
   const ownRoot = useRef<HTMLDivElement | null>(null)
   const root = props.place ?? ownRoot
   useHeldLayout(root)
-  useLayoutEffect(() => {
-    // Чиста картка перехід уже відпустила: введене тепер зникло б без питання.
-    if (leaving && root.current !== null)
-      return blockInput(root.current, { follow: true })
-  }, [leaving, root])
+  // Чиста картка перехід уже відпустила: введене тепер зникло б без питання.
+  useBlockedInput(root, leaving)
   useLayoutEffect(() => {
     // Картка стала на місце форми свого запису: фокус — туди, де він був.
     if (id !== undefined && !creating) takeFocus(object, id, root.current)

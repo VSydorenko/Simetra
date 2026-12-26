@@ -91,6 +91,7 @@ async function opened(
   const openCard = vi.fn()
   const newCard = vi.fn()
   const holder = createRuntimeHolder(made.runtime)
+  let leaving = false
   const tree = (children?: ReactNode) =>
     createElement(
       MessagesProvider,
@@ -111,7 +112,7 @@ async function opened(
                 newCard: () => (options.route === false ? undefined : newCard),
                 useExitGuard: () => {},
                 leave: (proceed: () => void) => proceed(),
-                useLeaving: () => false,
+                useLeaving: () => leaving,
               },
             },
             createElement(
@@ -156,6 +157,11 @@ async function opened(
     input: () => c.querySelector<HTMLInputElement>('[role="search"] input')!,
     create: () => c.querySelector<HTMLElement>('[data-action="create"]'),
     over: (children: ReactNode) => view.rerender(tree(children)),
+    /** Сторінку покидають, або «Назад» її повернуло. */
+    leaving(next: boolean) {
+      leaving = next
+      view.rerender(tree())
+    },
   }
 }
 
@@ -304,6 +310,29 @@ describe("вікно вибору", () => {
     await settleFocus()
     act(pressEscape)
     expect(o.onClose).toHaveBeenCalledOnce()
+  })
+
+  it("сторінку покидають — список натисків не бере; «Назад» вертає живий", async () => {
+    const o = await opened({ beside: true })
+    const inert = () => o.row(1).closest("[inert]")
+    expect(inert()).toBeNull()
+    o.leaving(true)
+    expect(inert()).not.toBeNull()
+    expect(o.create()!.closest("[inert]")).not.toBeNull()
+    // Живий регіон стану й «Закрити» — поза міткою, список поза вікном теж.
+    expect(o.status().closest("[inert]")).toBeNull()
+    const outside = [...document.querySelectorAll("[inert]")].filter(
+      (one) => !o.c.contains(one) && one.querySelector("[data-row-key]")
+    )
+    expect(outside).toEqual([])
+    // `fireEvent` натискає й під `inert`: рядок мовчить і тоді.
+    act(() => void fireEvent.click(o.row(1)))
+    act(() => void fireEvent.keyDown(o.row(1), { key: "Enter" }))
+    expect(o.onPick).not.toHaveBeenCalled()
+    o.leaving(false)
+    expect(inert()).toBeNull()
+    act(() => void fireEvent.click(o.row(1)))
+    expect(o.onPick.mock.calls).toEqual([[key(1)]])
   })
 
   it("назва вікна — назва об'єкта", async () => {

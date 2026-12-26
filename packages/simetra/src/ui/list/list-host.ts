@@ -22,6 +22,7 @@ import {
   type Filter,
   type OrderBy,
 } from "simetra/model"
+import { useBlockedInput } from "../block-input"
 import {
   PageTitle,
   useTimeZone,
@@ -723,7 +724,13 @@ function ListScreen(
         : navigation.openCard(object, key),
     [navigation, object]
   )
+  // Вибране тепер зникло б разом із документом і без питання.
+  const leaving = navigation.useLeaving() && pick !== undefined
+  const root = useRef<HTMLDivElement | null>(null)
+  useBlockedInput(root, leaving)
   const pickRow = (key: string) => {
+    // Рядок міг мати фокус: до наступного кадру клавіша ще дійде.
+    if (leaving) return
     // Рядок показаного вигляду: його людина й натиснула.
     const row = latest.current.rows.find((one) => one.key === key)
     if (pick === undefined || row === undefined) return
@@ -923,6 +930,7 @@ function ListScreen(
   return createElement(
     "div",
     {
+      ref: root,
       "data-region": "list",
       "data-object": object,
       className: fillsHeight
