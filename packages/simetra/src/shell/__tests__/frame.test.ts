@@ -229,18 +229,14 @@ describe("the place and the current item", () => {
       initial: `/tasks/${key(1)}`,
       frame: (_, page) => page,
     })
-    // Повернення до вкладки перечитує кожен видимий вигляд, по частині на нього.
+    // Після розриву каналу ядро перечитує кожен видимий вигляд об'єкта.
     const views = async (made: typeof o) => {
-      const from = made.fake.requestParts.length
+      const from = made.events.viewRequests(TASK).length
       await act(async () => {
-        made.runtime.suspend()
-        made.runtime.resume()
-        await settle()
+        await made.events.channelLost(TASK)
+        await made.events.channelRejoined(TASK)
       })
-      return made.fake.requestParts
-        .slice(from)
-        .flat()
-        .filter((part) => JSON.stringify(part).includes(key(1))).length
+      return made.events.viewRequests(TASK).length - from
     }
     const shown = await views(alone)
     expect(shown).toBeGreaterThan(0)
