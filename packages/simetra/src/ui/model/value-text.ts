@@ -4,7 +4,7 @@ import {
   type CatalogEntryAttribute,
   type ZonedTime,
 } from "simetra/model"
-import { resolveText, type TextOptions } from "./text"
+import { localizedText, resolveText, type TextOptions } from "./text"
 
 /*
  * Один запис значення мовою інтерфейсу для списку, картки, рядків документа й
@@ -65,6 +65,7 @@ export type FieldKind =
   | "uuid"
   | "unsupported"
 
+/** The {@link FieldKind} of an attribute: an array and a pair have none of their own. */
 export function fieldKind(a: ValueAttribute): FieldKind {
   // Масив і пара — до типу: масив `String` не текстове поле.
   if (a.array === true || a.pair !== undefined) return "unsupported"
@@ -95,8 +96,8 @@ export function fieldKind(a: ValueAttribute): FieldKind {
 }
 
 /**
- * Місцевий час моменту; `undefined` — значення не є моментом. Такий текст
- * тримає чернетка після відмови поля, і його показують як є.
+ * The local time of a moment in `zone`; `undefined` — the value is not a
+ * moment. A draft holds such a text after a refusal, and it is shown as it is.
  */
 export function zonedTimeOf(
   value: unknown,
@@ -115,7 +116,7 @@ export function zonedTimeOf(
   }
 }
 
-/** `гг:хх[:сс[.f]]` без нульового хвоста: секунди й частки — лише ненульові. */
+/** A local time without its zero tail: seconds and their fraction only when not zero. */
 export function shortClock(local: string): string {
   const [clock = "", fraction = ""] = local.split(".")
   const digits = fraction.replace(/0+$/, "")
@@ -224,12 +225,7 @@ export function valueText(
       }
       case "enum": {
         const known = attribute.enumValues?.find((v) => v.name === value)
-        const title = known?.title
-        return (
-          (options.locale === "uk" ? title?.uk : undefined) ??
-          title?.en ??
-          String(value)
-        )
+        return localizedText(known?.title, options) ?? String(value)
       }
       default:
         return String(value)
