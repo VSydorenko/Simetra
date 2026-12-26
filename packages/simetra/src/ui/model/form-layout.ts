@@ -7,7 +7,16 @@ import type {
 
 /** What the card draws, in order; every name is a logical one. */
 export type FormNode =
-  | { readonly type: "field"; readonly name: string }
+  | {
+      /** Fields that stand together; one element of the screen. */
+      readonly type: "fields"
+      /**
+       * The place of the first of them in the form, hidden fields counted: a
+       * field that appears later neither moves nor renames the others.
+       */
+      readonly id: string
+      readonly names: readonly string[]
+    }
   | {
       readonly type: "group"
       readonly id: string
@@ -105,7 +114,7 @@ export function formLayout(
     children: readonly CatalogFormElement[],
     title?: LocalizedString
   ): FormNode[] => {
-    const nodes = children.flatMap(nodesOf)
+    const nodes = nodesOf(children)
     return nodes.length === 0
       ? []
       : [
@@ -117,12 +126,36 @@ export function formLayout(
           },
         ]
   }
-  const nodesOf = (element: CatalogFormElement): FormNode[] => {
-    switch (element.type) {
-      case "field":
-        return attributes
+  // Межі смуги полів — з оголошення, до відсіву: поле, якого новий запис ще не
+  // показує, інакше поділило б її після збереження, і набране в ній зникло б.
+  const nodesOf = (elements: readonly CatalogFormElement[]): FormNode[] => {
+    const nodes: FormNode[] = []
+    let run: { id: string; names: string[] } | undefined
+    const close = () => {
+      if (run !== undefined && run.names.length > 0)
+        nodes.push({ type: "fields", ...run })
+      run = undefined
+    }
+    elements.filter(isDrawn).forEach((element, index) => {
+      if (element.type !== "field") {
+        close()
+        nodes.push(...sectionOf(element))
+        return
+      }
+      run ??= { id: String(index), names: [] }
+      run.names.push(
+        ...attributes
           .filter(({ id, name }) => id === element.attribute && shows(name))
-          .map(({ name }) => ({ type: "field", name }))
+          .map(({ name }) => name)
+      )
+    })
+    close()
+    return nodes
+  }
+  const sectionOf = (
+    element: Exclude<CatalogFormElement, { type: "field" }>
+  ): FormNode[] => {
+    switch (element.type) {
       case "group":
         return group(element.id, element.children)
       case "tabs":
@@ -142,9 +175,11 @@ export function formLayout(
   if (form === undefined)
     return {
       main: [
-        ...attributes
-          .filter(({ name }) => shows(name))
-          .map(({ name }): FormNode => ({ type: "field", name })),
+        {
+          type: "fields",
+          id: "0",
+          names: attributes.map(({ name }) => name).filter(shows),
+        },
         ...tabularSections.map(({ name }): FormNode => ({
           type: "table",
           section: name,
@@ -159,27 +194,26 @@ export function formLayout(
     arrangement === "auto"
       ? elements.filter(isSection).length > threshold
       : arrangement !== "stream"
-  const main: FormNode[] = []
+  const main: CatalogFormElement[] = []
   const tabs: FormTab[] = []
   for (const element of elements) {
     // Вкладки назвав сам застосунок: розміщення вирішує лише про решту.
     if (element.type === "tabs") {
       for (const { id, title, children } of element.children) {
-        const nodes = children.flatMap(nodesOf)
+        const nodes = nodesOf(children)
         if (nodes.length > 0) tabs.push({ id, name: { title }, nodes })
       }
       continue
     }
-    const nodes = nodesOf(element)
-    const [first] = nodes
     // Розділ без назви вкладкою не стає: її не було б як підписати.
-    if (byTabs && element.type === "table" && first?.type === "table")
+    const [first] = byTabs && element.type === "table" ? table(element) : []
+    if (first?.type === "table")
       tabs.push({
-        id: element.section,
+        id: (element as Table).section,
         name: { section: first.section },
-        nodes,
+        nodes: [first],
       })
-    else main.push(...nodes)
+    else main.push(element)
   }
-  return { main, tabs }
+  return { main: nodesOf(main), tabs }
 }

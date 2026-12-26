@@ -73,6 +73,7 @@ import { QuestionDialog } from "./question-dialog"
 import { leftTab, takeFocus } from "./focus-handover"
 import {
   FormBody,
+  firstTab,
   MAIN_TAB,
   placesOf,
   useFormLayout,
@@ -987,9 +988,10 @@ function cardActs(
 
 /**
  * The standard card of an object (P4-D spec §5.2): the title of the object with
- * the presentation of the row, the header fields in catalog order with the card
- * draft, and every tabular section read-only. The fields stand in two columns
- * in a wide container. Leaving it with unsaved work asks the user. A `hidden` card shows no value
+ * the name of the record and its states, then the declared form of the object —
+ * its fields, groups, tabular sections and tabs — over the card draft; without
+ * a declared form, every field and section in catalog order. The fields stand
+ * in two columns in a wide container. Leaving it with unsaved work asks the user. A `hidden` card shows no value
  * of the row or the draft; a purged or `removed` one drops the draft. Another
  * runtime, object or key is another card with a clean draft. Needs
  * `CatalogProvider`, `NavigationProvider`, `DataRuntimeProvider` and the
@@ -1076,6 +1078,11 @@ export function CardScreen(props: {
   const places = useMemo(() => placesOf(layout), [layout])
   const { open, setOpen, show } = useOpenTab(leftTab(object, id))
   const registers = useMovementRegisters(object)
+  // «Основного» новий запис може ще не мати: тоді відкрито першу вкладку, і вона
+  // лишається відкритою, коли після збереження воно з'явиться.
+  const first = firstTab(layout)
+  if (open === MAIN_TAB && first !== undefined && first !== MAIN_TAB)
+    setOpen(first)
   const question = useExitQuestion({
     atRisk: form.atRisk,
     closed: () => card.now().purged,
@@ -1152,6 +1159,9 @@ export function CardScreen(props: {
       )
     )
       mark(place.tab, "card.tabRefused")
+    // Смуга про завелику таблицю мовчить: причину каже сама таблиця.
+    if (lines === undefined && isTooLarge(card.error, section))
+      mark(place.tab, "card.tabUnread")
   }
   for (const { type, name, tab } of places)
     if (

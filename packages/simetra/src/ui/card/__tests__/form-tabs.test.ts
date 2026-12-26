@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement } from "react"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 import { writerOf, type DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import type {
@@ -9,6 +9,7 @@ import type {
   CatalogForm,
   CatalogFormElement,
   ClientCatalog,
+  SourceAdapter,
 } from "simetra/model"
 import { en } from "simetra/ui/model"
 import { failedWrite } from "../../../data/__tests__/support"
@@ -21,7 +22,10 @@ import {
   settle,
   task,
 } from "../../../data/store/__tests__/core-support"
-import { createFakeSource } from "../../../data/store/testing/fake-source"
+import {
+  createFakeSource,
+  type FakeSource,
+} from "../../../data/store/testing/fake-source"
 import {
   createTestRuntime,
   testCatalog,
@@ -31,10 +35,19 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
+import { CommandFailure } from "../../../model/runtime"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
 import { CardHost } from "../card-host"
 import { leaveFocus } from "../focus-handover"
+import {
+  LOST,
+  click,
+  opened as openedNew,
+  save as saveNew,
+  type as typeNew,
+  type Opened as OpenedNew,
+} from "./new-card.support"
 
 /*
  * Картка за оголошеною формою: «Основне» (title), «More» (rank, client, notes)
@@ -114,13 +127,19 @@ afterEach(() => {
 })
 const flush = () => act(async () => void (await settle()))
 
-async function opened(elements = FORM.elements) {
+async function opened(
+  elements = FORM.elements,
+  /** Сервер не віддає рядків ТЧ: їх забагато. */
+  tooLarge = false
+) {
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   fake.insert(CLIENT, { ref: key(1), title: "Alpha" })
   seed(fake, 1, 1)
+  fake.setLines(TASK, K, "lines", [{ ref: key(11), lineNumber: 1, qty: 1 }])
   const { runtime, wire } = createTestRuntime({
     fake,
     catalog: testCatalog(objects),
+    ...(tooLarge ? { adapter: withoutLines } : {}),
   })
   runtimes.push(runtime)
   const catalog = {
@@ -180,6 +199,28 @@ async function opened(elements = FORM.elements) {
       ),
   }
 }
+/** Читання ТЧ сервер відхиляє за розміром. */
+const withoutLines = (fake: FakeSource): SourceAdapter => ({
+  capabilities: fake.adapter.capabilities,
+  async read(items) {
+    const answer = await fake.adapter.read(items)
+    return {
+      ...answer,
+      items: answer.items.map((item, i) =>
+        "tabularSection" in (items[i]!.query as object)
+          ? {
+              ok: false as const,
+              error: {
+                code: "command.invalid" as const,
+                reason: "tabular-too-large",
+                ...{ path: "lines", pathKind: "attribute" as const },
+              },
+            }
+          : item
+      ),
+    }
+  },
+})
 const REFUSED = en["card.tabRefused"]
 const UNDECIDED = en["card.tabUndecided"]
 
@@ -303,4 +344,121 @@ it("картка збереженого нового запису відкрив
   form.remove()
   const o = await opened()
   expect(o.open()).toBe("More")
+})
+
+it("недописане в рядку на закритій вкладці позначає її", async () => {
+  const o = await opened()
+  o.go("lines")
+  o.type("qty", "5x")
+  o.go("Main")
+  expect(o.tab("lines").textContent).toBe(`lines, ${REFUSED}`)
+})
+
+it("відмова в рядках лишається позначкою, коли людина пішла з вкладки", async () => {
+  const o = await opened()
+  o.type("title", "mine")
+  o.refuse("lines")
+  await o.save()
+  o.go("Main")
+  expect(o.tab("lines").textContent).toBe(`lines, ${REFUSED}`)
+})
+
+it("рядки, що чекають вибору боку, позначають вкладку", async () => {
+  const o = await opened()
+  o.go("lines")
+  o.type("qty", "5")
+  o.go("Main")
+  o.fake.setLines(TASK, K, "lines", [{ ref: key(11), lineNumber: 1, qty: 9 }])
+  o.fake.edit(TASK, K, { title: "theirs" })
+  await o.save()
+  expect(o.c.querySelector('[data-draft="conflict"]')).not.toBeNull()
+  expect(o.tab("lines").textContent).toBe(`lines, ${UNDECIDED}`)
+})
+
+it("завелику таблицю на закритій вкладці видно з позначки", async () => {
+  const o = await opened(undefined, true)
+  expect(o.tab("lines").textContent).toBe(`lines, ${en["card.tabUnread"]}`)
+})
+
+/** Поле, якого новий запис ще не показує: створення його не пише. */
+const serial = catalogEntryAttribute({
+  ...{ id: uuid(322), name: "serial", column: "serial", ...plain },
+  ...{ insert: false, update: false },
+})
+const withSerial = { attributes: [...task.attributes, serial] }
+const tabNamed = (name: string) =>
+  screen.queryByRole("tab", { name: new RegExp(`^${name}`) })
+const text: CatalogFormElement = {
+  type: "text",
+  id: uuid(403),
+  text: { en: "Note" },
+  ...own,
+}
+const onMore = (attribute: string): CatalogFormElement => ({
+  ...(more as Extract<CatalogFormElement, { type: "tabs" }>),
+  children: [
+    {
+      type: "tab",
+      id: uuid(402),
+      title: { en: "More" },
+      children: [field(attribute)],
+      ...own,
+    },
+  ],
+})
+
+it("поле, що з'явилось після збереження, не монтує наново решти", async () => {
+  const o = await openedNew({
+    entry: withSerial,
+    form: [field(serial.id!), text, field(uuid(111))],
+  })
+  const title = o.input("title")
+  typeNew(o, "title", "mine")
+  await saveNew(o)
+  expect(o.c.querySelector('[data-field-slot="serial"]')).not.toBeNull()
+  expect(o.input("title")).toBe(title)
+})
+
+it("«Основне», що з'явилось після збереження, не забирає відкритої вкладки", async () => {
+  const o = await openedNew({
+    entry: withSerial,
+    form: [field(serial.id!), onMore(uuid(111))],
+  })
+  expect(tabNamed("Main")).toBeNull()
+  typeNew(o, "title", "mine")
+  await saveNew(o)
+  expect(tabNamed("Main")).not.toBeNull()
+  expect(tabNamed("More")!.getAttribute("aria-selected")).toBe("true")
+})
+
+/** `title` пише лише створення, а рядок знайдено після другої спроби. */
+async function leftOut(): Promise<OpenedNew> {
+  const o = await openedNew({
+    entry: {
+      attributes: task.attributes.map((a) =>
+        a.name === "title" ? { ...a, update: false } : a
+      ),
+    },
+    form: [field(uuid(114)), onMore(uuid(111))],
+  })
+  typeNew(o, "title", "A")
+  let late = async () => {}
+  vi.spyOn(o.fake.server, "run").mockImplementationOnce(async (request) => {
+    late = async () => void (await o.run(request))
+    throw new CommandFailure(LOST)
+  })
+  await saveNew(o)
+  await late()
+  typeNew(o, "title", "B")
+  await saveNew(o)
+  click(o, "action.transfer")
+  await flush()
+  return o
+}
+
+it("поле, якого не записано після перенесення, позначає вкладку", async () => {
+  const o = await leftOut()
+  act(() => void fireEvent.click(tabNamed("Main")!))
+  expect(o.c.querySelector('[data-left-out="title"]')).not.toBeNull()
+  expect(tabNamed("More")!.textContent).toBe(`More, ${UNDECIDED}`)
 })

@@ -80,8 +80,8 @@ const slot: CatalogFormElement = {
 // Коротко: поле — ім'я, таблиця — [ім'я:колонки], група — (назва: вміст).
 const say = (node: FormNode): string => {
   switch (node.type) {
-    case "field":
-      return node.name
+    case "fields":
+      return node.names.join(" ")
     case "table":
       return `[${node.section}:${node.columns?.join(",") ?? "*"}]`
     case "text":
@@ -206,6 +206,20 @@ it("сховане поле не лишає порожньої групи й в�
     (name) => name !== "c"
   )
   expect(said(without)).toEqual({ main: "a", tabs: ["Rest = b"] })
+})
+
+it("смуга полів має той самий ключ, хоч частину їх сховано", () => {
+  const form = {
+    arrangement: "stream",
+    threshold: 4,
+    elements: [c, text(50), a, group(30, c), b],
+  } as const
+  const runs = (shows: (name: string) => boolean) =>
+    formLayout(entry, { ...form, elements: [...form.elements] }, shows)
+      .main.filter((node) => node.type === "fields")
+      .map(({ id, names }) => `${id}: ${names.join(" ")}`)
+  expect(runs((name) => name !== "c")).toEqual(["2: a", "4: b"])
+  expect(runs(() => true)).toEqual(["0: c", "2: a", "4: b"])
 })
 
 it("без форми — поля й таблиці в порядку каталогу", () => {

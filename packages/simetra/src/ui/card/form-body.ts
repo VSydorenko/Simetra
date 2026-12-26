@@ -43,8 +43,8 @@ export function placesOf({ main, tabs }: FormLayout): readonly FormPlace[] {
   const inside = (tab: string, nodes: readonly FormNode[]): FormPlace[] =>
     nodes.flatMap((node): FormPlace[] => {
       switch (node.type) {
-        case "field":
-          return [{ type: "field", name: node.name, tab }]
+        case "fields":
+          return node.names.map((name) => ({ type: "field", name, tab }))
         case "table":
           return [{ type: "section", name: node.section, tab }]
         case "group":
@@ -58,6 +58,10 @@ export function placesOf({ main, tabs }: FormLayout): readonly FormPlace[] {
     ...tabs.flatMap(({ id, nodes }) => inside(id, nodes)),
   ]
 }
+
+/** The first tab this card has; `undefined` — it has nothing to show. */
+export const firstTab = ({ main, tabs }: FormLayout): string | undefined =>
+  main.length > 0 ? MAIN_TAB : tabs[0]?.id
 
 interface Drawing {
   /** The words of an element of the form, by its id. */
@@ -101,47 +105,31 @@ function Group(props: {
   )
 }
 
-/** The nodes one after another; fields that stand together share one grid. */
+/** The nodes one after another. */
 function Nodes(props: {
   nodes: readonly FormNode[]
   drawing: Drawing
   alone?: boolean
 }): ReactElement {
   const { nodes, drawing, alone = false } = props
-  const parts: ReactElement[] = []
-  let run: ReactElement[] = []
-  let runs = 0
-  const flush = () => {
-    if (run.length === 0) return
-    parts.push(
-      createElement(
-        "div",
-        { key: `fields:${runs++}`, className: "simetra-card__fields" },
-        run
-      )
-    )
-    run = []
-  }
-  for (const node of nodes) {
-    if (node.type === "field") {
-      run.push(drawing.field(node.name))
-      continue
-    }
-    flush()
-    if (node.type === "table") {
-      const table = drawing.table(node.section, node.columns, alone)
-      if (table !== null) parts.push(table)
-    } else if (node.type === "text")
-      parts.push(
-        createElement(
+  const parts = nodes.map((node) => {
+    switch (node.type) {
+      case "fields":
+        return createElement(
+          "div",
+          { key: `fields:${node.id}`, className: "simetra-card__fields" },
+          node.names.map(drawing.field)
+        )
+      case "table":
+        return drawing.table(node.section, node.columns, alone)
+      case "text":
+        return createElement(
           "p",
           { key: node.id, className: "simetra-card__text" },
           drawing.text(node.id, node.text)
         )
-      )
-    else
-      parts.push(
-        createElement(
+      case "group":
+        return createElement(
           Group,
           {
             key: node.id,
@@ -149,9 +137,8 @@ function Nodes(props: {
           },
           createElement(Nodes, { nodes: node.nodes, drawing })
         )
-      )
-  }
-  flush()
+    }
+  })
   return createElement(Fragment, null, parts)
 }
 
