@@ -49,6 +49,7 @@ import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
 import { SelectedScopeProvider } from "../../selected-scope"
+import { DeviceSettingsProvider } from "../../settings/device-settings"
 import { CardHost } from "../card-host"
 import { CREATE_RIGHTS } from "./new-card.support"
 
@@ -123,6 +124,7 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   scrolledTo.length = 0
+  localStorage.clear()
   for (const runtime of runtimes.splice(0)) runtime.dispose()
 })
 // jsdom розкладки й прокрутки не має, а рядки малює віртуалізатор.
@@ -154,7 +156,8 @@ const rightsOf = (...can: [string, string][]) =>
 async function opened(
   elements: CatalogFormElement[],
   rights = rightsOf(["note", S], ["plan", S]),
-  before?: (fake: FakeSource) => void
+  before?: (fake: FakeSource) => void,
+  id = K
 ) {
   const objects = [
     ...OBJECTS.map((o) => ({ ...o, rights: CREATE_RIGHTS })),
@@ -219,7 +222,11 @@ async function opened(
             createElement(
               DataRuntimeProvider,
               { holder: createRuntimeHolder(runtime) },
-              createElement(CardHost, { object: TASK, id: K })
+              createElement(
+                DeviceSettingsProvider,
+                null,
+                createElement(CardHost, { object: TASK, id })
+              )
             )
           )
         )
@@ -505,4 +512,71 @@ it("область рядків — за вмістом і лише частин
   await o.find("nothing")
   const still = o.panel().querySelector<HTMLElement>(".simetra-list__still")!
   expect([still.style.height, still.style.minHeight]).toEqual(["", height(3)])
+})
+
+it("картка пам'ятає вкладку свого запису; «Основне» її забуває", async () => {
+  const elements = [TITLE, NOTES, list(602, plan, 521)]
+  const again = (id = K) => {
+    cleanup()
+    return opened(elements, undefined, undefined, id)
+  }
+  const first = await opened(elements)
+  await first.go("Notes")
+  expect((await again()).active()).toBe("Notes")
+  // Інший запис того самого об'єкта — своя пам'ять.
+  expect((await again(key(2))).active()).toBe(en["card.main"])
+  const back = await again()
+  expect(back.titles()).toEqual(["alpha", "beta"])
+  await back.go(en["card.main"])
+  expect((await again()).active()).toBe(en["card.main"])
+})
+
+it("запам'ятованої вкладки вже немає — відкрито першу", async () => {
+  const o = await opened([TITLE, NOTES, list(602, plan, 521)])
+  await o.go("Notes")
+  cleanup()
+  // Форма змінилась.
+  const other = await opened([TITLE, list(602, plan, 521)])
+  expect(other.active()).toBe(en["card.main"])
+  cleanup()
+  // Право забрано.
+  const denied = await opened(
+    [TITLE, NOTES, list(602, plan, 521)],
+    rightsOf(["plan", S])
+  )
+  expect(denied.active()).toBe(en["card.main"])
+})
+
+it("доки права читаються, запам'ятована вкладка чекає: рядків не читає, іншої не відкриває", async () => {
+  const elements = [TITLE, NOTES, list(602, plan, 521)]
+  await (await opened(elements)).go("Notes")
+  cleanup()
+  // Знімка прав немає, а картку вже прочитано: сервер відмовляє саме в ньому.
+  const fail = (fake: FakeSource) =>
+    void (fake.rightsError = { code: "command.unavailable" })
+  vi.useFakeTimers()
+  const answered = async (o: Opened) => {
+    for (let i = 0; i < 50; i++)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+        await settle()
+      })
+    expect(o.runtime.can("read", NOTE, { scope: S })).toBe("server-decides")
+  }
+  const o = await opened(elements, undefined, fail)
+  expect(o.tabs()).toEqual([en["card.main"], "Notes"])
+  expect(o.active()).toBe("Notes")
+  expect(o.panel().querySelector('[data-loading="related"]')).not.toBeNull()
+  expect(readsOf(o.fake, NOTE)).toEqual([])
+  await answered(o)
+  expect(o.active()).toBe("Notes")
+  expect(o.panel().querySelector('[data-loading="related"]')).toBeNull()
+  expect(readsOf(o.fake, NOTE)).not.toEqual([])
+
+  cleanup()
+  const chosen = await opened(elements, undefined, fail)
+  await chosen.go(en["card.main"])
+  await answered(chosen)
+  expect(chosen.tabs()).toEqual([en["card.main"], "Notes", "Plans"])
+  expect(chosen.active()).toBe(en["card.main"])
 })

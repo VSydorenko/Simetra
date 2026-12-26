@@ -114,7 +114,22 @@ export function useDeviceSetting<K extends DeviceSettingKey>(
         "Render DeviceSettingsProvider of simetra/ui below DataRuntimeProvider and around AppFrame. (ui.device-settings-missing)"
     )
   }
-  const { store, first } = port
+  return useSettingOf(port, key)
+}
+
+const NO_PORT: Port = { store: undefined, first: INITIAL_SETTINGS }
+
+/**
+ * {@link useDeviceSetting} for a host an application may render without the
+ * provider: there it remembers nothing. Not exported from `simetra/ui`.
+ */
+export const useKeptSetting = <K extends DeviceSettingKey>(key: K) =>
+  useSettingOf(useContext(PortContext) ?? NO_PORT, key)
+
+function useSettingOf<K extends DeviceSettingKey>(
+  { store, first }: Port,
+  key: K
+): readonly [DeviceSettings[K], (next: Change<DeviceSettings[K]>) => void] {
   const { initial, scoped } = formOf(key)
   const selected = useSelectedScope()
   const part = scoped === true ? scopePart(selected) : undefined

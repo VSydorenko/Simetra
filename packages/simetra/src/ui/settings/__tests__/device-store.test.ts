@@ -212,3 +212,27 @@ describe("the copy for the server", () => {
     ).toEqual({ theme: "system", density: "compact", menuCollapsed: false })
   })
 })
+
+it("the tabs of cards: only a record with a tab is taken, once, up to the limit", () => {
+  const one = (key: unknown, tab: unknown) => ({
+    object: "Catalog.A",
+    key,
+    tab,
+  })
+  const value = [
+    one("1", "main"),
+    one("1", "lines"),
+    one("2", 5),
+    one(3, "lines"),
+    { ...one("4", "lines"), extra: true },
+    ...Array.from({ length: 30 }, (_, n) => one(`x${n}`, "lines")),
+  ]
+  localStorage.setItem(
+    `simetra:cardTabs:${A}`,
+    JSON.stringify({ format: 1, value })
+  )
+  const kept = createDeviceStore(window, A).read("cardTabs")
+  expect(kept).toHaveLength(20)
+  expect(kept.slice(0, 2)).toEqual([one("1", "main"), one("4", "lines")])
+  expect(createDeviceStore(window, B).read("cardTabs")).toEqual([])
+})
