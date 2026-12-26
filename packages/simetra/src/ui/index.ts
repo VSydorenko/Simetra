@@ -42,6 +42,7 @@ export {
   type ExitBy,
   type ExitGuard,
   type NavigationAdapter,
+  type ProceedExit,
 } from "./navigation"
 export {
   useExitQuestion,

@@ -99,7 +99,7 @@ export function RootLayout({
   // Рамка кличе його, коли кожна картка з правкою вже відпустила людину
   async function onSignOut() {
     const result = await signOut(scope)
-    if (result.ok) void router.navigate({ to: "/login", replace: true })
+    if (result.ok) scope.toLogin()
     return result
   }
   return (

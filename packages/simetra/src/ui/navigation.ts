@@ -8,6 +8,15 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
  */
 export type ExitBy = "link" | "history"
 
+/**
+ * Repeats a stopped move, at most once. Call it without an argument when the
+ * user agreed to leave: whatever the screen still holds may go. `"saved"` —
+ * the screen repeats the move by itself, because nothing is at risk any more:
+ * nobody agreed to lose an edit made after that, so an exit of
+ * {@link NavigationAdapter.leave} asks this guard again.
+ */
+export type ProceedExit = (why?: "saved") => void
+
 /** A mounted host's answer to a move away from its record. */
 export interface ExitGuard {
   /**
@@ -17,7 +26,7 @@ export interface ExitGuard {
    * past every guard; an exit of {@link NavigationAdapter.leave} asks the
    * others again.
    */
-  inApp(proceed: () => void, by: ExitBy): "leave" | "stay"
+  inApp(proceed: ProceedExit, by: ExitBy): "leave" | "stay"
   /** Whether the browser should ask before the tab closes or reloads. */
   unload(): boolean
 }

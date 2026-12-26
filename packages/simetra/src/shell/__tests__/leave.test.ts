@@ -194,6 +194,38 @@ describe("NavigationAdapter.leave", () => {
     expect(proceed).toHaveBeenCalledTimes(1)
   })
 
+  it("a guard of your own that lets the tab close without a question still releases the exit by its answer", async () => {
+    let answer = () => {}
+    const guard: ExitGuard = {
+      inApp: (proceed) => {
+        answer = proceed
+        return "stay"
+      },
+      unload: () => false,
+    }
+    const { app, holder } = harness()
+    const { router, navigation, element } = memoryRouter({
+      app,
+      data: holder,
+      initial: "/",
+      routes: (root) => [
+        route(root, "/", {
+          component: () => {
+            useNavigation().useExitGuard(guard)
+            return null
+          },
+        }),
+      ],
+    })
+    await router.load()
+    render(element)
+    const proceed = vi.fn()
+    navigation.leave(proceed)
+    expect(proceed).not.toHaveBeenCalled()
+    answer()
+    expect(proceed).toHaveBeenCalledTimes(1)
+  })
+
   it("a screen that is gone is not asked; one opened later is", async () => {
     const o = await screens("a")
     o.risk("a", "unsaved")

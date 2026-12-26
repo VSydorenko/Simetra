@@ -30,6 +30,18 @@ describe("getRouter", () => {
     )
   })
 
+  it("the move to the login after the session asks no guard: there is nothing left to save", () => {
+    const router = getRouter()
+    // Роутер у цьому середовищі серверний і нікуди не йде: видно лише прохання
+    const navigate = vi.spyOn(router, "navigate").mockResolvedValue()
+    router.options.context.host.toLogin()
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({
+      to: "/login",
+      replace: true,
+      ignoreBlocker: true,
+    })
+  })
+
   it("starts with no data in the context (an anonymous request stays so)", () => {
     expect(getRouter().options.context.data).toBeNull()
   })

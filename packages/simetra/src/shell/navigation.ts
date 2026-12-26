@@ -1,6 +1,6 @@
 import type { AnyRouter, RouterHistory } from "@tanstack/react-router"
 import { useEffect } from "react"
-import type { ExitGuard, NavigationAdapter } from "simetra/ui"
+import type { ExitGuard, NavigationAdapter, ProceedExit } from "simetra/ui"
 
 type RouteLike = {
   fullPath: string
@@ -172,12 +172,12 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
         if (latest !== exit) return
         // Щоразу всіх: доки один екран зберігав, у чистому могла з'явитися
         // правка. Хто вже відпустив цей вихід, того вдруге не питаємо, інакше
-        // два екрани з правками питали б по колу. Відпустив той, у кого є що
-        // втратити: після власного збереження згоди на втрату ніхто не давав.
+        // два екрани з правками питали б по колу. Після власного збереження
+        // (`saved`) згоди на втрату ніхто не давав: той екран питаємо знову.
         for (const guard of guards) {
           if (released.has(guard)) continue
-          const resume = () => {
-            if (guard.unload()) released.add(guard)
+          const resume: ProceedExit = (why) => {
+            if (why !== "saved") released.add(guard)
             ask()
           }
           if (guard.inApp(resume, "link") === "stay") return

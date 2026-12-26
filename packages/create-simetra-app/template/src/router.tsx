@@ -93,7 +93,14 @@ interface Dehydrated {
  */
 export function getRouter() {
   const scope = createHostScope({
-    toLogin: () => void router.navigate({ to: "/login", replace: true }),
+    // Сесії вже немає, зберегти нічого не можна: сторож лише тримав би людину
+    // на закритому екрані
+    toLogin: () =>
+      void router.navigate({
+        to: "/login",
+        replace: true,
+        ignoreBlocker: true,
+      }),
     onResponseEnd: (action) => {
       // Без `serverSsr` закрити рантайм запиту нічим: це збій, а не пропуск
       if (router.serverSsr === undefined) {

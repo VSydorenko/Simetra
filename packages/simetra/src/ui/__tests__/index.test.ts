@@ -61,6 +61,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "PageTitle",
     "PeriodPicker",
     "PeriodPickerProps",
+    "ProceedExit",
     "RefusalText",
     "ResultCell",
     "ResultColumn",

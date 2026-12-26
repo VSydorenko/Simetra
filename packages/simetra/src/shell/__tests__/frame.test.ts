@@ -10,6 +10,11 @@ import {
   task,
 } from "../../data/store/__tests__/core-support"
 import { stubDialog } from "../../ui/__tests__/dialog-stub"
+import {
+  NavigationProvider,
+  useNavigation,
+  type NavigationAdapter,
+} from "simetra/ui"
 import { SUBJECT } from "../../data/__tests__/support"
 import { AppFrame } from "../frame/app-frame"
 import { FrameBar } from "../frame/bar"
@@ -374,8 +379,9 @@ describe("AppFrame", () => {
   // Клавіатуру, вигляд і порядок Tab на телефоні судить e2e; тут — лише те,
   // чого з браузера не видно відразу: що стає недоступним і чи вертається.
   describe("the open menu", () => {
-    const opened = async () => {
+    const opened = async (initial = "/") => {
       const o = await framed({
+        initial,
         frame: (frame, page) =>
           createElement(
             Fragment,
@@ -392,6 +398,14 @@ describe("AppFrame", () => {
       o.one("[data-region=frame-menu]")!.dataset.state
     const inert = (o: Framed, selector: string) =>
       o.one(selector)!.closest("[inert]") !== null
+
+    it("takes the focus to the item of the page, to the first one on a page out of the menu", async () => {
+      await opened("/companies")
+      expect(document.activeElement?.textContent).toBe("Companies")
+      cleanup()
+      await opened("/own")
+      expect(document.activeElement?.textContent).toBe("Home")
+    })
 
     it("takes the focus; the page is inert, but not the live regions, the notice and the button", async () => {
       const o = await opened()
@@ -455,7 +469,37 @@ function AppFrameWithLive(props: {
   )
 }
 
+/** Адаптер застосунку, написаний до появи `leave`. */
+function WithoutLeave(props: { children: ReactElement }) {
+  const adapter = { ...useNavigation(), leave: undefined }
+  return createElement(
+    NavigationProvider,
+    { adapter: adapter as unknown as NavigationAdapter },
+    props.children
+  )
+}
+
 describe("the frame in parts", () => {
+  it("an adapter of your own without leave is refused before the first press of «Sign out»", async () => {
+    vi.spyOn(console, "error").mockReturnValue()
+    vi.spyOn(console, "warn").mockReturnValue()
+    const o = await framed({
+      frame: (frame) =>
+        createElement(
+          WithoutLeave,
+          null,
+          createElement(FrameMenu, {
+            frame,
+            onSignOut: () => Promise.resolve({ ok: true }),
+          })
+        ),
+    }).catch((error: unknown) => error)
+    const shown = o instanceof Error ? o.message : (o as Framed).container
+    expect(typeof shown === "string" ? shown : shown.textContent).toContain(
+      "(shell.navigation-leave-missing)"
+    )
+  })
+
   it("the parts without AppFrame: one menu, one bar, the same sections at home", async () => {
     const o = await framed({
       frame: (frame, page) =>

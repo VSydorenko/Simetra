@@ -149,9 +149,10 @@ function useFocusInside(
     if (open) {
       // Повторний ефект StrictMode бачить уже фокус у меню.
       opener.current ??= document.activeElement
-      element
-        .querySelector<HTMLElement>("a[aria-current], a")
-        ?.focus({ preventScroll: true })
+      const link =
+        element.querySelector<HTMLElement>("a[aria-current]") ??
+        element.querySelector<HTMLElement>("a")
+      link?.focus({ preventScroll: true })
       return inertOutside(element)
     }
     // Не в прибиранні ефекту: там React після зміни DOM ставить фокус назад.
@@ -213,6 +214,15 @@ function UserRow(props: Pick<FrameMenuProps, "user" | "onSignOut">) {
   const { user, onSignOut } = props
   const { message } = useTexts()
   const { leave } = useNavigation()
+  // Тип цього не пустить, а адаптер, зібраний раніше, мовчав би до натиску.
+  if (typeof leave !== "function") {
+    throw new TypeError(
+      "FrameMenu: the navigation adapter has no leave. " +
+        "Sign-out asks every screen with unsaved edits first, and only the adapter knows them. " +
+        "Use routerNavigation of simetra/shell, or add leave(proceed) to your NavigationAdapter: ask each guard of useExitGuard and call proceed when none objects. " +
+        "(shell.navigation-leave-missing)"
+    )
+  }
   const runtime = useDataRuntime()
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<{ code: string | undefined }>()
