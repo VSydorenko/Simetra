@@ -62,6 +62,11 @@ test("a product opens in a window over the list, keeps the input and survives F5
 
     // Сторінку прокручено: вікно відкривається й закривається, а вона стоїть
     await expect(row).toBeVisible()
+    // Список сам заповнює екран, тож довшою сторінку робить те, що застосунок
+    // поставив під ним
+    await page.evaluate(() => {
+      document.body.style.paddingBottom = "600px"
+    })
     // Лише сторінка й лише настільки, щоб рядок лишився на виду: інакше перед
     // натиском її прокрутив би сам Playwright
     await page.evaluate(() => window.scrollTo(0, 80))
