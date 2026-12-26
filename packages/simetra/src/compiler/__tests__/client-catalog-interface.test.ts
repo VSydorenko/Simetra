@@ -665,6 +665,10 @@ function tampered(sentinels: Sentinels): {
             "saveMode",
             "load",
             "role",
+            // Поля пошуку запису: логічні імена й режим. Фізична колонка
+            // пошуку реквізиту стоїть під `search` і лишається сторожем.
+            "fields",
+            "mode",
             // Логічне ім'я реквізиту представлення й id цілі
             "attribute",
             "object",
