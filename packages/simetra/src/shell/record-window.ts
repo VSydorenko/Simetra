@@ -28,6 +28,9 @@ import {
   type RecordOver,
 } from "./navigation"
 
+/** The open panel of a record: not modal, so it holds no conversation. */
+export const RECORD_PANEL = '[data-view="panel"]'
+
 /** Where the press of a list row opens the record. */
 export function openModeOf(press: {
   /** The gesture asks for the page. */

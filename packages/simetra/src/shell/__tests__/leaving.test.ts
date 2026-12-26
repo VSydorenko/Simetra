@@ -26,7 +26,13 @@ import {
 import { answer as pressAnswer } from "../../ui/__tests__/dialog.support"
 import type { AppFrameProps } from "../frame/app-frame"
 import type { SignOutResult } from "../frame/menu"
-import { OBJECTS_WITH_RIGHTS, TASK, framed } from "./frame.support"
+import {
+  OBJECTS_WITH_RIGHTS,
+  TASK,
+  besidePanel,
+  framed,
+  panelTitle,
+} from "./frame.support"
 import { harness, memoryRouter, route } from "./support"
 
 /*
@@ -485,4 +491,30 @@ describe("sign-out", () => {
       expect(o.one(".simetra-frame-menu__refusal")!.textContent).not.toBe("")
     }
   )
+
+  it("a record panel takes no input either, and a refusal returns it with the edit", async () => {
+    let done: (result: SignOutResult) => void = () => {}
+    const o = await framed({
+      initial: "/beside",
+      more: (root) => [besidePanel(root)],
+      props: { onSignOut: () => new Promise((resolve) => (done = resolve)) },
+    })
+    const step = (run: () => unknown) =>
+      act(async () => {
+        run()
+        await settle()
+      })
+    await step(() =>
+      fireEvent.change(panelTitle(), { target: { value: "mine" } })
+    )
+    await step(() => fireEvent.click(o.one("[data-action=user-menu]")!))
+    await step(() =>
+      fireEvent.click(document.querySelector("[data-do=sign-out]")!)
+    )
+    await step(() => pressAnswer("Leave"))
+    expect(blocked(panelTitle())).toBe(true)
+    await step(() => done({ ok: false, code: "command.forbidden" }))
+    expect(blocked(panelTitle())).toBe(false)
+    expect(panelTitle().value).toBe("mine")
+  })
 })

@@ -7,12 +7,13 @@ import type {
   CatalogSubsystem,
   ClientCatalog,
 } from "simetra/model"
-import type { SelectedScope } from "simetra/ui"
+import { CardWindow, type SelectedScope } from "simetra/ui"
 import { catalogRights } from "../../model/runtime/__tests__/entries"
 import {
   ORG,
   S,
   TASK,
+  key,
   org,
   settle,
   task,
@@ -197,5 +198,22 @@ export async function framed(
       }),
   }
 }
+
+/** A page with the first task open in a panel beside it. */
+export const besidePanel = (root: AnyRoute) =>
+  route(root, "/beside", {
+    component: () =>
+      createElement(CardWindow, {
+        object: TASK,
+        id: key(1),
+        view: "panel",
+        onClose: () => {},
+        onOpenPage: () => {},
+      }),
+  })
+export const panelTitle = () =>
+  document.querySelector<HTMLInputElement>(
+    '[role="dialog"] input[data-field="title"]'
+  )!
 
 export { ORG, TASK }
