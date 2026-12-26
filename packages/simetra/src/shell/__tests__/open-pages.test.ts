@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement, Fragment, useState, type ReactElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SelectedScopeProvider } from "simetra/ui"
+import { SUBJECT } from "../../data/__tests__/support"
 import { S, key, settle } from "../../data/store/__tests__/core-support"
 import {
   answer as pressAnswer,
@@ -142,12 +143,83 @@ const field = (o: Framed) =>
 const edit = (o: Framed, value: string) =>
   step(() => fireEvent.change(field(o), { target: { value } }))
 
-describe("the unsaved mark", () => {
-  const marked = (o: Framed) =>
-    o
-      .all("[data-region=frame-open] a:has([data-unsaved])")
-      .map((link) => link.dataset.key)
+const marked = (o: Framed) =>
+  o
+    .all("[data-region=frame-open] a:has([data-unsaved])")
+    .map((link) => link.dataset.key)
+/** Збережене минулого разу, як його тримає пристрій. */
+const keep = (name: "openPages" | "recentRecords", value: object[]) =>
+  localStorage.setItem(
+    `simetra:${name}:${SUBJECT}:${JSON.stringify([["org", S]])}`,
+    JSON.stringify({ format: 1, value })
+  )
+const kept = (...keys: string[]) =>
+  keys.map((one, n) => ({ object: TASK, key: one, used: n + 1 }))
 
+describe("what the device kept", () => {
+  it("an object the application no longer has and a broken key are not there; the rest works", async () => {
+    const records = [
+      { object: "Catalog.Gone", key: key(1), used: 1 },
+      ...kept("\ud800", key(1)),
+    ]
+    keep("openPages", records)
+    keep("recentRecords", records)
+    const o = await start("/")
+    expect([open(o), recent(o)]).toEqual([["t1"], ["t1"]])
+  })
+
+  it("a garbage address beside a kept record of the object: its name stays, and the page says why it has none", async () => {
+    keep("openPages", kept(key(1)))
+    const o = await start("/tasks/not-a-key")
+    // Такого ключа сервер не читає взагалі; запису з добрим ключем просто немає.
+    expect(open(o)).toEqual(["t1", "The name could not be read"])
+    await o.go(card(999))
+    expect(open(o)).toEqual(["t1", "Unavailable"])
+    const shared = o.events
+      .viewRequests(TASK)
+      .map(({ query }) => JSON.stringify(query))
+      .filter((text) => text.includes(key(1)))
+    expect(shared.length).toBeGreaterThan(0)
+    expect(shared.join()).not.toContain("not-a-key")
+  })
+
+  it("the page on the screen has the name of its card while the others are read", async () => {
+    keep("openPages", kept(key(1), key(2)))
+    const o = await framed({
+      initial: card(1),
+      frame: both,
+      before: (made) =>
+        void (made.fake.hold = ({ query }) =>
+          JSON.stringify(query ?? "").includes(key(2))),
+    })
+    expect(open(o)).toEqual(["t1", "Loading…"])
+  })
+
+  it("a name that could not be read stays with a way out", async () => {
+    keep("recentRecords", kept(key(1)))
+    const o = await framed({
+      initial: "/",
+      frame: both,
+      before: (made) => void (made.fake.hold = () => true),
+    })
+    await act(async () => {
+      while (o.fake.pending.length > 0) {
+        o.fake.take().fail("command.unavailable")
+        await settle()
+      }
+    })
+    expect(recent(o)).toEqual(["The name could not be read"])
+    await step(() =>
+      fireEvent.click(
+        o.one("[data-region=recent] [data-action=remove-record]")!
+      )
+    )
+    expect(recent(o)).toEqual([])
+    expect(stored().join()).not.toContain(key(1))
+  })
+})
+
+describe("the unsaved mark", () => {
   it("stands on the page with an edit and goes with the edit or the page", async () => {
     const o = await start(card(1))
     await o.go(card(2))
@@ -173,7 +245,61 @@ describe("the unsaved mark", () => {
   })
 })
 
+describe("a slow move after «Leave»", () => {
+  it("the mark stays on the page being left; closing the new one asks nothing more", async () => {
+    const o = await start(card(1))
+    await o.go(card(2))
+    await edit(o, "mine")
+    o.fake.hold = () => true
+    await step(() => void o.router.navigate({ to: `/companies/${S}` }))
+    await step(() => pressAnswer("Leave"))
+    expect(o.router.state.status).toBe("pending")
+    expect(marked(o)).toEqual([key(2)])
+    const row = `[data-region="frame-open"] li:has([data-key="${S}"])`
+    await step(() =>
+      fireEvent.click(o.one(`${row} [data-action="remove-record"]`)!)
+    )
+    expect(askedQuestion()).toBeNull()
+    expect(o.one(row)).toBeNull()
+    expect(o.router.state.location.pathname).toBe(card(2))
+  })
+})
+
 describe("closing", () => {
+  it("returns to the list the record was opened from", async () => {
+    const o = await start("/my-tasks?q=x")
+    await step(() => o.navigation.openCard(TASK, key(1), { page: true }))
+    await step(() => o.navigation.openCard(TASK, key(2), { page: true }))
+    await step(() => fireEvent.click(close(o, 2)))
+    expect(o.router.state.location.pathname).toBe(card(1))
+    await step(() => fireEvent.click(close(o, 1)))
+    expect(o.router.state.location.href).toBe("/my-tasks?q=x")
+  })
+
+  it("the focus goes to the next row, then to the menu", async () => {
+    const o = await start(card(1))
+    await o.go(card(2))
+    await o.go("/")
+    const press = (n: number) =>
+      step(() => {
+        close(o, n).focus()
+        fireEvent.click(close(o, n))
+      })
+    await press(1)
+    expect((document.activeElement as HTMLElement).dataset.key).toBe(key(2))
+    await press(2)
+    expect((document.activeElement as HTMLElement).dataset.home).toBe("")
+  })
+
+  it("a press on the page already shown closes the menu of a phone", async () => {
+    const o = await start(card(1))
+    await step(() => fireEvent.click(o.one("[data-action=menu]")!))
+    const menu = o.one("[data-region=frame-menu]")!
+    expect(menu.dataset.state).toBe("open")
+    await step(() => fireEvent.click(o.one("[data-region=frame-open] a")!))
+    expect(menu.dataset.state).toBe("closed")
+  })
+
   it("the page on the screen with an edit: one question; «Stay» keeps both, «Leave» goes to the neighbour", async () => {
     const o = await start(card(1))
     await o.go(card(2))

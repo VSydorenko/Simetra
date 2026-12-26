@@ -488,6 +488,18 @@ test("the open pages and the recent records outlive a reload; the page with an e
     )
     await field.fill("never saved")
     await expect(rows.nth(1).locator("[data-unsaved]")).toBeVisible()
+    // І в згорнутому меню: там лишаються самі іконки
+    const collapse = page.locator('[data-action="collapse-menu"]')
+    await collapse.click()
+    const mark = await rows.nth(1).locator("[data-unsaved]").boundingBox()
+    expect(mark!.width).toBeGreaterThan(4)
+    expect(
+      await rows
+        .nth(1)
+        .locator("[data-unsaved]")
+        .evaluate((node) => getComputedStyle(node).clipPath)
+    ).toBe("none")
+    await collapse.click()
     await rows.nth(1).hover()
     await region.locator('[data-action="remove-record"]').nth(1).click()
     const question = page.getByRole("alertdialog")

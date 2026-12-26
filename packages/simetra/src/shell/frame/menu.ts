@@ -162,7 +162,7 @@ export function FrameMenu(props: FrameMenuProps): ReactElement {
           })
         )
       ),
-      createElement(OpenPages, { frame }),
+      createElement(OpenPages, { frame, onPick: onClose }),
       createElement(UserRow, props)
     )
   )

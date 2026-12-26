@@ -61,8 +61,20 @@ const oneOf =
 
 // Довше жодне ім'я чи ключ не буває, а сміття не росте разом зі сховищем.
 const TEXT_MAX = 200
-const isText = (value: unknown): value is string =>
-  typeof value === "string" && value !== "" && value.length <= TEXT_MAX
+const isText = (value: unknown): value is string => {
+  if (typeof value !== "string" || value === "" || value.length > TEXT_MAX)
+    return false
+  try {
+    // Непарний сурогат адреси не дає, а кидає вже під час показу.
+    encodeURIComponent(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Черга росте на одиницю за відкриття; більшої чесна вкладка не напише.
+const USED_MAX = 1e12
 
 /** Перелік записів: лише названі поля, без повторів, не довший за межу. */
 const recordsBy =
@@ -106,7 +118,9 @@ const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
     initial: NO_RECORDS,
     scoped: true,
     judge: recordsBy((ref, { used }) =>
-      Number.isSafeInteger(used) ? { ...ref, used: used as number } : undefined
+      Number.isSafeInteger(used) && (used as number) < USED_MAX
+        ? { ...ref, used: used as number }
+        : undefined
     ),
   },
   recentRecords: {

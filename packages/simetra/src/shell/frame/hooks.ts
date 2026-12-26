@@ -14,6 +14,7 @@ import {
   useNavigation,
   useObjectScope,
   useTexts,
+  type RecordTitle,
 } from "simetra/ui"
 import { findRoute } from "../navigation"
 import type { Frame, FrameObject, FrameSubsystem } from "./define"
@@ -192,6 +193,10 @@ const subsystemTitle = (
 ) =>
   title(`catalog.Subsystem.${subsystem.name}`, subsystem.title, subsystem.name)
 
+/** Текст назви, коли її прочитано. */
+export const titleText = (title: RecordTitle | undefined) =>
+  title?.state === "named" ? title.text : undefined
+
 /** Where the user is or is going to, for a bar of your own. */
 export interface Place {
   /** The kind of the page; `undefined` — a page of the application itself. */
@@ -226,7 +231,7 @@ export function usePlace(frame: Frame): Place {
   )
   const entry = object === undefined ? undefined : frame.objects.get(object)
   const to = object && findRoute(router, "simetraList", object)?.fullPath
-  const record = useCardTitle(object, key)
+  const record = titleText(useCardTitle(object, key))
   return {
     page,
     record,

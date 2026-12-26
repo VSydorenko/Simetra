@@ -15,9 +15,9 @@ import {
   useUnsaved,
   type RecordTitle,
 } from "simetra/ui"
-import { findRoute, recordOver } from "../navigation"
+import { findRoute, listBehind, recordOver } from "../navigation"
 import type { Frame } from "./define"
-import { hrefOf, usePage } from "./hooks"
+import { hrefOf, titleText, usePage } from "./hooks"
 import {
   isSame,
   neighbour,
@@ -106,8 +106,10 @@ function useRecords(frame: Frame) {
   return { router, navigation, known, itemOf, setOpenPages, setRecent }
 }
 
+type ShownRecord = RecordRef & { page: boolean }
+
 /** Показаний запис: сторінка картки чи вікно над своїм списком. */
-function useShownRecord(): (RecordRef & { page: boolean }) | undefined {
+function useShownRecord(): ShownRecord | undefined {
   const found = useRouterState({
     select: ({ matches, location, resolvedLocation }) => {
       // Показана сторінка, а не та, куди йдуть: перехід ще можуть скасувати.
@@ -142,14 +144,16 @@ function useShownRecord(): (RecordRef & { page: boolean }) | undefined {
  */
 function useVisits(
   frame: Frame,
+  shown: ShownRecord | undefined,
   { setOpenPages, setRecent }: ReturnType<typeof useRecords>
 ) {
   const subject = useDataRuntime()?.subject
-  const shown = useShownRecord()
   const known = shown !== undefined && frame.objects.has(shown.object)
-  const title = useCardTitle(
-    known ? shown.object : undefined,
-    known ? shown.key : undefined
+  const title = titleText(
+    useCardTitle(
+      known ? shown.object : undefined,
+      known ? shown.key : undefined
+    )
   )
   const last = useRef<string>(undefined)
   useEffect(() => {
@@ -176,7 +180,8 @@ function useVisits(
 export function useOpenPages(frame: Frame): readonly OpenPageItem[] {
   const records = useRecords(frame)
   const { router, navigation, known, itemOf, setOpenPages } = records
-  useVisits(frame, records)
+  const shown = useShownRecord()
+  useVisits(frame, shown, records)
   const unsaved = useUnsaved()
   const { page, object, key } = usePage()
   const active =
@@ -186,49 +191,65 @@ export function useOpenPages(frame: Frame): readonly OpenPageItem[] {
     frame.objects.has(object)
       ? { object, key }
       : undefined
-  // Назва активної — з вигляду картки: у спільному читанні її ще може не бути.
-  const activeTitle = useCardTitle(active?.object, active?.key)
+  // Картка читає свій запис сама: у спільному читанні його може ще не бути, а
+  // на перезавантаженій сторінці воно приходить пізніше.
+  const ownTitle = useCardTitle(active?.object, active?.key)
+  // Людина вже пішла зі старої сторінки, а нова ще вантажиться.
+  const moving =
+    active !== undefined &&
+    !(shown?.page === true && isSame(shown, active)) &&
+    shown !== undefined
   const pages = shownPages(known.open, active)
   return pages.map((record) => {
     const isActive = active !== undefined && isSame(record, active)
     const item = itemOf(record)
     const remove = () => setOpenPages((now) => without(now, record))
+    const close = () => {
+      closeInto(router, record, neighbour(pages, record))
+      remove()
+    }
     return {
       ...item,
       title:
-        isActive && !known.open.includes(record as never)
-          ? activeTitle === undefined
-            ? { state: "reading" }
-            : { state: "named", text: activeTitle }
+        isActive && ownTitle !== undefined && item.title.state !== "denied"
+          ? ownTitle
           : item.title,
       active: isActive,
-      unsaved: isActive && unsaved,
-      remove: isActive
-        ? () =>
-            navigation.leave(() => {
-              // Сторожі вже відпустили: вдруге не питаємо.
-              void router.navigate({
-                ...afterClosing(router, record, neighbour(pages, record)),
-                ignoreBlocker: true,
-              } as never)
-              remove()
-            })
-        : remove,
+      // Правки — на показаній сторінці, а не на тій, куди йдуть.
+      unsaved: unsaved && shown?.page === true && isSame(record, shown),
+      remove: !isActive
+        ? remove
+        : // Про сторінку, з якої вже йдуть, людина відповіла: вдруге не питаємо.
+          moving
+          ? close
+          : () => navigation.leave(close),
     }
   })
 }
 
-/** Куди йти з закритої сторінки: сусідня, список об'єкта, головна. */
-function afterClosing(
+/**
+ * Перехід із закритої сторінки: сусідня, список, як його залишено, головна.
+ * Сторожі вже відпустили, тож блокувальник повз.
+ */
+function closeInto(
   router: AnyRouter,
   { object }: RecordRef,
   next: RecordRef | undefined
-) {
-  return (
-    (next && cardAddress(router, next)) ?? {
-      to: findRoute(router, "simetraList", object)?.fullPath ?? "/",
-    }
-  )
+): void {
+  const past = { ignoreBlocker: true }
+  const address = next && cardAddress(router, next)
+  if (address !== undefined) {
+    const state = listBehind(router, next!.object)
+    void router.navigate({ ...address, state, ...past } as never)
+    return
+  }
+  const behind = listBehind(router, object).simetraList
+  if (behind !== undefined) {
+    router.history.push(behind.href, undefined, past)
+    return
+  }
+  const to = findRoute(router, "simetraList", object)?.fullPath ?? "/"
+  void router.navigate({ to, ...past } as never)
 }
 
 /**

@@ -2641,19 +2641,30 @@
   .simetra-frame-recent__items {
     margin: 0;
     padding: 0;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-xl);
+    background: var(--color-surface);
     list-style: none;
   }
 
   .simetra-frame-recent__items > li {
     display: flex;
     align-items: center;
-    border-bottom: 1px solid var(--color-line);
+  }
+
+  .simetra-frame-recent__items > li + li {
+    border-top: 1px solid var(--color-line);
   }
 
   .simetra-frame-recent__items .simetra-frame-item {
     flex: 1;
     min-width: 0;
     height: var(--spacing-row);
+    padding-inline: calc(var(--spacing) * 3);
+  }
+
+  .simetra-frame-recent__items .simetra-frame-item > svg {
+    color: var(--color-text);
   }
 
   .simetra-frame-item__text {
@@ -2759,12 +2770,18 @@
         padding-inline: 0;
       }
 
+      & .simetra-frame-item__unsaved {
+        position: absolute;
+        top: var(--spacing);
+        inset-inline-end: calc(var(--spacing) * 2);
+      }
+
       & .simetra-frame-item__remove {
         display: none;
       }
 
       & .simetra-frame-menu__name,
-      & .simetra-frame-item > span,
+      & .simetra-frame-item > span:not(.simetra-frame-item__unsaved),
       & .simetra-frame-section__title,
       & .simetra-frame-section__name {
         position: absolute;

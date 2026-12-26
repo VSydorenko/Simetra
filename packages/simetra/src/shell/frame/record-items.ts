@@ -3,6 +3,8 @@ import {
   createElement,
   Fragment,
   useId,
+  useLayoutEffect,
+  useRef,
   useSyncExternalStore,
   type MouseEvent,
   type ReactElement,
@@ -95,19 +97,26 @@ function RemoveButton(props: { label: string; onClick: () => void }) {
 }
 
 /** Розділ «Відкриті» внизу меню; без відкритих сторінок його немає. */
-export function OpenPages({ frame }: { frame: Frame }): ReactElement | null {
+export function OpenPages(props: {
+  frame: Frame
+  /** Рядок натиснуто: висувне меню закривається, також на показаній сторінці. */
+  onPick?: (() => void) | undefined
+}): ReactElement | null {
+  const { frame, onPick } = props
   const pages = useOpenPages(frame)
+  const { root, rowProps } = useKeptFocus(pages)
   const { message } = useTexts()
   const textOf = useTitleText()
   const id = useId()
   if (pages.length === 0) return null
-  const row = (item: OpenPageItem) => {
+  const row = (item: OpenPageItem, at: number) => {
     const text = textOf(item.title)
     return createElement(
       "li",
       {
         key: `${item.object} ${item.key}`,
         className: "simetra-frame-open__item",
+        ...rowProps(at),
       },
       createElement(RecordLink, {
         item,
@@ -127,6 +136,9 @@ export function OpenPages({ frame }: { frame: Frame }): ReactElement | null {
       className: "simetra-frame-open",
       "aria-labelledby": id,
       "data-region": "frame-open",
+      onClick: (event: MouseEvent) => {
+        if ((event.target as Element).closest("a") !== null) onPick?.()
+      },
     },
     createElement(
       "p",
@@ -135,10 +147,38 @@ export function OpenPages({ frame }: { frame: Frame }): ReactElement | null {
     ),
     createElement(
       "ul",
-      { className: "simetra-frame-section__items" },
+      { ref: root, className: "simetra-frame-section__items" },
       pages.map(row)
     )
   )
+}
+
+/**
+ * Фокус рядка, що зник, переходить на сусідній, а без нього — на поточний пункт
+ * меню: на `body` людина з клавіатурою почала б сторінку спочатку.
+ */
+function useKeptFocus(items: readonly RecordItem[]) {
+  const root = useRef<HTMLUListElement>(null)
+  const had = useRef<{ id: string; at: number }>(undefined)
+  const ids = items.map(({ object, key }) => `${object} ${key}`)
+  useLayoutEffect(() => {
+    const last = had.current
+    if (last === undefined || ids.includes(last.id)) return
+    had.current = undefined
+    if (document.activeElement !== document.body) return
+    const links = root.current?.querySelectorAll<HTMLElement>("li > a") ?? []
+    const next =
+      links[Math.min(last.at, links.length - 1)] ??
+      document.querySelector<HTMLElement>(
+        ".simetra-frame-menu__sections a[aria-current], .simetra-frame-menu__sections a"
+      )
+    next?.focus({ preventScroll: true })
+  })
+  const rowProps = (at: number) => ({
+    onFocus: () => void (had.current = { id: ids[at]!, at }),
+    onBlur: () => void (had.current = undefined),
+  })
+  return { root, rowProps }
 }
 
 const never = () => () => {}
@@ -149,6 +189,7 @@ const never = () => () => {}
  */
 export function RecentRecords({ frame }: { frame: Frame }): ReactElement {
   const records = useRecentRecords(frame)
+  const { root, rowProps } = useKeptFocus(records)
   const { message } = useTexts()
   const textOf = useTitleText()
   const id = useId()
@@ -178,12 +219,12 @@ export function RecentRecords({ frame }: { frame: Frame }): ReactElement {
         )
       : createElement(
           "ul",
-          { className: "simetra-frame-recent__items" },
-          records.map((item) => {
+          { ref: root, className: "simetra-frame-recent__items" },
+          records.map((item, at) => {
             const text = textOf(item.title)
             return createElement(
               "li",
-              { key: `${item.object} ${item.key}` },
+              { key: `${item.object} ${item.key}`, ...rowProps(at) },
               createElement(RecordLink, { item, text, over: item.objectTitle }),
               item.title.state === "unreadable"
                 ? createElement(RemoveButton, {
