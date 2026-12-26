@@ -209,10 +209,10 @@ describe("VirtualList", () => {
   })
 
   // Спека якості клієнта §5.3: після гідратації — жодної мутації рядків.
-  it("hydration keeps the rows of the server in an area lower than its viewport", () => {
+  it("an area lower than the drawn height keeps the rows of the server; a client mount has the same", () => {
     const ui = createElement(
       VirtualList,
-      props(makeRows(100), { serverHeight: 1200 })
+      props(makeRows(100), { drawnHeight: 1200 })
     )
     const host = document.createElement("div")
     host.innerHTML = renderToString(ui)
@@ -228,10 +228,7 @@ describe("VirtualList", () => {
       root = hydrateRoot(host, ui)
     })
     expect(keys()).toEqual(fromServer)
-    act(() => {
-      fireEvent.scroll(host.querySelector<HTMLElement>("[data-scroll]")!)
-    })
-    expect(keys().length).toBeLessThan(fromServer.length)
+    expect(slotKeys(render(ui).container)).toEqual(fromServer)
     act(() => root.unmount())
     host.remove()
   })

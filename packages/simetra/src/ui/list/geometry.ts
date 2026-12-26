@@ -19,7 +19,7 @@ export const TABLE_HEAD_HEIGHT = 34
 export const LIST_HEIGHT = 600
 
 /**
- * How high an area the server draws rows for when the list is the page, px: the
+ * The least height the rows are drawn for when the list is the page, px: the
  * server does not know the window, and a full HD one is higher than
  * {@link LIST_HEIGHT}.
  */

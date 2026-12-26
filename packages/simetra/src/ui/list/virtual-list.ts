@@ -64,11 +64,10 @@ export interface VirtualListProps<Row extends VirtualListRow = RowView> {
    */
   height: number
   /**
-   * The viewport the server draws rows for, px; by default `height`. A host
-   * whose CSS stretches the area gives a larger one, so a tall window has its
-   * rows in the first frame.
+   * The least height the rows are drawn for, px. A host whose CSS stretches the
+   * area gives it, so a tall window has its rows in the first frame.
    */
-  serverHeight?: number
+  drawnHeight?: number
   /** A CSS length the scroll area is never taller than: few rows leave no gap. */
   maxHeight?: string
 }
@@ -184,25 +183,23 @@ function Scroller<Row extends VirtualListRow>(
     },
     [rowHeights]
   )
-  // Рядки, які намалював сервер, гідратований список не прибирає: область,
-  // нижча за `serverHeight`, інакше вилучила б їх одразу після заміру.
-  const served = useRef<number | undefined>(undefined)
+  // Найменший діапазон — один для сервера, гідратації й клієнтського монтажу:
+  // замір нижчої області рядків не прибирає, і повернення до списку показує той
+  // самий склад, що й перший вхід.
+  const drawnHeight = props.drawnHeight ?? 0
   const rangeExtractor = useCallback(
-    (range: Range) => {
-      served.current ??= range.endIndex
-      return defaultRangeExtractor(
-        active
-          ? range
-          : {
-              ...range,
-              endIndex: Math.min(
-                Math.max(range.endIndex, served.current),
-                range.count - 1
-              ),
-            }
-      )
-    },
-    [active]
+    (range: Range) =>
+      defaultRangeExtractor({
+        ...range,
+        endIndex: Math.min(
+          Math.max(
+            range.endIndex,
+            range.startIndex + Math.ceil(drawnHeight / rowHeight) - 1
+          ),
+          range.count - 1
+        ),
+      }),
+    [drawnHeight, rowHeight]
   )
   const startAt = props.startAt
   const initial =
@@ -218,10 +215,7 @@ function Scroller<Row extends VirtualListRow>(
     useFlushSync: true,
     // SSR і перший клієнтський рендер: той самий прямокутник — той самий
     // діапазон рядків, без зміни DOM після гідратації.
-    initialRect: {
-      width: 1000,
-      height: hydrating ? (props.serverHeight ?? height) : height,
-    },
+    initialRect: { width: 1000, height },
     initialOffset: initial,
     // Нижчі рядки коротшають вміст, і браузер біля кінця сам обрізає прокрутку,
     // а її подія йде раніше за спостерігач розміру. Тож висота звіряється до

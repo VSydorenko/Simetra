@@ -424,7 +424,7 @@ test("reduced motion drops the press scale", async ({ app, browser }) => {
   }
 })
 
-test("a band does not move the rows of a wide list and takes its own row on a phone", async ({
+test("a band moves nothing under the title of a wide list and takes its own row on a phone", async ({
   app,
   browser,
 }) => {
@@ -432,13 +432,13 @@ test("a band does not move the rows of a wide list and takes its own row on a ph
   try {
     await open(app, page, "/countries")
     const band = page.locator('[data-region=panel] [data-tone="danger"]')
-    // Верх рядків на телефоні й на широкому екрані. Прокрутка завжди одна —
+    // Верх рядка відбору на телефоні й на широкому екрані. Прокрутка завжди одна —
     // у списку: сторінка не вища за вікно.
     const tops = async () => {
       const seen: number[] = []
       for (const viewport of [PHONE, DESKTOP]) {
         await page.setViewportSize(viewport)
-        seen.push((await page.getByRole("grid").boundingBox())!.y)
+        seen.push((await page.locator("[data-region=filter]").boundingBox())!.y)
         expect(
           await page.evaluate(
             () => document.documentElement.scrollHeight - window.innerHeight

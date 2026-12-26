@@ -785,7 +785,7 @@ function ListScreen(
             setVisibleRange: onRange,
             rowState: (row: RowView) => row.state,
             height: LIST_HEIGHT,
-            serverHeight: props.page ? PAGE_LIST_HEIGHT : undefined,
+            drawnHeight: props.page ? PAGE_LIST_HEIGHT : undefined,
             header,
             contentWidth,
             renderRow: (row: RowView, index: number) =>
