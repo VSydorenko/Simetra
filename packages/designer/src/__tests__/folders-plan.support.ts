@@ -73,8 +73,12 @@ export async function beforeFolders(
         isObjectOrigin(table.origin)
     )
     if (contract === undefined) return table
-    const held = new Set(contract.attributes.map((a) => a.check))
-    const required = contract.attributes.filter((a) => a.requiredForItem)
+    const held = new Set(
+      contract.attributes.flatMap((a) => [a.check, a.requiredCheck])
+    )
+    const required = contract.attributes.filter(
+      (a) => a.requiredCheck !== undefined
+    )
     const columns = new Set(required.flatMap((a) => a.columns))
     return {
       ...table,
@@ -86,7 +90,7 @@ export async function beforeFolders(
         ...required
           .filter((a) =>
             table.checks
-              .find((c) => c.name === a.check)!
+              .find((c) => c.name === a.requiredCheck)!
               .expression.includes("!~")
           )
           .map((a) => ({

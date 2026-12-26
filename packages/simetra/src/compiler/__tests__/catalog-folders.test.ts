@@ -102,24 +102,29 @@ describe("own attributes of a catalog with folders", () => {
   it("are held by one CHECK each, and the columns are nullable", async () => {
     const model = await compiled("FoldersAndItems")
     expect(checksOf(model)).toEqual({
+      // Умову групи має кожен реквізит, обов'язковий — ще й умову елемента
       item_memo_folder: "NOT is_folder OR memo IS NULL",
       item_party_type_check: "party_type IN ('buyer', 'seller')",
       item_party_type_folder:
         "NOT is_folder OR (party_type IS NULL AND party_id IS NULL)",
+      item_r_body_folder: "NOT is_folder OR r_body IS NULL",
       item_r_body_required:
-        "CASE WHEN is_folder THEN r_body IS NULL ELSE r_body IS NOT NULL AND r_body !~ '^\\s*$' END",
+        "is_folder OR (r_body IS NOT NULL AND r_body !~ '^\\s*$')",
+      item_r_note_folder: "NOT is_folder OR r_note IS NULL",
       item_r_note_required:
-        "CASE WHEN is_folder THEN r_note IS NULL ELSE r_note IS NOT NULL AND r_note !~ '^\\s*$' END",
+        "is_folder OR (r_note IS NOT NULL AND r_note !~ '^\\s*$')",
       item_r_party_type_check: "r_party_type IN ('buyer', 'seller')",
+      item_r_party_type_folder:
+        "NOT is_folder OR (r_party_type IS NULL AND r_party_id IS NULL)",
       item_r_party_type_required:
-        "CASE WHEN is_folder THEN r_party_type IS NULL AND r_party_id IS NULL ELSE r_party_type IS NOT NULL AND r_party_id IS NOT NULL END",
+        "is_folder OR (r_party_type IS NOT NULL AND r_party_id IS NOT NULL)",
       item_r_qty_bounds: "r_qty >= 0",
-      item_r_qty_required:
-        "CASE WHEN is_folder THEN r_qty IS NULL ELSE r_qty IS NOT NULL END",
-      item_r_rate_required:
-        "CASE WHEN is_folder THEN r_rate IS NULL ELSE r_rate IS NOT NULL END",
-      item_r_tags_required:
-        "CASE WHEN is_folder THEN r_tags IS NULL ELSE r_tags IS NOT NULL END",
+      item_r_qty_folder: "NOT is_folder OR r_qty IS NULL",
+      item_r_qty_required: "is_folder OR r_qty IS NOT NULL",
+      item_r_rate_folder: "NOT is_folder OR r_rate IS NULL",
+      item_r_rate_required: "is_folder OR r_rate IS NOT NULL",
+      item_r_tags_folder: "NOT is_folder OR r_tags IS NULL",
+      item_r_tags_required: "is_folder OR r_tags IS NOT NULL",
       item_state_check: "state IN ('open')",
       item_state_folder: "NOT is_folder OR state IS NULL",
     })
@@ -180,16 +185,17 @@ describe("own attributes of a catalog with folders", () => {
         },
       ],
     })
-    expect(
-      contract!.attributes.map((a) => [a.columns, a.requiredForItem, a.check])
-    ).toContainEqual([
+    const held = contract!.attributes.map((a) => [
+      a.columns,
+      a.check,
+      a.requiredCheck,
+    ])
+    expect(held).toContainEqual([
       ["r_party_type", "r_party_id"],
-      true,
+      "item_r_party_type_folder",
       "item_r_party_type_required",
     ])
-    expect(
-      contract!.attributes.map((a) => [a.columns, a.requiredForItem, a.check])
-    ).toContainEqual([["memo"], false, "item_memo_folder"])
+    expect(held).toContainEqual([["memo"], "item_memo_folder", undefined])
   })
 
   it("a row rule does not judge a folder and keeps the columns it reads", async () => {
@@ -210,7 +216,7 @@ describe("own attributes of a catalog with folders", () => {
   })
 })
 
-describe("requiredForItem", () => {
+describe("requiredForItem and notNullForItem", () => {
   /** `Ticket` ядра команд: лише об'єкт з командами є в каталозі рантайму. */
   const ticketIn = async (hierarchyType: "FoldersAndItems" | "ItemsOnly") => {
     const layer = commandCoreLayer()
@@ -237,31 +243,35 @@ describe("requiredForItem", () => {
         (o) => o.name === "Ticket"
       )!
       const own = new Set(attributes.map((a) => a.name))
-      const marked = (key: "required" | "notNull" | "requiredForItem") =>
-        all.filter((a) => own.has(a.name) && a[key]).map((a) => a.name)
+      const marked = (
+        key: "required" | "notNull" | "requiredForItem" | "notNullForItem"
+      ) => all.filter((a) => own.has(a.name) && a[key]).map((a) => a.name)
       return {
         required: marked("required"),
         notNull: marked("notNull"),
         requiredForItem: marked("requiredForItem"),
+        notNullForItem: marked("notNullForItem"),
       }
     })
   }
 
-  // `rate` має типове значення: команда може його не давати, як і в `required`
-  it("replaces required in the runtime and the client catalog", async () => {
+  // `rate` має типове значення: команда може його не давати, але очистити — ні
+  it("replace required and notNull in the runtime and the client catalog", async () => {
     const facts = {
       required: [],
       notNull: [],
       requiredForItem: ["subject", "externalKey"],
+      notNullForItem: ["subject", "externalKey", "rate"],
     }
     expect(await ticketIn("FoldersAndItems")).toEqual([facts, facts])
   })
 
-  it("is absent without folders", async () => {
+  it("are absent without folders", async () => {
     const facts = {
       required: ["subject", "externalKey"],
       notNull: ["subject", "externalKey", "rate"],
       requiredForItem: [],
+      notNullForItem: [],
     }
     expect(await ticketIn("ItemsOnly")).toEqual([facts, facts])
   })

@@ -213,7 +213,7 @@ export function backfillTargets(p: BackfillInput): BackfillTarget[] {
   ]
 }
 
-/** `CHECK` власного реквізиту довідника з групами на наявній таблиці. */
+/** Один `CHECK` власного реквізиту довідника з групами на наявній таблиці. */
 interface FolderSite {
   table: CatalogTable
   /** Ім'я обмеження: за ним — дія, перед якою стоять кроки. */
@@ -294,49 +294,20 @@ function folderSites(p: BackfillInput): FolderSite[] {
       p.promotion?.tables.has(tableKey(at.schema, at.name)) === true
     const liveFolder = liveOf(folder)?.name
     return contract.attributes.flatMap((attribute): FolderSite[] => {
-      if (!p.actions.some((a) => producesConstraint(a, at, attribute.check)))
-        return []
+      const placed = (check: string | undefined): check is string =>
+        check !== undefined &&
+        p.actions.some((a) => producesConstraint(a, at, check))
+      const { check: folderRule, requiredCheck } = attribute
       const columns = attribute.columns.map((name) => ({
         name,
         live: liveOf(name),
         desired: wanted?.columns.find((c) => c.name === name),
+        // Нова колонка, чий default дістають і наявні рядки
+        filled:
+          liveOf(name) === undefined &&
+          p.actions.some((a) => addsFilled(statements(a, p.parse), at, name)),
       }))
-      // Прийняту таблицю звіряє доказ збереження, тож план її не заповнює
-      const fills = columns.flatMap(({ name, live, desired }) =>
-        attribute.requiredForItem &&
-        !promoted &&
-        live !== undefined &&
-        fillable(desired)
-          ? [
-              {
-                table: at,
-                column: name,
-                count: "itemNulls" as const,
-                folder: liveFolder,
-              },
-            ]
-          : []
-      )
-      const added = columns
-        .filter(({ live }) => live === undefined)
-        .map(({ name }) => ({
-          name,
-          filled: p.actions.some((a) =>
-            addsFilled(statements(a, p.parse), at, name)
-          ),
-        }))
-      const clears = added.flatMap(({ name, filled }) =>
-        filled && liveFolder !== undefined
-          ? [
-              {
-                table: at,
-                column: name,
-                count: "folders" as const,
-                folder: liveFolder,
-              },
-            ]
-          : []
-      )
+      const isNew = columns.every((c) => c.live === undefined)
       const countable =
         !written(folder) &&
         columns.every(
@@ -344,39 +315,40 @@ function folderSites(p: BackfillInput): FolderSite[] {
             live === undefined ||
             (live.type === desired?.type && !written(name))
         )
-      const checks: FolderSite["checks"] = []
-      if (countable) {
-        const expression = checkExpression(wanted, attribute.check)
-        const folderColumn: FolderColumn =
-          liveFolder === undefined
-            ? { name: folder, value: "false" }
-            : { name: folder, from: liveFolder }
-        const typed = (value: string, type: string | undefined) =>
-          type === undefined ? value : `(${value})::${type}`
-        const row = (
-          missing: (name: string, desired: CatalogColumn | undefined) => string,
-          fill: boolean
-        ): FolderColumn[] => [
-          folderColumn,
-          ...columns.map(({ name, live, desired }): FolderColumn => {
-            if (live === undefined)
-              return { name, value: missing(name, desired) }
-            return fill && fills.some((f) => f.column === name)
-              ? {
-                  name,
-                  from: name,
-                  value: typed(desired!.default!, desired!.type),
-                }
-              : { name, from: name }
-          }),
-        ]
-        const isNew = columns.every((c) => c.live === undefined)
-        if (liveFolder !== undefined && !isNew)
+      const folderColumn: FolderColumn =
+        liveFolder === undefined
+          ? { name: folder, value: "false" }
+          : { name: folder, from: liveFolder }
+      const typed = (value: string, type: string | undefined) =>
+        type === undefined ? value : `(${value})::${type}`
+      const sites: FolderSite[] = []
+      if (placed(folderRule)) {
+        const clears = columns.flatMap(({ name, filled }) =>
+          filled && liveFolder !== undefined
+            ? [
+                {
+                  table: at,
+                  column: name,
+                  count: "folders" as const,
+                  folder: liveFolder,
+                },
+              ]
+            : []
+        )
+        const checks: FolderSite["checks"] = []
+        if (countable && liveFolder !== undefined && !isNew)
           checks.push({
             check: folderCheck("folderValues", contract, attribute, {
-              // Default нової колонки групи втрачають до обмеження
-              columns: row((_n, d) => typed("NULL", d?.type), false),
-              expression,
+              columns: [
+                folderColumn,
+                ...columns.map(({ name, live, desired }): FolderColumn =>
+                  live === undefined
+                    ? // Default нової колонки групи втрачають до обмеження
+                      { name, value: typed("NULL", desired?.type) }
+                    : { name, from: name }
+                ),
+              ],
+              expression: checkExpression(wanted, folderRule),
             }),
             detail: promoted
               ? "promotion"
@@ -384,27 +356,67 @@ function folderSites(p: BackfillInput): FolderSite[] {
                 ? "notNull"
                 : "nullable",
           })
-        if (attribute.requiredForItem)
+        sites.push({
+          table: source,
+          constraint: folderRule,
+          fills: [],
+          clears,
+          checks,
+        })
+      }
+      if (placed(requiredCheck)) {
+        // Прийняту таблицю звіряє доказ збереження, тож план її не заповнює
+        const fills = columns.flatMap(({ name, live, desired }) =>
+          !promoted && live !== undefined && fillable(desired)
+            ? [
+                {
+                  table: at,
+                  column: name,
+                  count: "itemNulls" as const,
+                  folder: liveFolder,
+                },
+              ]
+            : []
+        )
+        const checks: FolderSite["checks"] = []
+        if (countable)
           checks.push({
             check: folderCheck("itemEmpty", contract, attribute, {
-              columns: row(
-                (name, d) =>
-                  typed(
-                    added.some((a) => a.name === name && a.filled)
-                      ? (d?.default ?? "NULL")
-                      : "NULL",
-                    d?.type
-                  ),
-                true
-              ),
-              expression,
+              columns: [
+                folderColumn,
+                ...columns.map(
+                  ({ name, live, desired, filled }): FolderColumn => {
+                    if (live === undefined)
+                      return {
+                        name,
+                        value: typed(
+                          (filled ? desired?.default : undefined) ?? "NULL",
+                          desired?.type
+                        ),
+                      }
+                    return fills.some((f) => f.column === name)
+                      ? {
+                          name,
+                          from: name,
+                          value: typed(desired!.default!, desired!.type),
+                        }
+                      : { name, from: name }
+                  }
+                ),
+              ],
+              expression: checkExpression(wanted, requiredCheck),
             }),
             detail: promoted ? "promotion" : isNew ? "added" : "nullable",
           })
+        sites.push({
+          table: source,
+          constraint: requiredCheck,
+          fills,
+          clears: [],
+          checks,
+        })
       }
-      return [
-        { table: source, constraint: attribute.check, fills, clears, checks },
-      ]
+      return sites
     })
   })
 }
@@ -1792,26 +1804,29 @@ export function withNotNullChecks(
         (f) => !created.tables.has(tableKey(f.table.schema, f.table.name))
       )
       .flatMap((f) =>
-        f.attributes
-          .filter((a) => producesConstraint(step, f.table, a.check))
-          .flatMap((a) => {
-            const row = {
-              columns: [f.folder, ...a.columns].map((name) => ({
-                name,
-                from: name,
-              })),
-              expression: checkExpression(
-                findTable(desired, f.table.schema, f.table.name),
-                a.check
-              ),
-            }
-            return [
-              folderCheck("folderValues", f, a, row),
-              ...(a.requiredForItem
-                ? [folderCheck("itemEmpty", f, a, row)]
-                : []),
-            ]
-          })
+        f.attributes.flatMap((a) =>
+          (
+            [
+              ["folderValues", a.check],
+              ["itemEmpty", a.requiredCheck],
+            ] as const
+          ).flatMap(([count, name]) =>
+            name === undefined || !producesConstraint(step, f.table, name)
+              ? []
+              : [
+                  folderCheck(count, f, a, {
+                    columns: [f.folder, ...a.columns].map((column) => ({
+                      name: column,
+                      from: column,
+                    })),
+                    expression: checkExpression(
+                      findTable(desired, f.table.schema, f.table.name),
+                      name
+                    ),
+                  }),
+                ]
+          )
+        )
       )
     return guards.length === 0
       ? step

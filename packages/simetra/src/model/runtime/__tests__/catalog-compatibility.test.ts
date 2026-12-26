@@ -1026,6 +1026,7 @@ const ATTRIBUTE_CHANGES: {
   defaultValue: { defaultValue: "draft" },
   requiredOnPost: { requiredOnPost: true },
   requiredForItem: { requiredForItem: true },
+  notNullForItem: { notNullForItem: true },
   pgType: { pgType: "character varying(20)" },
   castType: { castType: "character varying" },
   search: { search: "renamed_search" },

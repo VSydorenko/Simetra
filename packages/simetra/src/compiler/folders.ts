@@ -9,7 +9,11 @@ import type { QualifiedName } from "./contracts"
 import { compareStrings } from "./diagnostics"
 import { hierarchyTables } from "./hierarchy-units"
 import type { ParsedObject } from "./stages/files"
-import { folderColumnOf, type ModelStageResult } from "./stages/model"
+import {
+  folderColumnOf,
+  type ElementCheckLabel,
+  type ModelStageResult,
+} from "./stages/model"
 import { styleFreeColumn } from "./standard-column"
 
 /** A catalog whose rows are folders and items, as the physical model holds it. */
@@ -22,15 +26,19 @@ export interface FolderContract {
   /** The column of the hierarchy parent. */
   parent: string
   /**
-   * Own attributes in the order of the file: a folder has none of them. `check`
-   * is the CHECK that holds it, by the name stage 3 assigned.
+   * Own attributes in the order of the file: a folder has none of them. The
+   * CHECKs that hold it — by the names stage 3 assigned.
    */
   attributes: {
     attributeId: string
     columns: string[]
-    /** An item must have a value: the column itself is nullable. */
-    requiredForItem: boolean
+    /** The CHECK that keeps the attribute empty in a folder. */
     check: string
+    /**
+     * The CHECK that an item has a value; absent — the attribute is optional.
+     * The column itself is nullable.
+     */
+    requiredCheck?: string
   }[]
   /** Tabular sections: a folder has no lines. `parent` is the owner column. */
   sections: { table: QualifiedName; parent: string }[]
@@ -62,13 +70,16 @@ export function folderContracts(
           folder,
           parent,
           attributes: attributes.map((attribute) => {
-            const held = elementChecks.find(
-              (c) =>
-                c.objectId === objectId &&
-                c.attributeId === attribute.id &&
-                c.label !== "nonempty"
-            )
-            if (held === undefined)
+            const named = (label: ElementCheckLabel) =>
+              elementChecks.find(
+                (c) =>
+                  c.objectId === objectId &&
+                  c.attributeId === attribute.id &&
+                  c.label === label
+              )?.check
+            const check = named("folder")
+            const requiredCheck = named("required")
+            if (check === undefined)
               throw new Error(
                 `internal: no folder check for ${table.name}.${attribute.name}`
               )
@@ -81,8 +92,8 @@ export function folderContracts(
                     c.origin.copyOf === undefined
                 )
                 .map((c) => c.name),
-              requiredForItem: attribute.required,
-              check: held.check,
+              check,
+              ...(requiredCheck === undefined ? {} : { requiredCheck }),
             }
           }),
           sections: physical.tables

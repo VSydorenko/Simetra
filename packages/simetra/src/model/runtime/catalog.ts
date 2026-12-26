@@ -94,6 +94,12 @@ export const catalogEntryAttributeSchema = z.strictObject({
    */
   requiredForItem: z.literal(true).optional(),
   /**
+   * An attribute of a catalog with folders that an item cannot keep empty, also
+   * when it has a default: what `notNull` says of a column, which here is
+   * nullable because a folder has no value.
+   */
+  notNullForItem: z.literal(true).optional(),
+  /**
    * The bounds of a number, as the metadata declares them: an input tells the
    * person before the save. The barrier is the CHECK of the column. Only on
    * attributes of objects: a measure of a register has none.

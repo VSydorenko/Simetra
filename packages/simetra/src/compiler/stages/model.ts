@@ -146,8 +146,8 @@ export interface ModelStageResult {
     check: string
     /**
      * `required` — обов'язковість шапки документа чи елемента довідника з
-     * групами; `folder` — необов'язковий реквізит, порожній у групи;
-     * `nonempty` — непорожній рядок.
+     * групами; `folder` — реквізит, порожній у групи; `nonempty` — непорожній
+     * рядок.
      */
     label: ElementCheckLabel
   }[]
@@ -764,18 +764,24 @@ class SnapshotBuilder {
     if (folder !== undefined) {
       for (const { field, required } of ownFields) {
         const columns = columnsOf.get(field)!
+        // Дві умови, а не одна: `required` додає чи знімає лише свою, тож план
+        // не перебудовує умову групи, а дозволу просить саме зняття `required`.
+        const own = { column: columns[0]!, elementId: field.origin.elementId }
         main.checks.push({
-          // Різні мітки: зняття `required` — зняття обмеження без заміни, і
-          // план просить на нього дозволу, як на `DROP NOT NULL`.
-          label: required ? REQUIRED_LABEL : FOLDER_LABEL,
-          column: columns[0]!,
-          elementId: field.origin.elementId,
-          expression: folderExpression(
-            folder,
-            columns,
-            required ? { nonEmpty: field.nonEmpty === true } : undefined
-          ),
+          ...own,
+          label: FOLDER_LABEL,
+          expression: emptyInFolderExpression(folder, columns),
         })
+        if (required)
+          main.checks.push({
+            ...own,
+            label: REQUIRED_LABEL,
+            expression: requiredForItemExpression(
+              folder,
+              columns,
+              field.nonEmpty === true
+            ),
+          })
       }
     }
     if (registerKeys !== undefined) {
@@ -2446,22 +2452,25 @@ function filledParts(columns: readonly string[], nonEmpty: boolean): string[] {
   return filled
 }
 
-/**
- * Вираз CHECK власного реквізиту довідника з групами: у групи порожні всі
- * колонки, а обов'язковий реквізит елемента (`required`) заповнений.
- */
-function folderExpression(
+/** Вираз CHECK реквізиту довідника з групами: у групи всі колонки порожні. */
+function emptyInFolderExpression(
   folder: string,
-  columns: readonly string[],
-  required: { nonEmpty: boolean } | undefined
+  columns: readonly string[]
 ): string {
   const empty = columns.map((c) => `${quoteIdent(c)} IS NULL`)
-  if (required !== undefined) {
-    const filled = filledParts(columns, required.nonEmpty)
-    return `CASE WHEN ${quoteIdent(folder)} THEN ${empty.join(" AND ")} ELSE ${filled.join(" AND ")} END`
-  }
   const body = empty.length > 1 ? `(${empty.join(" AND ")})` : empty[0]!
   return `NOT ${quoteIdent(folder)} OR ${body}`
+}
+
+/** Вираз CHECK обов'язкового реквізиту довідника з групами: лише елемент. */
+function requiredForItemExpression(
+  folder: string,
+  columns: readonly string[],
+  nonEmpty: boolean
+): string {
+  const filled = filledParts(columns, nonEmpty)
+  const body = filled.length > 1 ? `(${filled.join(" AND ")})` : filled[0]!
+  return `${quoteIdent(folder)} OR ${body}`
 }
 
 /** Стандартні реквізити, які читає стадія 3 (канонічні імена). */

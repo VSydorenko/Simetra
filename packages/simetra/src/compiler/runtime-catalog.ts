@@ -749,10 +749,12 @@ function runtimeObject(
       references: contract.references,
       header: true,
       requiredOnPost: new Set(onPost?.header.flatMap((h) => h.columns)),
-      requiredForItem: new Set(
+      notNullForItem: new Set(
         facts.model.folders
           .find((f) => f.objectId === object.id)
-          ?.attributes.flatMap((a) => (a.requiredForItem ? a.columns : []))
+          ?.attributes.flatMap((a) =>
+            a.requiredCheck === undefined ? [] : a.columns
+          )
       ),
       hints: {
         numbered: facts.model.contracts.numbering.find(
@@ -1280,7 +1282,7 @@ function attributes(
     /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
     requiredOnPost: ReadonlySet<string>
     /** Колонки реквізитів, обов'язкових для елемента довідника з групами. */
-    requiredForItem?: ReadonlySet<string>
+    notNullForItem?: ReadonlySet<string>
     /**
      * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
      * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
@@ -1323,6 +1325,9 @@ function attributes(
     const copy = field.columns.some((c) => copies?.has(c) === true)
     const insert = field.columns.every((c) => keys.insert.has(c))
     const update = field.columns.every((c) => keys.update.has(c))
+    const notNullForItem = field.columns.some(
+      (c) => keys.notNullForItem?.has(c) === true
+    )
     const enumValues =
       value?.type === "Ref" && value.ref !== undefined
         ? facts.enumValues(value.ref)
@@ -1382,11 +1387,10 @@ function attributes(
       ...(field.columns.some((c) => keys.requiredOnPost.has(c))
         ? { requiredOnPost: true as const }
         : {}),
+      ...(notNullForItem ? { notNullForItem: true as const } : {}),
       // Те саме правило, що `required`: реквізит з типовим значенням команда
       // може не давати.
-      ...(insert &&
-      !field.hasDefault &&
-      field.columns.some((c) => keys.requiredForItem?.has(c) === true)
+      ...(notNullForItem && insert && !field.hasDefault
         ? { requiredForItem: true as const }
         : {}),
       ...(keys.hints === undefined

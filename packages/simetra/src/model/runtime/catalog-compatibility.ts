@@ -311,6 +311,7 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   description: "notJudged",
   requiredOnPost: "equal",
   requiredForItem: "equal",
+  notNullForItem: "equal",
   // Підказки вводу: правило тримають CHECK і тригер нумерації.
   positive: "notJudged",
   nonNegative: "notJudged",

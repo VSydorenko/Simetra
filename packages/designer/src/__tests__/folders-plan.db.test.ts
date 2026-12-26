@@ -107,7 +107,10 @@ describe("a base of the previous platform version", () => {
         { id: F1, is_folder: true, note: null },
         { id: I1, is_folder: false, note: "one" },
       ])
-      expect(await constraints(url)).toEqual(["item_note_required"])
+      expect(await constraints(url)).toEqual([
+        "item_note_folder",
+        "item_note_required",
+      ])
       await addRow(url, F2, true)
       await expect(addRow(url, I2, false)).rejects.toMatchObject({
         code: "23514",
@@ -310,6 +313,20 @@ describe("a base with folders", () => {
       ).toEqual([
         "UPDATE app.item SET note = DEFAULT WHERE NOT is_folder AND note IS NOT DISTINCT FROM NULL",
       ])
+      // Посилення додає лише свою умову: дозволу на послаблення не просить, а
+      // умову групи не перебудовує й групи вдруге не рахує
+      expect(
+        outcome.artifact.steps
+          .filter((s) => /CONSTRAINT/.test(s.sql))
+          .map((s) => [
+            s.class,
+            /^ALTER TABLE \S+ ADD CONSTRAINT "?item_note_required"? /.test(
+              s.sql
+            ),
+            s.folders?.map((g) => g.check.count),
+          ])
+      ).toEqual([["validationScan", true, ["itemEmpty"]]])
+      expect(outcome.artifact.requiredPermissions).toEqual([])
       await deploy(url, required)
       expect(await rows(url)).toEqual([
         { id: F1, is_folder: true, note: null },
