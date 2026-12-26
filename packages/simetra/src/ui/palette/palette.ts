@@ -182,8 +182,8 @@ function OpenPalette(
               ? undefined
               : matches.state === "idle"
                 ? message("palette.tooShort")
-                : // Знайдене могло не вміститися чи відсіятися: «нічого» — неправда.
-                  isEmpty && !matches.isPart
+                : // Прочитане могло відсіятися все: «нічого» — неправда.
+                  isEmpty && !matches.isCut
                   ? message(isInside ? "palette.onlyStart" : "ref.noMatches")
                   : undefined,
             matches.isPart ? message("palette.rest") : undefined,

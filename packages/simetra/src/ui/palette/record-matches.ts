@@ -31,6 +31,8 @@ export interface RecordMatches<T extends SearchedObject> {
   readonly state: "idle" | "loading" | "ready" | "failed"
   /** Not all is found: an object was not asked, or has more matches than given. */
   readonly isPart: boolean
+  /** An object that was asked has matches not read, so «nothing» would be false. */
+  readonly isCut: boolean
   /** Reads again what failed. */
   readonly retry: () => void
 }
@@ -93,6 +95,7 @@ export function useRecordMatches<T extends SearchedObject>(
         rows: results[i]!.rows.filter(search.test),
       }))
     : []
+  const isCut = isSent && results.some(({ atEnd }) => atEnd === false)
   const states = results.map(({ status }) => status)
   return {
     found: matched.flatMap(({ target, rows }) =>
@@ -108,9 +111,10 @@ export function useRecordMatches<T extends SearchedObject>(
             ? "failed"
             : "ready",
     isPart:
+      isCut ||
       (isSent && searched.length > OBJECTS_MAX) ||
-      matched.some(({ rows }) => rows.length > ROWS_MAX) ||
-      (isSent && results.some(({ atEnd }) => atEnd === false)),
+      matched.some(({ rows }) => rows.length > ROWS_MAX),
+    isCut,
     retry: () => {
       for (const result of results)
         if (result.status === "error") result.refresh()

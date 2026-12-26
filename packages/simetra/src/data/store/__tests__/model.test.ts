@@ -19,7 +19,10 @@ import {
   STATUS_FULL,
   ORG_FULL,
   WIDE_WINDOW,
+  SIZED_WINDOW,
+  sized,
   STEP,
+  WIDE_STEP,
   type Profile,
   type Step,
 } from "./core-model-steps"
@@ -74,7 +77,7 @@ afterEach(async () => {
 
 const WRITE_JITTER_SEED = 35
 /** Properties of this file: they share the time limit of the search. */
-const PROPERTIES = 9
+const PROPERTIES = 10
 /**
  * A run without O1–O4. The search takes it too: a finding stops its judged twin
  * early, and then only this one reaches the rest of the sequences.
@@ -488,6 +491,57 @@ describe("core model", () => {
       expect(
         wideDemands.org,
         "no demanding placement judgement in a view of organizations (wide)"
+      ).toBeGreaterThan(0)
+    },
+    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
+  )
+
+  it(
+    "judges a window with a page size of its own (pinned seed)",
+    async () => {
+      wideDemands.any = {}
+      const run = propertyRun("core-model/sized", { seed: 1, runs: WRITE_RUNS })
+      runState.pinnedRandom = innerSeed(run, true)
+      try {
+        await fc.assert(
+          fc.asyncProperty(
+            fc.array(WIDE_STEP.map(sized), {
+              minLength: 10,
+              maxLength: 80,
+              size: "max",
+            }),
+            fc.boolean(),
+            fc.boolean(),
+            (steps, preloaded, beforeWrite) =>
+              modelRun(
+                runModel(
+                  steps,
+                  preloaded,
+                  "full",
+                  [],
+                  true,
+                  true,
+                  true,
+                  REVALIDATE_MS,
+                  true,
+                  { beforeWrite, wide: {} }
+                )
+              )
+          ),
+          {
+            ...run,
+            ...interruptWithin(
+              budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
+            ),
+          }
+        )
+      } finally {
+        runState.pinnedRandom = true
+      }
+      if (searching) return
+      expect(
+        wideDemands.any[SIZED_WINDOW] ?? 0,
+        "no demanding placement judgement in the window with its own page size"
       ).toBeGreaterThan(0)
     },
     budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
