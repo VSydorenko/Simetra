@@ -9,7 +9,13 @@ import {
 } from "react"
 import { isUnknownValue } from "simetra/data"
 import type { CatalogEntrySection } from "simetra/model"
-import type { LinesSide, MessageKey } from "simetra/ui/model"
+import {
+  lineTotals,
+  numberText,
+  type FormSection,
+  type LinesSide,
+  type MessageKey,
+} from "simetra/ui/model"
 import { useCatalogEntry } from "../catalog"
 import {
   RefView,
@@ -18,7 +24,7 @@ import {
   type HostTarget,
   type RowScope,
 } from "../fields"
-import { useTexts } from "../messages"
+import { useTextOptions, useTexts } from "../messages"
 import { RequiredMark, type RequiredFor } from "../primitives/field"
 import { MarkText, type LineMark } from "./line-marks"
 
@@ -250,6 +256,77 @@ export function SectionTable(props: {
       ? null
       : createElement("div", { className: "simetra-card__table-foot" }, foot)
   )
+}
+
+/**
+ * The totals of the shown lines, for {@link SectionTable} `foot`; empty — no
+ * shown column is marked `total`, or there are no lines.
+ */
+// Не `aria-live`: диктор читав би суму на кожну введену цифру.
+export function useTotalsFoot(
+  lines: FormSection["lines"],
+  lineErrors: FormSection["lineErrors"],
+  columns: readonly FieldColumn[],
+  titles: ColumnTitles
+): readonly ReactElement[] {
+  const { message } = useTexts()
+  const options = useTextOptions()
+  // Набір у шапці документа рядків не міняє, тож і суми не рахує.
+  const totals = useMemo(
+    () =>
+      lineTotals(
+        { lines, lineErrors },
+        columns.map(({ attribute }) => attribute)
+      ),
+    [lines, lineErrors, columns]
+  )
+  if (lines.length === 0 || totals.length === 0) return []
+  const item = (
+    key: string,
+    label: string,
+    value: ReactNode,
+    hint?: ReactElement
+  ) =>
+    createElement(
+      "span",
+      { key, className: "simetra-card__total" },
+      `${label} `,
+      value,
+      hint
+    )
+  const number = (text: string | number) =>
+    createElement("span", { className: "simetra-card__total-value" }, text)
+  return [
+    createElement(
+      "div",
+      { key: "totals", className: "simetra-card__totals" },
+      item("lines", message("totals.lines"), number(lines.length)),
+      totals.map(({ attribute, sum, unknown }) =>
+        item(
+          attribute.name,
+          // Два «Разом» людина не розрізнила б.
+          totals.length === 1
+            ? message("totals.sum")
+            : (titles[attribute.name] ?? attribute.name),
+          sum === undefined
+            ? createElement(
+                "span",
+                { "aria-hidden": true, className: "simetra-card__total-value" },
+                "—"
+              )
+            : number(numberText(attribute, sum, options)),
+          // Причину видно словами: `title` на дотику не відкрити.
+          unknown === undefined
+            ? undefined
+            : createElement(
+                "span",
+                { "data-hint": unknown },
+                ` ${message(`totals.${unknown}`)}`
+              )
+        )
+      )
+    ),
+  ]
 }
 
 /** One line for display only; with `place` it stands in a table of entry. */

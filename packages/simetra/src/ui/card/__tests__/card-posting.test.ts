@@ -523,3 +523,33 @@ describe("позначка на видалення", () => {
     )
   })
 })
+
+it("проведений документ, рядки якого лише показано, має той самий підсумок", async () => {
+  const totals = POSTING_OBJECTS.map((o) => ({
+    ...o,
+    tabularSections: o.tabularSections.map((section) => ({
+      ...section,
+      attributes: section.attributes.map((one) =>
+        one.name === "qty" ? { ...one, total: true as const } : one
+      ),
+    })),
+  }))
+  const strip = async (without?: Right) => {
+    const o = await opened(true, without, totals)
+    return {
+      lines: o.lines,
+      text: [...o.container.querySelectorAll(".simetra-card__total")].map(
+        ({ textContent }) => textContent
+      ),
+    }
+  }
+  const text = ["Lines 1", "Total 4"]
+  expect(await strip("update")).toEqual({ lines: false, text })
+  cleanup()
+  expect(await strip()).toEqual({ lines: true, text })
+  cleanup()
+  // Без підсумку таблиця показу лишається без низу.
+  const { container } = await opened(true, "update")
+  expect(container.querySelector("[data-line-key]")).not.toBeNull()
+  expect(container.querySelector(".simetra-card__table-foot")).toBeNull()
+})

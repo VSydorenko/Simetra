@@ -1298,6 +1298,11 @@
                     "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                     "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
                   }
+                },
+                "total": {
+                  "description": "Shows the sum of the column under the lines of the tabular section; scalar Integer, SmallInt, BigInt or Numeric.",
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": [

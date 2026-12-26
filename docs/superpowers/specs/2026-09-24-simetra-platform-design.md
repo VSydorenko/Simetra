@@ -1280,7 +1280,7 @@ Supabase Realtime (`realtime.send`, Postgres Changes) не використов�
   кнопка — заради фокуса вимкненої); власної поведінки платформа не пише. Вигляд — власні класи в CSS
   пакета; іконки — Lucide (`lucide-react`). Обидві бібліотеки — необов'язкові
   peer ([ADR-0196](../../adr/0196-ui-ready-css-primitives-optional-peers.md)).
-  react-aria-components — точково для полів дати з сегментним вводом;
+  react-aria-components — лише календар полів дати, окремий вхід `simetra/ui/calendar`, який дає застосунок;
   чернетка картки — власне сховище моделі інтерфейсу, форм-движка платформа не
   вживає ([ADR-0187](../../adr/0187-own-draft-store.md)); списки — TanStack Table + Virtual;
   табличні частини — таблиця з редакторами полів, а сітка з буфером і стрілками —

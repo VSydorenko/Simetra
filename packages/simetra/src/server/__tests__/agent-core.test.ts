@@ -432,7 +432,16 @@ describe("agent core describe allow-list", () => {
           },
         ],
         tabularSections: [
-          { ...sample.tabularSections[0], title: { en: "Lines" } },
+          {
+            ...sample.tabularSections[0],
+            title: { en: "Lines" },
+            // Ознака екрана: агент її не бачить.
+            attributes: sample.tabularSections[0]!.attributes.map((a) => ({
+              ...a,
+              type: "Integer",
+              total: true,
+            })),
+          },
         ],
       },
     ],

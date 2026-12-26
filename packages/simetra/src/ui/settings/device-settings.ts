@@ -100,7 +100,7 @@ const scopePart = (selected: SelectedScope): string => {
 /**
  * One value of the interface state and its setter, as `useState` gives them. The
  * value belongs to the signed-in user and lives in this browser; another tab
- * sees a change at once. The lists of records are kept for each selected scope. Throws `TypeError` `ui.device-setting-unknown` for a key
+ * sees a change at once. `openPages` and `recentRecords` are kept for each selected scope. Throws `TypeError` `ui.device-setting-unknown` for a key
  * out of the table.
  */
 export function useDeviceSetting<K extends DeviceSettingKey>(
@@ -114,7 +114,22 @@ export function useDeviceSetting<K extends DeviceSettingKey>(
         "Render DeviceSettingsProvider of simetra/ui below DataRuntimeProvider and around AppFrame. (ui.device-settings-missing)"
     )
   }
-  const { store, first } = port
+  return useSettingOf(port, key)
+}
+
+const NO_PORT: Port = { store: undefined, first: INITIAL_SETTINGS }
+
+/**
+ * {@link useDeviceSetting} for a host an application may render without the
+ * provider: there it remembers nothing. Not exported from `simetra/ui`.
+ */
+export const useKeptSetting = <K extends DeviceSettingKey>(key: K) =>
+  useSettingOf(useContext(PortContext) ?? NO_PORT, key)
+
+function useSettingOf<K extends DeviceSettingKey>(
+  { store, first }: Port,
+  key: K
+): readonly [DeviceSettings[K], (next: Change<DeviceSettings[K]>) => void] {
   const { initial, scoped } = formOf(key)
   const selected = useSelectedScope()
   const part = scoped === true ? scopePart(selected) : undefined

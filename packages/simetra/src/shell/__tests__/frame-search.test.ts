@@ -5,9 +5,15 @@ import { ORG, TASK, key, settle } from "../../data/store/__tests__/core-support"
 import {
   answer,
   askedQuestion,
+  pressEscape,
   settleFocus,
 } from "../../ui/__tests__/dialog.support"
-import { OBJECTS_WITH_RIGHTS, framed } from "./frame.support"
+import {
+  OBJECTS_WITH_RIGHTS,
+  besidePanel,
+  framed,
+  panelTitle,
+} from "./frame.support"
 
 // Що рамка дає палітрі й меню «Створити», і коли діє `Ctrl K`. Правила самої
 // палітри — у `ui/palette`, справжні клавіші й телефон — в e2e.
@@ -113,6 +119,32 @@ describe("the palette of the frame", () => {
     await settled()
     expect(field().value).toBe("mine")
     expect(o.router.state.location.pathname).toBe(`/tasks/${key(1)}`)
+  })
+
+  it("opens over a record panel: Esc closes the palette alone, and a choice asks the panel", async () => {
+    const o = await framed({
+      objects: OBJECTS,
+      initial: "/beside",
+      more: (root) => [besidePanel(root)],
+    })
+    act(
+      () => void fireEvent.change(panelTitle(), { target: { value: "mine" } })
+    )
+    await shortcut()
+    expect(palette()).not.toBeNull()
+    act(pressEscape)
+    await settled()
+    expect(palette()).toBeNull()
+    expect(askedQuestion()).toBeNull()
+    expect(panelTitle().value).toBe("mine")
+
+    await shortcut()
+    await choose(`section:${ORG}`)
+    expect(askedQuestion()).not.toBeNull()
+    act(() => answer("Stay"))
+    await settled()
+    expect(panelTitle().value).toBe("mine")
+    expect(o.router.state.location.pathname).toBe("/beside")
   })
 
   it("search and create can be removed from the bar, the key too", async () => {

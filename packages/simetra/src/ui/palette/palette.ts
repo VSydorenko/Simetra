@@ -159,7 +159,7 @@ function OpenPalette(
   )
   const recordsGroup: PaletteGroup = {
     id: "records",
-    title: message("palette.records"),
+    title: message(text === "" ? "frame.recent" : "palette.records"),
     lines: text === "" ? named(recent, text) : records,
   }
   const sections = groups.map((group) => ({
@@ -220,7 +220,7 @@ function OpenPalette(
             .join(" ")
   return createElement(
     Dialog,
-    { label: message("palette.label"), placement: "top", onClose },
+    { label: message("palette.label"), view: "top", onClose },
     createElement(CommandBox<PaletteItem>, {
       label: message("palette.label"),
       placeholder: message("palette.placeholder"),

@@ -17,7 +17,9 @@
         "@tanstack/react-router",
         "@base-ui/react",
         "lucide-react",
-        "centrifuge"
+        "centrifuge",
+        "react-aria-components",
+        "@internationalized/date"
       ],
       "policy": "sameRange"
     },
@@ -55,6 +57,18 @@
       "packages": ["create-simetra-app-template"],
       "dependencies": ["lucide-react"],
       "pinVersion": "1.94.0"
+    },
+    {
+      "label": "react-aria-components — точний пін шаблону збігається з dev-піном simetra",
+      "packages": ["create-simetra-app-template"],
+      "dependencies": ["react-aria-components"],
+      "pinVersion": "1.23.0"
+    },
+    {
+      "label": "@internationalized/date — точний пін шаблону збігається з dev-піном simetra",
+      "packages": ["create-simetra-app-template"],
+      "dependencies": ["@internationalized/date"],
+      "pinVersion": "3.12.4"
     }
   ]
 }

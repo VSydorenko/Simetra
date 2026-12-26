@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "da27900a09640990e2b12108e7c427e895a596981e23dabd662076a2b381c14e",
+  "snapshotHash": "5ee025df0e6edc85f36224d193a77b86139aa00c66d7d8d6206dd42917c5b6fe",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -2783,6 +2783,7 @@
               "required": false,
               "requiredOnPost": true,
               "positive": true,
+              "total": true,
               "precision": 15,
               "scale": 3,
               "insert": true,
@@ -3099,6 +3100,7 @@
               "required": false,
               "requiredOnPost": true,
               "positive": true,
+              "total": true,
               "precision": 15,
               "scale": 3,
               "insert": true,
@@ -3414,6 +3416,7 @@
             "right": "markDeletion"
           }
         ],
+        "openMode": "panel",
         "elements": {
           "attributes": [
             "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#code",

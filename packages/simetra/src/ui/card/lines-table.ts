@@ -61,6 +61,7 @@ import {
   columnId,
   requiredId,
   useColumnTitles,
+  useTotalsFoot,
   type ColumnTitles,
   type RequiredColumns,
 } from "./section-frame"
@@ -404,6 +405,7 @@ export function LinesTable(props: {
   )
   const targetOf = useLineTargets(columns, lines)
   const titles = useColumnTitles(object, section, columns)
+  const totals = useTotalsFoot(lines, lineErrors, columns, titles)
   const required = useMemo<RequiredColumns>(
     () =>
       Object.fromEntries(
@@ -623,6 +625,7 @@ export function LinesTable(props: {
           message("action.addLine")
         )
       : null,
+    ...totals,
   ].filter((part) => part !== null)
 
   return createElement(

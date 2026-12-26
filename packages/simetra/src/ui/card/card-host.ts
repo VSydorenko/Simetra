@@ -74,7 +74,8 @@ import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
 import { CardMenu } from "./mark-deletion"
 import { QuestionDialog } from "./question-dialog"
-import { leftTab, takeFocus } from "./focus-handover"
+import { takeFocus } from "./focus-handover"
+import { useOpenTab } from "./open-tab"
 import {
   FormBody,
   firstTab,
@@ -89,7 +90,14 @@ import { LinesTable } from "./lines-table"
 import { useRelatedLists, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
 import { RecordHeading, RecordMarks, useSingularTitles } from "./record-heading"
-import { NoLines, ReadLine, SectionBox, SectionTable } from "./section-frame"
+import {
+  NoLines,
+  SectionBox,
+  SectionTable,
+  ReadLine,
+  useColumnTitles,
+  useTotalsFoot,
+} from "./section-frame"
 import {
   PostingNote,
   canBePosted,
@@ -438,6 +446,9 @@ function isTooLarge(
   )
 }
 
+/** Прочитані рядки ніхто не вводив, тож відмов клітинок у них немає. */
+const NO_LINE_ERRORS: FormSection["lineErrors"] = {}
+
 function Section(props: {
   object: string
   section: CatalogEntrySection
@@ -456,7 +467,11 @@ function Section(props: {
     () => namedColumns(section, props.columns),
     [section, props.columns]
   )
-  const lines = linesInOrder(section, data?.lines)
+  // Сталий перелік: суми під рядками рахує лише нове читання.
+  const read = data?.lines
+  const lines = useMemo(() => linesInOrder(section, read), [section, read])
+  const titles = useColumnTitles(object, section, columns)
+  const foot = useTotalsFoot(lines, NO_LINE_ERRORS, columns, titles)
   const targetOf = useLineTargets(columns, lines)
   // Таблиця показує причину, а не неповні рядки.
   if (unread !== undefined) {
@@ -485,7 +500,7 @@ function Section(props: {
         foot:
           data?.complete === true && lines.length === 0
             ? [createElement(NoLines, { key: "empty" })]
-            : [],
+            : foot,
       },
       ...lines.map((line) =>
         createElement(ReadLine, {
@@ -992,27 +1007,6 @@ function useRefusalFocus(
 }
 
 /**
- * The open tab of the card. A field of a closed one takes no focus, so what has
- * to follow the opening runs in the frame that shows the tab.
- */
-function useOpenTab(initial: string | undefined) {
-  const [open, setOpen] = useState(initial ?? MAIN_TAB)
-  const next = useRef<() => void>(undefined)
-  // Перед іншими ефектами картки: вони й просять відкрити вкладку.
-  useLayoutEffect(() => {
-    const then = next.current
-    next.current = undefined
-    then?.()
-  })
-  const show = (tab: string, then: () => void) => {
-    if (tab === open) return then()
-    next.current = then
-    setOpen(tab)
-  }
-  return { open, setOpen, show }
-}
-
-/**
  * While the pointer is down a new refusal takes no place: the field left by the
  * press says it at once, and the button under the pointer would move away
  * before the click.
@@ -1178,13 +1172,12 @@ export function CardScreen(props: {
   )
   // Кореня скоупу без ключа ще немає, тож і його скоуп невідомий.
   const rowScope = rowScopeOf(entry, id ?? "", draft.values)
-  const layout = useFormLayout(
-    entry,
-    fields,
-    useRelatedLists(entry, rowScope, creating)
-  )
+  const ownRoot = useRef<HTMLDivElement | null>(null)
+  const root = props.place ?? ownRoot
+  const { open, setOpen, show, choose } = useOpenTab(object, id, root)
+  const lists = useRelatedLists(entry, rowScope, creating, open)
+  const layout = useFormLayout(entry, fields, lists.has)
   const places = useMemo(() => placesOf(layout), [layout])
-  const { open, setOpen, show } = useOpenTab(leftTab(object, id))
   const registers = useMovementRegisters(object)
   // «Основного» новий запис може ще не мати: тоді відкрито першу вкладку, і вона
   // лишається відкритою, коли після збереження воно з'явиться.
@@ -1287,10 +1280,8 @@ export function CardScreen(props: {
       ? undefined
       : fields.find(({ name }) => fieldErrors[name] === error)
 
-  const ownRoot = useRef<HTMLDivElement | null>(null)
-  const root = props.place ?? ownRoot
   useHeldLayout(root)
-  const related = useRelatedTabs({ object, id, rowScope }, root)
+  const related = useRelatedTabs({ object, id, rowScope }, root, lists.waits)
   // Чиста картка перехід уже відпустила: введене тепер зникло б без питання.
   useBlockedInput(root, leaving)
   useLayoutEffect(() => {
@@ -1415,7 +1406,7 @@ export function CardScreen(props: {
           layout,
           open,
           marks,
-          onOpen: setOpen,
+          onOpen: choose,
           movements: withMovements
             ? createElement(Movements, { registers, object, id, draft })
             : null,

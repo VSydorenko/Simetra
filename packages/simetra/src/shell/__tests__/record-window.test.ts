@@ -37,6 +37,7 @@ import {
   answer,
   askedQuestion as question,
   pressEscape,
+  pressMouse,
   settleFocus,
 } from "../../ui/__tests__/dialog.support"
 import { installStyles } from "../../ui/__tests__/stylesheet"
@@ -56,13 +57,12 @@ beforeAll(() => {
     })
 })
 
-let narrow = false
+let width = 1280
 const histories: RouterHistory[] = []
 beforeEach(() => {
-  narrow = false
-  // Ширина екрана — лише за межею стилів: інше питання дало б `false`.
+  width = 1280
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: narrow && query === "(max-width: 619.98px)",
+    matches: width <= Number(/^\(max-width: ([\d.]+)px\)$/.exec(query)?.[1]),
   }))
   // jsdom сторінки не прокручує: місце тримає підміна.
   vi.stubGlobal("scrollX", 0)
@@ -215,14 +215,18 @@ const CLOSED = { href: LIST, index: 1 }
 
 describe("openModeOf", () => {
   it.each([
-    [{ page: false, narrow: false, declared: "window" }, "window"],
-    [{ page: true, narrow: false, declared: "window" }, "page"],
-    [{ page: false, narrow: true, declared: "window" }, "page"],
-    [{ page: false, narrow: false, declared: "page" }, "page"],
-    [{ page: false, narrow: false, declared: "panel" }, "page"],
-    [{ page: false, narrow: false, declared: undefined }, "page"],
-  ] as const)("%j opens the %s", ({ narrow, ...press }, mode) => {
-    expect(openModeOf({ ...press, narrow: () => narrow })).toBe(mode)
+    ["window", 619, "page"],
+    ["window", 620, "window"],
+    ["window", 1280, "window"],
+    ["panel", 619, "page"],
+    ["panel", 1199, "page"],
+    ["panel", 1200, "panel"],
+    ["page", 1280, "page"],
+    [undefined, 1280, "page"],
+  ] as const)("%s on %d px opens the %s", (declared, screen, mode) => {
+    const fits = (least: number) => screen >= least
+    expect(openModeOf({ page: false, fits, declared })).toBe(mode)
+    expect(openModeOf({ page: true, fits, declared })).toBe("page")
   })
 })
 
@@ -243,6 +247,7 @@ describe("a record in a window over its list", () => {
     expect(o.router.latestLocation.state).toHaveProperty("simetraRecord", {
       object: TASK,
       key: key(14),
+      from: LIST,
     })
     expect(
       Object.keys(window.history.state as object).filter(
@@ -493,7 +498,7 @@ describe("a record in a window over its list", () => {
     container.remove()
   })
 
-  it("two entries in a row with one record: each closing goes one step", async () => {
+  it("the application changed the address under the record: closing keeps the new one", async () => {
     const o = await onRecord()
     act(
       () =>
@@ -506,11 +511,8 @@ describe("a record in a window over its list", () => {
     await drain()
     expect(o.place().index).toBe(3)
     await escape()
-    expect(o.place()).toEqual(OPENED)
-    expect(title().value).toBe("t2")
-    await escape()
     expect(theWindow()).toBeNull()
-    expect(o.place()).toEqual(CLOSED)
+    expect(o.place()).toEqual({ href: `${LIST}&more=1`, index: 3 })
   })
 
   it("the row is not among the drawn ones: the focus goes to the list", async () => {
@@ -602,6 +604,148 @@ describe("a record in a window over its list", () => {
   })
 })
 
+describe("a record in a panel beside its list", () => {
+  const inPanel = async (n = 2) => {
+    const o = await onList({ openMode: "panel" })
+    await open(o, n)
+    expect(title().value).toBe(`t${n}`)
+    return o
+  }
+  const selected = (o: OnList) =>
+    [...o.container.querySelectorAll('[aria-selected="true"]')].map(
+      (row) => row.closest<HTMLElement>("[data-row-key]")!.dataset.rowKey
+    )
+  const search = async (o: OnList, value: string) => {
+    const input = o.container.querySelector<HTMLInputElement>(
+      ".simetra-search input"
+    )!
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value } })
+    await act(() => new Promise((done) => setTimeout(done, 300)))
+    await drain()
+  }
+  const SEARCHED = { q: "t", tab: "mine" }
+
+  it("another row takes the place of the record: the panel stands, its row is selected, and one «Back» closes it", async () => {
+    const o = await inPanel()
+    const panel = theWindow()
+    expect(document.querySelector(".simetra-dialog__backdrop")).toBeNull()
+    for (const n of [3, 4]) {
+      await open(o, n)
+      expect(title().value).toBe(`t${n}`)
+      expect(selected(o)).toEqual([key(n)])
+      expect(o.place()).toEqual(OPENED)
+      await settleFocus()
+      expect(document.activeElement).toBe(panel)
+    }
+    await open(o, 4)
+    expect(o.place()).toEqual(OPENED)
+    await back()
+    expect(theWindow()).toBeNull()
+    expect(selected(o)).toEqual([])
+    expect(o.place()).toEqual(CLOSED)
+  })
+
+  it("another row with an entered value asks: «Stay» keeps the record and its row, «Leave» opens the other", async () => {
+    const o = await inPanel()
+    type("mine")
+    await open(o, 3)
+    expect(question()).not.toBeNull()
+    act(() => answer("Stay"))
+    await drain()
+    expect(title().value).toBe("mine")
+    expect(selected(o)).toEqual([key(2)])
+    expect(o.place()).toEqual(OPENED)
+
+    await open(o, 3)
+    act(() => answer("Leave"))
+    await drain()
+    expect(question()).toBeNull()
+    expect(title().value).toBe("t3")
+    expect(selected(o)).toEqual([key(3)])
+    expect(o.place()).toEqual(OPENED)
+    await settleFocus()
+    expect(theWindow()!.contains(document.activeElement)).toBe(true)
+  })
+
+  it("a search beside the panel keeps the entered value; «Close» asks once, moves once and keeps the search", async () => {
+    const o = await inPanel()
+    type("mine")
+    await search(o, "t")
+    expect(title().value).toBe("mine")
+    expect(question()).toBeNull()
+    await press("Close")
+    const moves = vi.fn()
+    const off = o.history.subscribe(moves)
+    act(() => {
+      answer("Leave")
+      pressEscape()
+    })
+    await drain()
+    off()
+    expect(question()).toBeNull()
+    expect(theWindow()).toBeNull()
+    expect(moves).toHaveBeenCalledOnce()
+    expect(o.router.latestLocation.search).toMatchObject(SEARCHED)
+    expect(o.place().index).toBe(2)
+    await back()
+    expect(o.place()).toEqual(CLOSED)
+  })
+
+  it("«Back» after a search closes the panel and returns the list as it was", async () => {
+    const o = await inPanel()
+    await search(o, "t")
+    await open(o, 3)
+    expect(o.router.latestLocation.search).toMatchObject(SEARCHED)
+    await back()
+    expect(theWindow()).toBeNull()
+    expect(o.place()).toEqual(CLOSED)
+  })
+
+  it("the second press of a double one on another row is dropped", async () => {
+    const o = await inPanel()
+    pressMouse(o.row(3))
+    await drain()
+    expect(title().value).toBe("t3")
+    // `false` — браузер фокуса на рядок не переносить.
+    expect(fireEvent.mouseDown(o.row(3), { detail: 2 })).toBe(false)
+  })
+
+  it("a panel that closes after a save leaves the focus in the search", async () => {
+    const o = await inPanel()
+    type("mine")
+    o.wire.hold = true
+    await press("Save")
+    await press("Close")
+    const input = o.container.querySelector<HTMLInputElement>(
+      ".simetra-search input"
+    )!
+    act(() => input.focus())
+    act(() => o.wire.release())
+    await drain()
+    expect(theWindow()).toBeNull()
+    await settleFocus()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it("Esc in the list closes nothing and reaches the page; in the panel it closes", async () => {
+    const o = await inPanel()
+    const reached = vi.fn()
+    window.addEventListener("keydown", reached)
+    act(() => o.row(3).focus())
+    await escape()
+    window.removeEventListener("keydown", reached)
+    expect(reached).toHaveBeenCalledOnce()
+    expect(theWindow()).not.toBeNull()
+    act(() => title().focus())
+    await escape()
+    expect(theWindow()).toBeNull()
+    expect(o.place()).toEqual(CLOSED)
+    await settleFocus()
+    expect(document.activeElement).toBe(o.row(2))
+  })
+})
+
 describe("where a record opens as a page", () => {
   const PAGE = { href: `/tasks/${key(2)}`, index: 2 }
 
@@ -618,7 +762,7 @@ describe("where a record opens as a page", () => {
   it("a narrow screen; a window already open stays when the screen narrows", async () => {
     const o = await onRecord()
     type("mine")
-    narrow = true
+    width = 619
     act(() => void window.dispatchEvent(new Event("resize")))
     await drain()
     expect(title().value).toBe("mine")
@@ -630,9 +774,13 @@ describe("where a record opens as a page", () => {
     expect(o.place()).toEqual(PAGE)
   })
 
-  it.each(["page", "panel"] as const)(
-    "an object with openMode %j",
-    async (openMode) => {
+  it.each([
+    ["page", 1280],
+    ["panel", 1199],
+  ] as const)(
+    "an object with openMode %j on %d px",
+    async (openMode, screen) => {
+      width = screen
       const o = await onList({ openMode })
       await open(o, 2)
       expect(theWindow()).toBeNull()

@@ -753,6 +753,11 @@ describe("judgeCatalogCompatibility", () => {
       withHeader("title", (a) => ({ ...a, identifier: true })),
     ],
     [
+      "another total mark of a section attribute",
+      base,
+      withSectionAttribute("qty", (a) => ({ ...a, total: true })),
+    ],
+    [
       "another id of an attribute",
       base,
       withHeader("title", (a) => ({ ...a, id: OTHER_ID })),
