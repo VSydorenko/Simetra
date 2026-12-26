@@ -20,6 +20,7 @@ import { useTextOptions, useTexts } from "../messages"
 import {
   movementColumn,
   movementRows,
+  narrowRow,
   registersOf,
   resultState,
   shownColumns,
@@ -101,6 +102,7 @@ function RegisterMovements(props: {
     createElement(ResultTable, {
       label: name,
       groupColumns: [],
+      narrow: narrowRow(register, columns),
       columns: columns.map((column): ResultColumn => ({
         id: column.name,
         title: title(`${path}.${column.name}`, column.title, column.name),

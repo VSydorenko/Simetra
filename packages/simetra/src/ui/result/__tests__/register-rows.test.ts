@@ -4,6 +4,7 @@ import { catalogIndex } from "simetra/model"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import {
   movementRows,
+  narrowRow,
   registersOf,
   resultState,
   shownColumns,
@@ -29,6 +30,19 @@ it("колонки: вид руху, період, виміри, ресурси,
   // Оборотний регістр виду руху не має.
   expect(names(SALES)).toEqual(["period", "goods", "quantity", "note"])
   expect(shownRefs(shownColumns(STOCK), catalog)).toEqual(["goods"])
+})
+
+it("вузький рядок: вимір і ресурс; другий ресурс чи шоста колонка — таблиця гортається", () => {
+  const columns = shownColumns(STOCK)
+  expect(narrowRow(STOCK, columns)).toEqual({
+    lead: "goods",
+    value: "quantity",
+  })
+  expect(narrowRow(STOCK, [...columns, columns.at(-1)!])).toBeUndefined()
+  const quantity = columns.find(({ name }) => name === "quantity")!
+  expect(
+    narrowRow(STOCK, [...columns.slice(1), { ...quantity, name: "amount" }])
+  ).toBeUndefined()
 })
 
 const bolt = {

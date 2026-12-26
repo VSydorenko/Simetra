@@ -43,7 +43,7 @@ import {
   useRefsReading,
   type FieldColumn,
 } from "../fields"
-import type { MessageKey } from "simetra/ui/model"
+import { fieldKind, type MessageKey } from "simetra/ui/model"
 import { folderFlag, foldersFirst } from "../folder"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
@@ -423,25 +423,32 @@ export function ListRow(props: ListRowProps): ReactElement {
   }
   const open = (event: { ctrlKey: boolean; metaKey: boolean }) =>
     props.onOpen(row.key, event.ctrlKey || event.metaKey)
+  const flags = props.flags ?? []
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
   const folder = is(props.folder)
-  // Вузький рядок показує дві перші колонки. Перелік із тонами — стан запису,
+  // Вузький рядок показує три перші колонки. Перелік із тонами — стан запису,
   // тож стоїть праворуч серед ознак; єдина колонка лишається: рядок без назви
-  // нічого не каже. Закреслення несе назва рядка, а коли її серед двох немає —
+  // нічого не каже. Закреслення несе назва рядка, а коли її серед трьох немає —
   // перша: інакше його не було б видно.
   const toned =
     props.columns.length < 2 ? undefined : props.columns.find(hasTones)
-  const visible = props.columns.filter((column) => column !== toned).slice(0, 2)
+  const isFlag = (name: string) =>
+    name === props.mark || flags.some((one) => one.name === name)
+  const [first, second, ...others] = props.columns.filter(
+    (column) => column !== toned
+  )
+  // Третьою ознака не стає: її слово праворуч видно краще, ніж у кінці лінії.
+  const third = others.find(({ name }) => !isFlag(name))
+  const visible = [first, second, third].filter((one) => one !== undefined)
   const bearer = visible.find((column) => column === props.lead) ?? visible[0]
-  const flags = props.flags ?? []
   const lookOf = (name: string): RecordMark | undefined => {
     if (name === props.mark) return is(name) ? DELETION_MARK : undefined
     const flag = flags.find((one) => one.name === name)
     return is(name) ? flag : flag?.without
   }
-  // Стан, якого не каже жодна з двох показаних колонок, стоїть праворуч.
+  // Стан, якого не каже жодна з показаних колонок, стоїть праворуч.
   // Позначений запис проведеним не буває, тож «Не проведено» там зайве.
   const marks = [
     ...(props.mark === undefined ? [] : [props.mark]),
@@ -476,8 +483,6 @@ export function ListRow(props: ListRowProps): ReactElement {
           ),
         ]),
   ]
-  const isFlag = (name: string) =>
-    name === props.mark || flags.some((one) => one.name === name)
   // Звичайний стан місця для ока не займає: «Ні» чує лише диктор.
   const flagText = (name: string) => {
     const look = lookOf(name)
@@ -489,6 +494,13 @@ export function ListRow(props: ListRowProps): ReactElement {
         )
       : createElement(MarkText, look)
   }
+  const isShown = ({ name, attribute }: FieldColumn) =>
+    isUnknownValue(row.values, name) ||
+    // Про такий тип словами каже й порожнє значення.
+    fieldKind(attribute) === "unsupported" ||
+    (isFlag(name) && row.values[name] === false
+      ? lookOf(name) !== undefined
+      : (row.values[name] ?? "") !== "")
   return createElement(
     "div",
     {
@@ -525,8 +537,18 @@ export function ListRow(props: ListRowProps): ReactElement {
           "data-bearer": column === bearer ? "" : undefined,
           // Лінія вузького рядка; решту колонок він ховає.
           "data-line": visible.includes(column)
-            ? visible.indexOf(column) + 1
+            ? column === first
+              ? 1
+              : 2
             : undefined,
+          // Без сусіда крапка між значеннями нічого не ділила б.
+          "data-after":
+            column === third &&
+            second !== undefined &&
+            isShown(second) &&
+            isShown(third)
+              ? ""
+              : undefined,
         },
         marked && column === bearer
           ? createElement(

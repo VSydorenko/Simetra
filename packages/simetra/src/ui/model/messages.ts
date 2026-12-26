@@ -156,7 +156,7 @@ export const en = {
   "action.columns": "Columns",
   "columns.usual": "Usual columns",
   "columns.narrow":
-    "A narrow screen shows the first two; a column with a coloured dot stands on the right.",
+    "A narrow screen shows the first three: one names the row, two stand under it; a column with a coloured dot stands on the right.",
   "columns.up": "Move up",
   "columns.down": "Move down",
   "columns.notSaved": "The choice of columns is not saved.",
@@ -512,7 +512,7 @@ export const uk: Record<MessageKey, string> = {
   "action.columns": "Колонки",
   "columns.usual": "Типові колонки",
   "columns.narrow":
-    "На вузькому екрані видно дві перші, а колонка з кольоровою крапкою стоїть праворуч.",
+    "На вузькому екрані видно три перші: одна називає рядок, дві стоять під нею; колонка з кольоровою крапкою стоїть праворуч.",
   "columns.up": "Вище",
   "columns.down": "Нижче",
   "columns.notSaved": "Вибір колонок не збережено.",

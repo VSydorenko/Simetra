@@ -1531,7 +1531,7 @@
       scroll-margin-top: 0;
     }
 
-    /* Колонок тут дві, одна під одною: вбік гортати нічого */
+    /* Колонки тут у двох лініях: вбік гортати нічого */
     .simetra-list__wide,
     .simetra-list__grid .simetra-virtual__rows,
     .simetra-list__grid .simetra-virtual__header {
@@ -1540,21 +1540,32 @@
 
     .simetra-list__row:not(.simetra-list__row--closed) {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) fit-content(
-          var(--spacing-state-narrow)
-        );
+      /* Дві колонки другої лінії, решта місця, стан */
+      grid-template-columns:
+        minmax(0, auto) minmax(0, auto) minmax(0, 1fr)
+        fit-content(var(--spacing-state-narrow));
+      column-gap: 0;
       align-content: center;
     }
 
     .simetra-list__row > .simetra-list__cell {
-      grid-column: 1;
+      grid-row: 1;
+      grid-column: 1 / 4;
       font-size: var(--text-md);
       text-align: start;
     }
 
     .simetra-list__row > .simetra-list__cell[data-line="2"] {
+      grid-row: 2;
+      grid-column: auto;
       color: var(--color-text-secondary);
       font-size: var(--text-sm);
+    }
+
+    .simetra-list__row > .simetra-list__cell[data-after]::before {
+      white-space: pre;
+      content: " · ";
+      content: " · " / "";
     }
 
     .simetra-list__row > .simetra-list__cell:not([data-line]) {
@@ -1567,7 +1578,12 @@
 
     .simetra-list__row > .simetra-list__state {
       grid-row: 1 / span 2;
-      grid-column: 2;
+      grid-column: 4;
+      /* Слово стану своє місце бере першим: коротшає друга лінія */
+      width: max-content;
+      max-width: var(--spacing-state-narrow);
+      box-sizing: border-box;
+      padding-inline-start: calc(var(--spacing) * 2.5);
       align-self: center;
       justify-items: end;
       text-align: end;
@@ -1691,6 +1707,69 @@
 
   .simetra-result__text:not([data-cell="text"], [data-cell="ref"]) {
     font-size: var(--text-xs);
+  }
+
+  /* Плаский рядок із двох ліній: вбік гортати нічого */
+  @container simetra-result (max-width: 619.98px) {
+    .simetra-result__grid[data-narrow] {
+      --spacing-row: var(--spacing-row-narrow);
+
+      .simetra-virtual__rows,
+      .simetra-virtual__header {
+        min-width: 0 !important;
+      }
+
+      .simetra-result__head,
+      .simetra-result__row {
+        display: grid;
+        grid-template-columns:
+          repeat(3, minmax(0, auto)) minmax(0, 1fr)
+          auto;
+        align-content: center;
+        padding-inline: calc(var(--spacing) * 2.5);
+        border-bottom: 1px solid var(--color-line-subtle);
+      }
+
+      .simetra-result__head {
+        border-bottom-color: var(--color-line);
+      }
+
+      .simetra-result__cell {
+        overflow: hidden;
+        padding-inline: 0;
+        border-bottom: 0;
+      }
+
+      .simetra-result__cell[data-narrow="lead"] {
+        grid-row: 1;
+        grid-column: 1 / 5;
+      }
+
+      .simetra-result__cell[data-narrow="value"] {
+        grid-row: 1;
+        grid-column: 5;
+        padding-inline-start: calc(var(--spacing) * 2.5);
+      }
+
+      .simetra-result__cell[data-narrow="rest"] {
+        grid-row: 2;
+        color: var(--color-text-secondary);
+        font-size: var(--text-sm);
+      }
+
+      .simetra-result__cell[data-narrow="rest"]
+        ~ .simetra-result__cell[data-narrow="rest"]::before {
+        flex: none;
+        white-space: pre;
+        content: " · ";
+        content: " · " / "";
+      }
+
+      .simetra-result__cell[data-narrow="none"],
+      .simetra-result__head > .simetra-result__cell[data-narrow="rest"] {
+        display: none;
+      }
+    }
   }
 
   .simetra-result__open,
@@ -2252,6 +2331,28 @@
     font-size: var(--text-sm);
   }
 
+  /* Та сама рамка й шапка, що в таблиці рядків документа */
+  .simetra-card__movements .simetra-result__grid {
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-xl);
+  }
+
+  .simetra-card__movements .simetra-result__cell {
+    padding-inline: calc(var(--spacing) * 2.5);
+  }
+
+  /* Низ дає рамка */
+  .simetra-card__movements
+    [data-row-key]:last-child
+    :is(.simetra-result__row, .simetra-result__cell) {
+    border-bottom: 0;
+  }
+
+  .simetra-card__movements .simetra-result__head .simetra-result__cell {
+    background: var(--color-surface);
+  }
+
   .simetra-card__section-note {
     margin: 0;
     color: var(--color-text-secondary);
@@ -2532,7 +2633,20 @@
     }
 
     .simetra-card__table--entry > thead > tr > th {
+      /* Стільки ж тримає клітинка рядка */
+      min-width: calc(var(--spacing) * 32);
       padding-inline: calc(var(--spacing) * 2.5 + 1px);
+    }
+
+    /* Номер і дії займають стільки ж, доки рядків немає */
+    .simetra-card__table--entry > thead > tr > td:first-child {
+      min-width: calc(var(--spacing) * 8);
+      padding: 0;
+    }
+
+    .simetra-card__table--entry > thead > tr > td:last-child {
+      min-width: calc(var(--spacing-control-md) + var(--spacing) * 2);
+      padding: 0;
     }
 
     .simetra-card__table--entry > thead > tr:last-child > td {
@@ -2548,7 +2662,7 @@
 
     /* Номер і дії займають лише своє місце: решту ширини ділять поля. */
     .simetra-card__table--entry > tbody > tr > th[scope="row"] {
-      width: 1%;
+      min-width: calc(var(--spacing) * 8);
       padding-inline: calc(var(--spacing) * 2.5 + 1px) var(--spacing);
       line-height: var(--spacing-cell);
       text-align: end;
@@ -2648,6 +2762,9 @@
       .simetra-card__value
       .simetra-input--multiline[data-in-row] {
       height: var(--spacing-cell);
+      /* Лінія на всю клітинку: наступна стоїть уже за її краєм */
+      padding-block: 0;
+      line-height: calc(var(--spacing-cell) - 2px);
       overflow: hidden;
     }
 
