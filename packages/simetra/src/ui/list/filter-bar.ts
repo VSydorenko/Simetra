@@ -28,6 +28,8 @@ export interface FilterBarProps {
   search?: ReactNode
   /** The label of the order. */
   order?: ReactNode
+  /** The choice of columns, before {@link create}. */
+  columnsButton?: ReactNode
   /** The action that adds a row, at the end of the bar. */
   create?: ReactNode
   /** Names from the address that are not in force. */
@@ -151,6 +153,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       createElement(
         "div",
         { className: "simetra-filter__end" },
+        props.columnsButton ?? null,
         props.create ?? null
       )
     ),

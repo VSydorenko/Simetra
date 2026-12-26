@@ -70,7 +70,7 @@ export const flush = () => act(async () => void (await settle(1_000)))
  * Колонки, які на записі заповнює база: типове значення позначки й службові
  * дати (`now()` в обох на вставці). Фейк зберігає лише те, що прийшло.
  */
-function fillColumns(fake: FakeSource) {
+export function fillColumns(fake: FakeSource) {
   const serve = fake.server.run
   let clock = 100
   type Request = Parameters<typeof serve>[0]

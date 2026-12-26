@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import type { RouterHistory } from "@tanstack/react-router"
 import { createElement, useSyncExternalStore } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { standardElementId } from "simetra/model"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import {
@@ -31,6 +32,11 @@ import {
   pressEscape,
   stubDialog,
 } from "../../ui/__tests__/dialog-stub"
+import {
+  OBJECT,
+  documentsCatalog,
+  documentsEntry,
+} from "../../ui/settings/__tests__/documents.support"
 import { simetraApp } from "../app"
 import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
@@ -137,6 +143,47 @@ describe("entityListRoute", () => {
         .querySelector('[data-region="list"]')
         ?.getAttribute("data-view-state")
     ).toBe("ready")
+  })
+
+  // Перший кадр хоста вже має вибрані колонки: інакше вони перескочили б.
+  it("preloads the columns the person chose beside the rows", async () => {
+    const { rights, ...documents } = documentsEntry(await documentsCatalog())
+    expect(rights).toBeDefined()
+    const statusId = standardElementId(taskEntry.id, { logicalName: "status" })
+    const listed = {
+      ...taskEntry,
+      attributes: taskEntry.attributes.map((a) =>
+        a.name === "status" ? { ...a, id: statusId } : a
+      ),
+    }
+    const { app, fake, holder } = harness({ objects: [listed, org, documents] })
+    fake.insert(OBJECT, {
+      ref: key(500),
+      description: "listVariant",
+      documentKind: "listVariant",
+      target: taskEntry.id,
+      sharing: "personal",
+      deletionMark: false,
+      createdAt: "2031-01-01T00:00:00Z",
+      updatedAt: "2031-01-01T00:00:00Z",
+      body: { kind: "listVariant", format: 1, columns: [statusId] },
+    })
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      initial: "/tasks",
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(app.object(task))),
+      ],
+    })
+    await router.load()
+    const { container } = render(element)
+    expect(
+      [...container.querySelectorAll<HTMLElement>("[data-column]")].map(
+        (header) => header.dataset.column
+      )
+    ).toEqual(["status"])
+    await flush()
   })
 
   it("does not preload without a runtime in the context", async () => {

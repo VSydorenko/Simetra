@@ -679,6 +679,8 @@
 
   /* Дія стоїть у кінці рядка, хоч скільки міток перед нею */
   .simetra-filter__end {
+    display: flex;
+    gap: calc(var(--spacing) * 1.5);
     margin-inline-start: auto;
   }
 
@@ -881,6 +883,35 @@
 
   .simetra-list__grid [data-row-key]:has([data-tone="danger"]) {
     box-shadow: inset 3px 0 0 var(--color-tone-red);
+  }
+
+  .simetra-list__problem {
+    padding: 0 var(--spacing-page-x) calc(var(--spacing) * 2);
+  }
+
+  .simetra-columns,
+  .simetra-columns__list {
+    display: grid;
+    gap: calc(var(--spacing) * 2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .simetra-columns > .simetra-button {
+    justify-self: start;
+  }
+
+  .simetra-columns__row {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    min-height: var(--spacing-control-md);
+  }
+
+  .simetra-columns__title {
+    flex: 1;
+    min-width: 0;
   }
 
   /* Місце смуги прокрутки — як у рядків: колонки не рухаються, коли ті прийдуть */

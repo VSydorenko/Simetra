@@ -84,3 +84,24 @@ export function declaredOrder(
   )
   return order.length === 0 ? undefined : order
 }
+
+/**
+ * The columns a person chose, in their order, and the ids this build does not
+ * know: a gone attribute is not shown and not forgotten. None of them known —
+ * the usual columns.
+ */
+export function chosenColumns(
+  entry: CatalogEntry,
+  presentation: CatalogInterfaceObject | undefined,
+  ids: readonly string[]
+): {
+  readonly shown: readonly FieldColumn[]
+  readonly unknown: readonly string[]
+} {
+  const shown = byIds(entry, ids)
+  const known = new Set(shown.map(({ attribute }) => attribute.id))
+  return {
+    shown: shown.length > 0 ? shown : usualColumns(entry, presentation),
+    unknown: ids.filter((id) => !known.has(id)),
+  }
+}

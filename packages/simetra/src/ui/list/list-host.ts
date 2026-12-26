@@ -11,7 +11,7 @@ import {
   type UIEvent,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
-import { isUnknownValue } from "simetra/data"
+import { isUnknownValue, type DataRuntime } from "simetra/data"
 import {
   fieldOrderable,
   postAction,
@@ -46,6 +46,11 @@ import { stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { flagsOf, type RecordFlag } from "../record-flags"
 import { useReturnFocus } from "../return-focus"
+import { preloadChoice } from "../settings/preload-choice"
+import {
+  ChosenDocument,
+  type ChosenDocumentChoice,
+} from "../settings/chosen-document"
 import {
   selectedScopeFilter,
   useSelectedScope,
@@ -63,8 +68,10 @@ import {
   type ListSelection,
 } from "./list-address"
 import { columnWidth, rowWidth } from "./column-width"
+import { ChoiceNotice, ColumnsButton } from "./columns-button"
 import { FilterBar } from "./filter-bar"
-import { availableColumns, declaredOrder, usualColumns } from "./list-columns"
+import { useListChoice } from "./list-choice"
+import { availableColumns, declaredOrder } from "./list-columns"
 import { OrderLabel } from "./order-label"
 import { SearchField } from "./search-field"
 import { SelectionPanel } from "./selection-panel"
@@ -174,6 +181,17 @@ export function listQuery(
 ): { where?: Filter; orderBy: OrderBy; include?: readonly string[] } {
   return resolveList(entry, catalog, options).query
 }
+
+/**
+ * Reads the columns the person chose for the list, for a route loader: beside
+ * the read of {@link listQuery}, so the list opens with them at once. It never
+ * rejects: without the choice the list opens all the same.
+ */
+export const preloadListColumns = (
+  runtime: Pick<DataRuntime, "preload">,
+  entry: CatalogEntry,
+  catalog: CatalogIndex
+): Promise<void> => preloadChoice(runtime, catalog, "listVariant", entry.id)
 
 /** What {@link edgeLoader} reads from `useRows`. */
 export type EdgeView = Pick<
@@ -389,6 +407,7 @@ const leadColumn = (
   columns[0]
 
 const NO_ROWS: readonly RowView[] = []
+const NO_COLUMNS: readonly FieldColumn[] = []
 
 /**
  * The rows and the order a list shows, by value: another one is another list,
@@ -452,7 +471,19 @@ const isProblem = (row: RowView) => stateTone(row.state) !== undefined
  * stylesheet `simetra/ui/styles.css`, the only owner of the sizes.
  */
 export function ListHost(props: ListHostProps): ReactElement {
-  const { object } = props
+  const { id } = useCatalogEntry(props.object)
+  // Рядки читаються вже зараз, поруч із вибором: запит від нього не залежить.
+  return createElement(ChosenDocument<"listVariant">, {
+    kind: "listVariant",
+    target: id,
+    children: (choice) => createElement(ListScreen, { ...props, choice }),
+  }) as ReactElement
+}
+
+function ListScreen(
+  props: ListHostProps & { choice: ChosenDocumentChoice<"listVariant"> }
+): ReactElement {
+  const { object, choice } = props
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
@@ -465,10 +496,10 @@ export function ListHost(props: ListHostProps): ReactElement {
     () => availableColumns(entry, presentation),
     [entry, presentation]
   )
-  const columns = useMemo(
-    () => usualColumns(entry, presentation),
-    [entry, presentation]
-  )
+  const chosen = useListChoice(entry, presentation, choice)
+  const reasonId = useId()
+  // Доки вибір читається, колонок не показуємо: вони перескочили б.
+  const columns = chosen.columns ?? NO_COLUMNS
   const selectedScope = useSelectedScope()
   const timezone = useTimeZone()
   // Вбудований список адреси не має: відбір живе разом із ним.
@@ -670,7 +701,7 @@ export function ListHost(props: ListHostProps): ReactElement {
           className: "simetra-list__wide",
           style: { minWidth: contentWidth },
         },
-        header
+        chosen.columns === undefined ? null : header
       ),
       content
     )
@@ -688,7 +719,8 @@ export function ListHost(props: ListHostProps): ReactElement {
     view.atStart !== false &&
     view.atEnd !== false
   const body =
-    view.status === "loading" && rows.length === 0
+    chosen.columns === undefined ||
+    (view.status === "loading" && rows.length === 0)
       ? still(
           createElement(
             "div",
@@ -792,6 +824,16 @@ export function ListHost(props: ListHostProps): ReactElement {
                 .join(", "),
               onSearch: onSearchText,
             }),
+      columnsButton: choice.available
+        ? createElement(ColumnsButton, {
+            store: choice.object,
+            available,
+            shown: columns,
+            titleOf,
+            edit: chosen.edit,
+            reasonId,
+          })
+        : null,
       create: createElement(CreateButton, { object, entry }),
       order: createElement(OrderLabel, {
         shown: ordered && {
@@ -818,6 +860,7 @@ export function ListHost(props: ListHostProps): ReactElement {
       dropped: address.dropped,
       onForget: () => go((latest) => latest, { replace: true }),
     }),
+    createElement(ChoiceNotice, { problem: chosen.problem, id: reasonId }),
     createElement(
       "div",
       {

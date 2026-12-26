@@ -32,7 +32,7 @@ export type ChosenDocumentChoice<K extends DocumentKind> =
   | {
       /** The application keeps no personal documents: offer no choice. */
       readonly available: false
-      readonly current: { readonly state: "none" }
+      readonly current: Extract<ChosenState, { state: "none" }>
     }
   | ({
       readonly available: true

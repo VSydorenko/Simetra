@@ -13,6 +13,7 @@ import {
   NewCardHost,
   cardQuery,
   listQuery,
+  preloadListColumns,
   type ListSearch,
 } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
@@ -96,18 +97,21 @@ export function entityListRoute(
       // хост покаже причину закриття сам.
       const runtime = context.data?.current()
       if (runtime === undefined) return
-      await runtime.preload({
-        kind: runtime.residencyOf(entity.ref),
-        object: entity.ref,
-        // Той самий `listQuery`, що в `ListHost`, тож loader гріє саме той
-        // вигляд, на який підпишеться хост. Будується тут: вибраний скоуп
-        // змінюється під час роботи.
-        ...listQuery(entry, catalog, {
-          ...options,
-          selectedScope: context.selectedScope,
-          address: { search: deps, timezone },
+      await Promise.all([
+        runtime.preload({
+          kind: runtime.residencyOf(entity.ref),
+          object: entity.ref,
+          // Той самий `listQuery`, що в `ListHost`, тож loader гріє саме той
+          // вигляд, на який підпишеться хост. Будується тут: вибраний скоуп
+          // змінюється під час роботи.
+          ...listQuery(entry, catalog, {
+            ...options,
+            selectedScope: context.selectedScope,
+            address: { search: deps, timezone },
+          }),
         }),
-      })
+        preloadListColumns(runtime, entry, catalog),
+      ])
     },
     component: function EntityList(): ReactElement {
       const search = useSearch({ strict: false }) as ListSearch

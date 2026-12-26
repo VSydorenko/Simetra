@@ -9,7 +9,12 @@ import {
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
 import { cardFields } from "../../fields"
-import { availableColumns, declaredOrder, usualColumns } from "../list-columns"
+import {
+  availableColumns,
+  chosenColumns,
+  declaredOrder,
+  usualColumns,
+} from "../list-columns"
 
 const OWNER = catalogEntry().id
 const uuid = (n: number) =>
@@ -123,6 +128,22 @@ describe("columns of a list", () => {
     expect(
       names(availableColumns(entry, shown({ columns: [uuid(2)] })))
     ).toEqual([...all, "secret"])
+  })
+
+  it("chosen: in the order of the person, a gone one is not shown and not forgotten", () => {
+    const choose = (...ids: string[]) => {
+      const { shown: columns, unknown } = chosenColumns(entry, shown(), ids)
+      return [names(columns), unknown]
+    }
+    expect(choose(uuid(1), uuid(9), standard("createdAt"))).toEqual([
+      ["comment", "created_at"],
+      [uuid(9)],
+    ])
+    // Жодної відомої — типові, а не порожній список.
+    expect(choose(uuid(9))).toEqual([
+      ["number", "is_posted", "is_published", "comment"],
+      [uuid(9)],
+    ])
   })
 
   it("the declared order is by the names of the project", () => {
