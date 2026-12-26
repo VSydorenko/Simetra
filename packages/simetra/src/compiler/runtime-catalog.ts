@@ -1,6 +1,7 @@
 import {
   CAST_TYPES,
   KIND_REGISTRY,
+  NUMERIC_TYPES,
   PLATFORM_VERSION,
   choiceConditions,
   effectiveMaxBytes,
@@ -1227,14 +1228,6 @@ const boundsOf = (element: EntityField["element"]) =>
         ...present("maxValue", element.maxValue),
       }
 
-/** Числа, які людина набирає цілими: збіг за рівністю. */
-const SEARCHED_BY_VALUE: readonly RuntimeAttribute["type"][] = [
-  "Integer",
-  "SmallInt",
-  "BigInt",
-  "Numeric",
-]
-
 /**
  * Поля пошуку для екрана. Лінивий реквізит читання в умові відхиляє, і список
  * упав би; поле, якому не підходить ні режим, ні рівність числа, шукати нічим.
@@ -1258,8 +1251,9 @@ function searchOf(
     return attribute !== undefined &&
       attribute.load !== "lazy" &&
       attribute.array !== true &&
+      // Число людина набирає цілим: збіг за рівністю.
       (filterOperatorAllowed(attribute, mode) ||
-        SEARCHED_BY_VALUE.includes(attribute.type))
+        (NUMERIC_TYPES as readonly string[]).includes(attribute.type))
       ? [attribute.name]
       : []
   })

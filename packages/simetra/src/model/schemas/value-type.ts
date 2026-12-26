@@ -628,7 +628,8 @@ export interface ValueCheckProps {
   minLength?: number
 }
 
-// Один перелік на межі значення й суму групи: там і там потрібна арифметика.
+/** The logical types whose values are numbers: the one list for every tier. */
+// Один перелік на межі значення, суму групи, підсумок рядків і пошук за числом.
 export const NUMERIC_TYPES: readonly LogicalType[] = [
   "Integer",
   "SmallInt",

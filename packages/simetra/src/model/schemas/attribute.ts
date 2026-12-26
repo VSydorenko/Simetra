@@ -256,17 +256,26 @@ function refineChoice(
   })
 }
 
-export const attributeSchema = z
-  .strictObject(attributeShape)
-  .superRefine((value, ctx) => {
-    refineValueType(value, ctx)
-    refineUnique(value, ctx)
-    refineValueChecks(value, ctx)
-    refinePersonalData(value, ctx)
-    refineLoad(value, ctx)
-    refineMaxBytes(value, ctx)
-    refineChoice(value, ctx)
-  })
+const plainAttribute = z.strictObject(attributeShape)
+
+/**
+ * Перевірки, спільні для кожної схеми реквізиту: одна функція, щоб правило,
+ * додане одному місцю реквізиту, не минуло решти.
+ */
+function refineAttribute(
+  value: z.infer<typeof plainAttribute>,
+  ctx: z.RefinementCtx
+): void {
+  refineValueType(value, ctx)
+  refineUnique(value, ctx)
+  refineValueChecks(value, ctx)
+  refinePersonalData(value, ctx)
+  refineLoad(value, ctx)
+  refineMaxBytes(value, ctx)
+  refineChoice(value, ctx)
+}
+
+export const attributeSchema = plainAttribute.superRefine(refineAttribute)
 
 /**
  * Власний реквізит довідника: лише тут має сенс `uniqueWithin` (власник і
@@ -283,13 +292,7 @@ export const catalogAttributeSchema = z
     }),
   })
   .superRefine((value, ctx) => {
-    refineValueType(value, ctx)
-    refineUnique(value, ctx)
-    refineValueChecks(value, ctx)
-    refinePersonalData(value, ctx)
-    refineLoad(value, ctx)
-    refineMaxBytes(value, ctx)
-    refineChoice(value, ctx)
+    refineAttribute(value, ctx)
     refineUniqueWithin(value, ctx)
   })
 
@@ -299,15 +302,7 @@ export const catalogAttributeSchema = z
  */
 export const documentAttributeSchema = z
   .strictObject({ ...attributeShape, ...presentationFlagsShape })
-  .superRefine((value, ctx) => {
-    refineValueType(value, ctx)
-    refineUnique(value, ctx)
-    refineValueChecks(value, ctx)
-    refinePersonalData(value, ctx)
-    refineLoad(value, ctx)
-    refineMaxBytes(value, ctx)
-    refineChoice(value, ctx)
-  })
+  .superRefine(refineAttribute)
 
 /**
  * Вимір регістра чи ресурс регістра відомостей: форма реквізиту без
