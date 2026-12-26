@@ -111,6 +111,8 @@ export function Dialog(props: DialogProps): ReactElement {
 
 export interface QuestionProps {
   title: string
+  /** What the question is about: a line over the text. */
+  subject?: string | undefined
   text: string
   /** The button that keeps everything as it is; it has the focus. */
   stay: string
@@ -127,7 +129,7 @@ export interface QuestionProps {
  * from `simetra/ui`. The focus returns to what had it.
  */
 export function Question(props: QuestionProps): ReactElement {
-  const { title, text, stay, leave, onStay, onLeave } = props
+  const { title, subject, text, stay, leave, onStay, onLeave } = props
   return createElement(
     BaseAlertDialog.Root,
     useOwnedDialog(onStay),
@@ -154,6 +156,15 @@ export function Question(props: QuestionProps): ReactElement {
         createElement(
           BaseAlertDialog.Description,
           { className: "simetra-dialog__text" },
+          subject === undefined
+            ? null
+            : createElement(
+                "span",
+                { className: "simetra-dialog__subject" },
+                subject
+              ),
+          // Пробіл — для диктора: опис вікна він читає одним рядком.
+          subject === undefined ? null : " ",
           text
         ),
         createElement(

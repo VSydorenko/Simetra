@@ -1207,6 +1207,9 @@ export function CardScreen(props: {
   // Лише з `shown`: рядок закритого вигляду дав би значення.
   const titleOf = useRecordTitle()
   const name = creating ? message("card.new") : titleOf(shown, entry)
+  // Незбережених карток може бути кілька, і питають вони поспіль: однакові
+  // питання людина мала б за одне. Схований запис імені не має.
+  const subject = name ? `${objectTitle}: ${name}` : objectTitle
   const withMovements =
     posting !== undefined &&
     id !== undefined &&
@@ -1379,6 +1382,7 @@ export function CardScreen(props: {
     question.asking
       ? createElement(QuestionDialog, {
           about: "exit",
+          subject,
           text: ["exit.text"],
           onStay: question.stay,
           onLeave: question.leave,
@@ -1386,6 +1390,7 @@ export function CardScreen(props: {
       : discarding
         ? createElement(QuestionDialog, {
             about: "discard",
+            subject,
             text: ["discard.text"],
             onStay: () => setDiscarding(false),
             onLeave: () => {

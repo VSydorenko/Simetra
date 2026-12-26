@@ -19,6 +19,8 @@ const MARKS: ReadonlySet<keyof typeof TEXTS> = new Set(["mark", "unmark"])
  */
 export function QuestionDialog(props: {
   about: keyof typeof TEXTS
+  /** Which card asks, when several may ask in a row. */
+  subject?: string
   /** What will happen, one sentence each. */
   text: readonly MessageKey[]
   onStay(this: void): void
@@ -29,6 +31,7 @@ export function QuestionDialog(props: {
   return createElement(Question, {
     "data-region": MARKS.has(props.about) ? "mark-question" : "exit-question",
     title: message(title),
+    subject: props.subject,
     text: props.text.map((key) => message(key)).join(" "),
     stay: message(stay),
     leave: message(leave),

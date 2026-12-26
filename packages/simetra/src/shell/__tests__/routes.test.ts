@@ -1094,9 +1094,10 @@ describe("сторож виходу на справжньому роутері",
         const o = await both()
         for (let times = 0; times < 2; times++) {
           await exit(o)
+          expect(question()?.textContent).toContain("Task: New record")
           await press(o, "Leave")
           // Друге питання — вже картки: вікно свою відповідь дало.
-          expect(question()).not.toBeNull()
+          expect(question()?.textContent).toContain("Task: Untitled")
           expect(where(o)).toEqual(at(CARD, 2))
           await press(o, "Stay")
           expect(question()).toBeNull()
