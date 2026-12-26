@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react"
+import { Plus } from "lucide-react"
 import {
   createElement,
   memo,
@@ -39,6 +39,7 @@ import {
 } from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
+import { Menu } from "../primitives/menu"
 import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
@@ -60,24 +61,33 @@ import { ValueBox } from "./value-box"
 interface Spot {
   /** The key of the line; none — the control stands under the table. */
   readonly rowId?: string | undefined
-  /** `field` — the editor of a column, `do` — a button. */
-  readonly by: "field" | "do"
+  /** `field` — the editor of a column, `do` — a button, `action` — the menu. */
+  readonly by: "field" | "do" | "action"
   readonly name: string
 }
 
 const ADD: Spot = { by: "do", name: "addLine" }
+/** The button «…» of a line: its actions stand in the menu, outside the row. */
+const menuOf = (rowId: string | undefined): Spot => ({
+  rowId,
+  by: "action",
+  name: "more",
+})
 
 const rowKeyOf = (element: Element) =>
   element.closest<HTMLElement>("[data-line-key]")?.dataset.lineKey
 
 function spotOf(element: Element): Spot | undefined {
-  const marked = element.closest<HTMLElement>("[data-field], [data-do]")
+  const marked = element.closest<HTMLElement>(
+    "[data-field], [data-do], [data-action]"
+  )
   if (marked === null) return undefined
-  const { field, do: act } = marked.dataset
+  const { field, do: act, action } = marked.dataset
   const rowId = rowKeyOf(marked)
-  return field === undefined
-    ? { rowId, by: "do", name: act! }
-    : { rowId, by: "field", name: field }
+  if (field !== undefined) return { rowId, by: "field", name: field }
+  return act !== undefined
+    ? { rowId, by: "do", name: act }
+    : { rowId, by: "action", name: action! }
 }
 
 const elementAt = (section: Element | null, { rowId, by, name }: Spot) =>
@@ -168,23 +178,6 @@ const Line = memo(function Line(props: LineProps): ReactElement {
   const { required } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
-  const act = (
-    name: string,
-    label: MessageKey,
-    icon: typeof ArrowUp,
-    onClick: () => void,
-    disabled = false
-  ) =>
-    createElement(
-      Button,
-      { variant: "ghost", "data-do": name, disabled, onClick },
-      createElement(icon, { size: "1em", "aria-hidden": true }),
-      createElement(
-        "span",
-        { className: "simetra-hidden-text" },
-        `${message(label)} ${place}`
-      )
-    )
   return createElement(
     "tr",
     { role: "row", "data-line-key": line.key },
@@ -214,6 +207,11 @@ const Line = memo(function Line(props: LineProps): ReactElement {
           "data-label":
             required[name] === undefined ? titles[name] : `${titles[name]} *`,
           "data-differs": mark?.fields.has(name) ? "" : undefined,
+          // Недописане й невибране мають відмову: їх порожніми не названо.
+          "data-empty":
+            edits && error === undefined && (value ?? "") === ""
+              ? ""
+              : undefined,
         },
         createElement(
           ValueBox,
@@ -269,23 +267,28 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         : createElement(
             "div",
             { className: "simetra-card__line-actions" },
-            act(
-              "lineUp",
-              "action.lineUp",
-              ArrowUp,
-              () => acts.move(line.key, -1),
-              place === 1
-            ),
-            act(
-              "lineDown",
-              "action.lineDown",
-              ArrowDown,
-              () => acts.move(line.key, 1),
-              last
-            ),
-            act("removeLine", "action.removeLine", Trash2, () =>
-              acts.remove(line.key)
-            )
+            createElement(Menu, {
+              label: `${message("lines.actions")} ${place}`,
+              items: [
+                {
+                  id: "lineUp",
+                  label: message("action.lineUp"),
+                  disabled: place === 1,
+                  onSelect: () => acts.move(line.key, -1),
+                },
+                {
+                  id: "lineDown",
+                  label: message("action.lineDown"),
+                  disabled: last,
+                  onSelect: () => acts.move(line.key, 1),
+                },
+                {
+                  id: "removeLine",
+                  label: message("action.removeLine"),
+                  onSelect: () => acts.remove(line.key),
+                },
+              ],
+            })
           )
     )
   )
@@ -403,12 +406,13 @@ export function LinesTable(props: {
       const spot =
         goal !== "added"
           ? goal
-          : {
-              rowId: lines.at(-1)?.key,
-              ...(first === undefined
-                ? { by: "do" as const, name: "removeLine" }
-                : { by: "field" as const, name: first.name }),
-            }
+          : first === undefined
+            ? menuOf(lines.at(-1)?.key)
+            : {
+                rowId: lines.at(-1)?.key,
+                by: "field" as const,
+                name: first.name,
+              }
       elementAt(box.current, spot)?.focus()
       // Хто за час збереження пішов деінде, там і лишається.
     } else if (back !== undefined && document.activeElement === frame())
@@ -457,31 +461,17 @@ export function LinesTable(props: {
         rowIds.splice(from, 1)
         rowIds.splice(from + by, 0, rowId)
         if (edit({ type: "order", rowIds }))
-          done("lines.moved", from + by + 1, {
-            rowId,
-            by: "do",
-            name: by === -1 ? "lineUp" : "lineDown",
-          })
+          done("lines.moved", from + by + 1, menuOf(rowId))
       },
       remove(rowId) {
         const { lines: before } = now.current
         const at = before.findIndex(({ key }) => key === rowId)
         const neighbour = before[at + 1] ?? before[at - 1]
-        // Диктор тисне кнопку, не переносячи фокуса: він може стояти в полі.
-        const focused = document.activeElement
-        const from = focused === null ? undefined : spotOf(focused)
         if (edit({ type: "remove", rowId }))
           done(
             "lines.removed",
             at + 1,
-            neighbour === undefined
-              ? ADD
-              : {
-                  ...(from?.rowId === rowId
-                    ? from
-                    : { by: "do", name: "removeLine" }),
-                  rowId: neighbour.key,
-                }
+            neighbour === undefined ? ADD : menuOf(neighbour.key)
           )
       },
     }
@@ -503,6 +493,33 @@ export function LinesTable(props: {
     event.preventDefault()
     acts.add()
   }
+
+  const foot = [
+    lines.length > 0
+      ? null
+      : createElement(
+          "p",
+          {
+            key: "empty",
+            "data-hint": "no-lines",
+            className: "simetra-card__section-note",
+          },
+          message("lines.empty")
+        ),
+    blocked === undefined
+      ? createElement(
+          Button,
+          {
+            key: "add",
+            variant: "ghost",
+            "data-do": ADD.name,
+            onClick: acts.add,
+          },
+          createElement(Plus, { size: "1em", "aria-hidden": true }),
+          message("action.addLine")
+        )
+      : null,
+  ].filter((part) => part !== null)
 
   return createElement(
     SectionBox,
@@ -561,6 +578,7 @@ export function LinesTable(props: {
         ...{ object, section, headingId, columns, entry: true, required },
         controls:
           blocked === undefined && lines.length > 0 && editable.size > 0,
+        foot,
       },
       lines.map((line, index) =>
         createElement(Line, {
@@ -585,26 +603,7 @@ export function LinesTable(props: {
           acts,
         })
       )
-    ),
-    lines.length > 0
-      ? null
-      : createElement(
-          "p",
-          { "data-hint": "no-lines", className: "simetra-card__section-note" },
-          message("lines.empty")
-        ),
-    blocked === undefined
-      ? createElement(
-          "div",
-          { className: "simetra-card__section-actions" },
-          createElement(
-            Button,
-            { "data-do": ADD.name, onClick: acts.add },
-            createElement(Plus, { size: "1em", "aria-hidden": true }),
-            message("action.addLine")
-          )
-        )
-      : null
+    )
   )
 }
 

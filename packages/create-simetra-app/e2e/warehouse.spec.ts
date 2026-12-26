@@ -24,6 +24,13 @@ const quantityOf = (page: Page, line: number) =>
 /** Кількість у спокої має масштаб реквізиту: `7.000`. */
 const shown = (quantity: number) => quantity.toFixed(3)
 
+/** Дія рядка `line` (від 1) з його меню «…». */
+async function lineAction(page: Page, line: number, name: string) {
+  await page.getByRole("button", { name: `Actions for line ${line}` }).click()
+  await page.getByRole("menuitem", { name, exact: true }).click()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+}
+
 /** Дата й рядки в картці нової накладної. */
 async function enter(
   page: Page,
@@ -416,7 +423,7 @@ test("the lines of a saved receipt are changed, added and removed, also once it 
     const page = await context.newPage()
     await openCard(page, app, `goods-receipts/${o.receipt}`)
     await quantityOf(page, 1).fill("7")
-    await page.locator('[data-do="removeLine"]').nth(1).click()
+    await lineAction(page, 2, "Remove line")
     await page.locator('[data-do="addLine"]').click()
     const product = page.getByRole("combobox", { name: "Product 2" })
     await product.fill("Hinge")
@@ -534,7 +541,7 @@ test("two people change one receipt: the second sees both sets of lines and keep
     await quantity.fill("6")
 
     // Інша людина прибирає цей рядок і ставить свій
-    await other.locator('[data-do="removeLine"]').click()
+    await lineAction(other, 1, "Remove line")
     await other.locator('[data-do="addLine"]').click()
     const product = other.getByRole("combobox", { name: "Product 1" })
     await product.fill("Split pin")
@@ -585,9 +592,9 @@ test("a phone: the line buttons are on the screen, and Cancel asks before the in
     await page.waitForSelector("html[data-hydrated]")
     await enter(page, [["Product 3", "3"]])
     const quantity = page.getByRole("textbox", { name: "Quantity 1" })
-    const remove = page.locator('[data-do="removeLine"]')
+    const actions = page.getByRole("button", { name: "Actions for line 1" })
     // Без прокрутки рамки таблиці вбік
-    const box = (await remove.boundingBox())!
+    const box = (await actions.boundingBox())!
     expect(box.x + box.width).toBeLessThanOrEqual(390)
     await expect(quantity).toBeInViewport({ ratio: 1 })
 
@@ -608,13 +615,73 @@ test("a phone: the line buttons are on the screen, and Cancel asks before the in
     await expect(page.getByRole("combobox", { name: "Product 2" })).toHaveCount(
       1
     )
-    await page.locator('[data-do="removeLine"]').last().click()
+    await lineAction(page, 2, "Remove line")
 
     await page.getByRole("button", { name: "Cancel" }).click()
     await page.getByRole("button", { name: "Stay" }).click()
     await expect(quantity).toHaveValue("3.000")
-    await remove.click()
+    await lineAction(page, 1, "Remove line")
     await expect(quantity).toHaveCount(0)
+  } finally {
+    await context.close()
+  }
+})
+
+test("a line reads as text and does not move: at rest, in focus and while it is saved", async ({
+  app,
+  browser,
+}) => {
+  const o = await given(
+    app,
+    ["Long washer", "Wing nut"],
+    [
+      [0, "5"],
+      [1, "1"],
+    ]
+  )
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await openCard(page, app, `goods-receipts/${o.receipt}`)
+    const quantity = quantityOf(page, 1)
+    await expect(quantity).toHaveValue("5.000")
+    /** Верх і висота обох рядків. */
+    const rows = () =>
+      page.locator("tr[data-line-key]").evaluateAll((all) =>
+        all.map((row) => {
+          const { top, height } = row.getBoundingClientRect()
+          return [top - row.parentElement!.getBoundingClientRect().top, height]
+        })
+      )
+    const border = () =>
+      quantity.evaluate((input) => getComputedStyle(input).borderTopColor)
+    // Останній рядок дільника не має: під ним лінія низу рамки
+    const still = [
+      [0, 36],
+      [36, 36],
+    ]
+    expect(await rows()).toEqual(still)
+    expect(await border()).toBe("rgba(0, 0, 0, 0)")
+
+    await quantity.click()
+    await expect.poll(border).not.toBe("rgba(0, 0, 0, 0)")
+    expect(await rows()).toEqual(still)
+    await quantity.fill("7")
+
+    // Доки запис іде, у клітинках — показ
+    let release = () => {}
+    const held = new Promise<void>((go) => (release = go))
+    await page.route("**/_serverFn/**", async (route) => {
+      await held
+      await route.continue()
+    })
+    await press(page, "Save")
+    await expect(quantity).toHaveCount(0)
+    expect(await rows()).toEqual(still)
+    release()
+    await expect(quantity).toHaveValue("7.000")
+    expect(await rows()).toEqual(still)
   } finally {
     await context.close()
   }
