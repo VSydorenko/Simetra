@@ -9,6 +9,18 @@ import { objectHeaderShape } from "./object-header"
 import type { SchemaRule } from "./rules"
 import { NO_SCOPE } from "./scope"
 
+/**
+ * What the value means to a person. The word names the meaning, never a color:
+ * the theme gives the color.
+ */
+export const enumToneSchema = z.enum([
+  "success",
+  "warning",
+  "danger",
+  "info",
+  "neutral",
+])
+
 export const enumValueSchema = z
   .strictObject({
     id: metadataIdSchema.optional(),
@@ -19,6 +31,10 @@ export const enumValueSchema = z
     physicalName: physicalNameSchema.optional(),
     title: localizedStringSchema.optional().meta({
       description: "Human-readable title of the value.",
+    }),
+    tone: enumToneSchema.optional().meta({
+      description:
+        "Meaning of the value for a person: screens show a dot of this tone before the title. Without it there is no dot.",
     }),
   })
   .meta({ description: "One value of an enumeration." })
