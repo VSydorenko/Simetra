@@ -49,7 +49,7 @@ export const Route = createRootRouteWithContext<AppRouterContext>()({
       throw redirect({ to: "/login", replace: true })
     }
   },
-  // До першого `await`: права їдуть одним запитом із даними сторінки
+  // Тут, а не в `beforeLoad`: права їдуть одним запитом із даними сторінки
   loader: ({ context, location }) =>
     context.host.preloadRights(location.pathname),
   // Посиланнями в `<head>`: уже перший кадр сервера має вигляд і розміри
