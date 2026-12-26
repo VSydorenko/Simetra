@@ -358,6 +358,13 @@ export interface CoreSession {
    */
   requestRights(): void
   /**
+   * Waits for the first outcome of a `rights` read — the snapshot, a failure
+   * or the close — and never rejects. Joins the read in flight, otherwise
+   * starts one synchronously; resolves at once, sending nothing, with a held
+   * snapshot, without `rightsSnapshot` in the catalog and once closed.
+   */
+  preloadRights(): Promise<void>
+  /**
    * Internal: the rights snapshot of the session with its epochs, `undefined`
    * until the first one arrives (or without `rightsSnapshot` in the catalog).
    */
@@ -1176,6 +1183,8 @@ export function createCore(options: {
           kind: "freed",
           alive: true,
         })
+        // Успіх, збій і закриття сходяться тут; хвоста чи повтору `preloadRights` не чекає.
+        for (const settled of rightsWaiters.splice(0)) settled()
         // Відповідь без заміни знімка нічого не комітить: строк, що повернувся
         // після польоту, планувальнику треба показати самому.
         if (!defects.has("scheduler-no-reschedule")) scheduler.request()
@@ -1212,6 +1221,8 @@ export function createCore(options: {
   // Політ частини `rights`, що летить: осідання йде проходом над ним. Це
   // тотожність читання, а не стан свіжості (його несе запис).
   let rightsFlight: Flight | undefined
+  // Хто чекає кінця цього польоту (`preloadRights`).
+  const rightsWaiters: (() => void)[] = []
   // Перший знімок сесії: епоха застосування й запит, яким він прийшов.
   let firstRights:
     { appliedEpoch: number; request: number | undefined } | undefined
@@ -3213,6 +3224,16 @@ export function createCore(options: {
         )
     },
     requestRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
+    preloadRights() {
+      if (!rightsEnabled || rights !== undefined) return Promise.resolve()
+      // Політ, що стоїть, уже дасть знімок (його міг додати й перший пакет
+      // сторінки, S3): другий виклик поставив би за ним зайвий хвіст.
+      if (!inFlight(services.rights.targetState))
+        requestRightsFor(RIGHTS_UNCONFIRMED)
+      // Шлюз відмовив (закрита сесія): читання немає, чекати нічого.
+      if (!inFlight(services.rights.targetState)) return Promise.resolve()
+      return new Promise((resolve) => rightsWaiters.push(resolve))
+    },
     rights: () => rights,
     serverHash(hash, parts) {
       const changed = lastHash !== undefined && hash !== lastHash
