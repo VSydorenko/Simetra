@@ -235,7 +235,14 @@ describe("the folder flag", () => {
             await update(item, { isFolder: true }, { object: SHELF })
           )
         )
-      ).toMatchObject({ code: "command.invalid", path: "isFolder" })
+      ).toStrictEqual({
+        // Без `reason`: ключа зміни не має вхід команди, тож до тригера не дійшло
+        code: "command.invalid",
+        path: "isFolder",
+        pathKind: "attribute",
+        object: SHELF,
+        fate: "not_applied",
+      })
       for (const id of [folder, item])
         expect(
           await refusal(
