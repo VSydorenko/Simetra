@@ -6,7 +6,6 @@ import {
   type ReactNode,
 } from "react"
 import type { DataWriter } from "simetra/data"
-import { useCan } from "simetra/data/react"
 import {
   markDeletionAction,
   recordFlags,
@@ -16,6 +15,7 @@ import {
 import type { FormState, MessageKey, NewRecordWriter } from "simetra/ui/model"
 import type { RowScope } from "../fields"
 import { useTexts } from "../messages"
+import { useOperationRight } from "../operation-right"
 import { Button } from "../primitives/button"
 import { QuestionDialog } from "./question-dialog"
 
@@ -78,19 +78,15 @@ export function markReasons(
  * a posted document needs the right to undo its posting too.
  */
 export function MarkDeletion(props: {
-  object: string
   entry: CatalogEntry
   draft: FormState
   rowScope: RowScope | null | undefined
   /** Runs the action of the frame. */
   onRun(this: void): void
 }): ReactElement | null {
-  const { object, entry, draft, rowScope, onRun } = props
-  const options = rowScope ? { scope: rowScope.value } : {}
-  // Право називає факт: у довідників прав це `administerRights`, а не дія.
-  const { markDeletion, unpost } = entry.operationFacts ?? {}
-  const mark = useCan(markDeletion?.right ?? "markDeletion", object, options)
-  const undo = useCan(unpost?.right ?? "unpost", object, options)
+  const { entry, draft, rowScope, onRun } = props
+  const mark = useOperationRight(entry, "markDeletion", rowScope?.value)
+  const undo = useOperationRight(entry, "unpost", rowScope?.value)
   const { message } = useTexts()
   const [asking, setAsking] = useState<"mark" | "unmark">()
   const run = draft.marked === true ? draft.unmark : draft.mark

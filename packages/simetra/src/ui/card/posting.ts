@@ -1,6 +1,6 @@
 import { createElement, Fragment, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
-import { useCan, type CanAnswer } from "simetra/data/react"
+import type { CanAnswer } from "simetra/data/react"
 import {
   postAction,
   shortageKeyAttributes,
@@ -18,6 +18,7 @@ import {
 import { useCatalogIndex } from "../catalog"
 import { RefView, type RowScope } from "../fields"
 import { useTextOptions, useTexts } from "../messages"
+import { useOperationRight } from "../operation-right"
 import { flagsOf } from "../record-flags"
 import { markingPorts, markOf } from "./mark-deletion"
 
@@ -44,14 +45,14 @@ export interface PostingRights {
 
 /** The rights in the scope of the row; only for an object with posting. */
 export function usePostingRights(
-  object: string,
+  entry: CatalogEntry,
   rowScope: RowScope | null | undefined
 ): PostingRights {
-  const options = rowScope ? { scope: rowScope.value } : {}
+  const scope = rowScope?.value
   const answers = {
-    update: useCan("update", object, options),
-    unpost: useCan("unpost", object, options),
-    post: useCan("post", object, options),
+    update: useOperationRight(entry, "update", scope),
+    unpost: useOperationRight(entry, "unpost", scope),
+    post: useOperationRight(entry, "post", scope),
   }
   // Відмова важить більше за очікування: чекати вже нічого.
   const denied = CHANGE_RIGHTS.find(([right]) => answers[right] === "denied")

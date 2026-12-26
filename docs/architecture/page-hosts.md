@@ -32,6 +32,7 @@
 | картка нового запису `NewCardHost` (публічна), її хук                               | `card/new-card-host.ts`, `card/use-new-card-form.ts` |
 | хук питання виходу `useExitQuestion` (публічний, без розмітки)                      | `exit-question.ts`                                   |
 | вікно питання хоста картки (поза `simetra/ui` не експортується)                     | `card/question-dialog.ts`                            |
+| право команди об'єкта `useOperationRight`: назву права дає каталог, а не ім'я дії | `operation-right.ts` |
 | позначка на видалення в картці                                                      | `card/mark-deletion.ts`                              |
 | стан читання хоста: живі регіони, смуги, дії перечитування                          | `primitives/host-status.ts`                          |
 | смуга обриву оновлень наживо `LiveUpdatesNotice` (публічна)                         | `live-updates-notice.ts`                             |

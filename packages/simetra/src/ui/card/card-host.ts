@@ -557,11 +557,11 @@ const ITEMS = {
       : null,
   acknowledge: ({ acts }: ItemProps) =>
     item("action.acknowledge", { onClick: acts.acknowledge }),
-  mark: ({ object, entry, card, draft, acts, rowScope }: ItemProps) =>
+  mark: ({ entry, card, draft, acts, rowScope }: ItemProps) =>
     card.isStale || entry.operationFacts?.markDeletion === undefined
       ? null
       : createElement(MarkDeletion, {
-          ...{ object, entry, draft, rowScope, onRun: acts.mark },
+          ...{ entry, draft, rowScope, onRun: acts.mark },
         }),
 }
 
@@ -980,7 +980,7 @@ function DocumentScreen(props: ScreenProps): ReactElement {
   const { object, id, draft } = props
   const entry = useCatalogEntry(object)
   const posting = usePostingRights(
-    object,
+    entry,
     rowScopeOf(entry, id ?? "", draft.values)
   )
   // Ключ нового кореня скоупу дає сервер, а пакет «створити й провести» мусить
