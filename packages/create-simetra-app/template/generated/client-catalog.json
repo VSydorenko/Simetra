@@ -2883,6 +2883,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "0513fe36-2f37-4391-b46b-501e21bb5730#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "0513fe36-2f37-4391-b46b-501e21bb5730#command:create",
@@ -2939,6 +2947,14 @@
               "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
               "attribute": "2762a523-c604-4bbd-9971-bc6cc3cda241",
               "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
+              "direction": "asc"
             }
           ]
         },
@@ -3019,6 +3035,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "7539667a-7ed8-4438-bb93-2d6d847bb86e#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#command:create",
@@ -3096,6 +3120,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#command:create",
@@ -3167,6 +3199,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "b1746806-80e0-46ee-b321-d63aff891ec0#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "b1746806-80e0-46ee-b321-d63aff891ec0#command:create",
@@ -3223,6 +3263,14 @@
               "type": "field",
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
               "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
+              "direction": "asc"
             }
           ]
         },
@@ -3284,6 +3332,14 @@
             }
           ]
         },
+        "list": {
+          "sort": [
+            {
+              "attribute": "1220b990-252c-48c4-88e8-bc46b4f9344d#description",
+              "direction": "asc"
+            }
+          ]
+        },
         "commands": [
           {
             "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#command:update",
@@ -3337,6 +3393,14 @@
               "section": "a50d4719-5941-42b9-889a-e877b54b5c40",
               "children": [],
               "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "f53156a9-403c-45a9-96c8-2abc32eea583#date",
+              "direction": "desc"
             }
           ]
         },
@@ -3417,6 +3481,14 @@
               "section": "1f09975c-02ac-4382-991e-fd9de09b5daf",
               "children": [],
               "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24#date",
+              "direction": "desc"
             }
           ]
         },

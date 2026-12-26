@@ -26,6 +26,8 @@ export interface FilterBarProps {
   onFilter(change: (filter: Conditions) => Conditions): void
   /** The label of the order. */
   order?: ReactNode
+  /** The action that adds a row, at the end of the bar. */
+  create?: ReactNode
   /** Names from the address that are not in force. */
   dropped: readonly string[]
   /** Takes them out of the address. */
@@ -142,7 +144,12 @@ export function FilterBar(props: FilterBarProps): ReactElement {
             message("action.resetFilter")
           )
         : null,
-      props.order ?? null
+      props.order ?? null,
+      createElement(
+        "div",
+        { className: "simetra-filter__end" },
+        props.create ?? null
+      )
     ),
     dropped.length === 0
       ? null

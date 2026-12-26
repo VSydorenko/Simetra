@@ -1,3 +1,4 @@
+import { KIND_REGISTRY, standardElementId } from "simetra/model"
 import type {
   CatalogCondition,
   CatalogForm,
@@ -192,6 +193,25 @@ const formOf = (form: Form, context: FormContext): CatalogForm => ({
   elements: elementsOf(form.elements, "/presentation/form/elements", context),
 })
 
+/** Список без оголошеного сортування дістає порядок виду. */
+function withOrder(
+  list: CatalogList | undefined,
+  { kind, data }: SourceObject,
+  entry: Pick<RuntimeObject, "id" | "attributes">
+): CatalogList | undefined {
+  if (list?.sort !== undefined) return list
+  const { listOrder, mainAttribute } = KIND_REGISTRY[kind]
+  const { column, direction } = listOrder ?? {
+    column: mainAttribute?.(data),
+    direction: "asc" as const,
+  }
+  if (column === undefined) return list
+  const attribute = standardElementId(entry.id, { logicalName: column })
+  return entry.attributes.some(({ id }) => id === attribute)
+    ? { ...list, sort: [{ attribute, direction }] }
+    : list
+}
+
 function listOf(list: ListDeclaration, address: Address): CatalogList {
   const base = "/presentation/list"
   const bodyOf = (
@@ -268,7 +288,7 @@ function objectOf(
         ),
       }))
     ),
-    ...present("list", list && listOf(list, address)),
+    ...present("list", withOrder(list && listOf(list, address), object, entry)),
     commands: objectCommands(object, entry, model.references),
     ...present("openMode", openMode),
     elements: {

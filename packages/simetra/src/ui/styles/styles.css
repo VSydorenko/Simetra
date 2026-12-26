@@ -556,12 +556,19 @@
     letter-spacing: var(--tracking-heading);
   }
 
+  .simetra-list__top {
+    display: flex;
+    align-items: center;
+  }
+
   /*
    * Довша за слот смуга прокручується, а не обрізається: дії лишаються доступні
    * за будь-якої ширини.
    */
   .simetra-list__panel {
     display: flex;
+    flex: 1;
+    min-width: 0;
     box-sizing: border-box;
     height: var(--spacing-panel);
     overflow-y: auto;
@@ -605,6 +612,11 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  /* Дія стоїть у кінці рядка, хоч скільки міток перед нею */
+  .simetra-filter__end {
+    margin-inline-start: auto;
   }
 
   .simetra-chip {
@@ -934,6 +946,10 @@
   @container simetra-list (max-width: 619px) {
     .simetra-list__grid {
       --spacing-row: var(--spacing-row-narrow);
+    }
+
+    .simetra-list__top {
+      display: block;
     }
 
     .simetra-list__panel {

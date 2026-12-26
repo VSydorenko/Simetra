@@ -117,6 +117,7 @@ export const documentKind: KindDefinition = {
   writePattern: "server",
   conditionalPublicRead: false,
   commandKernel: () => "object",
+  listOrder: { column: "date", direction: "desc" },
   actions: () => [
     ...recordActions(documentKind.tabularSectionColumns !== undefined),
     postAction,

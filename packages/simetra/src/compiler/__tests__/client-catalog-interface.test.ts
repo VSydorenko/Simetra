@@ -195,13 +195,21 @@ describe("the interface section", () => {
     expect(openMode).toBe("window")
   })
 
-  it("an object without a presentation gets the default form and nothing else", () => {
+  it("an object without a presentation gets the default form and the order of its kind", () => {
     const order = objectOf(ID.Order)
     expect(Object.keys(order).sort()).toEqual([
       "commands",
       "elements",
       "form",
       "id",
+      "list",
+    ])
+    expect(order.list).toStrictEqual({
+      sort: [{ attribute: `${ID.Order}#date`, direction: "desc" }],
+    })
+    // Довідник — за головним реквізитом, від А.
+    expect(objectOf(ID.Contract).list?.sort).toEqual([
+      { attribute: `${ID.Contract}#description`, direction: "asc" },
     ])
     expect(order.form.arrangement).toBe("auto")
     expect(order.form.elements).toContainEqual({

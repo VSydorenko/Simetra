@@ -666,9 +666,17 @@ export function ListHost(props: ListHostProps): ReactElement {
       ...viewMarkers(view.status, rows),
     },
     createElement(
-      "h1",
-      { id: titleId, className: "simetra-list__title" },
-      title(`catalog.${object}`, entry.title, entry.name)
+      "div",
+      { className: "simetra-list__top" },
+      createElement(
+        "h1",
+        { id: titleId, className: "simetra-list__title" },
+        title(`catalog.${object}`, entry.title, entry.name)
+      ),
+      createElement(SelectionPanel, {
+        view,
+        problemRows: rows.filter(isProblem).length,
+      })
     ),
     createElement(FilterBar, {
       columns: available,
@@ -677,6 +685,7 @@ export function ListHost(props: ListHostProps): ReactElement {
       filter: address.filter,
       rowScope,
       onFilter,
+      create: createElement(CreateButton, { object, entry }),
       order: createElement(OrderLabel, {
         shown: ordered && {
           title: titleOf(ordered),
@@ -701,11 +710,6 @@ export function ListHost(props: ListHostProps): ReactElement {
       }),
       dropped: address.dropped,
       onForget: () => go((latest) => latest, { replace: true }),
-    }),
-    createElement(SelectionPanel, {
-      view,
-      problemRows: rows.filter(isProblem).length,
-      create: createElement(CreateButton, { object, entry }),
     }),
     createElement(
       "div",
