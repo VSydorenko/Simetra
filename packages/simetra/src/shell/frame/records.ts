@@ -12,6 +12,7 @@ import {
   useNavigation,
   useRecordTitles,
   useSingularTitles,
+  useUnsaved,
   type RecordTitle,
 } from "simetra/ui"
 import { findRoute, recordOver } from "../navigation"
@@ -48,6 +49,8 @@ export interface RecordItem {
 export interface OpenPageItem extends RecordItem {
   /** The page on the screen, or the one the user is going to. */
   readonly active: boolean
+  /** Leaving the page now would lose edits; only the page on the screen has any. */
+  readonly unsaved: boolean
 }
 
 const RECENT_SHOWN = 6
@@ -174,6 +177,7 @@ export function useOpenPages(frame: Frame): readonly OpenPageItem[] {
   const records = useRecords(frame)
   const { router, navigation, known, itemOf, setOpenPages } = records
   useVisits(frame, records)
+  const unsaved = useUnsaved()
   const { page, object, key } = usePage()
   const active =
     page === "card" &&
@@ -198,6 +202,7 @@ export function useOpenPages(frame: Frame): readonly OpenPageItem[] {
             : { state: "named", text: activeTitle }
           : item.title,
       active: isActive,
+      unsaved: isActive && unsaved,
       remove: isActive
         ? () =>
             navigation.leave(() => {

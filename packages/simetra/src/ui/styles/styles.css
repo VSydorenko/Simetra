@@ -2666,6 +2666,15 @@
     font-weight: var(--font-weight-normal);
   }
 
+  /* Крапка незбереженого: і в згорнутому меню, на іконці */
+  .simetra-frame-item > .simetra-frame-item__unsaved {
+    flex: none;
+    width: calc(var(--spacing) * 1.5);
+    height: calc(var(--spacing) * 1.5);
+    border-radius: var(--radius-full);
+    background: var(--color-accent);
+  }
+
   .simetra-frame-item[data-title]:not([data-title="named"]) {
     color: var(--color-text-tertiary);
   }

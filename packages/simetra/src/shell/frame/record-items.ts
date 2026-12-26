@@ -39,8 +39,10 @@ function RecordLink(props: {
   current?: "page" | undefined
   /** Назва об'єкта в однині, поруч із назвою запису. */
   over?: string
+  /** Чим є крапка незбереженого; без неї — нічого. */
+  unsaved?: string | undefined
 }) {
-  const { item, text, current, over } = props
+  const { item, text, current, over, unsaved } = props
   return createElement(
     "a",
     {
@@ -62,6 +64,13 @@ function RecordLink(props: {
       ? null
       : createElement(item.icon, { size: 16, "aria-hidden": true }),
     createElement("span", { className: "simetra-frame-item__text" }, text),
+    unsaved === undefined
+      ? null
+      : createElement(
+          "span",
+          { className: "simetra-frame-item__unsaved", "data-unsaved": "" },
+          createElement("span", { className: "simetra-hidden-text" }, unsaved)
+        ),
     over === undefined
       ? null
       : createElement("span", { className: "simetra-frame-item__over" }, over)
@@ -104,6 +113,7 @@ export function OpenPages({ frame }: { frame: Frame }): ReactElement | null {
         item,
         text,
         current: item.active ? "page" : undefined,
+        unsaved: item.unsaved ? message("frame.unsaved") : undefined,
       }),
       createElement(RemoveButton, {
         label: `${message("action.close")}: ${text}`,

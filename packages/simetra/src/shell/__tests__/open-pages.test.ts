@@ -7,6 +7,7 @@ import { S, key, settle } from "../../data/store/__tests__/core-support"
 import {
   answer as pressAnswer,
   askedQuestion,
+  confirmDiscard,
 } from "../../ui/__tests__/dialog.support"
 import { AppFrame } from "../frame/app-frame"
 import { RecentRecords } from "../frame/record-items"
@@ -136,10 +137,43 @@ describe("the rights", () => {
   })
 })
 
-describe("closing", () => {
-  const field = (o: Framed) =>
-    o.one("input[data-field=title]") as HTMLInputElement
+const field = (o: Framed) =>
+  o.one("input[data-field=title]") as HTMLInputElement
+const edit = (o: Framed, value: string) =>
+  step(() => fireEvent.change(field(o), { target: { value } }))
 
+describe("the unsaved mark", () => {
+  const marked = (o: Framed) =>
+    o
+      .all("[data-region=frame-open] a:has([data-unsaved])")
+      .map((link) => link.dataset.key)
+
+  it("stands on the page with an edit and goes with the edit or the page", async () => {
+    const o = await start(card(1))
+    await o.go(card(2))
+    expect(marked(o)).toEqual([])
+    await edit(o, "mine")
+    expect(marked(o)).toEqual([key(2)])
+    await step(() =>
+      fireEvent.click(
+        o
+          .all("[data-region=card] button")
+          .find((one) => one.textContent === "Cancel")!
+      )
+    )
+    await step(() => confirmDiscard())
+    expect(marked(o)).toEqual([])
+
+    await edit(o, "mine")
+    await step(() => o.navigation.openCard(TASK, key(1), { page: true }))
+    expect(marked(o)).toEqual([key(2)])
+    await step(() => pressAnswer("Leave"))
+    expect(o.router.state.location.pathname).toBe(card(1))
+    expect(marked(o)).toEqual([])
+  })
+})
+
+describe("closing", () => {
   it("the page on the screen with an edit: one question; «Stay» keeps both, «Leave» goes to the neighbour", async () => {
     const o = await start(card(1))
     await o.go(card(2))

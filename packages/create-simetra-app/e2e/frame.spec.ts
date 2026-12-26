@@ -458,3 +458,61 @@ test("a record window covers the bar and the menu", async ({
     await context.close()
   }
 })
+
+test("the open pages and the recent records outlive a reload; the page with an edit has a mark, and closing it asks once", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients")
+  try {
+    const region = page.locator("[data-region=frame-open]")
+    const rows = region.locator("a")
+    const name = async (n: number) => {
+      await page.goto(`${app.origin}/clients`)
+      await page.waitForSelector("html[data-hydrated]")
+      await page.locator("[data-row-key]").nth(n).click()
+      const heading = page.locator(".simetra-card__name")
+      await expect(heading).not.toBeEmpty()
+      return heading.innerText()
+    }
+    const first = await name(0)
+    const second = await name(1)
+    await expect(rows).toHaveText([first, second])
+    await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    await expect(rows).toHaveText([first, second])
+    await expect(rows.nth(1)).toHaveAttribute("aria-current", "page")
+
+    const field = page.locator(
+      '[data-region=card] input[data-field="description"]'
+    )
+    await field.fill("never saved")
+    await expect(rows.nth(1).locator("[data-unsaved]")).toBeVisible()
+    await rows.nth(1).hover()
+    await region.locator('[data-action="remove-record"]').nth(1).click()
+    const question = page.getByRole("alertdialog")
+    await question.getByRole("button", { name: "Leave" }).click()
+    await expect(question).toHaveCount(0)
+    await expect(page.locator(".simetra-card__name")).toHaveText(first)
+    await expect(rows).toHaveText([first])
+
+    await page.goto(`${app.origin}/`)
+    const recent = page.locator(
+      "[data-region=recent] .simetra-frame-item__text"
+    )
+    await expect(recent).toHaveText([first, second])
+    await recent.nth(1).click()
+    await expect(page.locator(".simetra-card__name")).toHaveText(second)
+
+    // Телефон: перелік — у висувному меню, «закрити» видно без миші
+    await page.setViewportSize(PHONE)
+    await openMenu(page)
+    await expect(rows).toHaveText([first, second])
+    expect(await sideways(page)).toBe(0)
+    await rows.nth(0).click()
+    await expectClosed(page)
+    await expect(page.locator(".simetra-card__name")).toHaveText(first)
+  } finally {
+    await context.close()
+  }
+})
