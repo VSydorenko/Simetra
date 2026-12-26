@@ -1924,13 +1924,19 @@
     padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2) 0;
   }
 
-  .simetra-dialog__close {
+  /* У шапці самі іконки: кнопка квадратна */
+  .simetra-dialog__header > .simetra-button {
     padding: 0;
   }
 
   .simetra-dialog__body {
     min-height: 0;
     overflow: auto;
+  }
+
+  /* Відступ згори вже дала шапка вікна */
+  .simetra-dialog__body .simetra-card__heading {
+    padding-top: 0;
   }
 
   .simetra-dialog__title {

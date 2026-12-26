@@ -1,3 +1,4 @@
+import { Maximize2 } from "lucide-react"
 import {
   createElement,
   useEffect,
@@ -74,8 +75,13 @@ export function CardWindow(props: CardWindowProps): ReactElement {
       finalFocus,
       actions: createElement(
         Button,
-        { variant: "ghost", onClick: onOpenPage },
-        message("action.openPage")
+        {
+          variant: "ghost",
+          onClick: onOpenPage,
+          "aria-label": message("action.openPage"),
+          title: message("action.openPage"),
+        },
+        createElement(Maximize2, { size: "1.25em", "aria-hidden": true })
       ),
     },
     createElement(

@@ -50,7 +50,7 @@ export interface DialogProps {
    * what had it before.
    */
   finalFocus?: ((this: void) => HTMLElement | null) | undefined
-  /** Actions of the header, before «Close». */
+  /** Actions of the header, before «Close»: icon buttons, square as it is. */
   actions?: ReactNode
   children?: ReactNode
 }
@@ -97,7 +97,7 @@ export function Dialog(props: DialogProps): ReactElement {
             BaseDialog.Close,
             {
               ...{ "data-variant": "ghost" },
-              className: "simetra-button simetra-dialog__close",
+              className: "simetra-button",
               "aria-label": message("action.close"),
             },
             createElement(X, { size: "1.25em", "aria-hidden": true })

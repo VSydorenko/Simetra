@@ -403,6 +403,13 @@ describe("a record in a window over its list", () => {
     expect(o.place()).toEqual(OPENED)
   })
 
+  it("«Open on page» is an icon with a name for a reader and a hint for a mouse", async () => {
+    await onRecord()
+    const button = screen.getByRole("button", { name: "Open on page" })
+    expect(button.title).toBe("Open on page")
+    expect(button.textContent).toBe("")
+  })
+
   it("«Open on page» takes the place of the window; «Back» returns to the list", async () => {
     const o = await onRecord()
     await press("Open on page")
