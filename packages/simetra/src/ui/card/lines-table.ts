@@ -40,6 +40,7 @@ import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
 import { useRefusalPlace } from "./posting"
+import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
   SectionBox,
   SectionTable,
@@ -130,6 +131,8 @@ interface LineProps {
   /** The targets of the references by column. */
   targets: Readonly<Record<string, HostTarget | undefined>>
   acts: LineActs
+  /** How the line differs from the one on the server, in a conflict. */
+  mark: LineMark | undefined
 }
 
 const NO_TARGETS: LineProps["targets"] = {}
@@ -147,7 +150,7 @@ const sameLine = (before: LineProps, after: LineProps) =>
 
 const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, last } = props
-  const { errors, blocked, rowScope, targets, acts } = props
+  const { errors, blocked, rowScope, targets, acts, mark } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
   const act = (
@@ -170,7 +173,12 @@ const Line = memo(function Line(props: LineProps): ReactElement {
   return createElement(
     "tr",
     { "data-line-key": line.key },
-    createElement("th", { id, scope: "row" }, place),
+    createElement(
+      "th",
+      { id, scope: "row" },
+      place,
+      createElement(MarkText, { mark })
+    ),
     ...columns.map((column) => {
       const { name, attribute } = column
       const error = errors?.[name]
@@ -185,7 +193,10 @@ const Line = memo(function Line(props: LineProps): ReactElement {
       const target = targets[name]
       return createElement(
         "td",
-        cellProps(column),
+        {
+          ...cellProps(column),
+          "data-differs": mark?.fields.has(name) ? "" : undefined,
+        },
         createElement(
           ValueBox,
           { attribute, view: !edits },
@@ -276,7 +287,14 @@ export function LinesTable(props: {
   change(changes: readonly FormChange[]): boolean
 }): ReactElement {
   const { object, section, shown, change } = props
-  const { lines, blocked, lineErrors, error } = shown
+  const { lines, blocked, lineErrors, error, server } = shown
+  const marks = useMemo(
+    () =>
+      server?.read === true
+        ? lineMarks(section, server.differences).mine
+        : undefined,
+    [section, server]
+  )
   const { message } = useTexts()
   const catalog = useCatalogIndex()
   const headingId = useId()
@@ -433,7 +451,11 @@ export function LinesTable(props: {
 
   return createElement(
     SectionBox,
-    { object, section, headingId, place: box, onFocus, onBlur, onKeyDown },
+    {
+      ...{ object, section, headingId, place: box },
+      ...{ onFocus, onBlur, onKeyDown },
+      ...(server === undefined ? {} : { side: message("lines.yours") }),
+    },
     createElement(NoticeBand, {
       tone: error === undefined ? undefined : stateTone("failed"),
       code: error?.code,
@@ -494,6 +516,7 @@ export function LinesTable(props: {
           place: index + 1,
           last: index === lines.length - 1,
           errors: lineErrors[line.key],
+          mark: marks?.get(line.key),
           blocked: blocked !== undefined,
           rowScope,
           targets: targetsOf(columns, (column) =>

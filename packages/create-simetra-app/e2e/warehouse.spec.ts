@@ -413,3 +413,86 @@ test("a line added in another window is not lost: the save is a conflict", async
     await context.close()
   }
 })
+
+test("two people change one receipt: the second sees both sets of lines and keeps their own", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const [rivet, pin, receipt, line] = Array.from({ length: 4 }, () =>
+    randomUUID()
+  ) as [string, string, string, string]
+  for (const [id, description] of [
+    [rivet, "Rivet"],
+    [pin, "Split pin"],
+  ] as const)
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Catalog", name: "Product" },
+      id,
+      values: { description },
+    })
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Document", name: "GoodsReceipt" },
+    id: receipt,
+    values: { date: "2026-12-25T09:00:00Z" },
+    tabularSections: { lines: [{ ref: line, product: rivet, quantity: "5" }] },
+  })
+  const stored = () =>
+    app.query(
+      "SELECT id, product_id, quantity::float8 AS quantity FROM app.goods_receipt_lines WHERE parent_id = $1 ORDER BY line_number",
+      [receipt]
+    )
+
+  const mine = await contextWithCookie(browser, app, app.users.b.cookie)
+  const theirs = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const open = async (context: typeof mine) => {
+      const page = await context.newPage()
+      await page.goto(`${app.origin}/goods-receipts/${receipt}`)
+      await page.waitForSelector("html[data-hydrated]")
+      return page
+    }
+    const [me, other] = [await open(mine), await open(theirs)]
+    const save = (page: Page) =>
+      page.getByRole("button", { name: "Save", exact: true }).click()
+    const quantity = me.getByRole("textbox", { name: "Quantity 1" })
+    await quantity.fill("6")
+
+    // Інша людина прибирає цей рядок і ставить свій
+    await other.locator('[data-do="removeLine"]').click()
+    await other.locator('[data-do="addLine"]').click()
+    const product = other.getByRole("combobox", { name: "Product 1" })
+    await product.fill("Split pin")
+    await other.getByRole("option", { name: "Split pin", exact: true }).click()
+    await other.getByRole("textbox", { name: "Quantity 1" }).fill("7")
+    await save(other)
+    await expect
+      .poll(async () => (await stored()).map((l) => l.quantity))
+      .toEqual([7])
+
+    await save(me)
+    const transfer = me.getByRole("button", { name: "Transfer my changes" })
+    await expect(
+      me.getByRole("rowheader", { name: "1 only in yours" })
+    ).toBeVisible()
+    const server = me.getByRole("table", { name: "Lines on the server" })
+    await expect(server).toContainText("only on the server")
+    await expect(server).toContainText("Split pin")
+    await expect(transfer).toHaveAttribute("aria-disabled", "true")
+
+    await me.getByRole("button", { name: "Keep mine" }).click()
+    await transfer.click()
+    await expect(server).toHaveCount(0)
+    // Перенесення ще нічого не записало
+    expect((await stored()).map((l) => l.quantity)).toEqual([7])
+    await save(me)
+    await expect
+      .poll(stored)
+      .toEqual([{ id: line, product_id: rivet, quantity: 6 }])
+  } finally {
+    await mine.close()
+    await theirs.close()
+  }
+})
