@@ -2,8 +2,8 @@ import { useState, useSyncExternalStore } from "react"
 import type { CardInput } from "simetra/data"
 import { useWriter, type CardReaders } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
-import { createFormController, type NewRecordPorts } from "simetra/ui/model"
-import { canBePosted, postingColumns } from "./posting"
+import { createFormController } from "simetra/ui/model"
+import { postingPorts } from "./posting"
 import type { CardForm } from "./use-card-form"
 
 /**
@@ -22,22 +22,12 @@ export function useNewCardForm(input: {
 }): CardForm {
   const { object, entry, scope, query, open } = input
   const writer = useWriter()
-  const posting: NewRecordPorts["writer"]["posting"] = canBePosted(entry)
-    ? {
-        ...postingColumns(entry),
-        create: (key, content) =>
-          writer.perform(object, "post", { new: true, key }, content),
-        post: (key, content, base) =>
-          writer.perform(object, "post", { key, ...base }, content),
-        unpost: (key, base) =>
-          writer.perform(object, "unpost", { key, ...base }),
-      }
-    : undefined
   const [form] = useState(() =>
     createFormController({
       target: { new: true, entry, ...(scope === undefined ? {} : { scope }) },
       open: (id) => open({ object, id, ...query }),
       writer: {
+        ...postingPorts(writer, entry),
         create: (key, content) =>
           writer.perform(
             object,
@@ -45,10 +35,7 @@ export function useNewCardForm(input: {
             { new: true, ...(key === undefined ? {} : { key }) },
             content
           ),
-        update: (key, content, base) =>
-          writer.perform(object, "update", { key, ...base }, content),
         defaults: () => writer.defaults(object),
-        ...(posting === undefined ? {} : { posting }),
       },
     })
   )

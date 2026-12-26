@@ -164,6 +164,7 @@ it("simetra/ui/model exports exactly the public names, types included", () => {
     "refusalPlaces",
     "resolveText",
     "resolveTitle",
+    "rowWriter",
     "shortClock",
     "uk",
     "valueText",

@@ -80,7 +80,6 @@ import {
   canBePosted,
   closedByPosting,
   fieldsBesidePosting,
-  postingColumns,
   refusalLead,
   useRefusalPlace,
   usePostingRights,
@@ -902,11 +901,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const catalog = useCatalogIndex()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const card = useRow({ object, id, ...query })
-  const { state: draft, form } = useCardForm(
-    { object, id, ...query },
-    entry,
-    canBePosted(entry) ? postingColumns(entry) : undefined
-  )
+  const { state: draft, form } = useCardForm({ object, id, ...query }, entry)
   return createElement(RecordScreen, { object, id, card, draft, form })
 }
 

@@ -104,6 +104,7 @@ async function opened(
     )
   return {
     container,
+    fake,
     post: button("action.post"),
     unpost: button("action.unpost"),
     editable:
@@ -200,19 +201,28 @@ it("snake_case: позначений документ не проводитьс�
   ).toBeNull()
 })
 
-it("змінено лише рядок: кнопка каже «Записати й провести»", async () => {
-  const { container, post } = await opened(false)
-  expect(post).toBeDefined()
-  act(
-    () =>
-      void fireEvent.change(
-        container.querySelector('[data-section="lines"] tbody input')!,
-        { target: { value: "5" } }
-      )
-  )
-  const texts = [...container.querySelectorAll("button")].map(
-    (b) => b.textContent
-  )
-  expect(texts).toContain(en["action.saveAndPost"])
-  expect(texts).not.toContain(en["action.post"])
-})
+it.each([
+  ["action.saveAndPost", true],
+  ["action.save", false],
+] as const)(
+  "змінено лише рядок: %s несе його на сервер",
+  async (press, posted) => {
+    const { container, fake, post } = await opened(false)
+    expect(post).toBeDefined()
+    act(
+      () =>
+        void fireEvent.change(
+          container.querySelector('[data-section="lines"] tbody input')!,
+          { target: { value: "5" } }
+        )
+    )
+    const buttons = [...container.querySelectorAll("button")]
+    expect(buttons.map((b) => b.textContent)).not.toContain(en["action.post"])
+    await act(async () => {
+      buttons.find((b) => b.textContent === en[press])!.click()
+      await settle()
+    })
+    expect(fake.linesOf(TASK, K, "lines")).toMatchObject([{ qty: 5 }])
+    expect(fake.row(TASK, K)!.values).toMatchObject({ posted })
+  }
+)

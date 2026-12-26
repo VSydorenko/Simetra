@@ -58,10 +58,11 @@ export {
   type LinesBlock,
   type ServerLines,
 } from "./form-controller"
-export type {
-  NewRecordPorts,
-  NewRecordTarget,
-  NewRecordWriter,
+export {
+  rowWriter,
+  type NewRecordPorts,
+  type NewRecordTarget,
+  type NewRecordWriter,
 } from "./new-record"
 export {
   refusalPlaces,
