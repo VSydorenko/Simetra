@@ -10,7 +10,7 @@ import {
 } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog, SourceAdapter } from "simetra/model"
-import { writerOf } from "simetra/data"
+import { cardReader, writerOf, type CardReader } from "simetra/data"
 import {
   DataRuntimeProvider,
   useRow,
@@ -957,18 +957,25 @@ describe("картка — запис", () => {
   })
 
   it("введене, якого форма не прийняла, не зникає мовчки: картка каже про це до наступного прийнятого", async () => {
-    const o = await opened()
+    let reader: CardReader | undefined
+    const o = await opened({
+      before: async (runtime) => {
+        reader = cardReader(runtime, { object: TASK, id: K })
+      },
+    })
     const lost = () =>
       o.c.querySelector('[data-status="status"] [data-hint="input-lost"]')
         ?.textContent ?? null
     type(o.c, "title", "mine")
     expect(lost()).toBeNull()
-    act(() => {
-      // Ядро вже чекає перечитування, а нового кадру ще немає: людина пише в
-      // старий.
-      void o.events.refreshNeeded(TASK, K)
+    // Ядро вже знає про новішу версію рядка, а нового кадру ще немає: людина
+    // пише в старий.
+    const release = reader!.subscribe(() => {
+      if (reader!.getSnapshot().writable !== "stale-row") return
+      release()
       fireEvent.change(input(o.c, "notes")!, { target: { value: "typed" } })
     })
+    await act(() => o.events.rowStale(TASK, K))
     expect(lost()).toBe(text("state.inputLost"))
     expect(input(o.c, "title")?.value).toBe("mine")
     // Поле, яке чернетка вже тримає, приймає правку й тепер.
