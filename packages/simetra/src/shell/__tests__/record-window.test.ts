@@ -274,6 +274,20 @@ describe("a record in a window over its list", () => {
     }
   )
 
+  it("two presses on a row before the window stands make one history entry", async () => {
+    const o = await onList()
+    act(() => {
+      fireEvent.click(o.row(2))
+      fireEvent.click(o.row(2))
+    })
+    await drain()
+    expect(title().value).toBe("t2")
+    expect(o.place()).toEqual(OPENED)
+    await escape()
+    expect(theWindow()).toBeNull()
+    expect(o.place()).toEqual(CLOSED)
+  })
+
   // jsdom зливає два кроки назад в один, браузер іде на обидва: рахуються кроки.
   it("closing twice at once goes back once", async () => {
     const o = await onRecord()
