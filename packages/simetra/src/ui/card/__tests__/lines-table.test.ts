@@ -1404,11 +1404,7 @@ describe("таблиця рядків — згорнутий рядок", () => 
     press(o, 0)
     const due = o.at(0, "due")
     act(() => due.focus())
-    // jsdom не знає недописаного: `badInput` ставить тест.
-    Object.defineProperty(due, "validity", {
-      configurable: true,
-      value: { badInput: true },
-    })
+    act(() => void fireEvent.change(due, { target: { value: "2026-1" } }))
     // Відмову поле дає, коли фокус його лишає, — цим самим натиском.
     press(o, 1)
     expect(due.getAttribute("aria-invalid")).toBe("true")
