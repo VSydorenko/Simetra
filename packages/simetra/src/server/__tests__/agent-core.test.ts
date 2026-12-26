@@ -420,6 +420,17 @@ describe("agent core describe allow-list", () => {
         ...sample,
         title: { en: "Sample" },
         description: { en: "A sample" },
+        attributes: [
+          ...sample.attributes,
+          {
+            ...sample.attributes[0]!,
+            name: "stage",
+            type: "Ref",
+            enumValues: [
+              { name: "Won", label: "won", title: { en: "Won" }, tone: "info" },
+            ],
+          },
+        ],
         tabularSections: [
           { ...sample.tabularSections[0], title: { en: "Lines" } },
         ],
@@ -447,6 +458,13 @@ describe("agent core describe allow-list", () => {
       "operations",
       "title",
       "verbs",
+    ])
+  })
+
+  it("значення переліку — ім'я, мітка й назва, без тону", () => {
+    const d = labelledCore().describe({ kind: "Catalog", name: "Sample" })
+    expect(d.attributes.find((a) => a.name === "stage")!.enumValues).toEqual([
+      { name: "Won", label: "won", title: { en: "Won" } },
     ])
   })
 

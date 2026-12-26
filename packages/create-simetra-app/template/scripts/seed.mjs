@@ -13,6 +13,9 @@ import { runSimetra } from "./run-process.mjs"
 
 const PRODUCTS = 5
 
+// Стани по черзі: крапку кожного тону видно вже на першій сторінці списку
+const CLIENT_STATUSES = ["active", "lead", "archived"]
+
 // По два: вибір договору за клієнтом видно лише там, де є з чого вибирати
 const CONTRACTS_PER_CLIENT = 2
 
@@ -33,11 +36,12 @@ export async function seed(client, { count, owner }) {
   for (let i = 0; i < count; i++) {
     const id = randomUUID()
     await client.query(
-      "INSERT INTO app.client (id, code, description, country_id, owner_id) VALUES ($1, $2, $3, $4, $5)",
+      "INSERT INTO app.client (id, code, description, status, country_id, owner_id) VALUES ($1, $2, $3, $4, $5, $6)",
       [
         id,
         `C${String(i).padStart(8, "0")}`,
         `Client ${i}`,
+        CLIENT_STATUSES[i % CLIENT_STATUSES.length],
         countries[i % countries.length],
         owner ?? null,
       ]

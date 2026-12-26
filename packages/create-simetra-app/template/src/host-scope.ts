@@ -1,6 +1,7 @@
 import { createRuntimeHolder, type RuntimeHolder } from "simetra/data"
 import type { SignalTransport } from "simetra/model"
 import type { FrameUser, SimetraRouterContext } from "simetra/shell"
+import type { FirstFrameSettings } from "simetra/ui"
 import { createTabBus, type TabBus, type TabChannel } from "./tab-bus"
 
 /** Банер «потрібне оновлення застосунку»: клієнт зі застарілим каталогом. */
@@ -53,6 +54,11 @@ export interface HostScope {
    * (зі знімка — після `hydrateFrom`) і зникає, щойно тримач спорожнів.
    */
   user: FrameUser | undefined
+  /**
+   * Тема, щільність і меню першого кадру — з cookie запиту; далі значення веде
+   * `DeviceSettingsProvider`.
+   */
+  settings: FirstFrameSettings | undefined
   /** Знімок прийнято через `hydrateFrom`: корінь кличе `endHydration()`. */
   hydrated: boolean
   /** Корінь уже завершив гідратацію (ефект може піти двічі під StrictMode). */
@@ -100,6 +106,7 @@ export function createHostScope(
     }),
     signalsUrl: undefined,
     user: undefined,
+    settings: undefined,
     createSignals,
     hydrated: false,
     hydrationEnded: false,

@@ -12,6 +12,38 @@ import {
 import { useTexts } from "../messages"
 import { Button } from "./button"
 
+const PRESSES = ["mousedown", "click", "dblclick", "keydown"] as const
+
+/** The press goes on from the previous one: a double press or a held key. */
+const isContinued = (event: Event) =>
+  event instanceof KeyboardEvent
+    ? event.repeat
+    : event instanceof MouseEvent && event.detail > 1
+
+function dropContinued(event: Event) {
+  if (isContinued(event)) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    return
+  }
+  // Новий `click` серії не кінчає: він буває й завершенням натиску, який
+  // вікно закрив своїм `mousedown`.
+  if (event.type === "mousedown" || event.type === "keydown")
+    for (const type of PRESSES)
+      window.removeEventListener(type, dropContinued, true)
+}
+
+/**
+ * Drops what is left of the series of presses that opened or closed a dialog.
+ * The browser gives a press to what is under the pointer or has the focus now,
+ * and the user has pressed something else: the row of a window, not the
+ * document under it. It ends with the first new press, so it needs no timer;
+ * called again meanwhile, it changes nothing.
+ */
+function dropRestOfPress() {
+  for (const type of PRESSES) window.addEventListener(type, dropContinued, true)
+}
+
 /**
  * The state of a dialog that lives as long as its owner renders it: a request
  * to close goes to the owner and closes nothing by itself.
@@ -23,16 +55,15 @@ import { Button } from "./button"
  */
 function useOwnedDialog(ask: () => void) {
   const [open, setOpen] = useState(false)
-  useLayoutEffect(() => setOpen(true), [])
+  useLayoutEffect(() => {
+    setOpen(true)
+    dropRestOfPress()
+    return dropRestOfPress
+  }, [])
   return {
     open,
-    onOpenChange(next: boolean, details: BaseDialog.Root.ChangeEventDetails) {
-      if (next) return
-      // Другий натиск подвійного, що відкрив вікно, припадає вже на
-      // затемнення: людина не просила закрити.
-      if (details.reason === "outside-press" && details.event.detail > 1)
-        details.cancel()
-      else ask()
+    onOpenChange(next: boolean) {
+      if (!next) ask()
     },
   }
 }

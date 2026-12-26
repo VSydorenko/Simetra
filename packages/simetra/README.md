@@ -73,7 +73,10 @@ light and dark pair:
 Attributes on `<html>` switch what the theme offers: `data-theme` (`light`,
 `dark`; without it the system setting), `data-density="compact"`, `data-accent`
 (`blue`, `violet`, `teal`, `rose`, `graphite`) and `data-motion="reduced"`. The
-application sets them and keeps the choice.
+application sets the last two and keeps the choice. The theme and the density are
+the choice of the user: `DeviceSettingsProvider` keeps them and writes both
+attributes, over what the application put there. Render it below
+`DataRuntimeProvider` and around `AppFrame`, which does not work without it.
 
 The row height of a list is the variable `--spacing-row`; set it on a wrapper to
 change one list, with a CSS class or inline:

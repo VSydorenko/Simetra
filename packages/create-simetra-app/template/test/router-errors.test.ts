@@ -11,7 +11,10 @@ const session = vi.hoisted(() => vi.fn())
 const ssrTransport = vi.hoisted(() => vi.fn())
 
 vi.mock("../src/server/data-fn", () => ({ dataFn: vi.fn() }))
-vi.mock("../src/server/session", () => ({ pageSession: session }))
+vi.mock("../src/server/session", () => ({
+  pageSession: session,
+  pageSettings: () => undefined,
+}))
 vi.mock("../src/server/ssr-transport", () => ({ ssrTransport }))
 vi.mock("../src/server/auth", () => ({ auth: {}, verifySession: vi.fn() }))
 vi.mock("../src/routes/api/auth/$", async () => {

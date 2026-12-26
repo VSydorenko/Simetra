@@ -115,7 +115,15 @@ function columnOf(
     name: a.name,
     type: a.type,
     ...(a.array === undefined ? {} : { array: a.array }),
-    ...(a.enumValues === undefined ? {} : { enumValues: a.enumValues }),
+    ...(a.enumValues === undefined
+      ? {}
+      : {
+          enumValues: a.enumValues.map(({ name, label, title }) => ({
+            name,
+            label,
+            ...(title === undefined ? {} : { title }),
+          })),
+        }),
     ...(target === undefined ? {} : { ref: refOf(target) }),
     ...(a.pair === undefined
       ? {}

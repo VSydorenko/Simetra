@@ -79,6 +79,33 @@ const enter = (element: Element) =>
   act(async () => void fireEvent.keyDown(element, { key: "Enter" }))
 
 describe("Select", () => {
+  it("a tone is a dot by the word, in the list and in the chosen value; no tone — no dot", async () => {
+    const marks = (within: ParentNode) =>
+      [...within.querySelectorAll(".simetra-mark")].map((mark) => [
+        mark.textContent,
+        mark.getAttribute("data-tone"),
+      ])
+    const select = (value: string) =>
+      createElement(Select, {
+        options: [
+          { value: "Open", label: "open", tone: "success" as const },
+          { value: "Closed", label: "closed" },
+        ],
+        value,
+        onChange: () => {},
+      })
+    const { rerender } = render(select("Open"))
+    const trigger = screen.getByRole("combobox")
+    expect(marks(trigger)).toEqual([["open", "success"]])
+    await pressKey(trigger)
+    // Крапка не має слів: назва пункту — саме слово.
+    expect(marks(popup()!)).toEqual([["open", "success"]])
+    expect(option("open")).not.toBeNull()
+    rerender(select("Closed"))
+    expect(trigger.textContent).toBe("closed")
+    expect(marks(trigger)).toEqual([])
+  })
+
   it("shows the label of the value and takes a choice from the keyboard, the focus back on the trigger", async () => {
     const o = mount()
     expect(o.trigger.tagName).toBe("BUTTON")

@@ -25,6 +25,7 @@ import { useCatalogIndex, useTimeZone } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
 import type { FieldControl, RequiredFor } from "../primitives/field"
 import { TextArea, TextInput } from "../primitives/input"
+import { Mark } from "../primitives/mark"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
@@ -134,6 +135,17 @@ function ValueText(props: ValueProps & { timezone?: string }): string {
 const ZonedValueText = (props: ValueProps) =>
   createElement(ValueText, { ...props, timezone: useTimeZone() })
 
+/** A value of an enumeration: its word, with a dot when the value has a tone. */
+export function EnumText(props: ValueProps): ReactElement {
+  const { attribute, value, unknown } = props
+  const tone =
+    unknown === true
+      ? undefined
+      : attribute.enumValues?.find((one) => one.name === value)?.tone
+  const text = createElement(ValueText, { attribute, value, unknown })
+  return tone === undefined ? text : createElement(Mark, { tone }, text)
+}
+
 /** {@link FieldView} for a host that reads the targets with its rows. */
 export function HostFieldView({
   attribute,
@@ -146,7 +158,11 @@ export function HostFieldView({
     kind === "object" && target !== undefined && isFilled(value) && !unknown
       ? refLabel(String(value), target.row, target.entry)
       : createElement(
-          kind === "dateTime" && unknown !== true ? ZonedValueText : ValueText,
+          kind === "enum"
+            ? EnumText
+            : kind === "dateTime" && unknown !== true
+              ? ZonedValueText
+              : ValueText,
           {
             attribute,
             value,
@@ -397,6 +413,7 @@ export function HostFieldEditor({
         options: (attribute.enumValues ?? []).map((v) => ({
           value: v.name,
           label: enumText(attribute, v.name, options),
+          tone: v.tone,
         })),
         value: text === "" ? null : text,
         emptyLabel: message("value.notSelected"),

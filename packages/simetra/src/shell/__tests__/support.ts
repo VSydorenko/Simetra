@@ -17,6 +17,7 @@ import type {
   ClientCatalog,
 } from "simetra/model"
 import {
+  DeviceSettingsProvider,
   NavigationProvider,
   SelectedScopeProvider,
   type SelectedScope,
@@ -139,9 +140,13 @@ export function memoryRouter(options: {
           DataRuntimeProvider,
           { holder: hostsHolder },
           createElement(
-            SelectedScopeProvider,
-            { value: options.selectedScope ?? {} },
-            options.frame?.(page) ?? page
+            DeviceSettingsProvider,
+            null,
+            createElement(
+              SelectedScopeProvider,
+              { value: options.selectedScope ?? {} },
+              options.frame?.(page) ?? page
+            )
           ),
           options.extra?.() ?? null
         )

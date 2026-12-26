@@ -96,6 +96,7 @@ const bulletinValues = (): Layer => ({
         name: "Open",
         physicalName: "open",
         title: { uk: "Відкрито" },
+        tone: "success",
       },
     ],
   },
@@ -415,6 +416,7 @@ describe("buildRuntimeCatalog", () => {
       bulletin.tabularSections.find((s) => s.name === "marks")!.title
     ).toEqual({ uk: "Позначки" })
     expect(header("status")).not.toHaveProperty("title")
+    expect(header("status").enumValues!.map((v) => v.tone)).toEqual(["success"])
 
     const described: string[] = []
     const walk = (value: unknown, path: string) => {
@@ -457,7 +459,14 @@ describe("buildRuntimeCatalog", () => {
     expect(attributeOf("Bulletin", "status")).toMatchObject({
       castType: "text",
       type: "Ref",
-      enumValues: [{ name: "Open", label: "open", title: { uk: "Відкрито" } }],
+      enumValues: [
+        {
+          name: "Open",
+          label: "open",
+          title: { uk: "Відкрито" },
+          tone: "success",
+        },
+      ],
     })
     expect(attributeOf("Ticket", "watchers")).toMatchObject({
       castType: "uuid[]",

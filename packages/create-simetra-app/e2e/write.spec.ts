@@ -6,6 +6,7 @@
 // інший сеанс того самого суб'єкта через `app.runtimeB`.
 import type { Browser, Page } from "@playwright/test"
 import {
+  pressSignOut,
   contextWithCookie,
   freshSession,
   menuLink,
@@ -671,7 +672,8 @@ test.describe("exit guard of the card", () => {
       try {
         const sent = watchSignOut(page)
         // Сторінка під питанням неактивна для миші, тож подія йде напряму
-        await page.locator('[data-action="sign-out"]').dispatchEvent("click")
+        await page.locator('[data-action="user-menu"]').dispatchEvent("click")
+        await page.locator('[data-do="sign-out"]').dispatchEvent("click")
         // Пауза лише для негативної перевірки: сесія жива, доки людина не вирішила
         await page.waitForTimeout(500)
         await expect(question(page)).toBeVisible()
@@ -695,7 +697,7 @@ test.describe("exit guard of the card", () => {
       const other = await context.newPage()
       await other.goto(`${app.origin}/`)
       await other.waitForSelector("html[data-hydrated]")
-      await other.getByRole("button", { name: "Sign out" }).click()
+      await pressSignOut(other)
       await expect(other).toHaveURL(/\/login$/)
       await onLogin(page, card)
     } finally {

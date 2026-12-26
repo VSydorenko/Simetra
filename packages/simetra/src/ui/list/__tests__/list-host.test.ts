@@ -1630,6 +1630,106 @@ describe("колонки списку", () => {
     }
   )
 
+  // Вузький рядок має дві лінії: стан із крапкою стоїть праворуч і лінії не
+  // займає. Яка клітинка — лінія, каже `data-line`; широкий рядок має всі.
+  it.each<[string, readonly string[], object, string[], string[]]>([
+    [
+      "перша колонка з тонами — праворуч, друга лишається в лінії",
+      ["title", "stage", "grade", "notes"],
+      { stage: "Won", grade: "Low" },
+      ["title", "grade"],
+      ["posting.posted", "Won:success"],
+    ],
+    [
+      "перелік без тонів місця не міняє",
+      ["title", "plain", "stage"],
+      { plain: "Low", stage: "Won" },
+      ["title", "plain"],
+      ["posting.posted", "Won:success"],
+    ],
+    [
+      "значення без тону — саме слово",
+      ["stage", "title", "notes"],
+      { stage: "Lost" },
+      ["title", "notes"],
+      ["posting.posted", "Lost"],
+    ],
+    [
+      "порожнє — нічого",
+      ["title", "stage", "notes"],
+      { stage: null },
+      ["title", "notes"],
+      ["posting.posted"],
+    ],
+    [
+      "єдина колонка називає рядок і лишається в лінії",
+      ["stage"],
+      { stage: "Won" },
+      ["stage"],
+      ["posting.posted"],
+    ],
+  ])("вузький рядок: %s", (_, names, values, lines, marks) => {
+    const enumeration = (name: string, tone?: "success" | "danger") =>
+      catalogEntryAttribute({
+        name,
+        column: name,
+        type: "Ref",
+        maxLength: undefined,
+        enumValues: [
+          { name: "Won", label: "won", ...(tone && { tone }) },
+          { name: "Low", label: "low", ...(tone && { tone }) },
+          { name: "Lost", label: "lost" },
+        ],
+      })
+    const attributes = [
+      ...task.attributes,
+      enumeration("stage", "success"),
+      enumeration("grade", "danger"),
+      enumeration("plain"),
+    ]
+    const columns = names.map((name) => ({
+      name,
+      attribute: attributes.find((a) => a.name === name)!,
+    }))
+    const { container } = render(
+      createElement(ListRow, {
+        row: {
+          key: key(1),
+          version: 1,
+          values: { title: "t", notes: "n", is_posted: true, ...values },
+          state: "synced",
+          stale: false,
+          staleFields: [],
+          fields: {},
+        } as unknown as RowView,
+        index: 0,
+        columns,
+        flags: [{ name: "is_posted", word: "posting.posted", tone: "success" }],
+        catalog: catalogIndex([task]),
+        onOpen: () => {},
+        onRemove: () => {},
+      })
+    )
+    const [row] = container.children
+    const cells = [...row!.children].slice(0, -1)
+    const shownIn = (cell: Element) =>
+      cell.querySelector("[data-field]")!.getAttribute("data-field")!
+    expect(cells.map(shownIn)).toEqual(names)
+    expect(
+      cells
+        .filter((cell) => cell.hasAttribute("data-line"))
+        .map((cell) => [cell.getAttribute("data-line"), shownIn(cell)])
+    ).toEqual(lines.map((name, i) => [String(i + 1), name]))
+    expect(
+      [...row!.querySelectorAll(".simetra-list__marks > *")].map((mark) => {
+        const dot = mark.querySelector(".simetra-mark")
+        return dot === null
+          ? mark.textContent
+          : `${mark.textContent}:${dot.getAttribute("data-tone")}`
+      })
+    ).toEqual(marks.map((one) => (one === "posting.posted" ? text(one) : one)))
+  })
+
   // Шапка їде в області рядків, а інший порядок монтує її наново.
   it("сортування з клавіатури лишає фокус на колонці й місце вбік; мітки порядку немає", async () => {
     const { view } = await ready()

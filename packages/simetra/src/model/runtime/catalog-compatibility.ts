@@ -57,6 +57,15 @@ const withoutTitle = <E extends { title?: unknown }>(
     return copy
   })
 
+// Назва й тон значення — лише показ: на дроті їх немає, тож інший колір не
+// робить хост і базу несумісними.
+const withoutLook = (values: RuntimeAttribute["enumValues"]) =>
+  withoutTitle(values)?.map((value) => {
+    const copy = { ...value }
+    delete copy.tone
+    return copy
+  })
+
 /** `sameById` без мітки `title` запису. */
 const sameByIdWithoutTitle = <E extends { id: string; title?: unknown }>(
   host: readonly E[] | undefined,
@@ -473,11 +482,10 @@ function recordFits<T extends object>(
         if (!sameValue(h[key], a[key])) return false
         break
       case "enumValues":
-        // Назва значення — підпис, як назва реквізиту: на дроті її немає.
         if (
           !sameValue(
-            withoutTitle(h[key] as RuntimeAttribute["enumValues"]),
-            withoutTitle(a[key] as RuntimeAttribute["enumValues"])
+            withoutLook(h[key] as RuntimeAttribute["enumValues"]),
+            withoutLook(a[key] as RuntimeAttribute["enumValues"])
           )
         )
           return false

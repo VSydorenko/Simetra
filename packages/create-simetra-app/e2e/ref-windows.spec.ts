@@ -194,6 +194,10 @@ async function pass(
     expect(errors).toEqual([])
   } finally {
     await context.close()
+    // Застосунок один на всі сценарії: товари цього прогону впізнає мітка
+    await app.query("DELETE FROM app.product WHERE description LIKE $1", [
+      `%${tag}%`,
+    ])
   }
 }
 

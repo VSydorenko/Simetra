@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/enumerations.schema.json",
+  "id": "d186c614-c53b-42c5-8093-f66cba1fa903",
+  "kind": "Enumeration",
+  "name": "ClientStatus",
+  "physicalName": "client_status",
+  "scope": "none",
+  "title": {
+    "uk": "Стани клієнтів",
+    "en": "Client statuses"
+  },
+  "values": [
+    {
+      "id": "8304a521-9412-4738-9725-e34d721e82fa",
+      "name": "Active",
+      "physicalName": "active",
+      "title": {
+        "uk": "Активний",
+        "en": "Active"
+      },
+      "tone": "success"
+    },
+    {
+      "id": "100bff6d-5462-4281-ba13-c27c0b24a3dd",
+      "name": "Lead",
+      "physicalName": "lead",
+      "title": {
+        "uk": "Потенційний",
+        "en": "Lead"
+      },
+      "tone": "warning"
+    },
+    {
+      "id": "5513c3c9-3bed-4230-99c5-f83dd8cb4684",
+      "name": "Archived",
+      "physicalName": "archived",
+      "title": {
+        "uk": "Неактивний",
+        "en": "Archived"
+      },
+      "tone": "neutral"
+    }
+  ]
+}
