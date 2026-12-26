@@ -134,6 +134,8 @@
 
   .simetra-field__caption {
     display: flex;
+    /* Рядок знака не вищий за підпис: поля поруч стоять на одній лінії. */
+    font-size: var(--text-xs);
   }
 
   .simetra-field__error {
@@ -1587,6 +1589,8 @@
   }
 
   .simetra-field__required {
+    /* Приховані слова знака лишаються в рамці таблиці, а не ширять сторінку. */
+    position: relative;
     margin-inline-start: var(--spacing);
     color: var(--color-tone-red);
   }

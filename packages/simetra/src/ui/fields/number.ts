@@ -51,8 +51,8 @@ export function NumberInput({
   attribute: ValueAttribute
   value: unknown
   onChange(text: string): void
-  /** The person typed `text` and went on. */
-  onLeave?(text: string): void
+  /** The person typed a value and went on. */
+  onLeave?(): void
 }): ReactElement {
   const options = useTextOptions()
   const [typed, setTyped] = useState<Typed>()
@@ -119,7 +119,7 @@ export function NumberInput({
     value: shown,
     onBlur: () => {
       // Межі судять віддане, а не кожну цифру: «0» на шляху до «0,5» — ще ні.
-      if (typed !== undefined) onLeave?.(String(typed.value))
+      if (typed !== undefined) onLeave?.()
       setTyped(undefined)
     },
     // Пробіл між розрядами ділив би число на «слова».

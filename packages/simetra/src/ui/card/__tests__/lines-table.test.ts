@@ -322,6 +322,41 @@ describe("таблиця рядків — введення", () => {
     expect(names).toEqual(["qty", "2"])
   })
 
+  it("обов'язкова колонка: знак у заголовку, слова — в описі клітинки", async () => {
+    const o = await open({
+      entry: {
+        attributes: [...task.attributes, reference("client", CLIENT_ID)],
+        tabularSections: [
+          catalogEntrySection({
+            attributes: ATTRIBUTES.map((a) =>
+              a.name === "qty"
+                ? { ...a, required: true }
+                : a.name === "price"
+                  ? { ...a, requiredOnPost: true as const }
+                  : a
+            ),
+          }),
+        ],
+      },
+    })
+    o.add("1")
+    const said = (name: string) => {
+      const field = o.at(0, name)
+      const id = field.getAttribute("aria-describedby")
+      return [
+        field.getAttribute("aria-required"),
+        id === null ? null : document.getElementById(id)?.textContent,
+      ]
+    }
+    expect(said("qty")).toEqual(["true", "required"])
+    expect(said("price")).toEqual([null, "required to post the document"])
+    expect(said("due")).toEqual([null, null])
+    const marked = o.c.querySelectorAll(
+      '[data-section="lines"] thead [data-required]'
+    )
+    expect(marked).toHaveLength(2)
+  })
+
   it("відмова кодека — під своєю клітинкою, зв'язана з полем; зберегти не можна", async () => {
     const o = await open()
     o.add("1")

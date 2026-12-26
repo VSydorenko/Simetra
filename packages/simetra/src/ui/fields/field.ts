@@ -281,13 +281,23 @@ function brokenBound(attribute: CatalogEntryAttribute, value: unknown) {
   return "error" in encoded ? undefined : violatedBound(attribute, value)
 }
 
+/**
+ * An attribute with a default of its own is not `required`, yet a cleared field
+ * is refused. A Boolean cannot be cleared; a value the database fills has no
+ * default in the catalog and may stay empty.
+ */
+const clearedInVain = (attribute: CatalogEntryAttribute): boolean =>
+  attribute.notNull === true &&
+  attribute.defaultValue !== undefined &&
+  attribute.type !== "Boolean"
+
 /** What the lack of a value stops, for an attribute a person enters. */
 export const requiredFor = (
   attribute: CatalogEntryAttribute
 ): RequiredFor | undefined =>
   attribute.autonumber === true
     ? undefined
-    : attribute.required
+    : attribute.required || clearedInVain(attribute)
       ? "save"
       : attribute.requiredOnPost === true
         ? "post"
@@ -394,16 +404,16 @@ export function HostFieldEditor({
         value,
         onChange: (next) => emit(read(kind, next)),
         placeholder: hint,
-        onLeave: (text) => {
-          const next = read(kind, text)
-          const bound = condition ? undefined : brokenBound(attribute, next)
+        // Судиться значення хоста: набране він міг уже замінити чи скинути.
+        onLeave: () => {
+          const bound = condition ? undefined : brokenBound(attribute, value)
           if (bound === undefined) return
           const limit =
             bound === "minValue" || bound === "maxValue"
               ? numberText(attribute, attribute[bound], options)
               : undefined
           onChange(
-            next,
+            value,
             inputRefusal(attribute.name, INPUT_REASONS[bound], limit)
           )
         },
