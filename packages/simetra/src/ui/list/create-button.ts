@@ -15,12 +15,16 @@ import { useNewRecordScope } from "../selected-scope"
 export function CreateButton(props: {
   object: string
   entry: CatalogEntry
+  /** The scope the record would get, over the selected one. */
+  scope?: string | undefined
+  /** What a press does instead of opening the route of a new record. */
+  onCreate?: (() => void) | undefined
 }): ReactElement | null {
-  const { object, entry } = props
+  const { object, entry, onCreate } = props
   const { message, title } = useTexts()
   const reasonId = useId()
   const create = useNavigation().newCard(object)
-  const { scope, missing } = useNewRecordScope(entry)
+  const { scope, missing } = useNewRecordScope(entry, props.scope)
   const can = useOperationRight(entry, "create", scope ?? null)
   if (create === undefined || entry.operationFacts?.create === undefined)
     return null
@@ -51,7 +55,7 @@ export function CreateButton(props: {
         disabled: reason !== undefined,
         // Вимкнена кнопка бере фокус, тож диктор каже й причину.
         "aria-describedby": reason && reasonId,
-        onClick: create,
+        onClick: onCreate ?? create,
       },
       createElement(Plus, { size: "1em", "aria-hidden": true }),
       message("action.create")

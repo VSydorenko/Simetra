@@ -931,6 +931,11 @@
   }
 
   .simetra-list__grid
+    [data-row-key]:has(> .simetra-list__row[aria-selected="true"]) {
+    background: var(--color-accent-soft);
+  }
+
+  .simetra-list__grid
     [data-row-key]:is([data-state="hidden"], [data-state="removed"]) {
     box-shadow: inset 3px 0 0 var(--color-text-faint);
   }
@@ -2065,6 +2070,20 @@
   .simetra-dialog__body {
     min-height: 0;
     overflow: auto;
+  }
+
+  /*
+   * Список у вікні дістає висоту самого вікна: рядки йдуть до його низу, а
+   * прокрутка лишається одна.
+   */
+  .simetra-dialog--window:has(> .simetra-dialog__body > .simetra-list--page) {
+    height: 100%;
+  }
+
+  .simetra-dialog__body:has(> .simetra-list--page) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
   }
 
   /* Відступ згори вже дала шапка вікна */
