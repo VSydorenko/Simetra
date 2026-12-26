@@ -24,7 +24,7 @@ version.
 
 ### Start without the demo objects
 
-The template ships the demo catalogs `Client` and `Country`, the warehouse
+The template ships the demo catalogs `Client`, `Contract` and `Country`, the warehouse
 sample (see "Try the warehouse sample"), their roles, their routes and a seed
 script. The host code does not name them: everything it knows about them is in
 `src/demo-config.ts` (the residency of objects, the page after sign-in, the
@@ -140,7 +140,10 @@ global role of your own first.
 
 The sample is the `Product` catalog, the documents `GoodsReceipt` and
 `GoodsIssue` with lines, and the balance register `Stock`. `pnpm seed` adds a few
-products and no stock: stock comes only from a posted receipt.
+products and two contracts for every client, and no stock: stock comes only from
+a posted receipt. A goods issue has a `contract` field with
+`"choice": { "owner": "client" }`: once a client is chosen, the field offers only
+that client's contracts.
 
 1. Sign in as a user with `Administrator` or `WarehouseKeeper`.
 2. Open "Goods receipts" and create a receipt with a date and a line.

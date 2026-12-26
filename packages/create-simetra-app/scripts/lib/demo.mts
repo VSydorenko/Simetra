@@ -75,7 +75,7 @@ export const readyMark = (
 /**
  * Demo users. Everyone has `ClientOwner` (`everyUser`); by a command
  * Alice also gets `WarehouseKeeper` and Rita `ClientReader`. `Client` rows of each; Alice's come with the
- * shared `Country` rows.
+ * shared `Country`, `Contract` and `Product` rows.
  */
 export const DEMO_USERS: readonly (SeedUser & { key: string })[] = [
   {

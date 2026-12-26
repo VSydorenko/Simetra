@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "7cd4886880a1092fdbb88ca11a2e1e320cf4603c48c4aeda9ae78dfc2b965f70",
+  "snapshotHash": "87224f4bffefa687f139a50ca5347fa9a8ed3a1ad06fdc6a648b263a404e4efa",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -751,10 +751,11 @@
           "right": "update"
         },
         "markDeletion": {
-          "right": "markDeletion"
+          "right": "markDeletion",
+          "subordinates": true
         }
       },
-      "kernelHash": "0f83f2243ed39161f34412c27b93f22b1991f009df3f6ad9fd6afd79a333c6f4",
+      "kernelHash": "3aa225925113c18ddf50005fec5e26c8110404c215bdb2e0cf226019a284abd0",
       "operations": {
         "create": {
           "function": {
@@ -775,7 +776,11 @@
             "schema": "app",
             "name": "client_mark_deletion"
           },
-          "context": "markDeletion"
+          "context": "markDeletion",
+          "targets": {
+            "schema": "app",
+            "name": "client_mark_targets"
+          }
         }
       },
       "constraints": [
@@ -1114,6 +1119,275 @@
           "kind": "unique",
           "columns": [
             "code"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+      "name": "Contract",
+      "kind": "Catalog",
+      "kindLabel": "contract",
+      "table": {
+        "schema": "app",
+        "name": "contract"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "signal": true,
+      "title": {
+        "uk": "Договори",
+        "en": "Contracts"
+      },
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          }
+        ],
+        "ownership": [],
+        "access": [],
+        "readBoundary": []
+      },
+      "presentation": {
+        "attribute": "description"
+      },
+      "search": {
+        "fields": [
+          "description",
+          "code"
+        ],
+        "mode": "contains"
+      },
+      "saveMode": "autosave",
+      "numbering": {
+        "attribute": "code"
+      },
+      "attributes": [
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#code",
+          "name": "code",
+          "column": "code",
+          "pgType": "character varying(9)",
+          "castType": "character varying",
+          "type": "String",
+          "required": false,
+          "autonumber": true,
+          "maxLength": 9,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Код",
+            "en": "Code"
+          }
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#description",
+          "name": "description",
+          "column": "description",
+          "pgType": "character varying(150)",
+          "castType": "character varying",
+          "type": "String",
+          "required": false,
+          "notNull": true,
+          "maxLength": 150,
+          "insert": true,
+          "update": true,
+          "search": "description_search",
+          "title": {
+            "uk": "Найменування",
+            "en": "Description"
+          }
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#deletionMark",
+          "name": "deletionMark",
+          "column": "deletion_mark",
+          "pgType": "boolean",
+          "castType": "boolean",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false,
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          }
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#owner",
+          "name": "owner",
+          "column": "owner_id",
+          "pgType": "uuid",
+          "castType": "uuid",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+            "constraint": "contract_owner_id_fkey"
+          },
+          "title": {
+            "uk": "Власник",
+            "en": "Owner"
+          }
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#predefinedName",
+          "name": "predefinedName",
+          "column": "predefined_name",
+          "pgType": "text",
+          "castType": "text",
+          "type": "Text",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "maxBytes": 65536,
+          "title": {
+            "uk": "Ім'я наперед визначеного елемента",
+            "en": "Predefined name"
+          }
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#createdAt",
+          "name": "createdAt",
+          "column": "created_at",
+          "pgType": "timestamp with time zone",
+          "castType": "timestamp with time zone",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false,
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          }
+        },
+        {
+          "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#updatedAt",
+          "name": "updatedAt",
+          "column": "updated_at",
+          "pgType": "timestamp with time zone",
+          "castType": "timestamp with time zone",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false,
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          }
+        }
+      ],
+      "tabularSections": [],
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
+      "kernelHash": "d430d1265491a5d884a2fd5e3143d67233ec712080ac5ab22a18dcedf5ccfb53",
+      "operations": {
+        "create": {
+          "function": {
+            "schema": "app",
+            "name": "contract_save"
+          },
+          "context": "create"
+        },
+        "update": {
+          "function": {
+            "schema": "app",
+            "name": "contract_save"
+          },
+          "context": "update"
+        },
+        "markDeletion": {
+          "function": {
+            "schema": "app",
+            "name": "contract_mark_deletion"
+          },
+          "context": "markDeletion"
+        }
+      },
+      "constraints": [
+        {
+          "name": "contract_pkey",
+          "kind": "primaryKey",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "contract_predefined_name_idx",
+          "kind": "unique",
+          "columns": [
+            "predefined_name"
+          ]
+        },
+        {
+          "name": "contract_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
+          ]
+        },
+        {
+          "name": "contract_owner_id_fkey",
+          "kind": "foreignKey",
+          "columns": [
+            "owner_id"
+          ],
+          "references": [
+            "id"
           ]
         }
       ]
@@ -3187,6 +3461,31 @@
           }
         },
         {
+          "id": "0ac27dff-207c-469b-bcd0-4488721bac54",
+          "name": "contract",
+          "column": "contract_id",
+          "pgType": "uuid",
+          "castType": "uuid",
+          "type": "Ref",
+          "required": false,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+            "constraint": "goods_issue_contract_id_fkey"
+          },
+          "choice": [
+            {
+              "attribute": "owner",
+              "from": "client"
+            }
+          ],
+          "title": {
+            "uk": "Договір",
+            "en": "Contract"
+          }
+        },
+        {
           "id": "ef0ae042-8785-450b-90af-d69cff8b320f",
           "name": "comment",
           "column": "comment",
@@ -3424,6 +3723,16 @@
           "kind": "foreignKey",
           "columns": [
             "client_id"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "name": "goods_issue_contract_id_fkey",
+          "kind": "foreignKey",
+          "columns": [
+            "contract_id"
           ],
           "references": [
             "id"

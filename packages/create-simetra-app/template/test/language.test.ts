@@ -28,6 +28,7 @@ describe('an application with defaultLocale "uk"', () => {
   it("names the menu by the titles of the objects", () => {
     expect(NAV_LINKS.map(({ object }) => app.title(object))).toEqual([
       "Клієнти",
+      "Договори",
       "Країни",
       "Товари",
       "Прибуткові накладні",

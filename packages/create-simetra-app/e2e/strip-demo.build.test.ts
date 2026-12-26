@@ -38,6 +38,7 @@ describe("template without the demo objects", () => {
 
     for (const gone of [
       "metadata/catalogs/Client",
+      "metadata/catalogs/Contract",
       "metadata/catalogs/Country",
       "metadata/catalogs/ClientFile",
       "metadata/catalogs/Product",
@@ -50,6 +51,7 @@ describe("template without the demo objects", () => {
       "metadata/roles/ClientReader",
       "metadata/roles/Administrator",
       "src/routes/clients",
+      "src/routes/contracts",
       "src/routes/countries",
       "src/routes/products",
       "src/routes/goods-receipts",
@@ -65,6 +67,7 @@ describe("template without the demo objects", () => {
     for (const file of ["runtime-catalog.json", "client-catalog.json"]) {
       const text = await readFile(join(dir, "generated", file), "utf8")
       expect(text).not.toContain('"Client"')
+      expect(text).not.toContain('"Contract"')
       expect(text).not.toContain('"Country"')
       expect(text).not.toContain("ClientFile")
       expect(text).not.toContain("ClientReader")

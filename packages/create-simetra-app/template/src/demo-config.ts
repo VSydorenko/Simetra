@@ -17,6 +17,7 @@ export const HOME_PATH: string = "/clients"
 /** Посилання шапки; підпис — назва об'єкта мовою застосунку. */
 export const NAV_LINKS: readonly { to: string; object: MetadataRef }[] = [
   { to: "/clients", object: { kind: "Catalog", name: "Client" } },
+  { to: "/contracts", object: { kind: "Catalog", name: "Contract" } },
   { to: "/countries", object: { kind: "Catalog", name: "Country" } },
   { to: "/products", object: { kind: "Catalog", name: "Product" } },
   { to: "/goods-receipts", object: { kind: "Document", name: "GoodsReceipt" } },

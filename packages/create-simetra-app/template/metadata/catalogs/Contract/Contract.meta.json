@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/catalogs.schema.json",
+  "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+  "kind": "Catalog",
+  "name": "Contract",
+  "physicalName": "contract",
+  "kindLabel": "contract",
+  "scope": "none",
+  "title": {
+    "uk": "Договори",
+    "en": "Contracts"
+  },
+  "owners": [
+    {
+      "kind": "Catalog",
+      "name": "Client"
+    }
+  ],
+  "presentation": {
+    "form": {
+      "elements": [
+        {
+          "type": "group",
+          "children": [
+            {
+              "type": "field",
+              "attribute": "description"
+            },
+            {
+              "type": "field",
+              "attribute": "owner"
+            }
+          ],
+          "id": "d72ddf1a-c88f-4fef-88b2-af91e1415b89"
+        }
+      ]
+    },
+    "list": {
+      "columns": ["description", "owner"],
+      "sort": [
+        {
+          "attribute": "description",
+          "direction": "asc"
+        }
+      ]
+    }
+  }
+}
