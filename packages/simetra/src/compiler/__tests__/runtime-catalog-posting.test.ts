@@ -584,6 +584,29 @@ describe("readHash запису регістра", () => {
     expect(registerReadHashOf(moved)).toBe(hours.readHash)
   })
 
+  // Форма дроту — множина міток: порядок лише сортує (#1023), і відкрита вкладка
+  // після перестановки читає регістр далі.
+  it("не змінюється від перестановки значень переліку, а від набору міток — змінюється", () => {
+    const hours = catalog.registers!.find((r) => r.id === HOURS)!
+    const hashOf = (...labels: string[]) =>
+      registerReadHashOf({
+        ...hours,
+        movements: {
+          ...hours.movements!,
+          columns: hours.movements!.columns.map((column, i) =>
+            i > 0
+              ? column
+              : {
+                  ...column,
+                  enumValues: labels.map((label) => ({ name: label, label })),
+                }
+          ),
+        },
+      })
+    expect(hashOf("new", "done", "held")).toBe(hashOf("held", "new", "done"))
+    expect(hashOf("new", "done")).not.toBe(hashOf("new", "done", "held"))
+  })
+
   it("змінюється від зміни типу ресурсу: Numeric(10,2) → Numeric(12,3)", async () => {
     const base = catalog.registers!.find((r) => r.id === TURNOVER)!.readHash
     const changed = await hashWith({ type: "Numeric", precision: 12, scale: 3 })

@@ -254,6 +254,12 @@ describe("ListHost", () => {
       (h) => h.textContent
     )
     expect(headers).toEqual(["title", "status", "subject", ""])
+    // Сортується й перелік, а посилання на два види — ні.
+    expect(
+      [...c.querySelectorAll('[role="columnheader"]')]
+        .filter((header) => header.querySelector("button") !== null)
+        .map((header) => header.textContent)
+    ).toEqual(["title", "status"])
     const row = rowOf(c, 1)
     expect(stateOf(row)).toBe("synced")
     expect(row.querySelector('[data-field="title"]')?.textContent).toBe("t1")

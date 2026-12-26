@@ -29,6 +29,8 @@ export const en = {
   "list.ascending": "ascending",
   "list.descending": "descending",
   "state.emptyFiltered": "Nothing matches the filter",
+  "state.emptySearch": "Nothing found for the search",
+  "state.emptySearchFiltered": "Nothing found for the filter and the search",
   "state.created": "Saved. Reading the record…",
   "state.createdUnread": "Saved, but the record could not be read",
   "state.createdUnseen": "The record was created, but it cannot be shown here",
@@ -115,6 +117,8 @@ export const en = {
   "action.filter": "Filter",
   "action.apply": "Apply",
   "action.resetFilter": "Reset filter",
+  "action.clearSearch": "Clear search",
+  "search.label": "Search",
   "filter.field": "Field",
   "filter.kind": "Condition",
   "filter.contains": "contains",
@@ -219,6 +223,8 @@ export const en = {
     "The values break a data rule, such as a duplicate or a missing value. Correct them and try again.",
   "outcome.rejected":
     "A business rule refused the action. Check the data and try again.",
+  "outcome.searchTooLong":
+    "The search takes too long. Narrow the list with a filter.",
   "outcome.tryAgain": "The server could not do this right now. Try again.",
   "outcome.staleClient": "The app is out of date. Reload the page.",
   "outcome.serverFault":
@@ -274,6 +280,8 @@ export const uk: Record<MessageKey, string> = {
   "list.ascending": "за зростанням",
   "list.descending": "за спаданням",
   "state.emptyFiltered": "За цим відбором нічого немає",
+  "state.emptySearch": "Нічого не знайдено за пошуком",
+  "state.emptySearchFiltered": "Нічого не знайдено за відбором і пошуком",
   "state.created": "Збережено. Читаємо запис…",
   "state.createdUnread": "Збережено, але запис не вдалося прочитати",
   "state.createdUnseen": "Запис створено, але показати його тут не можна",
@@ -359,6 +367,8 @@ export const uk: Record<MessageKey, string> = {
   "action.filter": "Відбір",
   "action.apply": "Застосувати",
   "action.resetFilter": "Скинути відбір",
+  "action.clearSearch": "Стерти пошук",
+  "search.label": "Пошук",
   "filter.field": "Поле",
   "filter.kind": "Умова",
   "filter.contains": "містить",
@@ -460,6 +470,7 @@ export const uk: Record<MessageKey, string> = {
     "Значення порушують правило даних: наприклад, повтор або пропущене значення. Виправте їх і спробуйте ще раз.",
   "outcome.rejected":
     "Дію відхилено за бізнес-правилом. Перевірте дані й спробуйте ще раз.",
+  "outcome.searchTooLong": "Пошук триває задовго. Звузьте список відбором.",
   "outcome.tryAgain": "Сервер зараз не зміг це виконати. Спробуйте ще раз.",
   "outcome.staleClient": "Застосунок застарів. Оновіть сторінку.",
   "outcome.serverFault":

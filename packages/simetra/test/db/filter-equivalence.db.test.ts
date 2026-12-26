@@ -65,9 +65,10 @@ const errorOf = ({ code, path, pathKind, reason }: CommandError) => ({
 /** Рядки читання T3 у порядку сервера: `prepareRead` + `executeRead` над клієнтом тесту. */
 async function serverRows(
   client: pg.Client,
-  query: { where?: Filter; orderBy?: OrderBy; limit?: number } = {}
+  query: { where?: Filter; orderBy?: OrderBy; limit?: number } = {},
+  from = catalog
 ): Promise<{ rows: Record<string, unknown>[] } | { error: object }> {
-  const prepared = prepareRead(catalog, { object, limit: 200, ...query })
+  const prepared = prepareRead(from, { object, limit: 200, ...query })
   if ("error" in prepared) return { error: errorOf(prepared.error) }
   const result = await executeRead(
     prepared.object,
@@ -205,7 +206,7 @@ const ALLOWED: Record<string, FilterOperator[]> = {
   day: ORDER,
   at: ORDER,
   blob: PRESENCE,
-  status: EQUALITY,
+  status: ORDER,
   subject: EQUALITY,
   link: EQUALITY,
   tags: PRESENCE,
@@ -247,13 +248,14 @@ async function serverOrder(
  * ключем останнім.
  */
 const ORDERS: OrderBy[] = [
-  ...(["name", "note", "amount", "day", "at", "flag"] as const).flatMap(
-    (attribute) =>
-      (["asc", "desc"] as const).flatMap((direction): OrderBy[] => [
-        [{ attribute, direction }],
-        [{ attribute, direction, nulls: "first" }],
-        [{ attribute, direction, nulls: "last" }],
-      ])
+  ...(
+    ["name", "note", "amount", "day", "at", "flag", "status"] as const
+  ).flatMap((attribute) =>
+    (["asc", "desc"] as const).flatMap((direction): OrderBy[] => [
+      [{ attribute, direction }],
+      [{ attribute, direction, nulls: "first" }],
+      [{ attribute, direction, nulls: "last" }],
+    ])
   ),
   [
     { attribute: "flag", direction: "desc", nulls: "last" },
@@ -263,6 +265,10 @@ const ORDERS: OrderBy[] = [
   [
     { attribute: "name", direction: "asc" },
     { attribute: "ref", direction: "asc" },
+  ],
+  [
+    { attribute: "status", direction: "desc", nulls: "last" },
+    { attribute: "count", direction: "asc" },
   ],
 ]
 
@@ -520,6 +526,31 @@ describe("T4 filter evaluator against the T3 read builder", () => {
       for (const orderBy of [undefined, ...ORDERS]) {
         await expectPages(client, rows.length, orderBy)
       }
+    })
+  })
+
+  // Хост, старший за базу: першого значення в його каталозі немає, тож рядка з
+  // ним читання не розбере й відмовляє. Місце `NULL` прибрало б рядок з умови, і
+  // відповідь без нього була б мовчки неповною.
+  it("does not leave out a row with a label the catalog does not know", async () => {
+    const older = structuredClone(catalog)
+    const known = older.objects[0]!.attributes.find((a) => a.name === "status")!
+    known.enumValues = known.enumValues!.slice(1)
+    await withRollback(async (client) => {
+      await seeded(client)
+      const read = (op: "gt" | "lte") =>
+        serverRows(
+          client,
+          { where: { attribute: "status", op, value: "Alpha" } },
+          older
+        )
+      // Невідоме Mid стоїть після відомих Zulu й Alpha.
+      await expect(read("gt")).rejects.toMatchObject({
+        error: { code: "command.internal" },
+      })
+      const known = await read("lte")
+      if (!("rows" in known)) throw new Error("read refused")
+      expect(known.rows.map((row) => row.ref)).toEqual([key(1), key(2)])
     })
   })
 
