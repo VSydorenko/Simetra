@@ -123,7 +123,7 @@ test("keyboard only: two lines, moved, a third removed, saved and shown by name"
     await openNew(page, app, COMMENT)
     await addLine(page, 0, "Product 1")
     await tabTo(page, "0.quantity")
-    await expect(page.locator(":focus")).toHaveValue("1")
+    await expect(page.locator(":focus")).toHaveValue("1.000")
     await page.keyboard.press("Enter")
     await expectFocus(page, "1.product")
     await pick(page, "Product 2")

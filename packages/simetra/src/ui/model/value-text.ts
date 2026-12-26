@@ -131,27 +131,32 @@ function dateText(date: string, format: Format): string {
 }
 
 /**
- * The text of a number in the interface language. `editing` leaves out what a
- * person does not type: digit groups and the zeros up to `scale`. The number is
- * never read as a `number`, so no digit is lost, and its fraction is never cut. A text that is not a number stays as it is.
+ * The text of a number in the interface language. The number is never read as a
+ * `number`, so no digit is lost, and its fraction is only filled up to `scale`,
+ * never cut. A text that is not a number stays as it is.
  */
 export function numberText(
   attribute: ValueAttribute,
   value: unknown,
-  { locale }: Pick<TextOptions, "locale">,
-  { editing = false }: { editing?: boolean } = {}
+  { locale }: Pick<TextOptions, "locale">
 ): string {
   const text = String(value)
   const [, sign, whole, fraction = ""] = NUMBER.exec(text) ?? []
   if (whole === undefined) return text
   const { group, decimal } = formatOf(locale)
   const digits =
-    !editing && attribute.identifier !== true
-      ? whole.replace(/\B(?=(\d{3})+$)/g, group)
-      : whole
-  const filled = fraction.padEnd(editing ? 0 : (attribute.scale ?? 0), "0")
+    attribute.identifier === true
+      ? whole
+      : whole.replace(/\B(?=(\d{3})+$)/g, group)
+  const filled = fraction.padEnd(attribute.scale ?? 0, "0")
   return `${sign}${digits}${filled === "" ? "" : `${decimal}${filled}`}`
 }
+
+/** A part of a text of {@link numberText} without its digit groups. */
+export const withoutGroups = (
+  part: string,
+  { locale }: Pick<TextOptions, "locale">
+): string => part.replaceAll(formatOf(locale).group, "")
 
 /**
  * Reads what {@link numberText} writes, and a number with a decimal point, as
