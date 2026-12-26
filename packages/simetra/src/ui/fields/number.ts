@@ -1,13 +1,18 @@
 import {
   createElement,
-  useLayoutEffect,
+  useEffect,
   useRef,
   useState,
   type ChangeEvent,
   type ComponentProps,
   type ReactElement,
 } from "react"
-import { numberText, parseNumber, type ValueAttribute } from "simetra/ui/model"
+import {
+  numberText,
+  parseNumber,
+  withoutGroups,
+  type ValueAttribute,
+} from "simetra/ui/model"
 import { useTextOptions } from "../messages"
 import { TextInput } from "../primitives/input"
 
@@ -17,17 +22,21 @@ interface Typed {
   readonly value: unknown
 }
 
-/** The place in `plain` of a place in `shown`, the same number with groups. */
-function placeIn(plain: string, shown: string, place: number): number {
-  let at = 0
-  for (const char of shown.slice(0, place)) if (plain[at] === char) at += 1
-  return at
+/** How many characters two texts share from the start; `fromEnd` — from the end. */
+function shared(a: string, b: string, most: number, fromEnd = false): number {
+  const at = (text: string, i: number) =>
+    text[fromEnd ? text.length - 1 - i : i]
+  let count = 0
+  while (count < Math.min(most, b.length) && at(a, count) === at(b, count))
+    count += 1
+  return count
 }
 
 /**
- * The editor of a number: the text of the interface language at rest, without
- * digit groups while it is edited. `onChange` gets the digits with a decimal
- * point, or the typed text when it is not a number: the codec refuses it.
+ * The editor of a number: the text of the interface language. The focus changes
+ * nothing; the first edit takes away the digit groups the field itself has
+ * drawn. `onChange` gets the digits with a decimal point, or the typed text
+ * when it is not a number: the codec refuses it.
  */
 export function NumberInput({
   attribute,
@@ -36,42 +45,67 @@ export function NumberInput({
   ...input
 }: Omit<
   ComponentProps<typeof TextInput>,
-  "type" | "numeric" | "value" | "onChange" | "onFocus" | "onBlur" | "onKeyDown"
+  "type" | "numeric" | "value" | "onChange" | "onBlur" | "onDoubleClick"
 > & {
   attribute: ValueAttribute
   value: unknown
   onChange(text: string): void
 }): ReactElement {
   const options = useTextOptions()
-  const [editing, setEditing] = useState(false)
   const [typed, setTyped] = useState<Typed>()
-  const element = useRef<HTMLInputElement | null>(null)
-  const pressed = useRef(false)
-  /** Курсор чи виділення в тексті без розрядів: нове значення їх зняло б. */
-  const selection = useRef<readonly [number, number] | undefined>(undefined)
-  useLayoutEffect(() => {
-    if (editing && selection.current !== undefined)
-      element.current?.setSelectionRange(...selection.current)
-    selection.current = undefined
-  }, [editing])
-  const textOf = (editing: boolean) =>
-    value === null || value === undefined
-      ? ""
-      : numberText(attribute, value, options, { editing })
-  const begin = (input: HTMLInputElement) => {
-    pressed.current = false
-    if (editing) return
-    const place = (at: number | null) =>
-      placeIn(textOf(true), input.value, at ?? input.value.length)
-    selection.current = [place(input.selectionStart), place(input.selectionEnd)]
-    setEditing(true)
-  }
+  const element = useRef<HTMLInputElement>(null)
+  /** Виділене перед правкою: лише поза ним розряди ставило саме поле. */
+  const replaced = useRef<readonly [number, number] | undefined>(undefined)
+  // Рідна подія: `onBeforeInput` React не каже про стирання.
+  useEffect(() => {
+    const node = element.current!
+    const keep = () => {
+      replaced.current = [node.selectionStart ?? 0, node.selectionEnd ?? 0]
+    }
+    node.addEventListener("beforeinput", keep)
+    return () => node.removeEventListener("beforeinput", keep)
+  }, [])
   // Значення замінили ззовні: набране вже не про нього. Порівнюється запис:
   // хост віддає ціле числом, а поле дало цифри.
   const own =
-    editing && typed !== undefined && String(value ?? "") === typed.value
+    typed !== undefined && String(value ?? "") === typed.value
       ? typed.text
       : undefined
+  const shown =
+    own ??
+    (value === null || value === undefined
+      ? ""
+      : numberText(attribute, value, options))
+
+  /** Прибирає розряди поля з того, чого правка не торкнулась, і лишає курсор. */
+  const edited = (node: HTMLInputElement): string => {
+    const text = node.value
+    const range = replaced.current
+    replaced.current = undefined
+    // Текст вставлено цілим чи набрано людиною: його судить `parseNumber`.
+    if (own !== undefined || range === undefined) return text
+    const before = shared(shown, text, range[0])
+    const after = Math.min(
+      shared(shown, text, shown.length - range[1], true),
+      text.length - before
+    )
+    const end = text.length - after
+    const plain = (from: number, to: number) =>
+      withoutGroups(text.slice(from, to), options)
+    const next =
+      plain(0, before) + text.slice(before, end) + plain(end, text.length)
+    if (next === text) return text
+    const caret = node.selectionStart ?? text.length
+    const place =
+      plain(0, Math.min(caret, before)).length +
+      Math.max(0, Math.min(caret, end) - before) +
+      plain(end, Math.max(caret, end)).length
+    // Одразу, а не рендером: рендер поставив би курсор у кінець.
+    node.value = next
+    node.setSelectionRange(place, place)
+    return next
+  }
+
   return createElement(TextInput, {
     ...input,
     ref: element,
@@ -79,28 +113,15 @@ export function NumberInput({
     numeric: true,
     inputMode: "decimal",
     // `maxLength` перевіряє кодек: атрибут input обрізав би вставку мовчки.
-    value: own ?? textOf(editing),
-    // Натиск спершу ставить курсор у тексті, який видно, і лише тоді розряди
-    // зникають: інакше WebKit рахує місце вже за новим текстом, на цифру ліворуч.
-    onMouseDown: () => {
-      pressed.current = !editing
-    },
-    onFocus: ({ currentTarget }) => {
-      if (!pressed.current) begin(currentTarget)
-    },
-    onMouseUp: ({ currentTarget }) => begin(currentTarget),
-    // Кнопку відпущено поза полем.
-    onKeyDown: ({ currentTarget }) => begin(currentTarget),
-    onBlur: () => {
-      pressed.current = false
-      setEditing(false)
-      setTyped(undefined)
-    },
+    value: shown,
+    onBlur: () => setTyped(undefined),
+    // Пробіл між розрядами ділив би число на «слова».
+    onDoubleClick: ({ currentTarget }) => currentTarget.select(),
     onChange: ({ target }: ChangeEvent<HTMLInputElement>) => {
-      const text = parseNumber(target.value, options) ?? target.value
-      setEditing(true)
-      setTyped({ text: target.value, value: text })
-      onChange(text)
+      const text = edited(target)
+      const read = parseNumber(text, options) ?? text
+      setTyped({ text, value: read })
+      onChange(read)
     },
   })
 }

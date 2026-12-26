@@ -32,6 +32,7 @@ export {
   parseNumber,
   shortClock,
   valueText,
+  withoutGroups,
   zonedTimeOf,
   type FieldKind,
   type ValueAttribute,
