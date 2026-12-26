@@ -13,5 +13,5 @@
     "allowJs": true,
     "strict": true
   },
-  "include": ["src", "test", "scripts", "*.ts"]
+  "include": ["src", "metadata", "test", "scripts", "*.ts"]
 }

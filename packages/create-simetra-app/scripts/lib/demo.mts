@@ -20,6 +20,7 @@ import {
 } from "simetra/server"
 import { assertLocalHost } from "../../../designer/src/testing/development"
 import { createDevUser } from "../../template/scripts/dev-user.mjs"
+import { objectModules } from "../../template/src/server/object-modules.ts"
 import runtimeCatalog from "../../template/generated/runtime-catalog.json" with { type: "json" }
 import {
   appDsns,
@@ -72,8 +73,8 @@ export const readyMark = (
 ): string => `${DEMO_MARK.readyPrefix}:${snapshotHash}:${seedVersion}`
 
 /**
- * Demo users. Everyone has `ClientOwner` (`everyUser`); Rita also gets
- * `ClientReader` by a command. `Client` rows of each; Alice's come with the
+ * Demo users. Everyone has `ClientOwner` (`everyUser`); by a command
+ * Alice also gets `WarehouseKeeper` and Rita `ClientReader`. `Client` rows of each; Alice's come with the
  * shared `Country` rows.
  */
 export const DEMO_USERS: readonly (SeedUser & { key: string })[] = [
@@ -81,7 +82,7 @@ export const DEMO_USERS: readonly (SeedUser & { key: string })[] = [
     key: "alice",
     email: "alice@demo.test",
     name: "Alice",
-    roles: [],
+    roles: ["WarehouseKeeper"],
     rows: { kind: "shared", count: 250 },
   },
   {
@@ -262,6 +263,7 @@ async function withRuntime<T>(
     const runtime = await createCommandRuntime({
       database: fromPgPool(pool),
       catalog: runtimeCatalog,
+      objectModules,
     })
     return await fn(runtime)
   } finally {

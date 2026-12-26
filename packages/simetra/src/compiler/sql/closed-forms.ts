@@ -405,8 +405,9 @@ export function firstDynamicSqlLine(
 
 /**
  * Запис, що зачіпає налаштування платформи неминуче: ім'я з її префіксом
- * (нечутливе до регістру, як у Postgres), оператор `RESET ALL` (`*`) чи
- * запис у `pg_settings`, ім'я в якому статично не перевірити
+ * (нечутливе до регістру, як у Postgres), оператор `RESET ALL` (`*`), а також
+ * запис у `pg_settings` і `set_config` з нелітеральним іменем: імені там
+ * статично не перевірити, і воно може вести в `simetra.*`
  * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
  * `session_replication_role` — теж платформи: `replica` вимикає її тригери
  * (носії, ефекти, механіка, RI), а в сесії пулу — і для чужих команд, тож у
@@ -417,6 +418,7 @@ export function platformWrite(hit: CommandContextHit): boolean {
   const setting = hit.setting?.toLowerCase()
   return (
     hit.form === "settingsTable" ||
+    hit.form === "nonLiteral" ||
     setting === "*" ||
     setting === "session_replication_role" ||
     setting === "search_path" ||
@@ -672,8 +674,9 @@ export function checkSqlModules(
     // (`docs/architecture/application-sql.md`
     // «`search_path` і динамічний текст») — судиться контекстом команди м'якше.
     // Платформний префікс несе контекст команди й режим обслуговування прав — у
-    // чужому боргу його бути не може, тож запис туди (зокрема `RESET ALL` і
-    // запис у `pg_settings`, що зачіпають його неминуче) — помилка. Зміна ролі
+    // чужому боргу його бути не може, тож запис туди (зокрема `RESET ALL`,
+    // запис у `pg_settings` і `set_config` з нелітеральним іменем —
+    // `platformWrite`) — помилка. Зміна ролі
     // чи claims може лишатися, доки одиниця — борг: голова кличе лише
     // функції-запити, а запис сесії в них неможливий (`sql.head-not-allowed`,
     // `docs/architecture/application-sql.md` «Голови»), новий же неперелічений

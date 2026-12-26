@@ -127,6 +127,15 @@ export function checkRoles(ctx: RightsCheckContext): Diagnostic[] {
     if (role.fullAccess && (kind === "container" || kind === "everyUser")) {
       report("rights.full-access-level", "/fullAccess", { level: kind })
     }
+    // Повні права розгортаються після `deny` (`expandedProjection`), тож
+    // заборона поруч із ними мовчки не діяла б (`docs/architecture/rights.md`
+    // «Складання»).
+    if (role.fullAccess) {
+      for (const record of grantRecords(object)) {
+        if (record.form !== "deny") continue
+        report("rights.full-access-deny", record.pointer, { role: object.name })
+      }
+    }
     if (role.rootCreator) {
       if (kind !== "scope") {
         report("rights.root-creator-level", "/rootCreator", { level: kind })

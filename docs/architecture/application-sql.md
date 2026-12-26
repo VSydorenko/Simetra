@@ -167,7 +167,7 @@
 | Відмова | Код |
 | --- | --- |
 | запис захищеного, навіть локальний: `set_config` (і з нелітеральним іменем), `SET`, `RESET`, `RESET ALL`, опція функції, запис у `pg_settings` чи подання над ним, літеральний `EXECUTE`, `DO`. Опція `SET search_path` функції — запис, лише коли називає `simetra` чи `FROM CURRENT` | `sql.command-context-write` |
-| те саме в боргу, крім `simetra.*`, `session_replication_role`, `search_path`, `RESET ALL` і `pg_settings`: там лишається помилка | попередження `sql.debt-session-write` |
+| те саме в боргу, крім `simetra.*`, `session_replication_role`, `search_path`, `RESET ALL`, `pg_settings` і `set_config` з нелітеральним іменем (воно може вести в `simetra.*`): там лишається помилка | попередження `sql.debt-session-write` |
 | нелітеральний `EXECUTE` у тілі | `sql.function-body-statement`; в оболонці — `sql.closed-shell`, в обробнику — `subscription.handler-not-closed` |
 | функція множини, значень виміру чи політики не фіксує котрогось із `PINNED_SESSION_SETTINGS` у точному значенні | `sql.head-settings` |
 | ланка голови має опцію `SET`, крім `search_path` і `PINNED_SESSION_SETTINGS` у точних значеннях | `sql.head-not-allowed` |
@@ -329,8 +329,5 @@ Claims така роль ставить сама, тож це рівень до�
   запису без поведінки немає
   ([ADR-0202](../adr/0202-object-moments-and-calls-without-write.md)).
 - Порядок операторів не моделюється: грант перемагає пізніше відкликання.
-- `set_config` з нелітеральним іменем у боргу — лише попередження
-  `sql.debt-session-write`, хоча ім'я може
-  вести в `simetra.*` (#1044).
 - Тіло звичайної функції може кликати вбудовані, що читають файли сервера чи
   керують ним; дозвіл на них дає сам Postgres, і власник застосунку його не має.

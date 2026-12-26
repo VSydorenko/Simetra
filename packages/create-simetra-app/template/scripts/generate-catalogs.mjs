@@ -5,18 +5,19 @@ import { fileURLToPath } from "node:url"
 import config from "../simetra.config.ts"
 import { ROOT, runSimetra } from "./run-process.mjs"
 
-// Комітяться лише каталоги рантайму й клієнта та файл типів імен коду
-// інтерфейсу; решту артефактів `compile --out` (знімок, SQL, типи сутностей)
-// застосунок не читає.
+// Комітяться лише каталоги рантайму й клієнта та два файли типів: імена коду
+// інтерфейсу й сутності (ними типізують модулі об'єктів). Решту артефактів
+// `compile --out` (знімок, SQL) застосунок не читає.
 export const CATALOG_FILES = [
   "runtime-catalog.json",
   "client-catalog.json",
   "interface-names.d.ts",
+  "entities.d.ts",
 ]
 
 /**
  * Компілює проєкт метаданих і кладе в `outDir` каталоги рантайму й клієнта та
- * файл типів імен коду інтерфейсу (`CATALOG_FILES`).
+ * файли типів (`CATALOG_FILES`).
  */
 export async function generateCatalogs(outDir, root = ROOT) {
   const scratch = mkdtempSync(join(tmpdir(), "simetra-template-"))

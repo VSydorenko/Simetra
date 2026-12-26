@@ -3,12 +3,10 @@
 // чия відповідь не дійшла, jsdom не доводить. Суб'єкт — B.
 import type { Page, Request } from "@playwright/test"
 import { contextWithCookie } from "./browser"
-import { seedProducts } from "./document-overlay"
 import { expect, test, type App } from "./fixtures"
 import { decodeResponse } from "./serialization"
 
 test.use({ document: true })
-test.beforeAll(({ app }) => seedProducts(app))
 
 /** Де фокус: `<рядок>.<поле чи дія>`, поза рядками — поле, дія чи напис. */
 const focused = (page: Page) =>

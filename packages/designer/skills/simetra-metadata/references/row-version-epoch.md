@@ -35,5 +35,5 @@ Rules for your own SQL:
   mechanics trigger raises the commit to synchronous; `off` makes it
   asynchronous again, and a crash then loses issued versions without an epoch
   change.
-- Never write the `simetra.row_version_*` settings (`sql.debt-session-write`
-  warns).
+- Never write the `simetra.row_version_*` settings (compiler error
+  `sql.command-context-write`, in debt SQL too).
