@@ -1,4 +1,4 @@
-// Прибирає демо-об'єкти `Client`, `Contract`, `Country`, `ClientFile` і приклад «Склад» із копії шаблону: метадані,
+// Прибирає демо-об'єкти `Client`, `Contract`, `Country`, `ClientFile` і `ClientStatus` і приклад «Склад» із копії шаблону: метадані,
 // маршрути, seed і розділ `seed` у `package.json`. Код хоста демо не знає —
 // його читають лише `src/demo-config.ts` і `src/server/object-modules.ts`, які
 // скрипт замінює порожньою формою.
@@ -19,6 +19,7 @@ const DEMO_PATHS = [
   "metadata/catalogs/Country",
   "metadata/catalogs/ClientFile",
   "metadata/catalogs/Product",
+  "metadata/enumerations/ClientStatus",
   "metadata/documents/GoodsReceipt",
   "metadata/documents/GoodsIssue",
   "metadata/accumulation-registers/Stock",
