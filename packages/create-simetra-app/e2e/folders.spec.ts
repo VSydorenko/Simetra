@@ -69,8 +69,10 @@ test("a folder, a product in it, and only folders as the parent", async ({
     await page.goto(`${app.origin}/products/new`)
     await page.waitForSelector("html[data-hydrated]")
     await description.fill(item)
-    await parent.fill(tag)
-    await page.getByRole("option", { name: folder, exact: true }).click()
+    await parent.fill(folder)
+    await page
+      .getByRole("option", { name: folder, exact: true })
+      .click({ timeout: 10_000 })
     await save.click()
     await saved()
     expect(await stored()).toEqual([
