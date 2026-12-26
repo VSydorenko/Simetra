@@ -259,7 +259,21 @@ export async function applyOn(url: string, model: CompiledModel) {
         .map((d) => `${d.code} ${d.message}`)
         .join("; ")}`
     )
-  const artifact = outcome.artifact
+  return applyPlanned(url, model, outcome.artifact)
+}
+
+/**
+ * Applies a plan `planOn` made for `model`: a test that changes the target
+ * between the plan and the apply uses the two halves of `applyOn`.
+ */
+export function applyPlanned(
+  url: string,
+  model: CompiledModel,
+  artifact: Extract<
+    Awaited<ReturnType<typeof planOn>>,
+    { status: "planned" }
+  >["artifact"]
+) {
   return executePlan(
     createApplyDatabase({ readOnly: false }),
     { url: ownerLoginOf(url) },

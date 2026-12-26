@@ -24,7 +24,11 @@ import {
   type PlanArtifact,
   type PreservedTable,
 } from "./artifact"
-import { backfillTriggers, readLiveTriggers } from "./backfill"
+import {
+  backfillTriggers,
+  countFolderCheck,
+  readLiveTriggers,
+} from "./backfill"
 import { applyDiagnostic } from "./diagnostic"
 import { differencePaths } from "./drift"
 import {
@@ -122,6 +126,7 @@ import {
 } from "./locks"
 import {
   backfillAction,
+  type FolderCheck,
   checkPermissions,
   lintSteps,
   notNullViolation,
@@ -244,6 +249,8 @@ export interface BackfillResult {
   column: string
   rowsAtPlan: number
   rows: number
+  /** Крок зняв default щойно доданої колонки в груп, а не заповнив його. */
+  cleared?: true
 }
 
 export type ExecuteOutcome =
@@ -2007,6 +2014,7 @@ async function runBackfill(
     column: facts.column,
     rowsAtPlan: facts.rowsAtPlan,
     rows,
+    ...(facts.folder?.rows === "folders" ? { cleared: true as const } : {}),
   }
 }
 
@@ -2057,6 +2065,42 @@ async function notNullGuard(
     })
 }
 
+/**
+ * Правило групи довідника, яке ставить крок: порушення могли з'явитися після
+ * плану, їх міг записати попередній крок, або план порахувати їх не міг. Рахує
+ * під `BACKFILL_SETTINGS`, як `notNullGuard`; порушення є — керована відмова
+ * з ключами рядків замість сирого `23514` чи мовчазного прийняття наявних
+ * рядків тригером.
+ */
+async function folderGuard(
+  tx: ApplyTransaction,
+  step: PlanStep,
+  check: FolderCheck
+): Promise<void> {
+  let found: Awaited<ReturnType<typeof countFolderCheck>>
+  try {
+    found = await withLocalSettings(tx, BACKFILL_SETTINGS, () =>
+      countFolderCheck(tx, check)
+    )
+  } catch (error) {
+    if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+    throw stop("failed", "apply.step-failed", {
+      step: step.id,
+      sqlstate: error.sqlstate ?? "unknown",
+      error: error.message,
+    })
+  }
+  if (found.rows > 0)
+    throw stop("failed", "apply.folder-violation", {
+      step: step.id,
+      table: `${check.table.schema}.${check.table.name}`,
+      column: check.column,
+      rows: found.rows,
+      keys: found.keys.join(", "),
+      detail: check.count,
+    })
+}
+
 /** Кроки блоку по черзі, кожен після своїх сторожів. */
 async function runSteps(
   tx: ApplyTransaction,
@@ -2067,7 +2111,12 @@ async function runSteps(
   // Конфлікт блокувань летить далі на повтор спроби. Сторожі від
   // `search_path` не залежать: таблиця й типи в них повністю кваліфіковані
   for (const step of steps) {
+    const folders = async (when: "before" | "after") => {
+      for (const g of step.folders ?? [])
+        if (g.when === when) await folderGuard(tx, step, g.check)
+    }
     for (const c of step.notNull ?? []) await notNullGuard(tx, step, c)
+    await folders("before")
     for (const guard of step.guards) await runGuard(tx, step.id, guard, parse)
     try {
       statement(step.id)
@@ -2081,6 +2130,7 @@ async function runSteps(
         })
       throw error
     }
+    await folders("after")
   }
 }
 

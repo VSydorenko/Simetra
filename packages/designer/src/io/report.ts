@@ -230,7 +230,11 @@ export function renderPlan(
     const b = s.backfill
     if (b === undefined) return []
     return [
-      `    backfill ${qualified(b.table.schema, b.table.name)}.${quoteIdent(b.column)}: ${b.rowsAtPlan} row(s) with NULL at plan`,
+      `    backfill ${qualified(b.table.schema, b.table.name)}.${quoteIdent(b.column)}: ${
+        b.folder?.rows === "folders"
+          ? `NULL for ${b.rowsAtPlan} folder(s) at plan, the new column's default is for items only`
+          : `${b.rowsAtPlan} row(s) with NULL at plan`
+      }`,
       ...(needs.has(s.id) ? [`    default: ${b.default}`] : []),
       ...(b.triggers.length > 0
         ? [
@@ -286,7 +290,11 @@ export function renderApply(
   // що показав план, — різниця означає рядки, що з'явилися після плану
   const backfills = (d?.backfills ?? []).map(
     (b) =>
-      `  backfill ${b.step} ${qualified(b.schema, b.table)}.${quoteIdent(b.column)}: ${b.rows} row(s) filled with the default; ${b.rowsAtPlan} with NULL at plan`
+      `  backfill ${b.step} ${qualified(b.schema, b.table)}.${quoteIdent(b.column)}: ${
+        b.cleared === true
+          ? `NULL in ${b.rows} folder(s); ${b.rowsAtPlan} at plan`
+          : `${b.rows} row(s) filled with the default; ${b.rowsAtPlan} with NULL at plan`
+      }`
   )
   return [
     head,

@@ -158,6 +158,7 @@ const input = (over: Partial<BackfillInput> = {}): BackfillInput => ({
   desired: DESIRED,
   physical: physical(),
   objects: [{ id: OBJECT_ID, kind: "Catalog" as MetadataKind }],
+  folders: [],
   ...over,
 })
 
@@ -1413,7 +1414,8 @@ describe("withNotNullChecks", () => {
         parse
       ),
       parse,
-      DESIRED
+      DESIRED,
+      []
     )
     expect(steps.map((s) => [s.id, s.origin, s.notNull])).toEqual([
       ["s1", "engine", undefined],
@@ -1436,7 +1438,8 @@ describe("withNotNullChecks", () => {
     const none = withNotNullChecks(
       classifySteps(run({}, { note: 0 }).actions, SOURCE, parse),
       parse,
-      DESIRED
+      DESIRED,
+      []
     )
     expect(none.map((s) => s.notNull)).toEqual([
       undefined,
@@ -1479,7 +1482,8 @@ describe("withNotNullChecks", () => {
         parse
       ),
       parse,
-      desired
+      desired,
+      []
     )
     const items = { schema: "app", name: "items" }
     expect(steps.map((s) => s.notNull)).toEqual([
@@ -1517,8 +1521,171 @@ describe("withNotNullChecks", () => {
         parse
       ),
       parse,
-      desired
+      desired,
+      []
     )
     expect(steps.map((s) => s.notNull)).toEqual([undefined])
+  })
+})
+
+/**
+ * `CHECK` групи довідника на діях двигуна, яких справжній двигун на звичайній
+ * зміні не дає: інший порядок default, зміна типу, межі промоції. Решта — на
+ * справжній базі (`folders-plan.db.test.ts` designer).
+ */
+describe("the folder rule of an own attribute", () => {
+  const CHECK = "items_note_required"
+  const EXPRESSION =
+    "CASE WHEN is_folder THEN note IS NULL ELSE note IS NOT NULL END"
+  const ADD_CHECK = action(
+    `ALTER TABLE "app"."items" ADD CONSTRAINT "${CHECK}" CHECK (${EXPRESSION})`,
+    {
+      produced: [
+        { kind: "constraint", schema: "app", table: "items", name: CHECK },
+      ],
+    }
+  )
+  const isFolder = column("is_folder", { type: "boolean", notNull: true })
+  const withNote = (over: Partial<CatalogColumn>) =>
+    model(table([column("id"), isFolder, column("note", over)]))
+  const source = withNote({ default: "'n'::text" })
+  const desired = model(
+    table([column("id"), isFolder, column("note", { default: "'n'::text" })], {
+      checks: [{ name: CHECK, expression: EXPRESSION }],
+    })
+  )
+  const folders: BackfillInput["folders"] = [
+    {
+      objectId: OBJECT_ID,
+      table: { schema: "app", name: "items" },
+      key: "id",
+      folder: "is_folder",
+      parent: "parent_id",
+      attributes: [
+        {
+          attributeId: OBJECT_ID,
+          columns: ["note"],
+          requiredForItem: true,
+          check: CHECK,
+        },
+      ],
+      sections: [],
+    },
+  ]
+  const over = (extra: Partial<BackfillInput> = {}) => ({
+    actions: [ADD_CHECK],
+    source,
+    desired,
+    physical: physical("'n'::text"),
+    folders,
+    ...extra,
+  })
+  const plan = (
+    extra: Partial<BackfillInput> = {},
+    rows: Partial<Record<BackfillTarget["count"], number>> = { itemNulls: 2 }
+  ) =>
+    planBackfills({
+      ...input(over(extra)),
+      rows: (t) => rows[t.count] ?? 0,
+    })
+  const kinds = (extra: Partial<BackfillInput> = {}) =>
+    backfillTargets(input(over(extra))).map((t) => t.count)
+
+  it("fills after the default is set, even when the engine sets it later", () => {
+    const later = action(
+      'ALTER TABLE "app"."items" ALTER COLUMN "note" SET DEFAULT \'n\'::text'
+    )
+    const r = plan({ actions: [ADD_CHECK, later], source: withNote({}) })
+    expect(r.refusals).toEqual([])
+    expect(order(r.actions)).toEqual([
+      later.sql,
+      "BACKFILL note",
+      ADD_CHECK.sql,
+    ])
+    expect(r.actions[1]).toMatchObject({
+      sql: "UPDATE app.items SET note = DEFAULT WHERE NOT is_folder AND note IS NOT DISTINCT FROM NULL",
+    })
+  })
+
+  it("never clears a value of an existing column: it is a refusal", () => {
+    const r = plan({}, { folderValues: 1, folders: 1 })
+    expect(codes(r)).toEqual(["plan.folder-values"])
+    expect(order(r.actions)).toEqual([ADD_CHECK.sql])
+    expect(kinds()).not.toContain("folders")
+  })
+
+  it("asks for the same permission as a fill of NOT NULL", () => {
+    const fill = plan({ physical: physical("'other'::text") }).actions[0]
+    expect(fill).toMatchObject({ backfill: { permission: true } })
+    expect(plan().actions[0]).toMatchObject({
+      backfill: { permission: false },
+    })
+  })
+
+  it("keeps the limit of a unique key", () => {
+    const unique = table(source.tables[0]!.columns, {
+      uniques: [{ name: "u", columns: ["note"], nullsNotDistinct: false }],
+    })
+    expect(codes(plan({ source: model(unique) }))).toEqual([
+      "plan.backfill-unique",
+    ])
+  })
+
+  it("does not fill a promoted table: its empty items are refused", () => {
+    const promotion = {
+      tables: new Set([tableKey("app", "items")]),
+      dataColumns: new Set<string>(),
+    }
+    expect(kinds({ promotion })).toEqual(["folderValues", "itemEmpty"])
+    expect(plan({ promotion }, { itemEmpty: 1 }).refusals).toMatchObject([
+      { code: "plan.folder-item-empty", params: { detail: "promotion" } },
+    ])
+  })
+
+  it.each<[string, Partial<BackfillInput>]>([
+    [
+      "a type the plan changes",
+      {
+        source: withNote({ type: "integer" }),
+      },
+    ],
+    [
+      "a value a data step writes",
+      {
+        promotion: {
+          tables: new Set([tableKey("app", "items")]),
+          dataColumns: new Set([columnKey("app", "items", "note")]),
+        },
+      },
+    ],
+  ])("leaves %s to the check before the step", (_name, extra) => {
+    expect(
+      kinds(extra).filter((k) => k === "folderValues" || k === "itemEmpty")
+    ).toEqual([])
+    const [step] = withNotNullChecks(
+      classifySteps([ADD_CHECK], extra.source ?? source, parse),
+      parse,
+      desired,
+      folders
+    )
+    expect(step!.folders!.map((g) => [g.when, g.check.count])).toEqual([
+      ["before", "folderValues"],
+      ["before", "itemEmpty"],
+    ])
+  })
+
+  it("does not judge a table the plan creates", () => {
+    const create = action("CREATE TABLE app.items (id uuid)", {
+      verb: "create",
+      produced: [{ kind: "table", schema: "app", name: "items" }],
+    })
+    expect(kinds({ actions: [create, ADD_CHECK] })).toEqual([])
+    const steps = withNotNullChecks(
+      classifySteps([create, ADD_CHECK], source, parse),
+      parse,
+      desired,
+      folders
+    )
+    expect(steps.map((s) => s.folders)).toEqual([undefined, undefined])
   })
 })

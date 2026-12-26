@@ -55,11 +55,12 @@ import {
  * лічильник), кроки заповнення перед `NOT NULL`
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
- * з тим, що рахує сторож (`count`): раннер старішого формату не знав би
+ * з тим, що рахує сторож (`count`), і перевірки правила групи `folders`:
+ * раннер старішого формату не знав би
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 13
+export const PLAN_FORMAT = 14
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -367,6 +368,11 @@ const objectRefSchema = z.strictObject({
   name: z.string(),
 })
 
+const tableNameSchema = z.strictObject({
+  schema: z.string(),
+  name: z.string(),
+})
+
 const stepSchema = z.strictObject({
   id: z.string(),
   origin: z.enum([
@@ -405,7 +411,47 @@ const stepSchema = z.strictObject({
       permission: z.boolean(),
       default: z.string(),
       triggers: dataTriggers,
+      folder: z
+        .strictObject({
+          column: z.string(),
+          rows: z.enum(["items", "folders"]),
+        })
+        .optional(),
     })
+    .optional(),
+  folders: z
+    .array(
+      z.strictObject({
+        when: z.enum(["before", "after"]),
+        check: z.discriminatedUnion("count", [
+          z.strictObject({
+            table: tableNameSchema,
+            column: z.string(),
+            key: z.string(),
+            count: z.enum(["folderValues", "itemEmpty"]),
+            columns: z.array(
+              z.strictObject({
+                name: z.string(),
+                from: z.string().optional(),
+                value: z.string().optional(),
+              })
+            ),
+            where: z.string(),
+          }),
+          z.strictObject({
+            table: tableNameSchema,
+            column: z.string(),
+            key: z.string(),
+            count: z.enum(["itemParent", "folderLines"]),
+            owner: z.strictObject({
+              table: tableNameSchema,
+              key: z.string(),
+              folder: z.string().optional(),
+            }),
+          }),
+        ]),
+      })
+    )
     .optional(),
   notNull: z
     .array(

@@ -288,6 +288,8 @@ interface Script {
   filled?: number
   /** `NULL` колонки перед `SET NOT NULL` без заповнення; типово 0. */
   nulls?: number
+  /** Ключі рядків, що порушують правило групи; типово немає. */
+  folderKeys?: string[]
   /** Сторож приведення кроку даних не повертає рядка. */
   noGuardRow?: boolean
   /** Лічильники обчислених і записаних рядків; типово 3 і стільки ж. */
@@ -381,6 +383,7 @@ function labelOf(sql: string): string | undefined {
     return `backfill ${/^WITH filled AS \(UPDATE (\S+)/.exec(sql)![1]!}`
   if (sql.startsWith("SELECT pg_catalog.count(*) AS n FROM "))
     return `nulls ${/ FROM (\S+(?: WHERE .*)?)$/.exec(sql)![1]!}`
+  if (sql.startsWith("WITH violations AS (")) return "folders"
   if (sql.startsWith("WITH u AS (UPDATE "))
     return `write ${/^WITH u AS \(UPDATE (\S+)/.exec(sql)![1]!}`
   if (sql.includes("current_setting(s.name)")) return "get-settings"
@@ -453,6 +456,10 @@ function dataRows(
     return [{ n: String(script.filled ?? 2) }]
   if (label?.startsWith("nulls ") === true)
     return [{ n: String(script.nulls ?? 0) }]
+  if (label === "folders") {
+    const keys = script.folderKeys ?? []
+    return [{ n: String(keys.length), keys }]
+  }
   if (label?.startsWith("guard ") === true && script.noGuardRow === true)
     return []
   if (label?.startsWith("guard ") === true)
@@ -1821,6 +1828,76 @@ describe("executePlan", () => {
       expect(
         outcome.evidence.durations.steps.find((s) => s.id === "s2")?.phase
       ).toBe("engine")
+    })
+
+    // Правило, яке тримає `CHECK`, судять до кроку; яке тримає тригер — після
+    // нього: тригер наявних рядків не бачить
+    describe("the check of a folder rule", () => {
+      const withRule = (when: "before" | "after"): ExecutablePlan => ({
+        ...plan,
+        desiredFingerprint: TARGET,
+        steps: [
+          {
+            ...setNotNull,
+            id: "s1",
+            folders: [
+              {
+                when,
+                check: {
+                  table: T,
+                  column: "parent_id",
+                  key: "id",
+                  count: "itemParent",
+                  owner: { table: T, key: "id", folder: "is_folder" },
+                },
+              },
+            ],
+          },
+        ],
+      })
+
+      it.each([
+        ["before", false],
+        ["after", true],
+      ] as const)(
+        "%s the step refuses the rows that break it",
+        async (when, ran) => {
+          const { db, log, seen } = fakeDb({ folderKeys: ["k1", "k2"] })
+          expect(
+            await executePlan(db, target, withRule(when), options)
+          ).toMatchObject({
+            status: "failed",
+            diagnostics: [
+              {
+                code: "apply.folder-violation",
+                params: {
+                  step: "s1",
+                  table: "app.t",
+                  column: "parent_id",
+                  rows: 2,
+                  keys: "k1, k2",
+                  detail: "itemParent",
+                },
+              },
+            ],
+          })
+          expect(log.includes(setNotNull.sql)).toBe(ran)
+          expect(seen.folders).toEqual([{ ...PREAMBLE, row_security: "off" }])
+        }
+      )
+
+      it.each(["before", "after"] as const)(
+        "%s the step lets a clean table through",
+        async (when) => {
+          const { db, log } = fakeDb()
+          expect(
+            await executePlan(db, target, withRule(when), options)
+          ).toMatchObject({ status: "committed" })
+          expect(log.indexOf("folders") < log.indexOf(setNotNull.sql)).toBe(
+            when === "before"
+          )
+        }
+      )
     })
 
     // `NULL`, що з'явилися після плану, — керована відмова до кроку
