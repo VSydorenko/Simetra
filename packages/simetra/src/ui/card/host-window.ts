@@ -21,14 +21,11 @@ export function HostWindow(
      * because another function is another adapter for the host.
      */
     openCard?: NavigationAdapter["openCard"]
-    /**
-     * A close that waited for a save is dropped once the save succeeds: the
-     * owner closes the window itself.
-     */
-    staysOnceSaved?: boolean
+    /** Instead of `onClose` for a close that waited for a save, once it succeeds. */
+    onSaved?(this: void): void
   }
 ): ReactElement {
-  const { openCard, staysOnceSaved, onClose, children, ...dialog } = props
+  const { openCard, onClose, onSaved = onClose, children, ...dialog } = props
   const outer = useNavigation()
   // Сторож хоста один: його питає і блокувальник історії, і закриття вікна.
   const guard = useRef<ExitGuard | undefined>(undefined)
@@ -57,7 +54,8 @@ export function HostWindow(
       ...dialog,
       onClose() {
         const proceed: ProceedExit = (why) => {
-          if (why !== "saved" || staysOnceSaved !== true) onClose()
+          if (why === "saved") onSaved()
+          else onClose()
         }
         if (guard.current?.inApp(proceed, "link") !== "stay") onClose()
       },

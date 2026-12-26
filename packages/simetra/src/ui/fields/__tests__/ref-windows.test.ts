@@ -731,6 +731,44 @@ describe("новий запис", () => {
   })
 })
 
+describe("запис створено, а вікно закривають", () => {
+  it("читання ще в дорозі — створене в полі", async () => {
+    const o = await opened()
+    await type(field("contract"), "New")
+    await act_(`${CREATE} «New»`)
+    o.fake.hold = (read) => read.object === CONTRACT
+    await click(button(top(), en["action.save"]))
+    expect(dialogs()).toHaveLength(1)
+    act(pressEscape)
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) act(() => o.fake.take().answer())
+    await flush()
+    expect(dialogs()).toHaveLength(0)
+    expect(refusalOf(field("contract"))).toBeUndefined()
+    await click(button(doc(), en["action.save"]))
+    expect(o.created()).toHaveLength(1)
+    expect(o.saved().contract).toBe(o.created()[0]!.id)
+  })
+
+  it("літеру набрано, доки запис їхав, — створене в полі, правки немає", async () => {
+    const o = await opened()
+    await type(field("contract"), "New")
+    await act_(`${CREATE} «New»`)
+    o.wire.hold = true
+    await click(button(top(), en["action.save"]))
+    fireEvent.change(inTop("title"), { target: { value: "Newer" } })
+    o.wire.hold = false
+    await act(async () => o.wire.release())
+    await flush()
+    act(pressEscape)
+    act(confirmDiscard)
+    await flush()
+    expect(dialogs()).toHaveLength(0)
+    expect(field("contract").value).toBe("New")
+    expect(refusalOf(field("contract"))).toBeUndefined()
+  })
+})
+
 describe("рядки документа", () => {
   it("вибране стає лише в той рядок, з якого відкрито вікно", async () => {
     const o = await opened({ lines: [21, 21, 21] })
