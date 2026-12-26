@@ -34,7 +34,6 @@ import {
   isLongText,
   labelBy,
   refInclude,
-  refPresentation,
   requiredFor,
   rowScopeOf,
   type FieldColumn,
@@ -58,6 +57,7 @@ import {
 import { useExitQuestion } from "../exit-question"
 import { useTexts } from "../messages"
 import { Button, type ButtonProps } from "../primitives/button"
+import { recordTitle } from "../record-title"
 import { Field as FieldFrame } from "../primitives/field"
 import { HostStatus } from "../primitives/host-status"
 import { Notice, stateTone } from "../primitives/notice"
@@ -1098,15 +1098,11 @@ export function CardScreen(props: {
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
   const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
-  // Представлення — значення рядка, тож лише з `shown`: `refPresentation`
-  // схованого рядка дала б його ключ, а закритого вигляду — значення.
-  const presentation = shown && refPresentation(shown, entry)
+  // Представлення — значення рядка, тож лише з `shown`: рядок закритого
+  // вигляду дав би значення.
   const name = creating
     ? message("card.new")
-    : // Ключ людині нічого не каже: запис без представлення — «Без назви».
-      presentation === shown?.key
-      ? shown && message("card.unnamed")
-      : presentation
+    : recordTitle(shown, entry, message("card.unnamed"))
   return createElement(
     "div",
     {

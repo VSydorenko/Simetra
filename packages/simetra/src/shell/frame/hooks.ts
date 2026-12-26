@@ -9,7 +9,12 @@ import { useLayoutEffect } from "react"
 import type { DataRuntime } from "simetra/data"
 import { useCanEach, useDataRuntime, type CanAnswer } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
-import { useNavigation, useObjectScope, useTexts } from "simetra/ui"
+import {
+  useCardTitle,
+  useNavigation,
+  useObjectScope,
+  useTexts,
+} from "simetra/ui"
 import { findRoute } from "../navigation"
 import type { Frame, FrameObject, FrameSubsystem } from "./define"
 
@@ -71,6 +76,17 @@ function usePage(): { page: Page | undefined; object: string | undefined } {
   const [page, object] = found.split(" ")
   return { page: (page || undefined) as Page | undefined, object }
 }
+
+/** Ключ запису, чия картка на екрані. */
+const useCardKey = (): string | undefined =>
+  useRouterState({
+    select: ({ matches }) => {
+      const card = matches.find(
+        ({ staticData }) => staticData?.simetraCard !== undefined
+      )
+      return (card?.params as { id?: string } | undefined)?.id
+    },
+  })
 
 const hrefOf = (router: AnyRouter, to: string) =>
   router.history.createHref(router.buildLocation({ to } as never).publicHref)
@@ -177,6 +193,8 @@ export interface Place {
         readonly open: (() => void) | undefined
       }
     | undefined
+  /** The title of the record on a card; `undefined` while it is not read or may not be shown. */
+  readonly record: string | undefined
 }
 
 /** The place of the page on the screen, by the `staticData` of its route. */
@@ -190,8 +208,10 @@ export function usePlace(frame: Frame): Place {
   )
   const entry = object === undefined ? undefined : frame.objects.get(object)
   const to = object && findRoute(router, "simetraList", object)?.fullPath
+  const record = useCardTitle(object, useCardKey())
   return {
     page,
+    record,
     section: section && subsystemTitle(title, section),
     object:
       object === undefined || entry === undefined

@@ -64,7 +64,7 @@ const slash = createElement(
 )
 
 function PlaceText({ place }: { place: Place }): ReactElement | null {
-  const { page, section, object } = place
+  const { page, section, object, record } = place
   const { message } = useTexts()
   if (page === "home") return here(message("frame.home"))
   if (object === undefined) return null
@@ -88,6 +88,7 @@ function PlaceText({ place }: { place: Place }): ReactElement | null {
     )
   }
   const { to, open } = object
+  const name = page === "new" ? message("card.new") : record
   const list =
     to === undefined || open === undefined
       ? createElement(
@@ -121,8 +122,6 @@ function PlaceText({ place }: { place: Place }): ReactElement | null {
     Fragment,
     null,
     list,
-    page === "new"
-      ? createElement(Fragment, null, slash, here(message("card.new")))
-      : null
+    name === undefined ? null : createElement(Fragment, null, slash, here(name))
   )
 }

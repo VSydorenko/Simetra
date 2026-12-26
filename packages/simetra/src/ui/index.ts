@@ -32,6 +32,7 @@ export {
   useObjectScope,
   type SelectedScope,
 } from "./selected-scope"
+export { useCardTitle } from "./record-title"
 export { LiveUpdatesNotice } from "./live-updates-notice"
 export { Button, type ButtonProps } from "./primitives/button"
 export { Notice, type NoticeProps } from "./primitives/notice"

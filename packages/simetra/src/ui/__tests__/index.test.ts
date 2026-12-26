@@ -97,6 +97,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "listQuery",
     "preloadListColumns",
     "refPresentation",
+    "useCardTitle",
     "useCatalogEntry",
     "useExitQuestion",
     "useNavigation",

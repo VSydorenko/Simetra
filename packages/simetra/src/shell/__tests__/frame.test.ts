@@ -204,7 +204,7 @@ describe("the place and the current item", () => {
     ["/tasks", [["Tasks", "page"]], "Work title/Tasks", undefined],
     ["/my-tasks", [["Tasks", "page"]], "Work title/Tasks", undefined],
     ["/companies", [["Companies", "page"]], "Work title/Companies", undefined],
-    [`/tasks/${key(1)}`, [["Tasks", "true"]], "Tasks", "/tasks"],
+    [`/tasks/${key(1)}`, [["Tasks", "true"]], "Tasks/t1", "/tasks"],
     ["/tasks/new", [["Tasks", "true"]], "Tasks/New record", "/tasks"],
     ["/own", [], "", undefined],
     ["/nowhere", [], "", undefined],
@@ -218,6 +218,25 @@ describe("the place and the current item", () => {
     const bar = o.one('[data-region="frame-bar"] .simetra-frame-bar__place')!
     expect(bar.textContent).toBe(place)
     expect(bar.querySelector("a")?.getAttribute("href")).toBe(list)
+  })
+
+  it("the name in the bar is read by the card alone and goes with the row", async () => {
+    const o = await framed({ initial: `/tasks/${key(1)}` })
+    const here = () => o.one(".simetra-frame-bar__here")?.textContent
+    expect(here()).toBe("t1")
+    // Смуга читає вигляд самої картки: без рамки частин стільки ж.
+    const alone = await framed({
+      initial: `/tasks/${key(1)}`,
+      frame: (_, page) => page,
+    })
+    const reads = (made: typeof o) =>
+      made.fake.requestParts
+        .flat()
+        .filter((part) => JSON.stringify(part).includes(key(1))).length
+    expect(reads(alone)).toBeGreaterThan(0)
+    expect(reads(o)).toBe(reads(alone))
+    await act(() => o.events.accessLost())
+    expect(o.one('[data-region="frame-bar"]')!.textContent).not.toContain("t1")
   })
 
   it("the object in the bar opens the list with the address it was left with", async () => {

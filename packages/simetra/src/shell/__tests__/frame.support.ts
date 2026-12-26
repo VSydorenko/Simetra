@@ -32,7 +32,12 @@ const id = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 
 export const OBJECTS_WITH_RIGHTS: CatalogEntry[] = [
-  { ...task, title: { en: "Tasks" }, rights: catalogRights() },
+  {
+    ...task,
+    title: { en: "Tasks" },
+    presentation: { attribute: "title" },
+    rights: catalogRights(),
+  },
   { ...org, title: { en: "Companies" }, rights: catalogRights() },
 ]
 
