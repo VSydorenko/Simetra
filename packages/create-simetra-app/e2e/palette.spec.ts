@@ -186,3 +186,49 @@ test("without the right to read documents: no section, no «Create», no request
     await context.close()
   }
 })
+
+for (const width of [1280, 390])
+  test(`the open pages and the theme, ${width} px`, async ({
+    app,
+    browser,
+  }) => {
+    const { context, page } = await opened(
+      app,
+      browser,
+      `/products/${product}`,
+      "b",
+      width
+    )
+    const show = () => page.locator('[data-action="search"]').click()
+    const html = page.locator("html")
+    try {
+      await expect(
+        page.locator('[data-region="frame-open"] [data-title="named"]')
+      ).toHaveCount(1)
+      await page.goto(`${app.origin}/clients`)
+      await page.waitForSelector("html[data-hydrated]")
+      await show()
+      await expect(lines(page, "open")).toHaveText([`${NAME}Product`])
+      await expect(lines(page, "records")).toHaveCount(0)
+
+      await palette(page).getByRole("combobox").fill("theme")
+      await expect(lines(page, "commands")).toHaveText([
+        "Theme: Light",
+        "Theme: Dark",
+      ])
+      await lines(page, "commands").filter({ hasText: "Dark" }).click()
+      await expect(html).toHaveAttribute("data-theme", "dark")
+      await page.reload()
+      await page.waitForSelector("html[data-hydrated]")
+      await expect(html).toHaveAttribute("data-theme", "dark")
+
+      await show()
+      await expect(
+        lines(page, "commands").filter({ hasText: "Theme" })
+      ).toHaveText(["Theme: Light", "Theme: As in the system"])
+      await lines(page, "open").click()
+      await expect(page).toHaveURL(`${app.origin}/products/${product}`)
+    } finally {
+      await context.close()
+    }
+  })

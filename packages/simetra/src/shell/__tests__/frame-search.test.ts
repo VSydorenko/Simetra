@@ -12,7 +12,11 @@ import { OBJECTS_WITH_RIGHTS, framed } from "./frame.support"
 // Що рамка дає палітрі й меню «Створити», і коли діє `Ctrl K`. Правила самої
 // палітри — у `ui/palette`, справжні клавіші й телефон — в e2e.
 
-beforeEach(() => void vi.spyOn(window, "scrollTo").mockReturnValue())
+beforeEach(() => {
+  // Відвідані картки інакше стояли б у палітрі наступного тесту.
+  localStorage.clear()
+  vi.spyOn(window, "scrollTo").mockReturnValue()
+})
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -64,6 +68,8 @@ describe("the palette of the frame", () => {
     await shortcut()
     expect(lines()).toEqual([
       `create:${TASK}`,
+      "theme:light",
+      "theme:dark",
       `section:${TASK}`,
       `section:${ORG}`,
     ])

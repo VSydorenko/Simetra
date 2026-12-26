@@ -43,7 +43,13 @@ export interface PaletteObject extends OfferedObject {
 export interface PaletteProps {
   open: boolean
   onClose(this: void): void
-  /** The groups of the application after the commands «Create». */
+  /** After the commands «Create»; always there while nothing is typed. */
+  commands: readonly PaletteItem[]
+  /** The record pages the user keeps open, the last used first. */
+  openPages: readonly PaletteItem[]
+  /** The records opened last, the latest first: shown while nothing is typed. */
+  recent: readonly PaletteItem[]
+  /** The groups of the application, the sections of its menu. */
   groups: readonly PaletteGroup[]
   /** In the order they matter: the first ones are searched first. */
   objects: readonly PaletteObject[]
@@ -86,7 +92,7 @@ function OpenPalette(
     onChoose: (this: void, item: PaletteItem) => void
   }
 ): ReactElement {
-  const { groups, objects, onClose, onChoose } = props
+  const { openPages, recent, groups, objects, onClose, onChoose } = props
   const { message } = useTexts()
   const { byRef } = useCatalogIndex()
   const recordTitle = useRecordTitle()
@@ -104,7 +110,7 @@ function OpenPalette(
     text
   )
 
-  const commands = creates.map(
+  const created = creates.map(
     ({ object, title, reason, create }): PaletteItem => ({
       id: `create:${object}`,
       title: `${message("action.create")}: ${title}`,
@@ -151,12 +157,34 @@ function OpenPalette(
       run: () => openList?.(text),
     })
   )
+  const recordsGroup: PaletteGroup = {
+    id: "records",
+    title: message("palette.records"),
+    lines: text === "" ? named(recent, text) : records,
+  }
+  const sections = groups.map((group) => ({
+    ...group,
+    lines: named(group.lines, text),
+  }))
   const shown: PaletteGroup[] = [
-    ...[
-      { id: "commands", title: message("palette.commands"), lines: commands },
-      ...groups,
-    ].map((group) => ({ ...group, lines: named(group.lines, text) })),
-    { id: "records", title: message("palette.records"), lines: records },
+    {
+      id: "commands",
+      title: message("palette.commands"),
+      // Межа — лише для «Створити»: команди рамки інакше зникли б за ними.
+      lines: [
+        ...named(created, text),
+        ...(text === "" ? props.commands : named(props.commands, text)),
+      ],
+    },
+    {
+      id: "open",
+      title: message("frame.open"),
+      lines: named(openPages, text),
+    },
+    // Збіги приходять після паузи: над розділами вони зсунули б рядок під `Enter`.
+    ...(text === ""
+      ? [recordsGroup, ...sections]
+      : [...sections, recordsGroup]),
     { id: "lists", title: message("palette.lists"), lines: lists },
   ]
   const isEmpty = shown.every(

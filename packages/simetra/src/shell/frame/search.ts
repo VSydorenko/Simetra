@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router"
-import { Search } from "lucide-react"
+import { Search, SunMoon } from "lucide-react"
 import {
   createElement,
   Fragment,
@@ -11,14 +11,17 @@ import {
 import {
   CreateMenu,
   Palette,
+  useDeviceSetting,
   useNavigation,
   useTexts,
   type PaletteGroup,
+  type PaletteItem,
   type PaletteObject,
 } from "simetra/ui"
 import { findRoute } from "../navigation"
 import type { Frame } from "./define"
 import { useSections, type Section, type SectionObject } from "./hooks"
+import { usePaletteRecords, type PaletteRecord } from "./records"
 
 /** Об'єкти розділу разом із вкладеними; назва — найближчого розділу. */
 const placed = (
@@ -101,6 +104,28 @@ const isShortcut = (event: KeyboardEvent) =>
   !event.shiftKey &&
   (event.code === "KeyK" || event.key.toLowerCase() === "k")
 
+const THEMES = ["light", "dark", "system"] as const
+
+/** Рядки записів із назвою: без неї рядок нічого людині не каже. */
+const recordLines = (
+  group: string,
+  records: readonly PaletteRecord[]
+): PaletteItem[] =>
+  records.flatMap(({ object, key, title, objectTitle, icon, open }) =>
+    title.state === "named"
+      ? [
+          {
+            // Той самий запис може стояти ще й серед збігів.
+            id: `${group}:${object}:${key}`,
+            title: title.text,
+            note: objectTitle,
+            icon,
+            run: open,
+          },
+        ]
+      : []
+  )
+
 function FramePalette(props: {
   frame: Frame
   open: boolean
@@ -111,6 +136,16 @@ function FramePalette(props: {
   const router = useRouter()
   const navigation = useNavigation()
   const all = useMenuObjects(frame)
+  const { openPages, recent } = usePaletteRecords(frame)
+  const [theme, setTheme] = useDeviceSetting("theme")
+  const themes = THEMES.filter((one) => one !== theme).map(
+    (one): PaletteItem => ({
+      id: `theme:${one}`,
+      title: `${message("appearance.theme")}: ${message(`appearance.${one}`)}`,
+      icon: SunMoon,
+      run: () => setTheme(one),
+    })
+  )
   const go = (to: string, search?: { q: string }) =>
     void router.navigate({ to, search } as never)
   const sections: PaletteGroup = {
@@ -139,5 +174,13 @@ function FramePalette(props: {
   // Людина найчастіше шукає в тому, що перед нею.
   const here = all.findIndex(({ item }) => item.current !== undefined)
   if (here > 0) objects.unshift(...objects.splice(here, 1))
-  return createElement(Palette, { open, onClose, groups: [sections], objects })
+  return createElement(Palette, {
+    open,
+    onClose,
+    commands: themes,
+    openPages: recordLines("open", openPages),
+    recent: recordLines("recent", recent),
+    groups: [sections],
+    objects,
+  })
 }
