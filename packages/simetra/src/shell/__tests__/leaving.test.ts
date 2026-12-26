@@ -434,7 +434,7 @@ describe("the menu during the move", () => {
     expect(bar()).toBe("Work title/Companies")
     await step(() => o.router.history.back())
     expect(shown()).toEqual([["Tasks", "true"]])
-    expect(bar()).toBe("Tasks")
+    expect(bar()).toBe("Tasks/t1")
 
     await step(() => void o.router.navigate({ to: "/slow-login" }))
     expect(o.router.state.status).toBe("pending")
