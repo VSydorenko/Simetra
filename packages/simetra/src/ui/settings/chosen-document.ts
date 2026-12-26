@@ -45,6 +45,12 @@ export interface ChosenDocumentProps<K extends DocumentKind> {
   kind: K
   /** The id of the object or the report the choice belongs to. */
   target: string
+  /**
+   * Whether the choice is read again every time it is shown. A page that opens
+   * with it from the first frame does not ask for that: the core reads every
+   * view of the page again in one request after the hydration.
+   */
+  anew: boolean
   children(choice: ChosenDocumentChoice<K>): ReactNode
 }
 
@@ -72,9 +78,10 @@ function Chosen<K extends DocumentKind>({
   fields,
   kind,
   target,
+  anew,
   children,
 }: ChosenDocumentProps<K> & { fields: DocumentFields }): ReactElement {
-  const view = useDocumentRows(fields, kind, target)
+  const view = useDocumentRows(fields, kind, target, anew)
   const items = useMemo(
     () => chosenDocuments(view.rows, fields, kind, target),
     [view.rows, fields, kind, target]

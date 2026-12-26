@@ -476,6 +476,7 @@ export function ListHost(props: ListHostProps): ReactElement {
   return createElement(ChosenDocument<"listVariant">, {
     kind: "listVariant",
     target: id,
+    anew: false,
     children: (choice) => createElement(ListScreen, { ...props, choice }),
   }) as ReactElement
 }

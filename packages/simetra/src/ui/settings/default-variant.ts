@@ -105,6 +105,7 @@ export function DefaultVariant(props: DefaultVariantProps): ReactNode {
   return createElement(ChosenDocument<"defaultVariant">, {
     kind: "defaultVariant",
     target,
+    anew: true,
     children: (choice) =>
       createElement(Offered, { choice, children }) as ReactNode,
   })
