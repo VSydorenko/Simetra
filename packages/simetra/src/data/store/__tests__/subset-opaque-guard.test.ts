@@ -105,6 +105,7 @@ const FIELDS = {
       "checkQueued",
       "checkHeld",
       "hydrated",
+      "shownFromStore",
       "errorOfPage",
     ],
   },

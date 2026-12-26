@@ -18,6 +18,8 @@ import {
 } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
+import { isSamePath, recordOver } from "./navigation"
+import { RecordsOver } from "./record-window"
 
 declare module "@tanstack/react-router" {
   // Поля `staticData`, за якими адаптер знаходить маршрути (спека П4-D §6).
@@ -57,9 +59,6 @@ export interface EntityListRouteOptions {
   include?: readonly string[]
 }
 
-const isSamePath = (a: string, b: string) =>
-  a.replace(/\/+$/, "") === b.replace(/\/+$/, "")
-
 /** Частина адреси, якою володіє список; решта параметрів — застосунку. */
 const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
   ...(sort === undefined ? {} : { sort }),
@@ -71,7 +70,9 @@ const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
  * The route options of the standard list of an object: the filter, the sort and
  * the searched text in the page address (`filter`, `sort`, `q`), a loader that preloads the list view
  * (narrowed to `selectedScope` of the router context), the `ListHost`
- * component, `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec §6). Use it as
+ * component, `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec §6). A row
+ * of an object with `presentation.openMode: "window"` opens in a window over the
+ * list, on a wide screen and without `Ctrl` or `Cmd`. Use it as
  * `createFileRoute("/clients/")(entityListRoute(Client))`.
  */
 export function entityListRoute(
@@ -139,19 +140,29 @@ export function entityListRoute(
               q: undefined,
               ...change(listSearch(all)),
             }),
+            // Пауза пошуку може скінчитись, коли запис уже відкрито у вікні:
+            // нова адреса без стану закрила б його. Вікно лишається, тож це не
+            // вихід, і сторож картки не питає.
+            state: true,
+            ignoreBlocker:
+              recordOver(router.latestLocation.state, entity.ref) !== undefined,
             replace,
           } as never)
           return settled()
         },
         [navigate, router, here]
       )
-      return createElement(ListHost, {
-        object: entity.ref,
-        page: true,
-        ...options,
-        search,
-        onSearch,
-      })
+      return createElement(
+        RecordsOver,
+        { entity, here },
+        createElement(ListHost, {
+          object: entity.ref,
+          page: true,
+          ...options,
+          search,
+          onSearch,
+        })
+      )
     },
     ssr: true as const,
     staticData: { simetraList: entity.id, simetraObject: entity.ref },

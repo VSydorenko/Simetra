@@ -1,5 +1,5 @@
 import { Combobox as BaseCombobox } from "@base-ui/react/combobox"
-import { Check } from "lucide-react"
+import { Check, ChevronDown } from "lucide-react"
 import {
   createContext,
   createElement,
@@ -34,6 +34,12 @@ export interface ComboboxProps extends FieldControl {
    * surrounding form is not submitted.
    */
   onIdleEnter?(): boolean
+  /**
+   * With a closed list `Escape` still has something to give back: a typed text
+   * that is no choice. The key then goes no further, so a dialog around the
+   * field stays open.
+   */
+  revertible?: boolean
   /** The text input, for a caller that gives the focus back to it. */
   inputRef?: Ref<HTMLInputElement>
   name?: string
@@ -63,6 +69,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
     onType,
     onChoose,
     onIdleEnter,
+    revertible,
     inputRef,
     name,
     disabled,
@@ -129,20 +136,32 @@ export function Combobox(props: ComboboxProps): ReactElement {
         if (next !== value && (slid || !onChoose(next))) details.cancel()
       },
     },
-    createElement(BaseCombobox.Input, {
-      ...input,
-      ref: inputRef,
-      id,
-      className: "simetra-input",
-      // Стирання тексту переліку не відкриває, тож без цих двох відхилене
-      // очищення лишило б поле порожнім і після виходу з нього.
-      onBlur: () => {
-        if (!open) onOpenChange(false, "leave")
-      },
-      onKeyDown: (event) => {
-        if (!open && event.key === "Escape") onOpenChange(false, "done")
-      },
-    }),
+    createElement(
+      "span",
+      { className: "simetra-combobox" },
+      createElement(BaseCombobox.Input, {
+        ...input,
+        ref: inputRef,
+        id,
+        className: "simetra-input",
+        // Стирання тексту переліку не відкриває, тож без цих двох відхилене
+        // очищення лишило б поле порожнім і після виходу з нього.
+        onBlur: () => {
+          if (!open) onOpenChange(false, "leave")
+        },
+        onKeyDown: (event) => {
+          if (open || event.key !== "Escape") return
+          if (revertible === true) event.stopPropagation()
+          onOpenChange(false, "done")
+        },
+      }),
+      // Лише знак: перелік відкриває саме поле.
+      createElement(ChevronDown, {
+        className: "simetra-combobox__glyph",
+        size: "1em",
+        "aria-hidden": true,
+      })
+    ),
     createElement(
       BaseCombobox.Portal,
       null,

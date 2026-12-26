@@ -208,6 +208,50 @@ describe("VirtualList", () => {
     expect(setVisibleRange).toHaveBeenCalledWith({ first: 0, last: 3 })
   })
 
+  // Спека якості клієнта §5.3: після гідратації — жодної мутації рядків.
+  it("an area lower than the drawn height keeps the rows of the server; a client mount has the same", () => {
+    const ui = createElement(
+      VirtualList,
+      props(makeRows(100), { drawnHeight: 1200 })
+    )
+    const host = document.createElement("div")
+    host.innerHTML = renderToString(ui)
+    document.body.append(host)
+    const keys = () =>
+      [...host.querySelectorAll<HTMLElement>("[data-row-key]")].map(
+        (slot) => slot.dataset.rowKey
+      )
+    const fromServer = keys()
+    expect(fromServer).toHaveLength(36)
+    let root!: Root
+    act(() => {
+      root = hydrateRoot(host, ui)
+    })
+    expect(keys()).toEqual(fromServer)
+    expect(slotKeys(render(ui).container)).toEqual(fromServer)
+    act(() => root.unmount())
+    host.remove()
+  })
+
+  // Прокрутки не буде, тож і наступної сторінки список не дочитав би ніколи.
+  it("a hydrated list with nothing to scroll reports the range at once", () => {
+    const setVisibleRange = vi.fn()
+    const ui = createElement(
+      VirtualList,
+      props(makeRows(2), { setVisibleRange, atEnd: false })
+    )
+    const host = document.createElement("div")
+    host.innerHTML = renderToString(ui)
+    document.body.append(host)
+    let root!: Root
+    act(() => {
+      root = hydrateRoot(host, ui)
+    })
+    expect(setVisibleRange).toHaveBeenCalledWith({ first: 0, last: 1 })
+    act(() => root.unmount())
+    host.remove()
+  })
+
   it("a hydrated mount reports the range only after the first scroll; lists are independent", () => {
     const hydrated = vi.fn()
     const mounted = vi.fn()
@@ -432,6 +476,28 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
       expect(setVisibleRange.mock.lastCall![0]).toMatchObject({ first: 80 })
     }
   )
+
+  // Інакше список-сторінка на високому вікні не дочитав би наступної сторінки.
+  it("CSS розтягнув область: у кінці видимим є останній рядок", () => {
+    const setVisibleRange = vi.fn()
+    const style = document.createElement("style")
+    style.textContent = "[data-scroll] { height: 900px !important; }"
+    document.head.append(style)
+    try {
+      const host = mount(
+        "40px",
+        createElement(
+          VirtualList,
+          props(makeRows(100), { height: 600, setVisibleRange })
+        )
+      )
+      scrollTo(host, 100 * 40)
+      expect(scroller(host).scrollTop).toBe(100 * 40 - 900)
+      expect(setVisibleRange.mock.lastCall![0]).toMatchObject({ last: 99 })
+    } finally {
+      style.remove()
+    }
+  })
 
   it("висота змінилась, поки список сховано: показаний стоїть на тому самому рядку", () => {
     const host = mount("40px", createElement(VirtualList, props(many)))

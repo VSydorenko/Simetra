@@ -28,10 +28,8 @@ export interface FilterBarProps {
   search?: ReactNode
   /** The label of the order. */
   order?: ReactNode
-  /** The choice of columns, before {@link create}. */
+  /** The choice of columns, beside the filter button. */
   columnsButton?: ReactNode
-  /** The action that adds a row, at the end of the bar. */
-  create?: ReactNode
   /** Names from the address that are not in force. */
   dropped: readonly string[]
   /** Takes them out of the address. */
@@ -80,6 +78,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       { className: "simetra-filter__row" },
       props.search ?? null,
       createElement(Popover, {
+        look: "ghost",
         trigger: [
           createElement(ListFilter, {
             key: "glyph",
@@ -102,6 +101,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
             },
           }),
       }),
+      props.columnsButton ?? null,
       [...filter].map(([name, condition]) => {
         const column = byName(name)
         if (column === undefined) return null
@@ -145,17 +145,15 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       filter.size > 1
         ? createElement(
             Button,
-            { variant: "ghost", onClick: () => onFilter(() => new Map()) },
+            {
+              variant: "ghost",
+              "data-action": "reset-filter",
+              onClick: () => onFilter(() => new Map()),
+            },
             message("action.resetFilter")
           )
         : null,
-      props.order ?? null,
-      createElement(
-        "div",
-        { className: "simetra-filter__end" },
-        props.columnsButton ?? null,
-        props.create ?? null
-      )
+      props.order ?? null
     ),
     dropped.length === 0
       ? null

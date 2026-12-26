@@ -189,7 +189,8 @@ const HANDLERS = [
  * зайвих колонок робить паралельні кейси у рази довшими.
  */
 export async function registerWriteModel(
-  build: "codeNames" | "plain" = "codeNames"
+  build: "codeNames" | "plain" = "codeNames",
+  ...extra: HandlerFixture[]
 ): Promise<CompiledModel> {
   const price = periodicRegister()[SUBJECT_PRICE_FILE] as {
     attributes: object[]
@@ -282,9 +283,10 @@ export async function registerWriteModel(
         },
         profileLayer(),
         { [PROJECT_FILE]: { timezone: "Europe/Kyiv" } },
-        ...HANDLERS.map((h) => h.layer)
+        ...[...HANDLERS, ...extra].map((h) => h.layer)
       ),
-      ...HANDLERS
+      ...HANDLERS,
+      ...extra
     )
   )
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])

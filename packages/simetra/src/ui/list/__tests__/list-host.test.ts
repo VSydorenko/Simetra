@@ -52,7 +52,6 @@ import { en, type MessageKey } from "simetra/ui/model"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
-import { stubDialog } from "../../__tests__/dialog-stub"
 import {
   CLIENT,
   CLIENT_ID,
@@ -160,7 +159,7 @@ const flush = () => act(async () => void (await settle()))
 
 function navigation() {
   const adapter = {
-    openCard: vi.fn<(object: string, key: string) => void>(),
+    openCard: vi.fn<NavigationAdapter["openCard"]>(),
     list: vi.fn(),
     newCard: () => undefined,
     useExitGuard: () => {},
@@ -414,7 +413,6 @@ describe("ListHost", () => {
   })
 
   it("вибраний скоуп: лише його рядки, корінь — усі; інше значення — інший вигляд, а незбережена правка картки лишається", async () => {
-    stubDialog()
     const harness = makeRuntime({
       objects: OBJECTS.map((o) => ({
         ...o,
@@ -553,6 +551,19 @@ describe("ListHost", () => {
       [TASK, key(2)],
     ])
   })
+
+  it.each([{ ctrlKey: true }, { metaKey: true }])(
+    "клік і Enter із %j просять картку сторінкою",
+    async (held) => {
+      const { view, nav } = await ready()
+      fireEvent.click(rowOf(view.container, 2), held)
+      fireEvent.keyDown(rowOf(view.container, 2), { key: "Enter", ...held })
+      expect(nav.openCard.mock.calls).toEqual([
+        [TASK, key(2), { page: true }],
+        [TASK, key(2), { page: true }],
+      ])
+    }
+  )
 
   it("stale рядка — значення видно й «Може бути застарілим»", async () => {
     const { view, events } = await ready()
@@ -1132,7 +1143,10 @@ describe("ListRow — стани мутації", () => {
     expect(button(row, text("action.copyCode"))).toBeUndefined()
     fireEvent.click(cell)
     fireEvent.keyDown(row, { key: "Enter" })
-    expect(onOpen.mock.calls).toEqual([[key(1)], [key(1)]])
+    expect(onOpen.mock.calls).toEqual([
+      [key(1), false],
+      [key(1), false],
+    ])
   })
 
   it.each(["synced", "pending", "failed", "conflict", "unknown", "stale"])(
@@ -1533,10 +1547,12 @@ describe("колонки списку", () => {
     expect(headers.map((h) => h.textContent)).not.toContain("deletion_mark")
     expect(rowOf(c, 1)).toBeNull()
     expect(rowOf(c, 2).textContent).toContain(text("state.deletionMarked"))
-    // Ознака проведення — теж за id: у вузькому рядку її каже слово.
-    expect(rowOf(c, 2).querySelector(".simetra-list__flag")?.textContent).toBe(
-      text("posting.posted")
-    )
+    // Ознаки стану — теж за id: вузький рядок каже їх словами в комірці стану.
+    expect(
+      [...rowOf(c, 2).querySelectorAll(".simetra-list__marks > *")].map(
+        (mark) => mark.textContent
+      )
+    ).toEqual([text("state.deletionMarked"), text("posting.posted")])
     expect(c.querySelector('[data-filter="deletion_mark"]')).not.toBeNull()
     expect(
       c.querySelector('[data-region="order"][data-needed]')?.textContent
@@ -1545,7 +1561,7 @@ describe("колонки списку", () => {
 
   // Вузький рядок ховає колонки після другої: разом із назвою там зникли б
   // позначка й слово стану.
-  it("назва третьою колонкою: позначку й слово несе перша", async () => {
+  it("назва третьою колонкою: позначку несе перша, слово стану — комірка стану", async () => {
     const harness = makeRuntime({
       objects: [marked, { ...org, rights: catalogRights() }],
     })
@@ -1572,8 +1588,45 @@ describe("колонки списку", () => {
     expect(third!.hasAttribute("data-lead")).toBe(true)
     expect(first!.hasAttribute("data-bearer")).toBe(true)
     expect(first!.textContent).toContain(text("state.deletionMarked"))
-    expect(first!.textContent).toContain(text("posting.posted"))
+    expect(rowOf(c, 1).lastElementChild!.textContent).toContain(
+      text("posting.posted")
+    )
   })
+
+  it.each([
+    [true, false, "posting.posted", ["posting.posted"]],
+    [false, false, "posting.notPosted", ["posting.notPosted"]],
+    // Позначений проведеним не буває: у вузькому рядку досить позначки.
+    [false, true, "posting.notPosted", ["state.deletionMarked"]],
+  ] as const)(
+    "проведений: %s, позначений: %s — стан словом у колонці й у вузькому рядку",
+    async (is_posted, deletion_mark, inColumn, inState) => {
+      const harness = makeRuntime({
+        objects: [marked, { ...org, rights: catalogRights() }],
+      })
+      harness.fake.insert(TASK, {
+        ...taskValues(1),
+        deletion_mark,
+        is_posted,
+      })
+      const { container: c } = mount(
+        createRuntimeHolder(harness.runtime),
+        harness.catalog
+      )
+      await flush()
+      const at = [...c.querySelectorAll('[role="columnheader"]')].findIndex(
+        (header) => header.getAttribute("data-column") === "is_posted"
+      )
+      expect(at).toBeGreaterThan(1)
+      const cells = rowOf(c, 1).children
+      expect(cells[at]!.textContent).toBe(text(inColumn))
+      expect(
+        [...cells[cells.length - 1]!.querySelectorAll(".simetra-mark")].map(
+          (mark) => mark.textContent
+        )
+      ).toEqual(inState.map((key) => text(key)))
+    }
+  )
 
   // Шапка їде в області рядків, а інший порядок монтує її наново.
   it("сортування з клавіатури лишає фокус на колонці й місце вбік; мітки порядку немає", async () => {

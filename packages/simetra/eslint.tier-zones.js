@@ -281,8 +281,10 @@ function dataPurity(kind) {
 const T5_IMPORTS = [
   "react",
   "@tanstack/react-virtual",
+  "@base-ui/react/alert-dialog",
   "@base-ui/react/button",
   "@base-ui/react/combobox",
+  "@base-ui/react/dialog",
   "@base-ui/react/menu",
   "@base-ui/react/popover",
   "@base-ui/react/select",

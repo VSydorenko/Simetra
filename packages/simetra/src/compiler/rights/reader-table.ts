@@ -158,10 +158,13 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
     },
   },
   {
-    // Лише перевірка цілі посилання під RLS ролі команд.
+    // Перевірка цілі посилання під RLS ролі команд і межа тенанта набору
+    // (`scopeRight`). Не `writeJudged`: множину межі може давати функція
+    // застосунку, тож рівень службового актора судить читання, обгорткою
+    // `rights_service_scope`, як у політиках `<table>_scope_*`.
     reader:
       "catalogCommand:function:public.<table>_write(jsonb,jsonb,jsonb,text)",
-    verdicts: { serviceLevel: { class: "writeJudged" } },
+    verdicts: { serviceLevel: { class: "readJudged" } },
   },
   {
     reader: "effects:function:public.<membership>_simetra_effects()",

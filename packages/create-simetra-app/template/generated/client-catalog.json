@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "4069a0e46c1c367bda1e8c2db9aa54ce9c3dc1bbaff7b49aead34b06f99b3733",
+  "snapshotHash": "7cd4886880a1092fdbb88ca11a2e1e320cf4603c48c4aeda9ae78dfc2b965f70",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -3392,6 +3392,7 @@
             "right": "markDeletion"
           }
         ],
+        "openMode": "window",
         "elements": {
           "attributes": [
             "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",

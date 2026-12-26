@@ -10,7 +10,11 @@ import {
   type PhysicalColumn,
   type PhysicalSnapshot,
 } from "simetra/model"
-import { registerChannelAccess, registerInvalidate } from "./access-units"
+import {
+  registerChannelAccess,
+  registerInvalidate,
+  tenantBoundary,
+} from "./access-units"
 import {
   RECORD_SET_LABELS,
   referenceResolver,
@@ -442,13 +446,24 @@ function writeFunction(
 
   /**
    * Право режиму хоч в одному обсязі скоупу з `filter`, зокрема лише за
-   * виміром: суд над записами порожнього виклику не відмовляє нікому.
+   * виміром: суд над записами порожнього виклику не відмовляє нікому. Разом із
+   * межею тенанта: функція множини застосунку може прибрати скоуп, у якому
+   * право лишилось, і набір тоді сховано. Кожна політика запису має ту саму
+   * межу, тож законному запису вона не відмовляє.
    */
   const scopeRight = (action: string) => {
     const held = rowFreeGrants(rights, action, table)
       .map((condition) => `(${renderCondition(condition, "v_filter")})`)
       .join(" OR ")
-    return ifThen(`(${held}) IS NOT TRUE`, [noRight])
+    const scope = contract.channelScope
+    return [
+      ...(scope === undefined
+        ? []
+        : ifThen(`(${tenantBoundary(scope, "v_filter")}) IS NOT TRUE`, [
+            noRight,
+          ])),
+      ...ifThen(`(${held}) IS NOT TRUE`, [noRight]),
+    ]
   }
   // `trim_scale`: `1.0` і `1.00` рівні, а їхній текст — ні.
   const lockValues = key.flatMap((c) => {
@@ -472,6 +487,10 @@ function writeFunction(
             : `(NOT ${FILTER} ? ${sqlLiteral(c.name)} OR ${inFilter(c)})`
         )
       )};`,
+      // Право, відкликане під час чекання на замок, ховає весь набір, і порожня
+      // заміна мовчки не видалила б нічого. Суд після читання: замок набору не
+      // спиняє того, хто відкликає право.
+      ...scopeRight("write"),
     ]),
     "ELSE",
     ...indent(

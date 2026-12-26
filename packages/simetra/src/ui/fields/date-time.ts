@@ -123,13 +123,15 @@ export function DateInput({
       give(target.value, target.value === "" && target.validity.badInput),
     onBlur: ({ currentTarget }: FocusEvent<HTMLInputElement>) =>
       settle(currentTarget),
-    // Сполучення клавіш зберігає чи веде геть, коли фокус іще в полі.
+    // Сполучення клавіш зберігає чи веде геть, а Esc закриває вікно запису,
+    // коли фокус іще в полі.
     onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
       if (
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
-        event.key === "Enter"
+        event.key === "Enter" ||
+        event.key === "Escape"
       )
         settle(event.currentTarget)
     },

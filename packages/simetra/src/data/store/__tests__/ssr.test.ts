@@ -801,6 +801,28 @@ describe("hydrate", () => {
     })
   })
 
+  it("a card whose target the server did not return starts no read on mount", async () => {
+    const { core, fake } = setup()
+    fake.insert(TASK, taskValues(1, { org: key(10_001) }))
+    const spec: ViewSpec = {
+      kind: "card",
+      object: TASK,
+      key: key(1),
+      include: ["org"],
+    }
+    watch(core.view(spec))
+    await settle()
+    const snapshot = through(core.dehydrate())
+    const before = fake.log.length
+    const next = coreOver(fake)
+    next.core.hydrate(snapshot)
+    const view = next.core.view(spec)
+    watch(view)
+    await settle()
+    expect(view.getSnapshot().rows).toMatchObject([{ refs: { org: null } }])
+    expect(fake.log.length).toBe(before)
+  })
+
   it("makes the views ready and loaded: a subscription starts no read, a re-read takes them", async () => {
     const { core, fake } = setup()
     seed(fake, 1, 5)
