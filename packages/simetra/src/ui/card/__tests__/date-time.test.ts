@@ -29,9 +29,10 @@ describe("показ моменту в хостах", () => {
     expect(text('[data-field-slot="seen"] [data-field]')).toBe(
       "2026-12-31 23:30"
     )
-    expect(text('[data-section="lines"] tbody [data-field]')).toBe(
-      "2026-12-31 23:30"
-    )
+    expect(
+      o.c.querySelector<HTMLInputElement>('[data-section="lines"] tbody input')
+        ?.value
+    ).toBe("2026-12-31T23:30")
     act(
       () =>
         void fireEvent.change(o.input(), {

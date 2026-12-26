@@ -6,6 +6,8 @@ export interface ButtonProps {
   /** An action in flight: the button keeps its width and takes no second press. */
   busy?: boolean
   disabled?: boolean
+  /** The button is one of a set and says whether it is the chosen one. */
+  pressed?: boolean
   type?: "button" | "submit"
   onClick?(): void
   /** The `id` of the text that says why the button is disabled. */
@@ -26,6 +28,7 @@ export function Button(props: ButtonProps): ReactElement {
     variant = "secondary",
     busy = false,
     disabled = false,
+    pressed,
     type = "button",
     onClick,
     children,
@@ -45,6 +48,7 @@ export function Button(props: ButtonProps): ReactElement {
       ...{ "data-variant": variant },
       className: "simetra-button",
       "aria-busy": busy || undefined,
+      "aria-pressed": pressed,
       "aria-describedby": props["aria-describedby"],
       disabled: busy || disabled,
       // Рідний `disabled` скинув би фокус на `body`, щойно кнопку вимкнено

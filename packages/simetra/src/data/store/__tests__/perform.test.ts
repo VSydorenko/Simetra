@@ -165,19 +165,22 @@ describe("perform: caller errors", () => {
     t.unsubscribe()
   })
 
-  it("tabularSections over an existing row is a DataError, not in markDeletion", async () => {
+  it("update of an existing row sends the lines whole; markDeletion ignores them", async () => {
     const t = await opened()
-    const payload = { values: {}, tabularSections: { lines: [] }, mark: true }
-    const error = failure(() =>
-      t.h.core.perform(TASK, "update", t.target(1), payload)
-    )
-    expect(error).toBeInstanceOf(DataError)
-    expect(error).toMatchObject({
-      code: "data.perform-tabular-sections-pending",
-    })
-    expect(t.runs).toHaveLength(0)
-    const m = t.h.core.perform(TASK, "markDeletion", t.target(1), payload)
-    expect((await m.settled).ok).toBe(true)
+    const lines = [{ ref: key(12), qty: 2 }]
+    const payload = { values: {}, tabularSections: { lines }, mark: true }
+    const saved = t.h.core.perform(TASK, "update", t.target(1), payload)
+    expect((await saved.settled).ok).toBe(true)
+    expect(t.h.fake.linesOf(TASK, key(1), "lines")).toEqual(lines)
+    await settle()
+    const none = { tabularSections: { lines: [] }, mark: true }
+    const marked = t.h.core.perform(TASK, "markDeletion", t.target(1), none)
+    expect((await marked.settled).ok).toBe(true)
+    expect(t.h.fake.linesOf(TASK, key(1), "lines")).toEqual(lines)
+    await settle()
+    const emptied = t.h.core.perform(TASK, "update", t.target(1), none)
+    expect((await emptied.settled).ok).toBe(true)
+    expect(t.h.fake.linesOf(TASK, key(1), "lines")).toEqual([])
     t.unsubscribe()
   })
 

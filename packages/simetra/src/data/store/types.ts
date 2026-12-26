@@ -1040,14 +1040,15 @@ export type SectionLines = Readonly<Record<string, readonly Values[]>>
 
 /**
  * The payload of `DataWriter.perform`. `values` or `mark` the action does not
- * take is ignored; `tabularSections` over an existing row is refused by
- * `update` and `post` and ignored by `markDeletion` and `unpost`.
+ * take is ignored, as is `tabularSections` by `markDeletion` and `unpost`.
  */
 export interface PerformPayload {
   readonly values?: Values
   /**
-   * The lines of a new document, taken by `create` and by `post` of a new row:
-   * a section name to its whole array in the shown order. A line carries its
+   * The lines of the document, taken by `create`, `update` and `post`: a
+   * section name to its whole array in the shown order. Over an existing row
+   * the server deletes every line the array leaves out, so build it only from
+   * lines read whole in the version of the target. A line carries its
    * key, a lowercase UUID that no other line of the section has, and the
    * attributes the write takes, by logical names; it carries neither its
    * number, which is its place in the array, nor its owner. A section left out

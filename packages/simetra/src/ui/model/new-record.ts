@@ -4,17 +4,8 @@ import {
   type CardReader,
   type CardSnapshot,
   type Mutation,
-  type PerformPayload,
 } from "simetra/data"
-import {
-  attributeDefaults,
-  plainCopy,
-  sameFieldValue,
-  scopeFieldOf,
-  sectionLineFields,
-  type CatalogEntry,
-  type CatalogEntrySection,
-} from "simetra/model"
+import { sameFieldValue, scopeFieldOf, type CatalogEntry } from "simetra/model"
 import {
   draftBase,
   draftValues,
@@ -27,11 +18,10 @@ import {
   type CardDraftState,
   type DraftBase,
   type DraftEvent,
-  type LineEdit,
-  type ObjectNames,
 } from "./draft"
 import { atRisk } from "./exit"
 import {
+  draftLines,
   existingForm,
   isFieldChanges,
   linesRead,
@@ -39,6 +29,7 @@ import {
   type FormAnswer,
   type FormBase,
   type FormChange,
+  type FormContent,
   type FormController,
   type FormLineChange,
   type FormReader,
@@ -46,10 +37,13 @@ import {
   type FormSeed,
   type FormStage,
   type FormState,
+  type FormWriter,
   type LinesBlock,
   type LinesBySection,
 } from "./form-controller"
-import { compareLines, type Line } from "./lines"
+import type { PostingColumns } from "./posting"
+import { checkSections, lineEdit, sentLines } from "./line-changes"
+import { compareLines, linesInOrder } from "./lines"
 
 type Values = Readonly<Record<string, unknown>>
 
@@ -67,33 +61,60 @@ export interface NewRecordTarget {
   readonly scope?: string
 }
 
-// Інтерфейс, а не псевдонім: псевдонім TypeScript прийняв би за словник
-// значень, і хост, що віддає вміст у `create` писаря, мовчки загубив би рядки.
-/**
- * What a new record is created with: the payload of `perform`. A record without
- * lines has no `tabularSections` at all, because a root refuses even an empty
- * object.
- */
-export interface NewRecordContent extends Omit<PerformPayload, "mark"> {
-  readonly values: Values
-}
-
 /** How the form of a new record writes. */
 export interface NewRecordWriter {
   /**
-   * `update` of a data writer for the row of `key`, as an existing row does: the
-   * form goes on with the row once it is read.
+   * `perform` of a data writer with the action `update` for the row of `key`, as
+   * an existing row does: the form goes on with the row once it is read.
    */
-  update(key: string, values: Values, base: FormBase): Mutation
+  update(key: string, content: FormContent, base: FormBase): Mutation
   /**
    * `perform` of a data writer with the action `create`: pass `content` on as
    * its payload unchanged, because it carries the lines too. `key` goes as
    * `target.key`, `undefined` only for a scope kind root, whose key the server
    * gives.
    */
-  create(key: string | undefined, content: NewRecordContent): Mutation
+  create(key: string | undefined, content: FormContent): Mutation
   /** `defaults` of a data writer: the initial values. */
   defaults(): Values
+  /**
+   * Only for an object with posting: `perform` of a data writer with the actions
+   * `post` and `unpost`. `create` is `post` of a new row with the same `content`
+   * as the {@link NewRecordWriter.create} beside it: the row is created and
+   * posted in one transaction, and a refusal of either writes nothing. The rest
+   * is that of an existing row. A row whose key the server gives has no such
+   * action.
+   */
+  readonly posting?: PostingColumns & {
+    create(key: string, content: FormContent): Mutation
+    post(
+      key: string,
+      content: FormContent | undefined,
+      base: FormBase
+    ): Mutation
+    unpost(key: string, base: FormBase): Mutation
+  }
+}
+
+/** The writer of the one row of `key`, as the form of an existing row takes it. */
+export function rowWriter(
+  writer: Pick<NewRecordWriter, "update" | "posting">,
+  key: string
+): FormWriter {
+  const { posting } = writer
+  return {
+    update: (content, base) => writer.update(key, content, base),
+    ...(posting === undefined
+      ? {}
+      : {
+          posting: {
+            posted: posting.posted,
+            marked: posting.marked,
+            post: (content, base) => posting.post(key, content, base),
+            unpost: (base) => posting.unpost(key, base),
+          },
+        }),
+  }
 }
 
 /** The ports of a new record. */
@@ -133,37 +154,6 @@ type Phase =
       readonly purged?: true
     }
 
-/** Реквізити рядка, які пише вставка: ключ рядка дає форма. */
-const lineAttributes = (section: CatalogEntrySection): ReadonlySet<string> =>
-  new Set(
-    sectionLineFields(section)
-      .map((f) => f.name)
-      .filter((name) => name !== section.keyName)
-  )
-
-/** Значення нового рядка; `undefined` — серед даних є поле, якого запис не бере. */
-function newLineValues(
-  section: CatalogEntrySection,
-  key: string,
-  given: Line = {}
-): Line | undefined {
-  const taken = lineAttributes(section)
-  const entries = Object.entries(given)
-  if (entries.some(([name]) => !taken.has(name))) return undefined
-  return {
-    [section.keyName]: key,
-    // Без типових їх поставила б база, і після втраченої відповіді рядок
-    // хибно різнився б від серверного.
-    ...attributeDefaults(section.attributes.filter((a) => taken.has(a.name))),
-    ...Object.fromEntries(
-      entries
-        .filter(([, value]) => value !== undefined)
-        // Значення без копії лишається як дане: його відхилить запис.
-        .map(([name, value]) => [name, (plainCopy(value) ?? { value }).value])
-    ),
-  }
-}
-
 /** The form of a new record; once the row is read it is the form of that row. */
 export function newRecord(ports: NewRecordPorts): FormController {
   const { target, open, writer } = ports
@@ -192,11 +182,6 @@ export function newRecord(ports: NewRecordPorts): FormController {
 
   const attributes = new Map(entry.attributes.map((a) => [a.name, a]))
   const sections = entry.tabularSections
-  const names: ObjectNames = {
-    sections: new Set(sections.map(({ name }) => name)),
-    fields: new Set([entry.keyName, entry.versionName, ...attributes.keys()]),
-  }
-  const catalog = { sections, names }
 
   let phase: Phase = { stage: "new" }
   let draft = freshDraft(0)
@@ -207,6 +192,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     lines: {},
   }
   let own: Mutation | undefined
+  let doing: "save" | "post" = "save"
   // Відповідь власної спроби вже розібрано; доти її стан показувати рано:
   // невідома відмова на мить виглядала б як звичайна.
   let judged = true
@@ -401,7 +387,6 @@ export function newRecord(ports: NewRecordPorts): FormController {
             draft,
             clash: created === undefined && hasEdits(draft),
             fixed,
-            ...catalog,
             unread: { sent: under.lines },
           }
         : found("values" in row ? row.values : {}, snapshot)
@@ -423,10 +408,9 @@ export function newRecord(ports: NewRecordPorts): FormController {
         stage: "existing",
         form: existingForm(
           {
+            entry,
             reader,
-            writer: {
-              update: (values, base) => writer.update(key, values, base),
-            },
+            writer: rowWriter(writer, key),
           },
           start
         ),
@@ -453,8 +437,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         draft: freshDraft(draft.generation + 1),
         clash: false,
         fixed,
-        ...catalog,
-        unread: { sent: draftLines() },
+        unread: { sent: draftLines(draft) },
       }
     if (!linesRead(sections, snapshot)) return undefined
     let next = freshDraft(draft.generation + 1)
@@ -497,7 +480,10 @@ export function newRecord(ports: NewRecordPorts): FormController {
       const { equal } = compareLines(
         section,
         lines.map(({ values }) => values),
-        entryOf(snapshot.tabularSections, name)?.lines.map((l) => l.values)
+        linesInOrder(
+          section,
+          entryOf(snapshot.tabularSections, name)?.lines
+        ).map((l) => l.values)
       )
       if (!equal)
         next = reduceDraft(next, {
@@ -511,17 +497,16 @@ export function newRecord(ports: NewRecordPorts): FormController {
       draft: next,
       clash: hasEdits(next),
       fixed,
-      ...catalog,
       unread: undefined,
     }
   }
 
-  const draftLines = (): LinesBySection =>
-    Object.fromEntries(
-      Object.entries(draft.sections).map(([name, { lines }]) => [name, lines])
-    )
-
-  function send() {
+  /** One attempt for both actions: the same key and the same content. */
+  function send(
+    action: "save" | "post",
+    write: (content: FormContent) => Mutation
+  ): boolean {
+    doing = action
     const refused = statusNow()
     // Невідому заступає сама нова спроба з тим самим ключем.
     if (refused !== undefined && refused.state !== "unknown") forget()
@@ -529,11 +514,15 @@ export function newRecord(ports: NewRecordPorts): FormController {
     apply({ type: "sent" })
     const { generation, sent } = draft
     const values = { ...initial, ...draftValues(draft) }
-    const lines = draftLines()
-    const carried = Object.entries(lines)
-      .filter(([, given]) => given.length > 0)
-      .map(([name, given]) => [name, given.map((line) => line.values)] as const)
-    const mutation = writer.create(key, {
+    const lines = draftLines(draft)
+    // Порожньої ТЧ у нового запису сервер і так не має.
+    const carried = sections.flatMap((section) => {
+      const given = entryOf(lines, section.name) ?? []
+      return given.length === 0
+        ? []
+        : [[section.name, sentLines(section, given)] as const]
+    })
+    const mutation = write({
       values,
       ...(carried.length === 0
         ? {}
@@ -575,6 +564,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         if (key !== undefined && (unsure || exists)) check(false)
       })
     })
+    return true
   }
 
   /** «Dismiss»: the user saw that the fate of the last attempt is not known. */
@@ -639,49 +629,24 @@ export function newRecord(ports: NewRecordPorts): FormController {
       : undefined
   }
 
-  function changeLines({ section: name, ...edit }: FormLineChange): FormAnswer {
-    const section = sections.find((s) => s.name === name)!
-    if (edit.type === "cell") {
-      if (!lineAttributes(section).has(edit.attribute)) return "fixed"
-      const lines = entryOf(draft.sections, name)?.lines ?? []
-      if (!lines.some((line) => line.key === edit.rowId)) return "stale-row"
-    }
-    let made: LineEdit
-    if (edit.type === "add") {
-      // Ключ — на все життя рядка: повтор збереження шле той самий.
-      const key = crypto.randomUUID()
-      const values = newLineValues(section, key, edit.values)
-      if (values === undefined) return "fixed"
-      made = { type: "add", line: { key, values } }
-    } else made = edit
+  function changeLines(change: FormLineChange): FormAnswer {
+    const section = sections.find((s) => s.name === change.section)!
+    // Поки запис новий, рядки є лише в чернетці.
+    const lines = entryOf(draft.sections, section.name)?.lines ?? []
+    const edit = lineEdit(section, change, lines)
+    if (typeof edit === "string") return edit
     apply({
       type: "lines",
-      section: name,
-      edit: made,
-      // Поки запис новий, рядки є лише в чернетці.
-      lines: [],
+      section: section.name,
+      edit,
+      lines,
       base: undefined,
     })
     return "ok"
   }
 
-  /** A line of a section the form does not have would be lost unseen. */
-  function checkSections(changes: readonly FormChange[]) {
-    if (
-      changes.every(
-        (c) => c.section === undefined || names.sections.has(c.section)
-      )
-    )
-      return
-    throw new TypeError(
-      `FormState.change: a change names a tabular section "${entry.kind}.${entry.name}" does not declare. ` +
-        "A form edits only the sections of its object. " +
-        `Pass one of ${[...names.sections].join(", ") || "none (the object has no sections)"} as section. (ui.form-section-unknown)`
-    )
-  }
-
   function change(changes: readonly FormChange[]): readonly FormAnswer[] {
-    checkSections(changes)
+    checkSections(entry, changes)
     return transition(() => {
       if (phase.stage === "existing") return phase.form.enter(created, changes)
       const blocked = linesBlock()
@@ -726,8 +691,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       judged && status !== undefined && "error" in status
         ? status.error
         : undefined,
-      names,
-      `${entry.kind}.${entry.name}`
+      entry
     )
     const unsent = hasEdits(draft, attempt === "saving" ? draft.sent : 0)
     const blocked = linesBlock()
@@ -740,6 +704,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         lineErrors: held?.errors ?? {},
         error: entryOf(problems.sectionErrors, name),
         server: undefined,
+        choice: undefined,
       }
     }
     // Створений рядок читати не можна: і його рядки ТЧ — чужі дані.
@@ -755,6 +720,9 @@ export function newRecord(ports: NewRecordPorts): FormController {
       now.stage !== "checking" && status !== undefined && "dismiss" in status
         ? status.dismiss
         : undefined
+    const { posting } = writer
+    const canSave =
+      now.stage === "new" && attempt !== "saving" && !problems.codec
     const state: FormState = Object.freeze({
       stage: now.stage satisfies FormStage,
       created: now.stage !== "new" && now.created,
@@ -783,7 +751,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       ...(hidden || problems.error === undefined
         ? {}
         : { error: problems.error }),
-      canSave: now.stage === "new" && attempt !== "saving" && !problems.codec,
+      canSave,
       storeAhead: false,
       serverRead: false,
       change,
@@ -801,12 +769,16 @@ export function newRecord(ports: NewRecordPorts): FormController {
       serverUnknown: NONE,
       leftOut: [],
       acknowledge: undefined,
-      action: status === undefined ? undefined : "save",
+      action: status === undefined ? undefined : doing,
       carried: status !== undefined,
-      // Проводить документ лише форма прочитаного рядка (#775).
       posted: undefined,
       postBlocked: undefined,
-      post: undefined,
+      post:
+        canSave && posting !== undefined && key !== undefined
+          ? consent(() =>
+              send("post", (content) => posting.create(key, content))
+            )
+          : undefined,
       unpost: undefined,
       reread:
         // Прочитане, а форма ще тут: рядок схований чи рядків ТЧ немає —
@@ -847,8 +819,9 @@ export function newRecord(ports: NewRecordPorts): FormController {
     save() {
       if (phase.stage === "existing") return phase.form.save()
       if (!getState().canSave) return false
-      transition(send)
-      return true
+      return transition(() =>
+        send("save", (content) => writer.create(key, content))
+      )
     },
     atRisk() {
       if (phase.stage === "existing") return phase.form.atRisk()

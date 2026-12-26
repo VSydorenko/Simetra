@@ -165,8 +165,8 @@ export const markOf = (payload: CommandPayload): boolean => {
  * The checks of one call, made once for the whole call (also for an empty
  * selection): the form of the target (a selection only for a row action, each
  * element a row), the payload (an object or `undefined`), the direction of
- * the mark and the `tabularSections`: only a new row takes them, and their
- * names and keys are judged here, before the journal. Throws a `DataError`.
+ * the mark and the names and keys of `tabularSections`, judged here, before
+ * the journal. Throws a `DataError`.
  */
 export function checkCall(
   entry: CatalogEntry,
@@ -199,14 +199,13 @@ export function checkCall(
     )
   if (action === "markDeletion") markOf(payload)
   // `unpost` значень не бере, тож і рядків ТЧ не відмовляє.
-  else if (action !== "unpost" && payload.tabularSections !== undefined) {
-    if (!isRecord(target) || !("new" in target))
-      throw new DataError(
-        "data.perform-tabular-sections-pending",
-        what`perform of ${ident(action)} on an existing row got tabularSections in the payload`
-      )
-    checkLines(entry, action, payload.tabularSections)
-  }
+  else if (action !== "unpost" && payload.tabularSections !== undefined)
+    checkLines(
+      entry,
+      action,
+      payload.tabularSections,
+      isRecord(target) && "new" in target
+    )
 }
 
 /**
@@ -262,7 +261,7 @@ export interface WriterCommand {
   readonly values: Values
   readonly expectedValues?: Values
   readonly creatorMember?: Values | undefined
-  /** The lines of a new row; they go in its `create`, one array per section. */
+  /** The lines of the row, one array per section; its `create` or `update` carries them. */
   readonly tabularSections?: SectionLines | undefined
   readonly mark?: boolean | undefined
 }
@@ -275,16 +274,18 @@ export interface WriterCommand {
  */
 export function commandPackage(command: WriterCommand): CommandPackage {
   const { action, object, expectedVersion, values } = command
+  const lines =
+    command.tabularSections === undefined
+      ? {}
+      : { tabularSections: command.tabularSections as Record<string, Values[]> }
   if (expectedVersion === undefined) {
-    const { id, creatorMember, tabularSections } = command
+    const { id, creatorMember } = command
     const create: Operation = {
       action: "create",
       object,
       ...(id === undefined ? {} : { id }),
       values,
-      ...(tabularSections === undefined
-        ? {}
-        : { tabularSections: tabularSections as Record<string, Values[]> }),
+      ...lines,
       ...(creatorMember === undefined ? {} : { creatorMember }),
     }
     return action === "post"
@@ -301,10 +302,12 @@ export function commandPackage(command: WriterCommand): CommandPackage {
     ...(command.expectedValues === undefined
       ? {}
       : { expectedValues: command.expectedValues }),
+    ...lines,
   }
   switch (action) {
     case "post":
-      return Object.keys(values).length === 0
+      // Без рядків у цьому суді `post` лише з ними провів би старі.
+      return Object.keys({ ...values, ...command.tabularSections }).length === 0
         ? seal([{ action, object, id, expectedVersion }])
         : seal([update, { action, object, id }])
     case "update":
@@ -341,7 +344,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 /**
- * The caller errors of the lines of a new row. A line is judged by
+ * The caller errors of the lines of a row. A line is judged by
  * `sectionLineFields`, the list the server checks it by: the mapper to the wire
  * also takes the owner and the line number, which the server refuses.
  */
@@ -349,10 +352,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 function checkLines(
   entry: CatalogEntry,
   action: PerformableAction,
-  sections: unknown
+  sections: unknown,
+  creates: boolean
 ): void {
   const on = what`perform of ${ident(action)} on ${ident(`${entry.kind}.${entry.name}`)}`
-  if (entry.rootCreate === true)
+  if (creates && entry.rootCreate === true)
     throw new DataError(
       "data.perform-root-tabular-sections",
       what`${on}, a new scope kind root, got tabularSections in the payload`

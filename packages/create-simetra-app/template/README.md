@@ -140,9 +140,9 @@ The sample is the `Product` catalog, the documents `GoodsReceipt` and
 products and no stock: stock comes only from a posted receipt.
 
 1. Sign in as a user with `Administrator` or `WarehouseKeeper`.
-2. Open "Goods receipts", create a receipt with a date and a line, and save it.
-3. Press "Post" on the card. The card then says "Posted"; "Undo posting" takes the
-   movements back.
+2. Open "Goods receipts" and create a receipt with a date and a line.
+3. Press "Save and post". The card then says "Posted"; "Undo posting" takes the
+   movements back. "Save" keeps the document without posting it.
 4. Create and post a goods issue the same way. Ask for more than there is: the
    card names the product, the resource and the register that fall short.
 

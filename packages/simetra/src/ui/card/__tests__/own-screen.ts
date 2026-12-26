@@ -35,7 +35,8 @@ export function openOwnNewScreen(
             { new: true, ...(key === undefined ? {} : { key }) },
             content
           ),
-        update: (key, values, base) => writer.update(object, key, values, base),
+        update: (key, content, base) =>
+          writer.perform(object, "update", { key, ...base }, content),
         defaults: () => writer.defaults(object),
       },
     })
@@ -45,15 +46,22 @@ export function openOwnNewScreen(
 /** Екран наявного рядка. */
 export function openOwnScreen(
   runtime: DataRuntime,
-  object: string,
+  entry: CatalogEntry,
   id: string
 ) {
   const writer = writerOf(runtime)
+  const object = `${entry.kind}.${entry.name}`
   return screenOf(
     createFormController({
-      reader: cardReader(runtime, { object, id }),
+      entry,
+      reader: cardReader(runtime, {
+        object,
+        id,
+        tabularSections: entry.tabularSections.map(({ name }) => name),
+      }),
       writer: {
-        update: (values, base) => writer.update(object, id, values, base),
+        update: (content, base) =>
+          writer.perform(object, "update", { key: id, ...base }, content),
       },
     })
   )
