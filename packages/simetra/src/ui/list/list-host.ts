@@ -188,7 +188,7 @@ export function listQuery(
  * rejects: without the choice the list opens all the same.
  */
 export const preloadListColumns = (
-  runtime: Pick<DataRuntime, "preload">,
+  runtime: DataRuntime,
   entry: CatalogEntry,
   catalog: CatalogIndex
 ): Promise<void> => preloadChoice(runtime, catalog, "listVariant", entry.id)

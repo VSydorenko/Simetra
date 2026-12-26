@@ -1,5 +1,6 @@
-import type { DataRuntime } from "simetra/data"
+import { cardReader, type DataRuntime } from "simetra/data"
 import type { CatalogIndex, DocumentKind } from "simetra/model"
+import { readCard } from "./actions"
 import { chosenDocuments } from "./chosen-document-rules"
 import { documentFields, documentsQuery } from "./documents"
 
@@ -10,7 +11,7 @@ import { documentFields, documentsQuery } from "./documents"
  */
 // Два читання одне за одним: яке з них чинне, каже лише перелік.
 export async function preloadChoice(
-  runtime: Pick<DataRuntime, "preload">,
+  runtime: DataRuntime,
   catalog: CatalogIndex,
   kind: DocumentKind,
   target: string
@@ -27,8 +28,11 @@ export async function preloadChoice(
     // Інший стан не каже «вибору немає»: дочитає хост.
     if (status !== "ready" && status !== "refreshing") return
     const id = chosenDocuments(rows, fields, kind, target)[0]?.id
-    if (id !== undefined)
-      await runtime.preload({ kind: "card", object, key: id })
+    if (id === undefined) return
+    // Рядок уже дав перелік, і `preload` картки взяв би його без лінивого тіла:
+    // він лише тримає вигляд для хоста, а тіло дочитує читач.
+    await runtime.preload({ kind: "card", object, key: id })
+    await readCard((input) => cardReader(runtime, input), { object, id })
   } catch {
     // Межа виглядів кидає синхронно: список відкривається й без вибору.
   }
