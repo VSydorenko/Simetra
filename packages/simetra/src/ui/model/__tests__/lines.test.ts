@@ -6,7 +6,7 @@ import {
   type CatalogEntrySection,
 } from "simetra/model"
 import { isUnknownValue } from "simetra/data"
-import { compareLines, type Line } from "../lines"
+import { compareLines, linesUntouched, losesUnknown, type Line } from "../lines"
 
 const attr = (
   name: string,
@@ -335,5 +335,50 @@ describe("compareLines: сумнів щодо ключа — різні", () => 
       enteredOnly,
       serverOnly,
     })
+  })
+})
+
+describe("чи змінив рядки хтось інший: база правки проти сервера", () => {
+  const unknown = without(line(A), "status")
+
+  it.each<[string, readonly Line[], readonly Line[], boolean]>([
+    ["ті самі рядки", [line(A), line(B)], [line(A), line(B)], true],
+    ["порожня ТЧ", [], [], true],
+    ["змінено клітинку", [line(A)], [line(A, { note: "x" })], false],
+    ["додано рядок", [line(A)], [line(A), line(B)], false],
+    ["видалено рядок", [line(A), line(B)], [line(A)], false],
+    ["інший порядок", [line(A), line(B)], [line(B), line(A)], false],
+    // Чи змінилось невідоме, сказати не можна: «рівні» затерло б чуже мовчки.
+    ["невідоме в базі, порожнє на сервері", [unknown], [line(A)], false],
+    ["порожнє в базі, невідоме на сервері", [line(A)], [unknown], false],
+    ["невідоме з обох боків", [unknown], [unknown], false],
+  ])("%s", (_, base, server, expected) => {
+    expect(linesUntouched(SECTION, base, server)).toBe(expected)
+  })
+})
+
+describe("чи загубить збереження моїх рядків невідоме значення", () => {
+  // Так невідоме лишає декодер; у новому рядку порожнього поля немає зовсім.
+  const unknown = line(A, { status: undefined })
+
+  it.each<[string, readonly Line[], readonly Line[], boolean]>([
+    ["усе відоме", [line(A)], [line(A, { note: "x" })], false],
+    ["моє значення лягло б на невідоме", [line(A)], [unknown], true],
+    // Непослане поле сервер лишає як було.
+    [
+      "мій рядок невідомого теж не несе",
+      [{ ...unknown, note: "x" }],
+      [unknown],
+      false,
+    ],
+    ["видалений іншим рядок вернувся б без нього", [unknown], [], true],
+    [
+      "новий рядок із пропуском — порожнє",
+      [without(line(A), "status")],
+      [],
+      false,
+    ],
+  ])("%s", (_, entered, server, expected) => {
+    expect(losesUnknown(SECTION, compare(entered, server))).toBe(expected)
   })
 })

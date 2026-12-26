@@ -363,7 +363,7 @@ describe("рядки збереженого документа", () => {
     expect(shown(o.form)).toEqual([])
   })
 
-  it("чужий рядок між відкриттям і збереженням: conflict, на сервері чуже, введене видно; перенесення немає", async () => {
+  it("чужий рядок між відкриттям і збереженням: conflict, на сервері чуже, введене видно; без вибору перенесення немає", async () => {
     const o = await opened(1, OBJECTS, STORED)
     change(o.form, qty(A, 5))
     // Сама шапка перенеслась би: не пускають лише рядки.
@@ -385,6 +385,89 @@ describe("рядки збереженого документа", () => {
     expect(state.cancel!()).toBe(true)
     expect(shown(o.form)).toEqual([1, 2, 3])
     expect(change(o.form, qty(A, 5))).toEqual(["ok"])
+  })
+
+  /** Мої правки рядків і шапки проти чужих рядків, у `conflict`. */
+  async function conflicted(theirs: Parameters<typeof STORED.concat>[0][]) {
+    const o = await opened(1, OBJECTS, STORED)
+    change(o.form, qty(A, 5))
+    type(o.form, "title", "mine")
+    o.fake.setLines(TASK, K, "lines", theirs as typeof STORED)
+    o.form.save()
+    await settle()
+    expect(o.form.getState().state).toBe("conflict")
+    const choice = () => o.form.getState().sections.lines!.choice
+    const sent = () =>
+      o.wire.calls.flatMap(({ request }) =>
+        request.type === "run" ? [request.operation] : []
+      )
+    return { ...o, choice, sent }
+  }
+  const ADDED = { ref: key(13), lineNumber: 2, qty: 3, comment: "c" }
+
+  it("«Лишити мої»: без вибору й над новішою версією перенесення немає; далі пише лише «Зберегти»", async () => {
+    // Інший видалив мій змінений рядок і додав свій.
+    const o = await conflicted([STORED[1]!, ADDED])
+    expect(o.choice()).toMatchObject({ chosen: undefined, mineBlocked: false })
+    expect(o.form.getState().transfer).toBeUndefined()
+    const stale = o.choice()!
+    expect(stale.choose("mine")).toBe(true)
+    expect(stale.choose("server")).toBe(false)
+    expect(o.choice()!.chosen).toBe("mine")
+    expect(o.form.getState().transferBlockedBy).toEqual(new Set())
+    // Нова версія — нові чужі рядки, яких людина ще не бачила.
+    await o.events.foreignChange(TASK, K, { notes: "again" })
+    await settle()
+    expect(o.choice()!.chosen).toBeUndefined()
+    expect(o.form.getState().transfer).toBeUndefined()
+
+    const before = o.sent().length
+    o.choice()!.choose("mine")
+    expect(o.form.getState().transfer!()).toBe(true)
+    await settle()
+    expect(o.sent()).toHaveLength(before)
+    expect(o.form.getState()).toMatchObject({ state: "idle", canSave: true })
+    expect(shown(o.form)).toEqual([5, 2])
+    o.form.save()
+    await settle()
+    expect(o.sent()).toHaveLength(before + 1)
+    // Видалений рядок повернувся з тим самим ключем, чужого немає.
+    expect(o.lines()).toMatchObject([
+      { ref: A, qty: 5 },
+      { ref: B, qty: 2 },
+    ])
+    expect(o.server()).toMatchObject({ title: "mine", notes: "again" })
+  })
+
+  it("«Взяти з сервера»: чужі рядки, а правка шапки ціла; рядків запис не несе", async () => {
+    const o = await conflicted([STORED[1]!, ADDED])
+    o.choice()!.choose("server")
+    // Набране після згоди мовчки не зникає: вибір треба зробити знову.
+    expect(change(o.form, qty(B, 77))).toEqual(["ok"])
+    expect(o.choice()!.chosen).toBeUndefined()
+    expect(o.form.getState().transfer).toBeUndefined()
+    o.choice()!.choose("server")
+    expect(o.form.getState().transfer!()).toBe(true)
+    expect(shown(o.form)).toEqual([2, 3])
+    expect(o.form.getState()).toMatchObject({
+      state: "idle",
+      edited: new Set(["title"]),
+    })
+    o.form.save()
+    await settle()
+    expect(o.sent().at(-1)).not.toHaveProperty("tabularSections")
+    expect(o.lines()).toMatchObject([{ ref: B }, { ref: ADDED.ref }])
+    expect(o.server()).toMatchObject({ title: "mine" })
+  })
+
+  it("інший змінив лише шапку: питання немає, мої рядки переходять", async () => {
+    const o = await conflicted([...STORED])
+    expect(o.choice()).toBeUndefined()
+    expect(o.form.getState().transfer!()).toBe(true)
+    expect(shown(o.form)).toEqual([5, 2])
+    o.form.save()
+    await settle()
+    expect(o.lines()).toMatchObject([{ qty: 5 }, { qty: 2 }])
   })
 
   it("«Провести» лише зі зміненими рядками несе їх у тому самому пакеті", async () => {

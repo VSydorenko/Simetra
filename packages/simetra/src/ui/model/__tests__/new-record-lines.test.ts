@@ -904,7 +904,13 @@ describe("показ рядків", () => {
         transferBlockedBy: new Set(),
       })
     o.reader.show(back)
-    expect(o.form.getState().sections).toEqual(before.sections)
+    // Дія належить своєму стану: порівнюємо те, що видно.
+    const seen = ({ sections }: typeof before) =>
+      Object.values(sections).map(({ choice, ...rest }) => ({
+        ...rest,
+        chosen: choice?.chosen,
+      }))
+    expect(seen(o.form.getState())).toEqual(seen(before))
   })
 })
 
