@@ -237,6 +237,9 @@ async function opened(
     ...{ card, fake, wire, runtime, openCard, panel, window, search },
     grant: async (next: ReturnType<typeof rightsOf>) => {
       grant(fake, next)
+      // Два повернення на вкладку поспіль ядро зливає в одне.
+      if (vi.isFakeTimers())
+        await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)))
       act(() => {
         runtime.suspend()
         runtime.resume()
@@ -362,6 +365,7 @@ it("право питають у скоупі картки: лише там, д�
 })
 
 it("право забрали — вкладки немає, відкрито першу", async () => {
+  vi.useFakeTimers()
   const o = await opened([TITLE, NOTES, list(602, plan, 521)])
   await o.go("Notes")
   await o.grant(rightsOf(["plan", S]))
