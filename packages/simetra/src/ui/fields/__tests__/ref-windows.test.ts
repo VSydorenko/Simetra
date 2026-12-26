@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { createElement, useEffect, useState } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
@@ -867,13 +874,13 @@ describe("рядки документа", () => {
     await act_(PICK)
     pressMouse(row(22))
     expect(dialogs()).toHaveLength(0)
-    const under = doc().querySelector('[data-do="removeLine"]')!
+    const under = doc().querySelector('[data-do="addLine"]')!
     pressMouse(under, 2)
     await flush()
     expect(lineFields().map((one) => one.value)).toEqual(["A two", "A one"])
     pressMouse(under)
     await flush()
-    expect(rowCount()).toBe(1)
+    expect(rowCount()).toBe(3)
   })
 
   it("Enter на дії й у полях вікна рядка документа не додає", async () => {
@@ -903,7 +910,14 @@ describe("рядки документа", () => {
     await act_(CREATE)
     o.wire.hold = true
     await click(button(top(), en["action.save"]))
-    await click(doc().querySelector('[data-do="removeLine"]')!)
+    await click(doc().querySelector('[data-line-key] [data-action="more"]')!)
+    const remove = () =>
+      document.querySelector('[role="menuitem"][data-do="removeLine"]')
+    await waitFor(() => expect(remove()).not.toBeNull())
+    await click(remove()!)
+    // Дія йде, коли меню вже зникло.
+    await waitFor(() => expect(rowCount()).toBe(1))
+    await flush()
     expect(dialogs()).toHaveLength(0)
     o.wire.hold = false
     await act(async () => o.wire.release())
