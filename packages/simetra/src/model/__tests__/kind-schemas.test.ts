@@ -363,6 +363,26 @@ describe("enumerationSchema", () => {
       enumerationSchema.parse({ kind: "Enumeration", name: "E" }).values
     ).toEqual([])
   })
+
+  it.each([
+    ["success", true],
+    ["warning", true],
+    ["danger", true],
+    ["info", true],
+    ["neutral", true],
+    // Назва кольору — не зміст: колір дає тема.
+    ["green", false],
+    ["", false],
+  ])("tone %j of a value: accepted %s", (tone, accepted) => {
+    const r = enumerationSchema.safeParse({
+      kind: "Enumeration",
+      name: "E",
+      values: [{ name: "A", tone }],
+    })
+    expect(
+      r.success ? r.data.values[0]!.tone : r.error.issues.map((i) => i.path)
+    ).toEqual(accepted ? tone : [["values", 0, "tone"]])
+  })
 })
 
 describe("constantSchema", () => {

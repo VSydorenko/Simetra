@@ -52,6 +52,8 @@ export declare namespace Catalogs {
     createdAt: string
     /** Updated at */
     updatedAt: string
+    /** Status */
+    status: Enumerations_ClientStatus | null
     /** Country */
     country: string | null
     /** Owner */
@@ -400,6 +402,18 @@ export declare namespace Documents {
   }
 }
 
+export declare namespace Enumerations {
+  /**
+   * Client statuses
+   *
+   * Values:
+   * - `Active`: Active
+   * - `Lead`: Lead
+   * - `Archived`: Archived
+   */
+  export type ClientStatus = "Active" | "Lead" | "Archived"
+}
+
 export declare namespace AccumulationRegisters {
   /** Stock */
   export interface Stock {
@@ -424,6 +438,7 @@ type Catalogs_Client_Contacts = Catalogs.Client.Contacts
 type Catalogs_GlobalRoles_Delta = Catalogs.GlobalRoles.Delta
 type Documents_GoodsIssue_Lines = Documents.GoodsIssue.Lines
 type Documents_GoodsReceipt_Lines = Documents.GoodsReceipt.Lines
+type Enumerations_ClientStatus = Enumerations.ClientStatus
 type Json_ = Json
 
 export {}
