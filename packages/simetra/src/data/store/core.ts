@@ -401,12 +401,12 @@ export interface CoreSession {
    * any field is stale, an unread one does not count: a list never reads
    * lazy fields); `stale-client` again (`field` given: the server sent a
    * value of it the client catalog does not know — an own key with
-   * `undefined`; this field only, the answer for the row stays);
-   * `needs-refresh` (a live card view of the key or
-   * section view of the owner has `needsRefresh`); the lines of a section are not a
-   * reason: the header stands on its confirmed version, and whether a full array
-   * of lines may be built says `complete` of the section. The judge reads the live views
-   * of the key only; an own `pending` mutation does not forbid (the next one
+   * `undefined`; this field only, the answer for the row stays). The lines of
+   * a section are not a reason: the header stands on its confirmed version, and
+   * whether a full array of lines may be built says `complete` of the section.
+   * Neither is `needsRefresh` of a view: the answer reads the facts of the row
+   * and of the object, never the state of a view, so every view of the key
+   * hears it change. An own `pending` mutation does not forbid (the next one
    * queues), and the right of the action is {@link CoreSession.can}.
    */
   writable(object: ObjectName, key: Key, field?: string): WritableAnswer
@@ -3466,10 +3466,9 @@ export function createCore(options: {
       if (liveChanged) notifyLiveUpdates()
     },
     writable(object, key, field) {
-      // Ознаку «несумісний клієнт» несе знімок кожного вигляду об'єкта.
-      const held = holdersOf(writerContext, object)
-      if (held.some((s) => registry.snapshotOf(s).isStale === true))
-        return "stale-client"
+      // Лише факти рядка й об'єкта: їхня зміна будить кожен вигляд ключа.
+      // Відповідь за станом чужого вигляду картка не почула б (#1609).
+      if (staleObjects.has(object)) return "stale-client"
       const o = objectOf(object)
       const e = o.rows.get(key)
       const row = rowViews.get(object, key, e, o.lazyFields)
@@ -3493,17 +3492,6 @@ export function createCore(options: {
       // затерла б те, чого людина не бачила. Лише це поле, не рядок.
       if (field !== undefined && isUnknownValue(row.values, field))
         return "stale-client"
-      // Вигляди ключа: картки ключа й розділи власника з наявного списку
-      // тримачів; нового індексу чи полів знімка немає.
-      const snapshots = held
-        .filter((s) => {
-          const spec = s.form.spec
-          return spec.kind === "card"
-            ? spec.key === key
-            : spec.kind === "section" && spec.owner === key
-        })
-        .map((s) => registry.snapshotOf(s))
-      if (snapshots.some((s) => s.needsRefresh)) return "needs-refresh"
       return "ok"
     },
     can(action, object, canOptions = {}, planned) {

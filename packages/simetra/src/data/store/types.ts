@@ -1020,12 +1020,7 @@ export interface Writer {
 
 /** Why a row may not be edited now; the closed list of `docs/architecture/client-data.md` «Публічний API читання». */
 export type WritableReason =
-  | "removed"
-  | "hidden"
-  | "stale-row"
-  | "stale-field"
-  | "needs-refresh"
-  | "stale-client"
+  "removed" | "hidden" | "stale-row" | "stale-field" | "stale-client"
 
 /** Whether a row or a field may be edited now: `"ok"` or the first reason. */
 export type WritableAnswer = "ok" | WritableReason

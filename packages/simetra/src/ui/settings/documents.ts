@@ -200,17 +200,12 @@ export type SettingsDocument<K extends DocumentKind = DocumentKind> =
 const READING = { state: "reading" } as const
 const ABSENT = { state: "absent" } as const
 
-/**
- * Whether the body the card holds was read with the version it shows.
- * `needs-refresh` — саме так: ядро відповідає ним лише після перевірки, що
- * поле прочитане й не старе.
- */
+/** Whether the body the card holds was read with the version it shows. */
 export function bodyIsRead(
   card: Pick<CardSnapshot, "fieldWritable">,
   fields: DocumentFields
 ): boolean {
-  const answer = card.fieldWritable(fields.body.name)
-  return answer === "ok" || answer === "needs-refresh"
+  return card.fieldWritable(fields.body.name) === "ok"
 }
 
 /** What the card of a document shows. */
