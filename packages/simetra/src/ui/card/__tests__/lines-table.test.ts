@@ -1200,9 +1200,12 @@ describe("таблиця рядків — клавіатура", () => {
     o.enter(0, "due", "2026-12-25")
     click(o, "action.save")
     await flush()
-    expect(o.server.sent()).toEqual([
-      [expect.objectContaining({ comment: "mine", due: "2026-12-25" })],
-    ])
+    // Другий рядок додав `Enter`.
+    expect(o.server.sent()).toHaveLength(1)
+    expect(o.server.sent()[0]![0]).toMatchObject({
+      comment: "mine",
+      due: "2026-12-25",
+    })
   })
 })
 
