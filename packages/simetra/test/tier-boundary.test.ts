@@ -981,8 +981,10 @@ describe("tier zones", () => {
       "@tanstack/react-virtual",
       "@base-ui/react/button",
       "@base-ui/react/combobox",
+      "@base-ui/react/menu",
       "@base-ui/react/popover",
       "@base-ui/react/select",
+      "@base-ui/react/tabs",
       "lucide-react",
       "simetra/model",
       "simetra/data",
@@ -1172,8 +1174,10 @@ describe("tier zones", () => {
       "@tanstack/react-virtual",
       "@base-ui/react/button",
       "@base-ui/react/combobox",
+      "@base-ui/react/menu",
       "@base-ui/react/popover",
       "@base-ui/react/select",
+      "@base-ui/react/tabs",
       "lucide-react",
     ])("refuses %s with the model message", async (spec) => {
       for (const file of [inside, nested]) {
