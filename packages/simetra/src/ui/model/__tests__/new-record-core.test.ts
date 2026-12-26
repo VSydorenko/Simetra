@@ -75,13 +75,8 @@ async function opened(
           ...{ posted: "posted", marked: "deletionMark" },
           create: (id, content) =>
             writer.perform(object, "post", { new: true, key: id }, content),
-          post: (id, values, base) =>
-            writer.perform(
-              object,
-              "post",
-              { key: id, ...base },
-              values && { values }
-            ),
+          post: (id, content, base) =>
+            writer.perform(object, "post", { key: id, ...base }, content),
           unpost: (id, base) =>
             writer.perform(object, "unpost", { key: id, ...base }),
         }
@@ -101,7 +96,8 @@ async function opened(
           { new: true, ...(id === undefined ? {} : { key: id }) },
           content
         ),
-      update: (id, values, base) => writer.update(object, id, values, base),
+      update: (id, content, base) =>
+        writer.perform(object, "update", { key: id, ...base }, content),
       defaults: () => writer.defaults(object),
       ...(posting === undefined ? {} : { posting }),
     },
@@ -418,7 +414,7 @@ async function lost(o: Awaited<ReturnType<typeof opened>>, then: () => void) {
 }
 
 describe("рядки ТЧ нового запису", () => {
-  it("документ і рядки йдуть одним записом; далі рядки — серверні й лише для читання", async () => {
+  it("документ і рядки йдуть одним записом; далі рядки — серверні й знову правляться", async () => {
     const o = await opened()
     type(o.form, "title", "first")
     const [a, b] = [add(o.form, 1), add(o.form, 2)]
@@ -449,7 +445,7 @@ describe("рядки ТЧ нового запису", () => {
     })
     expect(linesOf(o.form)).toMatchObject({
       edited: false,
-      blocked: "existing",
+      blocked: undefined,
     })
     expect(shownLines(o.form)).toEqual([
       [b, 2],
@@ -545,7 +541,7 @@ describe("рядки ТЧ нового запису", () => {
     expect(shownLines(o.form)).toEqual([[HOOKED.id, 7]])
     expect(linesOf(o.form)).toMatchObject({
       edited: false,
-      blocked: "existing",
+      blocked: undefined,
     })
     expect(o.runs()).toHaveLength(1)
   })
@@ -575,7 +571,7 @@ describe("рядки ТЧ нового запису", () => {
     expect(o.lines()).toMatchObject([{ ref: id, qty: 1 }])
     // Рядки тепер старіші за шапку й перечитані: показано ті самі.
     expect(shownLines(o.form)).toEqual([[id, 1]])
-    expect(linesOf(o.form).blocked).toBe("existing")
+    expect(linesOf(o.form).blocked).toBeUndefined()
   })
 
   it("рядок видалено після втраченої відповіді: він у різниці, а не повертається мовчки", async () => {
@@ -610,7 +606,7 @@ describe("рядки ТЧ нового запису", () => {
     expect(linesOf(o.form)).toMatchObject({
       lines: [],
       edited: true,
-      blocked: "existing",
+      blocked: undefined,
       server: {
         read: true,
         lines: [{ key: id }],

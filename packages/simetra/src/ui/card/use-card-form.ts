@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react"
 import type { CardInput } from "simetra/data"
 import { useCardReader, useWriter } from "simetra/data/react"
+import type { CatalogEntry } from "simetra/model"
 import {
   createFormController,
   type FormController,
@@ -25,11 +26,13 @@ export interface CardForm {
  * as the mounted component, so the owner of the draft (`draftOwner`) must be
  * the `key` of that component. `input` is that of the `useRow` beside it, whole:
  * another `include` is a second view, read twice, and without the tabular
- * sections the form would not hear that the row may be written again. `posting` —
+ * sections the form would not hear that the row may be written again. `entry` —
+ * the object, `posting` —
  * the columns of an object with the action «Post».
  */
 export function useCardForm(
   input: CardInput,
+  entry: CatalogEntry,
   posting?: PostingColumns
 ): CardForm {
   const { object, id } = input
@@ -39,20 +42,17 @@ export function useCardForm(
   // кадру чинні весь час життя: інший рантайм чи рядок — інший екземпляр.
   const [form] = useState(() =>
     createFormController({
+      entry,
       reader,
       writer: {
-        update: (values, base) => writer.update(object, id, values, base),
+        update: (content, base) =>
+          writer.perform(object, "update", { key: id, ...base }, content),
         ...(posting !== undefined
           ? {
               posting: {
                 ...posting,
-                post: (values, base) =>
-                  writer.perform(
-                    object,
-                    "post",
-                    { key: id, ...base },
-                    values && { values }
-                  ),
+                post: (content, base) =>
+                  writer.perform(object, "post", { key: id, ...base }, content),
                 unpost: (base) =>
                   writer.perform(object, "unpost", { key: id, ...base }),
               },

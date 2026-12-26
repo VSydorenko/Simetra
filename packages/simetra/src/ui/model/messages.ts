@@ -54,7 +54,10 @@ export const en = {
   "lines.root": "Save the new record first: it takes no lines before that.",
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
-  "lines.existing": "The lines of a saved record cannot be edited here yet.",
+  "lines.unread":
+    "The lines are not read yet. They can be edited after they are read.",
+  "lines.ahead":
+    "The record has changed since you started editing. Cancel your changes to edit the lines.",
   "lines.refused": "The reason stands above the table:",
   "lines.added": "Added line",
   "lines.removed": "Removed line",
@@ -238,7 +241,9 @@ export const uk: Record<MessageKey, string> = {
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
-  "lines.existing": "Рядки збереженого запису тут ще не можна правити.",
+  "lines.unread": "Рядки ще не прочитано. Правити їх можна після читання.",
+  "lines.ahead":
+    "Запис змінився, відколи ви почали правку. Щоб правити рядки, скасуйте свої зміни.",
   "lines.refused": "Причину сказано над таблицею:",
   "lines.added": "Додано рядок",
   "lines.removed": "Видалено рядок",

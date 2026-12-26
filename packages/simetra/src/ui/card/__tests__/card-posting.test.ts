@@ -63,6 +63,7 @@ async function opened(
   }))
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted, ...values }))
+  fake.setLines(TASK, K, "lines", [{ ref: key(11), lineNumber: 1, qty: 4 }])
   grant(
     fake,
     snapshotOf([
@@ -107,6 +108,10 @@ async function opened(
     unpost: button("action.unpost"),
     editable:
       container.querySelector('[data-field-slot="title"] input') !== null,
+    /** Рядки ідуть за полями: редактор є в обох чи в жодному. */
+    lines:
+      container.querySelector('[data-section="lines"] tbody input') !== null,
+    qty: container.querySelector('[data-section="lines"] tbody')?.textContent,
     why: container.querySelector('[data-hint="posted-closed"]')?.textContent,
   }
 }
@@ -140,7 +145,11 @@ it.each<{
 ])(
   "проведений: $posted, бракує права: $without",
   async ({ posted, without, why, ...shown }) => {
-    const { post, unpost, editable, why: said } = await opened(posted, without)
+    const o = await opened(posted, without)
+    const { post, unpost, editable, why: said } = o
+    expect(o.lines).toBe(editable)
+    // Закриті рядки однаково видно.
+    if (!editable) expect(o.qty).toContain("4")
     expect({
       post: post !== undefined,
       unpost: unpost !== undefined,

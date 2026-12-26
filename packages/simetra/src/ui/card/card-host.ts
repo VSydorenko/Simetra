@@ -41,11 +41,13 @@ import {
 import {
   draftOwner,
   isTabularTooLarge,
+  linesInOrder,
   type CardDraftState,
   type FormAction,
   type FormChange,
   type FormController,
   type FormStage,
+  type FormSection,
   type FormState,
   type MessageKey,
   type ShownRow,
@@ -76,6 +78,7 @@ import {
   PostingNote,
   ShortageDetail,
   canBePosted,
+  closedByPosting,
   fieldsBesidePosting,
   postingColumns,
   refusalLead,
@@ -151,11 +154,7 @@ const hasEditor = (
   isNew(draft)
     ? hasNewEditor(column, draft, catalog)
     : column.attribute.update &&
-      // Зміна проведеного без одного з трьох прав буде відхилена: кажемо це до
-      // введення. Уведене раніше лишається в редакторі, як і деінде.
-      (draft.posted !== true ||
-        posting?.closed === undefined ||
-        draft.edited.has(column.name)) &&
+      !closedByPosting(draft, posting, draft.edited.has(column.name)) &&
       (card.fieldWritable(column.name) === "ok" ||
         draft.edited.has(column.name)) &&
       isEditableType(column.attribute, catalog) &&
@@ -349,11 +348,7 @@ function Section(props: {
   const { object, section, data, card, rowScope } = props
   const headingId = useId()
   const columns = cardFields(section)
-  const lines = [...(data?.lines ?? [])].sort(
-    (a, b) =>
-      Number(a.values[section.lineNumberName]) -
-      Number(b.values[section.lineNumberName])
-  )
+  const lines = linesInOrder(section, data?.lines)
   const targetOf = useLineTargets(columns, lines)
   const error = card.error
   // Таблиця показує причину, а не неповні рядки.
@@ -404,6 +399,27 @@ function Section(props: {
 /** The lines of the section as the form holds them; `undefined` — it has none. */
 const sectionOf = (draft: FormState, { name }: CatalogEntrySection) =>
   Object.hasOwn(draft.sections, name) ? draft.sections[name] : undefined
+
+/**
+ * The section as the table of entered lines shows it; `undefined` — the card
+ * shows the lines of its reader without editors. What the user has entered
+ * always stays in the table.
+ */
+function entryLines(
+  section: CatalogEntrySection,
+  { draft, card, posting }: Pick<ItemProps, "draft" | "card" | "posting">
+): FormSection | undefined {
+  const lines = sectionOf(draft, section)
+  if (lines === undefined || isNew(draft) || lines.edited) return lines
+  return section.attributes.some(({ update }) => update) &&
+    card.writable === "ok" &&
+    !closedByPosting(draft, posting, false) &&
+    // Читання ще нічого не дало чи відмовило: це каже показ, а не порожня таблиця.
+    (lines.blocked !== "unread" ||
+      (lines.lines.length > 0 && !isTooLarge(card.error, section)))
+    ? lines
+    : undefined
+}
 
 /** What the buttons do in this frame; `undefined` — the form does not offer it. */
 type CardActs = Pick<
@@ -722,7 +738,7 @@ function Status(
         ...card,
         // Таблиця введених рядків помилки читання не показує.
         error: entry.tabularSections.some(
-          (s) => sectionOf(draft, s) === undefined && isTooLarge(card.error, s)
+          (s) => entryLines(s, props) === undefined && isTooLarge(card.error, s)
         )
           ? undefined
           : card.error,
@@ -894,6 +910,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const card = useRow({ object, id, ...query })
   const { state: draft, form } = useCardForm(
     { object, id, ...query },
+    entry,
     canBePosted(entry) ? postingColumns(entry) : undefined
   )
   return createElement(RecordScreen, { object, id, card, draft, form })
@@ -995,7 +1012,8 @@ export function CardScreen(props: {
     error === undefined
       ? []
       : entry.tabularSections.filter(
-          (section) => sectionOf(draft, section)?.error === error
+          (section) =>
+            entryLines(section, { draft, card, posting })?.error === error
         )
 
   // Поле видно, а редактора немає: відмову каже смуга, тож вона називає й поле.
@@ -1121,13 +1139,14 @@ export function CardScreen(props: {
     !withFields
       ? null
       : entry.tabularSections.map((section) => {
-          const lines = sectionOf(draft, section)
+          const lines = entryLines(section, { draft, card, posting })
           if (lines !== undefined)
             return createElement(LinesTable, {
               key: section.name,
               object,
               section,
               shown: lines,
+              refusalLead: refusalLead(lines.error, draft),
               rowScope,
               change,
             })

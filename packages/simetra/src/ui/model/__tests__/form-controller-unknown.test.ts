@@ -37,8 +37,12 @@ async function opened() {
   const writer = writerOf(runtime)
   const reader = cardReader(runtime, { object: TASK, id: K })
   const form = createFormController({
+    entry: OLD_OBJECTS[0]!,
     reader,
-    writer: { update: (values, base) => writer.update(TASK, K, values, base) },
+    writer: {
+      update: (content, base) =>
+        writer.perform(TASK, "update", { key: K, ...base }, content),
+    },
   })
   releases.push(form.subscribe(() => {}))
   await settle()

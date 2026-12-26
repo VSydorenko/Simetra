@@ -27,13 +27,8 @@ export function useNewCardForm(input: {
         ...postingColumns(entry),
         create: (key, content) =>
           writer.perform(object, "post", { new: true, key }, content),
-        post: (key, values, base) =>
-          writer.perform(
-            object,
-            "post",
-            { key, ...base },
-            values && { values }
-          ),
+        post: (key, content, base) =>
+          writer.perform(object, "post", { key, ...base }, content),
         unpost: (key, base) =>
           writer.perform(object, "unpost", { key, ...base }),
       }
@@ -50,7 +45,8 @@ export function useNewCardForm(input: {
             { new: true, ...(key === undefined ? {} : { key }) },
             content
           ),
-        update: (key, values, base) => writer.update(object, key, values, base),
+        update: (key, content, base) =>
+          writer.perform(object, "update", { key, ...base }, content),
         defaults: () => writer.defaults(object),
         ...(posting === undefined ? {} : { posting }),
       },

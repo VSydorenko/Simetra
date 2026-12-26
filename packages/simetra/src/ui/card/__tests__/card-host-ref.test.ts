@@ -200,10 +200,13 @@ const shown = (name: string) =>
   document.querySelector(
     `[data-field-slot="${name}"] .simetra-card__value span[data-field]`
   )?.textContent
+/** Підписи цілей у полях рядків. */
 const lineTexts = () =>
-  [...document.querySelectorAll('[data-section="lines"] tbody td')].map(
-    (cell) => cell.textContent
-  )
+  [
+    ...document.querySelectorAll<HTMLInputElement>(
+      '[data-section="lines"] tbody input[role="combobox"]'
+    ),
+  ].map((field) => field.value)
 const open = async (name: string) => {
   const input = combobox(name)
   act(() => input.focus())

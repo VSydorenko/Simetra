@@ -83,6 +83,17 @@ function byKey(
   return found
 }
 
+/** The lines of the server in the order of their numbers: the shown order. */
+export const linesInOrder = <T extends { readonly values: Line }>(
+  section: CatalogEntrySection,
+  lines: readonly T[] = []
+): readonly T[] =>
+  [...lines].sort(
+    (a, b) =>
+      Number(a.values[section.lineNumberName]) -
+      Number(b.values[section.lineNumberName])
+  )
+
 /**
  * Compares the entered lines of a tabular section with the server ones by the
  * line key: only the fields of `sectionLineFields`, each by `sameFieldValue`.
