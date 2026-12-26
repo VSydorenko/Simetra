@@ -371,7 +371,7 @@ it("«Створити» — у вікні над карткою: зв'язок 
   ])
   expect(o.window()).toBeNull()
   expect(askedQuestion()).toBeNull()
-  expect(o.titles().toSorted()).toEqual(["aaa", "alpha", "beta"])
+  expect([...o.titles()].sort()).toEqual(["aaa", "alpha", "beta"])
   expect(o.hint()).toBe(en["list.created"])
   expect(document.activeElement?.textContent).toContain("aaa")
   expect(o.field("title").value).toBe("edited")
@@ -399,7 +399,7 @@ it("нове не підпало під пошук — людина читає, 
   expect(o.hint()).toBe(en["list.createdNotShown"])
   expect(document.activeElement).toBe(o.create())
   await o.find("")
-  expect(o.titles().toSorted()).toEqual(["alpha", "beta", "zzz"])
+  expect([...o.titles()].sort()).toEqual(["alpha", "beta", "zzz"])
   expect(o.hint()).toBeUndefined()
 })
 
