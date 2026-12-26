@@ -575,10 +575,13 @@ describe("таблиця рядків — підсумки", () => {
     o.add("30")
     o.press("addLine")
     expect(strip(o)).toEqual([["Lines 3", "Total 1,230"]])
+    // Рядок, що вже має число: з типовим значенням чи від коду застосунку.
+    await fill([{ qty: 70 }])
+    expect(strip(o)).toEqual([["Lines 4", "Total 1,300"]])
     o.enter(1, "qty", "5")
-    expect(strip(o)).toEqual([["Lines 3", "Total 1,205"]])
+    expect(strip(o)).toEqual([["Lines 4", "Total 1,275"]])
     await o.lineAct("removeLine", 0)
-    expect(strip(o)).toEqual([["Lines 2", "Total 5"]])
+    expect(strip(o)).toEqual([["Lines 3", "Total 75"]])
     const [one] = strips(o)
     // Текст після таблиці: поза прокруткою й не оголошується на кожну цифру.
     expect(one!.closest('[role="region"], [aria-live]')).toBeNull()
