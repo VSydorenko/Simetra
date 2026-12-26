@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactElement,
   type UIEvent,
 } from "react"
@@ -21,6 +22,7 @@ import {
   type Filter,
   type OrderBy,
 } from "simetra/model"
+import { useBlockedInput } from "../block-input"
 import {
   PageTitle,
   useTimeZone,
@@ -63,7 +65,13 @@ import {
   useSelectedScope,
   type SelectedScope,
 } from "../selected-scope"
-import { LIST_HEIGHT, PAGE_LIST_HEIGHT } from "./geometry"
+import {
+  areaHeight,
+  LIST_HEIGHT,
+  PAGE_LIST_HEIGHT,
+  PART_ROWS_EMPTY,
+  PART_ROWS_MAX,
+} from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
 import {
@@ -119,6 +127,37 @@ export interface ListHostProps {
    * read apart by the list; with `include` given, it shows the key.
    */
   include?: readonly string[]
+}
+
+/**
+ * The list picks a row instead of opening its card; internal. A press or
+ * `Enter`, with `Ctrl` or without, gives the key.
+ */
+export interface ListPick {
+  /** The key of the row picked now: it is shown as selected. */
+  current: string | null
+  onPick(this: void, key: string): void
+  /**
+   * Why the row cannot be picked, a text for the user; `undefined` — it can.
+   * Judged at the press, and again while the text is shown.
+   */
+  refusal(this: void, row: RowView): string | undefined
+}
+
+/** «Create» that does not open the route of a new record; internal. */
+export interface ListCreate {
+  /** Gets the text that stands in the search now. */
+  onCreate(this: void, text: string): void
+  /** The scope the record would get, over the selected one. */
+  scope?: string | undefined
+}
+
+/** The list stands inside a card, not on a page of its own; internal. */
+export interface ListPart {
+  /** The title is on the screen; a tab with nothing else says it already. */
+  titled: boolean
+  /** The key of the record just created here: the list says what became of it. */
+  created?: string | undefined
 }
 
 /** Порядок списку без сортування людини: маршрут, оголошення, ключ. */
@@ -271,6 +310,8 @@ export interface ListRowProps {
   onOpen(key: string, page: boolean): void
   /** «Remove» of a `removed` row. */
   onRemove(): void
+  /** Of a list that picks: whether this is the row picked now. */
+  selected?: boolean | undefined
   /** The client is incompatible (`isStale` of the view): the panel says so. */
   outdated?: boolean
 }
@@ -382,10 +423,16 @@ export function ListRow(props: ListRowProps): ReactElement {
     {
       role: "row",
       "aria-rowindex": rowIndex,
+      "aria-selected": props.selected,
       tabIndex: 0,
       className: "simetra-list__row",
       "data-marked": marked ? "" : undefined,
-      onClick: open,
+      onClick: (event: MouseEvent) => {
+        // Другий натиск подвійного, що відкрив вікно вибору, припадає вже на
+        // рядок: людина його не вибирала.
+        if (props.selected !== undefined && event.detail > 1) return
+        open(event)
+      },
       onKeyDown: (event: KeyboardEvent) => {
         if (event.key === "Enter") open(event)
       },
@@ -529,7 +576,32 @@ const isProblem = (row: RowView) => stateTone(row.state) !== undefined
  * Needs `CatalogProvider`, `NavigationProvider`, `DataRuntimeProvider` and the
  * stylesheet `simetra/ui/styles.css`, the only owner of the sizes.
  */
-export function ListHost(props: ListHostProps): ReactElement {
+export const ListHost: (props: ListHostProps) => ReactElement = HostList
+
+/** {@link ListHost} that picks a row and takes the free height of a window. */
+export const PickList: (
+  props: Pick<ListScreenProps, "object" | "where" | "text" | "create"> & {
+    pick: ListPick
+  }
+) => ReactElement = HostList
+
+/** {@link ListHost} inside a card: as high as its rows, up to a limit. */
+export const PartList: (
+  props: Pick<ListScreenProps, "object" | "where" | "create"> &
+    Required<Pick<ListHostProps, "search" | "onSearch">> & { part: ListPart }
+) => ReactElement = HostList
+
+type ListScreenProps = Omit<ListHostProps, "where"> & {
+  where?: Filter | undefined
+  pick?: ListPick | undefined
+  part?: ListPart | undefined
+  /** `null` — no «Create»; by default it opens the route of a new record. */
+  create?: ListCreate | null | undefined
+  /** The text the search of a list without an address opens with. */
+  text?: string | undefined
+}
+
+function HostList(props: ListScreenProps): ReactElement {
   const { id } = useCatalogEntry(props.object)
   // Рядки читаються вже зараз, поруч із вибором: запит від нього не залежить.
   return createElement(ChosenDocument<"listVariant">, {
@@ -541,13 +613,13 @@ export function ListHost(props: ListHostProps): ReactElement {
 }
 
 function ListScreen(
-  props: ListHostProps & { choice: ChosenDocumentChoice<"listVariant"> }
+  props: ListScreenProps & { choice: ChosenDocumentChoice<"listVariant"> }
 ): ReactElement {
-  const { object, choice } = props
+  const { object, choice, pick, part, create } = props
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
-  const { title } = useTexts()
+  const { message, title } = useTexts()
   const objectTitle = title(`catalog.${object}`, entry.title, entry.name)
   const titleId = useId()
   const presentation = catalog.presentationById.get(entry.id)
@@ -563,7 +635,12 @@ function ListScreen(
   const selectedScope = useSelectedScope()
   const timezone = useTimeZone()
   // Вбудований список адреси не має: відбір живе разом із ним.
-  const [ownSearch, setOwnSearch] = useState<ListSearch>({})
+  const [ownSearch, setOwnSearch] = useState<ListSearch>(() =>
+    // Без пошуку в об'єкта текст був би відкинутою частиною адреси.
+    props.text === undefined || entry.search === undefined
+      ? {}
+      : { q: props.text }
+  )
   const search = props.onSearch === undefined ? ownSearch : props.search
   const { query, address } = useMemo(
     () =>
@@ -603,6 +680,10 @@ function ListScreen(
   })
   const onRange = useMemo(() => edgeLoader(() => latest.current), [])
 
+  /** Рядок, який натиснули, а вибрати його не можна; `at` — котрий натиск. */
+  const [refused, setRefused] = useState<{ key: string; at: number }>()
+  const typedNow = useRef("")
+
   // Наступний відбір — від останньої адреси, а не від показаної: доки рядки
   // їдуть, екран ще тримає попередню, і друга дія скасувала б першу.
   const go = (
@@ -620,6 +701,7 @@ function ListScreen(
           }).address
         )
       )
+    setRefused(undefined)
     if (props.onSearch !== undefined) return props.onSearch(update, options)
     setOwnSearch(update)
   }
@@ -671,6 +753,19 @@ function ListScreen(
         : navigation.openCard(object, key),
     [navigation, object]
   )
+  // Вибране тепер зникло б разом із документом і без питання.
+  const leaving = navigation.useLeaving() && pick !== undefined
+  const root = useRef<HTMLDivElement | null>(null)
+  useBlockedInput(root, leaving)
+  const pickRow = (key: string) => {
+    // Рядок міг мати фокус: до наступного кадру клавіша ще дійде.
+    if (leaving) return
+    // Рядок показаного вигляду: його людина й натиснула.
+    const row = latest.current.rows.find((one) => one.key === key)
+    if (pick === undefined || row === undefined) return
+    if (pick.refusal(row) === undefined) pick.onPick(key)
+    else setRefused((last) => ({ key, at: (last?.at ?? 0) + 1 }))
+  }
   // Виняток безпеки закриває рядки сам, а не лише покладається на порожній
   // знімок ядра.
   const rows = view.status === "purged" ? NO_ROWS : view.rows
@@ -686,6 +781,22 @@ function ListScreen(
     apart,
     rows.flatMap((row) => ("values" in row ? [row] : []))
   )
+
+  const refusedRow = rows.find(({ key }) => key === refused?.key)
+  const refusal = refusedRow && pick?.refusal(refusedRow)
+  // Відбір чи пошук новий запис ховає: без цих слів людина створила б його вдруге.
+  const created =
+    part?.created === undefined
+      ? null
+      : createElement(
+          "span",
+          { "data-hint": "created" },
+          message(
+            rows.some(({ key }) => key === part.created)
+              ? "list.created"
+              : "list.createdNotShown"
+          )
+        )
 
   // Елемент із фокусом зник: свій рядок (зникла лише його кнопка), далі
   // наступні, далі попередні, далі сітка. Поза рядками — одразу сітка. Порядок
@@ -769,7 +880,14 @@ function ListScreen(
     createElement(
       "div",
       // Разом із шапкою — та сама висота, що в області рядків.
-      { className: "simetra-list__still", style: { height: LIST_HEIGHT } },
+      {
+        className: "simetra-list__still",
+        // У картці — за вмістом: порожнє поле відсунуло б решту картки.
+        style:
+          part === undefined
+            ? { height: LIST_HEIGHT }
+            : { minHeight: areaHeight(PART_ROWS_EMPTY) },
+      },
       createElement(
         "div",
         {
@@ -781,6 +899,8 @@ function ListScreen(
       content
     )
 
+  // Вікно, як і сторінка, віддає списку всю свою висоту: прокрутка одна.
+  const fillsHeight = props.page === true || pick !== undefined
   const mark = standardAttribute(entry, "deletionMark")?.name
   const flags = flagsOf(entry)
 
@@ -802,7 +922,9 @@ function ListScreen(
               "data-loading": "list",
               className: "simetra-list__loading",
             },
-            createElement(Skeleton, { lines: 8 })
+            createElement(Skeleton, {
+              lines: part === undefined ? 8 : PART_ROWS_EMPTY,
+            })
           )
         )
       : isEmpty
@@ -836,7 +958,8 @@ function ListScreen(
             setVisibleRange: onRange,
             rowState: (row: RowView) => row.state,
             height: LIST_HEIGHT,
-            drawnHeight: props.page ? PAGE_LIST_HEIGHT : undefined,
+            drawnHeight: fillsHeight ? PAGE_LIST_HEIGHT : undefined,
+            maxHeight: part && areaHeight(Math.min(rows.length, PART_ROWS_MAX)),
             header,
             contentWidth,
             renderRow: (row: RowView, index: number) =>
@@ -850,7 +973,8 @@ function ListScreen(
                 catalog,
                 refsReading,
                 targetOf,
-                onOpen: openCard,
+                onOpen: pick === undefined ? openCard : pickRow,
+                selected: pick && row.key === pick.current,
                 onRemove: view.refresh,
                 outdated: view.isStale,
               }),
@@ -858,11 +982,14 @@ function ListScreen(
   return createElement(
     "div",
     {
+      ref: root,
       "data-region": "list",
       "data-object": object,
-      className: props.page
+      className: fillsHeight
         ? "simetra-list simetra-list--page"
-        : "simetra-list",
+        : part !== undefined
+          ? "simetra-list simetra-list--part"
+          : "simetra-list",
       onFocus,
       ...viewMarkers(view.status, rows),
     },
@@ -870,8 +997,14 @@ function ListScreen(
       "div",
       { className: "simetra-list__top" },
       createElement(
-        "h1",
-        { id: titleId, className: "simetra-list__title" },
+        part === undefined ? "h1" : "h2",
+        {
+          id: titleId,
+          className:
+            part?.titled === false
+              ? "simetra-hidden-text"
+              : "simetra-list__title",
+        },
         objectTitle
       ),
       props.page ? createElement(PageTitle, null, objectTitle) : null,
@@ -879,8 +1012,26 @@ function ListScreen(
         view,
         problemRows: rows.filter(isProblem).length,
         isSearched: address.text !== undefined,
+        // Новий ключ — новий вузол живого регіону: диктор каже причину й
+        // удруге, коли натиснуто інший рядок із тією самою.
+        note:
+          refusal === undefined
+            ? created
+            : createElement(
+                "span",
+                { key: refused?.at, "data-hint": "not-pickable" },
+                refusal
+              ),
       }),
-      createElement(CreateButton, { object, entry })
+      create === null
+        ? null
+        : createElement(CreateButton, {
+            object,
+            entry,
+            scope: create?.scope,
+            onCreate:
+              create && (() => create.onCreate(typedNow.current.trim())),
+          })
     ),
     createElement(FilterBar, {
       columns: available,
@@ -901,6 +1052,7 @@ function ListScreen(
                 })
                 .join(", "),
               onSearch: onSearchText,
+              typedNow,
             }),
       columnsButton: choice.available
         ? createElement(ColumnsButton, {

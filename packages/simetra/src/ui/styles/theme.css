@@ -234,6 +234,8 @@
     --spacing-row-narrow: 59px;
     --spacing-panel: calc(var(--spacing-control-md) + 14px);
     --spacing-table-head: 34px;
+    /* Найбільша висота області рядків; картка дає їй лише частину екрана */
+    --spacing-area-max: 9999px;
     --spacing-table-row: 36px;
     --spacing-state: 160px;
     --spacing-state-narrow: 168px;

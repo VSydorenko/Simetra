@@ -2,6 +2,7 @@ import {
   createElement,
   Fragment,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactElement,
@@ -20,9 +21,17 @@ import { INPUT_REASONS, type InputReason } from "./input-refusal"
 import { refLabel, type HostTarget } from "./ref-label"
 import { refPresentation } from "./ref-presentation"
 import {
+  PICK,
+  RefActions,
+  RefWindows,
+  useWindowsAllowed,
+  type OpenedWindows,
+} from "./ref-windows"
+import {
   pickableTarget,
   refQuery,
   refRowTest,
+  sharedScope,
   type EditedRecord,
   type RefQuery,
   type RowScope,
@@ -92,7 +101,32 @@ function RefPicker({
   const chose = useRef(false)
   // Повтор читання стоїть у переліку, а клавіатура людини — у полі.
   const retry = useRef<(() => void) | null>(null)
-  return createElement(Combobox, {
+  const allowed = useWindowsAllowed()
+  const [windows, setWindows] = useState<OpenedWindows>()
+  /** A window of the field is open and has given nothing yet. */
+  const awaited = useRef(false)
+  /** The list or the window of the field is gone, maybe without a choice. */
+  const close = (by: "leave" | "done") => {
+    // Набране без вибору не зникає мовчки: запис пішов би без нього.
+    if (by === "leave" && unanswered) {
+      chose.current = false
+      onChange(value, INPUT_REASONS.notChosen)
+      return
+    }
+    setTyped(null)
+    // Вибір уже віддано, а `value` цього кадру — ще попереднє.
+    if (chose.current) chose.current = false
+    // Після перемонтування відмова чернетки лишилась, а набраного вже немає:
+    // її знімає `Escape` чи той самий вибір. Поле, якого не заповнювали,
+    // значення не має: порожнє — це `null`.
+    else if (refused && (typed !== null || by === "done"))
+      onChange(value ?? null)
+  }
+  const latest = useRef(close)
+  useLayoutEffect(() => {
+    latest.current = close
+  })
+  const field = createElement(Combobox, {
     ...control,
     inputRef: input,
     name,
@@ -102,25 +136,14 @@ function RefPicker({
     text: typed ?? label,
     open,
     onOpenChange: (next, by) => {
+      // Фокус пішов у вікно цього ж поля: набране чекає на його відповідь.
+      if (windows !== undefined) return
       setOpen(next)
       if (next) {
         chose.current = false
         return
       }
-      // Набране без вибору не зникає мовчки: запис пішов би без нього.
-      if (by === "leave" && unanswered) {
-        chose.current = false
-        onChange(value, INPUT_REASONS.notChosen)
-        return
-      }
-      setTyped(null)
-      // Вибір уже віддано, а `value` цього кадру — ще попереднє.
-      if (chose.current) chose.current = false
-      // Після перемонтування відмова чернетки лишилась, а набраного вже немає:
-      // її знімає `Escape` чи той самий вибір. Поле, якого не заповнювали,
-      // значення не має: порожнє — це `null`.
-      else if (refused && (typed !== null || by === "done"))
-        onChange(value ?? null)
+      close(by)
     },
     onType: setTyped,
     revertible: typed !== null && typed !== label,
@@ -137,6 +160,11 @@ function RefPicker({
       onChange(next)
       return true
     },
+    onAction: (action) => {
+      setOpen(false)
+      awaited.current = true
+      setWindows(action === PICK ? { pick: pending } : { create: pending })
+    },
     // Вигляд цілі є, лише поки перелік відкрито.
     children: open
       ? createElement(Matches, {
@@ -144,6 +172,8 @@ function RefPicker({
           entry,
           rowScope,
           record,
+          // Дії — лише полю запису: умова відбору бере самі збіги.
+          actions: record !== undefined && allowed,
           text: typed ?? "",
           right,
           input,
@@ -151,6 +181,34 @@ function RefPicker({
         })
       : null,
   })
+  return createElement(
+    Fragment,
+    null,
+    field,
+    windows === undefined || record === undefined
+      ? null
+      : createElement(RefWindows, {
+          ...{ attribute, entry, rowScope, record },
+          current: key,
+          opened: windows,
+          onOpened: setWindows,
+          onKey: (next) => {
+            if (!awaited.current) return
+            awaited.current = false
+            setWindows(undefined)
+            setTyped(null)
+            onChange(next)
+          },
+          onClose: () => {
+            if (!awaited.current) return
+            awaited.current = false
+            setWindows(undefined)
+            // Вікно могло чекати відповіді людини, а поле — дістати інше
+            // значення.
+            latest.current("leave")
+          },
+        })
+  )
 }
 
 /**
@@ -169,11 +227,7 @@ export function useRefLabel(
   const key = typeof value === "string" && value !== "" ? value : null
   // Скоуп рядка уточнює право лише там, де ціль ним і звужено.
   const right = useCan("read", object, {
-    scope:
-      attribute.ref?.crossScope !== true &&
-      rowScope?.kind === entry.scopeKindName
-        ? rowScope?.value
-        : undefined,
+    scope: sharedScope(attribute, entry, rowScope),
   })
   const readable = right === "allowed" || right === "server-decides"
   // Підпис — лише з живого рядка: власної копії поле не тримає, бо вона
@@ -205,6 +259,8 @@ interface MatchesProps {
   entry: CatalogEntry
   rowScope: RowScope | null | undefined
   record: EditedRecord | undefined
+  /** Whether the list ends with the actions that open the windows. */
+  actions: boolean
   text: string
   /** The input of the field: the focus returns there from the list. */
   input: RefObject<HTMLInputElement | null>
@@ -236,6 +292,7 @@ function Found({
   entry,
   rowScope,
   record,
+  actions,
   text,
   input,
   retry,
@@ -271,12 +328,10 @@ function Found({
   const offerable = refRowTest(attribute, entry, rowScope, record)
   // Місце пункту — місце рядка у вигляді, разом із відсіяними: підсвітка
   // тримає місце, тож зсув віддав би її й `Enter` іншому рядку.
-  const rows =
-    judged.state === "query" && !sending
-      ? result.rows.flatMap((row, index) =>
-          offerable(row) ? [{ row, index }] : []
-        )
-      : []
+  const places = judged.state === "query" && !sending ? result.rows : []
+  const rows = places.flatMap((row, index) =>
+    offerable(row) ? [{ row, index }] : []
+  )
 
   let said: MessageKey | undefined
   if (result.status === "purged") said = "state.purged"
@@ -315,13 +370,24 @@ function Found({
           })
         : null
     ),
-    createElement(ComboboxList, {
-      items: rows.map(({ row, index }) => ({
-        index,
-        value: row.key,
-        label: refPresentation(row, entry),
-      })),
-    })
+    createElement(
+      ComboboxList,
+      {
+        items: rows.map(({ row, index }) => ({
+          index,
+          value: row.key,
+          label: refPresentation(row, entry),
+        })),
+      },
+      // Не раніше за відповідь: збіги, що стали над діями, зсунули б їх, і
+      // натиск на дію вибрав би чужий рядок.
+      actions && said !== "state.loading"
+        ? createElement(RefActions, {
+            ...{ attribute, entry, rowScope, text },
+            from: places.length,
+          })
+        : null
+    )
   )
 }
 

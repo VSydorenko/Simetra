@@ -1,4 +1,5 @@
-import { act, fireEvent } from "@testing-library/react"
+import { act, fireEvent, screen } from "@testing-library/react"
+import { en } from "simetra/ui/model"
 
 /** The question a card asks now; it stands in a portal, outside of the card. */
 export const askedQuestion = () =>
@@ -37,3 +38,29 @@ export const settleFocus = () =>
     for (let frame = 0; frame < 2; frame++)
       await new Promise((done) => requestAnimationFrame(done))
   })
+
+export const backdrops = () =>
+  document.querySelectorAll<HTMLElement>(".simetra-dialog__backdrop")
+
+/**
+ * `detail` — the place of the press in its series, as the browser counts. `0`
+ * by default: after a counted press Base UI returns the focus only where
+ * `focus` reads `preventScroll`, and jsdom does not read it.
+ */
+export const pressOutside = (backdrop: HTMLElement, detail = 0) => {
+  fireEvent.pointerDown(backdrop, { pointerType: "mouse" })
+  // `false` — фокус натиском не рухається.
+  const moves = fireEvent.mouseDown(backdrop, { detail })
+  fireEvent.click(backdrop, { detail })
+  return moves
+}
+
+/** Every way a person closes the one open window. */
+export const CLOSE_WAYS: [string, () => void][] = [
+  ["Esc", pressEscape],
+  ["a press outside", () => void pressOutside(backdrops()[0]!)],
+  [
+    "the button",
+    () => void fireEvent.click(screen.getByLabelText(en["action.close"])),
+  ],
+]

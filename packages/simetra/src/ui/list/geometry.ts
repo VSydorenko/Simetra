@@ -18,6 +18,21 @@ export const TABLE_HEAD_HEIGHT = 34
  */
 export const LIST_HEIGHT = 600
 
+/** A table inside a card shows this many rows, more scroll in its own area. */
+export const PART_ROWS_MAX = 10
+
+/** Rows a table inside a card has the place for while it has none. */
+export const PART_ROWS_EMPTY = 3
+
+/**
+ * The CSS height of a table with this many rows: from the variables, so any
+ * density is right. A card lets it take only a part of the screen
+ * (`--spacing-area-max` of its styles), or the page would have no place to be
+ * scrolled by.
+ */
+export const areaHeight = (rows: number): string =>
+  `min(calc(var(--spacing-table-head) + ${rows} * var(--spacing-row)), var(--spacing-area-max))`
+
 /**
  * The least height the rows are drawn for when the list is the page, px: the
  * server does not know the window, and a full HD one is higher than

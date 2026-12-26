@@ -6,15 +6,16 @@ import { en } from "simetra/ui/model"
 import {
   answer,
   askedQuestion,
+  backdrops,
+  CLOSE_WAYS,
   pressEscape,
+  pressOutside,
   settleFocus,
 } from "../../__tests__/dialog.support"
 import { Dialog, Question } from "../dialog"
 
 afterEach(cleanup)
 
-const backdrops = () =>
-  document.querySelectorAll<HTMLElement>(".simetra-dialog__backdrop")
 const theWindow = () => screen.queryByRole("dialog", { name: "Record" })
 
 /** A page whose button opens a window; closing it may ask a question first. */
@@ -67,28 +68,6 @@ function page(options: { asks?: boolean; refuses?: boolean } = {}) {
   return { onClose, onStay }
 }
 
-/**
- * `detail` — the place of the press in its series, as the browser counts. `0`
- * by default: after a counted press Base UI returns the focus only where
- * `focus` reads `preventScroll`, and jsdom does not read it.
- */
-const pressOutside = (backdrop: HTMLElement, detail = 0) => {
-  fireEvent.pointerDown(backdrop, { pointerType: "mouse" })
-  // `false` — фокус натиском не рухається.
-  const moves = fireEvent.mouseDown(backdrop, { detail })
-  fireEvent.click(backdrop, { detail })
-  return moves
-}
-
-const WAYS: [string, () => void][] = [
-  ["Esc", pressEscape],
-  ["a press outside", () => void pressOutside(backdrops()[0]!)],
-  [
-    "the button",
-    () => void fireEvent.click(screen.getByLabelText(en["action.close"])),
-  ],
-]
-
 describe("Dialog", () => {
   it("opens with a name, the actions before «Close», and the entering style", async () => {
     page()
@@ -106,7 +85,7 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(window)
   })
 
-  it.each(WAYS)(
+  it.each(CLOSE_WAYS)(
     "%s asks the owner once, and the focus goes where it says",
     async (_, close) => {
       const { onClose } = page()
@@ -119,7 +98,7 @@ describe("Dialog", () => {
     }
   )
 
-  it.each(WAYS)(
+  it.each(CLOSE_WAYS)(
     "%s leaves the window open when the owner refuses, and can ask again",
     async (_, close) => {
       const { onClose } = page({ refuses: true })

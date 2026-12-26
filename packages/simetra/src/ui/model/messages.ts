@@ -31,6 +31,9 @@ export const en = {
   "list.ascending": "ascending",
   "list.descending": "descending",
   "state.emptyFiltered": "Nothing matches the filter",
+  "list.created": "The record is saved",
+  "list.createdNotShown":
+    "The record is saved, but it is not among the rows shown",
   "state.emptySearch": "Nothing found for the search",
   "state.emptySearchFiltered": "Nothing found for the filter and the search",
   "state.created": "Saved. Reading the record…",
@@ -124,6 +127,9 @@ export const en = {
   "ref.denied": "No right to read the list of choices",
   "ref.unknownScope":
     "The scope of this row is not known yet, so no matches are offered",
+  "ref.pickFromList": "Pick from the list",
+  "ref.notOffered":
+    "This record no longer fits the field: it is marked for deletion or does not meet the conditions of the field. Pick another one.",
   "action.post": "Post",
   "action.saveAndPost": "Save and post",
   "action.unpost": "Undo posting",
@@ -329,6 +335,9 @@ export const uk: Record<MessageKey, string> = {
   "list.ascending": "за зростанням",
   "list.descending": "за спаданням",
   "state.emptyFiltered": "За цим відбором нічого немає",
+  "list.created": "Запис збережено",
+  "list.createdNotShown":
+    "Запис збережено, але серед показаних рядків його немає",
   "state.emptySearch": "Нічого не знайдено за пошуком",
   "state.emptySearchFiltered": "Нічого не знайдено за відбором і пошуком",
   "state.created": "Збережено. Читаємо запис…",
@@ -421,6 +430,9 @@ export const uk: Record<MessageKey, string> = {
   "ref.denied": "Немає права читати перелік для вибору",
   "ref.unknownScope":
     "Скоуп цього рядка ще невідомий, тому збігів не запропоновано",
+  "ref.pickFromList": "Вибрати зі списку",
+  "ref.notOffered":
+    "Цей запис уже не підходить полю: його позначено на видалення або він не відповідає умовам поля. Виберіть інший.",
   "action.post": "Провести",
   "action.saveAndPost": "Зберегти й провести",
   "action.unpost": "Скасувати проведення",

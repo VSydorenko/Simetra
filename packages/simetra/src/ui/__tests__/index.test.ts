@@ -157,6 +157,7 @@ it("simetra/ui/model exports exactly the public names, types included", () => {
     "PostingColumns",
     "RefusalPlace",
     "RefusalTarget",
+    "RelatedListNode",
     "ServerLines",
     "ShowFacts",
     "ShownRow",
