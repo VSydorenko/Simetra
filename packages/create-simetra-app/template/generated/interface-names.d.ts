@@ -15,7 +15,7 @@ export interface InterfaceCodeNames {
   /** Pages (project.interface.pages). */
   pages: never
   /** Icons of the catalog objects: the declared one or the icon of the kind. */
-  icons: "book" | "file-text"
+  icons: "book" | "globe" | "package" | "package-minus" | "package-plus" | "users"
   /** Subsystems (Subsystem objects). */
-  subsystems: never
+  subsystems: "Main" | "Sales" | "Warehouse"
 }

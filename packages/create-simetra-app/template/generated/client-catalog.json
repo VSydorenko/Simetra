@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "4069a0e46c1c367bda1e8c2db9aa54ce9c3dc1bbaff7b49aead34b06f99b3733",
+  "snapshotHash": "b2fa542d4a5c32b8ee765f4b7c10bbdf7576ed48bfedddd64ca5e559704710f4",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -2827,7 +2827,11 @@
     "objects": [
       {
         "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
-        "icon": "book",
+        "icon": "users",
+        "singularTitle": {
+          "uk": "Клієнт",
+          "en": "Client"
+        },
         "form": {
           "arrangement": "tabs",
           "threshold": 4,
@@ -3022,7 +3026,11 @@
       },
       {
         "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5",
-        "icon": "book",
+        "icon": "globe",
+        "singularTitle": {
+          "uk": "Країна",
+          "en": "Country"
+        },
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3349,7 +3357,11 @@
       },
       {
         "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
-        "icon": "book",
+        "icon": "package",
+        "singularTitle": {
+          "uk": "Товар",
+          "en": "Product"
+        },
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3464,7 +3476,11 @@
       },
       {
         "id": "f53156a9-403c-45a9-96c8-2abc32eea583",
-        "icon": "file-text",
+        "icon": "package-minus",
+        "singularTitle": {
+          "uk": "Видаткова накладна",
+          "en": "Goods issue"
+        },
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3553,7 +3569,11 @@
       },
       {
         "id": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24",
-        "icon": "file-text",
+        "icon": "package-plus",
+        "singularTitle": {
+          "uk": "Прибуткова накладна",
+          "en": "Goods receipt"
+        },
         "form": {
           "arrangement": "auto",
           "threshold": 4,
@@ -3642,6 +3662,65 @@
       }
     ],
     "components": [],
-    "subsystems": []
+    "subsystems": [
+      {
+        "id": "80aab558-78ae-4f5a-b0b9-3817acebdc04",
+        "name": "Main",
+        "title": {
+          "uk": "Меню",
+          "en": "Menu"
+        },
+        "items": [
+          {
+            "type": "subsystem",
+            "subsystem": "03411d65-dee1-4082-b7f6-648ecf0e8649"
+          },
+          {
+            "type": "subsystem",
+            "subsystem": "68381177-3c44-41e8-b5f6-8c44f1e791d8"
+          }
+        ]
+      },
+      {
+        "id": "03411d65-dee1-4082-b7f6-648ecf0e8649",
+        "name": "Sales",
+        "title": {
+          "uk": "Продажі",
+          "en": "Sales"
+        },
+        "items": [
+          {
+            "type": "object",
+            "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee"
+          },
+          {
+            "type": "object",
+            "object": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5"
+          }
+        ]
+      },
+      {
+        "id": "68381177-3c44-41e8-b5f6-8c44f1e791d8",
+        "name": "Warehouse",
+        "title": {
+          "uk": "Склад",
+          "en": "Warehouse"
+        },
+        "items": [
+          {
+            "type": "object",
+            "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb"
+          },
+          {
+            "type": "object",
+            "object": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24"
+          },
+          {
+            "type": "object",
+            "object": "f53156a9-403c-45a9-96c8-2abc32eea583"
+          }
+        ]
+      }
+    ]
   }
 }

@@ -102,5 +102,12 @@
         }
       ]
     }
-  ]
+  ],
+  "presentation": {
+    "icon": "package-plus",
+    "singularTitle": {
+      "uk": "Прибуткова накладна",
+      "en": "Goods receipt"
+    }
+  }
 }

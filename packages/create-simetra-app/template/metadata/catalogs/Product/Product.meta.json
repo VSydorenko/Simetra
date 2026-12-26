@@ -10,5 +10,12 @@
     "uk": "Товари",
     "en": "Products"
   },
-  "publicRead": "authenticated"
+  "publicRead": "authenticated",
+  "presentation": {
+    "icon": "package",
+    "singularTitle": {
+      "uk": "Товар",
+      "en": "Product"
+    }
+  }
 }
