@@ -29,6 +29,18 @@ export interface AgentAttributeDescription extends AgentColumnDescription {
   /** Posting refuses an empty value; a draft may lack it. */
   requiredOnPost?: true
   maxLength?: number
+  /**
+   * The digits of a `Numeric`: at most `scale` after the point and
+   * `precision - scale` before it (no `scale` means 0). The write refuses an
+   * extra digit, it does not round; trailing zeros are not extra.
+   */
+  precision?: number
+  scale?: number
+  /**
+   * The size limit of a value: UTF-8 bytes of its JSON form, an array as a
+   * whole. The write refuses a larger value (`too-large`).
+   */
+  maxBytes?: number
   /** The bounds of a number; the write refuses a value outside them. */
   positive?: true
   nonNegative?: true
@@ -162,6 +174,9 @@ function attributeOf(
       ? {}
       : { requiredOnPost: a.requiredOnPost }),
     ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
+    ...(a.precision === undefined ? {} : { precision: a.precision }),
+    ...(a.scale === undefined ? {} : { scale: a.scale }),
+    ...(a.maxBytes === undefined ? {} : { maxBytes: a.maxBytes }),
     ...(a.positive === undefined ? {} : { positive: a.positive }),
     ...(a.nonNegative === undefined ? {} : { nonNegative: a.nonNegative }),
     ...(a.minValue === undefined ? {} : { minValue: a.minValue }),

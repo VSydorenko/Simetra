@@ -498,6 +498,8 @@ describe("agent core describe: limits of an object (#1617)", () => {
 
   const LIMITS = [
     "requiredOnPost",
+    "precision",
+    "scale",
     "positive",
     "nonNegative",
     "minValue",
@@ -522,11 +524,34 @@ describe("agent core describe: limits of an object (#1617)", () => {
     const declared = (prefix: string) => ({
       [`${prefix}Rating`]: { positive: true, minValue: 1, maxValue: 5 },
       [`${prefix}Note`]: { requiredOnPost: true },
-      [`${prefix}Amount`]: { nonNegative: true, maxValue: "1000000" },
+      [`${prefix}Amount`]: {
+        precision: 15,
+        scale: 2,
+        nonNegative: true,
+        maxValue: "1000000",
+      },
     })
     expect(limitsOf(d.attributes)).toEqual(declared("sale"))
     const goods = d.tabularSections.find((s) => s.name === "goods")!
-    expect(limitsOf(goods.attributes)).toEqual(declared("goods"))
+    expect(limitsOf(goods.attributes)).toEqual({
+      qty: { precision: 15, scale: 3 },
+      ...declared("goods"),
+    })
+  })
+
+  // Окремо від `LIMITS`: межу байтів має кожен `Text`, `Json` і масив, також
+  // без оголошеної.
+  it("межа байтів — оголошена чи типова, а в короткого рядка її немає", async () => {
+    const d = await describeOf("Document", "Sale")
+    const goods = d.tabularSections.find((s) => s.name === "goods")!
+    const bytes = (attributes: AgentAttributeDescription[], name: string) =>
+      attributes.find((a) => a.name === name)!.maxBytes
+    expect(bytes(d.attributes, "salePayload")).toBe(2048)
+    expect(bytes(goods.attributes, "goodsPayload")).toBe(2048)
+    expect(bytes(d.attributes, "saleTags")).toBe(65536)
+    expect(d.attributes.find((a) => a.name === "saleNote")).not.toHaveProperty(
+      "maxBytes"
+    )
   })
 
   it("автоматичний номер — лише за `autonumber`", async () => {
@@ -543,7 +568,12 @@ describe("agent core describe: limits of an object (#1617)", () => {
     expect(item.operations).not.toContain("post")
     expect(limitsOf(item.attributes)).toEqual({
       itemRating: { positive: true, minValue: 1, maxValue: 5 },
-      itemAmount: { nonNegative: true, maxValue: "1000000" },
+      itemAmount: {
+        precision: 15,
+        scale: 2,
+        nonNegative: true,
+        maxValue: "1000000",
+      },
     })
   })
 
