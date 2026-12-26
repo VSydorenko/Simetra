@@ -90,6 +90,28 @@ describe("the page that is being left", () => {
     expect(o.all("[inert]")).toEqual([])
   })
 
+  // Перелік — портал `body`, поза карткою: `inert` його не дістає.
+  it("a choice from a list that was already open does not reach the draft", async () => {
+    const o = await moving()
+    const trigger = o.one("[data-region=card] button[role=combobox]")!
+    const shown = trigger.textContent
+    await o.step(() => fireEvent.click(trigger))
+    const option = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((one) => one.textContent !== shown)
+    expect(option).toBeDefined()
+    await o.start()
+    await o.step(() => {
+      option!.focus()
+      fireEvent.keyDown(option!, { key: "Enter" })
+      fireEvent.click(option!)
+    })
+    expect(o.one("[data-region=card]")!.dataset.draft).toBe("idle")
+    expect(trigger.textContent).toBe(shown)
+    await o.back()
+    expect(trigger.textContent).toBe(shown)
+  })
+
   it("the open menu of a phone closes during the move: the card still takes no input", async () => {
     const o = await moving()
     await o.step(() => fireEvent.click(o.one("[data-action=menu]")!))
@@ -184,6 +206,12 @@ describe("useLeaving", () => {
           shouldReload: true,
         }),
         route(root, "/b", { loader: load }),
+        route(root, "/x/$shop", {
+          validateSearch: (search: object) => search,
+          loaderDeps: ({ search }: { search: object }) => ({ ...search }),
+          loader: { handler: load, staleReloadMode: "blocking" },
+          shouldReload: true,
+        }),
       ],
       frame: (page) =>
         createElement(Fragment, null, createElement(Probe), page),
@@ -227,6 +255,28 @@ describe("useLeaving", () => {
     expect(o.seen.at(-1)).toBe(false)
     if (!leaving) expect(o.seen).not.toContain(true)
   })
+
+  // Адресу роутер тримає розкодованою, а шлях показаного — ні.
+  it.each(["/x/їжак", "/x/b c", "/x/50%25"])(
+    "the search of %s changes: the same page, not being left",
+    async (path) => {
+      const o = await probe(encodeURI(decodeURI(path)))
+      await o.router.load()
+      render(o.element)
+      await act(async () => void (await settle()))
+      o.hold()
+      await act(async () => {
+        void o.router.navigate({ to: ".", search: { q: "x" } } as never)
+        await settle()
+      })
+      expect(o.router.state.status).toBe("pending")
+      await act(async () => {
+        o.release()
+        await settle()
+      })
+      expect(o.seen).not.toContain(true)
+    }
+  )
 
   // Шлях показаного тут коротший за адресу й без жодного переходу.
   it("an address without a route, once shown, is not being left", async () => {

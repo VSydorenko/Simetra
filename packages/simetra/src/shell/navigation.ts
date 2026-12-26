@@ -66,8 +66,21 @@ export function recordOver(state: object, object: string): string | undefined {
     : undefined
 }
 
+/**
+ * Одна форма шляху: адресу роутер тримає розкодованою, а шлях маршруту — ні, і
+ * параметр не латинкою чи з пропуском робив би з однієї сторінки дві.
+ */
+function plainPath(path: string): string {
+  const trimmed = path.replace(/\/+$/, "")
+  try {
+    return decodeURI(trimmed)
+  } catch {
+    return trimmed
+  }
+}
+
 export const isSamePath = (a: string, b: string) =>
-  a.replace(/\/+$/, "") === b.replace(/\/+$/, "")
+  plainPath(a) === plainPath(b)
 
 function listBehind(router: AnyRouter, object: string): ListBehind {
   // `latestLocation` і маршрут за її шляхом: `state.matches` під час переходу ще

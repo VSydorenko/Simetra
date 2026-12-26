@@ -1050,7 +1050,10 @@ export function CardScreen(props: {
   const refsReading = useRefsReading(card.status)
   // Відмову вводу людина мусить побачити: поле на той час уже показує інше.
   const [inputLost, setInputLost] = useState(false)
+  const leaving = useNavigation().useLeaving()
   const change = (changes: readonly FormChange[]) => {
+    // Відкритий перелік вибору — портал `body`: `inert` картки його не дістає.
+    if (leaving) return false
     const taken = draft.change(changes).every((answer) => answer === "ok")
     setInputLost(!taken)
     return taken
@@ -1085,7 +1088,6 @@ export function CardScreen(props: {
   const ownRoot = useRef<HTMLDivElement | null>(null)
   const root = props.place ?? ownRoot
   useHeldLayout(root)
-  const leaving = useNavigation().useLeaving()
   useLayoutEffect(() => {
     // Чиста картка перехід уже відпустила: введене тепер зникло б без питання.
     if (leaving && root.current !== null)
