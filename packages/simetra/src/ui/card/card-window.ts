@@ -1,22 +1,10 @@
 import { Maximize2 } from "lucide-react"
-import {
-  createElement,
-  useEffect,
-  useMemo,
-  useRef,
-  type ReactElement,
-} from "react"
+import { createElement, type ReactElement } from "react"
 import { useCatalogEntry } from "../catalog"
 import { useTexts } from "../messages"
-import {
-  NavigationProvider,
-  useNavigation,
-  type ExitGuard,
-  type NavigationAdapter,
-} from "../navigation"
 import { Button } from "../primitives/button"
-import { Dialog } from "../primitives/dialog"
 import { CardHost } from "./card-host"
+import { HostWindow } from "./host-window"
 
 export interface CardWindowProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -47,31 +35,11 @@ export function CardWindow(props: CardWindowProps): ReactElement {
   const { object, id, onClose, onOpenPage, finalFocus } = props
   const entry = useCatalogEntry(object)
   const { message, title } = useTexts()
-  const outer = useNavigation()
-  // Сторож картки один: його питає і блокувальник історії, і закриття вікна.
-  const guard = useRef<ExitGuard | undefined>(undefined)
-  const inner = useMemo<NavigationAdapter>(
-    () => ({
-      ...outer,
-      useExitGuard(own) {
-        useEffect(() => {
-          guard.current = own
-          return () => {
-            guard.current = undefined
-          }
-        }, [own])
-        outer.useExitGuard(own)
-      },
-    }),
-    [outer]
-  )
   return createElement(
-    Dialog,
+    HostWindow,
     {
       label: title(`catalog.${object}`, entry.title, entry.name),
-      onClose() {
-        if (guard.current?.inApp(onClose, "link") !== "stay") onClose()
-      },
+      onClose,
       finalFocus,
       actions: createElement(
         Button,
@@ -84,10 +52,6 @@ export function CardWindow(props: CardWindowProps): ReactElement {
         createElement(Maximize2, { size: "1.25em", "aria-hidden": true })
       ),
     },
-    createElement(
-      NavigationProvider,
-      { adapter: inner },
-      createElement(CardHost, { object, id })
-    )
+    createElement(CardHost, { object, id })
   )
 }

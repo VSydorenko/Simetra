@@ -56,9 +56,12 @@ import {
   type MessageKey,
   type ShownRow,
 } from "simetra/ui/model"
+import { useBlockedInput } from "../block-input"
 import { useExitQuestion } from "../exit-question"
 import { useTexts } from "../messages"
+import { useNavigation } from "../navigation"
 import { Button, type ButtonProps } from "../primitives/button"
+import { useRecordTitle } from "../record-title"
 import { Field as FieldFrame } from "../primitives/field"
 import { HostStatus } from "../primitives/host-status"
 import { Notice, stateTone } from "../primitives/notice"
@@ -83,12 +86,7 @@ import {
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
 import { Movements, useMovementRegisters } from "./movements"
-import {
-  RecordHeading,
-  RecordMarks,
-  useRecordName,
-  useSingularTitle,
-} from "./record-heading"
+import { RecordHeading, RecordMarks, useSingularTitle } from "./record-heading"
 import { SectionBox, SectionTable, ReadLine } from "./section-frame"
 import {
   PostingNote,
@@ -1195,7 +1193,10 @@ export function CardScreen(props: {
   const refsReading = useRefsReading(card.status)
   // Відмову вводу людина мусить побачити: поле на той час уже показує інше.
   const [inputLost, setInputLost] = useState(false)
+  const leaving = useNavigation().useLeaving()
   const change = (changes: readonly FormChange[]) => {
+    // Відкритий перелік вибору — портал `body`: `inert` картки його не дістає.
+    if (leaving) return false
     const taken = draft.change(changes).every((answer) => answer === "ok")
     setInputLost(!taken)
     return taken
@@ -1259,6 +1260,8 @@ export function CardScreen(props: {
   const ownRoot = useRef<HTMLDivElement | null>(null)
   const root = props.place ?? ownRoot
   useHeldLayout(root)
+  // Чиста картка перехід уже відпустила: введене тепер зникло б без питання.
+  useBlockedInput(root, leaving)
   useLayoutEffect(() => {
     // Картка стала на місце форми свого запису: фокус — туди, де він був.
     if (id !== undefined && !creating) takeFocus(object, id, root.current)
@@ -1275,10 +1278,12 @@ export function CardScreen(props: {
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
   const objectTitle = useSingularTitle(entry)
-  // Лише з `shown`: представлення схованого рядка дало б його ключ, а закритого
-  // вигляду — значення.
-  const recordName = useRecordName(entry, shown)
-  const name = creating ? message("card.new") : recordName
+  // Лише з `shown`: рядок закритого вигляду дав би значення.
+  const titleOf = useRecordTitle()
+  const name = creating ? message("card.new") : titleOf(shown, entry)
+  // Незбережених карток може бути кілька, і питають вони поспіль: однакові
+  // питання людина мала б за одне. Схований запис імені не має.
+  const subject = name ? `${objectTitle}: ${name}` : objectTitle
   const withMovements =
     posting !== undefined &&
     id !== undefined &&
@@ -1314,7 +1319,9 @@ export function CardScreen(props: {
       }),
       menu: offersMenu({ entry, card, draft })
         ? createElement(CardMenu, {
-            ...{ entry, draft, rowScope, onRun: acts.mark },
+            ...{ entry, draft, rowScope },
+            // Відкрите меню — теж портал, а дія йде повз `change`.
+            onRun: leaving ? () => {} : acts.mark,
           })
         : null,
     }),
@@ -1451,6 +1458,7 @@ export function CardScreen(props: {
     question.asking
       ? createElement(QuestionDialog, {
           about: "exit",
+          subject,
           text: ["exit.text"],
           onStay: question.stay,
           onLeave: question.leave,
@@ -1458,6 +1466,7 @@ export function CardScreen(props: {
       : discarding
         ? createElement(QuestionDialog, {
             about: "discard",
+            subject,
             text: ["discard.text"],
             onStay: () => setDiscarding(false),
             onLeave: () => {

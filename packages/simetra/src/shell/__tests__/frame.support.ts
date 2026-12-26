@@ -32,7 +32,18 @@ const id = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 
 export const OBJECTS_WITH_RIGHTS: CatalogEntry[] = [
-  { ...task, title: { en: "Tasks" }, rights: catalogRights() },
+  {
+    ...task,
+    title: { en: "Tasks" },
+    presentation: { attribute: "title" },
+    // Без ТЧ: та сама читає шапку без `include` і сховала б зайвий вигляд.
+    tabularSections: [],
+    // Посилання серед полів картки: вона читає його ціль разом із шапкою.
+    attributes: task.attributes.map((one) =>
+      one.name === "org" ? { ...one, service: undefined } : one
+    ),
+    rights: catalogRights(),
+  },
   { ...org, title: { en: "Companies" }, rights: catalogRights() },
 ]
 
@@ -97,6 +108,8 @@ function Counter() {
 export async function framed(
   options: {
     initial?: string
+    /** The same objects by id, with facts a test needs. */
+    objects?: CatalogEntry[]
     menu?: Record<string, Item[]>
     root?: string
     selectedScope?: SelectedScope
@@ -106,10 +119,12 @@ export async function framed(
     /** Before the first render. */
     before?: (made: ReturnType<typeof harness>) => void
     history?: RouterHistory
+    /** Routes beside the ones of the frame. */
+    more?: (root: AnyRoute) => unknown[]
   } = {}
 ) {
   const made = harness({
-    objects: OBJECTS_WITH_RIGHTS,
+    objects: options.objects ?? OBJECTS_WITH_RIGHTS,
     interface: interfaceOf(options.menu ?? MENU),
   })
   options.before?.(made)
@@ -137,11 +152,13 @@ export async function framed(
       route(root, "/tasks/new", light(entityNewRoute(Task))),
       route(root, "/tasks/$id", entityCardRoute(Task)),
       route(root, "/companies", light(entityListRoute(Org))),
+      route(root, "/companies/$id", entityCardRoute(Org)),
       route(root, "/own", { component: Counter }),
       route(root, "/login", {
         component: Counter,
         staticData: { simetraFrame: false },
       }),
+      ...(options.more?.(root) ?? []),
     ],
     frame: (page) =>
       options.frame?.(frame, page) ??

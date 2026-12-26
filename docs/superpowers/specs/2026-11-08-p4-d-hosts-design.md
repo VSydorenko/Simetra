@@ -423,9 +423,10 @@ Server Function з результатом дає лише **e2e-збірка**
 ## 6. Маршрути й навігація (T6)
 
 - **Інтерфейс навігації** — T5: `NavigationAdapter { openCard(object, key, { replace? }),
-  list(object), newCard(object), useExitGuard(guard), leave(proceed) }`, провайдер — T5.
+  list(object), newCard(object), useExitGuard(guard), leave(proceed),
+  useLeaving() }`, провайдер — T5.
   Реалізація на TanStack Router — T6 (`routerNavigation(router)`). Контракт
-  `useExitGuard` і `leave` — [модель інтерфейсу](2026-11-26-ui-model-design.md) §5.3.
+  `useExitGuard`, `leave` і `useLeaving` — [модель інтерфейсу](2026-11-26-ui-model-design.md) §5.3.
 - **Маршрути з одного рядка:**
 
   ```text

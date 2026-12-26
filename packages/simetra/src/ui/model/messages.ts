@@ -124,6 +124,9 @@ export const en = {
   "ref.denied": "No right to read the list of choices",
   "ref.unknownScope":
     "The scope of this row is not known yet, so no matches are offered",
+  "ref.pickFromList": "Pick from the list",
+  "ref.notOffered":
+    "This record no longer fits the field: it is marked for deletion or does not meet the conditions of the field. Pick another one.",
   "action.post": "Post",
   "action.saveAndPost": "Save and post",
   "action.unpost": "Undo posting",
@@ -421,6 +424,9 @@ export const uk: Record<MessageKey, string> = {
   "ref.denied": "Немає права читати перелік для вибору",
   "ref.unknownScope":
     "Скоуп цього рядка ще невідомий, тому збігів не запропоновано",
+  "ref.pickFromList": "Вибрати зі списку",
+  "ref.notOffered":
+    "Цей запис уже не підходить полю: його позначено на видалення або він не відповідає умовам поля. Виберіть інший.",
   "action.post": "Провести",
   "action.saveAndPost": "Зберегти й провести",
   "action.unpost": "Скасувати проведення",

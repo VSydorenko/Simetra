@@ -204,7 +204,7 @@ describe("the place and the current item", () => {
     ["/tasks", [["Tasks", "page"]], "Work title/Tasks", undefined],
     ["/my-tasks", [["Tasks", "page"]], "Work title/Tasks", undefined],
     ["/companies", [["Companies", "page"]], "Work title/Companies", undefined],
-    [`/tasks/${key(1)}`, [["Tasks", "true"]], "Tasks", "/tasks"],
+    [`/tasks/${key(1)}`, [["Tasks", "true"]], "Tasks/t1", "/tasks"],
     ["/tasks/new", [["Tasks", "true"]], "Tasks/New record", "/tasks"],
     ["/own", [], "", undefined],
     ["/nowhere", [], "", undefined],
@@ -218,6 +218,50 @@ describe("the place and the current item", () => {
     const bar = o.one('[data-region="frame-bar"] .simetra-frame-bar__place')!
     expect(bar.textContent).toBe(place)
     expect(bar.querySelector("a")?.getAttribute("href")).toBe(list)
+  })
+
+  it("the name in the bar is read by the card alone and goes with the row", async () => {
+    const o = await framed({ initial: `/tasks/${key(1)}` })
+    const here = () => o.one(".simetra-frame-bar__here")?.textContent
+    expect(here()).toBe("t1")
+    // Смуга читає вигляд самої картки: без рамки їх стільки ж.
+    const alone = await framed({
+      initial: `/tasks/${key(1)}`,
+      frame: (_, page) => page,
+    })
+    // Після розриву каналу ядро перечитує кожен видимий вигляд об'єкта.
+    const views = async (made: typeof o) => {
+      const from = made.events.viewRequests(TASK).length
+      await act(async () => {
+        await made.events.channelLost(TASK)
+        await made.events.channelRejoined(TASK)
+      })
+      return made.events.viewRequests(TASK).length - from
+    }
+    const shown = await views(alone)
+    expect(shown).toBeGreaterThan(0)
+    expect(await views(o)).toBe(shown)
+    await act(() => o.events.accessLost())
+    expect(o.one('[data-region="frame-bar"]')!.textContent).not.toContain("t1")
+  })
+
+  it("a slow move to a card of another object: neither the old name nor a read of the old key", async () => {
+    const o = await framed({ initial: `/tasks/${key(1)}` })
+    const bar = () => o.one('[data-region="frame-bar"]')!.textContent
+    expect(bar()).toContain("t1")
+    o.fake.hold = () => true
+    await act(async () => {
+      void o.router.navigate({ to: `/companies/${S}` })
+      await settle()
+    })
+    // Картка ще стара, а смуга вже каже нове місце.
+    expect(o.one("[data-region=card]")!.dataset.object).toBe(TASK)
+    expect(bar()).toBe("MenuCompanies")
+    const asked = o.events
+      .viewRequests(ORG)
+      .map(({ query }) => JSON.stringify(query))
+    expect(asked.length + o.fake.pending.length).toBeGreaterThan(0)
+    expect(asked.filter((text) => text.includes(key(1)))).toEqual([])
   })
 
   it("the object in the bar opens the list with the address it was left with", async () => {
@@ -528,7 +572,7 @@ describe("the frame in parts", () => {
     }).catch((error: unknown) => error)
     const shown = o instanceof Error ? o.message : (o as Framed).container
     expect(typeof shown === "string" ? shown : shown.textContent).toContain(
-      "(shell.navigation-leave-missing)"
+      "(ui.navigation-method-missing)"
     )
   })
 

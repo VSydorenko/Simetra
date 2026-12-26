@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { createElement, useState } from "react"
+import { createElement, useState, type FormEvent } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { installStyles } from "../../__tests__/stylesheet"
-import { Combobox, ComboboxList, ComboboxStatus } from "../combobox"
+import {
+  Combobox,
+  ComboboxActions,
+  ComboboxList,
+  ComboboxStatus,
+} from "../combobox"
 
 afterEach(cleanup)
 
@@ -12,9 +17,13 @@ const ITEMS = [
   { value: "b", label: "Beta" },
 ]
 
+const ACT = { action: "act" }
+
 /** The primitive with its state held outside, as a field holds it. */
-function mount(initial: string | null = "a", accept = true) {
+function mount(initial: string | null = "a", accept = true, actions = false) {
   const onChoose = vi.fn()
+  const onAction = vi.fn()
+  const onSubmit = vi.fn((event: Event) => event.preventDefault())
   const list: {
     set?: (next: typeof ITEMS) => void
     retext?: (next: string) => void
@@ -30,7 +39,7 @@ function mount(initial: string | null = "a", accept = true) {
     const label = items.find((i) => i.value === value)?.label ?? ""
     return createElement(
       "form",
-      null,
+      { onSubmit: (event: FormEvent) => onSubmit(event.nativeEvent) },
       createElement(
         Combobox,
         {
@@ -52,9 +61,19 @@ function mount(initial: string | null = "a", accept = true) {
             }
             return accept
           },
+          onAction,
         },
         createElement(ComboboxStatus, null, "status text"),
-        createElement(ComboboxList, { items })
+        createElement(
+          ComboboxList,
+          { items: items.map((item, index) => ({ ...item, index })) },
+          actions
+            ? createElement(ComboboxActions, {
+                from: items.length,
+                items: [{ action: ACT, label: "Act" }],
+              })
+            : null
+        )
       ),
       createElement("p", { id: "l" }, "Field"),
       createElement("button", { type: "button" }, "Elsewhere")
@@ -65,6 +84,8 @@ function mount(initial: string | null = "a", accept = true) {
   act(() => input.focus())
   return {
     onChoose,
+    onAction,
+    onSubmit,
     input: input as HTMLInputElement,
     setItems: (next: typeof ITEMS) => act(async () => list.set!(next)),
     /** The text of the field changes by itself, as a re-read label does. */
@@ -72,6 +93,9 @@ function mount(initial: string | null = "a", accept = true) {
   }
 }
 
+const highlighted = (input: Element) =>
+  document.getElementById(input.getAttribute("aria-activedescendant") ?? "")
+    ?.textContent
 const list = () => document.querySelector("[role=listbox]")
 const key = (element: Element, name: string) =>
   act(async () => void fireEvent.keyDown(element, { key: name }))
@@ -110,17 +134,14 @@ describe("Combobox", () => {
     const { input, onChoose, setItems } = mount(null)
     await key(input, "ArrowDown")
     await key(input, "ArrowDown")
-    const highlighted = () =>
-      document.getElementById(input.getAttribute("aria-activedescendant") ?? "")
-        ?.textContent
-    expect(highlighted()).toBe("Beta")
+    expect(highlighted(input)).toBe("Beta")
     await setItems([ITEMS[0]!, { value: "n", label: "New" }, ITEMS[1]!])
-    expect(highlighted()).toBe("New")
+    expect(highlighted(input)).toBe("New")
     await key(input, "Enter")
     expect(onChoose).not.toHaveBeenCalled()
     expect(list()).not.toBeNull()
     await key(input, "ArrowDown")
-    expect(highlighted()).toBe("Beta")
+    expect(highlighted(input)).toBe("Beta")
     await key(input, "Enter")
     expect(onChoose.mock.calls).toEqual([["b"]])
   })
@@ -207,6 +228,64 @@ describe("Combobox", () => {
     expect(document.querySelector<HTMLInputElement>('[name="f"]')!.value).toBe(
       "a"
     )
+  })
+
+  it("an action is reached as an item, but is never a value and submits nothing", async () => {
+    const { input, onChoose, onAction, onSubmit } = mount("a", true, true)
+    await type(input, "Be")
+    for (let step = 0; step < 4 && highlighted(input) !== "Act"; step++)
+      await key(input, "ArrowDown")
+    expect(highlighted(input)).toBe("Act")
+    let allowed = true
+    await act(async () => {
+      allowed = fireEvent.keyDown(input, { key: "Enter" })
+    })
+    expect(allowed).toBe(false)
+    expect(onAction.mock.calls).toEqual([[ACT]])
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("option", { name: "Act" }))
+    )
+    expect(onAction).toHaveBeenCalledTimes(2)
+    expect(onChoose).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(input.value).toBe("Be")
+    expect(document.querySelector<HTMLInputElement>('[name="f"]')!.value).toBe(
+      "a"
+    )
+  })
+
+  it("Enter takes neither the action an item pushed away nor that item", async () => {
+    const { input, onChoose, onAction, setItems } = mount(null, true, true)
+    await setItems([])
+    await key(input, "ArrowDown")
+    expect(highlighted(input)).toBe("Act")
+    await setItems(ITEMS)
+    expect(highlighted(input)).toBe("Alpha")
+    await key(input, "Enter")
+    expect(onAction).not.toHaveBeenCalled()
+    expect(onChoose).not.toHaveBeenCalled()
+  })
+
+  it("Enter does not take an action that slid under the highlight", async () => {
+    const { input, onChoose, onAction, setItems } = mount(null, true, true)
+    await key(input, "ArrowDown")
+    await key(input, "ArrowDown")
+    expect(highlighted(input)).toBe("Beta")
+    await setItems([ITEMS[0]!])
+    expect(highlighted(input)).toBe("Act")
+    await key(input, "Enter")
+    expect(onAction).not.toHaveBeenCalled()
+    expect(onChoose).not.toHaveBeenCalled()
+  })
+
+  it("Enter with nothing highlighted takes no action", async () => {
+    const { input, onAction } = mount(null, true, true)
+    await type(input, "Be")
+    expect(highlighted(input)).toBeUndefined()
+    await key(input, "Enter")
+    expect(onAction).not.toHaveBeenCalled()
+    expect(list()).not.toBeNull()
   })
 
   it("the list is not wider than the window on a narrow screen", async () => {

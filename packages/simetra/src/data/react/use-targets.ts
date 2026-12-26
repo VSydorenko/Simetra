@@ -23,6 +23,20 @@ export type TargetOf = (
   key: string
 ) => RowView | null | "reading"
 
+/** What the read of one object of {@link useTargetStates} says about a key. */
+export interface TargetState {
+  /** The row the store has; it may be `hidden` or `removed` and then has no values. */
+  readonly row: RowView | undefined
+  /**
+   * The read of the set: `reading` — on the way; `read` — it succeeded, so a key
+   * without a row has none to show; `failed` — it failed; `closed` — the runtime
+   * is closed or the access is lost.
+   */
+  readonly read: "reading" | "read" | "failed" | "closed"
+  /** This build is out of date for the object: its rows are hidden and not read. */
+  readonly isStale: boolean
+}
+
 type KeySets = ReadonlyMap<string, readonly string[]>
 
 /**
@@ -60,6 +74,23 @@ const sameKeys = (a: readonly string[] | undefined, b: readonly string[]) =>
  * for the host to offer.
  */
 export function useTargets(input: readonly UseTargetsInput[]): TargetOf {
+  const stateOf = useTargetStates(input)
+  return useMemo(
+    () => (object, key) => {
+      const state = stateOf(object, key)
+      return state?.row ?? (state?.read === "reading" ? "reading" : null)
+    },
+    [stateOf]
+  )
+}
+
+/**
+ * The body of {@link useTargets} that also tells why a key has no row: the same
+ * views and reads. `undefined` — the input does not name the key.
+ */
+export function useTargetStates(
+  input: readonly UseTargetsInput[]
+): (object: string, key: string) => TargetState | undefined {
   const source = useCoreSource()
   const { core } = source
   const wanted = keySets(input)
@@ -123,25 +154,33 @@ export function useTargets(input: readonly UseTargetsInput[]): TargetOf {
         object,
         {
           keys: new Set(keys),
-          reading: isReading(snapshots[i]),
+          read: readOf(snapshots[i]),
+          isStale: snapshots[i]?.isStale === true,
         },
       ])
     )
     return (object, key) => {
       const state = states.get(object)
-      if (state?.keys.has(key) !== true) return null
+      if (state?.keys.has(key) !== true) return undefined
+      // Без ядра вигляд один на всі об'єкти: ще не відкрито чи вже закрито.
       if (core === undefined)
-        return snapshots[0]?.status === "purged" ? null : "reading"
-      return rows.get(object)?.get(key) ?? (state.reading ? "reading" : null)
+        return { row: undefined, read: readOf(snapshots[0]), isStale: false }
+      const { read, isStale } = state
+      return { row: rows.get(object)?.get(key), read, isStale }
     }
   }, [core, planKey, specs, snapshots])
 }
 
-// Під `hasNewRows` набір уже прочитано: ключ без рядка так і стоїть ключем,
-// доки читаються нові рядки, а не блимає.
-const isReading = (snapshot: ViewSnapshot | undefined) =>
-  snapshot?.status === "loading" ||
-  (snapshot?.status === "refreshing" && !snapshot.hasNewRows)
+function readOf(snapshot: ViewSnapshot | undefined): TargetState["read"] {
+  if (snapshot?.status === "purged") return "closed"
+  if (snapshot?.status === "error") return "failed"
+  // Під `hasNewRows` набір уже прочитано: ключ без рядка так і стоїть ключем,
+  // доки читаються нові рядки, а не блимає.
+  return snapshot?.status === "loading" ||
+    (snapshot?.status === "refreshing" && !snapshot.hasNewRows)
+    ? "reading"
+    : "read"
+}
 
 function specsOf(
   core: CoreSession,

@@ -120,6 +120,7 @@ async function opened() {
     newCard: () => undefined,
     useExitGuard() {},
     leave: (proceed: () => void) => proceed(),
+    useLeaving: () => false,
   }
   const frames: string[] = []
   const view = render(
@@ -149,7 +150,8 @@ async function opened() {
   await act(async () => void fireEvent.keyDown(input, { key: "ArrowDown" }))
   await act(async () => void (await settle(1_000)))
   await waitFor(() => {
-    expect(screen.getAllByRole("option")).toHaveLength(2)
+    // Два збіги й «Вибрати зі списку».
+    expect(screen.getAllByRole("option")).toHaveLength(3)
     expect(document.querySelector("[data-starting-style]")).toBeNull()
   })
   return {

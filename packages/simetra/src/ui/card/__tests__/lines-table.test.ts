@@ -804,7 +804,7 @@ describe("таблиця рядків — посилання", () => {
       [...document.querySelectorAll('[role="option"]')].map(
         (x) => x.textContent
       )
-    ).toEqual(NAMES)
+    ).toEqual([...NAMES, en["ref.pickFromList"]])
     o.fake.hold = () => true
     act(
       () =>
@@ -896,20 +896,21 @@ describe("таблиця рядків — швидкодія", () => {
         async () => void fireEvent.keyDown(o.at(0, name), { key: code })
       )
     }
+    const PICK = en["ref.pickFromList"]
     const names = () => offered().map((one) => one.textContent)
     await press("own", "ArrowDown")
     await flush()
-    expect(names()).toEqual(["Alpha 1"])
+    expect(names()).toEqual(["Alpha 1", PICK])
     await press("own", "Escape")
     await press("contract", "ArrowDown")
     await flush()
-    expect(names()).toEqual(["Beta 1"])
+    expect(names()).toEqual(["Beta 1", PICK])
     // Договір віддали іншому клієнтові: вигляд рядок тримає, поле — ні.
     await act(() =>
       o.events.foreignChange(CONTRACT, key(22), { client: key(11) })
     )
     await flush()
-    expect(names()).toEqual([])
+    expect(names()).toEqual([PICK])
   })
 
   it("набір в одній клітинці серед 200 рядків малює один рядок", async () => {

@@ -2,11 +2,13 @@ import {
   createElement,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactElement,
+  type RefObject,
 } from "react"
 import {
   useCardReaders,
@@ -15,7 +17,11 @@ import {
   type CardReaders,
 } from "simetra/data/react"
 import { scopeFieldOf, type CatalogEntry } from "simetra/model"
-import { draftOwner, type FormState } from "simetra/ui/model"
+import {
+  draftOwner,
+  type FormController,
+  type FormState,
+} from "simetra/ui/model"
 import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, rowScopeOf } from "../fields"
 import { useTexts } from "../messages"
@@ -29,13 +35,30 @@ import { RecordScreen, cardQuery } from "./card-host"
 import { useOperationRight } from "../operation-right"
 import { leaveFocus } from "./focus-handover"
 import { useSingularTitle } from "./record-heading"
-import { useNewCardForm } from "./use-new-card-form"
+import { useNewCardForm, type InitialValues } from "./use-new-card-form"
 
 export interface NewCardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
   object: string
   /** The host is the page: it names the browser tab (`PageTitle`) and offers the way to the list. An embedded host does neither. */
   page?: boolean
+}
+
+/** What only a window of the platform gives the host; not public. */
+export interface HostNewCardProps extends NewCardHostProps {
+  /**
+   * Values the form opens with, by attribute, read once: they go with the save,
+   * yet the user has not entered them, so an untouched form is left without a
+   * question. A value a create may not write or the field cannot hold is left
+   * out.
+   */
+  initial?: InitialValues | undefined
+  /** The scope of the record, over the selected one. */
+  scope?: string | undefined
+  /** The card of the saved record does not come in the place of the form. */
+  inWindow?: boolean
+  /** Gets the form while it stands: the window asks it for the key at a close. */
+  formRef?: RefObject<FormController | null>
 }
 
 /**
@@ -48,12 +71,16 @@ export interface NewCardHostProps {
  * Needs the providers of `CardHost`, and `SelectedScopeProvider` for an object
  * that belongs to a scope.
  */
-export function NewCardHost(props: NewCardHostProps): ReactElement {
+export const NewCardHost: (props: NewCardHostProps) => ReactElement =
+  HostNewCard
+
+/** {@link NewCardHost} for a window of the platform. */
+export function HostNewCard(props: HostNewCardProps): ReactElement {
   const { object, page } = props
   const entry = useCatalogEntry(object)
   const writer = useWriter()
   const { open, reason } = useCardReaders()
-  const selected = useNewRecordScope(entry)
+  const selected = useNewRecordScope(entry, props.scope)
   const [chosen, setChosen] = useState(selected.scope)
   const can = useOperationRight(entry, "create", chosen ?? null)
   const owner = draftOwner(writer, object, `new ${chosen ?? ""}`)
@@ -105,6 +132,9 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
     selected: selected.scope,
     open,
     onReopen: setChosen,
+    initial: props.initial,
+    inWindow: props.inWindow === true,
+    formRef: props.formRef,
   })
 }
 
@@ -185,12 +215,19 @@ function NewCard(props: {
   selected: string | undefined
   open: NonNullable<CardReaders["open"]>
   onReopen(scope: string | undefined): void
+  initial: InitialValues | undefined
+  inWindow: boolean
+  formRef: HostNewCardProps["formRef"]
 }): ReactElement {
   const { object, entry, scope, selected, open, onReopen } = props
+  const { initial, inWindow, formRef } = props
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
-  const { state, form } = useNewCardForm({ object, entry, scope, query, open })
+  const { state, form } = useNewCardForm({
+    ...{ object, entry, scope, initial, query, open },
+  })
+  useImperativeHandle(formRef, () => form, [form])
   // Доки ключа немає, читати нічого.
   const card = useRow({ object, id: state.key ?? null, ...query })
 
@@ -215,14 +252,16 @@ function NewCard(props: {
       // піти сама.
       still: () => {
         if (!mounted || !isSettled(form.getState())) return false
-        leaveFocus(object, key, place.current)
+        // У вікні картка на місце форми не стане: залишене забрало б фокус
+        // згодом, коли людина сама відкриє цей запис.
+        if (!inWindow) leaveFocus(object, key, place.current)
         return true
       },
     })
     return () => {
       mounted = false
     }
-  }, [settled, key, navigation, object, form])
+  }, [settled, key, navigation, object, form, inWindow])
 
   return createElement(RecordScreen, {
     object,
