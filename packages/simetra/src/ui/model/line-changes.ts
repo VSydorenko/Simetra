@@ -51,6 +51,17 @@ export function lineEdit(
   if (edit.type === "cell") {
     if (!lineAttributes(section).has(edit.attribute)) return "fixed"
     if (!lines.some((line) => line.key === edit.rowId)) return "stale-row"
+    // `undefined` у рядку — значення, невідоме каталогу: запис його не несе, тож
+    // введене зникло б мовчки. Шапці в такому відмовляє кодек запису.
+    if (edit.value === undefined && edit.error === undefined)
+      return {
+        ...edit,
+        error: {
+          code: "command.invalid",
+          path: edit.attribute,
+          pathKind: "attribute",
+        },
+      }
   }
   if (edit.type !== "add") return edit
   // Ключ — на все життя рядка: повтор збереження шле той самий.

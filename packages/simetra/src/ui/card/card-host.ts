@@ -501,7 +501,9 @@ const ITEMS = {
     return card.isStale || !offersPost(props)
       ? null
       : item(
-          draft.edited.size > 0 || isNew(draft)
+          isNew(draft) ||
+            draft.edited.size > 0 ||
+            Object.values(draft.sections).some(({ edited }) => edited)
             ? "action.saveAndPost"
             : "action.post",
           {

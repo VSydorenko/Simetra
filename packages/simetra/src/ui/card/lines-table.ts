@@ -175,9 +175,12 @@ const Line = memo(function Line(props: LineProps): ReactElement {
       const { name, attribute } = column
       const error = errors?.[name]
       const errorId = `${id}-${name}-error`
-      // Невідоме цій версії значення порожнє поле видало б за порожнє.
+      // Невідоме цій версії значення поле видало б за порожнє; з відмовою воно —
+      // недописане людиною.
       const edits =
-        !blocked && editable.has(name) && !isUnknownValue(line.values, name)
+        !blocked &&
+        editable.has(name) &&
+        (error !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
       return createElement(

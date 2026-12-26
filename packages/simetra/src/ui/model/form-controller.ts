@@ -940,7 +940,14 @@ export function existingForm(
             : undefined,
         })
         if (own === attempt) hold(undefined)
-        unread = { sent: { ...unread?.sent, ...lines }, over: base }
+        // Після втрати доступу чернетка вже інша: послане показувати не можна.
+        unread = {
+          sent:
+            draft.generation === generation
+              ? { ...unread?.sent, ...lines }
+              : {},
+          over: base,
+        }
         lookAtLines()
       })
     })

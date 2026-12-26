@@ -2,7 +2,14 @@ import { frozenValues, type CommandError } from "simetra/model"
 import { createFormController } from "simetra/ui/model"
 import { describe, expect, it } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
-import { fakeReader, fakeWriter, live, section, snapshot } from "./form-ports"
+import {
+  PURGED,
+  fakeReader,
+  fakeWriter,
+  live,
+  section,
+  snapshot,
+} from "./form-ports"
 
 // Рядки збереженого документа в мить, якої сервер фейка сам не дає. Рядки на
 // дроті й на сервері судить `form-controller-core.test.ts`.
@@ -89,6 +96,25 @@ describe("коли рядки можна почати правити", () => {
 })
 
 describe("вміст запису", () => {
+  it("`undefined` у клітинці — відмова кодека, а не мовчазний пропуск", () => {
+    const o = opened()
+    expect(o.form.getState().change([cell(undefined)])).toEqual(["ok"])
+    expect(o.lines().lineErrors).toMatchObject({
+      [A]: { qty: { code: "command.invalid", path: "qty" } },
+    })
+    expect(o.form.save()).toBe(false)
+  })
+
+  it("доступ утрачено, доки летів запис: послані рядки не повертаються", async () => {
+    const o = opened()
+    o.form.getState().change([cell(5)])
+    o.form.save()
+    o.reader.show(PURGED)
+    await o.writer.attempts[0]!.succeed(2)
+    o.reader.show(card(2, { lines: [], complete: false }))
+    expect(o.qty()).toEqual([])
+  })
+
   it("рядки йдуть у порядку номерів, без номера, власника й невідомого цій версії значення", () => {
     const o = opened(
       card(1, {

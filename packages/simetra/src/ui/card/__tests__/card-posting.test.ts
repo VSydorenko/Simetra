@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
@@ -198,4 +198,21 @@ it("snake_case: позначений документ не проводитьс�
   expect(
     posted.container.querySelector('[data-field-slot="posted_at"]')
   ).toBeNull()
+})
+
+it("змінено лише рядок: кнопка каже «Записати й провести»", async () => {
+  const { container, post } = await opened(false)
+  expect(post).toBeDefined()
+  act(
+    () =>
+      void fireEvent.change(
+        container.querySelector('[data-section="lines"] tbody input')!,
+        { target: { value: "5" } }
+      )
+  )
+  const texts = [...container.querySelectorAll("button")].map(
+    (b) => b.textContent
+  )
+  expect(texts).toContain(en["action.saveAndPost"])
+  expect(texts).not.toContain(en["action.post"])
 })
