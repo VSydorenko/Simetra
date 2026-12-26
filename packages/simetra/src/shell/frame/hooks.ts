@@ -14,6 +14,7 @@ import {
   useNavigation,
   useObjectScope,
   useTexts,
+  type RecordTitle,
 } from "simetra/ui"
 import { findRoute } from "../navigation"
 import type { Frame, FrameObject, FrameSubsystem } from "./define"
@@ -63,7 +64,7 @@ const PAGES = [
  * кадр був лише на зміну. За адресою, а не за `matches`: ті міняються аж після
  * завантаження, і меню доти стояло б на старому місці.
  */
-function usePage(): {
+export function usePage(): {
   page: Page | undefined
   object: string | undefined
   key: string | undefined
@@ -96,8 +97,15 @@ function usePage(): {
   }
 }
 
-const hrefOf = (router: AnyRouter, to: string) =>
-  router.history.createHref(router.buildLocation({ to } as never).publicHref)
+/** Адреса шляху дерева застосунку, за потреби — з параметрами. */
+export const hrefOf = (
+  router: AnyRouter,
+  to: string | { to: string; params: Record<string, string> }
+) =>
+  router.history.createHref(
+    router.buildLocation((typeof to === "string" ? { to } : to) as never)
+      .publicHref
+  )
 
 // Що вже показано в цьому рантаймі. Спільне для всіх читачів розділів, щоб меню
 // й головна не розійшлися; новий рантайм починає з порожнього.
@@ -185,6 +193,10 @@ const subsystemTitle = (
 ) =>
   title(`catalog.Subsystem.${subsystem.name}`, subsystem.title, subsystem.name)
 
+/** Текст назви, коли її прочитано. */
+export const titleText = (title: RecordTitle | undefined) =>
+  title?.state === "named" ? title.text : undefined
+
 /** Where the user is or is going to, for a bar of your own. */
 export interface Place {
   /** The kind of the page; `undefined` — a page of the application itself. */
@@ -219,7 +231,7 @@ export function usePlace(frame: Frame): Place {
   )
   const entry = object === undefined ? undefined : frame.objects.get(object)
   const to = object && findRoute(router, "simetraList", object)?.fullPath
-  const record = useCardTitle(object, key)
+  const record = titleText(useCardTitle(object, key))
   return {
     page,
     record,

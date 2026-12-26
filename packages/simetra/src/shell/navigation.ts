@@ -82,7 +82,7 @@ function plainPath(path: string): string {
 export const isSamePath = (a: string, b: string) =>
   plainPath(a) === plainPath(b)
 
-function listBehind(router: AnyRouter, object: string): ListBehind {
+export function listBehind(router: AnyRouter, object: string): ListBehind {
   // `latestLocation` і маршрут за її шляхом: `state.matches` під час переходу ще
   // тримає попередню сторінку.
   const { pathname, publicHref, state } = router.latestLocation

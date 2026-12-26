@@ -190,8 +190,10 @@ test.describe("scenario 3: list, card, list within releaseDelayMs", () => {
     const cardCalls = log.calls.slice(hydrationCalls)
     // Окремого читання картки (шапки) немає: шапку несе читання табличної
     // частини в тій самій пачці (рядок 22), тож обмін той самий
+    // «Відкриті» в меню читають назви окремо, набором ключів, а не записом
+    expect(cardCalls.flatMap((call) => call.ids)).toContain(key)
     for (const call of cardCalls)
-      if (call.text.includes("Client 0"))
+      if (call.ids.length > 0 && call.text.includes("Client 0"))
         expect(call.items.length).toBeGreaterThanOrEqual(2)
 
     await menuLink(page, "Clients").click()

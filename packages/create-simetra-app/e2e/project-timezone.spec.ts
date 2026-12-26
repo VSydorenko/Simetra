@@ -159,7 +159,7 @@ test("the project language is in the server HTML and in the first frame", async 
     [
       own,
       "/clients",
-      "[data-region=frame-menu] a[aria-current=page]",
+      ".simetra-frame-menu__sections a[aria-current=page]",
       "Клієнти",
     ],
     [own, "/clients", "[data-region=list]", "Створити"],

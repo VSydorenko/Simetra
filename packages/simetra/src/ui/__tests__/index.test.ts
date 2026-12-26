@@ -116,7 +116,9 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "useRecordTitles",
     "useSettingsDocument",
     "useSettingsDocumentActions",
+    "useSingularTitles",
     "useTexts",
+    "useUnsaved",
   ])
 })
 

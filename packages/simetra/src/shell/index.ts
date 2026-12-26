@@ -35,5 +35,12 @@ export {
   type SignOutResult,
 } from "./frame/menu"
 export { FrameBar, type FrameBarProps } from "./frame/bar"
-export { HomeSections } from "./frame/home"
+export { FrameHome, HomeSections } from "./frame/home"
+export { RecentRecords } from "./frame/record-items"
+export {
+  useOpenPages,
+  useRecentRecords,
+  type OpenPageItem,
+  type RecordItem,
+} from "./frame/records"
 export { AppFrame, type AppFrameProps } from "./frame/app-frame"
