@@ -504,6 +504,13 @@ export type CloseReason =
   | "subject-changed"
 
 /** The immutable snapshot of one view. */
+/**
+ * What a preload has read at the moment its promise resolves. Empty `rows` say
+ * «there are none» only with `ready` or `refreshing`: a preload may end while
+ * the view still loads, or without access.
+ */
+export type PreloadedView = Pick<ViewSnapshot, "status" | "rows">
+
 export interface ViewSnapshot {
   readonly status: "loading" | "ready" | "refreshing" | "error" | "purged"
   /** A server refusal, or a developer error found while loading (`data.full-too-large`). */

@@ -349,11 +349,16 @@ export function ListRow(props: ListRowProps): ReactElement {
                   : { row: target, entry },
             }),
         column === bearer
-          ? words.map(({ name, word }) =>
+          ? words.map(({ name, word, glyph }) =>
               createElement(
                 "span",
-                { key: name, className: "simetra-list__word" },
-                message(word)
+                { key: name, className: "simetra-list__flag" },
+                createElement(glyph, { size: "1em", "aria-hidden": true }),
+                createElement(
+                  "span",
+                  { className: "simetra-hidden-text" },
+                  message(word)
+                )
               )
             )
           : null

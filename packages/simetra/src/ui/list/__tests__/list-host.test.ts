@@ -1534,7 +1534,7 @@ describe("колонки списку", () => {
     expect(rowOf(c, 1)).toBeNull()
     expect(rowOf(c, 2).textContent).toContain(text("state.deletionMarked"))
     // Ознака проведення — теж за id: у вузькому рядку її каже слово.
-    expect(rowOf(c, 2).querySelector(".simetra-list__word")?.textContent).toBe(
+    expect(rowOf(c, 2).querySelector(".simetra-list__flag")?.textContent).toBe(
       text("posting.posted")
     )
     expect(c.querySelector('[data-filter="deletion_mark"]')).not.toBeNull()

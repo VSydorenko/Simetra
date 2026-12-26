@@ -1,7 +1,7 @@
 import { beforeAll, expect, it } from "vitest"
 import type { RowView } from "simetra/data"
 import { catalogIndex } from "simetra/model"
-import { defaultDocuments } from "../default-variant-rules"
+import { chosenDocuments } from "../chosen-document-rules"
 import { documentFields, type DocumentFields } from "../documents"
 import { documentsCatalog, documentsEntry } from "./documents.support"
 
@@ -66,6 +66,6 @@ it.each<[string, RowView[], string[]]>([
     ["a"],
   ],
 ])("%s", (_, rows, expected) => {
-  const items = defaultDocuments(rows, fields, TARGET)
+  const items = chosenDocuments(rows, fields, "defaultVariant", TARGET)
   expect(items.map(({ id }) => id)).toEqual(expected)
 })

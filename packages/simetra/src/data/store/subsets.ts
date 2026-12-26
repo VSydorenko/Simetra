@@ -106,6 +106,7 @@ import type {
   RowView,
   SectionLine,
   ViewHandle,
+  PreloadedView,
   ViewSnapshot,
   ViewSpec,
 } from "./types"
@@ -306,7 +307,7 @@ export interface CoveredTarget {
 
 export interface SubsetRegistry {
   view(spec: ViewSpec): ViewHandle
-  preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
+  preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
   /** The handle of a result view: `view` for a register. */
   result(spec: ResultSpec): ResultHandle
   /**
@@ -373,6 +374,12 @@ export interface SubsetRegistry {
 }
 
 const NO_LINES: readonly SectionLine[] = Object.freeze([])
+
+/** Відповідь `preload` закритого ядра: читати вже нічого й нікому. */
+const CLOSED_VIEW: PreloadedView = Object.freeze({
+  status: "purged",
+  rows: Object.freeze([]),
+})
 // Лише для дефекту самотесту `window-copies-values`.
 const COPIES = new WeakMap<Subset, Map<Key, RowView>>()
 const copiesOf = (s: Subset): Map<Key, RowView> => {
@@ -2269,7 +2276,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       // Публічний виклик закритого ядра (рішення архітекторки 26.11): без
       // відмови тут `acquire` тримав би вигляд після закриття, а `load`, якому
       // шлюз відмовляє, не осідає — обіцянка не виконалась би.
-      if (ctx.closed()) return Promise.resolve()
+      if (ctx.closed()) return Promise.resolve(CLOSED_VIEW)
       const s = acquire(formOf(ctx, spec))
       if (s.listeners.size === 0) {
         s.preloads++
@@ -2284,8 +2291,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.preloadTimers.add(timer)
       }
       start(s, false)
-      if (s.settled || !s.alive) return Promise.resolve()
-      return new Promise((resolve) => s.waiters.push(resolve))
+      // Знімок — у мить виконання: доти рядки ще могли змінитись.
+      const read = (): PreloadedView => {
+        if (!s.alive) return CLOSED_VIEW
+        const { status, rows } = snapshotOf(s)
+        return { status, rows }
+      }
+      if (s.settled || !s.alive) return Promise.resolve(read())
+      return new Promise((resolve) => s.waiters.push(() => resolve(read())))
     },
 
     result(spec) {

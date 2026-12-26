@@ -38,6 +38,7 @@ import type {
   CoreLimits,
   CoreLogEntry,
   CoreSnapshot,
+  PreloadedView,
   ViewSpec,
 } from "../store/types"
 import { bindRuntimeHandle, type RuntimeRequest } from "./handle"
@@ -51,9 +52,10 @@ export interface DataRuntime {
   /**
    * Holds the view `spec` until its first subscription or `ttlMs` (default
    * 5 s) and resolves after its first load: for a router loader
-   * (`docs/architecture/client-data.md` «Сесія й рантайм»). Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
+   * (`docs/architecture/client-data.md` «Сесія й рантайм»). The answer is what was read by then: empty
+   * `rows` mean «there are none» only with `status` `ready` or `refreshing`. Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
    */
-  preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
+  preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
   /** The list strategy of `object` (`"<kind>.<name>"`): `window` unless the settings name it. */
   residencyOf(object: string): "full" | "window"
   readonly disposed: boolean

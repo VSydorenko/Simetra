@@ -13,8 +13,11 @@ describe("judgeDocumentBody", () => {
     expect(judgeDocumentBody(good)).toEqual({ ok: true })
   })
 
-  it("registers only the default variant in production", () => {
-    expect(Object.keys(DOCUMENT_BODY_SCHEMAS)).toEqual(["defaultVariant"])
+  it("registers the production kinds, each in one format", () => {
+    expect(Object.keys(DOCUMENT_BODY_SCHEMAS)).toEqual([
+      "defaultVariant",
+      "listVariant",
+    ])
     expect(Object.keys(DOCUMENT_BODY_SCHEMAS.defaultVariant!)).toEqual(["1"])
   })
 
@@ -23,7 +26,7 @@ describe("judgeDocumentBody", () => {
     ["null", null, ""],
     ["an array", [good], ""],
     ["no kind", { format: 1, variant: "v1" }, "kind"],
-    ["unknown kind", { ...good, kind: "listVariant" }, "kind"],
+    ["unknown kind", { ...good, kind: "formLayer" }, "kind"],
     ["an inherited key as kind", { ...good, kind: "constructor" }, "kind"],
     ["no format", { kind: "defaultVariant", variant: "v1" }, "format"],
     ["format as text", { ...good, format: "1" }, "format"],
@@ -39,6 +42,26 @@ describe("judgeDocumentBody", () => {
       reason: "body-shape",
       detail,
     })
+  })
+
+  const columns = { kind: "listVariant", format: 1, columns: ["a#code", "b"] }
+  it.each<[string, unknown, string | undefined]>([
+    ["a choice of columns", columns, undefined],
+    ["no column", { ...columns, columns: [] }, "columns"],
+    ["a column twice", { ...columns, columns: ["b", "b"] }, "columns"],
+    ["an empty id", { ...columns, columns: [""] }, "columns.0"],
+    [
+      "too many columns",
+      { ...columns, columns: Array.from({ length: 201 }, (_, i) => `${i}`) },
+      "columns",
+    ],
+    ["a width", { ...columns, widths: {} }, "widths"],
+  ])("list variant: %s", (_name, body, detail) => {
+    expect(judgeDocumentBody(body)).toEqual(
+      detail === undefined
+        ? { ok: true }
+        : { ok: false, reason: "body-shape", detail }
+    )
   })
 
   it("tells an unknown format from a wrong shape", () => {

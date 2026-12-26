@@ -1022,7 +1022,7 @@ export async function runModelOn(
   // Утримання `preload` очима моделі: до кінця його строку вигляд тримає ціль.
   const preloadUntil = new Map<number, number>()
   const preload = (v: number, short: boolean, label: string) => {
-    let promise: Promise<void> | undefined
+    let promise: Promise<unknown> | undefined
     try {
       promise = core.preload(SPECS[v]!, short ? { ttlMs: 500 } : undefined)
     } catch (error) {

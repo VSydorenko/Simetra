@@ -919,14 +919,14 @@
     text-decoration: line-through;
   }
 
-  /* Лише у вузькому рядку: у широкому стан каже колонка */
-  .simetra-list__word {
+  /* Лише у вузькому рядку: у широкому стан каже колонка. Піктограма, а не слово:
+     слово забрало б місце в номера документа */
+  .simetra-list__flag {
     display: none;
     flex: none;
-    margin-inline-start: calc(var(--spacing) * 2);
+    align-self: center;
+    margin-inline-start: calc(var(--spacing) * 1.5);
     color: var(--color-text-secondary);
-    font-size: var(--text-xs);
-    font-weight: var(--font-weight-normal);
   }
 
   /* Лише для диктора */
@@ -1042,7 +1042,7 @@
       display: inline-flex;
     }
 
-    /* Обрізається назва, а не слово стану після неї */
+    /* Обрізається назва, а не ознака після неї */
     .simetra-list__row > .simetra-list__cell[data-bearer] {
       display: flex;
       align-items: baseline;
@@ -1054,8 +1054,8 @@
       text-overflow: ellipsis;
     }
 
-    .simetra-list__word {
-      display: inline;
+    .simetra-list__flag {
+      display: inline-flex;
     }
 
     .simetra-list__row[data-marked]
