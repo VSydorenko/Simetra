@@ -8,7 +8,12 @@ export {
   type UseRowInput,
   type UseRowResult,
 } from "./use-row"
-export { useRows, type UseRowsInput, type UseRowsResult } from "./use-rows"
+export {
+  useRows,
+  useRowsEach,
+  type UseRowsInput,
+  type UseRowsResult,
+} from "./use-rows"
 export {
   useResult,
   type UseResultInput,

@@ -71,10 +71,17 @@ export function pickableTarget(
 ): CatalogEntry | undefined {
   if (attribute.ref === undefined) return undefined
   const target = catalog.byId.get(attribute.ref.object)
-  if (target === undefined) return undefined
+  return target !== undefined && foundByTyping(target) ? target : undefined
+}
+
+/** Whether the rows of `target` have a name {@link textMatch} can search. */
+export function foundByTyping(target: CatalogEntry): boolean {
   const shown = presentationOf(target)
-  if (shown === undefined || shown.load === "lazy") return undefined
-  return filterOperatorAllowed(shown, "startsWith") ? target : undefined
+  return (
+    shown !== undefined &&
+    shown.load !== "lazy" &&
+    filterOperatorAllowed(shown, "startsWith")
+  )
 }
 
 /**
@@ -172,6 +179,11 @@ function hierarchyConditions(
   return conditions
 }
 
+const notMarked = (target: CatalogEntry): TargetCondition | undefined => {
+  const mark = standardAttribute(target, "deletionMark")
+  return mark && { attribute: mark.name, op: "eq", value: false }
+}
+
 /**
  * The conditions a row of `target` must meet to be offered for `attribute`,
  * whatever the typed text: the scope, the deletion mark and, when the field
@@ -188,10 +200,8 @@ export function narrowing(
   const scope = scopeCondition(attribute, target, rowScope)
   if (scope === "unknown") return undefined
   const conditions = scope === "free" ? [] : [scope]
-  const mark = standardAttribute(target, "deletionMark")
-  if (mark !== undefined) {
-    conditions.push({ attribute: mark.name, op: "eq", value: false })
-  }
+  const unmarked = notMarked(target)
+  if (unmarked !== undefined) conditions.push(unmarked)
   if (record !== undefined) {
     conditions.push(
       ...matchConditions(attribute, record),
@@ -255,6 +265,82 @@ function codeMatch(
 }
 
 /**
+ * The one match of a typed text, for a reference field and for the search over
+ * all objects: the presentation starts with it, or it is the whole code or
+ * number. `undefined` — no stored value can.
+ */
+export function textMatch(
+  target: CatalogEntry,
+  text: string
+): Filter | undefined {
+  const shown = presentationOf(target)
+  // Текст, якого база не зберігає, відхиляють і сервер, і обчислювач.
+  if (
+    shown === undefined ||
+    "error" in encodeFilterValue(shown, text, "where", "structural")
+  )
+    return undefined
+  const starts: Filter = {
+    attribute: shown.name,
+    op: "startsWith",
+    value: text,
+  }
+  const byCode = codeMatch(target, shown, text)
+  return byCode === undefined ? starts : { or: [starts, byCode] }
+}
+
+/** The usual order of matches: by the name of the row. */
+const byName = (target: CatalogEntry): OrderBy | undefined => {
+  const shown = presentationOf(target)
+  return shown && [{ attribute: shown.name, direction: "asc" }]
+}
+
+/** Whether the row has values and they meet every condition. */
+const meets = (row: RowView, conditions: readonly TargetCondition[]): boolean =>
+  row.state !== "hidden" &&
+  row.state !== "removed" &&
+  conditions.every(
+    ({ attribute, op, value }) =>
+      (row.values[attribute] === value) === (op === "eq")
+  )
+
+/**
+ * The search of the rows of `target` by a typed text out of any field: not
+ * marked for deletion, in the `scope` its list is narrowed by. `test` judges a
+ * row of a snapshot as {@link refRowTest} does. `undefined` — nothing to ask.
+ */
+export function recordSearch(
+  target: CatalogEntry,
+  scope: string | undefined,
+  text: string
+):
+  | {
+      readonly where: Filter
+      readonly orderBy: OrderBy
+      readonly test: (row: RowView) => boolean
+    }
+  | undefined {
+  const match = foundByTyping(target) ? textMatch(target, text) : undefined
+  const orderBy = byName(target)
+  const inScope = scope === undefined ? [] : [scopeKeyCondition(target, scope)]
+  const conditions = [...inScope, notMarked(target)].filter(
+    (one) => one !== undefined
+  )
+  if (
+    match === undefined ||
+    orderBy === undefined ||
+    // Скоуп вибрано, а звузити ним нічим: чуже не показуємо.
+    inScope.includes(undefined)
+  )
+    return undefined
+  return {
+    where: { and: [...conditions, match] },
+    orderBy,
+    test: (row) => meets(row, conditions),
+  }
+}
+
+/**
  * The query of the matches of `text` among the rows of `target`, a target
  * {@link pickableTarget} gave for `attribute`: the presentation starts with it,
  * or it is the whole code. An empty text narrows nothing.
@@ -266,23 +352,15 @@ export function refQuery(
   text: string,
   record?: EditedRecord
 ): RefQuery {
-  const shown = presentationOf(target)
-  if (shown === undefined) return { state: "noMatches" }
+  const orderBy = byName(target)
+  if (orderBy === undefined) return { state: "noMatches" }
   const narrowed = narrowing(attribute, target, rowScope, record)
   if (narrowed === undefined) return { state: "unknownScope" }
   const conditions: Filter[] = [...narrowed]
   if (text !== "") {
-    // Текст, якого база не зберігає, відхиляють і сервер, і обчислювач.
-    if ("error" in encodeFilterValue(shown, text, "where", "structural")) {
-      return { state: "noMatches" }
-    }
-    const starts: Filter = {
-      attribute: shown.name,
-      op: "startsWith",
-      value: text,
-    }
-    const byCode = codeMatch(target, shown, text)
-    conditions.push(byCode === undefined ? starts : { or: [starts, byCode] })
+    const match = textMatch(target, text)
+    if (match === undefined) return { state: "noMatches" }
+    conditions.push(match)
   }
   const [first, ...rest] = conditions
   return {
@@ -290,7 +368,7 @@ export function refQuery(
     ...(first === undefined
       ? {}
       : { where: rest.length === 0 ? first : { and: conditions } }),
-    orderBy: [{ attribute: shown.name, direction: "asc" }],
+    orderBy,
   }
 }
 
@@ -307,12 +385,5 @@ export function refRowTest(
   record?: EditedRecord
 ): (row: RowView) => boolean {
   const narrowed = narrowing(attribute, target, rowScope, record)
-  return (row) =>
-    narrowed !== undefined &&
-    row.state !== "hidden" &&
-    row.state !== "removed" &&
-    narrowed.every(
-      ({ attribute: name, op, value }) =>
-        (row.values[name] === value) === (op === "eq")
-    )
+  return (row) => narrowed !== undefined && meets(row, narrowed)
 }

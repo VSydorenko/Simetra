@@ -15,6 +15,8 @@ export interface CanTarget {
   readonly object: string
   /** The scope of a scoped object; an unscoped object ignores it. */
   readonly scope?: string | null
+  /** The action to ask about this object instead of the common one. */
+  readonly action?: string
 }
 
 type Ask = (action: string, object: string, options: CanOptions) => CanAnswer
@@ -83,6 +85,7 @@ const SEPARATOR = ","
 /**
  * The answers of {@link useCan} for `action` on every target, in the order of
  * `targets`: for a menu or another list whose length changes between renders.
+ * A target with an `action` of its own is asked about that one.
  * One subscription serves the whole list, and a new `targets` array on every
  * render is fine: the component re-renders only when an answer changes, and
  * the returned array stays the same until then. An empty list gives `[]`.
@@ -93,8 +96,8 @@ export function useCanEach(
 ): readonly CanAnswer[] {
   const joined = useRightsAnswer((ask) =>
     targets
-      .map(({ object, scope }) =>
-        ask(action, object, scope === undefined ? {} : { scope })
+      .map(({ object, scope, action: own = action }) =>
+        ask(own, object, scope === undefined ? {} : { scope })
       )
       .join(SEPARATOR)
   )
