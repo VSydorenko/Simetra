@@ -174,9 +174,9 @@ it("зміна прав прибирає рухи з екрана, доки їх
   await card.press("movements.title")
   expect(card.table("Stock")).toContain("5.000")
   // Відповідь на нове читання рухів затримано: картка вже прочитана наново.
-  card.fake.hold = ({ request }) =>
-    request.some(({ register }) => register !== undefined)
+  card.fake.hold = ({ register }) => register !== undefined
   await act(() => serverEvents(card.runtime).rightsReissued())
+  expect(card.fake.pending).not.toHaveLength(0)
   expect(card.table("Stock")).toContain("Stock of goods")
   expect(card.table("Stock")).not.toContain("5.000")
 })

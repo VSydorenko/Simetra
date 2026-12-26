@@ -25,6 +25,7 @@ import {
   shownRefs,
 } from "../result/register-rows"
 import { ResultTable } from "../result/result-table"
+import type { ResultColumn } from "../result/types"
 
 /** Рядків на сторінку; рухів документа — стільки, скільки в нього рядків. */
 const PAGE = 50
@@ -102,7 +103,7 @@ function RegisterMovements(props: {
     createElement(ResultTable, {
       label: name,
       groupColumns: [],
-      columns: columns.map((column) => ({
+      columns: columns.map((column): ResultColumn => ({
         id: column.name,
         title: title(`${path}.${column.name}`, column.title, column.name),
         align: isNumeric(column) ? "end" : "start",
