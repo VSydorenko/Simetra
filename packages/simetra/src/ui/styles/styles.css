@@ -2743,6 +2743,16 @@
     .simetra-frame-start {
       grid-template-columns: minmax(0, 1fr);
     }
+
+    /* Ціль дотику: менша віддала б палець посиланню поруч */
+    .simetra-frame-item__remove > .simetra-button {
+      width: var(--spacing-control-md);
+      height: var(--spacing-control-md);
+    }
+
+    .simetra-frame-open__item > .simetra-frame-item {
+      padding-inline-end: calc(var(--spacing-control-md) + var(--spacing) * 2);
+    }
   }
 
   /*

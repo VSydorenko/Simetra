@@ -528,3 +528,68 @@ test("the open pages and the recent records outlive a reload; the page with an e
     await context.close()
   }
 })
+
+test("the shown page is in view in a long list of open pages, and a finger closes one at 390 px", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.a.cookie, {
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    const keys = await page
+      .locator("[data-row-key]")
+      .evaluateAll((rows) =>
+        rows.slice(0, 10).map((row) => row.getAttribute("data-row-key")!)
+      )
+    expect(keys).toHaveLength(10)
+    const region = page.locator("[data-region=frame-open]")
+    /** Показаний рядок цілком у межах переліку, а документ стоїть. */
+    const expectInView = async (count: number) => {
+      await expect(region.locator("a")).toHaveCount(count)
+      await expect
+        .poll(() =>
+          region.evaluate((list) => {
+            const row = list.querySelector("a[aria-current]")!
+            const [a, b] = [list, row].map((node) =>
+              node.getBoundingClientRect()
+            )
+            return b!.top >= a!.top - 1 && b!.bottom <= a!.bottom + 1
+          })
+        )
+        .toBe(true)
+      expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    }
+    for (const [n, key] of keys.entries()) {
+      await page.goto(`${app.origin}/clients/${key}`)
+      await page.waitForSelector("html[data-hydrated]")
+      await expectInView(n + 1)
+    }
+    expect(
+      await region.evaluate((list) => list.scrollHeight - list.clientHeight)
+    ).toBeGreaterThan(0)
+    // Перехід усередині застосунку: перша сторінка — вгорі переліку
+    await region.locator("a").first().click()
+    await expect(region.locator("a").first()).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+    await expectInView(10)
+
+    await page.setViewportSize(PHONE)
+    await openMenu(page)
+    const close = region.locator('[data-action="remove-record"]').nth(1)
+    const box = (await close.boundingBox())!
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(40)
+    // У край кнопки: посилання поруч дотику не перехоплює
+    await close.tap({ position: { x: 2, y: box.height / 2 } })
+    await expect(region.locator("a")).toHaveCount(9)
+    await expect(page).toHaveURL(`${app.origin}/clients/${keys[0]!}`)
+  } finally {
+    await context.close()
+  }
+})

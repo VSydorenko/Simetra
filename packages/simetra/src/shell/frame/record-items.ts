@@ -96,6 +96,39 @@ function RemoveButton(props: { label: string; onClick: () => void }) {
   )
 }
 
+const never = () => () => {}
+
+/** Чи дійшов перелік пристрою: першому кадру, як і серверу, він невідомий. */
+const useListKnown = () =>
+  useSyncExternalStore(
+    never,
+    () => true,
+    () => false
+  )
+
+/**
+ * Перелік прокручено до показаної сторінки: нова стає останньою, і за власною
+ * прокруткою її не було б видно. Рухається лише він: `scrollIntoView` потягнув би
+ * й документ.
+ */
+function useActiveInView(
+  region: { readonly current: HTMLElement | null },
+  active: string | undefined
+) {
+  // Не на кожну зміну переліку: закривши рядок, людина лишається, де була.
+  const known = useListKnown()
+  useLayoutEffect(() => {
+    const list = region.current
+    const row = list?.querySelector("a[aria-current]")?.closest("li")
+    if (!list || !row) return
+    const top = row.offsetTop
+    const bottom = top + row.offsetHeight
+    if (top < list.scrollTop) list.scrollTop = top
+    else if (bottom > list.scrollTop + list.clientHeight)
+      list.scrollTop = bottom - list.clientHeight
+  }, [region, active, known])
+}
+
 /** Розділ «Відкриті» внизу меню; без відкритих сторінок його немає. */
 export function OpenPages(props: {
   frame: Frame
@@ -108,6 +141,9 @@ export function OpenPages(props: {
   const { message } = useTexts()
   const textOf = useTitleText()
   const id = useId()
+  const region = useRef<HTMLElement>(null)
+  const active = pages.find((page) => page.active)
+  useActiveInView(region, active && `${active.object} ${active.key}`)
   if (pages.length === 0) return null
   const row = (item: OpenPageItem, at: number) => {
     const text = textOf(item.title)
@@ -133,6 +169,7 @@ export function OpenPages(props: {
   return createElement(
     "nav",
     {
+      ref: region,
       className: "simetra-frame-open",
       "aria-labelledby": id,
       "data-region": "frame-open",
@@ -181,8 +218,6 @@ function useKeptFocus(items: readonly RecordItem[]) {
   return { root, rowProps }
 }
 
-const never = () => () => {}
-
 /**
  * The records the user opened last, for the home page, by {@link useRecentRecords}.
  * The place is there from the first frame, so nothing moves when the list comes.
@@ -193,12 +228,8 @@ export function RecentRecords({ frame }: { frame: Frame }): ReactElement {
   const { message } = useTexts()
   const textOf = useTitleText()
   const id = useId()
-  // Перелік знає лише браузер: до нього «записів немає» було б неправдою.
-  const known = useSyncExternalStore(
-    never,
-    () => true,
-    () => false
-  )
+  // До переліку «записів немає» було б неправдою.
+  const known = useListKnown()
   return createElement(
     "section",
     {
