@@ -103,6 +103,6 @@ export interface ResultTableProps {
    */
   readonly openLevels?: number
   readonly paging?: ResultPaging
-  /** The visible height of the rows with the header, px. */
+  /** The most visible height of the rows with the header, px; few rows take less. */
   readonly height: number
 }

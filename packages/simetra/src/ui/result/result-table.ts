@@ -332,6 +332,7 @@ export function ResultTable(props: ResultTableProps): ReactElement {
       ? createElement(VirtualList<ResultTableRow>, {
           rows: shown,
           height: props.height,
+          maxHeight: `calc(var(--spacing-table-head) + ${shown.length} * var(--spacing-row))`,
           header,
           contentWidth: `calc(${groupColumns.length} * var(--spacing-result-group) + ${columns.length} * var(--spacing-result-cell))`,
           focusable: true,

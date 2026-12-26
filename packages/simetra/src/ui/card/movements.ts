@@ -31,7 +31,7 @@ const PAGE = 50
 /** Більше рядків таблиця гортає у своїй області. */
 const ROWS_MAX = 10
 /** Місце під скелетон чи слова, коли рядків немає. */
-const ROWS_MIN = 3
+const ROWS_EMPTY = 3
 
 /** The movements of one document in one register. */
 function RegisterMovements(props: {
@@ -83,7 +83,8 @@ function RegisterMovements(props: {
           ...options,
           timezone,
         })
-  const lines = Math.min(Math.max(rows.length, ROWS_MIN), ROWS_MAX)
+  // Менше рядків таблиця займає сама.
+  const lines = rows.length === 0 ? ROWS_EMPTY : ROWS_MAX
   return createElement(
     "div",
     { "data-movements": `${register.kind}.${register.name}` },
