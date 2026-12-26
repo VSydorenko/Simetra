@@ -549,3 +549,45 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     expect(numeric({ type: "String" })).toBe(false)
   })
 })
+
+describe("FieldEditor — String із переносом рядка", () => {
+  const STRING = attr({ type: "String", maxLength: 40 })
+  const put = (field: Element, value: string) =>
+    fireEvent.change(field, { target: { value } })
+
+  it("стерті всі переноси чи весь текст: те саме поле з фокусом; скасоване вертає початкове", () => {
+    const o = held(STRING, "one\r\ntwo\r\n")
+    const field = o.input
+    expect(field.tagName).toBe("TEXTAREA")
+    field.focus()
+    put(field, "onetwo")
+    expect(o.onChange).toHaveBeenLastCalledWith("onetwo")
+    put(field, "")
+    expect(o.onChange).toHaveBeenLastCalledWith(null)
+    expect(field.isConnected).toBe(true)
+    expect(document.activeElement).toBe(field)
+    put(field, "one\ntwo\n")
+    expect(o.onChange).toHaveBeenLastCalledWith("one\r\ntwo\r\n")
+  })
+
+  it("новий перенос — як решта в тексті, а в тексті без жодного — \\n", () => {
+    const o = held(STRING, "one\r\ntwo")
+    put(o.input, "one\nnew\ntwo")
+    expect(o.onChange).toHaveBeenLastCalledWith("one\r\nnew\r\ntwo")
+    const long = held(attr({ type: "Text" }), "one")
+    put(long.input, "one\ntwo")
+    expect(long.onChange).toHaveBeenLastCalledWith("one\ntwo")
+  })
+
+  it("умова відбору лишається однорядковою", () => {
+    const { container } = render(
+      createElement(HostFieldEditor, {
+        attribute: STRING,
+        value: "one\ntwo",
+        onChange: vi.fn(),
+        condition: true,
+      })
+    )
+    expect(control(container)!.tagName).toBe("INPUT")
+  })
+})

@@ -1113,6 +1113,21 @@ const pressEnter = (init: KeyboardEventInit = {}) =>
 const said = (o: Opened) => o.c.querySelector("[data-said]")
 
 describe("таблиця рядків — клавіатура", () => {
+  it("текст із переносом у клітинці: Enter лишається йому, перенос доходить до сервера", async () => {
+    const o = await open()
+    type(o, "title", "first")
+    await fill([{ qty: 1, comment: "one\r\ntwo" }])
+    const field = o.at(0, "comment")
+    expect(field.tagName).toBe("TEXTAREA")
+    act(() => field.focus())
+    await pressEnter()
+    expect(o.rows()).toHaveLength(1)
+    expect(document.activeElement).toBe(field)
+    o.enter(0, "comment", "one!\ntwo")
+    await save(o)
+    expect(o.server.lines()).toMatchObject([{ comment: "one!\r\ntwo" }])
+  })
+
   it("весь шлях без миші: шапка, три рядки, перестановка, видалення, збереження", async () => {
     const o = await open()
     const write = (value: string) =>

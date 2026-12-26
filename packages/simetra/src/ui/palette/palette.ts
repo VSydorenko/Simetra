@@ -159,7 +159,7 @@ function OpenPalette(
   )
   const recordsGroup: PaletteGroup = {
     id: "records",
-    title: message("palette.records"),
+    title: message(text === "" ? "frame.recent" : "palette.records"),
     lines: text === "" ? named(recent, text) : records,
   }
   const sections = groups.map((group) => ({

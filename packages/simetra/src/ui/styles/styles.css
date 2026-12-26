@@ -2553,6 +2553,17 @@
       }
     }
 
+    /*
+     * Перенос у звичайному рядку: таблиця рівна до першого фокуса. Не `:focus`:
+     * згортання з'їдало б натиск кнопки під клітинкою.
+     */
+    .simetra-card__table--entry
+      .simetra-card__value
+      .simetra-input--multiline[data-in-row] {
+      height: var(--spacing-cell);
+      overflow: hidden;
+    }
+
     .simetra-card__table--entry .simetra-switch {
       margin-inline-start: calc(var(--spacing) * 2.5 + 1px);
     }
@@ -3354,19 +3365,28 @@
     outline-offset: var(--outline-focus-offset);
   }
 
+  /* Місця бракує — коротшає підказка, а клавіші лишаються цілими */
+  .simetra-frame-search > :is(svg, .simetra-frame-search__key) {
+    flex: none;
+  }
+
   .simetra-frame-search__text {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
     text-align: start;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .simetra-frame-search__key {
-    padding: 0 calc(var(--spacing) * 1.5);
+    white-space: nowrap;
+    padding: 0 calc(var(--spacing) * 1.25);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-xs);
     background: var(--color-surface);
     font-family: var(--font-mono);
-    font-size: var(--text-xs);
+    font-size: var(--text-2xs);
   }
 
   /* Без пошуку край займає «Створити» */
