@@ -13,6 +13,21 @@
   "ownership": ["owner"],
   "attributes": [
     {
+      "id": "bda63294-385a-4f49-85ff-abfb1a778952",
+      "name": "status",
+      "physicalName": "status",
+      "title": {
+        "uk": "Стан",
+        "en": "Status"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Enumeration",
+        "name": "ClientStatus"
+      },
+      "defaultValue": "Active"
+    },
+    {
       "id": "2762a523-c604-4bbd-9971-bc6cc3cda241",
       "name": "country",
       "physicalName": "country_id",
@@ -103,6 +118,10 @@
             },
             {
               "type": "field",
+              "attribute": "status"
+            },
+            {
+              "type": "field",
               "attribute": "country"
             },
             {
@@ -145,7 +164,7 @@
       ]
     },
     "list": {
-      "columns": ["description", "country"],
+      "columns": ["description", "status", "country"],
       "sort": [
         {
           "attribute": "description",
