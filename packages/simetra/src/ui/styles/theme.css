@@ -213,6 +213,10 @@
     --spacing-row-narrow: 59px;
     --spacing-panel: calc(var(--spacing-control-md) + 14px);
     --spacing-table-head: 34px;
+    /* Найбільша висота області рядків: поза карткою — без межі, у картці — частина
+       екрана, щоб лишилось місце, за яке гортають сторінку */
+    --spacing-area-max: 9999px;
+    --spacing-area-card: 60dvh;
     --spacing-table-row: 36px;
     /* Клітинка введення: разом із лінією під рядком — висота контрола */
     --spacing-cell: calc(var(--spacing-control-lg) - 1px);

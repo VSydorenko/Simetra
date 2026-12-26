@@ -17,6 +17,7 @@ import {
   createFakeSource,
   type FakeSource,
 } from "../../../data/store/testing/fake-source"
+import { serverEvents } from "../../../data/store/testing/server-events"
 import {
   createTestRuntime,
   testCatalog,
@@ -196,6 +197,7 @@ async function opened(
     fake,
     calls,
     holder,
+    events: serverEvents(runtime),
     onClose,
     input,
     type: (value: string) =>
@@ -283,6 +285,12 @@ describe("the records", () => {
     expect(o.asked()).toEqual([
       Array.from({ length: 12 }, (_, i) => ref(i + 1)),
     ])
+    // Стільки, скільки показуємо, із запасом, а не сторінка списку.
+    expect(
+      o.fake.log.flatMap(({ query }) =>
+        query !== undefined && "limit" in query ? [query.limit] : []
+      )
+    ).toEqual(Array.from({ length: 12 }, () => 5))
     expect(o.lines("records")).toEqual(
       Array.from({ length: 12 }, (_, i) => `Vector ${i + 1}`)
     )
@@ -302,6 +310,36 @@ describe("the records", () => {
     expect(o.lines("records")).toEqual([])
     expect(o.status()).toContain("also searches inside the name")
     expect(o.lines("lists")).toHaveLength(1)
+  })
+
+  it("an object that was asked has more than was read: the rest is named, and «nothing» is not said", async () => {
+    const o = await opened(1)
+    for (let k = 10; k < 16; k++)
+      o.fake.insert(ref(1), {
+        ref: idOf(100 + k),
+        ...{ org: S, title: `Zeta ${k}`, code: "", notes: "" },
+      })
+    o.type("zeta")
+    await pause()
+    expect(o.lines("records")).toHaveLength(3)
+    // Прочитані п'ять переїхали в чужий скоуп: суддя відсіює всі.
+    for (let k = 10; k < 15; k++)
+      await act(async () => {
+        const change = o.events.foreignChange(ref(1), idOf(100 + k), { org: T })
+        await vi.advanceTimersByTimeAsync(500)
+        await change
+      })
+    expect(o.lines("records")).toEqual([])
+    expect(o.status()).toBe("Look for the rest in their own lists")
+  })
+
+  it("no match in the first twelve objects of thirteen: both are said", async () => {
+    const o = await opened(13)
+    o.type("zzz")
+    await pause()
+    expect(o.status()).toBe(
+      "Nothing starts with this. The list also searches inside the name. Look for the rest in their own lists"
+    )
   })
 
   it("an object without the right to read: no request, no line of its list", async () => {

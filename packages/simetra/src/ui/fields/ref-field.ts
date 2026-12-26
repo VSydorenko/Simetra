@@ -40,6 +40,9 @@ import {
 /** Пауза в наборі, після якої текст іде в умову запиту. */
 export const TYPING_PAUSE_MS = 250
 
+/** Скільки збігів показує перелік: далі людина уточнює текст, а не гортає. */
+const MATCHES_MAX = 20
+
 export interface RefFieldProps extends FieldControl {
   attribute: CatalogEntryAttribute
   value: unknown
@@ -311,6 +314,8 @@ function Found({
     where,
     orderBy,
     residency: "window",
+    // На один більше за показані: край вигляду тоді каже, чи є ще збіги.
+    pageSize: MATCHES_MAX + 1,
   })
   // Тексту, якого база не зберігає, не шлемо: вигляд лишається чинним.
   const next = judged.state === "query" ? text : sent
@@ -328,20 +333,26 @@ function Found({
   const offerable = refRowTest(attribute, entry, rowScope, record)
   // Місце пункту — місце рядка у вигляді, разом із відсіяними: підсвітка
   // тримає місце, тож зсув віддав би її й `Enter` іншому рядку.
-  const places = judged.state === "query" && !sending ? result.rows : []
+  // До відсіву: місця збігів і дій від нього не залежать.
+  const places =
+    judged.state === "query" && !sending
+      ? result.rows.slice(0, MATCHES_MAX)
+      : []
   const rows = places.flatMap((row, index) =>
     offerable(row) ? [{ row, index }] : []
   )
 
+  // Прочитане могло відсіятися все: «нічого немає» тоді було б неправдою.
+  const isPart = result.status === "ready" && result.atEnd === false
+  const part = actions ? "ref.partOrPick" : "ref.part"
   let said: MessageKey | undefined
   if (result.status === "purged") said = "state.purged"
   else if (judged.state === "noMatches") said = "ref.noMatches"
   else if (sending) said = "state.loading"
   else if (result.status === "error") said = "ref.failed"
-  else if (rows.length > 0) said = undefined
+  else if (rows.length > 0) said = isPart ? part : undefined
   else if (result.status !== "ready") said = "state.loading"
-  // Сервер ріже сторінку лише до непорожнього префікса: порожня — це все.
-  else said = "ref.noMatches"
+  else said = isPart ? part : "ref.noMatches"
 
   const failed = said === "ref.failed"
   const refresh = result.refresh

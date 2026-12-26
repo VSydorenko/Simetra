@@ -170,6 +170,8 @@ import {
   type HeldRun,
   type Profile,
   leanStep,
+  pageSizeOf,
+  WINDOW_PAGE,
   fail,
   flush,
   id,
@@ -197,8 +199,7 @@ export const LIMITS = {
   horizonBuckets: 16,
   viewsMax: 8,
   fullPageSize: 3,
-  // Сторінка вікна у два рядки: п'ять задач дають кілька сторінок.
-  windowPage: 2,
+  windowPage: WINDOW_PAGE,
   get revalidateIntervalMs() {
     return runInterval
   },
@@ -2771,7 +2772,7 @@ export async function runModelOn(
       // `loadAfter`/`loadBefore`; читання старого ланцюжка позначок не лишає,
       // тож його пізня відповідь росту не виправдовує): ріст лише з краю.
       const grew = (old: readonly Key[]) =>
-        grewAtEdge(old, a.keys, b.paging, LIMITS.windowPage)
+        grewAtEdge(old, a.keys, b.paging, pageSizeOf(SPECS[v]!))
       if (grew(b.keys)) return
       // Сума двох дозволених причин одного кроку: сторінка в польоті лягла, а
       // `purge` чи прохід знімка прав прибрав ключі (відповідь сторінки
@@ -5501,8 +5502,7 @@ export async function runModelOn(
           fail(where, `${spec.object}/${k}: on the server, view shows none`)
       }
       if (spec.kind === "window") {
-        // Після `refresh` вікно — перша сторінка серверного порядку серед
-        // рядків, що проходять фільтр.
+        // Після `refresh` — перша сторінка сервера серед рядків фільтра.
         const entry = fake.index.byRef.get(TASK)!
         const compare = compareRows(
           spec.orderBy ?? [],
@@ -5519,7 +5519,7 @@ export async function runModelOn(
               : [row.values]
           })
           .sort(compare)
-          .slice(0, LIMITS.windowPage)
+          .slice(0, pageSizeOf(spec))
           .map((values) => values.ref as Key)
         const shown = snap.rows.map((r) => r.key)
         // Уся перша сторінка сервера показана, у порядку сервера.

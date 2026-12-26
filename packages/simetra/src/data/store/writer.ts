@@ -968,14 +968,7 @@ async function readWindowAgain(
       ? start.pages
       : [{ keys: [], lower: { kind: "start" }, generation: 0 }]
   const [answers, held] = await Promise.all([
-    rereadPages(
-      ctx.source,
-      form,
-      pages,
-      listKnown(s),
-      token,
-      ctx.limits.windowPage
-    ),
+    rereadPages(ctx.source, form, pages, listKnown(s), token, form.pageSize),
     readHeldTargets(ctx, s, keysOfPages(start.pages)),
   ])
   if (answers === undefined) return () => {}
