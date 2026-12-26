@@ -1949,6 +1949,15 @@
     text-align: end;
   }
 
+  /* Без рядків межу з низом уже дає шапка: друга лінія стояла б поруч */
+  .simetra-card__table-box:has(> .simetra-card__table > tbody:empty) {
+    padding-bottom: 0;
+
+    + .simetra-card__table-foot {
+      border-top: 0;
+    }
+  }
+
   /* Рядки, які вводять; вигляд за шириною картки — нижче, у її контейнері */
   .simetra-card__table--entry .simetra-card__value {
     min-width: calc(var(--spacing) * 32);
@@ -2066,16 +2075,6 @@
       position: absolute;
       overflow: hidden;
       clip-path: inset(50%);
-    }
-
-    /* Шапку сховано: без рядків від таблиці лишалась би сама смужка */
-    .simetra-card__table-box:has(> .simetra-card__table--entry > tbody:empty) {
-      padding: 0;
-    }
-
-    .simetra-card__table-box:has(> .simetra-card__table--entry > tbody:empty)
-      + .simetra-card__table-foot {
-      border-top: 0;
     }
 
     .simetra-card__table--entry > tbody > tr {
