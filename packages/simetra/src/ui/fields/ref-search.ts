@@ -117,7 +117,7 @@ function scopeCondition(
 }
 
 /** Умови `choice`: ціль відповідає полям запису, який правлять. */
-const choiceConditions = (
+const matchConditions = (
   attribute: CatalogEntryAttribute,
   record: EditedRecord
 ): TargetCondition[] =>
@@ -179,7 +179,7 @@ export function narrowing(
   }
   if (record !== undefined) {
     conditions.push(
-      ...choiceConditions(attribute, record),
+      ...matchConditions(attribute, record),
       ...hierarchyConditions(attribute, target, record)
     )
   }
