@@ -105,6 +105,28 @@ export declare namespace Catalogs {
     updatedAt: string
   }
 
+  /** Contracts */
+  export interface Contract {
+    /** Reference */
+    ref: string
+    /** Code */
+    code: string | null
+    /** Description */
+    description: string
+    /** Deletion mark */
+    deletionMark: boolean
+    /** Owner */
+    owner: string | null
+    /** Predefined name */
+    predefinedName: string | null
+    /** Version */
+    version: number
+    /** Created at */
+    createdAt: string
+    /** Updated at */
+    updatedAt: string
+  }
+
   /** Countries */
   export interface Country {
     /** Reference */
@@ -303,6 +325,8 @@ export declare namespace Documents {
     updatedAt: string
     /** Client */
     client: string | null
+    /** Contract */
+    contract: string | null
     /** Comment */
     comment: string | null
     tabularSections: {

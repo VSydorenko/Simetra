@@ -15,8 +15,8 @@ import { numberMatch } from "./number-match"
 
 /*
  * Правила швидкого вибору посилання (спека моделі інтерфейсу §5.10): чисті
- * функції без React. Запит цілі й суддя рядка беруть скоуп і позначку з одного
- * місця (`narrowing`), тож суддя не розходиться із запитом.
+ * функції без React. Запит цілі й суддя рядка беруть усі умови, крім тексту, з
+ * одного місця (`narrowing`), тож суддя не розходиться із запитом.
  */
 
 /** The scope of an edited row: the name of its scope kind and the root key. */
@@ -43,6 +43,16 @@ export function rowScopeOf(
   // Скоуп кореня — він сам: робочі значення ключа не змінюють.
   const value = field === entry.keyName ? key : values[field]
   return typeof value === "string" && value !== "" ? { kind, value } : undefined
+}
+
+/** The record a reference field fills, with the values being entered. */
+export interface EditedRecord {
+  /** The key of the record; absent for a new record and for a line. */
+  readonly key?: string | undefined
+  /** The working values: of the record, or of the line the field stands in. */
+  readonly values: Readonly<Record<string, unknown>>
+  /** For a line: the working values of the header of its record. */
+  readonly header?: Readonly<Record<string, unknown>> | undefined
 }
 
 const presentationOf = (
@@ -82,9 +92,10 @@ export type RefQuery =
   | { readonly state: "unknownScope" }
   | { readonly state: "noMatches" }
 
-type Equality = {
+/** A condition on a row of the target that does not depend on the typed text. */
+export interface TargetCondition {
   readonly attribute: string
-  readonly op: "eq"
+  readonly op: "eq" | "ne"
   readonly value: string | boolean
 }
 
@@ -93,7 +104,7 @@ function scopeCondition(
   attribute: CatalogEntryAttribute,
   target: CatalogEntry,
   rowScope: RowScope | null | undefined
-): Equality | "free" | "unknown" {
+): TargetCondition | "free" | "unknown" {
   if (target.scopeKindId === undefined) return "free"
   if (attribute.ref?.crossScope === true) return "free"
   if (rowScope === null) return "free"
@@ -105,21 +116,72 @@ function scopeCondition(
   return scopeKeyCondition(target, rowScope.value) ?? "unknown"
 }
 
+/** Умови `choice`: ціль відповідає полям запису, який правлять. */
+const matchConditions = (
+  attribute: CatalogEntryAttribute,
+  record: EditedRecord
+): TargetCondition[] =>
+  (attribute.choice ?? []).flatMap(({ attribute: name, from, header }) => {
+    // Де стоїть `from`, вирішив компілятор: порожнє в рядку шапкою не міняємо.
+    const value = (header === true ? record.header : record.values)?.[from]
+    // Порожнє, непрочитане й невідоме (`isUnknownValue`) не звужує: перелік
+    // «лише без клієнта» людина прийняла б за «нічого немає».
+    return typeof value === "string" && value !== ""
+      ? [{ attribute: name, op: "eq" as const, value }]
+      : []
+  })
+
 /**
- * Умови цілі, що не залежать від тексту: скоуп і позначка; `undefined` —
- * звузити скоупом треба, а нічим.
+ * Умови ієрархії: групу не вибирають там, де чекають елемент, а батьком є
+ * лише група, де групи є, і ніколи — сам запис. Нащадків судить сервер.
  */
-function narrowing(
+function hierarchyConditions(
   attribute: CatalogEntryAttribute,
   target: CatalogEntry,
-  rowScope: RowScope | null | undefined
-): Equality[] | undefined {
+  record: EditedRecord
+): TargetCondition[] {
+  const parent = standardAttribute(target, "parent")
+  const isParent = parent !== undefined && parent.id === attribute.id
+  const folder = standardAttribute(target, "isFolder")
+  const conditions: TargetCondition[] = []
+  if (folder !== undefined) {
+    conditions.push({ attribute: folder.name, op: "eq", value: isParent })
+  }
+  if (isParent && record.key !== undefined) {
+    conditions.push({
+      attribute: target.keyName,
+      op: "ne",
+      value: record.key,
+    })
+  }
+  return conditions
+}
+
+/**
+ * The conditions a row of `target` must meet to be offered for `attribute`,
+ * whatever the typed text: the scope, the deletion mark and, when the field
+ * fills a `record`, its `choice` and the folder rule. `undefined` — only that
+ * the target must be narrowed by a scope that is not known. Without `record`
+ * (a condition of a list) the last two do not apply: a filter may name any row.
+ */
+export function narrowing(
+  attribute: CatalogEntryAttribute,
+  target: CatalogEntry,
+  rowScope: RowScope | null | undefined,
+  record?: EditedRecord
+): TargetCondition[] | undefined {
   const scope = scopeCondition(attribute, target, rowScope)
   if (scope === "unknown") return undefined
   const conditions = scope === "free" ? [] : [scope]
   const mark = standardAttribute(target, "deletionMark")
   if (mark !== undefined) {
     conditions.push({ attribute: mark.name, op: "eq", value: false })
+  }
+  if (record !== undefined) {
+    conditions.push(
+      ...matchConditions(attribute, record),
+      ...hierarchyConditions(attribute, target, record)
+    )
   }
   return conditions
 }
@@ -164,11 +226,12 @@ export function refQuery(
   attribute: CatalogEntryAttribute,
   target: CatalogEntry,
   rowScope: RowScope | null | undefined,
-  text: string
+  text: string,
+  record?: EditedRecord
 ): RefQuery {
   const shown = presentationOf(target)
   if (shown === undefined) return { state: "noMatches" }
-  const narrowed = narrowing(attribute, target, rowScope)
+  const narrowed = narrowing(attribute, target, rowScope, record)
   if (narrowed === undefined) return { state: "unknownScope" }
   const conditions: Filter[] = [...narrowed]
   if (text !== "") {
@@ -196,19 +259,23 @@ export function refQuery(
 
 /**
  * Whether a row of the target may be offered: it has values, and they still
- * meet the scope and the deletion mark of its {@link refQuery}. The text is
- * judged by the server only. The field asks it for every row of every
+ * meet the {@link narrowing} of its {@link refQuery}. The text is judged by the
+ * server only. The field asks it for every row of every
  * snapshot: a view keeps a row that left its filter in place.
  */
 export function refRowTest(
   attribute: CatalogEntryAttribute,
   target: CatalogEntry,
-  rowScope: RowScope | null | undefined
+  rowScope: RowScope | null | undefined,
+  record?: EditedRecord
 ): (row: RowView) => boolean {
-  const narrowed = narrowing(attribute, target, rowScope)
+  const narrowed = narrowing(attribute, target, rowScope, record)
   return (row) =>
     narrowed !== undefined &&
     row.state !== "hidden" &&
     row.state !== "removed" &&
-    narrowed.every((c) => row.values[c.attribute] === c.value)
+    narrowed.every(
+      ({ attribute: name, op, value }) =>
+        (row.values[name] === value) === (op === "eq")
+    )
 }

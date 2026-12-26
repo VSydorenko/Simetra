@@ -44,6 +44,7 @@ import {
   type RolePublishedRead,
   type StandardColumnDef,
   type StandardTabularSectionDef,
+  choiceReferences,
   customActionReferences,
   numeratorReferences,
   accessDimensionReferences,
@@ -849,6 +850,7 @@ export const catalogKind: KindDefinition = {
   elementReferences: (obj) => [
     ...presentationElementReferences(obj),
     ...customActionReferences(obj as Catalog),
+    ...choiceReferences(obj as Catalog),
     ...(roleOf(obj).ownership === undefined
       ? ownershipReferences(obj as Catalog, standardColumns(obj, undefined))
       : roleOwnershipReferences(roleOf(obj).ownership!)),

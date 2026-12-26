@@ -1,5 +1,6 @@
 import {
   Book,
+  FileText,
   Globe,
   Package,
   PackageMinus,
@@ -9,7 +10,7 @@ import {
 import type { FrameOptions } from "simetra/shell"
 import type { InterfaceCodeNames } from "../generated/interface-names"
 
-// Усе, що шаблон знає про демо-об'єкти (`Client`, `Country`, приклад «Склад»)
+// Усе, що шаблон знає про демо-об'єкти (`Client`, `Contract`, `Country`, приклад «Склад»)
 // поза `server/object-modules.ts`. Код хоста читає лише ці два файли;
 // `scripts/strip-demo.mjs` замінює їх порожньою формою разом із видаленням
 // демо-метаданих, маршрутів і seed.
@@ -28,6 +29,7 @@ export const FRAME: FrameOptions<InterfaceCodeNames> = {
   menu: "Main",
   icons: {
     book: Book,
+    "file-text": FileText,
     globe: Globe,
     package: Package,
     "package-minus": PackageMinus,

@@ -215,9 +215,12 @@ function candidates(files: ReadonlyMap<string, string>): Candidate[] {
           )
           return
         }
-        // `from` поля звіту: ключ і значення — імена на одному pointer, тож
-        // значення — токен на весь рядок.
-        if (path.at(-2) === "from" && path.at(-4) === "fields") {
+        // `from` поля звіту й `choice` реквізиту: ключ і значення — імена на
+        // одному pointer, тож значення — токен на весь рядок.
+        if (
+          (path.at(-2) === "from" && path.at(-4) === "fields") ||
+          (path.at(-2) === "choice" && path.at(-4) === "attributes")
+        ) {
           found.push(
             { file, pointer: toPointer(path), name: String(key), form: "key" },
             {

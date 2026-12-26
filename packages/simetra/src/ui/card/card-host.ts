@@ -37,6 +37,7 @@ import {
   refInclude,
   requiredFor,
   rowScopeOf,
+  useLineTargets,
   type FieldColumn,
   type RowScope,
 } from "../fields"
@@ -88,12 +89,7 @@ import {
   useRecordName,
   useSingularTitle,
 } from "./record-heading"
-import {
-  SectionBox,
-  SectionTable,
-  ReadLine,
-  useLineTargets,
-} from "./section-frame"
+import { SectionBox, SectionTable, ReadLine } from "./section-frame"
 import {
   PostingNote,
   canBePosted,
@@ -182,6 +178,8 @@ const hasEditor = (
 
 function Field(props: {
   object: string
+  /** The key of the record; none — a new one. */
+  id: string | undefined
   column: FieldColumn
   /** The row under the draft; a new record has none until it is read. */
   shown: ShownRow | undefined
@@ -246,6 +244,7 @@ function Field(props: {
                   attribute,
                   value,
                   rowScope,
+                  record: { key: props.id, values: draft.values },
                   target,
                   onChange: (next, codec) => onInput(name, next, codec),
                 })
@@ -1312,6 +1311,7 @@ export function CardScreen(props: {
             createElement(Field, {
               key: name,
               object,
+              id,
               column: columnOf(name),
               shown,
               card,
@@ -1348,6 +1348,7 @@ export function CardScreen(props: {
                         }),
                   refusalLead: refusalLead(lines.error, draft),
                   rowScope,
+                  header: draft.values,
                   change,
                 }),
                 lines.server === undefined

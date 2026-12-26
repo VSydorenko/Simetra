@@ -15,7 +15,7 @@ import type {
   MessageKey,
   ServerLines,
 } from "simetra/ui/model"
-import { RefView, namedColumns, type RowScope } from "../fields"
+import { RefView, namedColumns, useLineTargets, type RowScope } from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { lineMarks } from "./line-marks"
@@ -24,7 +24,6 @@ import {
   SectionBox,
   SectionTable,
   useColumnTitles,
-  useLineTargets,
 } from "./section-frame"
 
 /*

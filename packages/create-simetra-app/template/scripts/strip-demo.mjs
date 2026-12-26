@@ -1,4 +1,4 @@
-// Прибирає демо-об'єкти `Client`, `Country`, `ClientFile` і приклад «Склад» із копії шаблону: метадані,
+// Прибирає демо-об'єкти `Client`, `Contract`, `Country`, `ClientFile` і приклад «Склад» із копії шаблону: метадані,
 // маршрути, seed і розділ `seed` у `package.json`. Код хоста демо не знає —
 // його читають лише `src/demo-config.ts` і `src/server/object-modules.ts`, які
 // скрипт замінює порожньою формою.
@@ -15,6 +15,7 @@ import config from "../simetra.config.ts"
 
 const DEMO_PATHS = [
   "metadata/catalogs/Client",
+  "metadata/catalogs/Contract",
   "metadata/catalogs/Country",
   "metadata/catalogs/ClientFile",
   "metadata/catalogs/Product",
@@ -30,6 +31,7 @@ const DEMO_PATHS = [
   "metadata/roles/ClientReader",
   "metadata/roles/Administrator",
   "src/routes/clients",
+  "src/routes/contracts",
   "src/routes/countries",
   "src/routes/products",
   "src/routes/goods-receipts",

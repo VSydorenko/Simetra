@@ -2,6 +2,7 @@ import {
   CAST_TYPES,
   KIND_REGISTRY,
   PLATFORM_VERSION,
+  choiceConditions,
   effectiveMaxBytes,
   effectiveSaveMode,
   isObjectTable,
@@ -1269,7 +1270,10 @@ function attributes(
     insert: ReadonlySet<string>
     update: ReadonlySet<string>
     references: readonly CommandReference[]
-    /** Шапка, а не ТЧ: лише в шапці реквізит буває лінивим. */
+    /**
+     * Шапка, а не ТЧ чи регістр: лише в шапці реквізит буває лінивим, а
+     * стандартне посилання — `Ref`.
+     */
     header: boolean
     /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
     requiredOnPost: ReadonlySet<string>
@@ -1285,6 +1289,10 @@ function attributes(
   facts: Facts
 ): RuntimeAttribute[] {
   const copies = facts.model.copyColumns.get(`${table.schema}.${table.name}`)
+  // Оголошені реквізити рядка: за ними `choice` розрізняє рядок і шапку.
+  const row = keys.header
+    ? undefined
+    : new Set(fields.flatMap((f) => f.element?.name ?? []))
   return fields.map((field): RuntimeAttribute => {
     // У пари значення несе колонка `_id`; `_type` — дискримінатор цілі.
     const column = must(
@@ -1341,20 +1349,26 @@ function attributes(
     const declared = field.standard?.defaultValue ?? field.element?.defaultValue
     const defaultValue =
       typeof declared === "object" && "fill" in declared ? undefined : declared
+    // Стандартне посилання шапки реєстр описує типом ключа (`UUID`) і фактом
+    // `ref`: без цілі в каталозі екран показав би ключ і не дав би її вибрати.
+    // Рядок ТЧ і регістр лишаються як є, тому — лише `header`.
+    const standardRef = keys.header && field.standard?.ref !== undefined
     const ref =
-      value?.type === "Ref" &&
+      (value?.type === "Ref" || standardRef) &&
       enumValues === undefined &&
-      value.array !== true &&
+      value?.array !== true &&
       field.columns.length === 1
-        ? refOf(table, column.name, value.crossScope, facts)
+        ? refOf(table, column.name, value?.crossScope, facts)
         : undefined
+    const choice = choiceConditions(field.element?.choice, row)
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
       column: column.name,
       pgType: column.type,
       castType: castTypeOf(column.type),
-      type: value?.type ?? "Raw",
+      // Без FK (`refOf` цілі не знайшов) стандартне посилання лишається `UUID`.
+      type: standardRef && ref !== undefined ? "Ref" : (value?.type ?? "Raw"),
       ...(value?.array === true ? { array: true as const } : {}),
       // Обов'язковість — лише для того, що команда сама вставляє: решту
       // заповнює база чи платформа.
@@ -1398,6 +1412,7 @@ function attributes(
         ? { pair: pairOf(field.columns[0], keys.references, facts) }
         : {}),
       ...(ref === undefined ? {} : { ref }),
+      ...(choice.length === 0 ? {} : { choice }),
       ...(lazy ? { load: "lazy" as const } : {}),
       ...(maxBytes === undefined ? {} : { maxBytes }),
       ...(defaultValue === undefined ? {} : { defaultValue }),
