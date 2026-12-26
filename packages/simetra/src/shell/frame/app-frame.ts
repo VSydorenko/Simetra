@@ -24,7 +24,8 @@ export interface AppFrameProps extends Pick<
  * place of the page, below `DataRuntimeProvider`, `NavigationProvider` and
  * `SelectedScopeProvider`. The menu and the bar are there while the holder has
  * a data runtime and no route on the screen has `staticData.simetraFrame:
- * false`; the page keeps its state when they come or go.
+ * false`; the page keeps its state when they come or go. The place of the page
+ * is the `<main>` of the document: a page inside renders none of its own.
  */
 export function AppFrame(props: AppFrameProps): ReactElement {
   const { frame, user, onSignOut, notice, children } = props
@@ -64,8 +65,9 @@ export function AppFrame(props: AppFrameProps): ReactElement {
             onMenu: () => setOpen((now) => !now),
           })
         : null,
+      // Той самий тип завжди: інший перемонтував би сторінку
       createElement(
-        "div",
+        "main",
         { className: framed ? "simetra-frame__page" : undefined },
         children
       )

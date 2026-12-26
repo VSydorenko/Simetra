@@ -10,7 +10,7 @@ function Home() {
   // Без рантайму даних немає ні рамки, ні розділів
   const signedIn = useDataRuntime() !== undefined
   return (
-    <main className={signedIn ? "app-home" : "app-page"}>
+    <div className={signedIn ? "app-home" : "app-page"}>
       <PageTitle />
       {signedIn ? (
         <>
@@ -22,7 +22,7 @@ function Home() {
       ) : (
         <Link to="/login">{texts.signIn}</Link>
       )}
-    </main>
+    </div>
   )
 }
 

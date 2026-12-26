@@ -2305,6 +2305,14 @@
     text-overflow: ellipsis;
   }
 
+  /* Розділ чи список над місцем: у вузькій смузі стискається першим */
+  .simetra-frame-bar__above {
+    flex-shrink: 1000;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .simetra-frame-bar__list {
     border-radius: var(--radius-xs);
     color: inherit;
@@ -2413,6 +2421,12 @@
       z-index: 3;
       display: block;
       background: var(--color-overlay);
+    }
+
+    /* Над тлом відкритого меню (воно раніше в розмітці), під самим меню */
+    .simetra-frame [data-frame-notice] {
+      position: relative;
+      z-index: 3;
     }
 
     .simetra-frame-menu .simetra-frame-item,

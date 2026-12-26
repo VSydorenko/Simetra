@@ -17,11 +17,11 @@ export function EntryPage({
   children: ReactNode
 }) {
   return (
-    <main data-region={region} className="app-entry">
+    <div data-region={region} className="app-entry">
       <h1>
         <ApplicationName />
       </h1>
       {children}
-    </main>
+    </div>
   )
 }

@@ -197,3 +197,41 @@ for (const viewport of [DESKTOP, PHONE])
       await context.close()
     }
   })
+
+test("at 390 px a long title does not widen the page, and the application notice stays over the scrim", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await opened(app, browser, "/clients/new", PHONE)
+  try {
+    const place = page.locator('[data-region=frame-bar] [data-place="list"]')
+    // Назви прикладу короткі, тож довгу ставимо самі
+    await place.evaluate((node) => {
+      node.textContent =
+        "Requests for reimbursement of travel expenses of employees"
+    })
+    expect(await sideways(page)).toBe(0)
+    // Місце, де людина зараз, стискається останнім
+    const here = page.locator(
+      "[data-region=frame-bar] .simetra-frame-bar__here"
+    )
+    expect(
+      await here.evaluate((node) => node.scrollWidth - node.clientWidth)
+    ).toBe(0)
+
+    await page.locator("[data-frame-notice]").evaluate((node) => {
+      node.innerHTML =
+        '<div style="text-align:end"><button id="probe">Reload</button></div>'
+      node
+        .querySelector("button")!
+        .addEventListener("click", () => node.setAttribute("data-pressed", ""))
+    })
+    await openMenu(page)
+    await page.locator("#probe").click()
+    await expect(page.locator("[data-frame-notice][data-pressed]")).toHaveCount(
+      1
+    )
+  } finally {
+    await context.close()
+  }
+})

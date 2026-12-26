@@ -265,7 +265,7 @@ function UserRow(props: Pick<FrameMenuProps, "user" | "onSignOut">) {
       },
       message("action.signOut")
     ),
-    // Регіон стоїть завжди: так диктор каже зміну тексту, а не вставлений вузол.
+    // Вузол стоїть завжди, порожній не показано: диктор каже текст, щойно той з'явиться.
     createElement(
       "div",
       {

@@ -128,6 +128,20 @@ describe("NavigationAdapter.leave", () => {
     expect(o.proceed).toHaveBeenCalledTimes(1)
   })
 
+  it("both save; the first one is saved and edited again before the second one: the first one asks", async () => {
+    const o = await screens("a", "b")
+    o.risk("a", "saving")
+    o.risk("b", "saving")
+    o.leave()
+    o.risk("a", "nothing")
+    o.risk("a", "unsaved")
+    o.risk("b", "nothing")
+    expect(o.asking()).toEqual(["a"])
+    expect(o.proceed).not.toHaveBeenCalled()
+    o.press("a", "leave")
+    expect(o.proceed).toHaveBeenCalledTimes(1)
+  })
+
   it("a guard that released the exit is not asked again: two edits need two answers, not a circle", async () => {
     const o = await screens("a", "b")
     o.risk("a", "unsaved")

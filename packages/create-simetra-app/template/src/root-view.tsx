@@ -46,10 +46,10 @@ export function RootError({ error }: ErrorComponentProps) {
 /** Невідома адреса: без нього роутер показує власне англійське «Not Found». */
 export function NotFound() {
   return (
-    <main className="app-page" data-simetra-not-found>
+    <div className="app-page" data-simetra-not-found>
       <PageTitle />
       <p>{texts.notFound}</p>
-    </main>
+    </div>
   )
 }
 

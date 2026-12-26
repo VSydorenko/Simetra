@@ -74,19 +74,32 @@ function PlaceText({ place }: { place: Place }): ReactElement | null {
       null,
       section === undefined
         ? null
-        : createElement(Fragment, null, section, slash),
+        : createElement(
+            Fragment,
+            null,
+            createElement(
+              "span",
+              { className: "simetra-frame-bar__above" },
+              section
+            ),
+            slash
+          ),
       here(object.title)
     )
   }
   const { to, open } = object
   const list =
     to === undefined || open === undefined
-      ? object.title
+      ? createElement(
+          "span",
+          { className: "simetra-frame-bar__above" },
+          object.title
+        )
       : createElement(
           FrameLink,
           {
             to,
-            className: "simetra-frame-bar__list",
+            className: "simetra-frame-bar__above simetra-frame-bar__list",
             "data-place": "list",
             onClick: (event: MouseEvent) => {
               // Новій вкладці — сама адреса списку, решті — список, як його
