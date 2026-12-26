@@ -187,14 +187,14 @@ const replace = (
 
 /**
  * Сесія 0 тримає `before` незакоміченим, сесія 1 виконує команду й чекає на
- * замок, тоді сесія 0 комітить. `table` — таблиця, на замку якої команда
- * мусить чекати.
+ * замок, тоді сесія 0 комітить. `lock` — таблиця, на замку якої команда
+ * мусить чекати, чи вид замка без таблиці.
  */
 async function behind(
   before: (client: pg.Client) => Promise<unknown>,
   user: string,
   write: WriteCall,
-  table?: string
+  lock?: string
 ): Promise<Outcome[]> {
   const [first, second] = sessions as [pg.Client, pg.Client]
   await first.query("BEGIN")
@@ -204,12 +204,12 @@ async function behind(
     pending = command(second, user, write)
     // Команда, що не чекає, теж кінець: про неї скаже вміст бази.
     await Promise.race([waitForLock(observer, pids[1]!), pending])
-    if (table !== undefined) {
+    if (lock !== undefined) {
       const { rows } = await observer.query(
-        "SELECT l.relation::regclass::text AS name FROM pg_locks l WHERE l.pid = $1 AND NOT l.granted",
+        "SELECT coalesce(l.relation::regclass::text, l.locktype) AS name FROM pg_locks l WHERE l.pid = $1 AND NOT l.granted",
         [pids[1]]
       )
-      expect(rows).toEqual([{ name: table }])
+      expect(rows).toEqual([{ name: lock }])
     }
     await first.query("COMMIT")
     return await pending
@@ -587,6 +587,30 @@ describe("record set kernel: concurrent sessions", () => {
         expect(await stored(period)).toEqual(["r1 1.00 null"])
       })
     )
+
+    // Замок набору стоїть між судом права й читанням: заміна чекає на ньому,
+    // поки право забирають, і порожній набір не означає «нічого видаляти».
+    it("the right is revoked while an empty replace waits for the set lock", () =>
+      restoring(async () => {
+        const { period } = newDay()
+        await seed(period, { region_id: ids.r1, price: 1 })
+        const outcomes = await behind(
+          async (client) => {
+            // Той самий набір без змін: замок узято, записів не торкнуто
+            const same = replace(period, [{ region_id: ids.r1, price: 1 }])
+            expect(await call(client, "w", same)).toBe("done")
+            // Права править власник, а не команда
+            await setLocalSetting(client, COMMAND_SETTING, "")
+            await setLocalSetting(client, SESSION_CLAIMS_SETTING, "")
+            await revoke([inRegion("write"), inRegion("read")])(client)
+          },
+          "wide",
+          replace(period, []),
+          "advisory"
+        )
+        expect(await stored(period)).toEqual(["r1 1.00 null"])
+        expect(outcomes).toEqual([NO_RIGHT])
+      }))
 
     // Недостачі тут немає: відмовляє сама політика `INSERT`.
     it("the right to insert is revoked: refused by the policy, once", () =>
