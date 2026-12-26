@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { createElement } from "react"
+import { createElement, useState } from "react"
 import type { RowView } from "simetra/data/react"
 import type { CatalogEntryAttribute } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -8,6 +8,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
+import { MessagesProvider } from "../../messages"
 import { FieldEditor, FieldView, HostFieldView } from "../field"
 
 afterEach(cleanup)
@@ -17,7 +18,7 @@ const attr = (overrides: Partial<CatalogEntryAttribute>) =>
 
 const ENUM = [
   { name: "Open", label: "open" },
-  { name: "Closed", label: "closed" },
+  { name: "Closed", label: "closed", title: { en: "Done" } },
 ]
 const PAIR = {
   typeColumn: "f_type",
@@ -47,17 +48,17 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
       "BigInt 2^53+1 без втрат",
       { type: "BigInt" },
       "9007199254740993",
-      "9007199254740993",
+      "9,007,199,254,740,993",
     ],
     ["Numeric без перетворення", NUMERIC, "10.50", "10.50"],
     ["Boolean так", { type: "Boolean" }, true, "Yes"],
     ["Boolean ні", { type: "Boolean" }, false, "No"],
     ["Date", { type: "Date" }, "2026-01-31", "2026-01-31"],
     [
-      "Ref на перерахування — мітка",
+      "Ref на перерахування — назва",
       { type: "Ref", enumValues: ENUM },
       "Closed",
-      "closed",
+      "Done",
     ],
     [
       "UUID",
@@ -81,6 +82,7 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     ["обов'язкове", { type: "Ref", enumValues: ENUM, required: true }],
     ["масив", { type: "Ref", enumValues: ENUM, array: true }],
     ["пара", { type: "Ref", pair: PAIR }],
+    ["дата з часом без провайдера", { type: "DateTime" }],
   ])("невідоме каталогу значення названо: %s", (_, overrides) => {
     expect(shown(attr(overrides), undefined, true)).toBe(
       "Unknown to this version, reload the page"
@@ -226,6 +228,76 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     })
   })
 
+  /** Правка браузера: виділене замінено, про що він попереджає подією. */
+  function replace(
+    input: HTMLInputElement,
+    from: number,
+    to: number,
+    by: string
+  ) {
+    input.setSelectionRange(from, to)
+    input.dispatchEvent(new InputEvent("beforeinput", { bubbles: true }))
+    const { value } = input
+    fireEvent.change(input, {
+      target: { value: value.slice(0, from) + by + value.slice(to) },
+    })
+  }
+
+  function numberField(locale: string, start: string) {
+    const seen: unknown[] = []
+    function Host() {
+      const [value, setValue] = useState<unknown>(start)
+      return createElement(
+        MessagesProvider,
+        { locale },
+        createElement(FieldEditor, {
+          attribute: attr(NUMERIC),
+          value,
+          onChange: (next: unknown) => {
+            seen.push(next)
+            setValue(next)
+          },
+        })
+      )
+    }
+    const { container } = render(createElement(Host))
+    return { seen, input: control(container)! }
+  }
+
+  it("поле числа показує запис мовою; правка прибирає його розряди, вихід — вертає", () => {
+    const { seen, input } = numberField("uk", "75000.00")
+    expect(input.value).toBe("75\u00a0000,00")
+    fireEvent.focus(input)
+    expect(input.value).toBe("75\u00a0000,00")
+    // Нуль після «75»: пробіл був від поля, а не від людини.
+    replace(input, 2, 2, "0")
+    expect(input.value).toBe("750000,00")
+    expect(seen).toEqual(["750000.00"])
+    fireEvent.blur(input)
+    expect(input.value).toBe("750\u00a0000,00")
+    expect(seen).toHaveLength(1)
+  })
+
+  // Так пише код і браузер, яким керує агент.
+  it("`focus()` і одразу `select()`: введене замінює число, а не стає перед ним", () => {
+    const { seen, input } = numberField("en", "5000.00")
+    act(() => {
+      input.focus()
+      input.select()
+    })
+    replace(input, input.selectionStart!, input.selectionEnd!, "6")
+    expect(seen).toEqual(["6"])
+  })
+
+  // Текст збігається з початком і кінцем показаного, але кома тут — людини.
+  it("вставлене замість усього «1,5» англійською — відмова, а не 15", () => {
+    const { seen, input } = numberField("en", "1235")
+    expect(input.value).toBe("1,235.00")
+    replace(input, 0, 8, "1,5")
+    expect(input.value).toBe("1,5")
+    expect(seen).toEqual(["1,5"])
+  })
+
   it("Integer — число; поза межами типу кодек відхиляє", () => {
     const { container, onChange } = edit(attr({ type: "SmallInt" }))
     fireEvent.change(control(container)!, { target: { value: "12" } })
@@ -268,7 +340,7 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     expect(bool.onChange).toHaveBeenCalledWith(true)
 
     const en = edit(attr({ type: "Ref", enumValues: ENUM }))
-    await choose(en.container, "closed")
+    await choose(en.container, "Done")
     expect(en.onChange).toHaveBeenCalledWith("Closed")
   })
 

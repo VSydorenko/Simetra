@@ -282,19 +282,22 @@ describe("presentation of a client entry", () => {
 
   // Числовий номер стає текстом у показі, а не в каталозі: тип лишається.
   it.each([
-    ["String", 5, "String"],
-    ["Number", 5, "Integer"],
-    ["Number", 15, "BigInt"],
+    ["String", 5, "String", undefined],
+    ["Number", 5, "Integer", true],
+    ["Number", 15, "BigInt", true],
   ])(
     "документ: номер %s(%i) — presentation",
-    async (numberType, numberLength, type) => {
+    async (numberType, numberLength, type, identifier) => {
       const files = policyDomain({
         [TASK_FILE]: { numbering: { numberType, numberLength } },
       })
       const client = clientOf(await compiled(files))
       const task = client.objects.find((o) => o.name === "Task")!
       expect(task.presentation).toEqual({ attribute: "number" })
-      expect(task.attributes.find((a) => a.name === "number")?.type).toBe(type)
+      const number = task.attributes.find((a) => a.name === "number")!
+      expect(number.type).toBe(type)
+      // Цифри числового номера показ не ділить на розряди.
+      expect(number.identifier).toBe(identifier)
     }
   )
 })

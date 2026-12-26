@@ -15,7 +15,7 @@ export interface AgentColumnDescription {
   name: string
   type: string
   array?: true
-  enumValues?: { name: string; label: string }[]
+  enumValues?: { name: string; label: string; title?: LocalizedString }[]
   /** The target of a single-target `Ref`. */
   ref?: MetadataRef
   /** The targets of a polymorphic `Ref` (`allowedTypes`). */

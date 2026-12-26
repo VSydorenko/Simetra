@@ -88,7 +88,17 @@ import { metaFiles, project, uuid } from "./helpers"
  * відрізняється від порядку `model.objects`.
  */
 const bulletinValues = (): Layer => ({
-  [STATUS_FILE]: statusEnumeration(),
+  [STATUS_FILE]: {
+    ...statusEnumeration(),
+    values: [
+      {
+        id: uuid(6101),
+        name: "Open",
+        physicalName: "open",
+        title: { uk: "Відкрито" },
+      },
+    ],
+  },
   [BULLETIN_FILE]: {
     physicalName: "zz_bulletin",
     title: { uk: "Оголошення", en: "Bulletin" },
@@ -447,7 +457,7 @@ describe("buildRuntimeCatalog", () => {
     expect(attributeOf("Bulletin", "status")).toMatchObject({
       castType: "text",
       type: "Ref",
-      enumValues: [{ name: "Open", label: "open" }],
+      enumValues: [{ name: "Open", label: "open", title: { uk: "Відкрито" } }],
     })
     expect(attributeOf("Ticket", "watchers")).toMatchObject({
       castType: "uuid[]",
