@@ -2145,6 +2145,13 @@
       display: none;
     }
 
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      > td[data-differs] {
+      padding-inline-start: calc(var(--spacing) * 2);
+    }
+
     /* Накриває підсумок, а у відкритому рядку — лише його перший рядок */
     .simetra-card__table--entry .simetra-card__line-toggle {
       position: absolute;
