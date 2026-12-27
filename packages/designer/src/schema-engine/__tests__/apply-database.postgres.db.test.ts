@@ -5,6 +5,7 @@ import {
   testDatabaseName,
   testSuperuserUrl,
 } from "../../../../simetra/test/db/connection"
+import { dropTestDatabase } from "../../../../simetra/test/db/drop-database"
 import { createApplyDatabase } from ".."
 
 const urlOf = (database: string): string => {
@@ -27,11 +28,7 @@ async function withDatabases(
     errors.push(error)
   } finally {
     for (const name of names)
-      await admin
-        .query(
-          `DROP DATABASE IF EXISTS ${admin.escapeIdentifier(name)} WITH (FORCE)`
-        )
-        .catch((e: unknown) => errors.push(e))
+      await dropTestDatabase(admin, name).catch((e: unknown) => errors.push(e))
     await admin.end().catch((e: unknown) => errors.push(e))
   }
   if (errors.length > 0) throw errors[0]

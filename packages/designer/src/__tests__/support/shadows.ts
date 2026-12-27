@@ -1,5 +1,6 @@
 import pg from "pg"
 import { testDatabaseUrl } from "../../../../simetra/test/support"
+import { dropTestDatabase } from "../../../../simetra/test/db/drop-database"
 
 /**
  * Облік тіней, які двигун створив у цьому тестовому файлі. «Наша» тінь —
@@ -122,10 +123,7 @@ export async function expectNoLeftoverShadows(): Promise<void> {
   const failures: unknown[] = []
   for (const name of leftovers) {
     try {
-      await onStack(
-        `drop database if exists "${name.replaceAll('"', '""')}" with (force)`,
-        []
-      )
+      await dropTestDatabase({ query: (text) => onStack(text, []) }, name)
     } catch (error) {
       failures.push(error)
     }

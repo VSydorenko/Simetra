@@ -14,6 +14,7 @@ import {
   testSuperuserUrl,
   withSessionOptions,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 
 /**
  * Run-tagged database of the postgres profile for a scenario of two sessions:
@@ -72,9 +73,7 @@ export function taggedModelDatabase(label: string) {
       if (!created) return
       const admin = await superuserClient()
       try {
-        await admin.query(
-          `DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`
-        )
+        await dropTestDatabase(admin, database)
       } finally {
         await admin.end()
       }

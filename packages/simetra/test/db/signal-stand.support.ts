@@ -28,6 +28,7 @@ import {
   testRoleName,
   testSuperuserUrl,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 import { nodeExec, runContainers } from "./external"
 import {
   downAllStands,
@@ -127,10 +128,8 @@ export function defineSignalStandCases(): void {
     } finally {
       await owner?.end().catch(() => undefined)
       try {
-        if (created)
-          await admin?.query(
-            `DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`
-          )
+        if (created && admin !== undefined)
+          await dropTestDatabase(admin, database)
         if (rolesCreated >= 3)
           await admin?.query(`DROP ROLE IF EXISTS ${quoteIdent(BARE)}`)
         if (rolesCreated >= 2)
