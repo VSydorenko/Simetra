@@ -11,7 +11,6 @@ import {
   CardHost,
   ListHost,
   NewCardHost,
-  ReportHost,
   cardQuery,
   listQuery,
   preloadListColumns,
@@ -21,6 +20,7 @@ import { entryOf, type EntityDescriptor, type ReportDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
 import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
 import { RecordsOver } from "./record-window"
+import { ReportPage as ReportPageHost } from "./report-page"
 
 declare module "@tanstack/react-router" {
   // Поля `staticData`, за якими адаптер знаходить маршрути (спека П4-D §6).
@@ -264,14 +264,15 @@ export function entityNewRoute(entity: EntityDescriptor) {
 
 /**
  * The route options of a report: the `ReportHost` component and the `staticData`
- * by which the menu and the bar find the route. It has no loader: only the user forms a report, so the server
+ * by which the menu and the bar find the route. The address says which one of the
+ * open ones it is (`?view=`); what the user chose is kept in this browser. It has no loader: only the user forms a report, so the server
  * render holds no numbers, and the address holds no settings. Use it as
  * `createFileRoute("/reports/sales")(reportRoute(Sales))`.
  */
 export function reportRoute(report: ReportDescriptor) {
   return {
     component: function ReportPage(): ReactElement {
-      return createElement(ReportHost, { report: report.ref, page: true })
+      return createElement(ReportPageHost, { report: report.ref })
     },
     ssr: true as const,
     staticData: { simetraReport: report.id, simetraObject: report.ref },

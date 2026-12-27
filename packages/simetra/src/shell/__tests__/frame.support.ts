@@ -54,7 +54,7 @@ export const OBJECTS_WITH_RIGHTS: CatalogEntry[] = [
   { ...org, title: { en: "Companies" }, rights: catalogRights() },
 ]
 
-/** Звіт для меню: рахувати його тут нема кому, тож тіло порожнє. */
+/** Звіт без груп: числа тест кладе сам. */
 export const REPORT: CatalogEntryReport = {
   id: id(800),
   name: "Hours",
@@ -64,8 +64,19 @@ export const REPORT: CatalogEntryReport = {
   quickSettings: "panel",
   sources: [],
   fields: [],
-  measures: [],
-  variants: [],
+  measures: [
+    {
+      ...{ id: id(801), name: "hours" },
+      formula: { type: "number", value: "1" },
+    },
+  ],
+  variants: ["All", "Mine"].map((name, i) => ({
+    ...{ id: id(810 + i), name, title: { en: name } },
+    period: { named: "thisMonth" as const },
+    parts: [{ rows: [{ groups: [] }] }],
+    ...{ measures: [id(801)], screen: [], format: [] },
+    view: { palette: "blue", layout: "steps", total: "bottom" },
+  })),
 }
 export const HOURS = "Report.Hours"
 
@@ -197,7 +208,7 @@ export async function framed(
         staticData: { simetraFrame: false },
       }),
       ...(options.report === true
-        ? [route(root, "/hours", light(reportRoute(app.report("Hours"))))]
+        ? [route(root, "/hours", reportRoute(app.report("Hours")))]
         : []),
       ...(options.more?.(root) ?? []),
     ],

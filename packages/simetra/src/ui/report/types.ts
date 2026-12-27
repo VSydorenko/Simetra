@@ -6,6 +6,13 @@ export type SheetStyle = "red" | "green" | "highlight"
 /** A ready cell with the style of the last rule it meets. */
 export type SheetCell = ResultCell & { readonly style?: SheetStyle }
 
+/** Where the person left the sheet; the keys of the groups are keys of records. */
+export interface SheetPlace {
+  readonly closed: ReadonlySet<string>
+  readonly top: number
+  readonly left: number
+}
+
 /** How a sheet looks; not a part of what the report counts. */
 export interface SheetView {
   readonly palette: "mixed" | "blue" | "green" | "warm" | "none"

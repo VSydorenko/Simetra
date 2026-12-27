@@ -24,10 +24,15 @@ const lastTurn = (pages: readonly OpenPage[]) =>
  */
 export function opened(
   pages: readonly OpenPage[],
-  { object, key }: RecordRef
+  { object, key }: RecordRef,
+  settings?: OpenPage["settings"]
 ): readonly OpenPage[] {
-  const page = { object, key, used: lastTurn(pages) + 1 }
-  const at = pages.findIndex((one) => isSame(one, page))
+  const at = pages.findIndex((one) => isSame(one, { object, key }))
+  const kept = settings ?? pages[at]?.settings
+  const page = {
+    ...{ object, key, used: lastTurn(pages) + 1 },
+    ...(kept === undefined ? {} : { settings: kept }),
+  }
   if (at >= 0) {
     // Уже остання за використанням: сховище не чіпаємо.
     if (pages[at]!.used === page.used - 1) return pages
@@ -41,6 +46,31 @@ export function opened(
   }
   return next
 }
+
+/** Налаштування відкритого звіту; закритого вони не вертають. */
+export function withSettings(
+  pages: readonly OpenPage[],
+  page: RecordRef,
+  settings: NonNullable<OpenPage["settings"]>
+): readonly OpenPage[] {
+  const now = pages.find((one) => isSame(one, page))
+  return now === undefined ||
+    JSON.stringify(now.settings) === JSON.stringify(settings)
+    ? pages
+    : pages.map((one) => (one === now ? { ...one, settings } : one))
+}
+
+/** Відкрита сторінка об'єкта, до якої вертались останньою. */
+export const lastOf = (
+  pages: readonly OpenPage[],
+  object: string
+): OpenPage | undefined =>
+  pages
+    .filter((one) => one.object === object)
+    .reduce<OpenPage | undefined>(
+      (last, one) => (last === undefined || one.used > last.used ? one : last),
+      undefined
+    )
 
 /** Перелік без запису; той самий об'єкт, коли його там не було. */
 export function without<T extends RecordRef>(

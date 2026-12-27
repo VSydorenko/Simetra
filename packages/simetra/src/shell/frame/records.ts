@@ -3,19 +3,21 @@ import {
   useRouterState,
   type AnyRouter,
 } from "@tanstack/react-router"
-import type { LucideIcon } from "lucide-react"
+import { ChartColumn, type LucideIcon } from "lucide-react"
 import { useEffect, useMemo, useRef } from "react"
-import { useDataRuntime } from "simetra/data/react"
+import { useCanEach, useCloseReport, useDataRuntime } from "simetra/data/react"
 import {
   useCardTitle,
   useDeviceSetting,
   useNavigation,
   useRecordTitles,
   useSingularTitles,
+  useTexts,
   useUnsaved,
   type RecordTitle,
 } from "simetra/ui"
 import { findRoute, listBehind, recordOver } from "../navigation"
+import { viewOf } from "../report-page"
 import type { Frame } from "./define"
 import { hrefOf, titleText, usePage } from "./hooks"
 import {
@@ -25,15 +27,16 @@ import {
   shownPages,
   visited,
   without,
+  type OpenPage,
   type RecordRef,
 } from "./record-lists"
 
-/** A record of the open or the recent ones, for a list of your own. */
+/** A record of the open or the recent ones, or an open report, for a list of your own. */
 export interface RecordItem {
   /** The logical name, `"<Kind>.<Name>"`. */
   readonly object: string
   readonly key: string
-  /** The object in the singular. */
+  /** The object in the singular; of a report, the word for a report. */
   readonly objectTitle: string
   readonly icon: LucideIcon | undefined
   /** The name of the record, or why there is none. */
@@ -59,8 +62,11 @@ const RECENT_SHOWN = 6
 
 const idOf = ({ object, key }: RecordRef) => `${object} ${key}`
 
-/** Адреса картки; `undefined` — застосунок такої сторінки вже не має. */
-function cardAddress(router: AnyRouter, { object, key }: RecordRef) {
+/** Адреса картки чи звіту; `undefined` — застосунок такої сторінки вже не має. */
+function pageAddress(router: AnyRouter, { object, key }: RecordRef) {
+  const report = findRoute(router, "simetraReport", object)
+  if (report !== undefined)
+    return { to: report.fullPath, search: { view: key } } as const
   const route = findRoute(router, "simetraCard", object)
   return route === undefined
     ? undefined
@@ -76,24 +82,33 @@ function useRecords(frame: Frame) {
   const [recent, setRecent] = useDeviceSetting("recentRecords")
   // Збережене могло пережити об'єкт чи його маршрут.
   const known = useMemo(() => {
-    const has = (record: RecordRef) =>
-      frame.objects.has(record.object) &&
-      cardAddress(router, record) !== undefined
+    const has = ({ object, key }: RecordRef) =>
+      (frame.objects.has(object) || frame.reports.has(object)) &&
+      pageAddress(router, { object, key }) !== undefined
     return { open: openPages.filter(has), recent: recent.filter(has) }
   }, [frame, router, openPages, recent])
   // Один набір на обидва переліки: різні дали б по два вигляди на об'єкт.
   const input = useMemo(() => {
     const keys = new Map<string, Set<string>>()
     for (const { object, key } of [...known.open, ...known.recent]) {
+      if (frame.reports.has(object)) continue
       const of = keys.get(object) ?? new Set()
       keys.set(object, of.add(key))
     }
     return [...keys].map(([object, of]) => ({ object, keys: [...of] }))
-  }, [known])
+  }, [frame, known])
+  const reportOf = useReportItems(frame, known.open)
   const titleOf = useRecordTitles(input)
   const itemOf = (record: RecordRef) => {
     const { object, key } = record
-    const address = cardAddress(router, record)!
+    const address = pageAddress(router, record)!
+    const href = hrefOf(router, address)
+    const report = reportOf(record)
+    if (report !== undefined)
+      return {
+        ...{ object, key, href, ...report },
+        open: () => void router.navigate(address as never),
+      }
     const entry = frame.objects.get(object)!
     return {
       object,
@@ -101,11 +116,48 @@ function useRecords(frame: Frame) {
       objectTitle: singular(entry),
       icon: frame.icons.get(object),
       title: titleOf(object, key),
-      href: hrefOf(router, address),
+      href,
       open: () => navigation.openCard(object, key, { page: true }),
     }
   }
   return { router, navigation, known, itemOf, setOpenPages, setRecent }
+}
+
+/**
+ * Рядок відкритого звіту: назва звіту, а коли його відкрито кілька разів — ще й
+ * варіант. Назви — з каталогу, тож читати нічого не треба.
+ */
+function useReportItems(frame: Frame, open: readonly OpenPage[]) {
+  const { title, message } = useTexts()
+  const objects = [...new Set(open.map(({ object }) => object))].filter((one) =>
+    frame.reports.has(one)
+  )
+  const answers = useCanEach(
+    "use",
+    objects.map((object) => ({ object }))
+  )
+  return ({ object, key }: RecordRef) => {
+    const entry = frame.reports.get(object)
+    if (entry === undefined) return undefined
+    const path = `catalog.${object}`
+    const name = title(path, entry.title, entry.name)
+    const same = open.filter((one) => one.object === object)
+    const chosen = same.find((one) => one.key === key)?.settings?.variant
+    const variant =
+      entry.variants.find(({ id }) => id === chosen) ?? entry.variants[0]
+    const text =
+      same.length > 1 && variant !== undefined
+        ? `${title(`${path}.${variant.name}`, variant.title, variant.name)} · ${name}`
+        : name
+    const denied = answers[objects.indexOf(object)] === "denied"
+    return {
+      objectTitle: message("report.one"),
+      icon: ChartColumn,
+      title: (denied
+        ? { state: "denied" }
+        : { state: "named", text }) as RecordTitle,
+    }
+  }
 }
 
 type ShownRecord = RecordRef & { page: boolean }
@@ -115,12 +167,16 @@ function useShownRecord(): ShownRecord | undefined {
   const found = useRouterState({
     select: ({ matches, location, resolvedLocation }) => {
       // Показана сторінка, а не та, куди йдуть: перехід ще можуть скасувати.
-      for (const { staticData, params } of [...matches].reverse()) {
+      for (const { staticData, params, search } of [...matches].reverse()) {
         const object = staticData?.simetraObject
         if (object === undefined) continue
         if (staticData.simetraCard !== undefined) {
           const { id } = params as { id?: string }
           return id ? `page ${object} ${id}` : ""
+        }
+        if (staticData.simetraReport !== undefined) {
+          const view = viewOf(search)
+          return view === undefined ? "" : `page ${object} ${view}`
         }
         if (staticData.simetraList === undefined) return ""
         const { state } = resolvedLocation ?? location
@@ -171,15 +227,36 @@ function useVisits(
   }, [subject, shown, title, setOpenPages, setRecent])
 }
 
+/**
+ * Звіт, якого в переліку вже немає, закрито — тут, в іншій вкладці чи за межею
+ * переліку: його числа й запит далі не живуть. Показаний — доки з нього не пішли.
+ */
+function useClosedReports(
+  frame: Frame,
+  open: readonly RecordRef[],
+  active: RecordRef | undefined
+) {
+  const close = useCloseReport()
+  const before = useRef<readonly RecordRef[]>([])
+  useEffect(() => {
+    const now = shownPages(open, active).filter(({ object }) =>
+      frame.reports.has(object)
+    )
+    for (const one of before.current)
+      if (!now.some((other) => isSame(one, other)))
+        close(frame.reports.get(one.object)!.id, one.key)
+    before.current = now
+  }, [frame, open, active, close])
+}
+
 /** Відкриті сторінки для читання: відвідувань не пише, тож кликати можна будь-де. */
 function useOpenRecords(frame: Frame) {
   const records = useRecords(frame)
   const { page, object, key } = usePage()
   const active =
-    page === "card" &&
     object !== undefined &&
     key !== undefined &&
-    frame.objects.has(object)
+    (page === "card" ? frame.objects : frame.reports).has(object)
       ? { object, key }
       : undefined
   return { ...records, active, pages: shownPages(records.known.open, active) }
@@ -198,10 +275,15 @@ export function useOpenPages(frame: Frame): readonly OpenPageItem[] {
   const { router, navigation, active, pages, itemOf, setOpenPages } = records
   const shown = useShownRecord()
   useVisits(frame, shown, records)
+  useClosedReports(frame, records.known.open, active)
   const unsaved = useUnsaved()
   // Картка читає свій запис сама: у спільному читанні його може ще не бути, а
   // на перезавантаженій сторінці воно приходить пізніше.
-  const ownTitle = useCardTitle(active?.object, active?.key)
+  const isCard = active !== undefined && frame.objects.has(active.object)
+  const ownTitle = useCardTitle(
+    isCard ? active.object : undefined,
+    isCard ? active.key : undefined
+  )
   // Людина вже пішла зі старої сторінки, а нова ще вантажиться.
   const moving =
     active !== undefined &&
@@ -244,7 +326,7 @@ function closeInto(
   next: RecordRef | undefined
 ): void {
   const past = { ignoreBlocker: true }
-  const address = next && cardAddress(router, next)
+  const address = next && pageAddress(router, next)
   if (address !== undefined) {
     const state = listBehind(router, next!.object)
     void router.navigate({ ...address, state, ...past } as never)

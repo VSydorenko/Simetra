@@ -105,6 +105,29 @@ describe("the lists of records", () => {
     expect(document.cookie).not.toContain("Catalog.Task")
   })
 
+  it("an open report keeps what the person chose; broken settings leave the page", () => {
+    const id = "00000000-0000-4000-8000-000000000001"
+    const settings = {
+      ...{ variant: id, period: { from: "2026-12-01", to: null } },
+      ...{ parts: [{ rows: [{ groups: [] }] }], measures: [id] },
+    }
+    const report = { object: "Report.Sales", key: "v1", used: 1, settings }
+    const store = createDeviceStore(window, A)
+    store.write("openPages", () => [
+      report,
+      { ...report, key: "v2", settings: { variant: "gone" } as never },
+      { ...report, key: "v3", settings: null as never },
+    ])
+    const { settings: _, ...bare } = report
+    expect(createDeviceStore(window, A).read("openPages")).toEqual([
+      report,
+      { ...bare, key: "v2" },
+      { ...bare, key: "v3" },
+    ])
+    // Вибране однією людиною інша на цьому пристрої не бачить.
+    expect(createDeviceStore(window, B).read("openPages")).toEqual([])
+  })
+
   it("the same object until the text changes; a change starts from what another tab wrote", () => {
     const store = createDeviceStore(window, A)
     const other = createDeviceStore(window, A)

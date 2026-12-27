@@ -21,6 +21,7 @@ export type {
   SheetCell,
   SheetHead,
   SheetPart,
+  SheetPlace,
   SheetRow,
   SheetStyle,
   SheetView,

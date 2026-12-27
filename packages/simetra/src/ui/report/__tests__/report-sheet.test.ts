@@ -93,6 +93,26 @@ function mount(over: Partial<ReportSheetProps> = {}) {
 }
 const first = (line: string) => line.split("|")[0]
 
+describe("the place", () => {
+  it("comes back with the sheet: the collapsed groups and the scroll", () => {
+    const onPlace = vi.fn<NonNullable<ReportSheetProps["onPlace"]>>()
+    const o = mount({ onPlace })
+    const all = o.lines().length
+    o.click('button[aria-expanded="true"]')
+    const fewer = o.lines().length
+    expect(fewer).toBeLessThan(all)
+    const area = o.c.querySelector<HTMLElement>("[data-scroll=sheet]")!
+    area.scrollTop = 30
+    act(() => void fireEvent.scroll(area))
+    const place = onPlace.mock.lastCall![0]
+    expect(place).toMatchObject({ top: 30, left: 0 })
+    cleanup()
+    const again = mount({ place, onPlace })
+    expect(again.lines()).toHaveLength(fewer)
+    expect(again.c.querySelector("[data-scroll=sheet]")!.scrollTop).toBe(30)
+  })
+})
+
 describe("the numbers", () => {
   // Право втрачено: хост прибирає частини чи міняє клітинку.
   it("are only those of this render, in the hidden row of widths too", () => {

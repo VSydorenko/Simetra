@@ -2,6 +2,7 @@ import { Check } from "lucide-react"
 import {
   createElement,
   Fragment,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -21,6 +22,7 @@ import {
   type Filter,
   type MetadataRef,
   type ReportApplied,
+  type ReportSettings,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import {
@@ -31,6 +33,7 @@ import {
 } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
 import { Button } from "../primitives/button"
+import { MenuButton, MenuList, useMenuHandle } from "../primitives/menu"
 import { Notice } from "../primitives/notice"
 import { Select } from "../primitives/select"
 import { RefusalText } from "../refusal"
@@ -39,16 +42,28 @@ import { FilterText } from "./filter-text"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
 import { carrierAsRef, ScopeNames, scopeRoot } from "./record-names"
 import { fieldAttribute, sheetPart, type SheetContext } from "./sheet-part"
+import type { SheetPlace } from "./types"
 
 export interface ReportHostProps {
   /** The logical name of the report, `"Report.<name>"`. */
   report: string
   /** The host is the page: it names the browser tab too (`PageTitle`). */
   page?: boolean
+  /**
+   * Which one of the open ones it is: each has its own settings and numbers, and
+   * they outlive the host. Default one for the report. `null` — the page does not
+   * know it yet: the report shows its first variant and cannot be formed.
+   */
+  instance?: string | null
+  /** The settings a new instance starts with; without them, the first variant. */
+  initial?: ReportSettings | undefined
+  /** The settings on the screen, at once and after every change. */
+  onSettings?(settings: ReportSettings): void
+  /** Offers «Open once more»: it gets the settings on the screen. */
+  onOpenAgain?(settings: ReportSettings): void
 }
 
-// Доки той самий звіт відкривають раз, його екземпляр один.
-const INSTANCE = "main"
+const ONLY_ONE = "main"
 
 type Variant = CatalogEntryReport["variants"][number]
 
@@ -63,8 +78,13 @@ export function ReportHost(props: ReportHostProps): ReactElement {
   const { entry } = useCatalogReport(props.report)
   const { message, title } = useTexts()
   const timezone = useTimeZone()
-  const report = useReport(entry, INSTANCE)
+  const { instance = ONLY_ONE, onSettings, onOpenAgain } = props
+  const report = useReport(entry, instance ?? undefined, props.initial)
   const { settings, status } = report
+  const isKnown = instance !== null
+  useEffect(() => {
+    if (isKnown) onSettings?.(settings)
+  }, [isKnown, onSettings, settings])
   const headingId = useId()
   const variantLabel = useId()
   const name = title(`catalog.${reportName(entry)}`, entry.title, entry.name)
@@ -140,7 +160,10 @@ export function ReportHost(props: ReportHostProps): ReactElement {
           onClick: form,
         },
         message("report.form")
-      )
+      ),
+      onOpenAgain === undefined
+        ? null
+        : createElement(More, { onOpenAgain: () => onOpenAgain(settings) })
     ),
     createElement(
       "div",
@@ -176,6 +199,24 @@ export function ReportHost(props: ReportHostProps): ReactElement {
       )
     )
   )
+}
+
+function More(props: { onOpenAgain(): void }): ReactElement {
+  const { message } = useTexts()
+  const handle = useMenuHandle()
+  return createElement(MenuList, {
+    handle,
+    itemsOf: () => [
+      {
+        id: "openAgain",
+        label: message("report.openAgain"),
+        onSelect: props.onOpenAgain,
+      },
+    ],
+    button: createElement(MenuButton, {
+      ...{ of: "report", label: message("report.more") },
+    }),
+  })
 }
 
 /** Перелік варіантів у панелі: поточний позначено. */
@@ -300,6 +341,7 @@ const SHEET_STATE = {
   "settings-changed": "previous",
   failed: "ready",
   cleared: "ready",
+  released: "ready",
 } as const satisfies Record<
   UseReportResult["status"],
   ReportSheetProps["state"]
@@ -312,6 +354,7 @@ const WORDS: Partial<
   idle: ["report.idle", "report.idleHint"],
   running: ["report.forming"],
   cleared: ["report.cleared", "report.clearedHint"],
+  released: ["report.cleared", "report.releasedHint"],
 }
 
 /** Аркуш із числами або слова, чому чисел немає. */
@@ -381,6 +424,8 @@ function Numbers(props: {
       ? createElement(ReportSheet, {
           label: name,
           ...{ about, parts, view: variant.view, onForm },
+          place: report.kept() as SheetPlace | undefined,
+          onPlace: report.keep,
           state: SHEET_STATE[status],
         })
       : null

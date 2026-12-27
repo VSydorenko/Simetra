@@ -22,6 +22,7 @@ import {
   type RecordTitle,
 } from "simetra/ui"
 import { findRoute } from "../navigation"
+import { viewOf } from "../report-page"
 import type { Frame, FrameObject, FrameReport, FrameSubsystem } from "./define"
 
 interface SectionLink {
@@ -79,7 +80,8 @@ const PAGES = [
 ] as const
 
 /**
- * Сторінка, на яку людина йде чи вже прийшла, об'єкт маршруту й ключ картки, усе
+ * Сторінка, на яку людина йде чи вже прийшла, об'єкт маршруту й ключ картки чи
+ * екземпляр звіту, усе
  * з однієї адреси: старий ключ під новим об'єктом прочитав би чужий запис. Рядком, щоб
  * кадр був лише на зміну. За адресою, а не за `matches`: ті міняються аж після
  * завантаження, і меню доти стояло б на старому місці.
@@ -100,7 +102,11 @@ export function usePage(): {
           return [
             page[1],
             staticData.simetraObject,
-            ...(page[1] === "card" ? [String(params.id ?? "")] : []),
+            ...(page[1] === "card"
+              ? [String(params.id ?? "")]
+              : page[1] === "report"
+                ? [viewOf(location.search) ?? ""]
+                : []),
           ].join(" ")
       }
       const last = routes.at(-1)
@@ -120,7 +126,7 @@ export function usePage(): {
 /** Адреса шляху дерева застосунку, за потреби — з параметрами. */
 export const hrefOf = (
   router: AnyRouter,
-  to: string | { to: string; params: Record<string, string> }
+  to: string | { readonly to: string; readonly [part: string]: unknown }
 ) =>
   router.history.createHref(
     router.buildLocation((typeof to === "string" ? { to } : to) as never)
@@ -279,7 +285,9 @@ export function usePlace(frame: Frame): Place {
       ? undefined
       : (frame.objects.get(object) ?? frame.reports.get(object))
   const to = object && findRoute(router, "simetraList", object)?.fullPath
-  const record = titleText(useCardTitle(object, key))
+  const record = titleText(
+    useCardTitle(object, page === "card" ? key : undefined)
+  )
   return {
     page,
     record,

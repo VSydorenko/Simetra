@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { standardElementId } from "../schemas/element-id"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
@@ -6,10 +7,12 @@ import {
   FILTER_OPERATORS,
   VIRTUAL_TABLE_KINDS,
   conditionTreeSchema,
+  type Filter,
 } from "./read"
 import {
   REPORT_NAMING_BY_ID,
   REPORT_QUICK_SETTINGS,
+  REPORT_STANDARD_FIELDS,
   reportBodyShape,
   reportLookShape,
   type ReportSettings,
@@ -233,6 +236,50 @@ export function reportVariantSettings({
     ...(filters === undefined ? {} : { filters }),
     ...(order === undefined ? {} : { order }),
   }
+}
+
+const filterFields = (node: Filter): string[] =>
+  "and" in node
+    ? node.and.flatMap(filterFields)
+    : "or" in node
+      ? node.or.flatMap(filterFields)
+      : "not" in node
+        ? filterFields(node.not)
+        : [node.attribute]
+
+/**
+ * Whether the report still has everything the settings name. Settings kept on a
+ * device outlive the declaration they were made with.
+ */
+export function reportSettingsFit(
+  report: Pick<CatalogEntryReport, "id" | "fields" | "measures" | "variants">,
+  settings: ReportSettings
+): boolean {
+  const has = (list: readonly { id: string }[], id: string) =>
+    list.some((one) => one.id === id)
+  // Стандартне поле має `id` свого звіту: чужого цей звіт не формує.
+  const isField = (id: string) =>
+    has(report.fields, id) ||
+    REPORT_STANDARD_FIELDS.some(
+      (name) => id === standardElementId(report.id, { logicalName: name })
+    )
+  const isMeasure = (id: string) => has(report.measures, id)
+  const { variant, parts, measures, filters = [], order = [] } = settings
+  return (
+    has(report.variants, variant) &&
+    measures.every(isMeasure) &&
+    parts.every(
+      ({ rows, cols = [], measures: own = [] }) =>
+        own.every(isMeasure) &&
+        [...rows, ...cols].every(({ groups }) =>
+          groups.every(({ field }) => isField(field))
+        )
+    ) &&
+    filters.every(({ where }) =>
+      filterFields(where as Filter).every(isField)
+    ) &&
+    order.every(({ by }) => isField(by) || isMeasure(by))
+  )
 }
 
 export type RuntimeReport = z.infer<typeof runtimeReportSchema>

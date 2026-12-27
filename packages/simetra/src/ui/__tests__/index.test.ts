@@ -105,6 +105,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "SheetCell",
     "SheetHead",
     "SheetPart",
+    "SheetPlace",
     "SheetRow",
     "SheetStyle",
     "SheetView",

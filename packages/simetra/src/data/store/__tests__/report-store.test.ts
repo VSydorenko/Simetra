@@ -27,7 +27,12 @@ const REPORT: CatalogEntryReport = {
   quickSettings: "panel",
   sources: [{ id: id(2), name: "stock", register: id(3) }],
   fields: [],
-  measures: [],
+  measures: [
+    {
+      ...{ id: id(5), name: "one" },
+      formula: { type: "number", value: "1" },
+    },
+  ],
   variants: [
     {
       id: id(4),
@@ -220,6 +225,80 @@ describe("the rights and the session", () => {
     expect(rightsLosses.watched()).toBe(true)
     await sent[0]!.fail({ code: "command.forbidden" })
     expect(rightsLosses.watched()).toBe(false)
+  })
+})
+
+describe("the instances of a report", () => {
+  /** Ще один екземпляр зі сформованими числами, без екрана. */
+  async function open(h: Awaited<ReturnType<typeof formed>>, name: string) {
+    const other = h.store.report(REPORT, name)
+    other.form()
+    await settle()
+    await h.sent.at(-1)!.answer(name)
+    return other
+  }
+
+  it("a closed one cancels its request and loses the numbers; opened again it is a new one", async () => {
+    const h = await formed()
+    h.handle.form()
+    await settle()
+    h.store.close(REPORT.id, "a")
+    expect(h.sent[1]!.signal.aborted).toBe(true)
+    expect(h.seen()).toEqual(["idle", null])
+    await h.sent[1]!.answer("99")
+    expect(h.seen()).toEqual(["idle", null])
+    // Сторінка ще стоїть, доки з неї йдуть: сформувати закрите вже не можна.
+    h.handle.form()
+    await settle()
+    expect(h.sent).toHaveLength(2)
+    expect(h.store.report(REPORT, "a")).not.toBe(h.handle)
+  })
+
+  it("the numbers of the five used last stay; the one on the screen always", async () => {
+    const h = await formed()
+    const others: ReturnType<typeof h.store.report>[] = []
+    for (const name of ["1", "2", "3", "4"]) others.push(await open(h, name))
+    const states = () => others.map((one) => one.getSnapshot().status)
+    expect(states()).toEqual(["ready", "ready", "ready", "ready"])
+    // До першого вернулись: найдовше не бачили другого.
+    others[0]!.subscribe(() => {})()
+    others[1]!.keep("place")
+    others.push(await open(h, "5"))
+    expect(states()).toEqual(["ready", "released", "ready", "ready", "ready"])
+    expect(others[1]!.getSnapshot().result).toBeUndefined()
+    expect(others[1]!.kept).toBeUndefined()
+    expect(h.seen()).toEqual(["ready", "10"])
+  })
+
+  it("what the screen keeps goes with the numbers", async () => {
+    const h = await formed()
+    h.handle.keep("place")
+    expect(h.handle.kept).toBe("place")
+    await loseRows(h.core, h.fake)
+    expect(h.handle.kept).toBeUndefined()
+    h.handle.keep("place")
+    expect(h.handle.kept).toBeUndefined()
+  })
+
+  it("starts with the settings it is given, or with the first variant when they name what is gone", async () => {
+    const { store } = await overCore()
+    const settings = store.report(REPORT, "a").getSnapshot().settings
+    const mine = { ...settings, period: YEAR }
+    const started = (name: string, initial: ReportSettings) =>
+      store.report(REPORT, name, initial).getSnapshot().settings
+    expect(started("mine", mine)).toEqual(mine)
+    const gone = id(99)
+    const where = { attribute: gone, op: "isNull" } as const
+    const groups = [{ field: gone }]
+    for (const [i, part] of [
+      { variant: gone },
+      { measures: [gone] },
+      { parts: [{ rows: [{ groups }] }] },
+      { parts: [{ rows: [{ groups: [] }], measures: [gone] }] },
+      { filters: [{ where: { not: { and: [where] } } }] },
+      { order: [{ by: gone, direction: "asc" as const }] },
+    ].entries())
+      expect(started(`bad ${i}`, { ...mine, ...part })).toEqual(settings)
   })
 })
 

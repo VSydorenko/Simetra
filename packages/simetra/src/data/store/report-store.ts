@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  reportSettingsFit,
   reportVariantSettings,
   type CatalogEntryReport,
   type CommandError,
@@ -24,10 +25,17 @@ import type { CoreSession } from "./core"
  * - `settings-changed` — `result` was formed with other settings;
  * - `failed` — the last forming was refused, see `error`; `result` is the one
  *   before it, and there is none when the refusal says it may not be shown;
- * - `cleared` — the rights changed or the session ended, `result` is gone.
+ * - `cleared` — the rights changed or the session ended, `result` is gone;
+ * - `released` — `result` is gone to free the memory: newer reports took its place.
  */
 export type ReportStatus =
-  "idle" | "running" | "ready" | "settings-changed" | "failed" | "cleared"
+  | "idle"
+  | "running"
+  | "ready"
+  | "settings-changed"
+  | "failed"
+  | "cleared"
+  | "released"
 
 export interface ReportSnapshot {
   readonly status: ReportStatus
@@ -46,6 +54,13 @@ export interface ReportHandle {
   setSettings(settings: ReportSettings): void
   /** Forms the report with the current settings; cancels the previous request. */
   form(): void
+  /**
+   * What the screen keeps beside the numbers, such as its collapsed groups. It
+   * goes with them: the keys of the groups are keys of records.
+   */
+  readonly kept: unknown
+  /** Keeps it; nobody is told. Without numbers there is nothing to keep. */
+  keep(value: unknown): void
 }
 
 /** Sends one request; rejects with a `CommandFailure`. */
@@ -69,9 +84,30 @@ export interface ReportStoreDeps {
 export interface ReportStore {
   /**
    * The open `instance` of the report: its settings, request and result are its
-   * own. The same report and `instance` give the same handle.
+   * own. The same report and `instance` give the same handle. `initial` — the
+   * settings a new instance starts with; the first variant without them or when
+   * the report has not what they name.
    */
-  report(entry: CatalogEntryReport, instance: string): ReportHandle
+  report(
+    entry: CatalogEntryReport,
+    instance: string,
+    initial?: ReportSettings
+  ): ReportHandle
+  /** The user closed the instance: its request is cancelled and its numbers are gone. */
+  close(report: string, instance: string): void
+}
+
+/** Скільки екземплярів тримають числа: у кожному може бути десять тисяч рядків. */
+const RESULTS_KEPT = 5
+
+/** Екземпляр очима сховища. */
+interface Instance {
+  readonly handle: ReportHandle
+  /** Є що прибирати, і ніхто на нього не дивиться. */
+  isIdleHolder(): boolean
+  holds(): boolean
+  release(): void
+  close(): void
 }
 
 /**
@@ -92,35 +128,67 @@ interface Formed {
 }
 
 export function createReportStore(deps: ReportStoreDeps): ReportStore {
-  const handles = new Map<string, ReportHandle>()
+  // За чергою використання: щойно показаний чи сформований — останній.
+  const instances = new Map<string, Instance>()
+  const keyOf = (report: string, instance: string) => `${report} ${instance}`
+  const used = (key: string) => {
+    const instance = instances.get(key)
+    if (instance === undefined) return
+    instances.delete(key)
+    instances.set(key, instance)
+    let extra =
+      [...instances.values()].filter((one) => one.holds()).length - RESULTS_KEPT
+    for (const one of [...instances.values()]) {
+      if (extra <= 0) return
+      if (!one.isIdleHolder()) continue
+      one.release()
+      extra--
+    }
+  }
   return {
-    report(entry, instance) {
-      const key = `${entry.id} ${instance}`
-      let handle = handles.get(key)
-      if (handle === undefined)
-        handles.set(key, (handle = createHandle(entry, deps)))
-      return handle
+    report(entry, instance, initial) {
+      const key = keyOf(entry.id, instance)
+      let found = instances.get(key)
+      if (found === undefined) {
+        const settings =
+          initial !== undefined && reportSettingsFit(entry, initial)
+            ? initial
+            : reportVariantSettings(entry.variants[0]!)
+        found = createInstance(entry, settings, deps, () => used(key))
+        instances.set(key, found)
+      }
+      return found.handle
+    },
+    close(report, instance) {
+      const key = keyOf(report, instance)
+      const found = instances.get(key)
+      instances.delete(key)
+      found?.close()
     },
   }
 }
 
-function createHandle(
+function createInstance(
   entry: CatalogEntryReport,
-  { core, port, registersOf, timeoutMs }: ReportStoreDeps
-): ReportHandle {
+  initial: ReportSettings,
+  { core, port, registersOf, timeoutMs }: ReportStoreDeps,
+  onUse: () => void
+): Instance {
   const { rightsLosses } = core
   const registers = registersOf(entry)
   const listeners = new Set<{ readonly hear: () => void }>()
-  let settings = reportVariantSettings(entry.variants[0]!)
+  let settings = initial
   let formed: Formed | undefined
+  let kept: unknown
+  let closed = false
   let run: { readonly abort: AbortController; start?: number } | undefined
-  let last: "none" | "cleared" | CommandError = "none"
+  let last: "none" | "cleared" | "released" | CommandError = "none"
   let unsubscribe: (() => void) | undefined
   let snapshot: ReportSnapshot | undefined
 
   const status = (): ReportStatus => {
     if (run !== undefined) return "running"
-    if (last === "cleared") return "cleared"
+    if (last === "cleared" || last === "released") return last
     if (last !== "none") return "failed"
     if (formed === undefined) return "idle"
     return formed.settings === JSON.stringify(settings)
@@ -137,9 +205,14 @@ function createHandle(
     const starts = [formed?.start, run?.start]
     if (!starts.some((start) => start !== undefined && lost(start))) return
     stop()
-    formed = undefined
+    forget()
     last = "cleared"
     changed()
+  }
+
+  const forget = () => {
+    formed = undefined
+    kept = undefined
   }
 
   const changed = () => {
@@ -160,6 +233,8 @@ function createHandle(
   }
 
   const form = async () => {
+    // Закритий екземпляр ще може стояти на екрані, доки з нього йдуть.
+    if (closed) return
     stop()
     const current: NonNullable<typeof run> = { abort: new AbortController() }
     const asked = settings
@@ -173,10 +248,11 @@ function createHandle(
         formed = outcome
         last = "none"
       } else {
-        if (VOIDS_RESULT.has(outcome.code)) formed = undefined
+        if (VOIDS_RESULT.has(outcome.code)) forget()
         last = outcome
       }
       changed()
+      onUse()
     }
     const timer = setTimeout(() => {
       settle({ code: "command.timeout" })
@@ -201,7 +277,7 @@ function createHandle(
     }
   }
 
-  return {
+  const handle: ReportHandle = {
     getSnapshot: () =>
       (snapshot ??= {
         status: status(),
@@ -212,6 +288,7 @@ function createHandle(
     subscribe(listener) {
       const held = { hear: listener }
       listeners.add(held)
+      onUse()
       return () => {
         if (!listeners.delete(held) || listeners.size > 0) return
         if (run === undefined) return
@@ -226,5 +303,28 @@ function createHandle(
       changed()
     },
     form: () => void form(),
+    get kept() {
+      return kept
+    },
+    keep(value) {
+      if (formed !== undefined) kept = value
+    },
+  }
+  return {
+    handle,
+    holds: () => formed !== undefined,
+    isIdleHolder: () => formed !== undefined && listeners.size === 0,
+    release() {
+      forget()
+      last = "released"
+      changed()
+    },
+    close() {
+      closed = true
+      stop()
+      forget()
+      last = "none"
+      changed()
+    },
   }
 }

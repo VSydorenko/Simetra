@@ -59,6 +59,17 @@ async function seedSales(app: App) {
     [bolt, "100"],
     [nut, "100"],
   ])
+  // Рядків більше, ніж вміщає екран: є що згортати й гортати
+  for (let i = 0; i < 12; i++) {
+    const buyer = await make("Client", {
+      description: `Покупець ${String(i + 10)}`,
+      owner: app.users.b.id,
+    })
+    await post("GoodsIssue", { date: "2025-05-05T09:00:00Z", client: buyer }, [
+      [bolt, "2"],
+      [nut, "1"],
+    ])
+  }
   // Перша година березня в Києві — ще лютий за Гринвічем
   await post("GoodsIssue", { date: "2025-02-28T22:30:00Z", client }, [
     [bolt, "7"],
@@ -95,6 +106,7 @@ async function choosePeriod(page: Page, from: string, to: string) {
   await page.getByRole("textbox", { name: "Від" }).fill(from)
   await page.getByRole("textbox", { name: "До" }).fill(to)
 }
+const REPORT_URL = /\/reports\/sales\?view=[0-9a-f-]{36}$/
 const form = (page: Page) => page.locator('header [data-action="form"]').click()
 
 for (const width of [1280, 390])
@@ -111,7 +123,7 @@ for (const width of [1280, 390])
       if (width < 760)
         await page.getByRole("button", { name: "Меню", exact: true }).click()
       await menuLink(page, "Продажі").click()
-      await expect(page).toHaveURL(`${app.origin}/reports/sales`)
+      await expect(page).toHaveURL(REPORT_URL)
       await expect(page).toHaveTitle("Продажі — Застосунок із шаблону")
       await expect(page.getByText("Звіт ще не сформовано")).toBeVisible()
 
@@ -138,7 +150,7 @@ for (const width of [1280, 390])
         .click()
       await expect(page).toHaveURL(/\/products\/[0-9a-f-]{36}/)
       await page.goBack()
-      await expect(page).toHaveURL(`${app.origin}/reports/sales`)
+      await expect(page).toHaveURL(REPORT_URL)
       expect(await lines(page)).toEqual(SALES)
 
       // Лютий у Києві цієї накладної не має
@@ -146,6 +158,90 @@ for (const width of [1280, 390])
       await form(page)
       await expect(page.getByText("Рухів немає")).toBeVisible()
       expect(await lines(page)).toEqual([])
+    } finally {
+      await context.close()
+    }
+  })
+
+for (const width of [1280, 390])
+  test(`two open reports keep their own place, period and numbers (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    try {
+      const page = await context.newPage()
+      await page.setViewportSize({ width, height: 700 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await expect(page).toHaveURL(REPORT_URL)
+      await choosePeriod(page, "01.05.2025", "31.05.2025")
+      await form(page)
+      const group = (n: number, does: "Згорнути" | "Розгорнути") =>
+        page.getByRole("button", { name: `${does}: Покупець ${String(n)}` })
+      await group(11, "Згорнути").click()
+      const row = page.locator("tr[data-row-key]", { hasText: "Покупець 18" })
+      await row.scrollIntoViewIfNeeded()
+      const area = page.locator("[data-scroll=sheet]")
+      await area.evaluate((node) => (node.scrollTop += 60))
+      const top = () => area.evaluate((node) => node.scrollTop)
+      const before = await top()
+      expect(before).toBeGreaterThan(0)
+      const y = async () => (await row.boundingBox())!.y
+      const at = await y()
+      const product = page
+        .locator("[data-place]:visible")
+        .getByRole("button", { name: "Болт", exact: true })
+      // Товар поруч із тим самим рядком, без нової прокрутки
+      const inside = async () => {
+        for (const one of await product.all()) {
+          const box = await one.boundingBox()
+          if (box !== null && box.y > at) return one
+        }
+        throw new Error("no product below the row")
+      }
+      await (await inside()).click()
+      await expect(page).toHaveURL(/\/products\//)
+      await page.goBack()
+      await expect.poll(top).toBe(before)
+      expect(Math.abs((await y()) - at)).toBeLessThan(2)
+      await area.evaluate((node) => (node.scrollTop = 0))
+      await expect(group(11, "Розгорнути")).toBeVisible()
+
+      // Той самий звіт ще раз: той самий період, а числа ще формувати
+      const first = page.url()
+      await page.getByRole("button", { name: "Інші дії зі звітом" }).click()
+      await page.getByRole("menuitem", { name: "Відкрити ще раз" }).click()
+      await expect(page).not.toHaveURL(first)
+      await expect(page).toHaveURL(REPORT_URL)
+      await expect(page.getByText("Звіт ще не сформовано")).toBeVisible()
+      await expect(page.getByRole("textbox", { name: "Від" })).toHaveValue(
+        "01.05.2025"
+      )
+      await choosePeriod(page, "01.03.2025", "31.03.2025")
+      await form(page)
+      await expect.poll(() => lines(page)).toEqual(SALES)
+
+      // Перезавантаження: вибране на місці, чисел немає
+      await page.reload()
+      await page.waitForSelector("html[data-hydrated]")
+      await expect(page.getByRole("textbox", { name: "Від" })).toHaveValue(
+        "01.03.2025"
+      )
+      await expect(page.getByText("Звіт ще не сформовано")).toBeVisible()
+
+      const menu = page.locator("[data-region=frame-open]")
+      if (width < 760)
+        await page.getByRole("button", { name: "Меню", exact: true }).click()
+      await expect(menu.getByRole("link", { name: /· Продажі$/ })).toHaveCount(
+        2
+      )
+      await menu
+        .locator("li:has([aria-current])")
+        .getByRole("button", { name: /^Закрити/ })
+        .click()
+      await expect(page).toHaveURL(/\/products\/|\/reports\/sales/)
+      await expect(menu.locator('[data-object="Report.Sales"]')).toHaveCount(1)
     } finally {
       await context.close()
     }

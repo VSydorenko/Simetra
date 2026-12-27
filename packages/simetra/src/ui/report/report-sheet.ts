@@ -17,7 +17,13 @@ import { Button } from "../primitives/button"
 import { useReturnFocus } from "../return-focus"
 import { useCellText } from "../result/result-cell"
 import type { ResultTarget } from "../result/types"
-import type { SheetCell, SheetPart, SheetRow, SheetView } from "./types"
+import type {
+  SheetCell,
+  SheetPart,
+  SheetPlace,
+  SheetRow,
+  SheetView,
+} from "./types"
 
 /*
  * Аркуш звіту: частини одна під одною в одній прокрутці. Рядків і чисел ніде не
@@ -41,6 +47,10 @@ export interface ReportSheetProps {
    * is on the way. The numbers stay in both.
    */
   readonly state: "ready" | "previous" | "running"
+  /** Where the sheet opens: what `onPlace` gave the last time for these numbers. */
+  readonly place?: SheetPlace | undefined
+  /** The person collapsed a group or scrolled; called often, so render nothing. */
+  onPlace?(place: SheetPlace): void
   /** Forms the report from the band over the previous numbers. */
   onForm(): void
 }
@@ -84,7 +94,9 @@ function shownRows(
 export function ReportSheet(props: ReportSheetProps): ReactElement {
   const { parts, view, state } = props
   const { message } = useTexts()
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set())
+  const [closed, setClosed] = useState<ReadonlySet<string>>(
+    () => props.place?.closed ?? new Set()
+  )
   const [active, setActive] = useState<Place | undefined>()
   // Станом, а не лише посиланням: ефекти таблиць ідуть раніше, ніж React ставить
   // посилання на область над ними, і без нового кадру прокрутки не чули б.
@@ -93,6 +105,27 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     () => parts.map((part) => shownRows(part, closed)),
     [parts, closed]
   )
+  // Місце вертається, щойно рядки дадуть аркушу висоту; людина, що встигла
+  // прокрутити сама, важить більше.
+  const back = useRef(props.place)
+  useLayoutEffect(() => {
+    const { current } = back
+    if (area === null || current === undefined) return
+    area.scrollTop = current.top
+    area.scrollLeft = current.left
+    if (Math.abs(area.scrollTop - current.top) <= 1) back.current = undefined
+  })
+  const { onPlace } = props
+  const tellPlace = () => {
+    if (area !== null && back.current === undefined)
+      onPlace?.({ closed, top: area.scrollTop, left: area.scrollLeft })
+  }
+  const isFirst = useRef(true)
+  useLayoutEffect(() => {
+    // Перший кадр нічого не міняє: місце ще вертається.
+    if (!isFirst.current) tellPlace()
+    isFirst.current = false
+  }, [closed])
   const nameColumns = (part: SheetPart) =>
     view.layout === "columns" ? Math.max(part.depth, 1) : 1
 
@@ -263,6 +296,9 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         tabIndex: 0,
         onKeyDown,
         onFocus,
+        onScroll: tellPlace,
+        onWheel: () => void (back.current = undefined),
+        onPointerDown: () => void (back.current = undefined),
       },
       state !== "previous"
         ? null
