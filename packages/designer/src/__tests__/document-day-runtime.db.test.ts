@@ -95,7 +95,13 @@ const update = (
   expectedVersion: number,
   values: Record<string, unknown>,
   object: MetadataRef = ENTRY
-): Operation => ({ action: "update", object, id, expectedVersion, values })
+): Extract<Operation, { action: "update" }> => ({
+  action: "update",
+  object,
+  id,
+  expectedVersion,
+  values,
+})
 
 /** Момент відповіді й момент у базі — один; UTC до мікросекунди. */
 const dateOf = async (result: RunOperationResult) => {
