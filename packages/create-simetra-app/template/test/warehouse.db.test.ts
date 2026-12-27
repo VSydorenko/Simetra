@@ -196,7 +196,7 @@ describe("warehouse sample", () => {
     const without = await posted(ISSUE, item, "2")
 
     const report = runtimeCatalog.reports.find(({ name }) => name === "Sales")!
-    const { id: variant, rows, measures } = report.variants[0]!
+    const { id: variant, parts, measures } = report.variants[0]!
     const productField = report.fields.find(({ name }) => name === "product")!
     const sales = async () => {
       const result = await testRuntime!.runtime.report(
@@ -205,7 +205,7 @@ describe("warehouse sample", () => {
           report: report.id,
           settings: {
             variant,
-            rows,
+            parts,
             measures,
             period: { from: "2026-12-25", to: "2026-12-25" },
             // База спільна для тестів файла: лише власний товар
@@ -215,8 +215,7 @@ describe("warehouse sample", () => {
           },
         }
       )
-      return result.rows
-        .filter(({ level }) => level < 2)
+      return result.parts[0]!.rows.filter(({ level }) => level < 2)
         .map(({ key, cells }) => {
           const value = key[0]?.value
           const group =
