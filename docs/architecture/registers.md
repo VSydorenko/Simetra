@@ -26,8 +26,9 @@
 ресурс — `NOT NULL DEFAULT 0`. Компілятор відхиляє регістр накопичення без
 ресурсу (`register.no-resources`), з виміром `Json` чи масивом `Json`
 (`register.dimension-json`: `jsonb` під `UNIQUE` зливає `1.0` і `1.00`, а код
-ключа їх розрізняв би) і з мірою, чиє ім'я збігається з іншим полем
-(`register.measure-name-clash`), а будь-який регістр — без жодної колонки даних
+ключа їх розрізняв би) і з похідним іменем колонки віртуальної таблиці, що
+збігається з іншим полем (`register.measure-name-clash`; «Каталог рантайму»),
+а будь-який регістр — без жодної колонки даних
 (`register.no-fields`: колонки реєстратора не рахуються, а скоуп рахується лише
 в незалежного регістра, бо рух їх не повертає) —
 `packages/simetra/src/compiler/stages/identity.ts`.
@@ -93,9 +94,11 @@ Uniqueness Checks»). Черговість замків одна для триг
 ## Віртуальні таблиці
 
 `<reg>_balance(p_at, p_recorder_type, p_recorder_id, p_inclusive DEFAULT
-false)`, `<reg>_balance_and_turnovers(p_from, p_to)`, `<reg>_turnovers(p_from,
-p_to)` — у регістра накопичення, `<reg>_slice_last(p_at)` — у незалежного
-періодичного регістра відомостей: `buildVirtualTableUnits` у
+false)` і `<reg>_balance_and_turnovers(p_from, p_to)` — у регістра залишків,
+`<reg>_turnovers(p_from, p_to)` — в оборотного,
+`<reg>_turnovers_by_period(p_from, p_to, p_periodicity)` — в обох,
+`<reg>_slice_last(p_at)` — у незалежного періодичного регістра відомостей:
+`buildVirtualTableUnits` у
 `packages/simetra/src/compiler/virtual-table-units.ts`. Які з них має регістр,
 каже реєстр видів (`virtualTables` у `RegisterKeySpec`).
 
@@ -132,6 +135,36 @@ p_at`; з нею — кортеж `(period, recorder_type, recorder_id)` `<` (з
 p_to` — порожній період. Тип міри — розширений тип ресурсу (`Integer` →
 `bigint`). Ключ, знак і фільтр `active` хвоста, країв, перерахунку й перевірки
 дає одна проєкція (`MovementProjection` у `totals-units.ts`).
+
+**Обороти за періодом** (`turnoversByPeriod`): `p_from`, `p_to` — як вище,
+`p_periodicity` — `day`, `month`, `quarter`, `year` чи `recorder`
+(`TURNOVER_PERIODICITIES` у `packages/simetra/src/model/kinds/standard.ts`).
+
+| Колонка           | Зміст                                                            |
+| ----------------- | ---------------------------------------------------------------- |
+| носій, виміри     | ключ підсумків регістра                                          |
+| `period date`     | початок періоду в поясі проєкту; для `recorder` — день руху      |
+| `recorder_type`, `recorder_id` | лише `recorder`, інакше `NULL`                      |
+| `recorder_moment` | лише `recorder`: найраніший момент рухів рядка, для порядку      |
+| міри              | залишки: `<r>_receipt`, `<r>_expense`; оборотний: `<r>`          |
+
+Ключ рядка — носій, виміри, `period` і пара реєстратора. Рядок зникає, лише
+коли нульові всі міри.
+
+- **Гілки.** `month`, `quarter`, `year` — ті самі три гілки періоду, що в інших
+  таблицях (місяці з оборотів, краї з рухів), плюс `date_trunc` над датою місяця. `day`
+  і `recorder` — гілки рухів: денних оборотів похідні таблиці не тримають.
+- **`recorder` — рядок на ключ, день і документ**, а не на документ. Документ із
+  рухами в різні місяці інакше ліг би цілим у найраніший, і сума місяця не
+  дорівнювала б оборотам того місяця. Один рядок на документ дає групування за парою.
+- **Увімкнення гілки** — умова в кожній гілці з параметром періодичності: чужа
+  відома періодичність гілку не виконує, невідома чи `NULL` — помилка `22P02` з
+  кодом `read.periodicity-unknown` у тексті. Порожня відповідь видала б описку
+  за відсутність рухів.
+- **Відкрита межа гілок рухів** — `CASE WHEN $1 IS NULL THEN '-infinity' ELSE $1
+  END` (верхня — `'infinity'`), а не `OR` і не `COALESCE`: з ними загальний план
+  читача під RLS не бере межу в умову індексу рухів і читає всю історію
+  тенанта.
 
 **Зріз останніх** — для кожного ключа «носій скоупу, виміри» запис з
 найбільшим `period <= p_at`; `p_at IS NULL` — найновіший (`renderSlice` у
@@ -203,8 +236,14 @@ p_to` — порожній період. Тип міри — розширени�
 Посилання документа на регістр для контролю — за фактом `balanceCheck`, тож
 оборотний регістр має запис без читання для контролю.
 
-**Логічні імена мір** `balanceAndTurnovers` — `<ресурс><Міра>` у стилі регістра
-проєкту (`quantityOpening`); `balance` і `turnovers` лишають ім'я ресурсу.
+**Логічні імена мір** `balanceAndTurnovers` і `turnoversByPeriod` регістра
+залишків — `<ресурс><Міра>` у стилі регістра проєкту (`quantityOpening`,
+`quantityReceipt`); `balance`, `turnovers` і `turnoversByPeriod` оборотного
+регістра лишають ім'я ресурсу. Чи несе ім'я колонки міру, каже контракт
+(`source.ownName`). `turnoversByPeriod` має ще `period` типу `Date`, пару
+реєстратора без `notNull` і `recorderMoment` (`DateTime`); `period` і пара
+входять у `key`. Вимір чи ресурс з іменем `recorderMoment` (у стилі проєкту) або
+фізичним `recorder_moment` компілятор відхиляє (`register.measure-name-clash`).
 Ключ `shortage` — колонки ключа `balance` (`shortageKeyAttributes` у
 `packages/simetra/src/model/runtime/mapping.ts`); форма передачі —
 [Документ і проведення](posting.md) «Події й читання для контролю».
@@ -215,7 +254,9 @@ p_to` — порожній період. Тип міри — розширени�
 «Запит читання»): `{ register, source, where?, orderBy?, offset?, limit }`,
 `count: true` чи групи `groupBy` і `sum?`; `source` — `"records"`, `"movements"`, `{ virtualTable: "balance", at?,
 recorder?, inclusive? }`, `{ virtualTable: "balanceAndTurnovers" |
-"turnovers", from, to }` чи `{ virtualTable: "sliceLast", at? }`. Моменти — ISO з явним поясом; `from` і `to`
+"turnovers", from, to }`, `{ virtualTable: "turnoversByPeriod", from, to,
+periodicity }` чи `{ virtualTable: "sliceLast", at? }`. Невідому `periodicity`
+відхиляє схема запиту (`read.periodicity-unknown`). Моменти — ISO з явним поясом; `from` і `to`
 обов'язкові, `null` — відкрита межа; `recorder` — лише документ, що пише рухи
 в цей регістр, інакше `command.invalid` (`source.recorder.object`). `recorder`
 приходить лише в `balance` і лише разом з `at`, `inclusive` — лише разом з `recorder`, інакше
@@ -260,6 +301,9 @@ recorder?, inclusive? }`, `{ virtualTable: "balanceAndTurnovers" |
 
 ## Відомі обмеження
 
+- **Порожні періоди:** `turnoversByPeriod` не дає рядків для періодів без рухів.
+- **Зникнення рядка обороту:** рядок `turnoversByPeriod` зникає, лише коли
+  нульові всі міри; у регістра залишків рівні прихід і витрата рядок лишають.
 - **Множина зачеплених ключів** переписується цілком кожним оператором: довга транзакція з багатьма реєстраторами (імпорт) платить квадратично; не вимірювалося.
 - **`recalculate`** може отримати `40P01` проти паралельного `post`, повторного відкриття чи видалення кореня — цілі FK похідних таблиць; нічого не псується, перерахунок повторюють.
 - **Загальний план** хвоста рухів читача під RLS може взяти індекс `(носій, period)` з виміром у `Filter` (#669).
