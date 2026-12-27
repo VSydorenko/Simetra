@@ -90,10 +90,10 @@ for (const width of [1280, 390])
             .click()
       }
       /** Сума другого рядка: на вузькій картці він згорнутий, поле лишається. */
-      const neighbour = page
-        .locator("tr[data-line-key]")
-        .nth(1)
-        .locator('input[data-field="amount"]')
+      const amounts = page.locator(
+        'tr[data-line-key] input[data-field="amount"]'
+      )
+      const neighbour = amounts.nth(1)
       await page.goto(`${app.origin}/goods-issues/${o.issue}`)
       await page.waitForSelector("html[data-hydrated]")
       await openLine()
@@ -105,6 +105,17 @@ for (const width of [1280, 390])
       await cell(page, "Quantity", 1).click()
       await expect(cell(page, "Amount", 1)).toHaveValue("25.00")
       await expect(total(page)).toHaveValue("35.00")
+      // Перелік, відкритий тим самим натиском, запис коду форми не закриває
+      await cell(page, "Quantity", 1).fill("3")
+      await page.getByRole("combobox", { name: "Product 1" }).click()
+      // За розміткою: відкритий перелік ховає решту сторінки від ролей
+      await expect(amounts.first()).toHaveValue("37.50")
+      await expect(
+        page.getByRole("option", { name: "Product 2", exact: true })
+      ).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(page.getByRole("option")).toHaveCount(0)
+
       await cell(page, "Quantity", 1).fill("4")
       await page.keyboard.press("Tab")
       await expect(cell(page, "Amount", 1)).toHaveValue("50.00")
@@ -142,7 +153,7 @@ for (const width of [1280, 390])
       await expect(amount).toHaveValue("60.00")
       await expect(total(page)).toHaveValue("70.00")
 
-      // Відкрито зі списку: код форми тепер чекає сам маршрут
+      // Відкрито знову: на широкому екрані — зі списку, без нової сторінки
       if (isNarrow) await page.reload()
       else {
         await menuLink(page, "Goods issues").click()

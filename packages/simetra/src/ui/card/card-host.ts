@@ -1022,8 +1022,8 @@ function useRefusalFocus(
 
 /**
  * While the pointer is down a new refusal takes no place, nor does the notice of
- * the form code: the field left by the press says it at once, and the button under the pointer would move away
- * before the click.
+ * the form code: the field left by the press says it at once, and the button
+ * under the pointer would move away before the click.
  */
 function useHeldLayout(root: RefObject<HTMLElement | null>) {
   useEffect(() => {
