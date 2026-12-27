@@ -56,6 +56,9 @@ export function openNewDocument(
   root of a scope kind, take no `scope`.
 - `open` must name every tabular section of the object. A reader that leaves one
   out is an error, `ui.new-record-section-not-read`.
+- An object with `presentation.changeHandler` also needs `handler`,
+  `handlerReady()` and `commit()`: "A form of your own" in the reference on form
+  code (`SKILL.md`).
 - Pass `content` of `create` and `update` to `perform` unchanged: it holds the
   header values and the lines. Do not call `writer.create` or `writer.update`
   here, they take no lines.

@@ -228,10 +228,16 @@ folder of a catalog, or when the value is back to what it was.
 - A field or section the object does not have throws
   `ui.form-handler-unknown-name`. `draft` cannot add or remove lines.
 - When `change` throws, none of its writes stay, the edit of the person does,
-  the card warns until a later call or a save succeeds, and saving still works.
+  the card asks to check the dependent values until a later call succeeds or the
+  edits are cancelled, and saving still works.
+- The error itself goes to the `log` callback of the data runtime (`createRuntime`
+  of the application; by default `console.warn` in the browser) as an entry
+  `form-handler-failed` with `object`, `phase` (`load` or `change`) and `error`.
+  Cover `change` with a unit test: call it with a fake `draft` and check what it
+  writes.
 - While the code is loading, or the lines of the record are not read, completed
   edits wait and run in order afterwards; fields stay open. A save does not wait
-  for them.
+  for them and does not drop them: a value that changes later is an unsaved edit.
 
 ## Clear a field that no longer fits
 
@@ -307,6 +313,6 @@ export function openGoodsIssue(
 - A new record takes the same `handler` and `onHandlerError` beside its `target`,
   `open` and `writer`. Keep the one controller: it goes on as the form of the
   saved row, with the edits that still wait.
-- Show `state.handlerFailed`: the dependent values may be old.
+- Show `state.handlerFailed`: the dependent values may be old, also after a save.
 - `loadObjectForm` asks for the module again after a failure, so a "Try again"
   button calls it once more.
