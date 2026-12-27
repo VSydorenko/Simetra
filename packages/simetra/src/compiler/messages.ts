@@ -159,8 +159,8 @@ export type Locale = "en" | "uk"
 const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
   p.show === undefined
     ? {
-        en: `The change itself writes these values (a data step of the promotion, or a new type of the column). Make the step give the start of the period: date_trunc(<unit of the periodicity>, <moment>, '${p.timezone}'), and one record per key; then plan again.`,
-        uk: `Ці значення пише сама зміна (крок даних промоції чи новий тип колонки). Нехай крок дає початок періоду: date_trunc(<одиниця періодичності>, <момент>, '${p.timezone}'), і один запис на ключ; далі сплануйте знову.`,
+        en: `The change itself writes these values (a data step of the promotion, or a new type of the column). For periodicity "Second" make the step give date_bin('1 second', <column>, '2000-01-01 00:00:00+00'). For a longer period, as the owner of the database, first set the source column of the table to date_trunc(<unit of the periodicity>, <column>, '${p.timezone}') and drop the step. Leave one record per key; then plan again.`,
+        uk: `Ці значення пише сама зміна (крок даних промоції чи новий тип колонки). Для periodicity "Second" нехай крок дає date_bin('1 second', <колонка>, '2000-01-01 00:00:00+00'). Для довшого періоду спершу, від власника бази, запишіть у вихідну колонку таблиці date_trunc(<одиниця періодичності>, <колонка>, '${p.timezone}') і приберіть крок. Лишіть один запис на ключ; далі сплануйте знову.`,
       }[locale]
     : p.detail === "subordinate"
       ? {

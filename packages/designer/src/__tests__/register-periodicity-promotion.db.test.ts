@@ -63,14 +63,17 @@ const mapping = (filled: boolean) =>
       kind: "InformationRegister",
       name: "Price",
       data: {
-        periodicity: "Day",
+        periodicity: "Second",
         ...(filled
           ? { dimensions: [{ name: "region", type: "String", length: 20 }] }
           : {}),
       },
     },
     columns: {
-      id: { to: "retire" },
+      // Крок даних адресує рядки ключем, тож ключ мусить пережити промоцію
+      id: filled
+        ? { to: "attribute", element: { name: "sourceId" } }
+        : { to: "retire" },
       item: {
         to: "attribute",
         collection: filled ? "attributes" : "dimensions",
@@ -85,7 +88,7 @@ const mapping = (filled: boolean) =>
     },
     fill: filled
       ? [
-          { target: { to: "standard", name: "period" }, expression: DAY },
+          { target: { to: "standard", name: "period" }, expression: SECOND },
           {
             target: { to: "attribute", name: "region" },
             expression: "split_part(item, '-', 1)",
@@ -94,13 +97,14 @@ const mapping = (filled: boolean) =>
       : [],
   })
 
-const DAY = "date_trunc('day', valid_from, 'UTC')"
+// Форма з тексту відмови: `date_trunc` крок даних промоції не кличе
+const SECOND = "date_bin('1 second', valid_from, '2000-01-01 00:00:00+00')"
 const seed = (url: string) =>
   query(
     url,
     `insert into app.price_log (id, item, valid_from, price) values
-       (gen_random_uuid(), 'north-1', '2026-03-05T10:00:00Z', 1),
-       (gen_random_uuid(), 'south-1', '2026-03-05T00:00:00Z', 2)`
+       (gen_random_uuid(), 'north-1', '2026-03-05T10:00:07.900Z', 1),
+       (gen_random_uuid(), 'south-1', '2026-03-05T10:00:07Z', 2)`
   )
 
 async function adopted(url: string): Promise<string> {
@@ -126,8 +130,8 @@ describe("a promotion into a periodic register", () => {
       expect(
         await query(url, "select region, period from app.price order by region")
       ).toEqual([
-        { region: "north", period: new Date("2026-03-05T00:00:00Z") },
-        { region: "south", period: new Date("2026-03-05T00:00:00Z") },
+        { region: "north", period: new Date("2026-03-05T10:00:07Z") },
+        { region: "south", period: new Date("2026-03-05T10:00:07Z") },
       ])
     })
   })
@@ -144,7 +148,7 @@ describe("a promotion into a periodic register", () => {
       expect(rest).toEqual([])
       expect(refusal).toMatchObject({
         code: "plan.register-period-untruncated",
-        params: { table: "app.price_log", rows: 1, periodicity: "Day" },
+        params: { table: "app.price_log", rows: 1, periodicity: "Second" },
       })
       expect(await query(url, String(refusal!.params!.show))).toMatchObject([
         { item: "north-1" },

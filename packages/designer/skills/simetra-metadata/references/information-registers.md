@@ -8,8 +8,23 @@ in a periodic register, the period.
   "kind": "InformationRegister",
   "name": "ExchangeRates",
   "periodicity": "Second",
-  "dimensions": [{ "name": "currency", "type": "Ref", "ref": { "kind": "Catalog", "name": "Currency" }, "required": true }],
-  "resources": [{ "name": "rate", "type": "Numeric", "precision": 15, "scale": 6, "required": true }]
+  "dimensions": [
+    {
+      "name": "currency",
+      "type": "Ref",
+      "ref": { "kind": "Catalog", "name": "Currency" },
+      "required": true
+    }
+  ],
+  "resources": [
+    {
+      "name": "rate",
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 6,
+      "required": true
+    }
+  ]
 }
 ```
 
@@ -49,6 +64,8 @@ on the records, and the refusal carries their count and the query that shows the
   no period. Save them, delete them, apply, write them back with a period.
 
 `apply.register-*` means that such records appeared after the plan, or that the
-change itself wrote them: in a promotion, make the `fill` of the period give the
-start of the period and the `fill` of a dimension keep one record per key. Never drop the
+change itself wrote them: in a promotion, for `"Second"` fill the period with
+`date_bin('1 second', <column>, '2000-01-01 00:00:00+00')`; for a longer period
+truncate the source column before the promotion, because a `fill` may not call
+`date_trunc`. The `fill` of a dimension keeps one record per key. Never drop the
 `CHECK` of the period or the `UNIQUE` of the key to get past a refusal.
