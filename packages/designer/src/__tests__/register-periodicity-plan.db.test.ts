@@ -254,6 +254,17 @@ describe("a change of the record key over records", () => {
     })
   })
 
+  it("a key left without fields keeps one record: the rest are counted", async () => {
+    await target(async (url) => {
+      await deploy(url, await priceModel("Day"))
+      await put(url, [1, "2026-11-04T22:00:00Z"], [2, "2026-11-04T22:00:00Z"])
+      const single = await priceModel("NonPeriodic", { dimensions: [] })
+      expect(errorsOf(await planOn(url, single))).toMatchObject([
+        { code: "plan.register-key-duplicates", rows: 2, column: "" },
+      ])
+    })
+  })
+
   it("one dimension out and another in: the new column is not asked", async () => {
     await target(async (url) => {
       await deploy(url, await priceModel("Day"))

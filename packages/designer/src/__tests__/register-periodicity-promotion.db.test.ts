@@ -15,10 +15,10 @@ import {
 import { inTarget, query } from "./support/db"
 
 /**
- * Прийнята таблиця стає періодичним регістром: план лічить рядки до кроків, тож
- * під іменами, які база ще має, і показує їх запитом, що в ній працює. База
- * потрібна, бо предмет — живі рядки під старими іменами. Далі відмови тест не
- * йде: зміну первинного ключа прийнятої таблиці промоція не підтримує.
+ * Промоцію прийнятої таблиці в незалежний регістр план поки не підтримує: ключа
+ * таблиці регістр не має. Відмова мусить сказати саме це, а не радити правити
+ * живі рядки заради зміни, яка однаково не пройде. База потрібна, бо предмет —
+ * порядок відмов плану над рядками, які порушують правило періоду.
  */
 
 usePromotionCleanup()
@@ -99,23 +99,13 @@ async function adopted(url: string): Promise<string> {
 }
 
 describe("a promotion into a periodic register", () => {
-  it("is refused with the count and the query under the names the database has", async () => {
+  it("is refused for the key of the table, not for its rows", async () => {
     await inTarget(EMPTY, scope, async (url) => {
       const dir = await adopted(url)
       const r = await call("promote", MAPPING, options(dir, url))
       expect(errors(r), JSON.stringify(r.diagnostics)).toEqual([])
       const refused = await call("plan", {}, options(dir, url))
-      const [refusal, ...rest] = refused.diagnostics.filter(
-        (d) => d.severity === "error"
-      )
-      expect(rest).toEqual([])
-      expect(refusal).toMatchObject({
-        code: "plan.register-period-untruncated",
-        params: { table: "app.price_log", rows: 1, periodicity: "Second" },
-      })
-      expect(await query(url, String(refusal!.params!.show))).toMatchObject([
-        { item: "north-1" },
-      ])
+      expect(errors(refused)).toEqual(["plan.removal-unclassified"])
     })
   })
 })

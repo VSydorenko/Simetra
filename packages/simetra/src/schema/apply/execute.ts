@@ -2024,6 +2024,26 @@ async function runBackfill(
 }
 
 /**
+ * Лічба сторожа перед кроком: під `BACKFILL_SETTINGS`, а її збій — збій кроку.
+ */
+async function guardCount<T>(
+  tx: ApplyTransaction,
+  step: PlanStep,
+  count: () => Promise<T>
+): Promise<T> {
+  try {
+    return await withLocalSettings(tx, BACKFILL_SETTINGS, count)
+  } catch (error) {
+    if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+    throw stop("failed", "apply.step-failed", {
+      step: step.id,
+      sqlstate: error.sqlstate ?? "unknown",
+      error: error.message,
+    })
+  }
+}
+
+/**
  * Перевірка перед кроком, що робить колонку `NOT NULL` без заповнення
  * (платформна спека §6.6): `NULL` могли з'явитися після плану, зокрема від
  * `USING` зміни типу в тому самому плані; рядки — в таблиці, порожній на
@@ -2041,25 +2061,15 @@ async function notNullGuard(
 ): Promise<void> {
   const table = `${quoteIdent(c.table.schema)}.${quoteIdent(c.table.name)}`
   const where = notNullViolation(c, quoteIdent(c.column))
-  let rows: number
-  try {
-    rows = await withLocalSettings(tx, BACKFILL_SETTINGS, async () => {
-      const [row] = await tx.query<{ n: string | number }>(
-        `SELECT pg_catalog.count(*) AS n FROM ${table}${
-          where === undefined ? "" : ` WHERE ${where}`
-        }`
-      )
-      if (row === undefined) throw new Error("the NULL count returned no row")
-      return countOf(row.n)
-    })
-  } catch (error) {
-    if (!(error instanceof ApplyDbError) || retryable(error)) throw error
-    throw stop("failed", "apply.step-failed", {
-      step: step.id,
-      sqlstate: error.sqlstate ?? "unknown",
-      error: error.message,
-    })
-  }
+  const rows = await guardCount(tx, step, async () => {
+    const [row] = await tx.query<{ n: string | number }>(
+      `SELECT pg_catalog.count(*) AS n FROM ${table}${
+        where === undefined ? "" : ` WHERE ${where}`
+      }`
+    )
+    if (row === undefined) throw new Error("the NULL count returned no row")
+    return countOf(row.n)
+  })
   if (rows > 0)
     throw stop("failed", "apply.not-null-violation", {
       step: step.id,
@@ -2082,19 +2092,7 @@ async function folderGuard(
   step: PlanStep,
   check: FolderCheck
 ): Promise<void> {
-  let found: Awaited<ReturnType<typeof countFolderCheck>>
-  try {
-    found = await withLocalSettings(tx, BACKFILL_SETTINGS, () =>
-      countFolderCheck(tx, check)
-    )
-  } catch (error) {
-    if (!(error instanceof ApplyDbError) || retryable(error)) throw error
-    throw stop("failed", "apply.step-failed", {
-      step: step.id,
-      sqlstate: error.sqlstate ?? "unknown",
-      error: error.message,
-    })
-  }
+  const found = await guardCount(tx, step, () => countFolderCheck(tx, check))
   if (found.rows > 0)
     throw stop("failed", "apply.folder-violation", {
       step: step.id,
@@ -2115,19 +2113,7 @@ async function registerGuard(
   step: PlanStep,
   check: RegisterCheck
 ): Promise<void> {
-  let rows: number
-  try {
-    rows = await withLocalSettings(tx, BACKFILL_SETTINGS, () =>
-      countRegisterCheck(tx, check)
-    )
-  } catch (error) {
-    if (!(error instanceof ApplyDbError) || retryable(error)) throw error
-    throw stop("failed", "apply.step-failed", {
-      step: step.id,
-      sqlstate: error.sqlstate ?? "unknown",
-      error: error.message,
-    })
-  }
+  const rows = await guardCount(tx, step, () => countRegisterCheck(tx, check))
   if (rows > 0)
     throw stop(
       "failed",

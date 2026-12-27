@@ -64,7 +64,8 @@ on the records, and the refusal carries their count and the query that shows the
   no period. Save them, delete them, apply, write them back with a period.
 
 `apply.register-*` means that such records appeared after the plan, or that the
-change itself wrote them (a new type of the period, the default of a new field).
+change itself wrote them (the default of a new field, or of
+a field that becomes required).
 
 An adopted table cannot be promoted into an independent register yet: the plan
 refuses the primary key of the table (`plan.removal-unclassified`) and a table

@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest"
 import type { RegisterKeyContract } from "simetra/compiler"
 import type { CatalogColumn, CatalogModel } from "simetra/model"
-import { withRegisterChecks, type RegisterTarget } from "../register-keys"
+import {
+  registerCheckSql,
+  registerRefusal,
+  registerRefusals,
+  withRegisterChecks,
+  type RegisterTarget,
+} from "../register-keys"
+import { ApplyDbError, type ApplyDatabase } from "../port"
+import type { DbConnection } from "../../engine"
 import type { PlanStep } from "../steps"
 
 /**
@@ -133,6 +141,63 @@ describe("what the plan counts and what it leaves to the runner", () => {
     expect(steps[0]!.registers![0]!.target).toEqual({ table: "app.price" })
   })
 
+  it("an empty key column that a step fills is not judged by its old values", () => {
+    const fill = {
+      produced: [],
+      backfill: { table: NEW, column: "item" },
+    } as unknown as PlanStep
+    const table = model("price", [ITEM, PERIOD])
+    const { steps, countable } = withRegisterChecks(
+      [fill, ...STEPS],
+      [REGISTER],
+      {
+        live: table,
+        desired: table,
+        names: { table: (t) => t, column: (_, c) => c },
+      }
+    )
+    expect(countable.map((c) => c.count)).toEqual(["untruncated"])
+    expect(steps[2]!.registers![0]!.target).toEqual({ table: "app.price" })
+  })
+
+  it("a key without fields: all the records share it", () => {
+    const { countable } = withRegisterChecks(
+      [places("price_pkey")],
+      [
+        {
+          registerId: REGISTER.registerId,
+          table: NEW,
+          subordinate: false,
+          key: { constraint: "price_pkey", columns: [] },
+        },
+      ],
+      {
+        live: model("price", [ITEM]),
+        desired: model("price", [column("singleton", "boolean")]),
+        names: { table: (t) => t, column: (_, c) => c },
+      }
+    )
+    expect(countable.map(registerCheckSql)).toEqual([
+      "SELECT pg_catalog.count(*) AS n FROM (SELECT pg_catalog.count(*) OVER () AS same FROM app.price) AS k WHERE k.same > 1",
+    ])
+  })
+
+  it("a posted register sends to its documents, not to SQL over the records", () => {
+    const { countable } = withRegisterChecks(
+      STEPS,
+      [{ ...REGISTER, subordinate: true }],
+      {
+        live: model("price", [ITEM, PERIOD]),
+        desired: model("price", [ITEM, PERIOD]),
+        names: { table: (t) => t, column: (_, c) => c },
+      }
+    )
+    for (const check of countable)
+      expect(registerRefusal(check, 2).params).toMatchObject({
+        detail: "subordinate",
+      })
+  })
+
   it("a table the plan creates has no records", () => {
     const create = {
       produced: [{ kind: "table", schema: "app", name: "price" }],
@@ -144,5 +209,28 @@ describe("what the plan counts and what it leaves to the runner", () => {
         names: { table: (t) => t, column: (_, c) => c },
       })
     ).toEqual({ steps: [create, ...STEPS], countable: [] })
+  })
+
+  it("a count the database refuses is a refusal with its SQLSTATE, not a zero", async () => {
+    const { countable } = checks()
+    const tx = {
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes("AS n FROM"))
+          throw new ApplyDbError("row-level security", "42501")
+        // Чинні значення налаштувань: стільки рядків, скільки питали
+        return (params![0] as string[]).map(() => ({ value: "" }))
+      },
+    }
+    const reader = {
+      transaction: (_: unknown, __: unknown, body: (t: unknown) => unknown) =>
+        body(tx),
+    } as unknown as ApplyDatabase
+    const target = {} as DbConnection
+    expect(await registerRefusals(reader, target, countable)).toMatchObject([
+      {
+        code: "plan.register-count-failed",
+        params: { table: "app.price", sqlstate: "42501" },
+      },
+    ])
   })
 })

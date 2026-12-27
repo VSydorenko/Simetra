@@ -159,8 +159,8 @@ export type Locale = "en" | "uk"
 const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
   p.show === undefined
     ? {
-        en: `The change itself gives the period column a new type, and the converted values are not the start of a period. In this order: 1) apply the new type alone, before the change that needs this periodicity; 2) as the owner of the database, set the column to date_trunc(<unit of the periodicity>, <column>, '${p.timezone}') and leave one record per key; 3) plan the change again.`,
-        uk: `Сама зміна дає колонці періоду новий тип, і перетворені значення — не початок періоду. По порядку: 1) застосуйте лише новий тип, до зміни, якій потрібна ця періодичність; 2) від власника бази запишіть у колонку date_trunc(<одиниця періодичності>, <колонка>, '${p.timezone}') і лишіть один запис на ключ; 3) сплануйте зміну знову.`,
+        en: `Before the change, set the period of each record to the start of its period in time zone ${p.timezone} and leave one record per key; then plan again.`,
+        uk: `До зміни поставте кожному запису period — початок його періоду в поясі ${p.timezone} — і лишіть один запис на ключ; далі сплануйте знову.`,
       }[locale]
     : p.detail === "subordinate"
       ? {
@@ -175,8 +175,8 @@ const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
 const registerKeyFix = (p: DiagnosticParams, locale: "en" | "uk") =>
   p.show === undefined
     ? {
-        en: `The default of a new field writes the key. Make it give one record per key, or keep the former field in the key.`,
-        uk: `Поле ключа пише типове значення нового поля. Нехай воно дає один запис на ключ, або залиште в ключі попереднє поле.`,
+        en: `The default of a new field, or of a field that becomes required, writes the key. Make it give one record per key, fill the empty values before the change, or keep the former field in the key.`,
+        uk: `Поле ключа пише типове значення нового поля чи поля, що стає обов'язковим. Нехай воно дає один запис на ключ, заповніть порожні значення до зміни або залиште в ключі попереднє поле.`,
       }[locale]
     : p.detail === "subordinate"
       ? {
