@@ -1,0 +1,291 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import { createElement } from "react"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { MessagesProvider } from "../../messages"
+import { en } from "../../model/messages"
+import { NavigationProvider, type NavigationAdapter } from "../../navigation"
+import { ReportSheet, type ReportSheetProps } from "../report-sheet"
+import { sheetPart } from "../sheet-part"
+import type { SheetCell, SheetPart, SheetView } from "../types"
+import {
+  CLIENT,
+  PRODUCT,
+  QUANTITY,
+  STORE,
+  SUM,
+  context,
+  part,
+  type Sale,
+} from "./sheet-examples"
+
+/*
+ * Аркуш у jsdom: розкладки немає, тож ширину колонок, липку шапку й контраст
+ * доводить браузер (`e2e/report-sheet.spec.ts`).
+ */
+
+const HEIGHT = 540
+beforeAll(() => {
+  const sized = (name: "clientHeight" | "offsetHeight", height: number) =>
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset.scroll === "sheet" ? height : 0
+      },
+    })
+  sized("clientHeight", HEIGHT)
+  sized("offsetHeight", HEIGHT)
+})
+afterEach(cleanup)
+
+const STEPS: SheetView = { palette: "blue", layout: "steps", total: "bottom" }
+const made = (
+  key: string,
+  of: ReturnType<typeof part>,
+  view: SheetView = STEPS
+) => sheetPart(key, of.settings, of.result, context({ view }))
+const LIST = made("0", part([[CLIENT, PRODUCT]]))
+const TABLE = made("1", part([[CLIENT, PRODUCT]], [[STORE]], [SUM]))
+
+function mount(over: Partial<ReportSheetProps> = {}) {
+  const openCard = vi.fn<NavigationAdapter["openCard"]>()
+  const adapter: NavigationAdapter = {
+    ...{ openCard, list: () => undefined, newCard: () => undefined },
+    ...{ useExitGuard: () => {}, leave: (proceed) => proceed() },
+    useLeaving: () => false,
+  }
+  const onForm = vi.fn()
+  const props: ReportSheetProps = {
+    ...{ label: "Sales", period: "December", parts: [LIST], view: STEPS },
+    ...{ state: "ready", onForm },
+    ...over,
+  }
+  const ui = (next: ReportSheetProps) =>
+    createElement(
+      MessagesProvider,
+      { locale: "en" },
+      createElement(
+        NavigationProvider,
+        { adapter },
+        createElement(ReportSheet, next)
+      )
+    )
+  const view = render(ui(props))
+  const c = view.container
+  const table = (key: string) => c.querySelector(`[data-part="${key}"]`)!
+  return {
+    ...{ c, openCard, onForm, table },
+    show: (next: Partial<ReportSheetProps>) =>
+      view.rerender(ui({ ...props, ...next })),
+    /** Видимі рядки частини: клітинки через «|». */
+    lines: (key = "0") =>
+      [...table(key).querySelectorAll("[data-row-key]")].map((row) =>
+        [...row.querySelectorAll("[data-place]")]
+          .map((cell) => cell.textContent)
+          .join("|")
+      ),
+    press: (key: string) =>
+      act(() => void fireEvent.keyDown(document.activeElement!, { key })),
+    focused: () => document.activeElement?.textContent,
+    click: (selector: string, at = 0) =>
+      act(() => void fireEvent.click(c.querySelectorAll(selector)[at]!)),
+  }
+}
+const first = (line: string) => line.split("|")[0]
+
+describe("the numbers", () => {
+  // Право втрачено: хост прибирає частини чи міняє клітинку.
+  it("are only those of this render, in the hidden row of widths too", () => {
+    const o = mount()
+    expect(o.c.innerHTML).toContain("12,400.00")
+    const cells: SheetCell[] = [
+      { type: "missing", reason: "unavailable" },
+      { type: "missing", reason: "unavailable" },
+    ]
+    const closed = {
+      ...LIST,
+      rows: LIST.rows.map((row) => ({ ...row, cells })),
+    }
+    o.show({ parts: [closed] })
+    expect(o.c.innerHTML).not.toMatch(/\d,\d{3}/)
+    expect(o.c.innerHTML).toContain("Vector")
+    o.show({ parts: [] })
+    expect(o.c.innerHTML).not.toContain("Vector")
+  })
+
+  it("tell zero, an empty group, a closed one and every missing one apart", () => {
+    const cells: SheetCell[] = [
+      { type: "text", text: "0.00" },
+      { type: "missing", reason: "none" },
+      { type: "missing", reason: "undefined" },
+      { type: "missing", reason: "notApplicable" },
+      { type: "missing", reason: "unavailable" },
+    ]
+    const row = { level: 1, isLeaf: true, startsBlock: false, cells }
+    const o = mount({
+      parts: [
+        {
+          ...{ ...LIST, depth: 1, head: [] },
+          columns: cells.map((_, i) => ({ id: `c${i}` })),
+          rows: [
+            { ...row, key: "a", groups: [{ type: "empty" }] },
+            { ...row, key: "b", groups: [{ type: "hiddenRef", id: "x" }] },
+          ],
+        } satisfies SheetPart,
+      ],
+    })
+    const numbers = "0.00|–|not defined|not applicable|no access"
+    expect(o.lines()).toEqual([
+      `empty|${numbers}`,
+      `unavailable record|${numbers}`,
+    ])
+    // Риску диктор читає словами.
+    expect(o.c.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
+      en["value.missing.none"]
+    )
+  })
+
+  it("draws a window of 10 000 rows, and the next part after them", () => {
+    const sales = Array.from({ length: 10_000 }, (_, i): Sale => [
+      `Client ${i}`,
+      "Bolt",
+      "North",
+      1,
+    ])
+    const big = made("0", part([[CLIENT]], [], [QUANTITY], []))
+    const [row] = made("0", part([[CLIENT]], [], [QUANTITY])).rows
+    const rows = sales.map((_, i) => ({ ...row!, key: `${i}` }))
+    const o = mount({ parts: [{ ...big, isEmpty: false, rows }, TABLE] })
+    expect(o.lines().length).toBeLessThan(60)
+    expect(o.table("0").getAttribute("aria-rowcount")).toBe("10001")
+    expect(o.lines("1")).toHaveLength(7)
+  })
+})
+
+describe("the levels", () => {
+  it("a group hides its descendants and nothing else; the other part stays", () => {
+    const o = mount({ parts: [LIST, TABLE] })
+    o.click('[data-part="0"] [aria-expanded="true"][aria-label]')
+    expect(o.lines().map(first)).toEqual([
+      ...["Master", "Vector", "Anchor", "Bolt", "Total"],
+    ])
+    expect(o.lines("1")).toHaveLength(7)
+    o.click('[data-part="0"] button[aria-expanded="false"]')
+    expect(o.lines()).toHaveLength(7)
+  })
+
+  it("«1» closes every group of its part, «2» opens the next level", () => {
+    const o = mount({ parts: [LIST, TABLE] })
+    o.click('[data-part="0"] thead button', 0)
+    expect(o.lines().map(first)).toEqual(["Master", "Vector", "Total"])
+    expect(o.lines("1")).toHaveLength(7)
+    o.click('[data-part="0"] thead button', 1)
+    expect(o.lines()).toHaveLength(7)
+  })
+
+  it("in columns of their own a row repeats the groups above it", () => {
+    const view: SheetView = { ...STEPS, layout: "columns" }
+    const o = mount({
+      view,
+      parts: [made("0", part([[CLIENT, PRODUCT]]), view)],
+    })
+    expect(o.lines().slice(0, 2)).toEqual([
+      "Master||180.000|1,800.00",
+      "Master|Anchor|165.000|1,650.00",
+    ])
+    // Відкривається лише власна група рядка.
+    expect(
+      [...o.c.querySelectorAll("[data-row-key]")].map(
+        (row) => row.querySelectorAll("th button").length
+      )
+    ).toEqual([1, 1, 1, 1, 1, 1, 0])
+  })
+})
+
+describe("the keyboard", () => {
+  it("is one stop among the cells; the arrows walk them across the parts", () => {
+    const o = mount({ parts: [LIST, TABLE] })
+    const stops = () => o.c.querySelectorAll('[data-place][tabindex="0"]')
+    expect(stops()).toHaveLength(1)
+    act(() => (stops()[0] as HTMLElement).focus())
+    expect(o.focused()).toBe("Master")
+    o.press("ArrowRight")
+    expect(o.focused()).toBe("180.000")
+    o.press("End")
+    expect(o.focused()).toBe("1,800.00")
+    for (let i = 0; i < 6; i++) o.press("ArrowDown")
+    expect(o.focused()).toBe("14,350.00")
+    o.press("ArrowDown")
+    expect(o.table("1").contains(document.activeElement)).toBe(true)
+    expect(stops()).toHaveLength(1)
+    o.press("ArrowUp")
+    expect(o.focused()).toBe("14,350.00")
+  })
+
+  it("collapses with ←, opens with →, and goes from a leaf to its group", () => {
+    const o = mount()
+    act(() => o.c.querySelector<HTMLElement>("[data-place]")!.focus())
+    o.press("ArrowDown")
+    expect(o.focused()).toBe("Anchor")
+    o.press("ArrowLeft")
+    expect(o.focused()).toBe("Master")
+    o.press("ArrowLeft")
+    expect(o.lines().map(first)).not.toContain("Master|Anchor")
+    expect(o.lines()).toHaveLength(5)
+    o.press("ArrowRight")
+    expect(o.lines()).toHaveLength(7)
+    expect(o.focused()).toBe("Master")
+  })
+
+  it("Enter opens the record of the group, as a press on its name does", () => {
+    const o = mount()
+    act(() => o.c.querySelector<HTMLElement>("[data-place]")!.focus())
+    o.press("Enter")
+    o.click("[data-row-key] th button", 1)
+    expect(o.openCard.mock.calls.map(([object]) => object)).toEqual([
+      ...["Catalog.Client", "Catalog.Product"],
+    ])
+  })
+
+  it("keeps the focus in the sheet when its row is gone", () => {
+    const o = mount()
+    act(() => o.c.querySelector<HTMLElement>("[data-place]")!.focus())
+    o.show({ parts: [TABLE] })
+    expect(o.c.querySelector("[data-scroll]")).toBe(document.activeElement)
+    o.press("ArrowDown")
+    expect(o.table("1").contains(document.activeElement)).toBe(true)
+  })
+})
+
+describe("the states", () => {
+  const EMPTY = made("0", part([[CLIENT]], [], [QUANTITY], []))
+  it("says that nothing was found only when every part is empty", () => {
+    const o = mount({ parts: [EMPTY, TABLE] })
+    expect(o.c.textContent).not.toContain(en["report.emptyHint"])
+    expect(o.table("0").querySelector("tbody")!.textContent).toContain(
+      en["report.empty"]
+    )
+    expect(o.table("0").querySelector("thead")!.textContent).toBe(
+      "ClientQuantity"
+    )
+    o.show({ parts: [EMPTY] })
+    expect(o.c.textContent).toContain(en["report.emptyHint"])
+    expect(o.c.querySelector("table")).toBeNull()
+  })
+
+  it("names the period and the filter, and forms from the band of old numbers", () => {
+    const o = mount({ state: "previous", filter: "Client is Master" })
+    expect(o.c.querySelector("dl")!.textContent).toBe(
+      "PeriodDecemberFilterClient is Master"
+    )
+    expect(o.lines()).toHaveLength(7)
+    o.click(".simetra-sheet__band button")
+    expect(o.onForm).toHaveBeenCalledTimes(1)
+    o.show({ state: "running" })
+    expect(o.c.querySelector(".simetra-sheet__band")).toBeNull()
+    expect(o.c.querySelector('[role="status"]')!.textContent).toBe(
+      en["report.forming"]
+    )
+    expect(o.lines()).toHaveLength(7)
+  })
+})

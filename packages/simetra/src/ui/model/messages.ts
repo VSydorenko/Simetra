@@ -255,6 +255,16 @@ export const en = {
   "result.next": "Next",
   "result.atLimit":
     "There are more rows, but the pages end here. Narrow the filter to see the rest.",
+  "report.period": "Period",
+  "report.filter": "Filter",
+  "report.changed":
+    "The settings have changed, these are the previous numbers.",
+  "report.form": "Form",
+  "report.forming": "Forming the report",
+  "report.empty": "No movements",
+  "report.emptyHint":
+    "Nothing was found for this period and these filters. Widen the period or remove a filter.",
+  "report.levels": "Show levels",
   "period.dates": "Dates",
   "period.start": "From",
   "period.end": "To",
@@ -617,6 +627,15 @@ export const uk: Record<MessageKey, string> = {
   "result.next": "Далі",
   "result.atLimit":
     "Рядки ще є, але сторінки тут закінчуються. Звузьте відбір, щоб побачити решту.",
+  "report.period": "Період",
+  "report.filter": "Відбір",
+  "report.changed": "Налаштування змінено, тут попередні числа.",
+  "report.form": "Сформувати",
+  "report.forming": "Звіт формується",
+  "report.empty": "Рухів немає",
+  "report.emptyHint":
+    "За цей період і з цими відборами даних не знайдено. Розширте період або зніміть відбір.",
+  "report.levels": "Показати рівнів",
   "period.dates": "Дати",
   "period.start": "Від",
   "period.end": "До",

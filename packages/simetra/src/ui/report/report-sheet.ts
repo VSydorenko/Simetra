@@ -1,0 +1,735 @@
+import { Minus, Plus } from "lucide-react"
+import {
+  createElement,
+  Fragment,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react"
+import { useTexts } from "../messages"
+import { useSheetWindow } from "../list/sheet-window"
+import { useNavigation } from "../navigation"
+import { Button } from "../primitives/button"
+import { useReturnFocus } from "../return-focus"
+import { useCellText } from "../result/result-cell"
+import type { ResultTarget } from "../result/types"
+import type { SheetCell, SheetPart, SheetRow, SheetView } from "./types"
+
+/*
+ * Аркуш звіту: частини одна під одною в одній прокрутці. Рядків і чисел ніде не
+ * запам'ятовує: хост, що втратив право, прибирає їх тим самим рендером. Пам'ятає
+ * лише ключі — згорнуті групи й поточну клітинку.
+ */
+
+export interface ReportSheetProps {
+  /** The accessible name: the title of the report. */
+  readonly label: string
+  /** The period the numbers were formed with, as text. */
+  readonly period: string
+  /** The filters the numbers were formed with, as text. */
+  readonly filter?: string | undefined
+  readonly parts: readonly SheetPart[]
+  readonly view: SheetView
+  /**
+   * `previous` — the settings have changed since; `running` — the next result
+   * is on the way. The numbers stay in both.
+   */
+  readonly state: "ready" | "previous" | "running"
+  /** Forms the report from the band over the previous numbers. */
+  onForm(): void
+}
+
+/** Місце клітинки: ключі, а не номери, тож нові рядки його не зсувають. */
+interface Place {
+  readonly part: string
+  readonly row: string
+  readonly column: number
+}
+
+const collapseKey = (part: string, row: string) => `${part} ${row}`
+
+/** Рядки поза згорнутими групами. */
+function shownRows(
+  part: SheetPart,
+  closed: ReadonlySet<string>
+): readonly SheetRow[] {
+  const shown: SheetRow[] = []
+  // Рівень згорнутого рядка: усе глибше за нього — його нащадки.
+  let level = Infinity
+  for (const row of part.rows) {
+    // Підсумок блоку нащадком не є, хоч і стоїть після останньої групи.
+    if (row.level > level) continue
+    level =
+      row.level > 0 && closed.has(collapseKey(part.key, row.key))
+        ? row.level
+        : Infinity
+    shown.push(row)
+  }
+  return shown
+}
+
+/**
+ * The result of a report: every part a table of its own, one under another in
+ * one scroll area. It reads, sorts and sums nothing. A group collapses on the
+ * client, `1 2 3` over a part opens its levels, and the arrow keys walk the
+ * cells. Needs `simetra/ui/styles.css` and, when a group opens a record, a
+ * `NavigationProvider`.
+ */
+export function ReportSheet(props: ReportSheetProps): ReactElement {
+  const { parts, view, state } = props
+  const { message } = useTexts()
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set())
+  const [active, setActive] = useState<Place | undefined>()
+  const area = useRef<HTMLDivElement | null>(null)
+  const shown = useMemo(
+    () => parts.map((part) => shownRows(part, closed)),
+    [parts, closed]
+  )
+  const nameColumns = (part: SheetPart) =>
+    view.layout === "columns" ? Math.max(part.depth, 1) : 1
+
+  const toggle = (part: SheetPart, row: SheetRow) =>
+    setClosed((now) => {
+      const next = new Set(now)
+      const key = collapseKey(part.key, row.key)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  const openLevels = (part: SheetPart, levels: number) =>
+    setClosed((now) => {
+      const next = new Set(now)
+      for (const row of part.rows) {
+        const key = collapseKey(part.key, row.key)
+        if (row.level >= levels && !row.isLeaf) next.add(key)
+        else next.delete(key)
+      }
+      return next
+    })
+
+  // Рядок, до якого йдуть стрілки, може ще не стояти в DOM: прокрутка його
+  // домалює, а фокус переходить тоді.
+  const wanted = useRef<Place | undefined>(undefined)
+  const scrollers = useRef(new Map<string, (index: number) => void>())
+  const cellAt = (place: Place) =>
+    [
+      ...(area.current?.querySelectorAll<HTMLElement>("[data-place]") ?? []),
+    ].find((cell) => cell.dataset.place === placeKey(place))
+  useLayoutEffect(() => {
+    if (wanted.current === undefined) return
+    const cell = cellAt(wanted.current)
+    if (cell === undefined) return
+    wanted.current = undefined
+    cell.focus()
+  })
+  const go = (at: number, index: number, column: number) => {
+    const part = parts[at]!
+    const place = { part: part.key, row: shown[at]![index]!.key, column }
+    setActive(place)
+    const cell = cellAt(place)
+    if (cell !== undefined) return cell.focus()
+    wanted.current = place
+    scrollers.current.get(part.key)?.(index)
+  }
+
+  const first = parts.findIndex((_, i) => shown[i]!.length > 0)
+  // Поточна клітинка могла зникнути зі згорнутою групою чи новим результатом.
+  const current = (): { at: number; index: number; column: number } => {
+    const at = parts.findIndex(({ key }) => key === active?.part)
+    const index = shown[at]?.findIndex(({ key }) => key === active?.row) ?? -1
+    return index < 0
+      ? { at: first, index: 0, column: 0 }
+      : { at, index, column: active!.column }
+  }
+  const tabStop = first < 0 ? undefined : current()
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement
+    const inCell = target.closest("[data-place]") !== null
+    if (!inCell && target !== area.current) return
+    if (first < 0 || event.ctrlKey || event.metaKey || event.altKey) return
+    const { at, index, column } = current()
+    const part = parts[at]!
+    const row = shown[at]![index]!
+    const names = nameColumns(part)
+    const last = names + part.columns.length - 1
+    const isOpen = !closed.has(collapseKey(part.key, row.key))
+    const isGroup = row.level > 0 && !row.isLeaf && column < names
+    const vertical = (step: 1 | -1) => {
+      const next = index + step
+      if (shown[at]![next] !== undefined) return go(at, next, column)
+      // Далі — сусідня частина, у якій є рядки.
+      for (let i = at + step; i >= 0 && i < parts.length; i += step) {
+        const count = shown[i]!.length
+        if (count > 0)
+          return go(
+            i,
+            step > 0 ? 0 : count - 1,
+            Math.min(
+              column,
+              nameColumns(parts[i]!) + parts[i]!.columns.length - 1
+            )
+          )
+      }
+    }
+    const left = () => {
+      if (isGroup && isOpen) return toggle(part, row)
+      if (column > 0) return go(at, index, column - 1)
+      // З листка — до його групи.
+      for (let i = index - 1; i >= 0; i--)
+        if (row.level > 1 && shown[at]![i]!.level === row.level - 1)
+          return go(at, i, 0)
+    }
+    const right = () => {
+      if (isGroup && !isOpen) return toggle(part, row)
+      if (column < last) go(at, index, column + 1)
+    }
+    const act: Record<string, (() => void) | undefined> = {
+      ArrowDown: () => vertical(1),
+      ArrowUp: () => vertical(-1),
+      ArrowLeft: left,
+      ArrowRight: right,
+      Home: () => go(at, index, 0),
+      End: () => go(at, index, last),
+      Enter: () =>
+        cellAt({ part: part.key, row: row.key, column })
+          ?.querySelector("button")
+          ?.click(),
+    }
+    if (act[event.key] === undefined) return
+    event.preventDefault()
+    // З самої області фокус спершу стає на клітинку.
+    if (inCell) act[event.key]!()
+    else go(at, index, column)
+  }
+
+  // Рядок із фокусом поїхав за вікно або зник: клавіші діють далі з області.
+  const onFocus = useReturnFocus(() => () => [area.current])
+
+  const isBlank = parts.every(({ isEmpty }) => isEmpty)
+  return createElement(
+    "div",
+    {
+      className: "simetra-sheet",
+      "data-palette": view.palette,
+      "data-state": state,
+      "data-region": "report-sheet",
+    },
+    createElement(
+      "div",
+      { className: "simetra-sheet__busy", role: "status" },
+      state === "running"
+        ? createElement(
+            "span",
+            { className: "simetra-hidden-text" },
+            message("report.forming")
+          )
+        : null
+    ),
+    createElement(
+      "div",
+      {
+        ref: area,
+        className: "simetra-sheet__area",
+        role: "group",
+        "aria-label": props.label,
+        "aria-busy": state === "running" || undefined,
+        "data-scroll": "sheet",
+        tabIndex: 0,
+        onKeyDown,
+        onFocus,
+      },
+      state !== "previous"
+        ? null
+        : createElement(
+            "div",
+            { className: "simetra-sheet__band", role: "status" },
+            createElement("span", null, message("report.changed")),
+            createElement(
+              Button,
+              { variant: "primary", onClick: () => props.onForm() },
+              message("report.form")
+            )
+          ),
+      createElement(
+        "dl",
+        { className: "simetra-sheet__about" },
+        about(message("report.period"), props.period),
+        props.filter === undefined
+          ? null
+          : about(message("report.filter"), props.filter)
+      ),
+      isBlank
+        ? createElement(
+            "div",
+            { className: "simetra-sheet__blank" },
+            createElement("h2", null, message("report.empty")),
+            createElement("p", null, message("report.emptyHint"))
+          )
+        : parts.map((part, at) =>
+            createElement(PartTable, {
+              key: part.key,
+              part,
+              label: part.caption ?? props.label,
+              rows: shown[at]!,
+              names: nameColumns(part),
+              area,
+              closed,
+              tabStop:
+                tabStop?.at === at
+                  ? placeKey({
+                      part: part.key,
+                      row: shown[at]![tabStop.index]!.key,
+                      column: tabStop.column,
+                    })
+                  : undefined,
+              onScroller: (scroll) =>
+                void (scroll === undefined
+                  ? scrollers.current.delete(part.key)
+                  : scrollers.current.set(part.key, scroll)),
+              onActive: setActive,
+              onToggle: (row) => toggle(part, row),
+              onLevels: (levels) => openLevels(part, levels),
+            })
+          )
+    )
+  )
+}
+
+const about = (name: string, text: string) =>
+  createElement(
+    "div",
+    null,
+    createElement("dt", null, name),
+    createElement("dd", null, text)
+  )
+
+const placeKey = ({ part, row, column }: Place) => `${part} ${column} ${row}`
+
+interface PartTableProps {
+  part: SheetPart
+  label: string
+  rows: readonly SheetRow[]
+  names: number
+  area: RefObject<HTMLDivElement | null>
+  closed: ReadonlySet<string>
+  tabStop: string | undefined
+  onScroller(scroll: ((index: number) => void) | undefined): void
+  onActive(place: Place): void
+  onToggle(row: SheetRow): void
+  onLevels(levels: number): void
+}
+
+function PartTable(props: PartTableProps): ReactElement {
+  const { part, rows, names, area, closed } = props
+  const { message } = useTexts()
+  const { head, body, items, before, after, scrollTo } = useSheetWindow(
+    area,
+    rows
+  )
+  const { onScroller } = props
+  useLayoutEffect(() => {
+    onScroller(scrollTo)
+    return () => onScroller(undefined)
+  })
+  const gutter = part.depth > 1
+  const width = (gutter ? 1 : 0) + names + part.columns.length
+  const spacer = (height: number, key: string) =>
+    height <= 0
+      ? null
+      : createElement(
+          "tr",
+          { key, "aria-hidden": true, className: "simetra-sheet__spacer" },
+          createElement("td", {
+            colSpan: width,
+            style: { height },
+          })
+        )
+  const measureRows = Math.max(part.head.length, 1)
+  return createElement(
+    "table",
+    {
+      className: "simetra-sheet__part",
+      role: gutter ? "treegrid" : "grid",
+      "aria-label": props.label,
+      // У DOM лише вікно рядків, тож число каже сама таблиця.
+      "aria-rowcount": rows.length + measureRows,
+      "data-part": part.key,
+    },
+    part.caption === undefined
+      ? null
+      : createElement("caption", null, part.caption),
+    createElement(
+      "thead",
+      { ref: head },
+      Array.from({ length: measureRows }, (_, line) =>
+        createElement(
+          "tr",
+          { key: line },
+          line > 0 || !gutter
+            ? null
+            : createElement(
+                "td",
+                { className: "simetra-sheet__gutter", rowSpan: measureRows },
+                createElement(Levels, {
+                  depth: part.depth,
+                  onLevels: props.onLevels,
+                })
+              ),
+          line > 0
+            ? null
+            : part.corner.map((lines, i) =>
+                createElement(
+                  "th",
+                  {
+                    key: `corner:${i}`,
+                    scope: "col",
+                    rowSpan: measureRows,
+                    className: "simetra-sheet__name",
+                    "data-pinned": i === 0 ? "" : undefined,
+                  },
+                  lines.map((text) => createElement("div", { key: text }, text))
+                )
+              ),
+          part.head[line]?.map(({ key, text, colSpan, rowSpan, isLeaf }) =>
+            createElement(
+              "th",
+              {
+                key,
+                scope: isLeaf ? "col" : "colgroup",
+                colSpan,
+                rowSpan,
+                "data-align": isLeaf ? "end" : "center",
+              },
+              text
+            )
+          )
+        )
+      )
+    ),
+    createElement(
+      "tbody",
+      { ref: body },
+      part.isEmpty
+        ? createElement(
+            "tr",
+            null,
+            gutter
+              ? createElement("td", { className: "simetra-sheet__gutter" })
+              : null,
+            createElement(
+              "td",
+              {
+                colSpan: names + part.columns.length,
+                className: "simetra-sheet__none",
+              },
+              message("report.empty")
+            )
+          )
+        : null,
+      spacer(before, "@before"),
+      items.map((index) => {
+        const row = rows[index]
+        return row === undefined
+          ? null
+          : createElement(Row, {
+              key: row.key,
+              row,
+              index: index + measureRows + 1,
+              part,
+              names,
+              isOpen: !closed.has(collapseKey(part.key, row.key)),
+              tabStop: props.tabStop,
+              onActive: props.onActive,
+              onToggle: props.onToggle,
+            })
+      }),
+      spacer(after, "@after"),
+      createElement(Sizer, { part, names, gutter })
+    )
+  )
+}
+
+function Levels(props: { depth: number; onLevels(levels: number): void }) {
+  const { message } = useTexts()
+  return createElement(
+    "span",
+    { className: "simetra-sheet__levels" },
+    Array.from({ length: props.depth }, (_, i) =>
+      createElement(
+        "button",
+        {
+          key: i,
+          type: "button",
+          title: `${message("report.levels")}: ${i + 1}`,
+          onClick: () => props.onLevels(i + 1),
+        },
+        i + 1
+      )
+    )
+  )
+}
+
+/** Поле згортання: кнопка на своєму рівні, лінії — від груп над рядком. */
+function Gutter(props: {
+  row: SheetRow
+  depth: number
+  isOpen: boolean
+  name: string
+  onToggle(): void
+}) {
+  const { row, isOpen } = props
+  const { message } = useTexts()
+  return createElement(
+    "span",
+    { className: "simetra-sheet__steps" },
+    Array.from({ length: props.depth - 1 }, (_, i) =>
+      i + 1 === row.level && !row.isLeaf
+        ? createElement(
+            "button",
+            {
+              key: i,
+              type: "button",
+              // Клавіші згортають із клітинки: `←` і `→`.
+              tabIndex: -1,
+              "aria-expanded": isOpen,
+              "aria-label": `${message(isOpen ? "result.collapse" : "result.expand")}: ${props.name}`,
+              onClick: props.onToggle,
+            },
+            createElement(isOpen ? Minus : Plus, {
+              size: 9,
+              "aria-hidden": true,
+            })
+          )
+        : createElement("i", {
+            key: i,
+            "data-line": i + 1 < row.level ? "" : undefined,
+          })
+    )
+  )
+}
+
+const EMPTY_CELL: SheetCell = { type: "missing", reason: "none" }
+
+function Row(props: {
+  row: SheetRow
+  index: number
+  part: SheetPart
+  names: number
+  isOpen: boolean
+  tabStop: string | undefined
+  onActive(place: Place): void
+  onToggle(row: SheetRow): void
+}) {
+  const { row, part, names, isOpen } = props
+  const { message } = useTexts()
+  const cellText = useCellText()
+  const isTotal = row.level === 0
+  const own = row.level - 1
+  const place = (column: number) => {
+    const at = { part: part.key, row: row.key, column }
+    const key = placeKey(at)
+    return {
+      "data-place": key,
+      tabIndex: props.tabStop === key ? 0 : -1,
+      onFocus: () => props.onActive(at),
+    }
+  }
+  const name = (i: number): ReactNode => {
+    if (isTotal) return i === 0 ? message("result.total") : null
+    // Сходинки: у єдиній колонці стоїть найглибша група рядка.
+    const cell = row.groups[names === 1 ? own : i]
+    return cell === undefined
+      ? null
+      : createElement(Content, { cell, plain: names > 1 && i !== own })
+  }
+  const styleOf = (cell: SheetCell | undefined) => cell?.style
+  return createElement(
+    Fragment,
+    null,
+    row.startsBlock
+      ? createElement(
+          "tr",
+          { "aria-hidden": true, className: "simetra-sheet__gap" },
+          createElement("td", {
+            colSpan: names + part.columns.length + (part.depth > 1 ? 1 : 0),
+          })
+        )
+      : null,
+    createElement(
+      "tr",
+      {
+        "data-row-key": row.key,
+        "data-level": row.level,
+        "data-leaf": row.isLeaf && !isTotal ? "" : undefined,
+        "aria-rowindex": props.index,
+        ...(part.depth > 1
+          ? {
+              "aria-level": Math.max(1, row.level),
+              "aria-expanded": isTotal || row.isLeaf ? undefined : isOpen,
+            }
+          : {}),
+      },
+      part.depth > 1
+        ? createElement(
+            "td",
+            { className: "simetra-sheet__gutter" },
+            createElement(Gutter, {
+              row,
+              isOpen,
+              depth: part.depth,
+              name: isTotal ? "" : cellText(row.groups[own]!),
+              onToggle: () => props.onToggle(row),
+            })
+          )
+        : null,
+      Array.from({ length: names }, (_, i) =>
+        createElement(
+          "th",
+          {
+            key: `name:${i}`,
+            scope: "row",
+            role: "rowheader",
+            className: "simetra-sheet__name",
+            "data-pinned": i === 0 ? "" : undefined,
+            "data-parent": names > 1 && i < own ? "" : undefined,
+            "data-style": styleOf(row.groups[names === 1 ? own : i]),
+            style: names === 1 && own > 0 ? { "--sheet-step": own } : undefined,
+            ...place(i),
+          } as object,
+          name(i)
+        )
+      ),
+      part.columns.map(({ id }, i) => {
+        const cell = row.cells[i] ?? EMPTY_CELL
+        return createElement(
+          "td",
+          {
+            key: id,
+            role: "gridcell",
+            "data-align": "end",
+            "data-style": styleOf(cell),
+            ...place(names + i),
+          },
+          createElement(Content, { cell, plain: true })
+        )
+      })
+    )
+  )
+}
+
+function Content(props: { cell: SheetCell; plain: boolean }) {
+  const { cell, plain } = props
+  const text = useCellText()(cell)
+  if (cell.type === "ref" && cell.target !== null && !plain)
+    return createElement(OpenName, { target: cell.target, text })
+  // Пари рядка й колонки в даних немає: риска, а слова — у підказці.
+  const isNone = cell.type === "missing" && cell.reason === "none"
+  return createElement(
+    "span",
+    {
+      className: "simetra-sheet__text",
+      "data-cell": cell.type,
+      title: text,
+      "aria-label": isNone ? text : undefined,
+      role: isNone ? "img" : undefined,
+    },
+    isNone ? "–" : text
+  )
+}
+
+// Окремий компонент: адаптер навігації потрібен лише там, де є що відкрити.
+function OpenName(props: { target: ResultTarget; text: string }) {
+  const { openCard } = useNavigation()
+  const { object, key } = props.target
+  return createElement(
+    "button",
+    {
+      type: "button",
+      className: "simetra-sheet__text",
+      // Клавіша та сама, що в клітинки: `Enter`.
+      tabIndex: -1,
+      title: props.text,
+      onClick: () => openCard(object, key),
+    },
+    props.text
+  )
+}
+
+/** Найдовших значень колонки, які міряє браузер: літери різної ширини. */
+const CANDIDATES = 3
+
+/**
+ * Невидимий рядок із найдовшими значеннями кожної колонки. У DOM лише вікно
+ * рядків, і без нього ширина стрибала б під час гортання.
+ */
+function Sizer(props: { part: SheetPart; names: number; gutter: boolean }) {
+  const { part, names } = props
+  const { message } = useTexts()
+  const cellText = useCellText()
+  const total = message("result.total")
+  const longest = useMemo(() => {
+    const collect = (texts: Iterable<{ text: string; step: number }>) => {
+      let kept: { text: string; step: number }[] = []
+      const size = (one: { text: string; step: number }) =>
+        one.text.length + one.step * 2
+      for (const one of texts) {
+        if (kept.length === CANDIDATES && size(one) <= size(kept.at(-1)!))
+          continue
+        if (
+          kept.some(({ text, step }) => text === one.text && step >= one.step)
+        )
+          continue
+        kept = [...kept, one]
+          .sort((a, b) => size(b) - size(a))
+          .slice(0, CANDIDATES)
+      }
+      return kept
+    }
+    const nameTexts = function* (i: number) {
+      for (const { level, groups } of part.rows) {
+        const cell = groups[names === 1 ? level - 1 : i]
+        if (level === 0) yield { text: i === 0 ? total : "", step: 0 }
+        else if (cell !== undefined)
+          yield { text: cellText(cell), step: names === 1 ? level - 1 : 0 }
+      }
+    }
+    const numbers = function* (i: number) {
+      for (const { cells } of part.rows) {
+        const cell = cells[i]
+        if (cell === undefined) continue
+        const isNone = cell.type === "missing" && cell.reason === "none"
+        yield { text: isNone ? "–" : cellText(cell), step: 0 }
+      }
+    }
+    return [
+      ...Array.from({ length: names }, (_, i) => collect(nameTexts(i))),
+      ...part.columns.map((_, i) => collect(numbers(i))),
+    ]
+  }, [part, names, total, message])
+  return createElement(
+    "tr",
+    { "aria-hidden": true, className: "simetra-sheet__sizer" },
+    props.gutter ? createElement("td", null) : null,
+    longest.map((texts, i) =>
+      createElement(
+        "td",
+        { key: i, className: i < names ? "simetra-sheet__name" : undefined },
+        texts.map(({ text, step }) =>
+          createElement(
+            "div",
+            {
+              key: `${step}:${text}`,
+              style: { "--sheet-step": step },
+            } as object,
+            text
+          )
+        )
+      )
+    )
+  )
+}

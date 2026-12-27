@@ -1,0 +1,212 @@
+import { describe, expect, it } from "vitest"
+import type { ReportCell } from "simetra/model"
+import { sheetPart, type FormatRule, type SheetContext } from "../sheet-part"
+import type { SheetCell, SheetPart } from "../types"
+import {
+  CLIENT,
+  PRICE,
+  PRODUCT,
+  QUANTITY,
+  SALES,
+  STORE,
+  SUM,
+  context,
+  part,
+} from "./sheet-examples"
+
+// Частина результату → таблиця аркуша: яке число під якою назвою.
+
+const textOf = (cell: SheetCell | undefined) =>
+  cell === undefined
+    ? ""
+    : cell.type === "text"
+      ? cell.text
+      : cell.type === "ref"
+        ? cell.label
+        : cell.type === "missing"
+          ? cell.reason
+          : cell.type
+const make = (
+  made: ReturnType<typeof part>,
+  over: Partial<SheetContext> = {}
+) => sheetPart("0", made.settings, made.result, context(over))
+const lines = (sheet: SheetPart) =>
+  sheet.rows.map(({ level, groups, cells }) => [
+    level === 0 ? "Total" : textOf(groups.at(-1)),
+    ...cells.map(textOf),
+  ])
+const headOf = (sheet: SheetPart) =>
+  sheet.head.map((line) =>
+    line.map(({ text, colSpan, rowSpan }) => `${text} ${colSpan}×${rowSpan}`)
+  )
+
+describe("a list", () => {
+  it("puts the total under the groups or over them, the numbers as the language writes them", () => {
+    const made = part([[CLIENT, PRODUCT]])
+    const total = ["Total", "1,435.000", "14,350.00"]
+    const groups = [
+      ["Master", "180.000", "1,800.00"],
+      ["Anchor", "165.000", "1,650.00"],
+      ["Bolt", "15.000", "150.00"],
+      ["Vector", "1,255.000", "12,550.00"],
+      ["Anchor", "15.000", "150.00"],
+      ["Bolt", "1,240.000", "12,400.00"],
+    ]
+    const bottom = make(made)
+    expect(lines(bottom)).toEqual([...groups, total])
+    expect(bottom.rows.map(({ level, isLeaf }) => [level, isLeaf])).toEqual([
+      ...[1, 2, 2, 1, 2, 2].map((level) => [level, level === 2]),
+      [0, false],
+    ])
+    const top = make(made, { view: { layout: "steps", total: "top" } })
+    expect(lines(top)).toEqual([total, ...groups])
+    expect(headOf(top)).toEqual([["Quantity 1×1", "Sum 1×1"]])
+  })
+
+  it("names the groups one under another, or each over its column", () => {
+    const made = part([[CLIENT, PRODUCT]])
+    expect(make(made).corner).toEqual([["Client", "Product"]])
+    const view = { layout: "columns", total: "bottom" } as const
+    expect(make(made, { view }).corner).toEqual([["Client"], ["Product"]])
+  })
+
+  it("two blocks: each with its own total, a gap before the second", () => {
+    const sheet = make(part([[CLIENT, PRODUCT], [STORE]], [], [QUANTITY]))
+    expect(sheet.corner).toEqual([["Client / Product", "Store"]])
+    expect(lines(sheet).slice(-4)).toEqual([
+      ["Total", "1,435.000"],
+      ["North", "1,295.000"],
+      ["South", "140.000"],
+      ["Total", "1,435.000"],
+    ])
+    expect(
+      sheet.rows.flatMap(({ startsBlock }, i) => (startsBlock ? [i] : []))
+    ).toEqual([7])
+    expect(new Set(sheet.rows.map(({ key }) => key)).size).toBe(
+      sheet.rows.length
+    )
+    expect(sheet.rows.at(-2)).toMatchObject({ level: 1, isLeaf: true })
+  })
+})
+
+describe("a table", () => {
+  it("one measure: a caption, the columns by name, their total last", () => {
+    const sheet = make(part([[CLIENT]], [[STORE]], [SUM]))
+    expect(sheet.caption).toBe("Sum")
+    expect(headOf(sheet)).toEqual([["North 1×1", "South 1×1", "Total 1×1"]])
+    // Сервер ставить підсумок колонок першим: число їде разом із назвою.
+    expect(lines(sheet)).toEqual([
+      ["Master", "400.00", "1,400.00", "1,800.00"],
+      ["Vector", "12,550.00", "none", "12,550.00"],
+      ["Total", "12,950.00", "1,400.00", "14,350.00"],
+    ])
+  })
+
+  it("two levels and two measures: a tree over the measures, a total after its children", () => {
+    const sales = SALES.filter(([client]) => client === "Master")
+    const sheet = make(part([[CLIENT]], [[STORE, PRODUCT]], undefined, sales))
+    expect(sheet.caption).toBeUndefined()
+    expect(headOf(sheet)).toEqual([
+      ["North 4×1", "South 6×1", "Total 2×2"],
+      ["Anchor 2×1", "Total 2×1", "Anchor 2×1", "Bolt 2×1", "Total 2×1"],
+      Array.from({ length: 6 }, () => ["Quantity 1×1", "Sum 1×1"]).flat(),
+    ])
+    expect(lines(sheet)[0]).toEqual([
+      ...["Master", "40.000", "400.00", "40.000", "400.00"],
+      ...["125.000", "1,250.00", "15.000", "150.00", "140.000", "1,400.00"],
+      ...["180.000", "1,800.00"],
+    ])
+  })
+
+  it("two blocks of columns stand side by side", () => {
+    const sheet = make(part([[CLIENT]], [[STORE], [PRODUCT]], [QUANTITY]))
+    expect(headOf(sheet)[0]!.map((text) => text.split(" ")[0])).toEqual([
+      ...["North", "South", "Total"],
+      ...["Anchor", "Bolt", "Total"],
+    ])
+    expect(lines(sheet)[0]).toEqual([
+      ...["Master", "40.000", "140.000", "180.000"],
+      ...["165.000", "15.000", "180.000"],
+    ])
+  })
+})
+
+describe("a cell", () => {
+  it("opens a record of the catalog, and only it", () => {
+    const made = part([[CLIENT]])
+    const [ref] = make(made).rows[0]!.groups
+    expect(ref).toMatchObject({
+      type: "ref",
+      label: "Master",
+      target: { object: "Catalog.Client" },
+    })
+    const value = {
+      ...{ type: "ref", id: "x", presentation: null },
+      ref: { kind: "Catalog", name: "Gone" },
+    } as const
+    const rows = made.result.rows.map((row) =>
+      row.level === 0 ? row : { ...row, key: [{ field: CLIENT, value }] }
+    )
+    const gone = { ...made, result: { ...made.result, rows } }
+    // Без назви лишається ключ, поза каталогом відкрити нема чого.
+    expect(make(gone).rows[0]!.groups).toEqual([
+      { type: "ref", label: "x", target: null },
+    ])
+  })
+
+  it("says that nothing was found, and shows no lonely total", () => {
+    const sheet = make(part([[CLIENT]], [], undefined, []))
+    expect(sheet).toMatchObject({ isEmpty: true, rows: [] })
+    // Без груп підсумок — увесь звіт.
+    const total = make(part([[]], [], [QUANTITY], []))
+    expect(total.isEmpty).toBe(false)
+    expect(lines(total)).toEqual([["Total", "0.000"]])
+  })
+})
+
+describe("the rules of the format", () => {
+  const styles = (format: FormatRule[], made = part([[CLIENT, PRODUCT]])) =>
+    make(made, { format }).rows.map(({ groups, cells }) =>
+      [...groups.slice(-1), ...cells].map(({ style }) => style ?? "-").join(" ")
+    )
+  const less = (value: string, style: FormatRule["style"]): FormatRule => ({
+    ...{ when: { attribute: QUANTITY, op: "lt", value }, style },
+  })
+
+  it("compares a number by its value and paints the cell", () => {
+    // «165» як текст менше за «20».
+    expect(styles([less("20", "red")])).toEqual([
+      ...["- - -", "- - -", "- red -", "- - -", "- red -", "- - -", "- -"],
+    ])
+  })
+
+  it("highlights the whole row of a measure, and every row under a group", () => {
+    const all = "highlight highlight highlight"
+    expect(styles([less("20", "highlight")])[2]).toBe(all)
+    const [client] = part([[CLIENT]]).result.rows[1]!.key
+    const value = client!.value.type === "ref" ? client!.value.id : ""
+    const rule = { attribute: CLIENT, op: "eq", value } as const
+    expect(styles([{ when: rule, style: "highlight" }])).toEqual([
+      ...[all, all, all, "- - -", "- - -", "- - -", "- -"],
+    ])
+  })
+
+  it("on one cell the last rule wins", () => {
+    const row = (...rules: FormatRule[]) => styles(rules)[2]
+    expect(row(less("20", "red"), less("30", "green"))).toBe("- green -")
+    expect(row(less("30", "green"), less("20", "red"))).toBe("- red -")
+  })
+
+  it("a cell without a number meets no condition", () => {
+    const made = part([[CLIENT]], [], [QUANTITY, PRICE])
+    const cells = [{ missing: "undefined" }, { value: "1" }] as ReportCell[]
+    const rows = made.result.rows.map((row) => ({ ...row, cells }))
+    const when = { attribute: QUANTITY, op: "ne", value: "5" } as const
+    expect(
+      styles([{ when, style: "red" }], {
+        ...made,
+        result: { ...made.result, rows },
+      })
+    ).toEqual(["- - -", "- - -", "- -"])
+  })
+})

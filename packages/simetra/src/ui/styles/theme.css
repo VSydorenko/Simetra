@@ -243,6 +243,44 @@
     --spacing-result-cell: 150px;
 
     /*
+     * Аркуш звіту. Рядок щільний, бо звіт читають, а не заповнюють; назва має
+     * стелю, щоб один довгий запис не виштовхнув чисел за екран.
+     */
+    --spacing-sheet-row: 27px;
+    --spacing-sheet-name: 420px;
+    --spacing-sheet-number: 96px;
+    --spacing-sheet-step: 15px;
+    --spacing-sheet-gutter: 17px;
+    --spacing-sheet-term: 62px;
+
+    /* Правила оформлення: текст читається й на тлі кожного рівня */
+    --color-sheet-red: light-dark(
+      color-mix(in oklab, var(--color-tone-red) 85%, oklch(0% 0 0)),
+      color-mix(in oklab, var(--color-tone-red) 60%, oklch(100% 0 0))
+    );
+    --color-sheet-green: light-dark(
+      color-mix(in oklab, var(--color-tone-green) 85%, oklch(0% 0 0)),
+      color-mix(in oklab, var(--color-tone-green) 60%, oklch(100% 0 0))
+    );
+    --color-sheet-highlight: color-mix(
+      in oklab,
+      var(--color-tone-amber) 28%,
+      var(--color-surface)
+    );
+    /* Сходинка групи: її число ставить рядок */
+    --sheet-step: 0;
+
+    /* Рівні аркуша без палітри */
+    --color-sheet-line: var(--color-line);
+    --color-sheet-head: var(--color-surface-sunken);
+    --color-sheet-head-text: var(--color-text-secondary);
+    --color-sheet-head-line: var(--color-line);
+    --color-sheet-level-1: var(--color-surface);
+    --color-sheet-level-2: var(--color-surface);
+    --color-sheet-level-3: var(--color-surface);
+    --color-sheet-total: var(--color-surface-sunken);
+
+    /*
      * Рух (спека візуальної мови §5.6). Тривалості, масштаби й зсуви —
      * токени, щоб «менше руху» було одним правилом, а не переліком селекторів.
      */
@@ -331,6 +369,9 @@
       --spacing-control-md: 40px;
       --spacing-control-lg: 44px;
       --spacing-page-x: 16px;
+      /* Поруч із назвою видно ще колонку чисел */
+      --spacing-sheet-name: 172px;
+      --spacing-sheet-number: 84px;
       --text-input: var(--text-lg);
     }
 
@@ -338,6 +379,98 @@
     :root[data-density="compact"] {
       --spacing-row: var(--spacing-row-narrow);
       --spacing-sidebar-row: 30px;
+    }
+  }
+
+  /*
+   * Палітра рівнів аркуша звіту: складена з тонів, тож темна тема свого переліку
+   * не має.
+   */
+  .simetra-sheet[data-palette="blue"] {
+    --color-sheet-tone: var(--color-tone-blue);
+  }
+
+  .simetra-sheet[data-palette="green"] {
+    --color-sheet-tone: var(--color-tone-green);
+  }
+
+  .simetra-sheet[data-palette="warm"] {
+    --color-sheet-tone: var(--color-tone-orange);
+  }
+
+  .simetra-sheet:is(
+    [data-palette="blue"],
+    [data-palette="green"],
+    [data-palette="warm"]
+  ) {
+    --color-sheet-line: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 26%,
+      var(--color-surface)
+    );
+    --color-sheet-head: light-dark(
+      color-mix(in oklab, var(--color-sheet-tone) 94%, oklch(0% 0 0)),
+      color-mix(in oklab, var(--color-sheet-tone) 40%, var(--color-surface))
+    );
+    --color-sheet-head-text: light-dark(oklch(100% 0 0), var(--color-text));
+    --color-sheet-head-line: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 80%,
+      var(--color-surface)
+    );
+    --color-sheet-level-1: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 24%,
+      var(--color-surface)
+    );
+    --color-sheet-level-2: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 13%,
+      var(--color-surface)
+    );
+    --color-sheet-level-3: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 6%,
+      var(--color-surface)
+    );
+    --color-sheet-total: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 36%,
+      var(--color-surface)
+    );
+  }
+
+  .simetra-sheet[data-palette="mixed"] {
+    --color-sheet-line: var(--color-line-strong);
+    --color-sheet-head: var(--color-surface-muted);
+    --color-sheet-head-text: var(--color-text);
+    --color-sheet-head-line: var(--color-line-strong);
+    --color-sheet-level-1: color-mix(
+      in oklab,
+      var(--color-tone-blue) 20%,
+      var(--color-surface)
+    );
+    --color-sheet-level-2: color-mix(
+      in oklab,
+      var(--color-tone-green) 18%,
+      var(--color-surface)
+    );
+    --color-sheet-level-3: color-mix(
+      in oklab,
+      var(--color-tone-amber) 15%,
+      var(--color-surface)
+    );
+    --color-sheet-total: color-mix(
+      in oklab,
+      var(--color-tone-violet) 24%,
+      var(--color-surface)
+    );
+  }
+
+  /* Дотик: рядок аркуша — ціль для пальця */
+  @media (pointer: coarse) {
+    :root {
+      --spacing-sheet-row: 40px;
     }
   }
 

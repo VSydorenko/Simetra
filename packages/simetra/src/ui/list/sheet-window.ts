@@ -1,0 +1,94 @@
+import { useVirtualizer } from "@tanstack/react-virtual"
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react"
+import { slotHeight } from "./row-height"
+
+/** Висота рядка аркуша до першого заміру, px: `--spacing-sheet-row` теми. */
+export const SHEET_ROW_HEIGHT = 27
+const OVERSCAN = 12
+/** Область до першого заміру: сервер звіту не малює, тож число лише для jsdom. */
+const INITIAL = { width: 1000, height: 720 }
+
+export interface SheetWindow {
+  readonly head: RefObject<HTMLTableSectionElement | null>
+  readonly body: RefObject<HTMLTableSectionElement | null>
+  /** The places of the rows to draw, one after another. */
+  readonly items: readonly number[]
+  /** The room of the rows before and after them, px. */
+  readonly before: number
+  readonly after: number
+  /** Brings a row into view under the sticky header; it is drawn at once. */
+  scrollTo(index: number): void
+}
+
+/**
+ * The rows of one table of a sheet to draw. The tables stand one under another
+ * in one scroll area, so each has a window of its own that starts where the
+ * tables before it end.
+ */
+export function useSheetWindow(
+  area: RefObject<HTMLElement | null>,
+  rows: readonly { readonly key: string }[]
+): SheetWindow {
+  const head = useRef<HTMLTableSectionElement | null>(null)
+  const body = useRef<HTMLTableSectionElement | null>(null)
+  const [height, setHeight] = useState(SHEET_ROW_HEIGHT)
+  // Скільки в прокрутці стоїть над рядками: шапка й таблиці вище.
+  const [margin, setMargin] = useState(0)
+  // Нова висота — нова функція ключа: `estimateSize` не входить у залежності
+  // розкладки віртуалізатора, а `getItemKey` входить.
+  const keyAt = useCallback((i: number) => rows[i]!.key, [rows, height])
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => area.current,
+    estimateSize: () => height,
+    getItemKey: keyAt,
+    overscan: OVERSCAN,
+    scrollMargin: margin,
+    initialRect: INITIAL,
+    // Рендер після прокрутки синхронний: асинхронний дав би порожню смугу.
+    useFlushSync: true,
+  })
+  // На кожен кадр: таблиця вище могла згорнутись.
+  useLayoutEffect(() => {
+    const node = area.current
+    const from = body.current
+    if (node === null || from === null) return
+    setMargin(
+      Math.round(
+        from.getBoundingClientRect().top -
+          node.getBoundingClientRect().top +
+          node.scrollTop
+      )
+    )
+    const row = from.querySelector("[data-row-key]")
+    const real = row === null ? undefined : slotHeight(row)
+    if (real !== undefined) setHeight(real)
+  })
+  const items = virtualizer.getVirtualItems().map(({ index }) => index)
+  const first = items[0] ?? 0
+  return {
+    head,
+    body,
+    items,
+    before: first * height,
+    after: Math.max(0, rows.length - first - items.length) * height,
+    scrollTo(index) {
+      const node = area.current
+      if (node === null) return
+      const top = margin + index * height
+      // Липка шапка закриває верх області.
+      const cover = head.current?.offsetHeight ?? 0
+      if (top - cover < node.scrollTop) node.scrollTop = top - cover
+      else if (top + height > node.scrollTop + node.clientHeight)
+        node.scrollTop = top + height - node.clientHeight
+      // Своя подія прокрутки прийде лише наступним кадром.
+      node.dispatchEvent(new Event("scroll"))
+    },
+  }
+}
