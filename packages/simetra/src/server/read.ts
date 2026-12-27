@@ -135,7 +135,7 @@ export interface IncludeStep {
   attributes: string[]
 }
 
-const tableOf = (owner: { table: { schema: string; name: string } }) =>
+export const tableOf = (owner: { table: { schema: string; name: string } }) =>
   `${ident(owner.table.schema)}.${ident(owner.table.name)}`
 
 /**

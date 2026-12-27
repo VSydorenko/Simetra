@@ -1,0 +1,254 @@
+import { beforeAll, describe, expect, it, vi } from "vitest"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
+import {
+  CommandFailure,
+  KIND_REGISTRY,
+  LIMIT_REASONS,
+  RESPONSE_BUDGET_BYTES,
+  catalogIndex,
+  errorFromWire,
+  jsonBytes,
+  reportRef,
+  type CommandError,
+  type ReportSettings,
+  type RuntimeCatalog,
+} from "simetra/model"
+import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
+import { uuid } from "../../compiler/__tests__/helpers"
+import { createDataHandler } from "../data-handler"
+import type { RequestOrigin } from "../origin"
+import type { CommandRuntime } from "../runtime"
+import { commandFailureToWire } from "../wire-failure"
+import { handlerRecorder, viewKeeping } from "./handler-recorder"
+import { session, setup } from "./harness"
+
+/**
+ * Запит `report` через обробник: що доходить до рантайму, що відмовляє до
+ * нього і як відмова рантайму виглядає на дроті. Числа — у DB-тесті.
+ */
+
+let catalog: RuntimeCatalog
+let runtime: CommandRuntime
+beforeAll(async () => {
+  catalog = buildRuntimeCatalog((await compile(kitchenSink())).model!)
+  runtime = (await setup(undefined, { catalog })).runtime
+})
+
+const HTTP: RequestOrigin = {
+  secFetchSite: "same-origin",
+  origin: "https://app.example",
+  expectedOrigin: "https://app.example",
+}
+const VALUE = { columns: [], rows: [] }
+
+const declared = () => catalog.reports![0]!
+const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
+  variant: declared().variants[0]!.id,
+  period: { from: null, to: null },
+  rows: [{ groups: [{ field: declared().fields[0]!.id }] }],
+  measures: [declared().measures[0]!.id],
+  ...change,
+})
+const request = (change: object = {}) => ({
+  type: "report",
+  report: declared().id,
+  readHash: declared().readHash,
+  settings: settings(),
+  ...change,
+})
+
+/** Обробник над підставленим `report`; без нього — над справжнім рантаймом. */
+function handlerOf(report?: CommandRuntime["report"]) {
+  const spy = vi.fn(report ?? ((...args) => runtime.report(...args)))
+  const handle = createDataHandler(viewKeeping(runtime, { report: spy }), {
+    diagnostics: handlerRecorder().diagnostics,
+  })
+  const send = (
+    input: unknown,
+    origin: RequestOrigin = HTTP,
+    subject = session.sub
+  ) => handle(session, { subject, request: input }, origin)
+  return { spy, send }
+}
+
+const refusing = (error: CommandError) =>
+  handlerOf(() => Promise.reject(new CommandFailure(error)))
+
+it("hands the settings to the runtime and answers with its value", async () => {
+  const { spy, send } = handlerOf(() => Promise.resolve(VALUE as never))
+  expect(await send(request())).toMatchObject({ ok: true, value: VALUE })
+  expect(spy).toHaveBeenCalledExactlyOnceWith(session, {
+    report: declared().id,
+    settings: settings(),
+  })
+})
+
+describe("refusals before the runtime", () => {
+  it.each<[string, () => object, object]>([
+    [
+      "another readHash",
+      () => request({ readHash: "f".repeat(64) }),
+      { code: "command.stale-client" },
+    ],
+    [
+      "settings of a wrong shape are invalid and not a stale client",
+      () => request({ settings: { ...settings(), period: { from: "2026" } } }),
+      { code: "command.invalid" },
+    ],
+    [
+      "a request without the hash",
+      () => request({ readHash: undefined }),
+      { code: "command.invalid", path: "readHash" },
+    ],
+  ])("%s", async (_, input, expected) => {
+    const { spy, send } = handlerOf()
+    const response = await send(input())
+    expect(response).toMatchObject({
+      ok: false,
+      error: { ...expected, object: declared().id },
+    })
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it("an unknown report is a stale client that names the UUID of the request", async () => {
+    const { spy, send } = handlerOf()
+    const report = uuid(99)
+    expect(await send(request({ report }))).toMatchObject({
+      error: { code: "command.stale-client", object: report },
+    })
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it("an in-process call, another site and another subject", async () => {
+    const { spy, send } = handlerOf()
+    const origin = { code: "command.forbidden", reason: LIMIT_REASONS.origin }
+    expect(await send(request(), { inProcess: true })).toMatchObject({
+      error: origin,
+    })
+    expect(
+      await send(request(), { ...HTTP, secFetchSite: "cross-site" })
+    ).toMatchObject({ error: origin })
+    expect(await send(request(), HTTP, "user-2")).toMatchObject({
+      error: {
+        code: "command.unauthenticated",
+        reason: LIMIT_REASONS.sessionChanged,
+      },
+    })
+    expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+describe("settings of a person are judged like a declared variant", () => {
+  const OUTSIDE = uuid(98)
+  it.each<[string, () => Partial<ReportSettings>, string]>([
+    [
+      "a group",
+      () => ({ rows: [{ groups: [{ field: OUTSIDE }] }] }),
+      "settings.rows.0.groups.0.field",
+    ],
+    ["a measure", () => ({ measures: [OUTSIDE] }), "settings.measures.0"],
+    [
+      "an order",
+      () => ({ order: [{ by: OUTSIDE, direction: "asc" as const }] }),
+      "settings.order.0.by",
+    ],
+    [
+      "a filter",
+      () => ({
+        filters: [
+          { where: { attribute: OUTSIDE, op: "eq", value: uuid(1) } },
+        ] as never,
+      }),
+      "settings.filters.0.where.attribute",
+    ],
+  ])("%s outside the declaration is refused", async (_, change, path) => {
+    const { send } = handlerOf()
+    expect(await send(request({ settings: settings(change()) }))).toMatchObject(
+      {
+        ok: false,
+        error: {
+          code: "command.invalid",
+          path,
+          pathKind: "structural",
+          object: declared().id,
+        },
+      }
+    )
+  })
+})
+
+describe("a refusal of the runtime on the wire", () => {
+  it.each<[string, () => CommandError]>([
+    [
+      "no right to the report",
+      () => ({ code: "command.forbidden", object: reportRef(declared()) }),
+    ],
+    [
+      "too many rows",
+      () => ({
+        code: "command.invalid",
+        reason: LIMIT_REASONS.tooManyGroups,
+        path: "settings.rows",
+        pathKind: "structural",
+        object: reportRef(declared()),
+      }),
+    ],
+  ])("%s names the report, and the client reads it back", async (_, error) => {
+    const response = await refusing(error()).send(request())
+    if (response.ok) throw new Error("expected a refusal")
+    expect(response.error).toStrictEqual({
+      ...error(),
+      object: declared().id,
+    })
+    const client = catalogIndex(
+      catalog.objects,
+      catalog.registers,
+      undefined,
+      catalog.reports
+    )
+    expect(errorFromWire(client, response.error)).toStrictEqual(error())
+  })
+
+  it("a host route names the report by the same id", () => {
+    const refusal = new CommandFailure({
+      code: "command.forbidden",
+      object: reportRef(declared()),
+    })
+    expect(commandFailureToWire(catalog, refusal)).toStrictEqual({
+      code: "command.forbidden",
+      object: declared().id,
+    })
+  })
+
+  it("a closed source names the register", async () => {
+    const { id, kind, name } = catalog.registers![0]!
+    const { send } = refusing({
+      code: "command.forbidden",
+      object: { kind, name },
+    })
+    expect(await send(request())).toMatchObject({
+      error: { code: "command.forbidden", object: id },
+    })
+  })
+})
+
+it("a report over the response budget is refused whole", async () => {
+  const sized = (bytes: number) =>
+    handlerOf(() => Promise.resolve("x".repeat(bytes) as never)).send(request())
+  const small = await sized(0)
+  // `requestId` у мірі — найбільшої довжини, 64.
+  const frame = jsonBytes({ ...small, requestId: "x".repeat(64) })
+  expect((await sized(RESPONSE_BUDGET_BYTES - frame)).ok).toBe(true)
+  expect(await sized(RESPONSE_BUDGET_BYTES - frame + 1)).toMatchObject({
+    ok: false,
+    error: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.responseTooLarge,
+      object: declared().id,
+    },
+  })
+})
+
+it("the kind of a report reference is the one of the registry", () => {
+  expect(KIND_REGISTRY[reportRef({ name: "X" }).kind].report).toBe(true)
+})

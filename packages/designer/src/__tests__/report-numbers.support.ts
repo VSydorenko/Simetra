@@ -30,6 +30,10 @@ export const REPORT_ID = uuid(51_000)
 export const USER_ROLE_ID = uuid(51_001)
 export const READER_ROLE_ID = uuid(51_002)
 export const REGION_READER_ROLE_ID = uuid(51_003)
+/** Бачить рядки всіх цілей ключа. */
+export const NAMES_ROLE_ID = uuid(51_004)
+/** Із документів бачить лише свої. */
+export const OWN_DOCUMENTS_ROLE_ID = uuid(51_005)
 
 const resource = (
   n: number,
@@ -71,6 +75,7 @@ const report = {
     { id: uuid(51_012), name: "good", from: { settled: "good" } },
     { id: uuid(51_013), name: "batch", from: { settled: "batch" } },
     { id: uuid(51_014), name: "tenant", from: { settled: "org" } },
+    { id: uuid(51_015), name: "document", from: { settled: "document" } },
   ],
   measures: [
     aggregate(51_020, "opening", "amount", "opening"),
@@ -124,7 +129,9 @@ function settledLayer(): Layer {
     [PROJECT_FILE]: { timezone: "Europe/Kyiv" },
     "catalogs/Good/Good.meta.json": catalog(uuid(51_050), "Good", "good", {
       scope: "none",
-      numbering: { autonumber: false },
+      // Назва — числовий код.
+      mainPresentation: "Code",
+      numbering: { autonumber: false, numberType: "Number", numberLength: 9 },
     }),
     "accumulation-registers/Settled/Settled.meta.json": {
       id: uuid(51_051),
@@ -145,6 +152,12 @@ function settledLayer(): Layer {
           physicalName: "batch",
           type: "Integer",
         },
+        refAttribute(
+          51_060,
+          "document",
+          "document_id",
+          ref("Document", "Settlement")
+        ),
       ],
       resources: [
         resource(51_055, "amount", "Numeric", { precision: 12, scale: 2 }),
@@ -161,7 +174,11 @@ function settledLayer(): Layer {
       physicalName: "settlement",
       kindLabel: "settlement",
       scope: "org",
-      numbering: { autonumber: false },
+      ownership: ["owner"],
+      attributes: [
+        refAttribute(51_061, "owner", "owner_id", ref("Catalog", "Users")),
+      ],
+      numbering: { autonumber: false, numberType: "Number", numberLength: 9 },
       registerMovements: [SETTLED],
       posting: {
         movements: [
@@ -182,6 +199,21 @@ function settledLayer(): Layer {
     ...orgRole(REGION_READER_ROLE_ID, "SettledRegionReader", [
       grant(settled, ["read"], { dimension: "region" }),
     ]),
+    ...orgRole(NAMES_ROLE_ID, "SettledNames", [
+      grant(
+        objects(
+          ["Catalog", "Region"],
+          ["Catalog", "Good"],
+          ["Catalog", "Organization"],
+          ["Document", "Settlement"]
+        ),
+        ["read"],
+        "any"
+      ),
+    ]),
+    ...orgRole(OWN_DOCUMENTS_ROLE_ID, "SettledOwnDocuments", [
+      grant(objects(["Document", "Settlement"]), ["read"], "own"),
+    ]),
   }
 }
 
@@ -199,6 +231,7 @@ export interface Movement {
   region?: string | null
   good?: string | null
   batch?: number | null
+  document?: string
   amount?: string
   units?: number
   pieces?: string
@@ -219,8 +252,8 @@ export async function move(
     })
     for (const [i, m] of movements.entries()) {
       await owner.query(
-        `INSERT INTO public.settled (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, good_id, batch, amount, units, pieces, weight)
-         VALUES ($1, $2, 'settlement', $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        `INSERT INTO public.settled (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, good_id, batch, amount, units, pieces, weight, document_id)
+         VALUES ($1, $2, 'settlement', $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           org,
           m.period,
@@ -234,6 +267,7 @@ export async function move(
           m.units ?? 0,
           m.pieces ?? "0",
           m.weight ?? "0",
+          m.document ?? null,
         ]
       )
     }

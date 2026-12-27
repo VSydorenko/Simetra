@@ -8,6 +8,7 @@ import {
   type CatalogEntryRegister,
   type CatalogEntrySection,
 } from "./catalog"
+import { reportRef, type CatalogEntryReport } from "./catalog-report"
 import type {
   WireChange,
   WireCommandError,
@@ -93,6 +94,13 @@ interface CatalogTarget {
   readonly versionHash: string
 }
 
+/** A report as a refusal and the compatibility check need it. */
+interface CatalogReport {
+  readonly id: string
+  readonly ref: MetadataRef
+  readonly readHash: string
+}
+
 /**
  * Catalog entries by UUID and by `{ kind, name }`; registers (the `registers`
  * section) are indexed apart: a register is read, never written, so no
@@ -106,6 +114,12 @@ export interface CatalogIndex {
   readonly registerByRef: ReadonlyMap<string, CatalogEntryRegister>
   readonly targetById: ReadonlyMap<string, CatalogTarget>
   readonly targetByName: ReadonlyMap<string, CatalogTarget>
+  /**
+   * Reports, apart from the targets: a report is formed, never read or
+   * written. The error mapping and the check of `readHash` take them.
+   */
+  readonly reportById: ReadonlyMap<string, CatalogReport>
+  readonly reportByName: ReadonlyMap<string, CatalogReport>
   /** How the objects are shown, by the object id; empty without the section. */
   readonly presentationById: ReadonlyMap<string, CatalogInterfaceObject>
 }
@@ -125,14 +139,16 @@ export function scopeFieldOf(entry: CatalogEntry): string | undefined {
 
 /**
  * Indexes catalog entries (runtime or client) and, when the catalog has the
- * section, its registers for the mapping functions. The screens also need the
+ * section, its registers for the mapping functions; with `reports` a refusal
+ * names a report. The screens also need the
  * `interface` section of the client catalog. Throws
  * `catalog.duplicate-target` when two of them share a UUID or a name.
  */
 export function catalogIndex(
   objects: readonly CatalogEntry[],
   registers: readonly CatalogEntryRegister[] = [],
-  presentation?: Pick<InterfaceCatalog, "objects">
+  presentation?: Pick<InterfaceCatalog, "objects">,
+  reports: readonly CatalogEntryReport[] = []
 ): CatalogIndex {
   const targetById = new Map<string, CatalogTarget>()
   const targetByName = new Map<string, CatalogTarget>()
@@ -182,9 +198,17 @@ export function catalogIndex(
       versionHash: r.readHash,
     })
   }
+  const reportEntries = reports.map((report): CatalogReport => ({
+    id: report.id,
+    // Заморожений з тієї самої причини, що й `ref` цілі.
+    ref: Object.freeze(reportRef(report)),
+    readHash: report.readHash,
+  }))
   return {
     targetById,
     targetByName,
+    reportById: new Map(reportEntries.map((r) => [r.id, r])),
+    reportByName: new Map(reportEntries.map((r) => [refKey(r.ref), r])),
     byId: new Map(objects.map((o) => [o.id, o])),
     byRef: new Map(objects.map((o) => [refKey(o), o])),
     registerById: new Map(registers.map((r) => [r.id, r])),
@@ -661,9 +685,15 @@ export function errorToWire(
     object === undefined ? undefined : index.targetByName.get(refKey(object))
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathToWire(index, entry.id, kind, p)
+  // Шлях звіту — у запиті, а не в колонках: на дроті він той самий.
+  const id =
+    entry?.id ??
+    (object === undefined
+      ? undefined
+      : index.reportByName.get(refKey(object))?.id)
   return {
     ...rest,
-    ...(entry === undefined ? {} : { object: entry.id }),
+    ...(id === undefined ? {} : { object: id }),
     ...(path === undefined ? {} : { path: map(pathKind, path), pathKind }),
     ...(attributes === undefined
       ? {}
@@ -685,10 +715,13 @@ export function errorFromWire(
     entry === undefined ? p : pathFromWire(index, entry.id, kind, p)
   const logical =
     shortage === undefined ? undefined : shortageFromWire(index, shortage)
+  const ref =
+    entry?.ref ??
+    (object === undefined ? undefined : index.reportById.get(object)?.ref)
   const common = {
     ...rest,
     ...(logical === undefined ? {} : { shortage: logical }),
-    ...(entry === undefined ? {} : { object: entry.ref }),
+    ...(ref === undefined ? {} : { object: ref }),
     ...(attributes === undefined
       ? {}
       : { attributes: attributes.map((a) => map("attribute", a)) }),
