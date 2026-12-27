@@ -12,7 +12,7 @@ import {
 } from "react"
 import { isDate, momentToZonedTime, zonedTimeToMoment } from "simetra/model"
 import {
-  clockOfInput,
+  clockToEdit,
   dateInputText,
   dayOfInput,
   readDateInput,
@@ -202,7 +202,7 @@ export function DateInput({
             withTime === false
               ? undefined
               : {
-                  value: clockOfInput(shown),
+                  value: clockToEdit(shown),
                   onChange: (clock) => {
                     const next = withClock(shown, clock, options)
                     if (next !== undefined) give(next)

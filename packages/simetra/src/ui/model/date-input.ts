@@ -110,8 +110,10 @@ export function dateInputText(
   return clock === undefined ? date : `${date} ${clock}`
 }
 
-// Без дня час упізнає лише двокрапка: самі цифри — це недописаний день.
-const CLOCK_ALONE = /^\d{1,2}:[\d:.,]*$/
+// Без дня час упізнає лише двокрапка: самі цифри — це недописаний день. Цифр
+// обабіч неї — скільки є: інакше стерта чи дописана цифра зробила б із часу
+// день.
+const CLOCK_ALONE = /^\d*:[\d:.,]*$/
 
 /** Набране як день, час і зайве; відсутнє — порожнє. */
 function dayAndClock(text: string): [string, string, ...string[]] {
@@ -146,8 +148,8 @@ export function withDay(
     .trimEnd()
 }
 
-/** The clock a typed text holds, also one without a day; empty — none. */
-export function clockOfInput(text: string): string {
+/** Час набраного тексту, також без дня; порожній — його немає. */
+function clockOfInput(text: string): string {
   return dayAndClock(text)[1]
 }
 
@@ -158,6 +160,16 @@ const writtenClock = (clock: string) =>
     : /^\d{3,6}$/.test(clock)
       ? withColons(clock)
       : clock
+
+/**
+ * The clock a popup opens with. One that does not read and was written from
+ * digits comes back as those digits: a `0` put in front then finishes `915`.
+ */
+export function clockToEdit(text: string): string {
+  const clock = clockOfInput(text)
+  const digits = clock.replaceAll(":", "")
+  return !CLOCK.test(clock) && writtenClock(digits) === clock ? digits : clock
+}
 
 /**
  * The typed text with another clock, digits alone written with colons: what
@@ -171,7 +183,7 @@ export function withClock(
   options: Pick<TextOptions, "locale">
 ): string | undefined {
   const [date, , ...rest] = dayAndClock(text)
-  const written = writtenClock(clock)
+  const written = writtenClock(clock.trim())
   const day = dayOfInput(date, options)
   const next = [
     day === undefined ? date : dateInputText(day, options),

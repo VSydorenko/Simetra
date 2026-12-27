@@ -305,6 +305,36 @@ describe("вибір дня в полі з часом", () => {
     expect(o.given.at(-1)).toEqual([null])
   })
 
+  it.each([
+    ["без дня: стерта цифра години", "", "9:15", ":15", ":15"],
+    ["без дня: 0 перед недописаним", "", "91:5", "091:5", "091:5"],
+    ["без дня: вставка з пропуском", "", "", "09:15 ", "09:15"],
+    ["з днем: вставка з пропуском", "25.12.2026", "", " 09:15 ", "09:15"],
+  ])("вікно бере правку, %s", async (_, day, before, typed, written) => {
+    const o = mounted(() => Promise.resolve(loaded), "DateTime")
+    if (day !== "") o.type(day)
+    await o.press()
+    if (before !== "") await enter(before)
+    await enter(typed)
+    expect(clock()!.value).toBe(typed)
+    expect(o.input.value).toBe(day === "" ? written : `${day} ${written}`)
+  })
+
+  it.each(["", "25.12.2026"])(
+    "три цифри, відкриті вікном знову, — цифри: 0 спереду дописує час (день «%s»)",
+    async (day) => {
+      const o = mounted(() => Promise.resolve(loaded), "DateTime")
+      if (day !== "") o.type(day)
+      await o.press()
+      await enter("915")
+      await press(done())
+      await o.press()
+      expect(clock()!.value).toBe("915")
+      await enter(`0${clock()!.value}`)
+      expect(o.input.value).toBe(day === "" ? "09:15" : `${day} 09:15`)
+    }
+  )
+
   it("недописаний у вікні час без дня не стає голим днем", async () => {
     const o = mounted(
       () => Promise.resolve(loaded),

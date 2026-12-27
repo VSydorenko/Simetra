@@ -191,7 +191,7 @@ it("simetra/ui/model exports exactly the public names, types included", () => {
     "ValueText",
     "ValueTextOptions",
     "atRisk",
-    "clockOfInput",
+    "clockToEdit",
     "consequenceText",
     "createFormController",
     "dateInputText",
