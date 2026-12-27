@@ -1061,7 +1061,8 @@ describe("stage 4: robustness", () => {
       stage1.project!,
       [],
       numberings,
-      stage1.functionsFiles
+      stage1.functionsFiles,
+      stage1.formFiles
     )
     expect(stage4).toEqual([])
   })
@@ -1099,7 +1100,8 @@ describe("stage 4: robustness", () => {
       stage1.project!,
       [],
       numberings,
-      stage1.functionsFiles
+      stage1.functionsFiles,
+      stage1.formFiles
     )
     expect(stage4).toEqual([])
   })

@@ -19,6 +19,7 @@ import {
   toPointer,
   type Diagnostic,
 } from "../../diagnostics"
+import { MODULE_SUFFIX } from "../../companion-files"
 import { withRanges } from "../../locate"
 import { loadSqlParser, type SqlParser } from "../../sql/parse"
 import { loadPlpgsqlParser } from "../../sql/plpgsql"
@@ -71,8 +72,6 @@ import {
   type FileUnit,
   type UnitPlan,
 } from "./sql"
-
-const MODULE_SUFFIX = ".module.ts"
 
 /**
  * Відмова, якщо частина входу, з якої народжуються нові елементи, несе `id`

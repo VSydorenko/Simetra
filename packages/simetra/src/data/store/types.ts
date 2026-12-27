@@ -868,6 +868,18 @@ export type CoreLogEntry =
    * whose keys it reads. The due time of a view reads it later.
    */
   | { kind: "revalidate-burst"; objects: number; views: number }
+  | ({ kind: "form-handler-failed" } & FormCodeFailure)
+
+/**
+ * The form code of an object did not load (`load`), or it threw or returned a
+ * promise (`change`).
+ */
+export interface FormCodeFailure {
+  readonly object: ObjectName
+  readonly phase: "load" | "change"
+  /** What the code of the application or its import threw: the author reads it. */
+  readonly error: unknown
+}
 
 /**
  * The rights snapshot of the session (`docs/architecture/client-data.md` «Кеш

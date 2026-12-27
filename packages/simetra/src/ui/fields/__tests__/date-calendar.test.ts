@@ -35,7 +35,9 @@ function mounted(
   over: Partial<Parameters<typeof catalogEntryAttribute>[0]> = {}
 ) {
   seen.length = 0
-  const given: [unknown, CommandError?][] = []
+  const given: [unknown, CommandError?, boolean?][] = []
+  /** Завершення правки: день календаря чи `onCommit`. */
+  const completed: string[] = []
   function Host() {
     const [value, setValue] = useState<unknown>(saved)
     return createElement(FieldEditor, {
@@ -46,10 +48,12 @@ function mounted(
         ...over,
       }),
       value,
-      onChange: (...answer: [unknown, CommandError?]) => {
+      onChange: (...answer: [unknown, CommandError?, boolean?]) => {
         given.push(answer)
+        if (answer[2] === true) completed.push("done")
         setValue(answer[0])
       },
+      onCommit: () => void completed.push("commit"),
     })
   }
   const { container } = render(
@@ -72,6 +76,7 @@ function mounted(
   const day = () => document.querySelector<HTMLElement>("[data-day]")
   return {
     given,
+    completed,
     input,
     button,
     day,
@@ -114,8 +119,11 @@ describe("кнопка календаря", () => {
     })
     await o.pick()
     expect(o.day()).toBeNull()
-    expect(o.given).toEqual([["2027-01-05"]])
+    expect(o.given).toEqual([["2027-01-05", undefined, true]])
     expect(o.input.value).toBe("05.01.2027")
+    // Фокус вертається в поле: вихід із нього вдруге не завершує.
+    act(() => void fireEvent.blur(o.input))
+    expect(o.completed).toEqual(["done"])
     await o.press()
     expect(o.day()).not.toBeNull()
     expect(source).toHaveBeenCalledTimes(1)
@@ -197,8 +205,12 @@ describe("вибір дня в полі з часом", () => {
     await enter("915")
     await enter("0915")
     expect(o.given.at(-1)).toEqual(["2027-01-05T07:15:00Z"])
+    // День і час — одна правка: її завершує вікно, коли закривається.
+    expect(o.completed).toEqual([])
     await act(async () => void fireEvent.click(done()))
     expect(o.day()).toBeNull()
+    act(() => void fireEvent.blur(o.input))
+    expect(o.completed).toEqual(["commit"])
     expect(o.input.value).toBe("05.01.2027 09:15")
   })
 
@@ -212,6 +224,7 @@ describe("вибір дня в полі з часом", () => {
     expect(clock()!.value).toBe("14:30:07")
     await act(async () => void fireEvent.click(done()))
     expect(o.given).toEqual([])
+    expect(o.completed).toEqual([])
     await o.press()
     await enter("14:31")
     await enter("14:30:07")

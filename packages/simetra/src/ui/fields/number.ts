@@ -15,6 +15,7 @@ import {
 } from "simetra/ui/model"
 import { useTextOptions } from "../messages"
 import { TextInput } from "../primitives/input"
+import { isEnter } from "./enter-key"
 
 /** What a person typed and the value it gave. */
 interface Typed {
@@ -43,16 +44,25 @@ export function NumberInput({
   value,
   onChange,
   onLeave,
+  onCommit,
   ...input
 }: Omit<
   ComponentProps<typeof TextInput>,
-  "type" | "numeric" | "value" | "onChange" | "onBlur" | "onDoubleClick"
+  | "type"
+  | "numeric"
+  | "value"
+  | "onChange"
+  | "onBlur"
+  | "onKeyDown"
+  | "onDoubleClick"
 > & {
   attribute: ValueAttribute
   value: unknown
   onChange(text: string): void
   /** The person typed a value and went on. */
   onLeave?(): void
+  /** After {@link onLeave}: the person left the input or pressed `Enter`. */
+  onCommit?: ((this: void) => void) | undefined
 }): ReactElement {
   const options = useTextOptions()
   const [typed, setTyped] = useState<Typed>()
@@ -109,6 +119,13 @@ export function NumberInput({
     return next
   }
 
+  const leave = () => {
+    // Межі судять віддане, а не кожну цифру: «0» на шляху до «0,5» — ще ні.
+    // І до завершення: значення за межею завершеним не буває.
+    if (typed !== undefined) onLeave?.()
+    onCommit?.()
+  }
+
   return createElement(TextInput, {
     ...input,
     ref: element,
@@ -118,9 +135,11 @@ export function NumberInput({
     // `maxLength` перевіряє кодек: атрибут input обрізав би вставку мовчки.
     value: shown,
     onBlur: () => {
-      // Межі судять віддане, а не кожну цифру: «0» на шляху до «0,5» — ще ні.
-      if (typed !== undefined) onLeave?.()
+      leave()
       setTyped(undefined)
+    },
+    onKeyDown: (event) => {
+      if (isEnter(event)) leave()
     },
     // Пробіл між розрядами ділив би число на «слова».
     onDoubleClick: ({ currentTarget }) => currentTarget.select(),
