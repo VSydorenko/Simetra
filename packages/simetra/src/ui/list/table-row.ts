@@ -1,0 +1,205 @@
+import {
+  createElement,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react"
+import type { RowView } from "simetra/data/react"
+import { isUnknownValue } from "simetra/data"
+import type { CatalogIndex } from "simetra/model"
+import { fieldKind } from "simetra/ui/model"
+import {
+  HostFieldView,
+  includedTarget,
+  isNumeric,
+  isObjectRef,
+  type FieldColumn,
+  type useLineTargets,
+} from "../fields"
+import { columnWidth } from "./column-width"
+
+/** What a row of the table is made of: any read that gives rows has it. */
+export interface TableRowData {
+  readonly key: string
+  readonly values: Readonly<Record<string, unknown>>
+  /** The targets that came with the row; `null` — empty or not visible. */
+  readonly refs?: Readonly<Record<string, RowView | null>> | undefined
+}
+
+/** What a host shows in a cell instead of the value of the column. */
+export interface OwnCell {
+  readonly content: ReactNode
+  /** Nothing in it is for the eye. */
+  readonly isBlank: boolean
+}
+
+/** What a narrow row shows: the first column, and up to two under it. */
+export interface NarrowLines {
+  readonly first: FieldColumn | undefined
+  readonly visible: readonly FieldColumn[]
+  /** The cell that names the row, with the signs of the record. */
+  readonly bearer: FieldColumn | undefined
+  /** The column after a dot that divides the second line. */
+  readonly divided: FieldColumn | undefined
+  /** The enumeration with tones that stands at the end of the row. */
+  readonly toned: FieldColumn | undefined
+}
+
+/** The enumeration of the column gives a tone to a value of its own. */
+const hasTones = ({ attribute }: FieldColumn): boolean =>
+  attribute.array !== true &&
+  attribute.enumValues?.some(({ tone }) => tone !== undefined) === true
+
+/** The columns a narrow row shows; one choice for its cells and its end. */
+export function narrowLines(
+  values: TableRowData["values"],
+  columns: readonly FieldColumn[],
+  options: {
+    lead: FieldColumn | undefined
+    /** The row ends with a cell for its states. */
+    hasEnd: boolean
+    /** The end of the row tells the column better than the second line. */
+    isAside?(column: FieldColumn): boolean
+    cell?(column: FieldColumn): OwnCell | undefined
+  }
+): NarrowLines {
+  // Перелік із тонами — стан запису, тож стоїть праворуч; без кінця рядка йому
+  // там нема місця. Єдина колонка лишається: рядок без назви нічого не каже.
+  // Знаки запису несе назва рядка, а коли її серед трьох немає — перша:
+  // інакше їх не було б видно.
+  const toned =
+    options.hasEnd && columns.length > 1 ? columns.find(hasTones) : undefined
+  const [first, second, ...others] = columns.filter(
+    (column) => column !== toned
+  )
+  const third = others.find((column) => options.isAside?.(column) !== true)
+  const visible = [first, second, third].filter((one) => one !== undefined)
+  const isShown = (column: FieldColumn) => {
+    if (
+      isUnknownValue(values, column.name) ||
+      // Про такий тип словами каже й порожнє значення.
+      fieldKind(column.attribute) === "unsupported"
+    )
+      return true
+    const own = options.cell?.(column)
+    return own === undefined ? (values[column.name] ?? "") !== "" : !own.isBlank
+  }
+  return {
+    first,
+    visible,
+    bearer: visible.find((column) => column === options.lead) ?? visible[0],
+    // Без сусіда крапка між значеннями нічого не ділила б.
+    divided:
+      second !== undefined &&
+      third !== undefined &&
+      isShown(second) &&
+      isShown(third)
+        ? third
+        : undefined,
+    toned,
+  }
+}
+
+/** Ширина й вигляд клітинки: одні для шапки й рядка. */
+export const cellProps = (column: FieldColumn, isLead: boolean) => ({
+  className: "simetra-list__cell",
+  "data-numeric": isNumeric(column.attribute) ? "" : undefined,
+  "data-lead": isLead ? "" : undefined,
+  style: { flexBasis: columnWidth(column) },
+})
+
+/** Перший рядок сітки — заголовок, а нумерація — з одиниці. */
+export const rowIndexOf = (index: number): number => index + 2
+
+export interface TableRowProps {
+  row: TableRowData
+  /** Position in the rows of the view, not in the rendered window. */
+  index: number
+  columns: readonly FieldColumn[]
+  /** The column that names the row. */
+  lead?: FieldColumn | undefined
+  /** {@link narrowLines} of this row. */
+  lines: NarrowLines
+  catalog: CatalogIndex
+  /** The targets of the view are not read yet: see `useRefsReading`. */
+  refsReading?: boolean | undefined
+  /** The target of a column the view does not include: see `useLineTargets`. */
+  targetOf?: ReturnType<typeof useLineTargets> | undefined
+  selected?: boolean | undefined
+  /** The name of the row is struck out. */
+  isStruck?: boolean
+  /** The signs before the name of the row. */
+  signs?: ReactNode
+  /** The content of a cell instead of the value of its column. */
+  cell?(column: FieldColumn): OwnCell | undefined
+  /** The last cell; without it the row ends with its last column. */
+  end?: ReactNode
+  /** `page` — the gesture asks for the page: `Ctrl` or `Cmd` was held. */
+  onOpen(key: string, page: boolean): void
+}
+
+/** One row of `ListTable`: the cells of the columns and what the host adds. */
+export function TableRow(props: TableRowProps): ReactElement {
+  const { row, lines } = props
+  const open = (event: { ctrlKey: boolean; metaKey: boolean }) =>
+    props.onOpen(row.key, event.ctrlKey || event.metaKey)
+  return createElement(
+    "div",
+    {
+      role: "row",
+      "aria-rowindex": rowIndexOf(props.index),
+      "aria-selected": props.selected,
+      tabIndex: 0,
+      className: "simetra-list__row",
+      "data-marked": props.isStruck ? "" : undefined,
+      onClick: open,
+      onKeyDown: (event: KeyboardEvent) => {
+        if (event.key === "Enter") open(event)
+      },
+    },
+    ...props.columns.map((column) => {
+      const ref = column.attribute.ref
+      // Колонка поза `include` цілі в рядку не має: її дає окреме читання
+      // хоста, а без нього — ключ.
+      const known = row.refs?.[column.name]
+      const target =
+        known === undefined
+          ? props.targetOf?.(column, row.values)
+          : includedTarget(known, props.refsReading === true)
+      const entry =
+        ref !== undefined && isObjectRef(column.attribute)
+          ? props.catalog.byId.get(ref.object)
+          : undefined
+      const own = props.cell?.(column)
+      return createElement(
+        "span",
+        {
+          key: column.name,
+          role: "gridcell",
+          ...cellProps(column, column === props.lead),
+          "data-bearer": column === lines.bearer ? "" : undefined,
+          // Лінія вузького рядка; решту колонок він ховає.
+          "data-line": lines.visible.includes(column)
+            ? column === lines.first
+              ? 1
+              : 2
+            : undefined,
+          "data-after": column === lines.divided ? "" : undefined,
+        },
+        column === lines.bearer ? props.signs : null,
+        own === undefined
+          ? createElement(HostFieldView, {
+              attribute: column.attribute,
+              value: row.values[column.name],
+              unknown: isUnknownValue(row.values, column.name),
+              target:
+                entry === undefined || target === undefined
+                  ? undefined
+                  : { row: target, entry },
+            })
+          : own.content
+      )
+    }),
+    props.end
+  )
+}

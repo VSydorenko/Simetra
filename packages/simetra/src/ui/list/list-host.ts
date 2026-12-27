@@ -8,15 +8,12 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactElement,
   type ReactNode,
-  type UIEvent,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue, type DataRuntime } from "simetra/data"
 import {
-  fieldOrderable,
   isFormField,
   standardAttribute,
   type CatalogEntry,
@@ -33,24 +30,18 @@ import {
 } from "../catalog"
 import {
   EnumText,
-  HostFieldView,
   headerColumns,
-  includedTarget,
-  isNumeric,
-  isObjectRef,
   refInclude,
   useLineTargets,
   useRefsReading,
   type FieldColumn,
 } from "../fields"
-import { fieldKind, type MessageKey } from "simetra/ui/model"
+import type { MessageKey } from "simetra/ui/model"
 import { folderFlag, foldersFirst } from "../folder"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
-import { EmptyState } from "../primitives/empty-state"
 import { stateTone } from "../primitives/notice"
-import { Skeleton } from "../primitives/skeleton"
 import {
   DELETION_MARK,
   flagsOf,
@@ -58,7 +49,6 @@ import {
   type RecordFlag,
   type RecordMark,
 } from "../record-flags"
-import { useReturnFocus } from "../return-focus"
 import { preloadChoice } from "../settings/preload-choice"
 import {
   ChosenDocument,
@@ -69,34 +59,23 @@ import {
   useSelectedScope,
   type SelectedScope,
 } from "../selected-scope"
-import {
-  areaHeight,
-  LIST_HEIGHT,
-  PAGE_LIST_HEIGHT,
-  PART_ROWS_EMPTY,
-  PART_ROWS_MAX,
-} from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
 import {
   readListAddress,
   searchText,
-  writeListAddress,
   type ListAddress,
   type ListSearch,
-  type ListSelection,
 } from "./list-address"
-import { columnWidth, rowWidth } from "./column-width"
-import { ChoiceNotice, ColumnsButton } from "./columns-button"
-import { FilterBar } from "./filter-bar"
+import { ChoiceNotice } from "./columns-button"
+import { ListBar, useListAddress } from "./list-bar"
 import { useListChoice } from "./list-choice"
 import { availableColumns, declaredOrder, usualColumns } from "./list-columns"
-import { OrderLabel } from "./order-label"
+import { ListTable, NothingFound, useTableFocus } from "./list-table"
 import { SearchField } from "./search-field"
 import { SelectionPanel } from "./selection-panel"
-import { SortButton, ariaSort, directionOf, nextSort } from "./sort-button"
 import { StateCell } from "./state-cell"
-import { VirtualList } from "./virtual-list"
+import { narrowLines, rowIndexOf, TableRow, type OwnCell } from "./table-row"
 
 export interface ListHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -365,8 +344,6 @@ export function ListRow(props: ListRowProps): ReactElement {
   const { row } = props
   const { message } = useTexts()
   const state = row.state
-  // Перший рядок сітки — заголовок, а нумерація — з одиниці.
-  const rowIndex = props.index + 2
   // `removed` і `hidden` — той самий слот без жодного значення: `hidden` —
   // сховування правами, тож значення рядка не потрапляють навіть у DOM, а
   // комірка стану не дістає й коду відмови.
@@ -389,7 +366,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       "div",
       {
         role: "row",
-        "aria-rowindex": rowIndex,
+        "aria-rowindex": rowIndexOf(props.index),
         // Поза порядком Tab, але фокус приймає: сусідній рядок може зникнути, і
         // фокус вертається сюди.
         tabIndex: -1,
@@ -421,33 +398,40 @@ export function ListRow(props: ListRowProps): ReactElement {
       })
     )
   }
-  const open = (event: { ctrlKey: boolean; metaKey: boolean }) =>
-    props.onOpen(row.key, event.ctrlKey || event.metaKey)
   const flags = props.flags ?? []
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
-  const folder = is(props.folder)
-  // Вузький рядок показує три перші колонки. Перелік із тонами — стан запису,
-  // тож стоїть праворуч серед ознак; єдина колонка лишається: рядок без назви
-  // нічого не каже. Закреслення несе назва рядка, а коли її серед трьох немає —
-  // перша: інакше його не було б видно.
-  const toned =
-    props.columns.length < 2 ? undefined : props.columns.find(hasTones)
   const isFlag = (name: string) =>
     name === props.mark || flags.some((one) => one.name === name)
-  const [first, second, ...others] = props.columns.filter(
-    (column) => column !== toned
-  )
-  // Третьою ознака не стає: її слово праворуч видно краще, ніж у кінці лінії.
-  const third = others.find(({ name }) => !isFlag(name))
-  const visible = [first, second, third].filter((one) => one !== undefined)
-  const bearer = visible.find((column) => column === props.lead) ?? visible[0]
   const lookOf = (name: string): RecordMark | undefined => {
     if (name === props.mark) return is(name) ? DELETION_MARK : undefined
     const flag = flags.find((one) => one.name === name)
     return is(name) ? flag : flag?.without
   }
+  // Звичайний стан місця для ока не займає: «Ні» чує лише диктор.
+  const cell = ({ name }: FieldColumn): OwnCell | undefined => {
+    if (!isFlag(name) || typeof row.values[name] !== "boolean") return undefined
+    const look = lookOf(name)
+    return look === undefined
+      ? {
+          isBlank: true,
+          content: createElement(
+            "span",
+            { className: "simetra-hidden-text" },
+            message("value.no")
+          ),
+        }
+      : { isBlank: false, content: createElement(MarkText, look) }
+  }
+  const lines = narrowLines(row.values, props.columns, {
+    lead: props.lead,
+    hasEnd: true,
+    // Слово ознаки праворуч видно краще, ніж у кінці лінії.
+    isAside: ({ name }) => isFlag(name),
+    cell,
+  })
+  const { visible, toned } = lines
   // Стан, якого не каже жодна з показаних колонок, стоїть праворуч.
   // Позначений запис проведеним не буває, тож «Не проведено» там зайве.
   const marks = [
@@ -483,110 +467,42 @@ export function ListRow(props: ListRowProps): ReactElement {
           ),
         ]),
   ]
-  // Звичайний стан місця для ока не займає: «Ні» чує лише диктор.
-  const flagText = (name: string) => {
-    const look = lookOf(name)
-    return look === undefined
-      ? createElement(
-          "span",
-          { className: "simetra-hidden-text" },
-          message("value.no")
-        )
-      : createElement(MarkText, look)
-  }
-  const isShown = ({ name, attribute }: FieldColumn) =>
-    isUnknownValue(row.values, name) ||
-    // Про такий тип словами каже й порожнє значення.
-    fieldKind(attribute) === "unsupported" ||
-    (isFlag(name) && row.values[name] === false
-      ? lookOf(name) !== undefined
-      : (row.values[name] ?? "") !== "")
-  return createElement(
-    "div",
-    {
-      role: "row",
-      "aria-rowindex": rowIndex,
-      "aria-selected": props.selected,
-      tabIndex: 0,
-      className: "simetra-list__row",
-      "data-marked": marked ? "" : undefined,
-      onClick: open,
-      onKeyDown: (event: KeyboardEvent) => {
-        if (event.key === "Enter") open(event)
-      },
-    },
-    ...props.columns.map((column) => {
-      const ref = column.attribute.ref
-      // Колонка поза `include` цілі в рядку не має: її дає окреме читання
-      // списку, а без нього — ключ.
-      const known = row.refs?.[column.name]
-      const target =
-        known === undefined
-          ? props.targetOf?.(column, row.values)
-          : includedTarget(known, props.refsReading === true)
-      const entry =
-        ref !== undefined && isObjectRef(column.attribute)
-          ? props.catalog.byId.get(ref.object)
-          : undefined
-      return createElement(
-        "span",
-        {
-          key: column.name,
-          role: "gridcell",
-          ...cellProps(column, column === props.lead),
-          "data-bearer": column === bearer ? "" : undefined,
-          // Лінія вузького рядка; решту колонок він ховає.
-          "data-line": visible.includes(column)
-            ? column === first
-              ? 1
-              : 2
-            : undefined,
-          // Без сусіда крапка між значеннями нічого не ділила б.
-          "data-after":
-            column === third &&
-            second !== undefined &&
-            isShown(second) &&
-            isShown(third)
-              ? ""
-              : undefined,
-        },
-        marked && column === bearer
-          ? createElement(
-              "span",
-              { className: "simetra-hidden-text" },
-              `${message("state.deletionMarked")}: `
-            )
-          : null,
-        folder && column === bearer
-          ? createElement(
-              Fragment,
-              null,
-              createElement(Folder, {
-                size: 16,
-                "aria-hidden": true,
-                className: "simetra-list__folder",
-              }),
-              createElement(
-                "span",
-                { className: "simetra-hidden-text" },
-                `${message("record.folder")}: `
-              )
-            )
-          : null,
-        isFlag(column.name) && typeof row.values[column.name] === "boolean"
-          ? flagText(column.name)
-          : createElement(HostFieldView, {
-              attribute: column.attribute,
-              value: row.values[column.name],
-              unknown: isUnknownValue(row.values, column.name),
-              target:
-                entry === undefined || target === undefined
-                  ? undefined
-                  : { row: target, entry },
-            })
-      )
-    }),
-    createElement(StateCell, {
+  const hidden = (key: MessageKey) =>
+    createElement(
+      "span",
+      { className: "simetra-hidden-text" },
+      `${message(key)}: `
+    )
+  return createElement(TableRow, {
+    row,
+    index: props.index,
+    columns: props.columns,
+    lead: props.lead,
+    lines,
+    catalog: props.catalog,
+    refsReading: props.refsReading,
+    targetOf: props.targetOf,
+    selected: props.selected,
+    isStruck: marked,
+    signs: createElement(
+      Fragment,
+      null,
+      marked ? hidden("state.deletionMarked") : null,
+      is(props.folder)
+        ? createElement(
+            Fragment,
+            null,
+            createElement(Folder, {
+              size: 16,
+              "aria-hidden": true,
+              className: "simetra-list__folder",
+            }),
+            hidden("record.folder")
+          )
+        : null
+    ),
+    cell,
+    end: createElement(StateCell, {
       state,
       errorCode: row.state === "failed" ? row.mutation.error.code : undefined,
       stale: row.stale,
@@ -594,22 +510,10 @@ export function ListRow(props: ListRowProps): ReactElement {
         states.length === 0
           ? null
           : createElement("span", { className: "simetra-list__marks" }, states),
-    })
-  )
+    }),
+    onOpen: props.onOpen,
+  })
 }
-
-/** Ширина й вигляд клітинки: одні для шапки й рядка. */
-const cellProps = (column: FieldColumn, lead: boolean) => ({
-  className: "simetra-list__cell",
-  "data-numeric": isNumeric(column.attribute) ? "" : undefined,
-  "data-lead": lead ? "" : undefined,
-  style: { flexBasis: columnWidth(column) },
-})
-
-/** The enumeration of the column gives a tone to a value of its own. */
-const hasTones = ({ attribute }: FieldColumn): boolean =>
-  attribute.array !== true &&
-  attribute.enumValues?.some(({ tone }) => tone !== undefined) === true
 
 /** The column that names a row: the presentation, else the first one. */
 const leadColumn = (
@@ -632,43 +536,6 @@ function listKey(object: string, query: ReturnType<typeof listQuery>): string {
     [object, query.where ?? null, query.orderBy],
     (_, v: unknown) => (typeof v === "bigint" ? String(v) : v)
   )
-}
-
-/** Чому список порожній і що з цим зробити. */
-function NothingFound(props: {
-  text: string | undefined
-  isFiltered: boolean
-  onClearSearch(): void
-  onResetFilter(): void
-}): ReactElement {
-  const { text, isFiltered } = props
-  const { message } = useTexts()
-  if (text === undefined && !isFiltered)
-    return createElement(EmptyState, { title: message("state.emptyList") })
-  return createElement(EmptyState, {
-    title:
-      text === undefined
-        ? message("state.emptyFiltered")
-        : `${message(isFiltered ? "state.emptySearchFiltered" : "state.emptySearch")}: «${text}»`,
-    action: createElement(
-      "div",
-      { className: "simetra-empty__actions" },
-      text === undefined
-        ? null
-        : createElement(
-            Button,
-            { onClick: props.onClearSearch },
-            message("action.clearSearch")
-          ),
-      isFiltered
-        ? createElement(
-            Button,
-            { onClick: props.onResetFilter },
-            message("action.resetFilter")
-          )
-        : null
-    ),
-  })
 }
 
 const isProblem = (row: RowView) => stateTone(row.state) !== undefined
@@ -744,14 +611,30 @@ function ListScreen(
   const columns = chosen.columns ?? NO_COLUMNS
   const selectedScope = useSelectedScope()
   const timezone = useTimeZone()
-  // Вбудований список адреси не має: відбір живе разом із ним.
-  const [ownSearch, setOwnSearch] = useState<ListSearch>(() =>
-    // Без пошуку в об'єкта текст був би відкинутою частиною адреси.
-    props.text === undefined || entry.search === undefined
-      ? {}
-      : { q: props.text }
+  const usual = useMemo(
+    () => usualOrder(entry, catalog, props.orderBy),
+    [entry, catalog, props.orderBy]
   )
-  const search = props.onSearch === undefined ? ownSearch : props.search
+  /** Рядок, який натиснули, а вибрати його не можна; `at` — котрий натиск. */
+  const [refused, setRefused] = useState<{ key: string; at: number }>()
+  const { search, ...change } = useListAddress({
+    search: props.search,
+    onSearch: props.onSearch,
+    initial: () =>
+      // Без пошуку в об'єкта текст був би відкинутою частиною адреси.
+      props.text === undefined || entry.search === undefined
+        ? {}
+        : { q: props.text },
+    read: (latest) =>
+      resolveList(entry, catalog, {
+        where: props.where,
+        orderBy: props.orderBy,
+        selectedScope,
+        address: { search: latest, timezone },
+      }).address,
+    usual,
+    onChange: () => setRefused(undefined),
+  })
   const { query, address, order } = useMemo(
     () =>
       resolveList(entry, catalog, {
@@ -790,56 +673,12 @@ function ListScreen(
   })
   const onRange = useMemo(() => edgeLoader(() => latest.current), [])
 
-  /** Рядок, який натиснули, а вибрати його не можна; `at` — котрий натиск. */
-  const [refused, setRefused] = useState<{ key: string; at: number }>()
   const typedNow = useRef("")
-
-  // Наступний відбір — від останньої адреси, а не від показаної: доки рядки
-  // їдуть, екран ще тримає попередню, і друга дія скасувала б першу.
-  const go = (
-    change: (latest: ListSelection) => ListSelection,
-    options: { replace: boolean }
-  ) => {
-    const update = (latest: ListSearch) =>
-      writeListAddress(
-        change(
-          resolveList(entry, catalog, {
-            where: props.where,
-            orderBy: props.orderBy,
-            selectedScope,
-            address: { search: latest, timezone },
-          }).address
-        )
-      )
-    setRefused(undefined)
-    if (props.onSearch !== undefined) return props.onSearch(update, options)
-    setOwnSearch(update)
-  }
-  // Новий запис історії: «Назад» скасовує відбір. Сортування — заміна: три
-  // натиски на заголовок не коштують трьох «Назад».
-  const onFilter = (
-    change: (filter: ListSelection["filter"]) => ListSelection["filter"]
-  ) =>
-    go((latest) => ({ ...latest, filter: change(latest.filter) }), {
-      replace: false,
-    })
-  const onSort = (name: string) =>
-    go(
-      (latest) => ({
-        ...latest,
-        sort: nextSort(
-          name,
-          latest.sort,
-          usualOrder(entry, catalog, props.orderBy)
-        ),
-      }),
-      { replace: true }
-    )
   // Заміна запису: «Назад» не проходить літеру за літерою.
   const onSearchText = (text: string) =>
-    go((latest) => ({ ...latest, text }), { replace: true })?.then(({ q }) =>
-      searchText(q)
-    )
+    change
+      .go((latest) => ({ ...latest, text }), { replace: true })
+      ?.then(({ q }) => searchText(q))
   // Одна назва колонки для заголовка, мітки, форми й відкинутого з адреси.
   const titleOf = ({ name, attribute }: FieldColumn) =>
     title(`catalog.${object}.${name}`, attribute.title, name)
@@ -908,191 +747,15 @@ function ListScreen(
           )
         )
 
-  // Елемент із фокусом зник: свій рядок (зникла лише його кнопка), далі
-  // наступні, далі попередні, далі сітка. Поза рядками — одразу сітка. Порядок
-  // запам'ятовується ключами: перечитування може змонтувати список наново.
   const grid = useRef<HTMLDivElement | null>(null)
-  const onFocus = useReturnFocus((focused) => {
-    const slots = () => [
-      ...(grid.current?.querySelectorAll<HTMLElement>("[data-row-key]") ?? []),
-    ]
-    const keys = slots().map((slot) => slot.dataset.rowKey)
-    const at = keys.indexOf(
-      focused.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey
-    )
-    const near =
-      at === -1 ? [] : [...keys.slice(at), ...keys.slice(0, at).reverse()]
-    // Інший порядок — інший список, і шапка монтується з ним: фокус лишається
-    // на кнопці тієї самої колонки, щоб її можна було натиснути ще раз.
-    const column = focused.closest<HTMLElement>("[data-column]")?.dataset.column
-    return () => {
-      const byKey = new Map(slots().map((slot) => [slot.dataset.rowKey, slot]))
-      return [
-        [
-          ...(grid.current?.querySelectorAll<HTMLElement>("[data-column]") ??
-            []),
-        ]
-          .find((header) => header.dataset.column === column)
-          ?.querySelector<HTMLElement>("button"),
-        ...near.map((key) =>
-          byKey.get(key)?.querySelector<HTMLElement>('[role="row"]')
-        ),
-        grid.current,
-      ]
-    }
-  })
-
-  // Так само місце вбік: колонка, за якою впорядкували, лишається на екрані.
-  const left = useRef(0)
-  const scroller = useRef<Element | null>(null)
-  useLayoutEffect(() => {
-    const now =
-      grid.current?.querySelector("[data-scroll], .simetra-list__still") ?? null
-    if (now === scroller.current) return
-    scroller.current = now
-    if (now !== null) now.scrollLeft = left.current
-  })
-
-  const ordered = known.find(({ name }) => name === order[0]?.attribute)
-  const sortable = columns.filter(({ attribute }) => fieldOrderable(attribute))
+  const onFocus = useTableFocus(grid)
   const lead = leadColumn(entry, columns)
-  const contentWidth = rowWidth(columns)
-  const header = createElement(
-    "div",
-    { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
-    ...columns.map((column) => {
-      const direction = directionOf(order, column.name)
-      return createElement(
-        "span",
-        {
-          key: column.name,
-          role: "columnheader",
-          "data-column": column.name,
-          ...cellProps(column, column === lead),
-          "aria-sort": ariaSort(direction),
-        },
-        sortable.includes(column)
-          ? createElement(SortButton, {
-              title: titleOf(column),
-              direction,
-              onSort: () => onSort(column.name),
-            })
-          : titleOf(column)
-      )
-    }),
-    createElement("span", {
-      role: "columnheader",
-      className: "simetra-list__state",
-    })
-  )
-  /** Шапка над вмістом без рядків: вбік вони їдуть разом, як і рядки. */
-  const still = (content: ReactElement) =>
-    createElement(
-      "div",
-      // Разом із шапкою — та сама висота, що в області рядків.
-      {
-        className: "simetra-list__still",
-        // У картці — за вмістом: порожнє поле відсунуло б решту картки.
-        style:
-          part === undefined
-            ? { height: LIST_HEIGHT }
-            : { minHeight: areaHeight(PART_ROWS_EMPTY) },
-      },
-      createElement(
-        "div",
-        {
-          className: "simetra-list__wide",
-          style: { minWidth: contentWidth },
-        },
-        chosen.columns === undefined ? null : header
-      ),
-      content
-    )
 
   // Вікно, як і сторінка, віддає списку всю свою висоту: прокрутка одна.
   const fillsHeight = props.page === true || pick !== undefined
   const mark = standardAttribute(entry, "deletionMark")?.name
   const flags = flagsOf(entry)
 
-  // Порожньо — лише коли вибірку прочитано й рядків у ній немає. Судить стан
-  // хука, а не `data-view-state`: той зводить помилку й виняток безпеки до
-  // `ready`.
-  const isEmpty =
-    (view.status === "ready" || view.status === "refreshing") &&
-    rows.length === 0 &&
-    view.atStart !== false &&
-    view.atEnd !== false
-  const body =
-    chosen.columns === undefined ||
-    (view.status === "loading" && rows.length === 0)
-      ? still(
-          createElement(
-            "div",
-            {
-              "data-loading": "list",
-              className: "simetra-list__loading",
-            },
-            createElement(Skeleton, {
-              lines: part === undefined ? 8 : PART_ROWS_EMPTY,
-            })
-          )
-        )
-      : isEmpty
-        ? // Сітка має лише рядки, тож і порожній стан — рядок з однією
-          // коміркою.
-          still(
-            createElement(
-              "div",
-              { role: "row" },
-              createElement(
-                "div",
-                { role: "gridcell" },
-                createElement(NothingFound, {
-                  text: address.text,
-                  isFiltered: address.filter.size > 0,
-                  onClearSearch: () => void onSearchText(""),
-                  onResetFilter: () => onFilter(() => new Map()),
-                })
-              )
-            )
-          )
-        : createElement(VirtualList, {
-            // `chain` свій у кожного вигляду й збігається в різних: без ключа
-            // вигляд, що вже в пам'яті, відкрився б на місці попереднього.
-            key: listKey(object, query),
-            rows,
-            atStart: view.atStart,
-            atEnd: view.atEnd,
-            chain: view.chain,
-            target: view.target,
-            setVisibleRange: onRange,
-            rowState: (row: RowView) => row.state,
-            height: LIST_HEIGHT,
-            drawnHeight: fillsHeight ? PAGE_LIST_HEIGHT : undefined,
-            maxHeight: part && areaHeight(Math.min(rows.length, PART_ROWS_MAX)),
-            header,
-            contentWidth,
-            renderRow: (row: RowView, index: number) =>
-              createElement(ListRow, {
-                row,
-                index,
-                columns,
-                lead,
-                mark,
-                folder: folderFlag(entry)?.name,
-                flags,
-                catalog,
-                refsReading,
-                targetOf,
-                onOpen: pick === undefined ? openCard : pickRow,
-                selected:
-                  pick === undefined
-                    ? row.key === props.current || undefined
-                    : row.key === pick.current,
-                onRemove: view.refresh,
-                outdated: view.isStale,
-              }),
-          })
   return createElement(
     "div",
     {
@@ -1152,13 +815,19 @@ function ListScreen(
                 create && (() => create.onCreate(typedNow.current.trim())),
             })
       ),
-      createElement(FilterBar, {
-        columns: offered.available,
+      createElement(ListBar, {
         known,
+        available: offered.available,
+        shown: columns,
         titleOf,
-        filter: address.filter,
+        address,
+        order,
+        change,
         rowScope,
-        onFilter,
+        store: choice.available ? choice.object : undefined,
+        edit: chosen.edit,
+        reasonId,
+        grid,
         search:
           entry.search === undefined
             ? undefined
@@ -1173,45 +842,6 @@ function ListScreen(
                 onSearch: onSearchText,
                 typedNow,
               }),
-        columnsButton: choice.available
-          ? createElement(ColumnsButton, {
-              store: choice.object,
-              available: offered.available,
-              shown: columns,
-              titleOf,
-              edit: chosen.edit,
-              reasonId,
-              // Вузький список шапки не має: інших ознак ширини тут не треба.
-              isNarrow: () => {
-                const head = grid.current?.querySelector(".simetra-list__head")
-                return head != null && getComputedStyle(head).display === "none"
-              },
-            })
-          : null,
-        order: createElement(OrderLabel, {
-          shown: ordered && {
-            title: titleOf(ordered),
-            direction: directionOf(order, ordered.name)!,
-          },
-          needed:
-            ordered !== undefined &&
-            !columns.some(({ name }) => name === ordered.name),
-          columns: sortable.map((column) => ({
-            name: column.name,
-            title: titleOf(column),
-            direction: directionOf(order, column.name),
-          })),
-          onSort,
-          onClear:
-            address.sort === undefined
-              ? undefined
-              : () =>
-                  go((latest) => ({ ...latest, sort: undefined }), {
-                    replace: true,
-                  }),
-        }),
-        dropped: address.dropped,
-        onForget: () => go((latest) => latest, { replace: true }),
       })
     ),
     choice.available
@@ -1221,31 +851,52 @@ function ListScreen(
           id: reasonId,
         })
       : null,
-    createElement(
-      "div",
-      {
-        ref: grid,
-        role: "grid",
-        // Прокрутка не спливає, тож ловимо її на шляху вниз.
-        onScrollCapture: (event: UIEvent) => {
-          if (event.target === scroller.current)
-            left.current = scroller.current.scrollLeft
-        },
-        "aria-labelledby": titleId,
-        // У DOM лише вікно рядків, тож число каже сітка: `-1`, доки край не
-        // досягнуто. Порожній стан увесь у DOM — рахує браузер.
-        "aria-rowcount": isEmpty
-          ? undefined
-          : view.status === "loading" ||
-              view.atStart === false ||
-              view.atEnd === false
-            ? -1
-            : rows.length + 1,
-        // Остання ціль фокусу, коли рядків не лишилось.
-        tabIndex: -1,
-        className: "simetra-list__grid",
-      },
-      body
-    )
+    createElement(ListTable<RowView>, {
+      grid,
+      labelledBy: titleId,
+      columns: chosen.columns,
+      lead,
+      hasEnd: true,
+      titleOf,
+      order,
+      onSort: change.onSort,
+      status: view.status,
+      contentKey: listKey(object, query),
+      empty: createElement(NothingFound, {
+        title: message("state.emptyList"),
+        text: address.text,
+        isFiltered: address.filter.size > 0,
+        onClearSearch: () => void onSearchText(""),
+        onResetFilter: () => change.onFilter(() => new Map()),
+      }),
+      size: fillsHeight ? "page" : part === undefined ? "fixed" : "content",
+      rows,
+      atStart: view.atStart,
+      atEnd: view.atEnd,
+      chain: view.chain,
+      target: view.target,
+      setVisibleRange: onRange,
+      rowState: (row) => row.state,
+      renderRow: (row, index) =>
+        createElement(ListRow, {
+          row,
+          index,
+          columns,
+          lead,
+          mark,
+          folder: folderFlag(entry)?.name,
+          flags,
+          catalog,
+          refsReading,
+          targetOf,
+          onOpen: pick === undefined ? openCard : pickRow,
+          selected:
+            pick === undefined
+              ? row.key === props.current || undefined
+              : row.key === pick.current,
+          onRemove: view.refresh,
+          outdated: view.isStale,
+        }),
+    })
   )
 }
