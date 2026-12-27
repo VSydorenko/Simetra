@@ -400,7 +400,26 @@ export interface IdentifiedElement {
 }
 
 export type VirtualTableKind =
-  "balance" | "balanceAndTurnovers" | "turnovers" | "sliceLast"
+  | "balance"
+  | "balanceAndTurnovers"
+  | "turnovers"
+  | "turnoversByPeriod"
+  | "sliceLast"
+
+/**
+ * Періодичність таблиці `turnoversByPeriod`: рядок на день, місяць, квартал чи
+ * рік у поясі проєкту або на день і реєстратор. Значення одиниць часу — слова
+ * `date_trunc`, тож тіло функції бере параметр як є.
+ */
+export const TURNOVER_PERIODICITIES = [
+  "day",
+  "month",
+  "quarter",
+  "year",
+  "recorder",
+] as const
+
+export type TurnoverPeriodicity = (typeof TURNOVER_PERIODICITIES)[number]
 
 /**
  * Ключі таблиць регістра (спека П2 §7, «Ключі й індекси регістрів»): факт
@@ -1189,6 +1208,21 @@ export function singletonColumn(
     default: "true",
     check: "singleton",
     title: { uk: "Одинак", en: "Singleton" },
+  }
+}
+
+/**
+ * Найраніший момент рухів реєстратора за день у `turnoversByPeriod`: рядок
+ * таблиці — день, тож без моменту порядок документів одного дня був би за
+ * uuid. Колонка лише результату: у таблицях регістра її немає.
+ */
+export function recorderMomentColumn(): StandardColumnDef {
+  return {
+    logicalName: "recorderMoment",
+    physicalName: "recorder_moment",
+    type: { type: "DateTime" },
+    notNull: false,
+    title: { uk: "Момент реєстратора", en: "Recorder moment" },
   }
 }
 

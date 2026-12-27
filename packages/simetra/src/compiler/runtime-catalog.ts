@@ -29,6 +29,9 @@ import {
   type ObjectTable,
   filterOperatorAllowed,
   sortLanguageOf,
+  recorderMomentColumn,
+  standardElementId,
+  standardLogicalName,
 } from "simetra/model"
 import {
   isSignalObject,
@@ -46,6 +49,7 @@ import type { CompiledModel, SourceObject } from "./compile"
 import { referenceResolver } from "./catalog-command/contracts"
 import {
   tableRights,
+  type PeriodPart,
   type VirtualTableColumn,
   type VirtualTableContract,
 } from "./contracts"
@@ -307,6 +311,7 @@ const REGISTER_PARAMETERS: Readonly<
   p_inclusive: "inclusive",
   p_from: "from",
   p_to: "to",
+  p_periodicity: "periodicity",
 }
 
 /**
@@ -428,6 +433,53 @@ function registersOf(
         attribute: must(described[index], `${object.name} attribute`),
       }
     }
+    // Колонки періоду схожі на поля рухів, але не є ними: `period` — дата, а не
+    // момент, а пара й момент порожні в кожній періодичності, крім реєстратора,
+    // тож опис рухів із `notNull` тут був би хибним.
+    const periodPart = (
+      column: VirtualTableColumn,
+      part: PeriodPart
+    ): RuntimeAttribute[] => {
+      switch (part) {
+        case "period": {
+          const { attribute } = fieldOf((f) => f.columns.includes(column.name))
+          return [
+            {
+              ...attribute,
+              type: "Date",
+              pgType: column.type,
+              castType: castTypeOf(column.type),
+            },
+          ]
+        }
+        case "recorderType": {
+          const { attribute } = fieldOf((f) => f.columns.includes(column.name))
+          const pair = { ...attribute }
+          delete pair.notNull
+          return [pair]
+        }
+        case "recorderId":
+          // Пара — один реквізит, його дала колонка мітки.
+          return []
+        case "recorderMoment": {
+          const moment = recorderMomentColumn()
+          return [
+            {
+              id: standardElementId(object.id, moment),
+              name: standardLogicalName(moment, style),
+              ...present("title", moment.title),
+              column: column.name,
+              pgType: column.type,
+              castType: castTypeOf(column.type),
+              type: "DateTime",
+              required: false,
+              insert: false,
+              update: false,
+            },
+          ]
+        }
+      }
+    }
     const virtualTables = contract.virtualTables.map((vt) => {
       // Поле — один опис: пара (`<x>_type` + `<x>_id`) — дві колонки
       // результату, але один реквізит, тож друга колонка поля пропускається.
@@ -435,6 +487,7 @@ function registersOf(
       // (`<ресурс>_<міра>` у `balanceAndTurnovers`), тож міри не зливаються.
       const seen = new Set<EntityField>()
       const columns = vt.columns.flatMap((c): RuntimeAttribute[] => {
+        if (c.part !== undefined) return periodPart(c, c.part)
         if (c.source === undefined) {
           const { field, attribute } = fieldOf((f) =>
             f.columns.includes(c.name)

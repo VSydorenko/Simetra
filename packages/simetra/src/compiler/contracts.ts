@@ -9,6 +9,7 @@ import {
   truncatedPeriodExpression,
   standardLogicalName,
   tabularParentColumn,
+  recorderMomentColumn,
   isObjectOrigin,
   isObjectTable,
   type Attribute,
@@ -71,7 +72,11 @@ import { usersCatalogOf } from "./stages/standard-targets"
 import { functionIdentity } from "./sql/identity"
 import { kindTables } from "./sql/kind-tables"
 import { isMovementQuery, type SqlUnit } from "./sql/units"
-import { findStyleFreeColumn, recordColumnsOf } from "./standard-column"
+import {
+  findStyleFreeColumn,
+  recordColumnsOf,
+  recorderPairOf,
+} from "./standard-column"
 import { objectKey, type ParsedObject } from "./stages/files"
 import type { EffectiveNumberings } from "./numerators"
 import { type ResolvedReference } from "./stages/identity"
@@ -176,6 +181,10 @@ export interface VirtualTableContract {
    * `sliceLast` — запис кожного ключа з найбільшим `period <= p_at`; `p_at`
    * NULL — без межі.
    *
+   * `turnoversByPeriod` — рухи `[p_from, p_to]` за `p_periodicity`
+   * (`TURNOVER_PERIODICITIES`); невідома чи `NULL` періодичність — відмова
+   * `read.periodicity-unknown`, а не порожня відповідь.
+   *
    * Параметр `p_recorder_type` лишається `text`: Postgres не приймає COLLATE
    * в оголошенні аргумента функції. Колонка `recorder_type` має неявну
    * колляцію "C", яка перемагає параметр у дефолтній колляції; явний
@@ -191,13 +200,16 @@ export interface VirtualTableContract {
       | "p_recorder_type"
       | "p_recorder_id"
       | "p_inclusive"
+      | "p_periodicity"
     type: string
   }[]
   /**
-   * Колонки ключа результату (носій скоупу, виміри) у порядку аргументів
-   * функції коду ключа (регістри «Віртуальні таблиці»); у регістра без скоупу
-   * й вимірів порожній. Там, де регістр має код ключа, читач пише над
-   * результатом `<keyCode>(<key>) = ANY(<коди>)`.
+   * Колонки ключа результату — перші серед `columns`: ключ регістра (носій
+   * скоупу, виміри) у порядку аргументів функції коду ключа (регістри
+   * «Віртуальні таблиці»), а в `turnoversByPeriod` — ще період і пара
+   * реєстратора; у регістра без скоупу й вимірів ключ регістра порожній. Там,
+   * де регістр має код ключа, читач `balance` пише над результатом
+   * `<keyCode>(<key>) = ANY(<коди>)`.
    */
   key: string[]
   /** Є рівно тоді, коли серед параметрів є `p_recorder_type`. */
@@ -220,7 +232,8 @@ export interface VirtualTableColumn {
   /**
    * Заповнене в обчислюваних колонок ресурсу: `balance` — `closing`,
    * `balanceAndTurnovers` — `opening`/`receipt`/`expense`/`closing`,
-   * `turnovers` — `turnover`. Колонки носія скоупу й вимірів і кожна колонка
+   * `turnovers` — `turnover`, `turnoversByPeriod` — `receipt`/`expense` чи
+   * `turnover` за видом регістра. Колонки носія скоупу й вимірів і кожна колонка
    * `sliceLast` (вона віддає записи, а не міри) джерела не мають:
    * вони збігаються з власними колонками регістра, а `origin.elementId`
    * відображає їх однозначно. П3
@@ -231,7 +244,20 @@ export interface VirtualTableColumn {
    * зветься самим ресурсом.
    */
   source?: { resourceId: string; measure: ResourceMeasure; ownName?: true }
+  /**
+   * Роль колонки, яку таблиця рахує з моменту й реєстратора руху
+   * (`turnoversByPeriod`); роль решти каже `source` або її відсутність —
+   * колонка регістра.
+   */
+  part?: PeriodPart
 }
+
+/**
+ * Колонки періоду: дата початку періоду й пара реєстратора — у ключі,
+ * найраніший момент рухів реєстратора — ні ключ, ні міра.
+ */
+export type PeriodPart =
+  "period" | "recorderType" | "recorderId" | "recorderMoment"
 
 export interface RegisterContract {
   registerId: string
@@ -961,6 +987,14 @@ const VIRTUAL_TABLES: Record<
     parameters: [
       { name: "p_from", type: TIMESTAMP },
       { name: "p_to", type: TIMESTAMP },
+    ],
+  },
+  turnoversByPeriod: {
+    label: "turnovers_by_period",
+    parameters: [
+      { name: "p_from", type: TIMESTAMP },
+      { name: "p_to", type: TIMESTAMP },
+      { name: "p_periodicity", type: "text" },
     ],
   },
   sliceLast: {
@@ -2227,6 +2261,16 @@ function registerContract(
       source: { ...column.source, ownName: true as const },
     }
   }
+  const periodParts = (): VirtualTableColumn[] => {
+    const recorder = recorderPairOf(table, style)
+    const moment = recorderMomentColumn()
+    return [
+      { name: must(period[0]).name, type: "date", part: "period" },
+      { ...column(recorder.type), part: "recorderType" },
+      { ...column(recorder.id), part: "recorderId" },
+      { name: moment.physicalName, type: TIMESTAMP, part: "recorderMoment" },
+    ]
+  }
   // Колонки будуються лише для таблиць, які регістр має: міри є тільки в
   // регістра накопичення, а ресурс регістра відомостей — будь-якого типу.
   const columnsFor: Record<VirtualTableKind, () => VirtualTableColumn[]> = {
@@ -2243,6 +2287,16 @@ function registerContract(
     turnovers: () => [
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "turnover")),
+    ],
+    // Ключ — перший, як у решти; момент — після нього, бо він не ключ.
+    turnoversByPeriod: () => [
+      ...[...carrier, ...dimensions].map(column),
+      ...periodParts(),
+      ...resources.flatMap((r) =>
+        must(keys.turnoversMonth).split
+          ? [measuredApart(r, "receipt"), measuredApart(r, "expense")]
+          : [measured(r, "turnover")]
+      ),
     ],
     // Зріз віддає самі записи: ресурс — значення, а не міра. Ключ стоїть
     // першим, як у решти, тож період — після вимірів.
@@ -2293,18 +2347,26 @@ function registerContract(
             }),
           },
         }),
-    virtualTables: keys.virtualTables.map((kind) => ({
-      kind,
-      function: virtualTableFunction(table, kind),
-      parameters: VIRTUAL_TABLES[kind].parameters,
-      ...(VIRTUAL_TABLES[kind].parameters.some(
-        (p) => p.name === "p_recorder_type"
-      )
-        ? { momentCollation: PAIR_LABEL_COLLATION.name }
-        : {}),
-      key: groupKey,
-      columns: columnsFor[kind](),
-    })),
+    virtualTables: keys.virtualTables.map((kind) => {
+      const columns = columnsFor[kind]()
+      return {
+        kind,
+        function: virtualTableFunction(table, kind),
+        parameters: VIRTUAL_TABLES[kind].parameters,
+        ...(VIRTUAL_TABLES[kind].parameters.some(
+          (p) => p.name === "p_recorder_type"
+        )
+          ? { momentCollation: PAIR_LABEL_COLLATION.name }
+          : {}),
+        key: [
+          ...groupKey,
+          ...columns
+            .filter((c) => c.part !== undefined && c.part !== "recorderMoment")
+            .map((c) => c.name),
+        ],
+        columns,
+      }
+    }),
     ...(maintainsDerivedTables(keys)
       ? { totalsMaintenance: totalsFunctions(table) }
       : {}),

@@ -1105,6 +1105,16 @@ function sourceArguments(
         )
         break
       }
+      case "periodicity": {
+        const periodicity = "periodicity" in source ? source.periodicity : null
+        args.push(`p_periodicity => ${bind(periodicity, "text")}`)
+        break
+      }
+      default: {
+        // Пропущений параметр мовчки дав би виклик без аргументу.
+        const unhandled: never = parameter
+        throw new Error(`unreachable: parameter ${String(unhandled)}`)
+      }
     }
   }
   return args

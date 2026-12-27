@@ -9,6 +9,7 @@ import {
   parseExpression,
   walkExpr,
   SECTIONS_KEY,
+  recorderMomentColumn,
   standardLogicalName,
   namedCollections,
   presentationDuplicateElements,
@@ -1585,10 +1586,13 @@ function checkDataColumns(
 }
 
 /**
- * Похідне ім'я міри `balanceAndTurnovers` (`<ресурс><Міра>`, регістри «Каталог рантайму») не
- * збігається з іменем іншого поля регістра чи стандартного реквізиту: два
- * поля результату з одним іменем клієнт прочитав би як одне, тож збіг — помилка,
- * а не затінення. Віртуальна таблиця — за реєстром видів.
+ * Похідне ім'я колонки віртуальної таблиці — міри `balanceAndTurnovers`
+ * (`<ресурс><Міра>`, регістри «Каталог рантайму») чи моменту реєстратора
+ * `turnoversByPeriod` — не збігається з іменем іншого поля регістра чи
+ * стандартного реквізиту: два поля результату з одним іменем клієнт прочитав би
+ * як одне, тож збіг — помилка, а не затінення. Момент має ще й стале фізичне
+ * ім'я: такий вимір чи ресурс дав би функції дві колонки з одним іменем.
+ * Віртуальна таблиця — за реєстром видів.
  */
 function checkMeasureNames(
   object: ParsedObject,
@@ -1596,12 +1600,10 @@ function checkMeasureNames(
   diagnostics: Diagnostic[]
 ) {
   const def = KIND_REGISTRY[object.kind]
-  if (
-    def
-      .registerKeys?.(object.data)
-      .virtualTables.includes("balanceAndTurnovers") !== true
-  )
-    return
+  const tables = def.registerKeys?.(object.data).virtualTables ?? []
+  if (tables.includes("turnoversByPeriod"))
+    checkRecorderMoment(object, style, diagnostics)
+  if (!tables.includes("balanceAndTurnovers")) return
   const data = object.data as Record<string, unknown> & { scope?: unknown }
   // Поля результату: носій скоупу (ім'я виду), стандартні реквізити й
   // елементи колонок регістра.
@@ -1630,6 +1632,41 @@ function checkMeasureNames(
       )
     }
   })
+}
+
+/**
+ * Див. {@link checkMeasureNames}: вимір чи ресурс з іменем моменту реєстратора.
+ * Реквізит регістра в таблицю не входить, тож його ім'я вільне.
+ */
+function checkRecorderMoment(
+  object: ParsedObject,
+  style: AttributeCase,
+  diagnostics: Diagnostic[]
+) {
+  const moment = recorderMomentColumn()
+  const measure = standardLogicalName(moment, style)
+  const data = object.data as Record<string, unknown>
+  for (const field of ["dimensions", "resources"]) {
+    const elements = (data[field] ?? []) as {
+      name: string
+      physicalName?: string
+    }[]
+    elements.forEach((element, index) => {
+      if (
+        element.name !== measure &&
+        element.physicalName !== moment.physicalName
+      )
+        return
+      diagnostics.push(
+        diagnostic(
+          "register.measure-name-clash",
+          object.file,
+          `/${field}/${index}/name`,
+          { name: element.name, measure }
+        )
+      )
+    })
+  }
 }
 
 /** Елемент усередині об'єкта, на який можна послатися у виразі за іменем. */

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "d020120ad423bc276df5c0e34ecf168edd42c08681b0b7a88c9b1d67d4d9c98a",
+  "snapshotHash": "decd7d7039792a712e4c9975a1526dbc02f5d36c3d44e2d3c63e10409eb050ab",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -369,9 +369,130 @@
           "key": [
             "product_id"
           ]
+        },
+        {
+          "kind": "turnoversByPeriod",
+          "parameters": [
+            "from",
+            "to",
+            "periodicity"
+          ],
+          "columns": [
+            {
+              "id": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
+              "name": "product",
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              },
+              "column": "product_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "stock_product_id_fkey"
+              }
+            },
+            {
+              "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#period",
+              "name": "period",
+              "title": {
+                "uk": "Період",
+                "en": "Period"
+              },
+              "column": "period",
+              "type": "Date",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#recorder",
+              "name": "recorder",
+              "title": {
+                "uk": "Реєстратор",
+                "en": "Recorder"
+              },
+              "column": "recorder_id",
+              "type": "UUID",
+              "required": false,
+              "insert": false,
+              "update": false,
+              "pair": {
+                "typeColumn": "recorder_type",
+                "targets": [
+                  {
+                    "object": {
+                      "kind": "Document",
+                      "name": "GoodsReceipt"
+                    },
+                    "label": "goods_receipt"
+                  },
+                  {
+                    "object": {
+                      "kind": "Document",
+                      "name": "GoodsIssue"
+                    },
+                    "label": "goods_issue"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#recorderMoment",
+              "name": "recorderMoment",
+              "title": {
+                "uk": "Момент реєстратора",
+                "en": "Recorder moment"
+              },
+              "column": "recorder_moment",
+              "type": "DateTime",
+              "required": false,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantityReceipt",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity_receipt",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantityExpense",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity_expense",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "product_id",
+            "period",
+            "recorder_type",
+            "recorder_id"
+          ]
         }
       ],
-      "readHash": "6997278e53fadd10a82bfc3d7d4c0e2e7ef98e8675233acf87f2e733e6cc094b",
+      "readHash": "b27c936bd15eba610daef0f00b4c286d33603dcd4fc1a533267202430ad263ba",
       "signal": true
     }
   ],

@@ -162,6 +162,19 @@ describe("розділ registers", () => {
         ["from", "to"],
         ["org_id", "region_id", "grade"],
       ],
+      [
+        "turnoversByPeriod",
+        "task_hours_turnovers_by_period",
+        ["from", "to", "periodicity"],
+        [
+          "org_id",
+          "region_id",
+          "grade",
+          "period",
+          "recorder_type",
+          "recorder_id",
+        ],
+      ],
     ])
     expect(hours.readHash).toMatch(/^[0-9a-f]{64}$/)
   })
@@ -171,7 +184,14 @@ describe("розділ registers", () => {
     expect(turnover).toMatchObject({ registerType: "Turnover" })
     expect(
       turnover.virtualTables.map((t) => [t.kind, t.parameters, t.key])
-    ).toEqual([["turnovers", ["from", "to"], ["org_id"]]])
+    ).toEqual([
+      ["turnovers", ["from", "to"], ["org_id"]],
+      [
+        "turnoversByPeriod",
+        ["from", "to", "periodicity"],
+        ["org_id", "period", "recorder_type", "recorder_id"],
+      ],
+    ])
     expect(
       turnover.virtualTables[0]!.columns.map((c) => [c.name, c.column])
     ).toEqual([
@@ -202,6 +222,53 @@ describe("розділ registers", () => {
     ).toEqual(["org", "region", "grade", "hours"])
   })
 
+  // Опис рухів тут збрехав би: `period` у них — момент, а пара не буває
+  // порожньою.
+  it.each([
+    [
+      HOURS,
+      [
+        ["hoursReceipt", "hours_receipt", "Numeric", "numeric"],
+        ["hoursExpense", "hours_expense", "Numeric", "numeric"],
+      ],
+    ],
+    [TURNOVER, [["hours", "hours", "Numeric", "numeric"]]],
+  ])(
+    "turnoversByPeriod of %s: the period is a date, the recorder pair and its moment may be empty",
+    (id, measures) => {
+      const register = catalog.registers!.find((r) => r.id === id)!
+      const { columns } = register.virtualTables.find(
+        (t) => t.kind === "turnoversByPeriod"
+      )!
+      const from = columns.findIndex((c) => c.name === "period")
+      expect(
+        columns.slice(from).map((c) => [c.name, c.column, c.type, c.pgType])
+      ).toEqual([
+        ["period", "period", "Date", "date"],
+        ["recorder", "recorder_id", "UUID", "uuid"],
+        [
+          "recorderMoment",
+          "recorder_moment",
+          "DateTime",
+          "timestamp with time zone",
+        ],
+        ...measures,
+      ])
+      const [, recorder, moment] = columns.slice(from)
+      const recorded = register.movements!.columns.find(
+        (c) => c.name === "recorder"
+      )!
+      const { notNull, ...description } = recorded
+      expect(notNull).toBe(true)
+      expect(recorder).toEqual(description)
+      expect(moment!.notNull).toBeUndefined()
+      expect(moment!.title).toEqual({
+        uk: "Момент реєстратора",
+        en: "Recorder moment",
+      })
+    }
+  )
+
   it("post.registers — лише регістри з balanceCheck: оборотний має запис, але не читання для контролю", () => {
     expect(report().operations!.post!.registers.map((r) => r.register)).toEqual(
       [HOURS]
@@ -224,6 +291,7 @@ describe("розділ registers", () => {
           key: balance.key,
         },
         { kind: "balanceAndTurnovers" },
+        { kind: "turnoversByPeriod" },
       ],
     })
     // Колонки — ті самі описи, що й реквізити об'єктів каталогу.
@@ -616,16 +684,17 @@ describe("readHash запису регістра", () => {
     )
   })
 
-  // Літерали зняті до появи джерела `records`: хеш поля `movements` звіряють уже
-  // розгорнуті клієнти, тож назва поля в хешованій формі — частина контракту.
+  // Літерали міняє лише нова чи змінена таблиця регістра: хеш поля
+  // `movements` звіряють уже розгорнуті клієнти, тож назва поля в хешованій
+  // формі — частина контракту.
   it("регістра накопичення сталий: форма хешу не змінилась", () => {
     expect(
       [HOURS, TURNOVER].map(
         (id) => catalog.registers!.find((r) => r.id === id)!.readHash
       )
     ).toEqual([
-      "50ad906eee45240856814d8fe47bd8c427f1f2b45f12b0d51987e197bc0c40b3",
-      "dd3edc2653f310c235ed050bbb8c2a29cc8d089b5dfac50f969c45e5c647213d",
+      "4419f35a72c29ca42e115f3181886393899caab5f9525c6b459f037fb9a04e4d",
+      "20b3c88d6fd9cec244b50e9704586712dee4fc613582089594305973524b6ee5",
     ])
   })
 

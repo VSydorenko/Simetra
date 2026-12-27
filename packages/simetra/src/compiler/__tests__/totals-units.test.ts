@@ -852,6 +852,44 @@ describe("stage 2: a measure name does not clash with another field", () => {
     ).toEqual([])
   })
 
+  // Момент реєстратора має кожен регістр накопичення; фізичне ім'я дало б
+  // функції дві однакові колонки, хоч логічні й різні.
+  it.each([
+    ["Stock", "dimensions", named("recorderMoment")],
+    ["Sales", "dimensions", named("recorderMoment")],
+    [
+      "Sales",
+      "dimensions",
+      { ...named("shiftStart"), physicalName: "recorder_moment" },
+    ],
+    [
+      "Sales",
+      "resources",
+      { ...named("recorderMoment"), type: "Integer", length: undefined },
+    ],
+  ])(
+    "%s: a field of %s with the name of the recorder moment is an error: %o",
+    async (register, field, element) => {
+      const file = `accumulation-registers/${register}/${register}.meta.json`
+      const files = registersK4()
+      const data = JSON.parse(files.get(file)!) as Record<string, unknown[]>
+      const index = data[field]!.push(element) - 1
+      files.set(file, JSON.stringify(data))
+      const result = await compile(files)
+      expect(
+        result.diagnostics
+          .filter((d) => d.code === "register.measure-name-clash")
+          .map((d) => [d.file, d.pointer, d.params])
+      ).toEqual([
+        [
+          file,
+          `/${field}/${index}/name`,
+          { name: element.name, measure: "recorderMoment" },
+        ],
+      ])
+    }
+  )
+
   it("a name that differs in the measure only is fine", async () => {
     const result = await clash((stock) => {
       stock.attributes = [named("qtyOpeningBalance")]

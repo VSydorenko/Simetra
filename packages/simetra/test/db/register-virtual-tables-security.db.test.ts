@@ -34,6 +34,7 @@ import {
   organization,
 } from "./register-totals.support"
 import {
+  PERIODICITIES,
   type Call,
   type Movement,
   type Shape,
@@ -47,6 +48,8 @@ import {
   recorderId,
   registersK5a,
   sorted,
+  turnoversByPeriodCall,
+  turnoversByPeriodOracle,
   write,
 } from "./register-virtual-tables.support"
 import {
@@ -255,6 +258,23 @@ describe("register virtual tables: SECURITY INVOKER under the caller's RLS", () 
           `full ${label}`
         ).toEqual(sorted(oracle(fullRows)))
       }
+      // Рядків на ключ тут кілька: ті самі ключі, що в решти таблиць, — у кожній
+      // періодичності, бо кожна читає свої гілки.
+      for (const periodicity of PERIODICITIES) {
+        const label = `turnovers_by_period(at, April, ${periodicity})`
+        const call = turnoversByPeriodCall(HOURS, at, to, periodicity)
+        const oracle = (rows: Movement[]) =>
+          sorted(turnoversByPeriodOracle(HOURS, rows, at, to, periodicity))
+        const narrow = await readAs(client, readers.narrow, call)
+        expect(narrow, `narrow ${label}`).toEqual(oracle(narrowRows))
+        expect(new Set(narrow.map((r) => r.region_id)), label).toEqual(
+          new Set([readers.r1])
+        )
+        expect(
+          await readAs(client, readers.full, call),
+          `full ${label}`
+        ).toEqual(oracle(fullRows))
+      }
     })
   })
 
@@ -362,6 +382,8 @@ describe("register virtual tables: EXECUTE", () => {
           "public.stock_balance(timestamp with time zone, text, uuid, boolean)",
           "public.stock_balance_and_turnovers(timestamp with time zone, timestamp with time zone)",
           "public.sales_turnovers(timestamp with time zone, timestamp with time zone)",
+          "public.stock_turnovers_by_period(timestamp with time zone, timestamp with time zone, text)",
+          "public.sales_turnovers_by_period(timestamp with time zone, timestamp with time zone, text)",
         ])
       )
       const roles = PROVIDER_API_ROLES
@@ -406,7 +428,7 @@ describe("register virtual tables: EXECUTE", () => {
 })
 
 /**
- * Тіньова схема `schema`: оператори `=` (`numeric`) і `>=`
+ * Тіньова схема `schema`: оператори `=` (`numeric` і `text`) і `>=`
  * (`timestamptz`), функція `date_trunc(text, timestamp)` і колляція `"C"`
  * (ICU) тих самих типів і імен, що в `pg_catalog`, але з іншою відповіддю.
  * Під шляхом `schema, pg_catalog` некваліфіковане ім'я тіла взяло б тінь.
@@ -420,6 +442,13 @@ async function shadow(client: pg.Client, schema: string): Promise<void> {
   )
   await client.query(
     `CREATE OPERATOR ${s}.= (LEFTARG = numeric, RIGHTARG = numeric, FUNCTION = ${s}.not_eq)`
+  )
+  await client.query(
+    `CREATE FUNCTION ${s}.not_eq(text, text) RETURNS boolean LANGUAGE sql IMMUTABLE
+       AS 'SELECT NOT ($1 OPERATOR(pg_catalog.=) $2)'`
+  )
+  await client.query(
+    `CREATE OPERATOR ${s}.= (LEFTARG = text, RIGHTARG = text, FUNCTION = ${s}.not_eq)`
   )
   await client.query(
     `CREATE FUNCTION ${s}.gt(timestamptz, timestamptz) RETURNS boolean LANGUAGE sql IMMUTABLE
@@ -439,7 +468,8 @@ async function shadow(client: pg.Client, schema: string): Promise<void> {
 
 describe("register virtual tables: the body does not depend on the caller's search_path", () => {
   // Мутації: прибрати кваліфікацію оператора `>=` хвоста, `=` у HAVING,
-  // функції `date_trunc` місяця моменту, колляції `"C"` межі реєстратора.
+  // функції `date_trunc` місяця моменту, колляції `"C"` межі реєстратора;
+  // `=` умови-ввімкнення гілки за періодичністю.
   it("under a shadowing path the functions return the same rows as under an empty path", async () => {
     await withRollback(async (client) => {
       await deploy(client, registersK5a())
@@ -498,6 +528,22 @@ describe("register virtual tables: the body does not depend on the caller's sear
             ms("2026-03-15T00:00:00Z")
           ),
         ],
+        ...PERIODICITIES.map((periodicity): [string, Call, Row[]] => [
+          `turnovers_by_period(at, March 15, ${periodicity})`,
+          turnoversByPeriodCall(
+            STOCK_K5A,
+            at,
+            ms("2026-03-15T00:00:00Z"),
+            periodicity
+          ),
+          turnoversByPeriodOracle(
+            STOCK_K5A,
+            movements,
+            at,
+            ms("2026-03-15T00:00:00Z"),
+            periodicity
+          ),
+        ]),
       ]
       const run = async (path: string) => {
         await client.query(`SET LOCAL search_path = ${path}`)
@@ -512,11 +558,18 @@ describe("register virtual tables: the body does not depend on the caller's sear
       const live = await client.query<Record<string, unknown>>(
         `SELECT '2026-02-10'::timestamptz >= '2026-02-10'::timestamptz AS ge,
                 1::numeric = 1::numeric AS eq,
+                'a'::text = 'a'::text AS text_eq,
                 date_trunc('month', '2026-02-10'::timestamp)::text AS month,
                 'Sale' < 'act' COLLATE "C" AS c`
       )
       expect(live.rows).toEqual([
-        { ge: false, eq: false, month: "2026-01-01 00:00:00", c: false },
+        {
+          ge: false,
+          eq: false,
+          text_eq: false,
+          month: "2026-01-01 00:00:00",
+          c: false,
+        },
       ])
       calls.forEach(([label, , oracle], i) => {
         expect(empty[i], `empty path: ${label}`).toEqual(sorted(oracle))
@@ -548,6 +601,10 @@ describe("register virtual tables: the functions are inlined", () => {
         "SELECT * FROM public.stock_balance('2026-02-10T12:00:00Z', 'sale', 'a0000000-0000-4000-8000-000000000005', true)",
         "SELECT * FROM public.stock_balance_and_turnovers('2026-02-01', '2026-03-15')",
         "SELECT * FROM public.sales_turnovers('2026-02-01', '2026-03-15')",
+        ...PERIODICITIES.map(
+          (periodicity) =>
+            `SELECT * FROM public.stock_turnovers_by_period('2026-02-01', '2026-03-15', '${periodicity}')`
+        ),
       ]) {
         const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
           `EXPLAIN (FORMAT JSON) ${sql}`
@@ -595,20 +652,23 @@ function registerOf(model: CompiledModel, movements: string): RegisterContract {
 /**
  * Загальний план запиту (шлях функції з параметрами): `PREPARE` +
  * `plan_cache_mode = force_generic_plan` + `EXPLAIN EXECUTE` з літералами.
- * `EXPLAIN` зі зв'язаними значеннями дав би custom-план.
+ * `EXPLAIN` зі зв'язаними значеннями дав би custom-план. `options` з
+ * `ANALYZE` виконують запит: план `turnoversByPeriod` містить кожну гілку, а
+ * яка з них читала, видно лише з виконання.
  */
 async function genericPlan(
   client: pg.Client,
   types: readonly string[],
   sql: string,
-  args: readonly string[]
+  args: readonly string[],
+  options = "FORMAT JSON"
 ): Promise<PlanNode[]> {
   const name = `k5a_${randomUUID().replaceAll("-", "")}`
   await client.query(`PREPARE ${name}(${types.join(", ")}) AS ${sql}`)
   try {
     await client.query("SET LOCAL plan_cache_mode = force_generic_plan")
     const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
-      `EXPLAIN (FORMAT JSON) EXECUTE ${name}(${args.join(", ")})`
+      `EXPLAIN (${options}) EXECUTE ${name}(${args.join(", ")})`
     )
     return planNodes(rows[0]!["QUERY PLAN"])
   } finally {
@@ -879,6 +939,63 @@ describe("register virtual tables: a reader under RLS narrows by dimensions", ()
           ).toEqual([])
           expect(scan.filter ?? "", where).toContain("simetra_key_code")
         }
+
+      // Періодичність — параметр, тож план один на всі: рухи й місяці того
+      // самого відрізка читає лише своя гілка, решта не виконується. Обсяг
+      // тенанта: 100 регіонів, рухи 10 і 15 числа кожного місяця.
+      const [stored, moved] = [
+        HOURS_TABLES.turnoversMonth,
+        HOURS_TABLES.movements,
+      ]
+      // Березень з 12-го — рух 15-го; серпень до 20-го — обидва; між ними
+      // чотири цілі місяці з оборотів.
+      const whole = { [stored]: [400], [moved]: [100, 200] }
+      const byDay = { [stored]: [], [moved]: [1100] }
+      for (const [periodicity, reads] of [
+        ["month", whole],
+        ["quarter", whole],
+        ["year", whole],
+        ["day", byDay],
+        ["recorder", byDay],
+      ] as const) {
+        const plan = await asUser(client, readers.full, () =>
+          genericPlan(
+            client,
+            ["timestamptz", "timestamptz", "text", "uuid"],
+            `SELECT * FROM public.${moved}_turnovers_by_period($1, $2, $3) t WHERE t.org_id = $4`,
+            [
+              literal(client, "2026-03-12T00:00:00Z"),
+              literal(client, "2026-08-20T00:00:00Z"),
+              literal(client, periodicity),
+              literal(client, org),
+            ],
+            "ANALYZE, FORMAT JSON"
+          )
+        )
+        expect(
+          plan.filter((n) => n.type === "Function Scan" && n.loops !== 0),
+          periodicity
+        ).toEqual([])
+        for (const [relation, rows] of Object.entries(reads)) {
+          const where = `${periodicity}: ${relation}`
+          const executed = plan.filter(
+            (n) => n.relation === relation && n.loops! > 0
+          )
+          expect(
+            executed.map((n) => n.rows! * n.loops!).sort((a, b) => a - b),
+            where
+          ).toEqual(rows)
+          // Межі рухів — в умові індексу параметром: інакше гілка читала б усю
+          // історію тенанта. Гілка місяців — та сама, що в `turnovers`: межі
+          // там фільтр над індексом за носієм.
+          const bound = relation === moved ? /period .*\$\d/ : /org_id = \$4/
+          for (const scan of executed)
+            expect(
+              scan.arms.some((arm) => bound.test(arm.condition)),
+              `${where} ${scan.type}`
+            ).toBe(true)
+        }
+      }
     })
   }, 300_000)
 })

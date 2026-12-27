@@ -1,5 +1,8 @@
 import { z } from "zod"
-import type { VirtualTableKind } from "../kinds/standard"
+import {
+  TURNOVER_PERIODICITIES,
+  type VirtualTableKind,
+} from "../kinds/standard"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { strictMoment } from "./moment"
 import type { rightsValueSchema } from "./rights-snapshot"
@@ -387,13 +390,14 @@ const momentSchema = z
   })
 
 /**
- * Virtual tables a read may name: the first three belong to an accumulation
- * register, `sliceLast` to an independent periodic information register.
+ * Virtual tables a read may name: `sliceLast` belongs to an independent
+ * periodic information register, the rest to an accumulation register.
  */
 export const VIRTUAL_TABLE_KINDS = [
   "balance",
   "balanceAndTurnovers",
   "turnovers",
+  "turnoversByPeriod",
   "sliceLast",
 ] as const satisfies readonly VirtualTableKind[]
 
@@ -468,6 +472,19 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       "turnovers",
       "Turnovers of a turnover register from `from` to `to`, both included; `null` is an open bound."
     ),
+    turnoversByPeriod: z
+      .strictObject({
+        virtualTable: z.literal("turnoversByPeriod"),
+        from: momentSchema.nullable(),
+        to: momentSchema.nullable(),
+        periodicity: z.enum(TURNOVER_PERIODICITIES, {
+          error: `read.periodicity-unknown: turnovers by period have no such periodicity. A row covers one period, so the periodicity is one of ${TURNOVER_PERIODICITIES.join(", ")}; pass one of them as periodicity.`,
+        }),
+      })
+      .meta({
+        description:
+          "Turnovers of an accumulation register from `from` to `to`, both included (`null` is an open bound), by period: `period` is the first day of the period. `recorder` gives a row per day and document, with its earliest moment in `recorderMoment`.",
+      }),
     sliceLast: z
       .strictObject({
         virtualTable: z.literal("sliceLast"),
@@ -519,6 +536,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       balance,
       branches.balanceAndTurnovers,
       branches.turnovers,
+      branches.turnoversByPeriod,
       branches.sliceLast,
     ])
   )
