@@ -1,0 +1,381 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  CommandFailure,
+  type CatalogEntryReport,
+  type CommandError,
+  type ReportResult,
+  type ReportSettings,
+} from "simetra/model"
+import { createReportStore, type ReportStoreDeps } from "../report-store"
+import { createRightsLosses } from "../rights-loss"
+import { T, grant, readRow, snapshotOf } from "./rights-support"
+import { S, settle } from "./core-support"
+import { STOCK, harness, loseRows, rightsOf, stockRow } from "./result-support"
+
+/*
+ * Останній результат звіту (спека звітів §5.6): коли числа видно, що їх
+ * прибирає й чия відповідь нікому не потрібна.
+ */
+
+const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
+
+const REPORT: CatalogEntryReport = {
+  id: id(1),
+  name: "StockFlow",
+  kindLabel: "stock_flow",
+  readHash: "a".repeat(64),
+  quickSettings: "panel",
+  sources: [{ id: id(2), name: "stock", register: id(3) }],
+  fields: [],
+  measures: [],
+  variants: [
+    {
+      id: id(4),
+      name: "main",
+      period: { named: "thisMonth" },
+      parts: [{ rows: [{ groups: [] }] }],
+      measures: [id(5)],
+      ...{ screen: [], format: [] },
+      view: { palette: "blue", layout: "steps", total: "bottom" },
+    },
+  ],
+}
+
+const YEAR = { from: "2026-01-01", to: "2026-12-31" }
+
+/** Відповідь із числом `value`: за ним видно, чиї числа на екрані. */
+const answer = (value: string, settings: ReportSettings): ReportResult => ({
+  applied: {
+    report: REPORT.id,
+    readHash: REPORT.readHash,
+    settings,
+    period: { from: null, to: null },
+    scopes: [],
+    formedAt: "2026-12-27T10:00:00Z",
+  },
+  parts: [
+    {
+      columns: [{ id: "c", block: 0, measure: id(5), path: [] }],
+      rows: [{ block: 0, level: 0, key: [], cells: [{ value }] }],
+    },
+  ],
+})
+
+interface Sent {
+  readonly settings: ReportSettings
+  readonly signal: AbortSignal
+  answer(value: string): Promise<void>
+  fail(error: CommandError): Promise<void>
+}
+
+function reports(core: ReportStoreDeps["core"], timeoutMs = 30_000) {
+  const sent: Sent[] = []
+  const store = createReportStore({
+    core,
+    port: (_, settings, { signal }) =>
+      new Promise((resolve, reject) => {
+        sent.push({
+          settings,
+          signal,
+          answer(value) {
+            resolve(answer(value, settings))
+            return settle()
+          },
+          fail(error) {
+            reject(new CommandFailure(error))
+            return settle()
+          },
+        })
+      }),
+    registersOf: () => [STOCK],
+    timeoutMs,
+  })
+  const handle = store.report(REPORT, "a")
+  /** Стан і число в ньому: `cleared` із числом — теж витік. */
+  const seen = (of = handle) => {
+    const { status, result } = of.getSnapshot()
+    const cell = result?.parts[0]?.rows[0]?.cells[0]
+    return [status, cell !== undefined && "value" in cell ? cell.value : null]
+  }
+  return { store, handle, sent, seen }
+}
+
+/** Звіт над справжнім ядром зі знімком прав. */
+async function overCore() {
+  const h = harness()
+  // Знімок прав є: далі кожен новий — заміна.
+  h.core.onRightsChange(() => {})
+  await settle()
+  const r = reports(h.core)
+  const close = r.handle.subscribe(() => {})
+  return { ...h, ...r, close }
+}
+
+async function formed() {
+  const h = await overCore()
+  h.handle.form()
+  await settle()
+  await h.sent[0]!.answer("10")
+  expect(h.seen()).toEqual(["ready", "10"])
+  return h
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe("the rights and the session", () => {
+  it("a replaced snapshot clears the numbers on the screen in its own notification", async () => {
+    const h = await formed()
+    const states: unknown[] = []
+    h.handle.subscribe(() => states.push(h.seen()))
+    await loseRows(h.core, h.fake)
+    expect(states).toEqual([["cleared", null]])
+    expect(h.sent).toHaveLength(1)
+  })
+
+  // Людина на картці товару, екрана звіту немає: «Назад» не має вернути числа.
+  it("a snapshot replaced while the screen is closed clears them too", async () => {
+    const h = await formed()
+    h.close()
+    expect(h.seen()).toEqual(["ready", "10"])
+    await loseRows(h.core, h.fake)
+    expect(h.seen()).toEqual(["cleared", null])
+  })
+
+  it("a snapshot replaced while the report is formed drops the answer", async () => {
+    const h = await formed()
+    h.handle.form()
+    await settle()
+    expect(h.seen()).toEqual(["running", "10"])
+    await loseRows(h.core, h.fake)
+    expect(h.sent[1]!.signal.aborted).toBe(true)
+    await h.sent[1]!.answer("99")
+    expect(h.seen()).toEqual(["cleared", null])
+  })
+
+  it("the end of the session clears the numbers and drops the answer", async () => {
+    const h = await formed()
+    h.handle.form()
+    await settle()
+    h.core.close("signed-out")
+    expect(h.seen()).toEqual(["cleared", null])
+    await h.sent[1]!.answer("99")
+    expect(h.seen()).toEqual(["cleared", null])
+  })
+
+  it("the same snapshot read again leaves the numbers", async () => {
+    const h = await formed()
+    h.core.requestRights()
+    await settle()
+    expect(h.seen()).toEqual(["ready", "10"])
+  })
+
+  it("the first snapshot does not cancel the report that waits for it", async () => {
+    const h = harness()
+    const r = reports(h.core)
+    r.handle.subscribe(() => {})
+    r.handle.form()
+    await settle()
+    expect(h.core.rights()).toBeDefined()
+    await r.sent[0]!.answer("10")
+    expect(r.seen()).toEqual(["ready", "10"])
+  })
+
+  // Відмова каналу називає регістри раніше за новий знімок прав.
+  it.each([
+    [STOCK, ["cleared", null]],
+    ["AccumulationRegister.Other", ["ready", "10"]],
+  ])("a lost right on %s gives %j", async (register, state) => {
+    const rightsLosses = createRightsLosses(() => {})
+    let epoch = 1
+    const { handle, sent, seen } = reports({
+      rightsLosses,
+      readEpoch: () => epoch,
+      preloadRights: () => Promise.resolve(),
+    })
+    handle.form()
+    await settle()
+    await sent[0]!.answer("10")
+    const loss = { registers: new Set([register]), since: ++epoch }
+    rightsLosses.record(loss)
+    rightsLosses.notify(loss)
+    expect(seen()).toEqual(state)
+  })
+
+  it("asks to keep the rights fresh only while there are numbers to guard", async () => {
+    const rightsLosses = createRightsLosses(() => {})
+    const { handle, sent } = reports({
+      rightsLosses,
+      readEpoch: () => 1,
+      preloadRights: () => Promise.resolve(),
+    })
+    handle.setSettings({ ...handle.getSnapshot().settings, period: YEAR })
+    expect(rightsLosses.watched()).toBe(false)
+    handle.form()
+    await settle()
+    expect(rightsLosses.watched()).toBe(true)
+    await sent[0]!.fail({ code: "command.forbidden" })
+    expect(rightsLosses.watched()).toBe(false)
+  })
+})
+
+describe("one report opened twice", () => {
+  async function twice() {
+    const h = await formed()
+    const other = h.store.report(REPORT, "b")
+    other.setSettings({ ...other.getSnapshot().settings, period: YEAR })
+    other.form()
+    await settle()
+    return { ...h, other }
+  }
+
+  it("each has its own settings, request and numbers", async () => {
+    const h = await twice()
+    expect(h.sent[1]!.settings.period).toEqual(YEAR)
+    expect(h.seen()).toEqual(["ready", "10"])
+    // Нове формування першого не скасовує запиту другого.
+    h.handle.form()
+    await settle()
+    await h.sent[1]!.answer("20")
+    await h.sent[2]!.answer("11")
+    expect([h.seen(), h.seen(h.other)]).toEqual([
+      ["ready", "11"],
+      ["ready", "20"],
+    ])
+    expect(h.store.report(REPORT, "b")).toBe(h.other)
+  })
+
+  it("a lost right clears both", async () => {
+    const h = await twice()
+    await h.sent[1]!.answer("20")
+    await loseRows(h.core, h.fake)
+    expect([h.seen(), h.seen(h.other)]).toEqual([
+      ["cleared", null],
+      ["cleared", null],
+    ])
+  })
+})
+
+describe("a refusal", () => {
+  it.each([
+    ["command.forbidden", null],
+    ["command.unauthenticated", null],
+    ["command.stale-client", null],
+    ["command.invalid", "10"],
+    ["command.unavailable", "10"],
+  ] as const)("%s leaves %j of the numbers", async (code, left) => {
+    const h = await formed()
+    h.handle.form()
+    await settle()
+    await h.sent[1]!.fail({ code })
+    expect(h.seen()).toEqual(["failed", left])
+    expect(h.handle.getSnapshot().error).toEqual({ code })
+  })
+
+  it("belongs to the settings it refused: after a change the numbers are only old", async () => {
+    const h = await formed()
+    h.handle.form()
+    await settle()
+    await h.sent[1]!.fail({ code: "command.timeout" })
+    const { settings } = h.handle.getSnapshot()
+    h.handle.setSettings({ ...settings, period: YEAR })
+    expect(h.seen()).toEqual(["settings-changed", "10"])
+    expect(h.handle.getSnapshot().error).toBeUndefined()
+  })
+
+  it("no answer in time is a timeout, and a late answer changes nothing", async () => {
+    const h = await formed()
+    h.handle.form()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(h.seen()).toEqual(["failed", "10"])
+    expect(h.handle.getSnapshot().error).toEqual({ code: "command.timeout" })
+    expect(h.sent[1]!.signal.aborted).toBe(true)
+    await h.sent[1]!.answer("99")
+    expect(h.seen()).toEqual(["failed", "10"])
+  })
+})
+
+describe("forming", () => {
+  it("starts empty with the first declared variant and sends nothing", async () => {
+    const h = await overCore()
+    expect(h.seen()).toEqual(["idle", null])
+    expect(h.handle.getSnapshot().settings).toEqual({
+      variant: id(4),
+      period: { named: "thisMonth" },
+      parts: [{ rows: [{ groups: [] }] }],
+      measures: [id(5)],
+    })
+    expect(h.sent).toEqual([])
+  })
+
+  it("changed settings mark the numbers and wait for the person", async () => {
+    const h = await formed()
+    const before = h.handle.getSnapshot().settings
+    h.handle.setSettings({ ...before, period: YEAR })
+    // Зміна даних регістра теж не привід формувати.
+    h.fake.setRegisterRows(STOCK, "movements", [])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(h.seen()).toEqual(["settings-changed", "10"])
+    expect(h.sent).toHaveLength(1)
+    h.handle.setSettings({ ...before })
+    expect(h.seen()).toEqual(["ready", "10"])
+  })
+
+  it("settings changed during the forming do not pass for the formed ones", async () => {
+    const h = await overCore()
+    h.handle.form()
+    h.handle.setSettings({ ...h.handle.getSnapshot().settings, period: YEAR })
+    await settle()
+    expect(h.sent[0]!.settings.period).toEqual({ named: "thisMonth" })
+    await h.sent[0]!.answer("10")
+    expect(h.seen()).toEqual(["settings-changed", "10"])
+  })
+
+  it("a new forming cancels the previous one, whose answer comes last", async () => {
+    const h = await overCore()
+    h.handle.form()
+    await settle()
+    h.handle.form()
+    await settle()
+    expect(h.sent.map(({ signal }) => signal.aborted)).toEqual([true, false])
+    await h.sent[1]!.answer("new")
+    await h.sent[0]!.answer("old")
+    expect(h.seen()).toEqual(["ready", "new"])
+  })
+
+  it("the closed screen cancels the forming and keeps the numbers before it", async () => {
+    const h = await formed()
+    h.handle.form()
+    await settle()
+    h.close()
+    expect(h.sent[1]!.signal.aborted).toBe(true)
+    await h.sent[1]!.answer("99")
+    expect(h.seen()).toEqual(["ready", "10"])
+  })
+})
+
+describe("the right to use a report", () => {
+  const USE = { object: "stock_flow", action: "use" }
+  const ask = async (...rows: Parameters<typeof rightsOf>) => {
+    const h = harness({
+      reportLabels: new Map([["Report.Flow", "stock_flow"]]),
+    })
+    grant(h.fake, snapshotOf([readRow(S), stockRow(), ...rows]))
+    const before = h.core.can("use", "Report.Flow")
+    h.core.requestRights()
+    await settle()
+    return [before, h.core.can("use", "Report.Flow", { scope: T })]
+  }
+
+  it("is refused only without a single row of the right, whatever the scope", async () => {
+    const [before, without] = await ask()
+    expect(before).toMatchObject({ answer: "unknown", cause: "snapshot" })
+    expect(without).toEqual({ answer: false })
+    const server = { answer: "unknown", cause: "server" }
+    expect((await ask(readRow(S, USE)))[1]).toEqual(server)
+  })
+})

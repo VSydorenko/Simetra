@@ -18,6 +18,7 @@ export * from "./catalog"
 export {
   catalogEntryReportSchema,
   formulaMeasures,
+  reportName,
   reportRef,
   reportVariantSettings,
   runtimeReportSchema,

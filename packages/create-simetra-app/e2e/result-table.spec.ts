@@ -1,27 +1,24 @@
 // Таблиця результату й вибір періоду (`docs/architecture/page-hosts.md`
-// «Таблиця результату»): те, чого без справжньої розкладки не видно, —
-// закріплення, фокус під закріпленим і недописана дата.
+// «Таблиця результату»): те, чого без справжньої розкладки не видно, — липка
+// шапка, фокус під нею і недописана дата.
 import type { Locator, Page } from "@playwright/test"
 import { test, expect } from "./fixtures"
 import { pageScript } from "./page-script"
 import { compileCss, PLATFORM } from "./theme-tailwind-css"
 
-const GROUPS = 2
-const COLUMNS = 8
+const COLUMNS = 10
 
 const PAGE = `
 import { createElement, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { NavigationProvider, PeriodPicker, ResultTable } from "simetra/ui"
 
-const text = (value) => ({ type: "text", text: value })
 const ref = (label) => ({
   type: "ref", label, target: { object: "Catalog.Goods", key: label },
 })
 const column = (id, align) => ({ id, title: id, align })
 const rows = Array.from({ length: 200 }, (_, i) => ({
   key: "r" + i,
-  groups: i % 10 === 0 ? [ref("g" + i)] : [text("parent"), ref("g" + i)],
   cells: Array.from({ length: ${COLUMNS} }, (_, c) => ref("c" + i + "-" + c)),
 }))
 const adapter = {
@@ -40,8 +37,7 @@ function Period() {
 createRoot(document.getElementById("table")).render(
   createElement(NavigationProvider, { adapter },
     createElement(ResultTable, {
-      label: "Report",
-      groupColumns: [column("Store", "start"), column("Item", "start")],
+      label: "Register",
       columns: Array.from({ length: ${COLUMNS} }, (_, i) => column("C" + i, "end")),
       rows, state: { type: "ready" }, height: 320,
     })
@@ -64,24 +60,20 @@ createRoot(document.getElementById("paragraphs")).render(
     renderRow: (row) => h("p", null, row.key),
   })
 )
-createRoot(document.getElementById("four")).render(
+createRoot(document.getElementById("long")).render(
   h(ResultTable, {
-    label: "Four groups",
-    groupColumns: ["a", "b", "c", "d"].map(column),
-    columns: ["x", "y", "z"].map((id) => ({ ...column(id), align: "end" })),
-    rows: [{
-      key: "r", groups: ["1", "2", "3", "4"].map(text),
-      cells: ["5", "6", "12345678901234567890.123456789"].map(text),
-    }],
+    label: "Long number",
+    columns: ["x", "y"].map((id) => ({ ...column(id), align: "end" })),
+    rows: [{ key: "r", cells: ["5", "12345678901234567890.123456789"].map(text) }],
     state: { type: "ready" }, height: 200,
   })
 )
 function Pages() {
   const [page, setPage] = useState(1)
   return h(ResultTable, {
-    label: "Pages", groupColumns: [], columns: [column("n")],
+    label: "Pages", columns: [column("n")],
     rows: Array.from({ length: 50 }, (_, i) => ({
-      key: page + "-" + i, groups: [], cells: [text(page + "-" + i)],
+      key: page + "-" + i, cells: [text(page + "-" + i)],
     })),
     state: { type: "ready" }, height: 200,
     paging: {
@@ -151,9 +143,7 @@ const layout = (scroll: Locator) =>
     }
   })
 
-test("the header and the group columns stay while the rest scrolls", async ({
-  page,
-}) => {
+test("the header stays while the rows scroll under it", async ({ page }) => {
   const scroll = await open(page, 900)
   const before = await layout(scroll)
   const { left, top } = await scrollToEnd(scroll)
@@ -161,12 +151,8 @@ test("the header and the group columns stay while the rest scrolls", async ({
   expect(top).toBeGreaterThan(0)
   const after = await layout(scroll)
   for (const line of ["head", "row"] as const) {
-    for (let i = 0; i < GROUPS; i++) {
-      expect(after[line][i]!.left).toBe(before[line][i]!.left)
-      expect(after[line][i]!.onTop).toBe(true)
-    }
-    // Звичайна комірка їде рівно на прокрутку, а крайню видно цілком.
-    expect(after[line][GROUPS]!.left).toBe(before[line][GROUPS]!.left - left)
+    // Комірка їде рівно на прокрутку, а крайню видно цілком.
+    expect(after[line][0]!.left).toBe(before[line][0]!.left - left)
     const last = after[line].at(-1)!
     expect(last.right).toBeLessThanOrEqual(after.width)
     expect(last.onTop).toBe(true)
@@ -182,22 +168,7 @@ test("the header and the group columns stay while the rest scrolls", async ({
   expect(after.head.map((c) => c.left)).toEqual(after.row.map((c) => c.left))
 })
 
-test("a narrow container pins the first group column only", async ({
-  page,
-}) => {
-  const scroll = await open(page, 600)
-  const before = await layout(scroll)
-  const { left } = await scrollToEnd(scroll)
-  expect(left).toBeGreaterThan(0)
-  const after = await layout(scroll)
-  for (const line of ["head", "row"] as const) {
-    expect(after[line][0]!.left).toBe(before[line][0]!.left)
-    expect(after[line][0]!.onTop).toBe(true)
-    expect(after[line][1]!.left).toBe(before[line][1]!.left - left)
-  }
-})
-
-/** Чи видно елемент із фокусом цілком: ні під шапкою, ні під колонкою груп. */
+/** Чи видно елемент із фокусом цілком, а не під шапкою. */
 const focusSeen = (scroll: Locator) =>
   scroll.evaluate((node) => {
     const active = document.activeElement!
@@ -209,7 +180,6 @@ const focusSeen = (scroll: Locator) =>
     }
     return {
       text: active.textContent,
-      // Комірки груп теж приймають фокус: над ними самими нічого не стоїть.
       corners: [
         inside(r.left + 1, r.top + r.height / 2),
         inside(r.right - 1, r.top + r.height / 2),
@@ -220,30 +190,26 @@ const focusSeen = (scroll: Locator) =>
   })
 const SEEN = { corners: [true, true, true], underHead: false }
 
-for (const width of [900, 600])
-  test(`a focused button is not left under what is pinned (${width} px)`, async ({
-    page,
-  }) => {
-    const scroll = await open(page, width)
-    await scrollToEnd(scroll)
-    const last = scroll.locator("[data-row-key=r199] button").last()
-    await last.focus()
-    // Угору через кілька рядків: кожна кнопка вертає і вбік, і під шапку.
-    const presses = (COLUMNS + 1) * 12
-    const seen = new Set<string | null>()
-    for (let i = 0; i < presses; i++) {
-      await page.keyboard.press("Shift+Tab")
-      const state = await focusSeen(scroll)
-      seen.add(state.text)
-      expect(state, `press ${i + 1}`).toMatchObject(SEEN)
-    }
-    expect(seen.size).toBe(presses)
-    // І вниз.
-    for (let i = 0; i < COLUMNS + 1; i++) {
-      await page.keyboard.press("Tab")
-      expect(await focusSeen(scroll), `tab ${i + 1}`).toMatchObject(SEEN)
-    }
-  })
+test("a focused button is not left under the header", async ({ page }) => {
+  const scroll = await open(page, 900)
+  await scrollToEnd(scroll)
+  await scroll.locator("[data-row-key=r199] button").last().focus()
+  // Угору через кілька рядків: кожна кнопка вертає і вбік, і під шапку.
+  const presses = COLUMNS * 12
+  const seen = new Set<string | null>()
+  for (let i = 0; i < presses; i++) {
+    await page.keyboard.press("Shift+Tab")
+    const state = await focusSeen(scroll)
+    seen.add(state.text)
+    expect(state, `press ${i + 1}`).toMatchObject(SEEN)
+  }
+  expect(seen.size).toBe(presses)
+  // І вниз.
+  for (let i = 0; i < COLUMNS; i++) {
+    await page.keyboard.press("Tab")
+    expect(await focusSeen(scroll), `tab ${i + 1}`).toMatchObject(SEEN)
+  }
+})
 
 test("the arrow keys scroll the table from its own Tab stop", async ({
   page,
@@ -279,11 +245,11 @@ test("a half-typed date is refused, an emptied one opens the bound", async ({
   expect(await given()).toEqual([{ from: null, to: "2026-12-31" }])
 })
 
-test("margins, many groups and pages", async ({ page }) => {
+test("margins, a long number and pages", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.setContent(
     `<style>${await compileCss(PLATFORM)}</style><div id="paragraphs"></div>` +
-      `<div id="four" style="width: 800px"></div><div id="pages"></div>`
+      `<div id="long" style="width: 300px"></div><div id="pages"></div>`
   )
   await page.addScriptTag({ content: await pageScript(MORE) })
 
@@ -299,19 +265,9 @@ test("margins, many groups and pages", async ({ page }) => {
     })
   ).toEqual([0, 40, 80, 120])
 
-  // Чотири закріплені колонки зайняли б усі 800 px: даних не було б видно ніде.
-  const four = page.locator("#four [data-scroll=list]")
-  await four.evaluate((node) => {
-    node.scrollLeft = node.scrollWidth
-  })
-  const seen = await layout(four)
-  expect(seen.row.map((cell) => cell.onTop).slice(-3)).toEqual([
-    ...[true, true, true],
-  ])
-  expect(seen.row[0]!.left).toBe(0)
-
   // Довге число губить останні знаки, і саме там стоїть «…»: перші видно.
-  const long = await four
+  const long = await page
+    .locator("#long")
     .locator("[role=gridcell]")
     .last()
     .evaluate((cell) => {
