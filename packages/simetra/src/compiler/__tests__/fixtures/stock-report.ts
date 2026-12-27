@@ -61,7 +61,11 @@ export const stockReport = () => ({
       id: uuid(700_009),
       name: "main",
       period: { named: "thisMonth" },
-      rows: [{ groups: [{ field: "warehouse" }, { field: "product" }] }],
+      parts: [
+        {
+          rows: [{ groups: [{ field: "warehouse" }, { field: "product" }] }],
+        },
+      ],
       measures: ["opening", "closing", "growth"],
       filters: [
         {

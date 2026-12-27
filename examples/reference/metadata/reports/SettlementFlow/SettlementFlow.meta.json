@@ -80,14 +80,18 @@
       "period": {
         "named": "thisMonth"
       },
-      "rows": [
+      "parts": [
         {
-          "groups": [
+          "rows": [
             {
-              "field": "currency"
-            },
-            {
-              "field": "performer"
+              "groups": [
+                {
+                  "field": "currency"
+                },
+                {
+                  "field": "performer"
+                }
+              ]
             }
           ]
         }
