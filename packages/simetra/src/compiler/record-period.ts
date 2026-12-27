@@ -1,3 +1,4 @@
+import { quoteIdent } from "simetra/model"
 import type { ParsedObject } from "./stages/files"
 import { sqlLiteral } from "./stages/model"
 
@@ -16,4 +17,15 @@ export function recordMoment(
   return periodicity === undefined || periodicity === "NonPeriodic"
     ? moment
     : `date_trunc('${periodicity.toLowerCase()}', ${moment}, ${sqlLiteral(timezone)})`
+}
+
+/** Умова `CHECK` періоду; `undefined` — момент зберігається без обрізання. */
+export function periodCheckExpression(
+  register: Pick<ParsedObject, "data">,
+  column: string,
+  timezone: string
+): string | undefined {
+  const moment = quoteIdent(column)
+  const truncated = recordMoment(register, moment, timezone)
+  return truncated === moment ? undefined : `${moment} = ${truncated}`
 }

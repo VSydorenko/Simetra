@@ -3,6 +3,7 @@ import {
   COMMAND_ERROR_CODES,
   LIMIT_REASONS,
   POSTING_IN_PROGRESS,
+  RECORD_KEY_TAKEN,
   REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
   type CommandError,
@@ -216,6 +217,13 @@ const EXACT_HINTS: readonly {
       "Nothing was saved: the reference named in `path` does not match the `choice` of its attribute (choice.mismatch). " +
       "`choice` pairs an attribute of the target with an attribute of this object, and the two must be equal. " +
       "Send a target that matches, or change the paired attribute, or send null for the reference.",
+  },
+  {
+    where: { code: "command.constraint", reason: RECORD_KEY_TAKEN },
+    hint:
+      "Nothing was saved, because the document could not be posted: the register named in `object` already has a record with the same values of `attributes`, written by another movement (register.record-key-taken). " +
+      "A register keeps one record per key. " +
+      "Change in the document the values that give these fields (often its date or the attribute behind a dimension) and resend, or unpost the document that wrote the other record.",
   },
   {
     where: { code: "command.rejected", operation: "post" },

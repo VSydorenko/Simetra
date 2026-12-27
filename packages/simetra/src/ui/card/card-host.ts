@@ -105,6 +105,7 @@ import {
   closedByPosting,
   refusalLead,
   useRefusalPlace,
+  useRecordKeyTaken,
   useShortage,
   usePostingRights,
   type PostingRights,
@@ -864,6 +865,8 @@ function Status(
           stateMessageKey(state.label ?? row.state))
   const place = useRefusalPlace(props.object, entry, refusal)
   const shortage = useShortage(refusal, props.rowScope)
+  const taken = useRecordKeyTaken(refusal)
+  const reason = shortage ?? taken
   // Причину каже смуга відмови: назва стану поруч повторила б її.
   const told =
     refusal !== undefined &&
@@ -924,8 +927,8 @@ function Status(
     refusal: said,
     refusalField: refusalField ?? place,
     refusalLead: refusalLead(refusal, draft),
-    refusalDetail: shortage?.detail,
-    refusalDetailAlone: shortage?.alone,
+    refusalDetail: reason?.detail,
+    refusalDetailAlone: reason?.alone,
     tone,
     // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
     dataRefresh:

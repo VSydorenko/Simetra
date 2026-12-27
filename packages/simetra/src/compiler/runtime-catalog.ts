@@ -70,6 +70,7 @@ import {
 import { present } from "./present"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
+import { registerKeyContracts } from "./register-keys"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
 import {
   PRINCIPAL_KEY_PUT_FUNCTION,
@@ -365,6 +366,7 @@ function registersOf(
     const data = object.data as Record<string, unknown> & {
       kindLabel?: string
       registerType?: RuntimeRegister["registerType"]
+      periodicity?: RuntimeRegister["periodicity"]
     }
     // Ролі — за полем метаданих, у якому лежить елемент.
     const roles = new Map<string, RuntimeRegister["fields"][number]["role"]>()
@@ -536,6 +538,7 @@ function registersOf(
       ...(data.registerType === undefined
         ? {}
         : { registerType: data.registerType }),
+      ...present("periodicity", data.periodicity),
       ...(access.scope === undefined
         ? {}
         : { scopeKind: access.scope.scopeKindId }),
@@ -844,6 +847,7 @@ function runtimeObject(
       object.kind,
       object.data as { saveMode?: SaveMode }
     ),
+    ...recordKeysOf(object.id, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {
@@ -1197,6 +1201,67 @@ function operationsOf(
         }
       : {}),
   }
+}
+
+/**
+ * Ключі запису підлеглих регістрів, у які документ пише рухи: запису в
+ * `registers` такий регістр не має, а відмова зайнятого ключа мусить його назвати.
+ */
+function recordKeysOf(
+  documentId: string,
+  model: CompiledModel
+): Pick<RuntimeObject, "recordKeys"> {
+  const written = new Set(
+    model.contracts.posting
+      .find((p) => p.documentId === documentId)
+      ?.movements.map((m) => m.registerId)
+  )
+  const recordKeys = registerKeyContracts(model).flatMap(
+    ({ registerId, subordinate, table: at, key }) => {
+      if (!subordinate || key === undefined || !written.has(registerId))
+        return []
+      const register = must(
+        model.objects.find((o) => o.id === registerId),
+        registerId
+      )
+      const table = must(
+        model.physical.tables.find(
+          (t): t is ObjectTable =>
+            isObjectTable(t) && t.schema === at.schema && t.name === at.name
+        ),
+        at.name
+      )
+      const entity = must(objectEntity(model, register), register.name)
+      const fields = entityFields(model, table, {
+        standard: entity.standard,
+        elements: entity.elements,
+      })
+      return [
+        {
+          register: {
+            id: registerId,
+            kind: register.kind,
+            name: register.name,
+            ...present("title", labelsOf(register.data).title),
+          },
+          table: { schema: at.schema, name: at.name },
+          constraint: key.constraint,
+          // У порядку ключа: виміри, далі період. Пара — одне поле: ключ
+          // називає обидві її колонки.
+          fields: key.columns
+            .flatMap((c) => fields.filter((f) => f.columns[0] === c))
+            .map((f) => ({
+              name: f.name,
+              ...present(
+                "title",
+                f.standard?.title ?? labelsOf(f.element).title
+              ),
+            })),
+        },
+      ]
+    }
+  )
+  return recordKeys.length === 0 ? {} : { recordKeys }
 }
 
 /**

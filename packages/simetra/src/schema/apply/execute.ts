@@ -93,6 +93,11 @@ import {
   type RehearsalReport,
   type RehearsalTimings,
 } from "./rehearsal"
+import {
+  countRegisterCheck,
+  registerCheckParams,
+  type RegisterCheck,
+} from "./register-keys"
 import { isRetryable } from "./retry"
 import { readInvalidObjects } from "./validity"
 import {
@@ -2101,6 +2106,38 @@ async function folderGuard(
     })
 }
 
+/**
+ * Обмеження ключа запису регістра, яке ставить крок: рахує те саме, що план, під
+ * `BACKFILL_SETTINGS`, як `folderGuard`.
+ */
+async function registerGuard(
+  tx: ApplyTransaction,
+  step: PlanStep,
+  check: RegisterCheck
+): Promise<void> {
+  let rows: number
+  try {
+    rows = await withLocalSettings(tx, BACKFILL_SETTINGS, () =>
+      countRegisterCheck(tx, check)
+    )
+  } catch (error) {
+    if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+    throw stop("failed", "apply.step-failed", {
+      step: step.id,
+      sqlstate: error.sqlstate ?? "unknown",
+      error: error.message,
+    })
+  }
+  if (rows > 0)
+    throw stop(
+      "failed",
+      check.count === "untruncated"
+        ? "apply.register-period-untruncated"
+        : "apply.register-key-duplicates",
+      { step: step.id, ...registerCheckParams(check, rows) }
+    )
+}
+
 /** Кроки блоку по черзі, кожен після своїх сторожів. */
 async function runSteps(
   tx: ApplyTransaction,
@@ -2117,6 +2154,8 @@ async function runSteps(
     }
     for (const c of step.notNull ?? []) await notNullGuard(tx, step, c)
     await folders("before")
+    for (const check of step.registers ?? [])
+      await registerGuard(tx, step, check)
     for (const guard of step.guards) await runGuard(tx, step.id, guard, parse)
     try {
       statement(step.id)

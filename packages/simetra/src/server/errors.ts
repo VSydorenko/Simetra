@@ -1,6 +1,7 @@
 import {
   COMMAND_CORE_ERRORS,
   NUMBERING_ERRORS,
+  RECORD_KEY_TAKEN,
   REOPEN_WITHOUT_POST,
   STORAGE_ERRORS,
   STORAGE_REASONS,
@@ -544,6 +545,17 @@ export function mapDatabaseError(
     }
     case "23505":
     case "23514": {
+      const taken = code === "23505" ? recordKeyOf(catalog, error) : undefined
+      if (taken !== undefined)
+        // Без значень ключа і без документа, що його тримає: людина може не
+        // мати права його бачити.
+        return {
+          code: "command.constraint",
+          kind: "unique",
+          reason: RECORD_KEY_TAKEN,
+          attributes: taken.fields.map((f) => f.name),
+          object: { kind: taken.register.kind, name: taken.register.name },
+        }
       const kind = code === "23505" ? "unique" : "check"
       const table = tableOf(catalog, phase, error.table)
       const constraint = table?.constraints.find(
@@ -568,6 +580,21 @@ export function mapDatabaseError(
       // платформи, не відмова користувача, і все непередбачене.
       return INTERNAL
   }
+}
+
+/**
+ * Ключ запису підлеглого регістра за його `UNIQUE`. Серед усіх документів, а не
+ * лише документа фази: рух міг записати вкладений `ctx.run`.
+ */
+function recordKeyOf(
+  catalog: RuntimeCatalog,
+  error: DatabaseError
+): NonNullable<RuntimeObject["recordKeys"]>[number] | undefined {
+  return catalog.objects
+    .flatMap((o) => o.recordKeys ?? [])
+    .find(
+      (k) => k.constraint === error.constraint && k.table.name === error.table
+    )
 }
 
 /** Документ, чий `post` називає цей відкладений FK реєстратора. */

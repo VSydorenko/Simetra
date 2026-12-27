@@ -15,6 +15,8 @@ import {
   type RuleCode,
   type SqlParser,
   type SqlUnit,
+  registerKeyContracts,
+  type RegisterKeyContract,
 } from "simetra/compiler"
 import {
   diffCatalogModels,
@@ -177,7 +179,17 @@ import {
   type TransitionVerdict,
 } from "./promotion"
 import { kindLabelReuse, readLabelHolders } from "./kind-labels"
-import { readSessionSearchPath } from "./settings"
+import {
+  countRegisterCheck,
+  onLiveTable,
+  registerRefusal,
+  withRegisterChecks,
+} from "./register-keys"
+import {
+  BACKFILL_SETTINGS,
+  readSessionSearchPath,
+  withLocalSettings,
+} from "./settings"
 import { currentDatabaseLocaleRefusal } from "./postgres-cluster"
 import { readServerFacts, serverVersionRefusal } from "./server"
 import {
@@ -538,12 +550,18 @@ async function backfillChecks(p: {
   /** Модель бажаної тіні. */
   desired: CatalogModel
   folders: readonly FolderContract[]
+  registers: readonly RegisterKeyContract[]
   names: TargetNames
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
 > {
-  const steps = withNotNullChecks(p.steps, p.parse, p.desired, p.folders)
+  const steps = withRegisterChecks(
+    withNotNullChecks(p.steps, p.parse, p.desired, p.folders),
+    p.registers
+  )
+  const registers = await registerRefusals({ ...p, steps })
+  if (registers.length > 0) return { ok: false, diagnostics: registers }
   const tables = backfillWriteTables(steps).map((t) => {
     const table = { schema: t.before.schema, name: t.before.table }
     const live = p.names.table(table)
@@ -575,6 +593,34 @@ async function backfillChecks(p: {
       liveName: p.names.table,
     }),
   }
+}
+
+/**
+ * Рядки цілі, на яких упало б обмеження ключа запису регістра, — відмови плану.
+ * Без таких кроків ціль не читається.
+ */
+async function registerRefusals(p: {
+  reader: ApplyDatabase
+  target: DbConnection
+  steps: readonly PlanStep[]
+  live: CatalogModel
+  desired: CatalogModel
+  names: TargetNames
+}): Promise<EngineDiagnostic[]> {
+  const checks = p.steps
+    .flatMap((s) => s.registers ?? [])
+    .flatMap((c) => onLiveTable(c, p) ?? [])
+  if (checks.length === 0) return []
+  return p.reader.transaction(p.target, "rollback", (tx) =>
+    withLocalSettings(tx, BACKFILL_SETTINGS, async () => {
+      const refusals: EngineDiagnostic[] = []
+      for (const check of checks) {
+        const rows = await countRegisterCheck(tx, check)
+        if (rows > 0) refusals.push(registerRefusal(check, rows))
+      }
+      return refusals
+    })
+  )
 }
 
 /** Генератори, чиї тригери стоять і на таблицях провайдера. */
@@ -1337,6 +1383,7 @@ export async function buildPlan(
       physical: model.physical,
       objects: model.objects,
       folders: model.folders,
+      registers: registerKeyContracts(model),
     },
     names: SAME_NAMES,
     applied:
@@ -1383,6 +1430,7 @@ export async function buildPlan(
     live: live.extracted.model,
     desired: target.extracted.model,
     folders: model.folders,
+    registers: registerKeyContracts(model),
     names: SAME_NAMES,
   })
   if (!checked.ok) return refused([...diagnostics, ...checked.diagnostics])
@@ -1806,6 +1854,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         physical: c.model.physical,
         objects: c.model.objects,
         folders: c.model.folders,
+        registers: registerKeyContracts(c.model),
         promotion: {
           tables: new Set(newTables.map((t) => tableKey(t.schema, t.name))),
           dataColumns: new Set(
@@ -1870,6 +1919,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     live: live.extracted.model,
     desired: target.extracted.model,
     folders: c.model.folders,
+    registers: registerKeyContracts(c.model),
     names,
   })
   if (!checked.ok) return refused([...withClone, ...checked.diagnostics])
