@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import {
   applyChanges,
   buildClientCatalog,
@@ -17,6 +17,17 @@ import {
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
+
+const form = vi.hoisted(() => ({ version: undefined as number | undefined }))
+vi.mock("simetra/model", async (original) => {
+  const model = await original<typeof import("simetra/model")>()
+  return {
+    ...model,
+    get REPORT_FORM_VERSION() {
+      return form.version ?? model.REPORT_FORM_VERSION
+    },
+  }
+})
 
 // Розділ `reports` каталогу (спека звітів §5.4) і `readHash` (§5.5). Звіт
 // повної фікстури: каталог регістрів буває лише з функціями прав.
@@ -58,6 +69,15 @@ async function catalogs(found: Map<string, string>) {
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   const server = buildRuntimeCatalog(result.model!)
   return { server, client: buildClientCatalog(server, result.model!) }
+}
+
+const NO_LOOK: Change = {
+  report: (r) => {
+    delete r.quickSettings
+    for (const variant of r.variants) {
+      for (const key of ["screen", "view", "format"]) delete variant[key]
+    }
+  },
 }
 
 const reportOf = async (change: Change = {}): Promise<RuntimeReport> =>
@@ -146,7 +166,7 @@ describe("reports section of the runtime catalog", () => {
     expect(report.variants.map((v) => v.name)).toEqual(["main", "range"])
     expect(report.variants[0]).toMatchObject({
       period: { named: "thisMonth" },
-      rows: [{ groups: [{ field: company }, { field: item }] }],
+      parts: [{ rows: [{ groups: [{ field: company }, { field: item }] }] }],
       measures: ["opening", "closing", "growth"].map(measure),
       filters: [
         {
@@ -166,6 +186,32 @@ describe("reports section of the runtime catalog", () => {
       from: "2026-01-01",
       to: null,
     })
+  })
+
+  it("carries the look of a variant over ids, and fills one that is not declared", async () => {
+    const [main, range] = report.variants
+    expect(report.quickSettings).toBe("strip")
+    expect(main).toMatchObject({
+      screen: [field("company")],
+      view: { palette: "green", layout: "columns", total: "top" },
+      format: [
+        {
+          when: { attribute: measure("growth"), op: "lt", value: "0" },
+          style: "red",
+        },
+      ],
+    })
+    const plain = { palette: "blue", layout: "steps", total: "bottom" }
+    const none = { screen: [], view: plain, format: [] }
+    expect(range).toMatchObject(none)
+    expect(client.reports![0]).toMatchObject({
+      quickSettings: "strip",
+      variants: [
+        { screen: main!.screen, view: main!.view, format: main!.format },
+        none,
+      ],
+    })
+    expect((await reportOf(NO_LOOK)).quickSettings).toBe("panel")
   })
 
   it("leaves the flag off a register that is not read publicly", async () => {
@@ -317,6 +363,16 @@ describe("readHash of a report", () => {
     expect(await hashOf(change)).not.toBe(report.readHash)
   })
 
+  it("changes with the version of the form, though the report is the same", async () => {
+    form.version = 1_000
+    try {
+      expect(await hashOf({})).not.toBe(report.readHash)
+    } finally {
+      form.version = undefined
+    }
+    expect(await hashOf({})).toBe(report.readHash)
+  })
+
   it("changes with the type of a column a field takes", async () => {
     const onSku = (r: Loose) => {
       r.fields[0]!.from = { stock: "placeSku" }
@@ -354,6 +410,7 @@ describe("readHash of a report", () => {
         },
       },
     ],
+    ["the look and the quick settings", NO_LOOK],
     [
       "a variant",
       {

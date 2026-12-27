@@ -33,6 +33,8 @@ const { key } = session
 let tx: pg.Client
 let catalog: RuntimeCatalog
 let report: string
+/** Документ з двома рухами поряд із тисячами рухів `report`. */
+let small: string
 
 beforeAll(async () => {
   const opened = await session.setup(async (client, row) => {
@@ -49,6 +51,7 @@ beforeAll(async () => {
   tx = opened.tx
   catalog = buildRuntimeCatalog(opened.model)
   report = (await session.draftReport(1)).id
+  small = (await session.draftReport(1)).id
   // Той самий id під двома мітками: порядок ключів вирішує саме мітка.
   const holders = `(SELECT g, l.label, ('00000000-0000-4000-9000-' || lpad(g::text, 12, '0'))::uuid AS id
      FROM generate_series(1, ${KEYS_PER_LABEL}) g, (VALUES ('orga'), ('org2'), ('org_member')) l(label)) k`
@@ -68,6 +71,17 @@ beforeAll(async () => {
     `INSERT INTO public.${HOLDER_RATE_TABLE} (org_id, period, holder_type, holder_id, rate)
      SELECT $1, ${month}, k.label, k.id, m FROM ${holders}, generate_series(1, 5) m, (VALUES (10), (20)) days(d) ORDER BY k.label COLLATE "C", k.id, m, d`,
     [key("A")]
+  )
+  const own = `(VALUES (10), (20)) days(d)`
+  await tx.query(
+    `INSERT INTO public.task_hours (org_id, period, recorder_type, recorder_id, line_number, movement_type, holder_type, holder_id, hours)
+     SELECT $1, make_timestamptz(2030, 3, d, 0, 0, 0, 'UTC'), 'task_report', $2, d, 'Receipt', 'org2', $3, 1 FROM ${own}`,
+    [key("A"), small, holderId(500)]
+  )
+  await tx.query(
+    `INSERT INTO public.${TURNOVER_TABLE} (org_id, period, recorder_type, recorder_id, line_number, holder_type, holder_id, hours)
+     SELECT $1, make_timestamptz(2030, 3, d, 0, 0, 0, 'UTC'), 'task_report', $2, d, 'org2', $3, 1 FROM ${own}`,
+    [key("A"), small, holderId(500)]
   )
   await tx.query(
     `ANALYZE public.task_hours, public.task_hours_totals, public.task_hours_turnovers_month,
@@ -207,6 +221,49 @@ describe("a virtual table over a pair dimension, read by a reader", () => {
             expect(conditions, label).toContain("holder_id")
           }
         }
+      }
+    }
+  )
+
+  // Мітка реєстратора в `UNION ALL` стоїть поруч із `NULL` інших гілок.
+  // Мутація: сервер не повертає колляцію мітки (`resultColumns`) — відбір читає
+  // весь регістр.
+  it.each([
+    ["task_hours", HOURS],
+    [TURNOVER_TABLE, TURNOVER],
+  ])(
+    "turnoversByPeriod of %s: a condition on the document reads its movements by the recorder key",
+    async (table, register) => {
+      const query = {
+        register,
+        source: {
+          virtualTable: "turnoversByPeriod",
+          from: null,
+          to: null,
+          periodicity: "recorder",
+        },
+        where: {
+          attribute: "recorder",
+          op: "eq",
+          value: { type: "Document.TaskReport", id: small },
+        },
+        limit: 10,
+      }
+      expect(await rowsOf(query)).toHaveLength(2)
+      for (const [mode, nodes] of Object.entries(await plansOf(query))) {
+        const executed = nodes.filter(
+          (n) =>
+            n.relation !== undefined &&
+            n.relation.startsWith(table) &&
+            n.loops! > 0
+        )
+        expect(
+          executed.map((n) => n.relation),
+          mode
+        ).toEqual([table])
+        const conditions = executed[0]!.arms.map((a) => a.condition).join("\n")
+        expect(conditions, mode).toContain("recorder_type")
+        expect(conditions, mode).toContain("recorder_id")
       }
     }
   )

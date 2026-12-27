@@ -35,6 +35,41 @@ function pool(url: string): pg.Pool {
   return p
 }
 
+/** Кіл «`FORCE`, потім звичайний `DROP`»; кожне чекає до 5 с. */
+const DROP_ROUNDS = 2
+
+/** У базі є процес, якого `DROP` не позбувся. */
+const BUSY = new Set<unknown>(["42501", "55006"])
+
+/**
+ * Drops the database `name` if it exists, also while a backend is still in it;
+ * throws the last refusal when the rounds are over, any other error at once.
+ *
+ * Жодна з двох форм `DROP` не досить сама. `FORCE` зупиняє бекенд власника,
+ * який ще виконує оператор (збій однієї гілки `Promise.all` над тінню, обрив
+ * мережі), але звіряє права на кожен процес і відмовляє `42501`, коли там
+ * автовакуум (процес без ролі) чи бекенд суперкористувача. Звичайний `DROP`
+ * сам зупиняє автовакуум і до 5 с чекає, доки решта піде (`55006`). Автовакуум
+ * може зайти й між спробами, тому форми чергуються колами.
+ */
+export async function dropBusyDatabase(
+  client: { query(text: string): Promise<unknown> },
+  name: string
+): Promise<void> {
+  const drop = `DROP DATABASE IF EXISTS ${quoteIdent(name)}`
+  let refusal: unknown
+  for (let round = 0; round < DROP_ROUNDS; round++)
+    for (const sql of [`${drop} WITH (FORCE)`, drop])
+      try {
+        await client.query(sql)
+        return
+      } catch (error) {
+        if (!BUSY.has((error as { code?: unknown }).code)) throw error
+        refusal = error
+      }
+  throw refusal
+}
+
 /**
  * Creates a throwaway shadow database on the cluster of `baseUrl` as a copy of
  * the sealed template database `template`, and returns its URL plus a cleanup
@@ -85,17 +120,7 @@ export async function provisionTemplateShadow(
       if (opts.keep === true) return undefined
       const m = pool(baseUrl)
       try {
-        const drop = `DROP DATABASE IF EXISTS ${quoteIdent(name)}`
-        // Спершу без `FORCE`: з ним сервер звіряє права власника на кожен
-        // процес у базі й відмовляє `42501`, коли там автовакуум (процес без
-        // ролі) чи бекенд суперкористувача. Звичайний `DROP` сам зупиняє
-        // автовакуум і до 5 с чекає, доки решта піде. `FORCE` — лише коли не
-        // пішла (`55006`): збій однієї гілки `Promise.all` над тінню чи обрив
-        // мережі лишають бекенд власника, який ще виконує оператор
-        await m.query(drop).catch((error: unknown) => {
-          if ((error as { code?: unknown }).code !== "55006") throw error
-          return m.query(`${drop} WITH (FORCE)`)
-        })
+        await dropBusyDatabase(m, name)
         return undefined
       } catch (error) {
         // Прибирання не маскує результат викликача, але й не мовчить:

@@ -176,6 +176,10 @@ const EXACT_HINTS: readonly {
     hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields.",
   },
   {
+    where: { code: "command.invalid", reason: LIMIT_REASONS.reportUnsupported },
+    hint: "The report does not form the member named in path yet (report-unsupported). A report now takes one part with one block in `rows`, without `cols`, and only the fields that describe lists: remove the member and send the call again; ask for another breakdown in a separate call.",
+  },
+  {
     where: {
       code: "command.invalid",
       reason: COMMAND_CORE_ERRORS.folderFixed.message,

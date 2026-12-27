@@ -435,6 +435,7 @@ export const registerParameterSchema = z.enum([
   "inclusive",
   "from",
   "to",
+  "periodicity",
 ])
 
 const registerVirtualTableKindSchema = z.enum(VIRTUAL_TABLE_KINDS)

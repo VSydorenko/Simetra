@@ -253,6 +253,7 @@ export const REPORT_COMPATIBILITY_RULES = {
   scopeKind: "equal",
   // Тут і ознака публічного читання: хост із нею не питає права на регістр.
   sources: "equal",
+  quickSettings: "notJudged",
   readHash: "notJudged",
   fields: "notJudged",
   measures: "notJudged",

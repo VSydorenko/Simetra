@@ -19,6 +19,7 @@ import {
   testRoleName,
   testSuperuserUrl,
 } from "../../../simetra/test/support"
+import { dropTestDatabase } from "../../../simetra/test/db/drop-database"
 import {
   CLUSTER_TRANSACTION_PRELUDE,
   readExtensionAvailable,
@@ -618,7 +619,10 @@ describe("roles: the postgres profile cluster", () => {
     it("refuses a target database with the libc collation and leaves it as is", async () => {
       const { set } = scenario("dblibc")
       await mustEnsure(set)
-      await sql(undefined, `drop database ${id(set.database)} with (force)`)
+      await dropTestDatabase(
+        { query: (text) => sql(undefined, text) },
+        set.database
+      )
       await sql(
         undefined,
         `create database ${id(set.database)} owner ${id(set.owner)}

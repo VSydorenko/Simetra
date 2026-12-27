@@ -352,6 +352,14 @@
       },
       "description": "Numbers the report shows."
     },
+    "quickSettings": {
+      "description": "Where the quick settings stand: a panel at the side (default) or a strip above the sheet.",
+      "type": "string",
+      "enum": [
+        "panel",
+        "strip"
+      ]
+    },
     "variants": {
       "type": "array",
       "items": {
@@ -458,31 +466,102 @@
               }
             ]
           },
-          "rows": {
+          "parts": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "groups": {
+                "rows": {
                   "type": "array",
                   "items": {
                     "type": "object",
                     "properties": {
-                      "field": {
-                        "type": "string",
-                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-                        "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                      "groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "field": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                            },
+                            "step": {
+                              "description": "Only of a group by `period`, required there.",
+                              "type": "string",
+                              "enum": [
+                                "day",
+                                "month",
+                                "quarter",
+                                "year"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "field"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "required": [
-                      "field"
+                      "groups"
                     ],
                     "additionalProperties": false
+                  }
+                },
+                "cols": {
+                  "description": "Blocks of columns; without them the part is a list.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "field": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                            },
+                            "step": {
+                              "description": "Only of a group by `period`, required there.",
+                              "type": "string",
+                              "enum": [
+                                "day",
+                                "month",
+                                "quarter",
+                                "year"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "field"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "groups"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "measures": {
+                  "description": "Measures of this part instead of the shared ones.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
                   }
                 }
               },
               "required": [
-                "groups"
+                "rows"
               ],
               "additionalProperties": false
             }
@@ -534,12 +613,105 @@
               ],
               "additionalProperties": false
             }
+          },
+          "screen": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+            },
+            "description": "Fields whose filters stand among the quick settings, in this order. The start value is the filter with one condition on the field."
+          },
+          "view": {
+            "description": "Look of the sheet: palette of the levels (blue), layout of the groups of rows (steps), place of the grand total (bottom).",
+            "type": "object",
+            "properties": {
+              "palette": {
+                "type": "string",
+                "enum": [
+                  "blue",
+                  "mixed",
+                  "green",
+                  "warm",
+                  "none"
+                ]
+              },
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "steps",
+                  "columns"
+                ]
+              },
+              "total": {
+                "type": "string",
+                "enum": [
+                  "bottom",
+                  "top"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "format": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "when": {
+                  "type": "object",
+                  "properties": {
+                    "attribute": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                      "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                    },
+                    "op": {
+                      "type": "string",
+                      "enum": [
+                        "eq",
+                        "ne",
+                        "lt",
+                        "lte",
+                        "gt",
+                        "gte",
+                        "in",
+                        "isNull",
+                        "contains",
+                        "startsWith"
+                      ]
+                    },
+                    "value": {}
+                  },
+                  "required": [
+                    "attribute",
+                    "op"
+                  ],
+                  "additionalProperties": false
+                },
+                "style": {
+                  "type": "string",
+                  "enum": [
+                    "red",
+                    "green",
+                    "highlight"
+                  ]
+                }
+              },
+              "required": [
+                "when",
+                "style"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Rules of look: a condition on a measure or a field, and the style it gives. The last rule that holds wins."
           }
         },
         "required": [
           "name",
           "period",
-          "rows",
+          "parts",
           "measures"
         ],
         "additionalProperties": false

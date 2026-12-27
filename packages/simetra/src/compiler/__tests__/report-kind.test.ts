@@ -34,7 +34,7 @@ const report = (patch: Record<string, unknown> = {}) => ({
     {
       name: "main",
       period: { named: "thisMonth" },
-      rows: [{ groups: [{ field: "warehouse" }] }],
+      parts: [{ rows: [{ groups: [{ field: "warehouse" }] }] }],
       measures: ["closing"],
     },
   ],

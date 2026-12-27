@@ -2,10 +2,15 @@ import {
   EXPRESSION_WORDS,
   KIND_REGISTRY,
   REPORT_FORMULA_FORMS,
+  REPORT_STANDARD_FIELDS,
   attributeGroupable,
+  conditionLeaves,
   filterCollator,
   measureClosure,
   parseExpression,
+  reportCellAttribute,
+  reportStandardFieldNamed,
+  unsupportedReportSettings,
   walkExpr,
   withinAggregateLimit,
   type Expr,
@@ -139,6 +144,39 @@ function componentsOf(report: Report, targets: Targets) {
   )
 }
 
+/** Ім'я стандартного поля зайняте: у варіанті воно називає його, а не своє. */
+function standardNameDiagnostics(file: string, report: Report): Diagnostic[] {
+  return (["fields", "measures"] as const).flatMap((collection) =>
+    report[collection].flatMap(({ name }, i) =>
+      reportStandardFieldNamed(name) !== undefined
+        ? [
+            diagnostic(
+              "report.name-reserved",
+              file,
+              `/${collection}/${i}/name`,
+              { name, standard: REPORT_STANDARD_FIELDS.join(", ") }
+            ),
+          ]
+        : []
+    )
+  )
+}
+
+/** Можливості форми, яких рушій ще не рахує: та сама відмова, що й у запиті. */
+function unsupportedDiagnostics(file: string, report: Report): Diagnostic[] {
+  return report.variants.flatMap((variant, v) =>
+    unsupportedReportSettings(variant, reportStandardFieldNamed).map(
+      ({ path, feature }) =>
+        diagnostic(
+          "report.unsupported",
+          file,
+          toPointer(["variants", v, ...path]),
+          { feature }
+        )
+    )
+  )
+}
+
 function measureDiagnostics(
   file: string,
   report: Report,
@@ -220,32 +258,44 @@ function aggregateLimitDiagnostics(
   const byId = new Map(report.measures.map((m) => [m.id!, m]))
   return report.variants.flatMap((variant, v) => {
     const at = `/variants/${v}`
-    const named = [
-      ...variant.measures.flatMap((_, i) =>
-        targets(`${at}/measures/${i}`, "report.variantMeasure")
-      ),
-      // Порядок за показником поза `measures` теж вимагає його агрегата.
-      ...(variant.order ?? []).flatMap((_, i) =>
-        targets(`${at}/order/${i}/by`, "report.order")
-      ),
-    ]
-    const within = withinAggregateLimit(
-      named,
-      (id) => components.get(id) ?? [],
-      (id) => {
-        const measure = byId.get(id)
-        return measure === undefined || "formula" in measure
-          ? undefined
-          : [measure.source, measure.resource, measure.value]
-      }
+    // Порядок за показником поза `measures` теж вимагає його агрегата.
+    const ordered = (variant.order ?? []).flatMap((_, i) =>
+      targets(`${at}/order/${i}/by`, "report.order")
     )
-    return within
-      ? []
-      : [
-          diagnostic("report.limits", file, `${at}/measures`, {
-            field: "aggregates",
-          }),
-        ]
+    // Частину рахує власний оператор, тож межа — на частину; частини зі
+    // спільними показниками мають одну відмову.
+    const lists = new Map(
+      variant.parts.map(({ measures }, p) =>
+        measures === undefined
+          ? [`${at}/measures`, variant.measures.length]
+          : [`${at}/parts/${p}/measures`, measures.length]
+      )
+    )
+    return [...lists].flatMap(([list, length]) => {
+      const named = [
+        ...Array.from({ length }, (_, i) =>
+          targets(`${list}/${i}`, "report.variantMeasure")
+        ).flat(),
+        ...ordered,
+      ]
+      const within = withinAggregateLimit(
+        named,
+        (id) => components.get(id) ?? [],
+        (id) => {
+          const measure = byId.get(id)
+          return measure === undefined || "formula" in measure
+            ? undefined
+            : [measure.source, measure.resource, measure.value]
+        }
+      )
+      return within
+        ? []
+        : [
+            diagnostic("report.limits", file, list, {
+              field: "aggregates",
+            }),
+          ]
+    })
   })
 }
 
@@ -330,18 +380,29 @@ function fieldDiagnostics(
   })
   // Без опису кожного поля лист нема чим судити: відмова на полі вже є.
   if (described.size !== report.fields.length) return found
+  // Клітинка показника — десяткове число, з чого б він не рахувався.
+  const members = new Map([
+    ...described,
+    ...report.measures.map(({ name }): [string, FieldDescriptor] => [
+      name,
+      { type: "Numeric", attribute: reportCellAttribute(name) },
+    ]),
+  ])
   report.variants.forEach((variant, v) => {
-    variant.filters?.forEach(({ where }, i) => {
-      found.push(
-        ...conditionProblems(
-          object,
-          described,
-          collator,
-          where,
-          `/variants/${v}/filters/${i}/where`
-        )
-      )
-    })
+    const leaves = [
+      ...(variant.filters ?? []).flatMap(({ where }, i) =>
+        conditionLeaves(where, `/variants/${v}/filters/${i}/where`)
+      ),
+      ...(variant.format ?? []).map(({ when }, i) => ({
+        leaf: when,
+        pointer: `/variants/${v}/format/${i}/when`,
+      })),
+    ]
+    for (const { leaf, pointer } of leaves) {
+      // Стандартне поле опису ще не має: його відхиляє `report.unsupported`.
+      if (reportStandardFieldNamed(leaf.attribute) !== undefined) continue
+      found.push(...conditionProblems(object, members, collator, leaf, pointer))
+    }
   })
   return found
 }
@@ -360,6 +421,8 @@ function reportOf(
   const found = [
     ...formulaDiagnostics(file, report),
     ...measureDiagnostics(file, report, components),
+    ...standardNameDiagnostics(file, report),
+    ...unsupportedDiagnostics(file, report),
     ...aggregateLimitDiagnostics(file, report, targets, components),
     ...duplicateFieldDiagnostics(file, report),
   ]

@@ -112,7 +112,7 @@ const report = {
       id: uuid(51_040),
       name: "main",
       period: { from: null, to: null },
-      rows: [{ groups: [{ field: "region" }] }],
+      parts: [{ rows: [{ groups: [{ field: "region" }] }] }],
       measures: ["closing"],
     },
   ],

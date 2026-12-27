@@ -53,6 +53,7 @@ import {
   shadowDatabaseNames,
   testDatabaseUrl,
 } from "../../../../simetra/test/support"
+import { dropTestDatabase } from "../../../../simetra/test/db/drop-database"
 import {
   inTarget as loadTarget,
   numberingSql,
@@ -105,11 +106,7 @@ const writer = createApplyDatabase({ readOnly: false })
 const STALE_SHADOW_MINUTES = 30
 
 async function dropShadow(name: string): Promise<void> {
-  await withClient(stack, (c) =>
-    c.query(
-      `DROP DATABASE IF EXISTS "${name.replaceAll('"', '""')}" WITH (FORCE)`
-    )
-  )
+  await withClient(stack, (c) => dropTestDatabase(c, name))
 }
 
 /**

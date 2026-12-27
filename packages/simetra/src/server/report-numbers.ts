@@ -1,6 +1,8 @@
 import {
   REPORT_ROWS_MAX,
   measureClosure,
+  reportCellAttribute,
+  reportHeldFields,
   reportRef,
   type CatalogReportFormula,
   type CommandError,
@@ -8,7 +10,6 @@ import {
   type ReportCell,
   type ReportKeyPart,
   type ReportKeyValue,
-  type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeReport,
 } from "simetra/model"
@@ -171,18 +172,6 @@ function fractionOf(
     : { over: `${sumOf(attributeOf(resolved, measure))}::numeric` }
 }
 
-/** Показник у відповіді бази: десятковий текст або `null`, за своїм `id`. */
-export const cellAttribute = (id: string): RuntimeAttribute => ({
-  name: id,
-  column: id,
-  type: "Numeric",
-  pgType: "numeric",
-  castType: "numeric",
-  required: false,
-  insert: false,
-  update: false,
-})
-
 /** Вираз клітинки: одне округлення, зовні. */
 function cellSql(
   resolved: ResolvedReport,
@@ -207,18 +196,18 @@ function cellSql(
 }
 
 /** Показники рядка: показані й ті, що лише впорядковують. */
-function measuresOf({ settings, measures }: ResolvedReport): string[] {
+function measuresOf({ settings, shown, measures }: ResolvedReport): string[] {
   const ordering = (settings.order ?? [])
     .map(({ by }) => by)
     .filter((by) => measures.some((measure) => measure.id === by))
-  return [...new Set([...settings.measures, ...ordering])]
+  return [...new Set([...shown, ...ordering])]
 }
 
 const valuesOf =
   (resolved: ResolvedReport): GroupValues =>
   (sumOf, bind) =>
     measuresOf(resolved).map((id) => ({
-      attribute: cellAttribute(id),
+      attribute: reportCellAttribute(id),
       sql: cellSql(resolved, id, sumOf, bind),
     }))
 
@@ -243,15 +232,25 @@ function sumsOf(resolved: ResolvedReport): string[] {
   ]
 }
 
-/** Поля, без яких показник не має змісту: свої й кожного складника. */
-function onlyByOf(resolved: ResolvedReport, id: string): string[] {
+/**
+ * Поля, без яких показник не має змісту: свої й кожного складника. Поле,
+ * закріплене відбором, не потрібне й у групі: число те саме, що в клітинці
+ * його групи, інакше розшифровка клітинки була б без числа.
+ */
+function onlyByOf(
+  resolved: ResolvedReport,
+  id: string,
+  held: ReadonlySet<string>
+): string[] {
   const closure = measureClosure([id], (of) =>
     componentsOf(measureOf(resolved, of))
   )
-  return [...closure].flatMap((of) => {
-    const measure = measureOf(resolved, of)
-    return "formula" in measure ? [] : (measure.onlyBy ?? [])
-  })
+  return [...closure]
+    .flatMap((of) => {
+      const measure = measureOf(resolved, of)
+      return "formula" in measure ? [] : (measure.onlyBy ?? [])
+    })
+    .filter((field) => !held.has(field))
 }
 
 /** Чи дає колонка в ключі посилання ({@link keyValueOf}). */
@@ -370,14 +369,15 @@ export async function reportNumbers(
     return {
       error: {
         ...groups.error,
-        path: "settings.rows",
+        path: "settings.parts.0.rows",
         pathKind: "structural",
         object: reportRef(resolved.report),
       } as CommandError,
     }
   }
+  const held = reportHeldFields(resolved.settings.filters)
   const onlyBy = new Map(
-    measuresOf(resolved).map((id) => [id, onlyByOf(resolved, id)])
+    measuresOf(resolved).map((id) => [id, onlyByOf(resolved, id, held)])
   )
   return groups.map((group) => rowOf(catalog, resolved, onlyBy, group))
 }

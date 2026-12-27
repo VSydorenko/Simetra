@@ -64,6 +64,8 @@ export const LIMIT_REASONS = {
   tabularTooLarge: "tabular-too-large",
   /** A read with `groupBy` over `READ_GROUPS_MAX` groups. */
   tooManyGroups: "too-many-groups",
+  /** Report settings of a valid form that the engine does not form yet. */
+  reportUnsupported: "report-unsupported",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

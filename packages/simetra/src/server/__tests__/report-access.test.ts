@@ -26,7 +26,7 @@ function resolved(publicRead: boolean): ResolvedReport {
     settings: {
       variant: report.variants[0]!.id,
       period: { from: null, to: null },
-      rows: [{ groups: [] }],
+      parts: [{ rows: [{ groups: [] }] }],
       measures: [report.measures[0]!.id],
     },
   })

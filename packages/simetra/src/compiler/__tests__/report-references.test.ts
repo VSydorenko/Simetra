@@ -43,6 +43,30 @@ async function renamed(
 const STOCK = { kind: "AccumulationRegister", name: "Stock" } as const
 const REPORT = { kind: "Report", name: "StockFlow" } as const
 
+type Look = StockReport & {
+  variants: {
+    parts: { measures: string[] }[]
+    screen: string[]
+    format: { when: { attribute: string } }[]
+  }[]
+}
+/** Варіант, що називає імена й у вигляді, і у власних показниках частини. */
+const withLook = (report: StockReport) => {
+  const variant = report.variants[0]!
+  Object.assign(variant.parts[0]!, { measures: ["opening"] })
+  Object.assign(variant, {
+    screen: ["warehouse"],
+    format: [
+      { when: { attribute: "opening", op: "lt", value: "0" }, style: "red" },
+      {
+        when: { attribute: "warehouse", op: "eq", value: "w1" },
+        style: "highlight",
+      },
+    ],
+  })
+}
+const lookOf = (report: StockReport) => (report as Look).variants[0]!
+
 describe("rename cascade in a report", () => {
   it.each<[string, ElementTarget, string, (report: StockReport) => void]>([
     [
@@ -100,9 +124,11 @@ describe("rename cascade in a report", () => {
       (r) => {
         r.fields[0]!.name = "depot"
         const variant = r.variants[0]!
-        variant.rows[0]!.groups[0]!.field = "depot"
+        variant.parts[0]!.rows[0]!.groups[0]!.field = "depot"
         variant.filters[0]!.where.and[0]!.attribute = "depot"
         variant.order[1]!.by = "depot"
+        lookOf(r).screen[0] = "depot"
+        lookOf(r).format[1]!.when.attribute = "depot"
       },
     ],
     [
@@ -113,7 +139,7 @@ describe("rename cascade in a report", () => {
         r.fields[1]!.name = "item"
         r.measures[2]!.onlyBy = ["item"]
         const variant = r.variants[0]!
-        variant.rows[0]!.groups[1]!.field = "item"
+        variant.parts[0]!.rows[0]!.groups[1]!.field = "item"
         variant.filters[0]!.where.and[1]!.or![0]!.not!.attribute = "item"
       },
     ],
@@ -126,6 +152,8 @@ describe("rename cascade in a report", () => {
         r.measures[3]!.formula =
           "( first  +openingCost )*2 - first / -(closing)"
         r.variants[0]!.measures[0] = "first"
+        lookOf(r).parts[0]!.measures[0] = "first"
+        lookOf(r).format[0]!.when.attribute = "first"
       },
     ],
     [
@@ -151,7 +179,7 @@ describe("rename cascade in a report", () => {
       },
     ],
   ])("%s", async (_, target, newName, edit) => {
-    const files = stockReportFiles()
+    const files = stockReportFiles(withLook)
     const expected = reportIn(files)
     edit(expected)
     const after = reportIn(await renamed(files, target, newName))
@@ -257,10 +285,10 @@ describe("unknown names in a report", () => {
     [
       "a measure in groups",
       (r) => {
-        r.variants[0]!.rows[0]!.groups[1]!.field = "opening"
+        r.variants[0]!.parts[0]!.rows[0]!.groups[1]!.field = "opening"
       },
       "report.name-unknown",
-      "/variants/0/rows/0/groups/1/field",
+      "/variants/0/parts/0/rows/0/groups/1/field",
       { declaredIn: "measures", expected: "fields" },
     ],
     [
@@ -289,6 +317,26 @@ describe("unknown names in a report", () => {
       "report.name-unknown",
       "/variants/0/order/0/by",
       { declaredIn: "sources", expected: "fields, measures" },
+    ],
+    [
+      "a field of the quick settings",
+      (r) => {
+        withLook(r)
+        lookOf(r).screen = ["nope"]
+      },
+      "report.name-unknown",
+      "/variants/0/screen/0",
+      { name: "nope", known: expect.stringContaining("period, recorder") },
+    ],
+    [
+      "a rule of look",
+      (r) => {
+        withLook(r)
+        lookOf(r).format[0]!.when.attribute = "nope"
+      },
+      "report.name-unknown",
+      "/variants/0/format/0/when/attribute",
+      { name: "nope", expected: "fields, measures" },
     ],
   ])("%s", async (_, change, code, pointer, params) => {
     const { diagnostics } = await compile(stockReportFiles(change))
@@ -405,7 +453,9 @@ describe("canonical form of a report", () => {
       },
     })
     expect((data.variants as object[])[0]).toMatchObject({
-      rows: [{ groups: [{ field: warehouse }, { field: product }] }],
+      parts: [
+        { rows: [{ groups: [{ field: warehouse }, { field: product }] }] },
+      ],
       measures: [opening, closing, growth],
       filters: [
         {

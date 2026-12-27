@@ -1176,7 +1176,12 @@ export const RUNTIME_METHODS: Record<
   },
   report: {
     fate: "outside",
-    counts: (_, value) => ({ rows: (value as ReportResult).rows.length }),
+    counts: (_, value) => ({
+      rows: (value as ReportResult).parts.reduce(
+        (sum, part) => sum + part.rows.length,
+        0
+      ),
+    }),
   },
   rightsSnapshot: { fate: "outside" },
   authorizeChannels: { fate: "outside" },

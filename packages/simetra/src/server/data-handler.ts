@@ -153,6 +153,28 @@ function rawObject(read: () => unknown): string | undefined {
   }
 }
 
+/**
+ * Звіт, чий `readHash` у невдалому запиті не той, що в каталозі: стара вкладка
+ * складає налаштування старої форми, і їй треба оновитись, а не читати
+ * `invalid`. Хеш судиться, лише коли обидва поля — рядки.
+ */
+function staleReport(index: CatalogIndex, raw: unknown): string | undefined {
+  let sent: { type?: unknown; readHash?: unknown }
+  try {
+    const { type, readHash } = (raw as Raw)?.request ?? {}
+    sent = { type, readHash }
+  } catch {
+    return undefined
+  }
+  const report = rawObject(() => (raw as Raw)?.request?.report)
+  return sent.type === "report" &&
+    typeof sent.readHash === "string" &&
+    report !== undefined &&
+    index.reportById.get(report)?.readHash !== sent.readHash
+    ? report
+    : undefined
+}
+
 type Raw = { request?: Record<string, unknown> } | null | undefined
 
 /**
@@ -628,10 +650,13 @@ export function createDataHandler(
       return failure({ code: "command.invalid" }, stage)
     }
     if (!parsed.success) {
+      const report = staleReport(index, raw)
       return failure(
-        staleRequest(raw)
-          ? { code: "command.stale-client" }
-          : envelopeRefusal(index, raw, parsed.error),
+        report !== undefined
+          ? { code: "command.stale-client", object: report }
+          : staleRequest(raw)
+            ? { code: "command.stale-client" }
+            : envelopeRefusal(index, raw, parsed.error),
         stage
       )
     }

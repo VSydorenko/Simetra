@@ -1081,6 +1081,7 @@ const report: RuntimeReport = {
   id: REPORT_ID,
   name: "StockFlow",
   kindLabel: "stock_flow",
+  quickSettings: "panel",
   sources: [
     {
       id: REPORT_SOURCE_ID,
@@ -1119,13 +1120,17 @@ describe("reports section", () => {
       withReports({
         ...report,
         title: { en: "Flow" },
+        quickSettings: "strip",
         variants: [
           {
             id: OTHER_ID,
             name: "main",
             period: { named: "today" },
-            rows: [{ groups: [] }],
+            parts: [{ rows: [{ groups: [] }] }],
             measures: [OTHER_ID],
+            screen: [],
+            view: { palette: "blue", layout: "steps", total: "bottom" },
+            format: [],
           },
         ],
       }),

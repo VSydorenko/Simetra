@@ -7,7 +7,13 @@ import {
   VIRTUAL_TABLE_KINDS,
   conditionTreeSchema,
 } from "./read"
-import { reportBodyShape, type ReportSettings } from "./report"
+import {
+  REPORT_NAMING_BY_ID,
+  REPORT_QUICK_SETTINGS,
+  reportBodyShape,
+  reportLookShape,
+  type ReportSettings,
+} from "./report"
 
 // Розділ `reports` каталогу (спека звітів §5.4): розв'язане оголошення, де
 // кожне посилання — `id`. Двигун звіту рахує лише з нього й розділу
@@ -101,26 +107,26 @@ const filterScalarSchema = z.union([
 
 // Відбори каталогу — своя закрита схема: каталог бачить браузер, тож значення
 // тут не `unknown`, а межі дерева вже перевірила компіляція.
+const conditionSchema = z.strictObject({
+  attribute: REPORT_NAMING_BY_ID.field,
+  op: z.enum(FILTER_OPERATORS),
+  value: z.union([filterScalarSchema, z.array(filterScalarSchema)]).optional(),
+})
 const filtersSchema = z.array(
-  z.strictObject({
-    where: conditionTreeSchema(
-      z.strictObject({
-        attribute: z.guid(),
-        op: z.enum(FILTER_OPERATORS),
-        value: z
-          .union([filterScalarSchema, z.array(filterScalarSchema)])
-          .optional(),
-      })
-    ),
-  })
+  z.strictObject({ where: conditionTreeSchema(conditionSchema) })
 )
 
-const body = reportBodyShape(z.guid())
+const body = reportBodyShape(REPORT_NAMING_BY_ID)
+const look = reportLookShape(REPORT_NAMING_BY_ID)
 
+// Вигляд каталог несе повний: типових значень екран не вигадує.
 const variantShape = {
   ...elementShape,
+  screen: look.screen,
+  view: look.view,
+  format: z.array(look.format.element.extend({ when: conditionSchema })),
   period: body.period,
-  rows: body.rows,
+  parts: body.parts,
   measures: body.measures,
   filters: filtersSchema.optional(),
   order: body.order,
@@ -133,6 +139,8 @@ const reportShape = {
   /** Мітка виду: на ній тримаються гранти дії `use`. */
   kindLabel: z.string(),
   scopeKind: z.guid().optional(),
+  /** Where the quick settings stand. */
+  quickSettings: z.enum(REPORT_QUICK_SETTINGS),
   /** Hash of the shape of the result; names and titles are not in it. */
   readHash: z.string(),
 }
@@ -204,11 +212,11 @@ export const reportRef = ({ name }: { name: string }): MetadataRef => ({
   name,
 })
 
-/** The full settings of a declared variant: without its name and titles. */
+/** The full settings of a declared variant: without its name, titles and look. */
 export function reportVariantSettings({
   id,
   period,
-  rows,
+  parts,
   measures,
   filters,
   order,
@@ -216,7 +224,7 @@ export function reportVariantSettings({
   return {
     variant: id,
     period,
-    rows,
+    parts,
     measures,
     ...(filters === undefined ? {} : { filters }),
     ...(order === undefined ? {} : { order }),

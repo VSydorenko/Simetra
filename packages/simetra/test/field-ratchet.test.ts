@@ -142,6 +142,19 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
       `${kind}.presentation.commands.removed.reason`,
       "a note for the developer (ADR-0129); the catalog carries only the mark",
     ]),
+  // Форма звіту ширша за рушій: ці члени відхиляє `report.unsupported`, тож
+  // валідна модель їх не має. Блок, що вчить рушій колонок чи періоду, знімає
+  // рядок разом із відмовою.
+  ...[
+    "cols",
+    "cols.groups",
+    "cols.groups.field",
+    "cols.groups.step",
+    "rows.groups.step",
+  ].map((field) => [
+    `Report.variants.parts.${field}`,
+    "the engine does not form it yet (report.unsupported)",
+  ]),
   // `principals` (спека М9 §5.2): kitchen sink налаштування не оголошує, а
   // другої фікстури ратчет не має. Строки ключів читають функції ключів.
   ["project.principals", "the kitchen sink declares no principals"],
