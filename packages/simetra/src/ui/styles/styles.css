@@ -1019,7 +1019,8 @@
   }
 
   /* Назва посилання ще читається: скелетон в один рядок мітки */
-  :is(.simetra-chip__text, .simetra-report__value) .simetra-skeleton {
+  .simetra-chip__text .simetra-skeleton,
+  .simetra-report__value .simetra-skeleton {
     display: inline-grid;
     width: calc(var(--spacing) * 16);
     vertical-align: middle;
