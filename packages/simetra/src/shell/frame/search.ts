@@ -21,19 +21,30 @@ import {
 import { findRoute } from "../navigation"
 import { RECORD_PANEL } from "../record-window"
 import type { Frame } from "./define"
-import { useSections, type Section, type SectionObject } from "./hooks"
+import {
+  useSections,
+  type Section,
+  type SectionObject,
+  type SectionReport,
+} from "./hooks"
 import { usePaletteRecords, type PaletteRecord } from "./records"
 
-/** Об'єкти розділу разом із вкладеними; назва — найближчого розділу. */
+type Link = SectionObject | SectionReport
+
+/** Пункти розділу разом із вкладеними; назва — найближчого розділу. */
 const placed = (
   section: Section
-): { readonly item: SectionObject; readonly over: string }[] =>
+): { readonly item: Link; readonly over: string }[] =>
   section.items.flatMap((item) =>
-    item.type === "object" ? [{ item, over: section.title }] : placed(item)
+    item.type === "subsystem" ? placed(item) : [{ item, over: section.title }]
   )
 
-/** Об'єкти меню, кожен раз, хоч у скількох розділах він стоїть. */
-function useMenuObjects(frame: Frame) {
+/** Лише об'єкти: у звіті ні шукати запису, ні створити його. */
+const objectsOf = (all: ReturnType<typeof placed>): SectionObject[] =>
+  all.flatMap(({ item }) => (item.type === "object" ? [item] : []))
+
+/** Пункти меню, кожен раз, хоч у скількох розділах він стоїть. */
+function useMenuItems(frame: Frame) {
   const all = useSections(frame).flatMap(placed)
   return [
     ...new Map(
@@ -45,7 +56,7 @@ function useMenuObjects(frame: Frame) {
 /** «Create» of the bar: the objects of the menu, in its order. */
 export function FrameCreate({ frame }: { frame: Frame }): ReactElement {
   return createElement(CreateMenu, {
-    objects: useMenuObjects(frame).map(({ item }) => item),
+    objects: objectsOf(useMenuItems(frame)),
   })
 }
 
@@ -137,7 +148,7 @@ function FramePalette(props: {
   const { message } = useTexts()
   const router = useRouter()
   const navigation = useNavigation()
-  const all = useMenuObjects(frame)
+  const all = useMenuItems(frame)
   const { openPages, recent } = usePaletteRecords(frame)
   const [theme, setTheme] = useDeviceSetting("theme")
   const themes = THEMES.filter((one) => one !== theme).map(
@@ -161,20 +172,19 @@ function FramePalette(props: {
       run: () => go(item.to),
     })),
   }
-  const objects = all.map(
-    ({ item: { object, title, icon, to } }): PaletteObject => ({
-      object,
-      title,
-      icon,
-      openCard:
-        findRoute(router, "simetraCard", object) === undefined
-          ? undefined
-          : (key) => navigation.openCard(object, key, { page: true }),
-      openList: (text) => go(to, { q: text }),
-    })
-  )
+  const items = objectsOf(all)
+  const objects = items.map(({ object, title, icon, to }): PaletteObject => ({
+    object,
+    title,
+    icon,
+    openCard:
+      findRoute(router, "simetraCard", object) === undefined
+        ? undefined
+        : (key) => navigation.openCard(object, key, { page: true }),
+    openList: (text) => go(to, { q: text }),
+  }))
   // Людина найчастіше шукає в тому, що перед нею.
-  const here = all.findIndex(({ item }) => item.current !== undefined)
+  const here = items.findIndex(({ current }) => current !== undefined)
   if (here > 0) objects.unshift(...objects.splice(here, 1))
   return createElement(Palette, {
     open,

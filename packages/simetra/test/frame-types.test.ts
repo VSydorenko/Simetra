@@ -62,7 +62,7 @@ describe(
         `export function OnlyHooks() {
         const { page, section, object } = usePlace(frame)
         const texts: string[] = useSections(frame).flatMap((one) =>
-          one.items.map((item) => item.type === "object" ? item.title + item.href : item.name)
+          one.items.map((item) => item.type === "subsystem" ? item.name : item.title + item.href)
         )
         return [page, section, object?.title, ...texts].join()
       }`

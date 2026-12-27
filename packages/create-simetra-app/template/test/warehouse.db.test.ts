@@ -7,8 +7,9 @@ import {
   type TestUserRuntime,
 } from "@simetrajs/designer/testing"
 import { betterAuth } from "better-auth"
+import { runtimeCatalogSchema } from "simetra/model"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import runtimeCatalog from "../generated/runtime-catalog.json" with { type: "json" }
+import catalogJson from "../generated/runtime-catalog.json" with { type: "json" }
 import { authSchemaOptions } from "../scripts/auth-options.mjs"
 import { runSimetra } from "../scripts/run-process.mjs"
 import config from "../simetra.config"
@@ -21,9 +22,13 @@ import { asAdmin, openRunDatabase } from "./run-database"
 const RECEIPT = { kind: "Document", name: "GoodsReceipt" } as const
 const ISSUE = { kind: "Document", name: "GoodsIssue" } as const
 
+// Тип — зі схеми, а не з файлу: без демо каталог звітів не має, а тест лишається
+const runtimeCatalog = runtimeCatalogSchema.parse(catalogJson)
+
 let db: RunDatabase | undefined
 let testRuntime: TestRuntime | undefined
 let keeper: TestUserRuntime
+let keeperId: string
 
 const query = (sql: string, params: unknown[]) =>
   asAdmin(db!.name, async (client) => (await client.query(sql, params)).rows)
@@ -44,14 +49,15 @@ async function posted(
   object: typeof RECEIPT | typeof ISSUE,
   item: string,
   quantity: string,
-  id = randomUUID()
+  id = randomUUID(),
+  values: Record<string, unknown> = {}
 ): Promise<string> {
   await keeper.run([
     {
       action: "create",
       object,
       id,
-      values: { date: "2026-12-25T09:00:00Z" },
+      values: { date: "2026-12-25T09:00:00Z", ...values },
       tabularSections: {
         lines: [{ ref: randomUUID(), product: item, quantity }],
       },
@@ -111,6 +117,7 @@ beforeAll(async () => {
     objectModules,
   })
   keeper = testRuntime.as({ id: user })
+  keeperId = user
 }, 240_000)
 
 afterAll(async () => {
@@ -178,5 +185,77 @@ describe("warehouse sample", () => {
       })
     ).rejects.toMatchObject(shortageOf(item))
     expect(await movementsOf(item)).toHaveLength(2)
+  }, 60_000)
+
+  // Права тут теж під перевіркою: звіт формує роль складу, а не адміністратор
+  it("counts an issue without a client as a row of its own in the sales report, until it is undone", async () => {
+    const item = await product()
+    const client = randomUUID()
+    await query(
+      "INSERT INTO app.client (id, code, description, owner_id) VALUES ($1, $2, 'Buyer', $3)",
+      [client, client.slice(0, 8), keeperId]
+    )
+    await posted(RECEIPT, item, "5")
+    await posted(ISSUE, item, "3", undefined, { client })
+    const without = await posted(ISSUE, item, "2")
+
+    const report = runtimeCatalog.reports!.find(({ name }) => name === "Sales")!
+    const { id: variant, parts, measures } = report.variants[0]!
+    const productField = report.fields.find(({ name }) => name === "product")!
+    const sales = async () => {
+      const result = await testRuntime!.runtime.report(
+        { sub: keeperId, is_anonymous: false },
+        {
+          report: report.id,
+          settings: {
+            variant,
+            parts,
+            measures,
+            period: { from: "2026-12-25", to: "2026-12-25" },
+            // База спільна для тестів файла: лише власний товар
+            filters: [
+              { where: { attribute: productField.id, op: "eq", value: item } },
+            ],
+          },
+        }
+      )
+      return result.parts[0]!.rows.filter(({ level }) => level < 2)
+        .map(({ key, cells }) => {
+          const value = key[0]?.value
+          const group =
+            value === undefined
+              ? "total"
+              : // Недоступний клієнт теж несе `id`: назву роль має бачити
+                "id" in value
+                ? `${value.type} ${value.id}`
+                : value.type
+          return [group, cells[0]]
+        })
+        .sort()
+    }
+    expect(await sales()).toEqual(
+      [
+        ["total", { value: "5.000" }],
+        [`ref ${client}`, { value: "3.000" }],
+        ["empty", { value: "2.000" }],
+      ].sort()
+    )
+
+    const [saved] = await query(
+      "SELECT version::int FROM app.goods_issue WHERE id = $1",
+      [without]
+    )
+    await keeper.run({
+      action: "unpost",
+      object: ISSUE,
+      id: without,
+      expectedVersion: saved.version,
+    })
+    expect(await sales()).toEqual(
+      [
+        ["total", { value: "3.000" }],
+        [`ref ${client}`, { value: "3.000" }],
+      ].sort()
+    )
   }, 60_000)
 })

@@ -28,6 +28,13 @@
         "kind": "Catalog",
         "name": "Country"
       }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Report",
+        "name": "Sales"
+      }
     }
   ]
 }
