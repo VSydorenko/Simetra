@@ -1,6 +1,7 @@
 import {
   COMMAND_CORE_ERRORS,
   COMMAND_SETTING,
+  DOCUMENT_DAY_SETTING,
   NUMBER_PREFIX_SETTING,
   PLATFORM_SCHEMA,
   quoteIdent,
@@ -90,12 +91,12 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
   const archetype = `${sqlLiteral(facts.role.roleId)}::uuid`
   const T = SNAPSHOT_TABLES
   const { membership: m, assignments: a } = facts
-  // Префікс — налаштування фази кореня: перемикання контексту на учасника чи
-  // призначення скидає його тим самим оператором, інакше тригер нумерації
-  // дав би рядкові учасника префікс кореня (`docs/architecture/numbering.md`
-  // «Префікс»).
+  // Префікс і день документа — налаштування фази кореня: перемикання контексту
+  // на учасника чи призначення скидає їх тим самим оператором, інакше тригер
+  // дав би рядкові учасника префікс чи день кореня
+  // (`docs/architecture/numbering.md` «Префікс»).
   const context = (action: string, label: string, root: string) =>
-    `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(action)}, 'object', ${sqlLiteral(label)}, 'root', ${root})::text, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, '', true);`
+    `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(action)}, 'object', ${sqlLiteral(label)}, 'root', ${root})::text, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, '', true), set_config(${sqlLiteral(DOCUMENT_DAY_SETTING)}, '', true);`
   const forced: Record<string, string> = {
     [m.key]: "$2",
     [m.scope]: "$1",
@@ -155,6 +156,7 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     ),
     `v_context := current_setting(${sqlLiteral(COMMAND_SETTING)}, true);`,
     `v_prefix := coalesce(current_setting(${sqlLiteral(NUMBER_PREFIX_SETTING)}, true), '');`,
+    `v_day := coalesce(current_setting(${sqlLiteral(DOCUMENT_DAY_SETTING)}, true), '');`,
     context(m.action, m.kindLabel, "$2"),
     `v_in := jsonb_populate_record(NULL::${qualified(m.table)}, $3);`,
     `INSERT INTO ${qualified(m.table)} (${memberColumns.map(q).join(", ")}) VALUES (${memberColumns.map(memberValue).join(", ")});`,
@@ -177,7 +179,7 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     context(a.action, a.kindLabel, "v_assignment"),
     `INSERT INTO ${qualified(a.table)} (${[a.key, a.scope, a.subject, a.archetype].map(q).join(", ")}) VALUES (v_assignment, $1, $2, ${archetype});`,
     // (9) Контекст кореня — як до виклику.
-    `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, v_context, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, v_prefix, true);`,
+    `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, v_context, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, v_prefix, true), set_config(${sqlLiteral(DOCUMENT_DAY_SETTING)}, v_day, true);`,
   ]
   const body = [
     "DECLARE",
@@ -187,6 +189,7 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     "  v_count bigint;",
     "  v_context text;",
     "  v_prefix text;",
+    "  v_day text;",
     "  v_in record;",
     "  v_assignment uuid;",
     "BEGIN",

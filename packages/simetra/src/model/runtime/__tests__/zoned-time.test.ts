@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   ZonedTimeError,
+  dayInZone,
   momentToZonedTime,
   zonedTimeToMoment,
 } from "simetra/model"
@@ -143,5 +144,15 @@ describe("time zone", () => {
             : []
       ).toContain(moment)
     }
+  })
+})
+
+describe("dayInZone", () => {
+  it.each([
+    ["2026-12-31T22:30:00Z", "Europe/Kyiv", "2027-01-01"],
+    ["2026-12-31T22:30:00Z", "UTC", "2026-12-31"],
+    ["2027-01-01T02:00:00.000456Z", "America/New_York", "2026-12-31"],
+  ])("%s in %s is %s", (moment, zone, day) => {
+    expect(dayInZone(moment, zone)).toBe(day)
   })
 })

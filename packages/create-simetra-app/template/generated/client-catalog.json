@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "fd2248a7fa1ba4eb83520ea43f233e6b63d287fc851e6c5f9755514acad0a031",
+  "snapshotHash": "fcddaffc20ac62b3f044f3d74d2afbb3bfd9ef4fc8ba55fbaf1ff745ca17cb6c",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -3433,8 +3433,9 @@
           },
           "column": "date",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true
         },
@@ -3773,8 +3774,9 @@
           },
           "column": "date",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true
         },

@@ -44,6 +44,7 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "hierarchy",
   "folderLines",
   "languageState",
+  "documentMoment",
   "numbering",
   "effects",
   "rightsGuards",

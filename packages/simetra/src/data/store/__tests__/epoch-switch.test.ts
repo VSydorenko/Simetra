@@ -726,6 +726,7 @@ describe("core: the epoch switch", () => {
     const core = createCore({
       subject: "u1",
       sortLanguage: "en-US",
+      timezone: "UTC",
       source: createCoreSource(
         () => h.fake.adapter,
         h.fake.index,
@@ -1337,6 +1338,7 @@ describe("core: the epoch switch", () => {
     const core = createCore({
       subject: "u1",
       sortLanguage: "en-US",
+      timezone: "UTC",
       source: createCoreSource(
         () => h.fake.adapter,
         h.fake.index,
