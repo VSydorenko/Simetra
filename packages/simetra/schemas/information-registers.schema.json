@@ -230,35 +230,6 @@
         "additionalProperties": false
       }
     },
-    "events": {
-      "description": "Events the object module (<Name>.module.ts) handles, each at most once.",
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "event": {
-            "type": "string",
-            "enum": [
-              "filling"
-            ],
-            "description": "Event the object module handles."
-          },
-          "whenChanged": {
-            "description": "Only for filling: attributes whose change asks for filling, as a header attribute name or <tabularSection>.<attribute>.",
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        },
-        "required": [
-          "event"
-        ],
-        "additionalProperties": false
-      }
-    },
     "access": {
       "minItems": 1,
       "type": "array",
