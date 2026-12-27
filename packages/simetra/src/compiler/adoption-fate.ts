@@ -106,6 +106,7 @@ export const PLATFORM_FAMILY_FATE: Readonly<
   },
   carriers: { fate: "kindBound" },
   hierarchy: { fate: "kindBound" },
+  folderLines: { fate: "kindBound" },
   languageState: { fate: "kindBound" },
   bodyFormat: { fate: "kindBound" },
   effects: { fate: "kindBound" },

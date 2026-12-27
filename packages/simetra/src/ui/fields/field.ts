@@ -32,6 +32,7 @@ import { DateField, DateTimeField } from "./date-time"
 import { INPUT_REASONS, inputRefusal, type InputReason } from "./input-refusal"
 import { NumberInput } from "./number"
 import { RefField, useRefLabel } from "./ref-field"
+import { neverEmpty } from "../folder"
 import { refLabel, type HostTarget } from "./ref-label"
 import { pickableTarget, type EditedRecord, type RowScope } from "./ref-search"
 import { TextEditor } from "./text"
@@ -324,7 +325,7 @@ function brokenBound(attribute: CatalogEntryAttribute, value: unknown) {
  * default in the catalog and may stay empty.
  */
 const clearedInVain = (attribute: CatalogEntryAttribute): boolean =>
-  attribute.notNull === true &&
+  neverEmpty(attribute) &&
   attribute.defaultValue !== undefined &&
   attribute.type !== "Boolean"
 
@@ -334,7 +335,9 @@ export const requiredFor = (
 ): RequiredFor | undefined =>
   attribute.autonumber === true
     ? undefined
-    : attribute.required || clearedInVain(attribute)
+    : attribute.required ||
+        attribute.requiredForItem === true ||
+        clearedInVain(attribute)
       ? "save"
       : attribute.requiredOnPost === true
         ? "post"

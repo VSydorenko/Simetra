@@ -22,7 +22,8 @@ attribute `contract` offers the contracts of that client:
 - In a tabular section the own name is read from the row when the row declares
   it, else from the header.
 - An empty own value sets no condition. The form keeps the chosen value when the
-  record changes; clear it in `beforeWrite` or in the form if it must not stay.
+  record changes; clear it in the `beforeWrite` hook of the object module or in the form if it
+  must not stay. An SQL handler of the event runs after the check, too late for it.
 - The server checks it on every write command: a target that does not match is
   refused with `command.rejected`, `reason` `choice.mismatch` and `path` of the
   attribute (`contract`, `lines.2.contract`). Send a matching target, change the

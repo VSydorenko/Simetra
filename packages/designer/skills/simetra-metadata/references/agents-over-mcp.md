@@ -65,7 +65,7 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   `markDeletion` also writes the subordinate rows, so it is refused the same
   way when any catalog that may hold them has a module; `object` names it.
   Which rows are subordinate, the limit and the refusals: `SKILL.md`,
-  "Deletion mark on subordinate rows".
+  "Folders and the deletion mark on subordinate rows".
   Creating a scope root whose creator receives a role (with or without
   `creatorMember`) also inserts the creator's membership row, so it needs both
   `--allow-data-write` and `--allow-rights-write`, and it is refused the same

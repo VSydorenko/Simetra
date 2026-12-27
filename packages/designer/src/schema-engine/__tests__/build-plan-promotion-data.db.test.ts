@@ -125,6 +125,7 @@ describe.concurrent("buildPlan", () => {
         o: {
           fill?: PromoteInput["fill"]
           attributes?: Json[]
+          data?: Json
           columns?: Record<string, unknown>
           conversions?: Record<string, string>
         } = {}
@@ -140,6 +141,7 @@ describe.concurrent("buildPlan", () => {
               ...(o.attributes === undefined
                 ? {}
                 : { attributes: o.attributes }),
+              ...o.data,
             },
           },
           columns: {
@@ -162,6 +164,7 @@ describe.concurrent("buildPlan", () => {
           extra?: Json[]
           fill?: PromoteInput["fill"]
           attributes?: Json[]
+          data?: Json
           columns?: Record<string, unknown>
           conversions?: Record<string, string>
         } = {}
@@ -546,6 +549,59 @@ describe.concurrent("buildPlan", () => {
             rows: 1,
             detail: "promotion",
           },
+        ])
+      })
+
+      it("counts the own values of adopted folders under the old names", async () => {
+        // «Це група» — прийнята колонка з іншим іменем: рахує план на цілі,
+        // тож і відмова з кроками називає колонки й таблицю цілі
+        const p = await promotedItems({
+          extra: [
+            {
+              id: uuid(7407),
+              name: "isGroup",
+              physicalName: "is_group",
+              type: "Boolean",
+              notNull: true,
+            },
+          ],
+          data: { hierarchyType: "FoldersAndItems" },
+          columns: { isGroup: { to: "standard", name: "isFolder" } },
+        })
+        const [folder, clean, item] = [uuid(7411), uuid(7412), uuid(7413)]
+        const insert = (code: string) =>
+          `insert into app.items (id, code, is_group) values ('${folder}', ${code}, true), ('${clean}', null, true), ('${item}', 'b', false);`
+        const outcome = await planPromotion(p, { drift: insert("'a'") })
+        expect(outcome.status).toBe("refused")
+        expect(params(outcome, "plan.folder-values")).toEqual([
+          {
+            table: "app.items",
+            column: "code",
+            rows: 1,
+            keys: folder,
+            folder: "is_group",
+            detail: "promotion",
+            clear: "UPDATE app.items SET code = NULL WHERE is_group",
+            show: "SELECT id, code FROM app.items WHERE is_group",
+          },
+        ])
+        const artifact = planned(
+          await planPromotion(p, { drift: insert("null") })
+        )
+        // Сторож — у нових іменах: він іде після кроків наміру
+        expect(
+          artifact.steps
+            .flatMap((s) => s.folders ?? [])
+            .map((g) => [g.when, g.check.count, g.check.table, g.check.column])
+        ).toEqual([
+          ["before", "folderValues", { schema: "app", name: "item" }, "code"],
+          [
+            "before",
+            "folderValues",
+            { schema: "app", name: "item" },
+            "payload",
+          ],
+          ["after", "itemParent", { schema: "app", name: "item" }, "parent_id"],
         ])
       })
 

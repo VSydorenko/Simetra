@@ -6,7 +6,7 @@ import {
   renderAuthorTrigger,
 } from "./author-units"
 import type { QualifiedName } from "./contracts"
-import { hierarchyNames } from "./hierarchy-units"
+import { folderLinesNames, hierarchyNames } from "./hierarchy-units"
 import { bodyFormatNames } from "./body-format-units"
 import { languageStateNames } from "./language-state-units"
 import {
@@ -66,6 +66,7 @@ export type PlatformTriggerFamily =
   | "key"
   | "carriers"
   | "hierarchy"
+  | "folderLines"
   | "languageState"
   | "bodyFormat"
   | "effects"
@@ -122,6 +123,7 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
   const carriers = carrierTriggerNames(table)
   const carrierFns = carrierFunctionNames(table)
   const hierarchy = hierarchyNames(table)
+  const folderLines = folderLinesNames(table)
   const language = languageStateNames(table)
   const bodyFormat = bodyFormatNames(table)
   const numbering = numberingNames(table)
@@ -196,6 +198,9 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // кличуть одну функцію таблиці
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.insert),
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.update),
+    // Рядки ТЧ групи: операторний на вставку й рядковий на зміну власника
+    entry("folderLines", "mechanics", folderLines.fn, folderLines.insert),
+    entry("folderLines", "mechanics", folderLines.fn, folderLines.update),
     // Версія формату тіла: рядковий тригер зі своєю функцією таблиці
     entry("bodyFormat", "mechanics", bodyFormat.fn, bodyFormat.row),
     // Стан мови (Р-B2-4): рядковий тригер і запобіжник `TRUNCATE` кличуть одну

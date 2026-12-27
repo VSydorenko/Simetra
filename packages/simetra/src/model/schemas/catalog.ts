@@ -188,6 +188,20 @@ export const catalogSchema = z
         params: { rule: "numbering.exclusive" satisfies SchemaRule },
       })
     }
+    // Група має лише стандартні реквізити, а роль і членство вимагають
+    // значень, яких група не має: обов'язкових колонок ролі й користувача.
+    if (catalog.hierarchyType === "FoldersAndItems") {
+      for (const name of ["role", "membership"] as const) {
+        if (catalog[name] === undefined) continue
+        ctx.addIssue({
+          code: "custom",
+          message: `A catalog with folders cannot set ${name}`,
+          // Поле-конфлікт у шляху: діагностика бере його як `field`.
+          path: [name],
+          params: { rule: "catalog.folders-incompatible" satisfies SchemaRule },
+        })
+      }
+    }
     if (catalog.storage === undefined) return
     // Файл — рядок довідника, який пише лише тригер вкладення; роль, членство,
     // контейнер прав, предвизначені елементи й група ієрархії мають власну

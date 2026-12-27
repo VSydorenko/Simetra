@@ -88,7 +88,7 @@ export const heldMarkEnv = () =>
  * спостерігач замків знаходить команду.
  */
 export async function withRuntime<T>(
-  env: MarkEnv,
+  env: Pick<MarkEnv, "login" | "catalog">,
   fn: (runtime: CommandRuntime) => Promise<T>,
   options: Partial<Omit<CommandRuntimeOptions, "database" | "catalog">> & {
     name?: string
@@ -141,6 +141,8 @@ export async function plant(
       const row = Object.entries({
         id: ids[key],
         org_id: env.all.org,
+        // Рядки `Party` у деревах — групи: лише група буває батьком
+        ...(table === "party" ? { is_folder: true } : {}),
         ...values,
       }).map(([column, value]): [string, unknown] => [
         column,

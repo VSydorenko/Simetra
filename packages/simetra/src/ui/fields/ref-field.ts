@@ -22,6 +22,7 @@ import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Combobox, ComboboxList, ComboboxStatus } from "../primitives/combobox"
+import { neverEmpty } from "../folder"
 import type { FieldControl } from "../primitives/field"
 import { INPUT_REASONS, type InputReason } from "./input-refusal"
 import { useFoundByText } from "./found-by-text"
@@ -164,8 +165,8 @@ function RefPicker({
       return retry.current !== null || unanswered
     },
     onChoose: (next) => {
-      // Колонка NOT NULL порожнього не вміщає: вибір лишається.
-      if (next === null && attribute.notNull === true) return false
+      // Порожнього сервер не прийме: вибір лишається.
+      if (next === null && neverEmpty(attribute)) return false
       setTyped(null)
       chose.current = true
       onChange(next)

@@ -4,12 +4,13 @@ import {
   type PromotionRecord,
   type SqlParser,
 } from "simetra/compiler"
-import type { PhysicalTable } from "simetra/model"
+import type { CatalogModel, PhysicalTable } from "simetra/model"
 import {
   intentStep,
   lintSteps,
   renameIntent,
   tableKey,
+  withFreedColumns,
   withTempNames,
 } from "simetra/schema"
 
@@ -387,5 +388,68 @@ describe("withTempNames", () => {
     expect(more.tablesNewToOld).toBe(intent.tablesNewToOld)
     expect([...more.tempNames]).toEqual([[key, "pk"]])
     expect(intent.tempNames.size).toBe(0)
+  })
+})
+
+describe("withFreedColumns", () => {
+  // Під ключем і `IDENTITY` Postgres `DROP NOT NULL` відхиляє, доки двигун їх
+  // не зняв, а намір іде раніше
+  it("frees a written column only when the database can drop its NOT NULL", () => {
+    const names = ["plain", "keyed", "counted", "wanted", "unwritten"]
+    const r = record({
+      tables: [COUNTERPARTIES],
+      columns: names.map((name, i) =>
+        column("catalog_counterparties", `old_${name}`, name, i + 1)
+      ),
+      dataSteps: names
+        .filter((name) => name !== "unwritten")
+        .map((name) => ({
+          schema: "app",
+          table: "counterparties",
+          column: name,
+          expression: "NULL",
+        })) as unknown as PromotionRecord["dataSteps"],
+    })
+    const target = table("catalog_counterparties", names)
+    const desired = {
+      tables: [
+        {
+          ...target,
+          columns: target.columns.map((c) =>
+            c.name === "wanted" ? { ...c, notNull: true } : c
+          ),
+        },
+      ],
+    }
+    const live = {
+      tables: [
+        {
+          schema: "app",
+          name: "counterparties",
+          columns: names.map((name) => ({
+            name: `old_${name}`,
+            type: "text",
+            notNull: true,
+            ...(name === "counted" ? { identity: "always" } : {}),
+          })),
+          primaryKey: { name: "pk", columns: ["old_keyed"] },
+          uniques: [],
+          checks: [],
+          foreignKeys: [],
+          indexes: [],
+        },
+      ],
+    } as unknown as Pick<CatalogModel, "tables">
+    const intent = renameIntent(r, desired)
+    const added = withFreedColumns(intent, r, desired, live).steps.slice(
+      intent.steps.length
+    )
+    expect(added.map((s) => [s.sql, s.class, s.lockedTables])).toEqual([
+      [
+        "ALTER TABLE app.catalog_counterparties ALTER COLUMN plain DROP NOT NULL",
+        "relaxation",
+        [{ schema: "app", name: "counterparties" }],
+      ],
+    ])
   })
 })

@@ -738,6 +738,56 @@ describe("mapDatabaseError", () => {
     expect(map({ code: "P0001", message, ...fields })).toEqual(internal)
   })
 
+  // Правила групи: `TABLE` і `COLUMN` дають реквізит, а рядки групи — ТЧ.
+  it.each([
+    ["folder.fixed", "sample", "code_col", { path: "code", object: ref }],
+    ["folder.parent", "sample", "id", { path: "ref", object: ref }],
+    [
+      "folder.attribute",
+      "sample",
+      "subject_type",
+      { path: "subject", object: ref },
+    ],
+    [
+      "folder.lines",
+      "sample_lines",
+      "parent_id",
+      { path: "lines", object: ref },
+    ],
+    // SQL застосунку може кинути ту саму пару з чужим місцем
+    ["folder.lines", "sample", "code_col", {}],
+    ["folder.fixed", "nowhere", "code_col", {}],
+    ["folder.attribute", "sample", "secret", {}],
+  ])("%s of %s.%s is command.invalid with %o", (message, table, column, at) => {
+    const expected = {
+      code: "command.invalid",
+      reason: message,
+      ...at,
+      ...("path" in at ? { pathKind: "attribute" } : {}),
+    }
+    const fields = { code: "P0001", message, table, column, detail: "secret" }
+    expect(map(fields)).toEqual(expected)
+    expect(map({ ...fields, code: "22023" })).toEqual(internal)
+  })
+
+  it("a required attribute of an item is the refusal of an empty NOT NULL column", () => {
+    expect(
+      map({
+        code: "23502",
+        message: "folder.item-required",
+        table: "sample",
+        column: "code_col",
+      })
+    ).toEqual({
+      code: "command.constraint",
+      kind: "notNull",
+      attributes: ["code"],
+      path: "code",
+      pathKind: "attribute",
+      object: ref,
+    })
+  })
+
   // Читання для контролю залишку й функції ключів принципала відмовляють поза
   // `READ COMMITTED`: вада платформи (як `hierarchy.isolation`), а не відмова
   // користувача.

@@ -10,6 +10,7 @@ import { executeGrants } from "../sql/execute-grants"
 import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import {
   TICKET_CHECKLIST_TABLE,
+  TICKET_FILE,
   TICKET_TABLE,
   commandCoreLayer,
   compileRights,
@@ -50,16 +51,33 @@ const triggersOf = (model: CompiledModel, table: string) =>
 
 const lock = `pg_advisory_xact_lock(${HIERARCHY_LOCK_SPACE}, 'public.ticket'::regclass::oid::int)`
 
-const body = (parent: string, key: string, table: string) => {
+const refuse = (message: string, table: string, column: string) =>
+  `RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = '${message}', SCHEMA = 'public', TABLE = '${table}', COLUMN = '${column}';`
+
+const body = (parent: string, key: string, table: string, folder?: string) => {
   const invalid = `RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'command.invalid', DETAIL = '${parent}';`
   return [
     "BEGIN",
+    ...(folder === undefined
+      ? []
+      : [
+          `  IF TG_OP = 'UPDATE' AND NEW.${folder} IS DISTINCT FROM OLD.${folder} THEN`,
+          `    ${refuse("folder.fixed", table, folder)}`,
+          "  END IF;",
+        ]),
     "  IF current_setting('transaction_isolation') <> 'read committed' THEN",
     "    RAISE EXCEPTION USING ERRCODE = '0A000', MESSAGE = 'hierarchy.isolation';",
     "  END IF;",
     `  IF NEW.${parent} = NEW.${key} THEN`,
     `    ${invalid}`,
     "  END IF;",
+    ...(folder === undefined
+      ? []
+      : [
+          `  IF EXISTS (SELECT 1 FROM public.${table} p WHERE p.${key} = NEW.${parent} AND NOT p.${folder}) THEN`,
+          `    ${refuse("folder.parent", table, parent)}`,
+          "  END IF;",
+        ]),
     `  PERFORM pg_advisory_xact_lock(${HIERARCHY_LOCK_SPACE}, 'public.${table}'::regclass::oid::int);`,
     `  IF EXISTS (WITH RECURSIVE up(node) AS (SELECT p.${parent} FROM public.${table} p WHERE p.${key} = NEW.${parent} UNION ALL SELECT p.${parent} FROM public.${table} p JOIN up ON p.${key} = up.node) CYCLE node SET looped USING trail SELECT 1 FROM up WHERE up.node = NEW.${key}) THEN`,
     `    ${invalid}`,
@@ -70,7 +88,7 @@ const body = (parent: string, key: string, table: string) => {
 }
 
 describe("buildHierarchyUnits", () => {
-  it("checks isolation first, then self-reference, lock and the ancestors of the new parent", () => {
+  it("judges the folder flag first, then isolation, self-reference, the parent, lock and the ancestors", () => {
     const fn = domain.sqlUnits.find(
       (u) => u.identity === "function:public.ticket_simetra_hierarchy()"
     )!
@@ -78,7 +96,7 @@ describe("buildHierarchyUnits", () => {
       bodyShape(
         expectedFunction(
           "public.ticket_simetra_hierarchy",
-          body("parent_id", "id", TICKET_TABLE)
+          body("parent_id", "id", TICKET_TABLE, "is_folder")
         )
       )
     )
@@ -127,13 +145,13 @@ describe("buildHierarchyUnits", () => {
     ).toEqual(executeGrants("public.ticket_simetra_hierarchy()", []).sort())
   })
 
-  it("AFTER INSERT with a parent and AFTER UPDATE of the parent value, without OF", () => {
+  it("AFTER INSERT with a parent and AFTER UPDATE of the parent or the folder flag, without OF", () => {
     expect(triggersOf(domain, TICKET_TABLE)).toEqual([
       tree(
         "CREATE TRIGGER ticket_simetra_hierarchy AFTER INSERT ON public.ticket FOR EACH ROW WHEN (NEW.parent_id IS NOT NULL) EXECUTE FUNCTION public.ticket_simetra_hierarchy();"
       ),
       tree(
-        "CREATE TRIGGER ticket_simetra_hierarchy_update AFTER UPDATE ON public.ticket FOR EACH ROW WHEN (NEW.parent_id IS DISTINCT FROM OLD.parent_id) EXECUTE FUNCTION public.ticket_simetra_hierarchy();"
+        "CREATE TRIGGER ticket_simetra_hierarchy_update AFTER UPDATE ON public.ticket FOR EACH ROW WHEN (NEW.parent_id IS DISTINCT FROM OLD.parent_id OR NEW.is_folder IS DISTINCT FROM OLD.is_folder) EXECUTE FUNCTION public.ticket_simetra_hierarchy();"
       ),
     ])
   })
@@ -231,6 +249,80 @@ describe("buildHierarchyUnits", () => {
         )
       )
     )
-    expect(triggersOf(model, "folder")).toHaveLength(2)
+    // Без груп — жодного слова про них: `ItemsOnly` лишається як був
+    expect(triggersOf(model, "folder")).toEqual([
+      tree(
+        "CREATE TRIGGER folder_simetra_hierarchy AFTER INSERT ON public.folder FOR EACH ROW WHEN (NEW.parent_id IS NOT NULL) EXECUTE FUNCTION public.folder_simetra_hierarchy();"
+      ),
+      tree(
+        "CREATE TRIGGER folder_simetra_hierarchy_update AFTER UPDATE ON public.folder FOR EACH ROW WHEN (NEW.parent_id IS DISTINCT FROM OLD.parent_id) EXECUTE FUNCTION public.folder_simetra_hierarchy();"
+      ),
+    ])
+  })
+})
+
+describe("the lines of a folder", () => {
+  const SECTION = TICKET_CHECKLIST_TABLE
+  const FN = `${SECTION}_simetra_folder_lines`
+  const units = (model: CompiledModel) =>
+    model.sqlUnits.filter((u) => u.identity.includes("_simetra_folder_lines"))
+
+  it("one statement trigger on insert and a row trigger on a change of the owner", () => {
+    expect(
+      units(domain)
+        .filter((u) => u.class === "trigger")
+        .map((u) => u.tree)
+    ).toEqual([
+      tree(
+        `CREATE TRIGGER ${FN} AFTER INSERT ON public.${SECTION} REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.${FN}();`
+      ),
+      tree(
+        `CREATE TRIGGER ${FN}_update AFTER UPDATE ON public.${SECTION} FOR EACH ROW WHEN (NEW.parent_id IS DISTINCT FROM OLD.parent_id) EXECUTE FUNCTION public.${FN}();`
+      ),
+    ])
+  })
+
+  it("the function reads the owner by its key and names the section, executable by nobody", () => {
+    const fn = units(domain).find((u) => u.class === "function")!
+    const flag = (id: string) =>
+      `(SELECT o.is_folder FROM public.${TICKET_TABLE} o WHERE o.id = ${id})`
+    const error = refuse("folder.lines", SECTION, "parent_id")
+    expect(bodyShape(fn.sql)).toEqual(
+      bodyShape(
+        expectedFunction(
+          `public.${FN}`,
+          [
+            "BEGIN",
+            "  IF TG_OP = 'INSERT' THEN",
+            `    IF EXISTS (SELECT 1 FROM (SELECT DISTINCT n.parent_id AS id FROM new_rows n) d WHERE ${flag("d.id")}) THEN`,
+            `      ${error}`,
+            "    END IF;",
+            `  ELSIF ${flag("NEW.parent_id")} THEN`,
+            `    ${error}`,
+            "  END IF;",
+            "  RETURN NULL;",
+            "END",
+          ].join("\n")
+        )
+      )
+    )
+    expect(fn.requires).toEqual([
+      { type: "table", schema: "public", name: SECTION },
+      { type: "table", schema: "public", name: TICKET_TABLE },
+    ])
+    expect(
+      units(domain)
+        .filter((u) => u.class === "grant")
+        .map((u) => u.sql)
+        .sort()
+    ).toEqual(executeGrants(`public.${FN}()`, []).sort())
+  })
+
+  it("are free in a catalog without folders", async () => {
+    const layer = commandCoreLayer()
+    layer[TICKET_FILE]!.hierarchyType = "ItemsOnly"
+    const { model } = await compileRights(policyDomain(writeRoles(), layer))
+    expect(triggersOf(model!, TICKET_TABLE)).toHaveLength(2)
+    expect(units(model!)).toEqual([])
   })
 })

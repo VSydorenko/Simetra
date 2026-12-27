@@ -109,6 +109,19 @@ export interface PlanStep {
    * імена кроку.
    */
   notNull?: NotNullCheck[]
+  /**
+   * Правило групи довідника, яке ставить крок: порушення, що з'явилися після
+   * плану чи яких план порахувати не міг, раннер рахує перед кроком
+   * (`before`) — або після нього (`after`), коли правило тримає тригер, що
+   * наявних рядків не судить. Імена — імена кроку.
+   */
+  folders?: FolderGuard[]
+}
+
+/** Перевірка правила групи й місце, де її виконує раннер. */
+export interface FolderGuard {
+  when: "before" | "after"
+  check: FolderCheck
 }
 
 /**
@@ -126,6 +139,114 @@ export type NotNullCheck = {
   table: { schema: string; name: string }
   column: string
 } & NotNullCount
+
+interface TableName {
+  schema: string
+  name: string
+}
+
+/** Колонка рядка, над яким обчислюють вираз `CHECK` групи. */
+export interface FolderColumn {
+  /** Ім'я, яке читає вираз. */
+  name: string
+  /** Колонка таблиці; немає — її ще не додано, і значення дає `value`. */
+  from?: string
+  /** SQL значення, яке план дасть рядкові без нього. */
+  value?: string
+}
+
+/**
+ * Що порушує правило групи довідника (рядок у групі чи в елемента):
+ * `folderValues` — власний реквізит групи має значення; `itemEmpty` —
+ * обов'язковий реквізит елемента порожній; `itemParent` — батько — елемент;
+ * `folderLines` — рядок ТЧ належить групі. `key` — колонка, чиї значення
+ * називає відмова; `folder` — «це група», і її немає, доки груп у базі ще
+ * не було.
+ */
+export type FolderCheck = {
+  table: TableName
+  /** Реквізит, як його називає відмова: колонки пари — через кому. */
+  column: string
+  key: string
+} & (
+  | {
+      count: "folderValues" | "itemEmpty"
+      columns: FolderColumn[]
+      where: string
+    }
+  | {
+      count: "itemParent" | "folderLines"
+      owner: { table: TableName; key: string; folder?: string }
+    }
+)
+
+/**
+ * Рядки, які пише заповнення довідника з групами: `itemNulls` — елементи без
+ * значення, `folders` — групи. `folder` немає, доки груп у базі ще не було.
+ */
+export interface FolderFillCount {
+  table: TableName
+  column: string
+  count: "itemNulls" | "folders"
+  folder?: string
+}
+
+/** Скільки ключів рядків називає відмова. */
+export const FOLDER_KEY_LIMIT = 5
+
+const relation = (t: TableName): string =>
+  `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`
+
+/** Рядки `t`, які порушують правило батька чи рядків ТЧ. */
+const folderStructureFrom = (
+  c: Extract<FolderCheck, { owner: unknown }>
+): string => {
+  const { owner } = c
+  const folder =
+    owner.folder === undefined ? "false" : `o.${quoteIdent(owner.folder)}`
+  return `FROM ${relation(c.table)} AS t JOIN ${relation(owner.table)} AS o ON o.${quoteIdent(owner.key)} = t.${quoteIdent(c.column)} WHERE ${c.count === "itemParent" ? `NOT ${folder}` : folder}`
+}
+
+/** Запит, яким людина побачить усі рядки з відмови, а не лише перші ключі. */
+export const folderStructureRows = (
+  c: Extract<FolderCheck, { owner: unknown }>
+): string => `SELECT t.* ${folderStructureFrom(c)}`
+
+/**
+ * Підрахунок порушень правила групи: кількість `n` і ключі перших рядків
+ * `keys`. Вираз `CHECK` читає рядок з уже поставленими значеннями плану, тож
+ * рахується рівно те, на чому впав би `ADD CONSTRAINT`.
+ */
+export function folderCheckSql(c: FolderCheck): string {
+  let rows: string
+  if ("columns" in c) {
+    const columns = c.columns.map(({ name, from, value }) => {
+      const source = from === undefined ? undefined : quoteIdent(from)
+      const expression =
+        source === undefined
+          ? (value ?? "NULL")
+          : value === undefined
+            ? source
+            : `CASE WHEN ${nullDatum(source)} THEN ${value} ELSE ${source} END`
+      return `${expression} AS ${quoteIdent(name)}`
+    })
+    rows = `SELECT r.simetra_key FROM (SELECT ${[
+      `${quoteIdent(c.key)}::pg_catalog.text AS simetra_key`,
+      ...columns,
+    ].join(", ")} FROM ${relation(c.table)}) AS r WHERE ${c.where}`
+  } else {
+    rows = `SELECT t.${quoteIdent(c.key)}::pg_catalog.text AS simetra_key ${folderStructureFrom(c)}`
+  }
+  return `WITH violations AS (${rows}) SELECT (SELECT pg_catalog.count(*) FROM violations) AS n, ARRAY(SELECT DISTINCT simetra_key FROM violations ORDER BY simetra_key LIMIT ${FOLDER_KEY_LIMIT}) AS keys`
+}
+
+/** Умова рядків, які пише заповнення довідника з групами. */
+export const folderFillWhere = (c: Omit<FolderFillCount, "table">): string => {
+  const folder = c.folder === undefined ? "false" : quoteIdent(c.folder)
+  return c.count === "folders"
+    ? folder
+    : `NOT ${folder} AND ${nullDatum(quoteIdent(c.column))}`
+}
 
 /**
  * Умова `WHERE` рядків, які порушать `NOT NULL` (`undefined` — кожен рядок).
@@ -163,6 +284,13 @@ export interface BackfillFacts {
    * цього переліку; живий тригер поза ним — відмова.
    */
   triggers: DataTable["triggers"]
+  /**
+   * Довідник з групами: `items` — default дістають лише елементи; `folders` —
+   * колонку щойно додав сам план, і її default у груп знімається. Наявного
+   * значення групи план не стирає: для нього — відмова. `uncounted` — ознаку
+   * групи дає крок даних промоції, тож план груп не рахував.
+   */
+  folder?: { column: string; rows: "items" | "folders"; uncounted?: true }
 }
 
 /** Синтетична дія заповнення серед дій двигуна (`backfillAction`). */
@@ -747,7 +875,9 @@ export const stepId = (index: number): string => `s${index + 1}`
 
 /**
  * Крок наміру платформи (спека промоції §8): лише перейменування й
- * інші зміни каталогу без даних, тож клас і блокування сталі. Таблиці —
+ * інші зміни каталогу без даних, тож клас і блокування сталі. Виняток —
+ * `DROP NOT NULL` перед кроком даних (`withFreedColumns`): його клас
+ * `relaxation`, як у дії двигуна, бо він просить дозвіл. Таблиці —
  * у старих іменах: раннер блокує їх до першого кроку, коли нових імен ще
  * немає.
  */
@@ -870,14 +1000,25 @@ export const nullDatum = (column: string): string =>
 /**
  * Синтетична дія заповнення (платформна спека §6.6): `DEFAULT` бере default
  * колонки на момент кроку, тож текст виразу не копіюється, а умова
- * `nullDatum` не торкається наявних значень. Замок — `ACCESS EXCLUSIVE`: наступний
+ * `nullDatum` не торкається наявних значень. У довіднику з групами default
+ * дістають лише елементи, а колонку, яку щойно додав план, групи втрачають
+ * (`BackfillFacts.folder`). Замок — `ACCESS EXCLUSIVE`: наступний
  * `SET NOT NULL` однаково бере його на цій таблиці.
  */
 export function backfillAction(facts: BackfillFacts): BackfillAction {
   const table = `${quoteIdent(facts.table.schema)}.${quoteIdent(facts.table.name)}`
   const column = quoteIdent(facts.column)
+  const { folder } = facts
+  const rows =
+    folder === undefined
+      ? nullDatum(column)
+      : folderFillWhere({
+          column: facts.column,
+          count: folder.rows === "folders" ? "folders" : "itemNulls",
+          folder: folder.column,
+        })
   return {
-    sql: `UPDATE ${table} SET ${column} = DEFAULT WHERE ${nullDatum(column)}`,
+    sql: `UPDATE ${table} SET ${column} = ${folder?.rows === "folders" ? "NULL" : "DEFAULT"} WHERE ${rows}`,
     verb: "alter",
     produces: [],
     consumes: [],

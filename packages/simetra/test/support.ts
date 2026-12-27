@@ -66,6 +66,7 @@ export {
   ticketMoveToHandler,
   ticketParentHandler,
   ticketNoticeHandler,
+  ticketTree,
   withSql,
   type HandlerFixture,
   promotableTaskNote,

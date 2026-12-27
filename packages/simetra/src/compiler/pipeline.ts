@@ -96,7 +96,13 @@ import {
   rightsCatalogTables,
 } from "./rights/system-catalogs"
 import { checkLinks } from "./stages/links"
-import { buildModel, enumTypeOf, kindLabelOf, rowTypesOf } from "./stages/model"
+import {
+  buildModel,
+  enumTypeOf,
+  folderColumnOf,
+  kindLabelOf,
+  rowTypesOf,
+} from "./stages/model"
 import { ownerGraphOf } from "./stages/owner-closure"
 import {
   buildMovementFunctions,
@@ -109,6 +115,7 @@ import { buildCatalogCommandUnits } from "./catalog-command/units"
 import { buildSignalUnits } from "./signal/units"
 import { buildStorageUnits } from "./platform/storage"
 import { buildRightsSignalUnits } from "./rights/signal-triggers"
+import { folderContracts } from "./folders"
 import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildBodyFormatUnits } from "./body-format-units"
 import { buildLanguageStateUnits } from "./language-state-units"
@@ -258,6 +265,9 @@ export async function runStages(
   // шлях до вкладення правил і далі, тож порожнє id сюди не доходить.
   const idByFile = new Map(stage1.objects.map((o) => [o.file, o.id ?? ""]))
   const ownerId = (ownerFile: string) => idByFile.get(ownerFile) ?? ""
+  const folderByFile = new Map(
+    stage1.objects.map((o) => [o.file, folderColumnOf(o)])
+  )
   // Правило рядка модуля виду — CHECK таблиці у знімку, а не одиниця: його
   // вкладено до стадії 4, тож цілісність, залежності, рендер і хеш бачать одну
   // правду про таблицю. Правило поза модулем виду вже назване нижче.
@@ -270,7 +280,8 @@ export async function runStages(
           sql.rowRules.filter(
             (r) => r.ownerFile !== undefined && owners.has(r.ownerFile)
           ),
-          (ownerFile) => idByFile.get(ownerFile)
+          (ownerFile) => idByFile.get(ownerFile),
+          (ownerFile) => folderByFile.get(ownerFile)
         )
   // Таблиці видів — зі знімка стадії 3. Без неї компіляцію вже зупиняють
   // помилки вище за течією, тож порожній знімок лише для судження запису
@@ -1173,8 +1184,15 @@ export async function runStages(
   // (`docs/architecture/write-core.md` «Ієрархія»). Контракти ядра — рівно той
   // набір, з якого генерується SQL: без функцій прав ядра немає, тож і каталог
   // рантайму не обіцяє жодної команди.
+  const folders = folderContracts(
+    stage1.objects,
+    physical,
+    stage3.elementChecks,
+    stage1.project.naming.attributeCase
+  )
   const catalogCommands = rightsFunctions
     ? catalogCommandContracts({
+        folders,
         access,
         rights,
         physical,
@@ -1553,6 +1571,7 @@ export async function runStages(
     physical,
     sqlUnits,
     catalogCommands,
+    folders,
     numberings,
     checkColumns: [...stage3.checkColumns, ...embedded.checkColumns],
     copyColumns: new Map(

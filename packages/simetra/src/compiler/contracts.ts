@@ -43,7 +43,12 @@ import {
   membershipFunctionNames,
   membershipsOf,
 } from "./membership-functions"
-import { hierarchyNames, hierarchyTables } from "./hierarchy-units"
+import {
+  folderLinesNames,
+  folderSections,
+  hierarchyNames,
+  hierarchyTables,
+} from "./hierarchy-units"
 import { balanceCheckName, postedTables, postingNames } from "./posting-names"
 import {
   baseType,
@@ -1292,7 +1297,11 @@ export function derivedFunctions(
   }
   // Функції ієрархії (`docs/architecture/write-core.md` «Ієрархія») —
   // згенеровані одиниці з іменами від таблиць, як функції носіїв.
-  for (const { table } of hierarchyTables(physical, objects, attributeCase)) {
+  for (const { table, folder } of hierarchyTables(
+    physical,
+    objects,
+    attributeCase
+  )) {
     const object = byId.get(table.origin.objectId)
     if (object === undefined) continue
     add(
@@ -1300,6 +1309,13 @@ export function derivedFunctions(
       hierarchyNames(table).fn,
       `hierarchy check of ${table.schema}.${table.name}`
     )
+    if (folder === undefined) continue
+    for (const { table: section } of folderSections(physical, table))
+      add(
+        object,
+        folderLinesNames(section).fn,
+        `folder lines check of ${section.schema}.${section.name}`
+      )
   }
   // Функція стану мови (Р-B2-4) — згенерована одиниця з іменем від таблиці,
   // як функція ієрархії.

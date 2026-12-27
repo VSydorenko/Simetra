@@ -1,8 +1,10 @@
 import type { Node } from "libpg-query"
 import {
+  folderCheckName,
   platformTriggers,
   unitIdentity,
   withoutLocations,
+  type FolderContract,
   type SqlParser,
 } from "simetra/compiler"
 import {
@@ -29,9 +31,15 @@ import { withoutRowTextCasts } from "./promotion/replacements"
 import { BACKFILL_SETTINGS, withLocalSettings } from "./settings"
 import {
   backfillAction,
+  folderCheckSql,
+  folderFillWhere,
   notNullColumns,
   notNullViolation,
   nullDatum,
+  folderStructureRows,
+  type FolderCheck,
+  type FolderColumn,
+  type FolderFillCount,
   type NotNullCheck,
   type NotNullColumn,
   type NotNullCount,
@@ -43,10 +51,19 @@ import { stringsOf } from "./type-guard"
 
 /**
  * Що план рахує на цілі перед кроком, що робить колонку `NOT NULL`
- * (платформна спека §6.2 п. 4, §6.6), — `NotNullCount`. Імена — ті, в яких
- * діють дії двигуна.
+ * (платформна спека §6.2 п. 4, §6.6), — `NotNullCount` — чи ставить правило
+ * групи довідника. Імена — ті, в яких діють дії двигуна.
  */
-export type BackfillTarget = NotNullCheck
+export type BackfillTarget = NotNullCheck | FolderFillCount | FolderCheck
+
+const isFolderCheck = (t: BackfillTarget): t is FolderCheck =>
+  t.count === "folderValues" ||
+  t.count === "itemEmpty" ||
+  t.count === "itemParent" ||
+  t.count === "folderLines"
+
+const isFolderFill = (t: BackfillTarget): t is FolderFillCount =>
+  t.count === "itemNulls" || t.count === "folders"
 
 /** Що план знає до підрахунку. */
 export interface BackfillInput {
@@ -60,6 +77,8 @@ export interface BackfillInput {
   physical: PhysicalSnapshot
   /** Об'єкти моделі: вид таблиці — за `origin.objectId`. */
   objects: readonly { id: string; kind: MetadataKind }[]
+  /** Довідники з групами бажаної моделі (`CompiledModel.folders`). */
+  folders: readonly FolderContract[]
   /**
    * Промоція цього плану: `tables` — `tableKey` таблиць одиниці,
    * `dataColumns` — `columnKey` колонок, які пишуть її кроки даних.
@@ -100,7 +119,7 @@ interface Site {
   /** Позиція дії з `NOT NULL` у списку двигуна. */
   index: number
   table: CatalogTable
-  target: BackfillTarget
+  target: NotNullCheck
 }
 
 /**
@@ -186,7 +205,453 @@ function generatedOf(
 
 /** Що план має порахувати на цілі до `planBackfills`. */
 export function backfillTargets(p: BackfillInput): BackfillTarget[] {
-  return notNullSites(p).map((s) => s.target)
+  return [
+    ...notNullSites(p).map((s) => s.target),
+    ...folderSites(p).flatMap((s) => [
+      ...s.fills,
+      ...s.clears,
+      ...s.checks.map((c) => c.check),
+    ]),
+    ...folderStructureTargets(p),
+  ]
+}
+
+/** Один `CHECK` власного реквізиту довідника з групами на наявній таблиці. */
+interface FolderSite {
+  table: CatalogTable
+  /** Ім'я обмеження: за ним — дія, перед якою стоять кроки. */
+  constraint: string
+  /** Порожні обов'язкові в елементів, які заповнить default. */
+  fills: FolderFillCount[]
+  /** Групи, яким default щойно доданої колонки не належить. */
+  clears: FolderFillCount[]
+  /**
+   * Ті самі колонки, коли ознаку групи дає крок даних промоції: на плані її
+   * ще немає, тож групи не рахуються, а крок ставиться завжди.
+   */
+  uncounted: string[]
+  checks: { check: FolderCheck; detail: FolderDetail }[]
+}
+
+/** Чому порушення є: від цього залежать кроки, які називає відмова. */
+type FolderDetail =
+  "notNull" | "nullable" | "added" | "promotion" | "promotionNotNull"
+
+const producesConstraint = (
+  action: Pick<EngineAction, "produced">,
+  table: { schema: string; name: string },
+  name: string
+): boolean =>
+  action.produced.some(
+    (r) =>
+      r.kind === "constraint" &&
+      r.schema === table.schema &&
+      r.table === table.name &&
+      r.name === name
+  )
+
+/** Чи дія додає колонку разом зі значенням для наявних рядків. */
+const addsFilled = (
+  stmts: readonly Node[],
+  table: { schema: string; name: string },
+  column: string
+): boolean =>
+  stmts.some((stmt) =>
+    (alterOf(stmt, table) ?? []).some((node) => {
+      if (!("AlterTableCmd" in node)) return false
+      const { subtype, def } = node.AlterTableCmd
+      return (
+        subtype === "AT_AddColumn" &&
+        def !== undefined &&
+        "ColumnDef" in def &&
+        def.ColumnDef.colname === column &&
+        (def.ColumnDef.raw_default !== undefined ||
+          (def.ColumnDef.constraints ?? []).some(
+            (c) =>
+              "Constraint" in c && c.Constraint.contype === "CONSTR_DEFAULT"
+          ))
+      )
+    })
+  )
+
+/**
+ * Кожна дія, що ставить `CHECK` групи на наявну таблицю: що заповнити, що
+ * зняти й що порахувати. Рядок рахується таким, яким його побачить
+ * обмеження: порожнє значення елемента — уже з default, нова колонка — зі
+ * своїм. Чого вихідний стан не показує — значення, яке запише крок даних
+ * промоції, рядок із самих пробілів у колонці, чий тип план змінює, — план не
+ * рахує: це робить сторож перед кроком (`withNotNullChecks`).
+ */
+function folderSites(p: BackfillInput): FolderSite[] {
+  const created = createdByPlan(p.actions)
+  return p.folders.flatMap((contract) => {
+    const { table: at, folder } = contract
+    const source = findTable(p.source, at.schema, at.name)
+    if (
+      source === undefined ||
+      created.tables.has(tableKey(at.schema, at.name))
+    )
+      return []
+    const liveOf = (name: string) =>
+      created.columns.has(columnKey(at.schema, at.name, name))
+        ? undefined
+        : source.columns.find((c) => c.name === name)
+    const written = (name: string) =>
+      p.promotion?.dataColumns.has(columnKey(at.schema, at.name, name)) === true
+    const wanted = findTable(p.desired, at.schema, at.name)
+    const promoted =
+      p.promotion?.tables.has(tableKey(at.schema, at.name)) === true
+    const liveFolder = liveOf(folder)?.name
+    return contract.attributes.flatMap((attribute): FolderSite[] => {
+      const placed = (check: string | undefined): check is string =>
+        check !== undefined &&
+        p.actions.some((a) => producesConstraint(a, at, check))
+      const { check: folderRule, requiredCheck } = attribute
+      const columns = attribute.columns.map((name) => ({
+        name,
+        live: liveOf(name),
+        desired: wanted?.columns.find((c) => c.name === name),
+        // Нова колонка, чий default дістають і наявні рядки
+        filled:
+          liveOf(name) === undefined &&
+          p.actions.some((a) => addsFilled(statements(a, p.parse), at, name)),
+      }))
+      const isNew = columns.every((c) => c.live === undefined)
+      const countable =
+        !written(folder) &&
+        columns.every(({ name, live }) => live === undefined || !written(name))
+      // Порожнє видно за будь-якого типу, а вираз обмеження — лише за бажаного
+      const sameType = columns.every(
+        ({ live, desired }) => live === undefined || live.type === desired?.type
+      )
+      const folderColumn: FolderColumn =
+        liveFolder === undefined
+          ? { name: folder, value: "false" }
+          : { name: folder, from: liveFolder }
+      const typed = (value: string, type: string | undefined) =>
+        type === undefined ? value : `(${value})::${type}`
+      const sites: FolderSite[] = []
+      if (placed(folderRule)) {
+        const uncounted = columns.flatMap(({ name, filled }) =>
+          filled && written(folder) ? [name] : []
+        )
+        const clears = columns.flatMap(({ name, filled }) =>
+          filled && liveFolder !== undefined && !written(folder)
+            ? [
+                {
+                  table: at,
+                  column: name,
+                  count: "folders" as const,
+                  folder: liveFolder,
+                },
+              ]
+            : []
+        )
+        const checks: FolderSite["checks"] = []
+        if (countable && liveFolder !== undefined && !isNew)
+          checks.push({
+            check: folderCheck("folderValues", contract, attribute, {
+              columns: [
+                folderColumn,
+                ...columns.map(({ name, live, desired }): FolderColumn =>
+                  live === undefined
+                    ? // Default нової колонки групи втрачають до обмеження
+                      { name, value: typed("NULL", desired?.type) }
+                    : { name, from: name }
+                ),
+              ],
+              expression: checkExpression(wanted, folderRule),
+            }),
+            detail: columns.some((c) => c.live?.notNull === true)
+              ? promoted
+                ? "promotionNotNull"
+                : "notNull"
+              : promoted
+                ? "promotion"
+                : "nullable",
+          })
+        sites.push({
+          table: source,
+          constraint: folderRule,
+          fills: [],
+          clears,
+          uncounted,
+          checks,
+        })
+      }
+      if (placed(requiredCheck)) {
+        // Прийняту таблицю звіряє доказ збереження, тож план її не заповнює
+        const fills = columns.flatMap(({ name, live, desired }) =>
+          !promoted && live !== undefined && fillable(desired)
+            ? [
+                {
+                  table: at,
+                  column: name,
+                  count: "itemNulls" as const,
+                  folder: liveFolder,
+                },
+              ]
+            : []
+        )
+        const filledHere = (name: string) =>
+          fills.some((f) => f.column === name)
+        const judged = sameType
+          ? columns
+          : columns.filter((c) => !c.filled && !filledHere(c.name))
+        const checks: FolderSite["checks"] = []
+        if (countable && judged.length > 0)
+          checks.push({
+            check: folderCheck("itemEmpty", contract, attribute, {
+              columns: [
+                folderColumn,
+                ...judged.map(
+                  ({ name, live, desired, filled }): FolderColumn => {
+                    if (live === undefined)
+                      return {
+                        name,
+                        value: typed(
+                          (filled ? desired?.default : undefined) ?? "NULL",
+                          desired?.type
+                        ),
+                      }
+                    return filledHere(name)
+                      ? {
+                          name,
+                          from: name,
+                          value: typed(desired!.default!, desired!.type),
+                        }
+                      : { name, from: name }
+                  }
+                ),
+              ],
+              expression: sameType
+                ? checkExpression(wanted, requiredCheck)
+                : judged
+                    .map((c) => `${quoteIdent(c.name)} IS NOT NULL`)
+                    .join(" AND "),
+            }),
+            detail: promoted ? "promotion" : isNew ? "added" : "nullable",
+          })
+        sites.push({
+          table: source,
+          constraint: requiredCheck,
+          fills,
+          clears: [],
+          uncounted: [],
+          checks,
+        })
+      }
+      return sites
+    })
+  })
+}
+
+/**
+ * Чи план знімає з колонки правило групи: довідник перестає мати групи. Доти
+ * воно діє на базі, тож заповнити колонку в групах наперед не можна.
+ */
+const dropsFolderRule = (
+  p: BackfillInput,
+  table: CatalogTable,
+  column: string
+): boolean =>
+  table.checks.some(
+    (check) =>
+      table.columns.some(
+        (c) => folderCheckName(table.name, c.name) === check.name
+      ) &&
+      mentions(check.expression, column, p.parse) &&
+      p.actions.some((a) =>
+        a.destroyed.some(
+          (r) =>
+            r.kind === "constraint" &&
+            r.schema === table.schema &&
+            r.table === table.name &&
+            r.name === check.name
+        )
+      )
+  )
+
+/** Чи колонка має default, яким план заповнює порожнє. */
+const fillable = (
+  column: CatalogColumn | undefined
+): column is CatalogColumn & { default: string } =>
+  column?.default !== undefined &&
+  column.generated === undefined &&
+  column.identity === undefined
+
+/** Вираз обмеження бажаного стану; немає — дефект конвеєра. */
+function checkExpression(
+  table: CatalogTable | undefined,
+  name: string
+): string {
+  const expression = table?.checks.find((c) => c.name === name)?.expression
+  if (expression === undefined)
+    throw new Error(`no desired expression for check ${name}`)
+  return expression
+}
+
+/** Порушення `CHECK` реквізиту в груп чи в елементів. */
+const folderCheck = (
+  count: "folderValues" | "itemEmpty",
+  contract: FolderContract,
+  attribute: FolderContract["attributes"][number],
+  row: { columns: FolderColumn[]; expression: string }
+): FolderCheck => ({
+  table: contract.table,
+  column: attribute.columns.join(", "),
+  key: contract.key,
+  count,
+  columns: row.columns,
+  where: `${count === "itemEmpty" ? "NOT " : ""}${quoteIdent(contract.folder)} AND (${row.expression}) IS FALSE`,
+})
+
+/** Правило, яке тримає тригер, і порушення, яких він у наявних рядків не судить. */
+interface FolderStructure {
+  check: FolderCheck
+  /** Таблиця й імена запобіжника: за ними — крок, що його ставить. */
+  table: { schema: string; name: string }
+  guard: FolderContract["guard"]
+}
+
+/**
+ * Правила, які тримають тригери: батько — елемент, рядок ТЧ належить групі.
+ * `has` — чи є колонка в стані, над яким рахують: жива ціль до плану чи
+ * бажаний каталог після кроку. Чого в ньому немає, те порушень не має; без
+ * колонки «це група» кожен батько — елемент.
+ */
+function folderStructure(
+  contract: FolderContract,
+  has: (table: { schema: string; name: string }, column: string) => boolean
+): FolderStructure[] {
+  const { table, key, parent, guard } = contract
+  const folder = has(table, contract.folder) ? contract.folder : undefined
+  const owner = { table, key, ...(folder === undefined ? {} : { folder }) }
+  return [
+    ...(has(table, parent)
+      ? [
+          {
+            table,
+            guard,
+            check: {
+              table,
+              column: parent,
+              key,
+              count: "itemParent" as const,
+              owner,
+            },
+          },
+        ]
+      : []),
+    ...contract.sections
+      .filter((s) => folder !== undefined && has(s.table, s.parent))
+      .map((s) => ({
+        table: s.table,
+        guard: s.guard,
+        check: {
+          table: s.table,
+          column: s.parent,
+          // Відмова називає групи, а не рядки ТЧ
+          key: s.parent,
+          count: "folderLines" as const,
+          owner,
+        },
+      })),
+  ]
+}
+
+/** Чи дія ставить запобіжник: його функцію чи один із тригерів. */
+const placesGuard = (
+  action: Pick<EngineAction, "produced">,
+  { table, guard }: Pick<FolderStructure, "table" | "guard">
+): boolean =>
+  action.produced.some(
+    (r) =>
+      (r.kind === "trigger" &&
+        r.schema === table.schema &&
+        r.table === table.name &&
+        (r.name === guard.insert || r.name === guard.update)) ||
+      (r.kind === "function" &&
+        r.schema === guard.fn.schema &&
+        r.name === guard.fn.name)
+  )
+
+/**
+ * Порушення, які план рахує на живій цілі для кожного запобіжника, що його він
+ * ставить: сам тригер наявних рядків не судить. Значення, яке запише крок
+ * даних промоції, план не бачить — його рахує сторож після кроку
+ * (`withNotNullChecks`).
+ */
+function folderStructureTargets(p: BackfillInput): FolderCheck[] {
+  const created = createdByPlan(p.actions)
+  const known = (at: { schema: string; name: string }, column: string) =>
+    !created.columns.has(columnKey(at.schema, at.name, column)) &&
+    findTable(p.source, at.schema, at.name)?.columns.some(
+      (c) => c.name === column
+    ) === true
+  const written = (at: { schema: string; name: string }, column: string) =>
+    p.promotion?.dataColumns.has(columnKey(at.schema, at.name, column)) === true
+  return p.folders
+    .filter((f) => !created.tables.has(tableKey(f.table.schema, f.table.name)))
+    .flatMap((f) => folderStructure(f, known).map((s) => ({ ...s, main: f })))
+    .filter(
+      (s) =>
+        p.actions.some((a) => placesGuard(a, s)) &&
+        !written(s.check.table, s.check.column) &&
+        !written(s.main.table, s.main.folder)
+    )
+    .map((s) => s.check)
+}
+
+const FOLDER_CODES = {
+  folderValues: "plan.folder-values",
+  itemEmpty: "plan.folder-item-empty",
+  itemParent: "plan.folder-item-parent",
+  folderLines: "plan.folder-lines",
+} as const satisfies Record<FolderCheck["count"], string>
+
+/**
+ * Відмова плану за порушенням правила групи: таблиця, реквізит, кількість,
+ * ключі перших рядків і кроки по порядку. Імена — імена цілі, бо кроки
+ * виконують на ній.
+ */
+function folderRefusal(
+  check: FolderCheck,
+  found: { rows: number; keys: readonly string[] },
+  detail?: FolderDetail
+): EngineDiagnostic {
+  const structure = "owner" in check
+  const folder = structure ? check.owner.folder : check.columns[0]?.from
+  const columns = structure
+    ? [check.column]
+    : check.columns.slice(1).map((c) => c.from ?? c.name)
+  return applyDiagnostic(FOLDER_CODES[check.count], "error", {
+    table: qualified(check.table),
+    column: columns.map(quoteIdent).join(", "),
+    rows: found.rows,
+    keys: found.keys.join(", "),
+    ...(folder === undefined ? {} : { folder: quoteIdent(folder) }),
+    ...(detail === undefined ? {} : { detail }),
+    ...(structure ? { show: folderStructureRows(check) } : {}),
+    ...(detail === "promotionNotNull"
+      ? {
+          expression: columns
+            .map(
+              (c) =>
+                `CASE WHEN ${quoteIdent(folder!)} THEN NULL ELSE ${quoteIdent(c)} END`
+            )
+            .join("; "),
+        }
+      : {}),
+    ...(check.count === "folderValues"
+      ? {
+          show: `SELECT ${[check.key, ...columns].map(quoteIdent).join(", ")} FROM ${qualified(check.table)} WHERE ${quoteIdent(folder!)}`,
+          clear: `UPDATE ${qualified(check.table)} SET ${columns
+            .map((c) => `${quoteIdent(c)} = NULL`)
+            .join(", ")} WHERE ${quoteIdent(folder!)}`,
+        }
+      : {}),
+  })
 }
 
 /** Чи оператор — `ALTER TABLE` цієї таблиці. */
@@ -271,7 +736,19 @@ function touches(
 interface Fill {
   table: { schema: string; name: string }
   column: string
+  /** `CHECK` групи, перед яким стоїть заповнення; немає — `SET NOT NULL`. */
+  constraint?: string
 }
+
+/** Чи дія робить колонку обов'язковою: перед нею й стоїть заповнення. */
+const requires = (
+  action: EngineAction,
+  stmts: readonly Node[],
+  fill: Fill
+): boolean =>
+  fill.constraint === undefined
+    ? isSetNotNull(stmts, fill)
+    : producesConstraint(action, fill.table, fill.constraint)
 
 const isSetNotNull = (stmts: readonly Node[], fill: Fill): boolean =>
   notNullColumns(stmts).some(
@@ -300,7 +777,7 @@ export function defaultsBeforeNotNull(
   const out = [...actions]
   for (const fill of fills) {
     const parsed = out.map((a) => statements(a, parse))
-    const n = parsed.findIndex((stmts) => isSetNotNull(stmts, fill))
+    const n = parsed.findIndex((stmts, i) => requires(out[i]!, stmts, fill))
     if (n < 0) continue
     const d = parsed.findIndex(
       (stmts, i) =>
@@ -693,6 +1170,10 @@ export function planBackfills(
     rows: (target: BackfillTarget) => number
     /** Колонка під живим обмеженням `EXCLUDE` (`readBackfillCounts`). */
     excluded?: (target: BackfillTarget) => boolean
+    /** Ключі перших рядків, що порушують правило групи. */
+    keys?: (target: BackfillTarget) => readonly string[]
+    /** Та сама ціль в іменах бази: її називають кроки відмови. */
+    onTarget?: (target: BackfillTarget) => BackfillTarget
   }
 ): {
   actions: PlanAction[]
@@ -701,17 +1182,22 @@ export function planBackfills(
 } {
   const refusals: EngineDiagnostic[] = []
   const fills: (Fill & {
+    folder?: string
     rows: number
     default: string
     type: string
     live: CatalogColumn
     source: CatalogTable
   })[] = []
-  for (const site of notNullSites(p)) {
-    const { target } = site
+  const rowsOf = (target: BackfillTarget): number => {
     const rows = p.rows(target)
     if (!Number.isInteger(rows) || rows < 0)
       throw new Error(`no row count for ${qualified(target.table)}`)
+    return rows
+  }
+  for (const site of notNullSites(p)) {
+    const { target } = site
+    const rows = rowsOf(target)
     if (rows === 0) continue
     const params = {
       table: qualified(target.table),
@@ -739,19 +1225,88 @@ export function planBackfills(
       )
       continue
     }
-    const desired = findTable(
-      p.desired,
-      target.table.schema,
-      target.table.name
-    )?.columns.find((c) => c.name === target.column)
-    if (
-      desired?.default === undefined ||
-      desired.generated !== undefined ||
-      desired.identity !== undefined
-    ) {
-      refusals.push(refusal("plan.not-null-violation", params))
+    if (!fillable(desiredColumn(p, target))) {
+      refusals.push(
+        refusal("plan.not-null-violation", {
+          ...params,
+          ...(dropsFolderRule(p, site.table, target.column)
+            ? { detail: "formerFolders" }
+            : {}),
+        })
+      )
       continue
     }
+    fill(target, rows, site.table)
+  }
+  const clears: {
+    table: { schema: string; name: string }
+    column: string
+    constraint: string
+    folder: string
+    rows: number | undefined
+  }[] = []
+  for (const site of folderSites(p)) {
+    const { constraint } = site
+    for (const target of site.fills) {
+      const rows = rowsOf(target)
+      // Крок стоїть після `ADD COLUMN` «це група», тож читає бажану колонку
+      if (rows > 0)
+        fill(target, rows, site.table, {
+          constraint,
+          folder: folderColumn(p, target.table),
+        })
+    }
+    for (const target of site.clears) {
+      const rows = rowsOf(target)
+      if (rows > 0)
+        clears.push({
+          table: target.table,
+          column: target.column,
+          constraint,
+          folder: target.folder!,
+          rows,
+        })
+    }
+    for (const column of site.uncounted)
+      clears.push({
+        table: { schema: site.table.schema, name: site.table.name },
+        column,
+        constraint,
+        folder: folderColumn(p, site.table),
+        rows: undefined,
+      })
+    for (const { check, detail } of site.checks) refuse(check, detail)
+  }
+  for (const check of folderStructureTargets(p)) refuse(check)
+
+  function refuse(check: FolderCheck, detail?: FolderDetail): void {
+    const rows = rowsOf(check)
+    if (rows === 0) return
+    const named = p.onTarget?.(check) ?? check
+    refusals.push(
+      folderRefusal(
+        isFolderCheck(named) ? named : check,
+        { rows, keys: p.keys?.(check) ?? [] },
+        detail
+      )
+    )
+  }
+
+  /** Межі заповнення — одні для `NOT NULL` і для `CHECK` елемента. */
+  function fill(
+    target: NotNullCheck | FolderFillCount,
+    rows: number,
+    source: CatalogTable,
+    held?: { constraint: string; folder: string }
+  ): void {
+    const params = {
+      table: qualified(target.table),
+      column: quoteIdent(target.column),
+      rows,
+    }
+    const desired = desiredColumn(p, target)
+    if (!fillable(desired))
+      throw new Error(`no default to fill ${params.table}.${params.column}`)
     const copy = carrierReader(p.physical, target)
     if (copy !== undefined) {
       refusals.push(
@@ -761,11 +1316,11 @@ export function planBackfills(
           copy,
         })
       )
-      continue
+      return
     }
     if (
       rows > 1 &&
-      (isUnique(site.table, target.column, p.parse) ||
+      (isUnique(source, target.column, p.parse) ||
         isUnique(
           findTable(p.desired, target.table.schema, target.table.name),
           target.column,
@@ -775,16 +1330,18 @@ export function planBackfills(
       !isNewUuid(desired.default, p.parse)
     ) {
       refusals.push(refusal("plan.backfill-unique", params))
-      continue
+      return
     }
-    const live = site.table.columns.find((c) => c.name === target.column)!
+    const live = source.columns.find((c) => c.name === target.column)!
     fills.push({
-      ...target,
+      table: target.table,
+      column: target.column,
+      ...held,
       rows,
       default: desired.default,
       type: desired.type,
       live,
-      source: site.table,
+      source,
     })
   }
 
@@ -793,7 +1350,7 @@ export function planBackfills(
   const before = new Map<number, PlanAction[]>()
   const probes: BackfillCheckProbe[] = []
   for (const fill of fills) {
-    const n = parsed.findIndex((stmts) => isSetNotNull(stmts, fill))
+    const n = parsed.findIndex((stmts, i) => requires(ordered[i]!, stmts, fill))
     if (n < 0 || !defaultInPlace(parsed, n, fill, fill.live, fill.default)) {
       refusals.push(
         refusal("plan.backfill-order", {
@@ -814,6 +1371,9 @@ export function planBackfills(
         // Показаний перелік рахує `withShownTriggers` за остаточним списком
         // кроків: йому потрібні живі тригери й кроки до заповнення
         triggers: [],
+        ...(fill.folder === undefined
+          ? {}
+          : { folder: { column: fill.folder, rows: "items" as const } }),
       }),
     ])
     const checks = checksAt(p, ordered.slice(0, n), fill.source).filter((c) =>
@@ -827,13 +1387,60 @@ export function planBackfills(
         type: fill.type,
         columns: fill.source.columns.map((c) => c.name),
         checks,
+        ...(fill.folder !== undefined &&
+        fill.source.columns.some((c) => c.name === fill.folder)
+          ? { folder: fill.folder }
+          : {}),
       })
+  }
+  for (const clear of clears) {
+    const n = ordered.findIndex((a) =>
+      producesConstraint(a, clear.table, clear.constraint)
+    )
+    before.set(n, [
+      ...(before.get(n) ?? []),
+      backfillAction({
+        table: clear.table,
+        column: clear.column,
+        rowsAtPlan: clear.rows ?? 0,
+        // Значення дав default цього самого плану, а не людина
+        permission: false,
+        default: "NULL",
+        triggers: [],
+        folder: {
+          column: clear.folder,
+          rows: "folders",
+          ...(clear.rows === undefined ? { uncounted: true as const } : {}),
+        },
+      }),
+    ])
   }
   return {
     actions: ordered.flatMap((a, i) => [...(before.get(i) ?? []), a]),
     refusals,
     probes,
   }
+}
+
+const desiredColumn = (
+  p: BackfillInput,
+  t: { table: { schema: string; name: string }; column: string }
+): CatalogColumn | undefined =>
+  findTable(p.desired, t.table.schema, t.table.name)?.columns.find(
+    (c) => c.name === t.column
+  )
+
+/** Колонка «це група» бажаного стану таблиці. */
+function folderColumn(
+  p: BackfillInput,
+  table: { schema: string; name: string }
+): string {
+  const contract = p.folders.find(
+    (f) => f.table.schema === table.schema && f.table.name === table.name
+  )
+  if (contract === undefined)
+    throw new Error(`no folder contract for ${qualified(table)}`)
+  return contract.folder
 }
 
 /**
@@ -884,6 +1491,8 @@ export interface BackfillCheckProbe {
   /** Колонки таблиці на плані: їх читають вирази обмежень. */
   columns: readonly string[]
   checks: readonly CatalogCheck[]
+  /** «Це група»: default дістають лише елементи. */
+  folder?: string
 }
 
 /**
@@ -916,7 +1525,7 @@ export async function readBackfillCheckRefusals(
         ...probe.columns.filter((c) => c !== probe.column).map(on),
         `(${probe.default})::${probe.type} AS ${quoteIdent(probe.column)}`,
       ].join(", ")
-      const source = `SELECT ${select} FROM ${qualified(names.table(probe.table))} WHERE ${nullDatum(quoteIdent(names.column(probe.table, probe.column)))}`
+      const source = `SELECT ${select} FROM ${qualified(names.table(probe.table))} WHERE ${probe.folder === undefined ? "" : `NOT ${quoteIdent(names.column(probe.table, probe.folder))} AND `}${nullDatum(quoteIdent(names.column(probe.table, probe.column)))}`
       for (const check of probe.checks) {
         await tx.query("SAVEPOINT simetra_backfill_check")
         let rows: number | undefined
@@ -1084,17 +1693,21 @@ export interface BackfillCounts {
   rows: Map<string, number>
   /** Колонки під обмеженням `EXCLUDE`: модель каталогу його не несе. */
   excluded: Set<string>
+  /** Ключі перших рядків, що порушують правило групи. */
+  keys: Map<string, string[]>
 }
 
 /** Ключ цілі заповнення: колонка й вид підрахунку. */
 export const backfillTargetKey = (t: BackfillTarget): string =>
-  JSON.stringify([
-    t.table.schema,
-    t.table.name,
-    t.column,
-    t.count,
-    t.count === "expression" ? t.expression : null,
-  ])
+  isFolderCheck(t) || isFolderFill(t)
+    ? JSON.stringify(t)
+    : JSON.stringify([
+        t.table.schema,
+        t.table.name,
+        t.column,
+        t.count,
+        t.count === "expression" ? t.expression : null,
+      ])
 
 /**
  * Кількості цілей `backfillTargets` на цілі (платформна спека §6.2 п. 4):
@@ -1110,7 +1723,10 @@ export async function readBackfillCounts(
   tx: ApplyTransaction,
   targets: readonly BackfillTarget[]
 ): Promise<{ counts: BackfillCounts } | { refusal: EngineDiagnostic }> {
-  const nulls = targets.filter((t) => t.count === "nulls")
+  // Заповнення пише колонку: лише йому потрібне `EXCLUDE`
+  const nulls = targets.filter(
+    (t) => t.count === "nulls" || t.count === "itemNulls"
+  )
   const excluded = new Set(
     nulls.length === 0
       ? []
@@ -1128,12 +1744,21 @@ export async function readBackfillCounts(
         ).map((r) => backfillTargetKey(nulls[r.i]!))
   )
   let current: BackfillTarget | undefined
+  const keys = new Map<string, string[]>()
   try {
     const rows = await withLocalSettings(tx, BACKFILL_SETTINGS, async () => {
       const out = new Map<string, number>()
       for (const t of targets) {
         current = t
-        const where = notNullViolation(t, quoteIdent(t.column))
+        if (isFolderCheck(t)) {
+          const found = await countFolderCheck(tx, t)
+          out.set(backfillTargetKey(t), found.rows)
+          keys.set(backfillTargetKey(t), found.keys)
+          continue
+        }
+        const where = isFolderFill(t)
+          ? folderFillWhere(t)
+          : notNullViolation(t, quoteIdent(t.column))
         const [row] = await tx.query<{ n: string | number }>(
           `SELECT pg_catalog.count(*) AS n FROM ${qualified(t.table)}${
             where === undefined ? "" : ` WHERE ${where}`
@@ -1145,7 +1770,7 @@ export async function readBackfillCounts(
       current = undefined
       return out
     })
-    return { counts: { rows, excluded } }
+    return { counts: { rows, excluded, keys } }
   } catch (error) {
     // Транзакцію після збою вже не продовжити, тож відмова — одна, за
     // ціллю, на якій впав підрахунок
@@ -1159,6 +1784,18 @@ export async function readBackfillCounts(
       }),
     }
   }
+}
+
+/** Порушення правила групи під `BACKFILL_SETTINGS`, які ставить викликач. */
+export async function countFolderCheck(
+  tx: ApplyTransaction,
+  check: FolderCheck
+): Promise<{ rows: number; keys: string[] }> {
+  const [row] = await tx.query<{ n: string | number; keys: string[] }>(
+    folderCheckSql(check)
+  )
+  if (row === undefined) throw new Error("the folder count returned no row")
+  return { rows: Number(row.n), keys: row.keys }
 }
 
 /** Дерево `CREATE TRIGGER` з тексту каталогу без позицій і `::text` умови. */
@@ -1288,14 +1925,77 @@ export function withShownTriggers(
  * заповнення в тій самій транзакції під `ACCESS EXCLUSIVE` закриває вікно.
  * Схему таблиці без кваліфікації дає `lockedTables` кроку; вираз
  * генерованої колонки — бажана модель (`desired`), в іменах кроків.
+ *
+ * Поле `folders` — те саме для `CHECK` групи довідника на наявній таблиці, і
+ * завжди: заповнення перед кроком пише лише `NULL` елементів, а не порожній
+ * рядок чи значення групи, яке записала команда після плану. Батька й рядки ТЧ
+ * тримають тригери, тож їх рахує сторож після останнього кроку, що ставить
+ * запобіжник: до нього інша сесія ще могла б записати порушення.
  */
 export function withNotNullChecks(
   steps: readonly PlanStep[],
   parse: SqlParser,
-  desired: CatalogModel
+  desired: CatalogModel,
+  folders: readonly FolderContract[]
 ): PlanStep[] {
-  return steps.map((step, index) => {
-    if (step.origin !== "engine") return step
+  const created = createdByPlan(steps)
+  // Таблиця, яку створює план, рядків не має
+  const existing = folders.filter(
+    (f) => !created.tables.has(tableKey(f.table.schema, f.table.name))
+  )
+  const after = new Map<number, FolderCheck[]>()
+  for (const structure of existing.flatMap((f) =>
+    folderStructure(
+      f,
+      (at, column) =>
+        findTable(desired, at.schema, at.name)?.columns.some(
+          (c) => c.name === column
+        ) === true
+    )
+  )) {
+    const last = steps.map((s) => placesGuard(s, structure)).lastIndexOf(true)
+    if (last >= 0)
+      after.set(last, [...(after.get(last) ?? []), structure.check])
+  }
+  const withFolders = (step: PlanStep, index: number): PlanStep => {
+    const guards = [
+      ...existing
+        .flatMap((f) =>
+          f.attributes.flatMap((a) =>
+            (
+              [
+                ["folderValues", a.check],
+                ["itemEmpty", a.requiredCheck],
+              ] as const
+            ).flatMap(([count, name]) =>
+              name === undefined || !producesConstraint(step, f.table, name)
+                ? []
+                : [
+                    folderCheck(count, f, a, {
+                      columns: [f.folder, ...a.columns].map((column) => ({
+                        name: column,
+                        from: column,
+                      })),
+                      expression: checkExpression(
+                        findTable(desired, f.table.schema, f.table.name),
+                        name
+                      ),
+                    }),
+                  ]
+            )
+          )
+        )
+        .map((check) => ({ when: "before" as const, check })),
+      ...(after.get(index) ?? []).map((check) => ({
+        when: "after" as const,
+        check,
+      })),
+    ]
+    return guards.length === 0 ? step : { ...step, folders: guards }
+  }
+  return steps.map((bare, index) => {
+    if (bare.origin !== "engine") return bare
+    const step = withFolders(bare, index)
     const result = parse(step.sql)
     if (!result.ok)
       throw new Error(`plan step ${step.id} does not parse: ${result.message}`)

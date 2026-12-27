@@ -144,6 +144,33 @@ export const COMMAND_CORE_ERRORS = {
     message: "document.deletion-marked",
     reason: "deletion-marked",
   },
+  // Правила групи довідника (`docs/architecture/write-core.md` «Ієрархія»):
+  // тригери й ядро кидають пару з `TABLE` і `COLUMN`, а T3 мапить її в
+  // `command.invalid` з `reason` і шляхом. Значення власного реквізиту, яке
+  // поставив SQL застосунку, ловить `CHECK`, а не ця пара.
+  folderFixed: {
+    errcode: "P0001",
+    message: "folder.fixed",
+  },
+  folderParent: {
+    errcode: "P0001",
+    message: "folder.parent",
+  },
+  folderLines: {
+    errcode: "P0001",
+    message: "folder.lines",
+  },
+  folderAttribute: {
+    errcode: "P0001",
+    message: "folder.attribute",
+  },
+  // Обов'язковий реквізит елемента довідника з групами: справжній `23502` з
+  // `TABLE` і `COLUMN`, хоч колонка nullable, — та сама відмова, що й у
+  // довідника без груп.
+  requiredForItem: {
+    errcode: "23502",
+    message: "folder.item-required",
+  },
   // Обов'язковий при проведенні реквізит шапки чи рядка ТЧ (проведення «Ядра проведення»): справжній
   // `23502` з `TABLE` і `COLUMN`, як у відмови сховища, тож наявна гілка
   // мапінгу `23502` бачить таблицю й колонку; `DETAIL` — номер рядка ТЧ, у шапки його немає.

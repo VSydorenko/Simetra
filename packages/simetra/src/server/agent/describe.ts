@@ -1,5 +1,6 @@
 import {
   keyColumnAttribute,
+  standardElementId,
   type LocalizedString,
   type MetadataRef,
   type ObjectOperation,
@@ -28,6 +29,8 @@ export interface AgentAttributeDescription extends AgentColumnDescription {
   required: boolean
   /** Posting refuses an empty value; a draft may lack it. */
   requiredOnPost?: true
+  /** Of a catalog with folders: an item needs a value, a folder never has one. */
+  requiredForItem?: true
   maxLength?: number
   /**
    * The digits of a `Numeric`: at most `scale` after the point and
@@ -76,6 +79,8 @@ export interface AgentObjectDescription {
    * attribute takes the operator of the mode, a number only `eq`.
    */
   search?: { fields: string[]; mode: SearchMode }
+  /** Only a catalog with folders: what a folder is and what the server refuses. */
+  folders?: string
   attributes: AgentAttributeDescription[]
   tabularSections: {
     name: string
@@ -180,6 +185,9 @@ function attributeOf(
     ...(a.requiredOnPost === undefined
       ? {}
       : { requiredOnPost: a.requiredOnPost }),
+    ...(a.requiredForItem === undefined
+      ? {}
+      : { requiredForItem: a.requiredForItem }),
     ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
     ...(a.precision === undefined ? {} : { precision: a.precision }),
     ...(a.scale === undefined ? {} : { scale: a.scale }),
@@ -197,10 +205,23 @@ function attributeOf(
   }
 }
 
+/** The rule of folders in the names of this catalog; none — no folders. */
+function foldersOf(o: RuntimeObject): string | undefined {
+  const named = (logicalName: string) => {
+    const id = standardElementId(o.id, { logicalName })
+    return o.attributes.find((a) => a.id === id)?.name
+  }
+  const flag = named("isFolder")
+  return flag === undefined
+    ? undefined
+    : `A row with ${flag} = true is a folder that groups rows, any other is an item. Set ${flag} only in create: it never changes. Only a folder can be the ${named("parent")} of a row. A folder has only the standard attributes: give it no attribute of the application and no lines of a tabular section.`
+}
+
 export function describeObject(
   catalog: RuntimeCatalog,
   o: RuntimeObject
 ): AgentObjectDescription {
+  const folders = foldersOf(o)
   return {
     object: refOf(o),
     kindLabel: o.kindLabel,
@@ -213,6 +234,7 @@ export function describeObject(
     ...(o.search === undefined
       ? {}
       : { search: { fields: o.search.fields, mode: o.search.mode } }),
+    ...(folders === undefined ? {} : { folders }),
     attributes: o.attributes.map((a) => attributeOf(catalog, a)),
     tabularSections: o.tabularSections.map((s) => ({
       name: s.name,

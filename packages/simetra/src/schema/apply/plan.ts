@@ -8,6 +8,7 @@ import {
   modelFunctions,
   withoutLocations,
   type CompiledModel,
+  type FolderContract,
   type Node,
   type PredefinedSeedContract,
   type PromotionRecord,
@@ -158,6 +159,7 @@ import {
   promotionDriftRefusal,
   readDescendants,
   renameIntent,
+  withFreedColumns,
   stepConversions,
   unclassifiedRemovals,
   unrealizedRenames,
@@ -362,11 +364,49 @@ interface TargetNames {
 /** Без промоції імена дій — імена цілі. */
 const SAME_NAMES: TargetNames = { table: (t) => t, column: (_t, c) => c }
 
-const onTarget = (names: TargetNames, t: BackfillTarget): BackfillTarget => ({
-  ...t,
-  table: names.table(t.table),
-  column: names.column(t.table, t.column),
-})
+const onTarget = (names: TargetNames, t: BackfillTarget): BackfillTarget => {
+  const named = {
+    table: names.table(t.table),
+    column: names.column(t.table, t.column),
+  }
+  const on = (column: string) => names.column(t.table, column)
+  switch (t.count) {
+    case "folderValues":
+    case "itemEmpty":
+      // `name` лишається: його читає вираз `CHECK`, а він — в іменах дій
+      return {
+        ...t,
+        table: named.table,
+        key: on(t.key),
+        columns: t.columns.map((c) =>
+          c.from === undefined ? c : { ...c, from: on(c.from) }
+        ),
+      }
+    case "itemParent":
+    case "folderLines":
+      return {
+        ...t,
+        ...named,
+        key: on(t.key),
+        owner: {
+          table: names.table(t.owner.table),
+          key: names.column(t.owner.table, t.owner.key),
+          ...(t.owner.folder === undefined
+            ? {}
+            : { folder: names.column(t.owner.table, t.owner.folder) }),
+        },
+      }
+    case "itemNulls":
+    case "folders":
+      return {
+        ...t,
+        ...named,
+        ...(t.folder === undefined ? {} : { folder: on(t.folder) }),
+      }
+    default:
+      return { ...t, ...named }
+  }
+}
 
 /**
  * Заповнення `NULL` перед `NOT NULL` на рівні дій двигуна, до класифікації
@@ -404,15 +444,25 @@ async function backfillActions(p: {
     ),
   }
   const targets = backfillTargets(input)
-  if (targets.length === 0) return { ok: true, actions: [...input.actions] }
-  const read = await p.reader.transaction(p.target, "rollback", (tx) =>
-    readBackfillCounts(
-      tx,
-      targets.map((t) => onTarget(p.names, t))
-    )
-  )
+  // Без цілей — однаково до `planBackfills`: крок, що знімає в груп default
+  // нової колонки, буває і без підрахунку
+  const read =
+    targets.length === 0
+      ? {
+          counts: {
+            rows: new Map<string, number>(),
+            excluded: new Set<string>(),
+            keys: new Map<string, readonly string[]>(),
+          },
+        }
+      : await p.reader.transaction(p.target, "rollback", (tx) =>
+          readBackfillCounts(
+            tx,
+            targets.map((t) => onTarget(p.names, t))
+          )
+        )
   if ("refusal" in read) return { ok: false, diagnostics: [read.refusal] }
-  const { rows, excluded } = read.counts
+  const { rows, excluded, keys } = read.counts
   const key = (t: BackfillTarget) => backfillTargetKey(onTarget(p.names, t))
   const planned = planBackfills({
     ...input,
@@ -420,6 +470,8 @@ async function backfillActions(p: {
     // відкидає не ціле число
     rows: (t) => rows.get(key(t)) ?? Number.NaN,
     excluded: (t) => excluded.has(key(t)),
+    keys: (t) => keys.get(key(t)) ?? [],
+    onTarget: (t) => onTarget(p.names, t),
   })
   if (planned.refusals.length > 0)
     return { ok: false, diagnostics: planned.refusals }
@@ -485,12 +537,13 @@ async function backfillChecks(p: {
   live: CatalogModel
   /** Модель бажаної тіні. */
   desired: CatalogModel
+  folders: readonly FolderContract[]
   names: TargetNames
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
 > {
-  const steps = withNotNullChecks(p.steps, p.parse, p.desired)
+  const steps = withNotNullChecks(p.steps, p.parse, p.desired, p.folders)
   const tables = backfillWriteTables(steps).map((t) => {
     const table = { schema: t.before.schema, name: t.before.table }
     const live = p.names.table(table)
@@ -1283,6 +1336,7 @@ export async function buildPlan(
       desired: target.extracted.model,
       physical: model.physical,
       objects: model.objects,
+      folders: model.folders,
     },
     names: SAME_NAMES,
     applied:
@@ -1328,6 +1382,7 @@ export async function buildPlan(
     parse,
     live: live.extracted.model,
     desired: target.extracted.model,
+    folders: model.folders,
     names: SAME_NAMES,
   })
   if (!checked.ok) return refused([...diagnostics, ...checked.diagnostics])
@@ -1642,7 +1697,12 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
 
   // Власники тіні — у нових іменах, цілі — ще в старих: без перекладу
   // перейменовані таблиці випали б із порівняння (спека промоції §7.2)
-  const intent = renameIntent(record, c.model.physical)
+  const intent = withFreedColumns(
+    renameIntent(record, c.model.physical),
+    record,
+    c.model.physical,
+    live.extracted.model
+  )
   const mismatched = ownerMismatches(
     c.targetOwners,
     ownersInOldNames(target.owners, intent.tablesNewToOld)
@@ -1745,6 +1805,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         desired: target.extracted.model,
         physical: c.model.physical,
         objects: c.model.objects,
+        folders: c.model.folders,
         promotion: {
           tables: new Set(newTables.map((t) => tableKey(t.schema, t.name))),
           dataColumns: new Set(
@@ -1808,6 +1869,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     parse,
     live: live.extracted.model,
     desired: target.extracted.model,
+    folders: c.model.folders,
     names,
   })
   if (!checked.ok) return refused([...withClone, ...checked.diagnostics])

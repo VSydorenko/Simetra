@@ -75,6 +75,7 @@ function contractOf(
     rights: model.contracts.rights,
     physical: model.physical,
     objects: model.objects,
+    folders: model.folders,
     attributeCase: model.project.naming.attributeCase,
     owners: ownerGraphOf(model.objects, model.project.defaultSchema),
     scopeRootIds: new Set(
@@ -1330,7 +1331,6 @@ describe("обидва стилі: ключі p_item у дереві", () => {
         "code",
         "description",
         "parent_id",
-        "is_folder",
         "assignee_id",
         "region_id",
         "project_id",

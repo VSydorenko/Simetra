@@ -1913,6 +1913,15 @@ export function commandCoreLayer(): Layer {
 }
 
 /**
+ * `Ticket` без груп поверх `commandCoreLayer()`: дерево засіву
+ * `seedCommandCore` складено з елементів, а в довіднику з групами батьком
+ * буває лише група.
+ */
+export function ticketTree(): Layer {
+  return { [TICKET_FILE]: { hierarchyType: "ItemsOnly" } }
+}
+
+/**
  * Обробник підписки разом із SQL-файлом функції: шар `withRoles` зливає лише
  * JSON, тож `sql` додається до файлів після `policyDomain(...)` (`withSql`),
  * як `COUNT_COMMENT_SQL_FILE`.

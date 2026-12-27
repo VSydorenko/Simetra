@@ -124,14 +124,15 @@ describe("<t>_mark_targets", () => {
     })
     // G → (G1, G2 позначена → G3); G1 → d1 → d2 → l1. Усі угоди — свої для `own`.
     const mine = { assignee_id: ids["own@A"] }
-    await create("G", "party", A)
-    await create("G1", "party", { ...A, parent_id: ids.G })
+    const group = { ...A, is_folder: true }
+    await create("G", "party", group)
+    await create("G1", "party", { ...group, parent_id: ids.G })
     await create("G2", "party", {
-      ...A,
+      ...group,
       parent_id: ids.G,
       deletion_mark: true,
     })
-    await create("G3", "party", { ...A, parent_id: ids.G2 })
+    await create("G3", "party", { ...group, parent_id: ids.G2 })
     await create("d1", "deal", { ...under("G1"), ...mine })
     await create("d2", "deal", {
       ...under("G1"),
@@ -144,8 +145,8 @@ describe("<t>_mark_targets", () => {
     await create("V", "vendor", A)
     await create("dV", "deal", { ...A, owner_type: "vendor", owner_id: ids.V })
     // H → H1 і чужа для `own` угода dX.
-    await create("H", "party", A)
-    await create("H1", "party", { ...A, parent_id: ids.H })
+    await create("H", "party", group)
+    await create("H1", "party", { ...group, parent_id: ids.H })
     await create("dX", "deal", { ...under("H"), assignee_id: ids["all@A"] })
     // Нескоуплений корінь з ділянкою в контейнері S1.
     await create("R", "area")

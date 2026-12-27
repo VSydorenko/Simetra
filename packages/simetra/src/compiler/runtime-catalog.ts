@@ -749,6 +749,13 @@ function runtimeObject(
       references: contract.references,
       header: true,
       requiredOnPost: new Set(onPost?.header.flatMap((h) => h.columns)),
+      notNullForItem: new Set(
+        facts.model.folders
+          .find((f) => f.objectId === object.id)
+          ?.attributes.flatMap((a) =>
+            a.requiredCheck === undefined ? [] : a.columns
+          )
+      ),
       hints: {
         numbered: facts.model.contracts.numbering.find(
           (n) => n.objectId === object.id && n.autonumber
@@ -1274,6 +1281,8 @@ function attributes(
     header: boolean
     /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
     requiredOnPost: ReadonlySet<string>
+    /** Колонки реквізитів, обов'язкових для елемента довідника з групами. */
+    notNullForItem?: ReadonlySet<string>
     /**
      * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
      * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
@@ -1316,6 +1325,9 @@ function attributes(
     const copy = field.columns.some((c) => copies?.has(c) === true)
     const insert = field.columns.every((c) => keys.insert.has(c))
     const update = field.columns.every((c) => keys.update.has(c))
+    const notNullForItem = field.columns.some(
+      (c) => keys.notNullForItem?.has(c) === true
+    )
     const enumValues =
       value?.type === "Ref" && value.ref !== undefined
         ? facts.enumValues(value.ref)
@@ -1374,6 +1386,12 @@ function attributes(
       ...(field.notNull ? { notNull: true as const } : {}),
       ...(field.columns.some((c) => keys.requiredOnPost.has(c))
         ? { requiredOnPost: true as const }
+        : {}),
+      ...(notNullForItem ? { notNullForItem: true as const } : {}),
+      // Те саме правило, що `required`: реквізит з типовим значенням команда
+      // може не давати.
+      ...(notNullForItem && insert && !field.hasDefault
+        ? { requiredForItem: true as const }
         : {}),
       ...(keys.hints === undefined
         ? {}

@@ -27,7 +27,7 @@ import {
   type TableRightsContract,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
-import { hierarchyLockSql } from "../hierarchy-units"
+import { hierarchyLockSql, raiseFolderRule } from "../hierarchy-units"
 import { LOCALS, ifThen, indent, local } from "../plpgsql-text"
 import { CURRENT_USER } from "../membership-functions"
 import { ACT_CLAIM_SQL, CURRENT_PIN } from "../platform/names"
@@ -1589,6 +1589,7 @@ function saveFunction(
     ...(updatedBy === undefined
       ? []
       : [`v_new.${q(updatedBy)} := ${CURRENT_USER};`]),
+    ...folderAttributeLines(contract),
     ...references(true),
     // Перевиведення лише змінених зв'язків — як тригер носіїв: незмінений
     // зв'язок лишає копію рядка.
@@ -1863,8 +1864,9 @@ function createLines(
     `v_new := jsonb_populate_record(NULL::${t}, '{}');`,
     ...contract.createKeys.map(
       (c) =>
-        `v_new.${q(c)} := CASE WHEN ${ITEM} ? ${sqlLiteral(c)} THEN v_in.${q(c)} ELSE ${defaultOf(table, c)} END;`
+        `v_new.${q(c)} := CASE WHEN ${ITEM} ? ${sqlLiteral(c)} THEN v_in.${q(c)} ${folderNull(contract, c)}ELSE ${defaultOf(table, c)} END;`
     ),
+    ...folderAttributeLines(contract),
     ...parts.authors.map((c) => `v_new.${q(c)} := ${CURRENT_USER};`),
     ...parts.references,
     ...parts.copies,
@@ -1893,7 +1895,67 @@ function createLines(
       ...ifThen("FOUND", [conflict(E.conflict.exists)]),
       noRight,
     ]),
+    ...requiredForItemHandler(contract),
     "END;",
+  ]
+}
+
+/**
+ * Група дістає лише те, що дав вхід: типове значення власного реквізиту їй не
+ * належить. Ознаку читаємо зі входу: порядок колонок створення не важить, а без
+ * ключа рядок — елемент.
+ */
+const folderNull = (contract: CatalogCommandContract, column: string) =>
+  contract.folders?.attributes.some((a) => a.columns.includes(column)) === true
+    ? `WHEN v_in.${q(contract.folders.folder)} THEN NULL `
+    : ""
+
+/**
+ * Явне значення власного реквізиту в групи — відмова з реквізитом, а не тихий
+ * `NULL`. Значення обробника `beforeWrite` ядро не бачить: його ловить `CHECK`.
+ */
+function folderAttributeLines({
+  table,
+  folders,
+}: CatalogCommandContract): string[] {
+  if (folders === undefined || folders.attributes.length === 0) return []
+  return ifThen(
+    `v_new.${q(folders.folder)}`,
+    folders.attributes.flatMap(({ columns }) =>
+      ifThen(columns.map((c) => `v_in.${q(c)} IS NOT NULL`).join(" OR "), [
+        raiseFolderRule("folderAttribute", table, columns[0]!),
+      ])
+    )
+  )
+}
+
+/**
+ * Порожній обов'язковий реквізит елемента — `23502`, як у довідника без груп,
+ * де його тримає `NOT NULL`. Судить `CHECK` самого запису, а не ядро до нього:
+ * обробник `beforeWrite` може реквізит заповнити. Заповнений самими пробілами
+ * лишається порушенням `CHECK`, як і без груп.
+ */
+function requiredForItemHandler({
+  table,
+  folders,
+}: CatalogCommandContract): string[] {
+  const required = (folders?.attributes ?? []).flatMap(
+    ({ columns, requiredCheck }) =>
+      requiredCheck === undefined ? [] : [{ columns, check: requiredCheck }]
+  )
+  if (required.length === 0) return []
+  return [
+    "WHEN check_violation THEN",
+    ...indent([
+      "GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;",
+      ...required.flatMap(({ columns, check }) =>
+        ifThen(
+          `v_constraint = ${sqlLiteral(check)} AND (${columns.map((c) => `v_new.${q(c)} IS NULL`).join(" OR ")})`,
+          [raiseFolderRule("requiredForItem", table, columns[0]!)]
+        )
+      ),
+      "RAISE;",
+    ]),
   ]
 }
 
@@ -1949,13 +2011,19 @@ function headerUpdate(contract: CatalogCommandContract): string[] {
   ]
   const changed = contract.updateKeys.filter((c) => keys.has(c))
   const rest = contract.updateKeys.filter((c) => !keys.has(c))
+  // Лише в довіднику з групами: решті підтранзакція нічого не дала б.
+  const handler = requiredForItemHandler(contract)
+  const guarded = (update: string[]) =>
+    handler.length === 0
+      ? update
+      : ["BEGIN", ...indent(update), "EXCEPTION", ...handler, "END;"]
   // Грант зміни без колонок ключа — одна форма. Грант лише з колонками ключа
   // форми без ключа не має (`SET` порожній), а пропуск `UPDATE` пропустив би
   // й тригери рядка — лишається одна форма з ключем.
   if (changed.length === 0 || rest.length === 0) {
-    return form(contract.updateKeys)
+    return guarded(form(contract.updateKeys))
   }
-  return [
+  return guarded([
     `IF ${changed
       .map(
         (c) =>
@@ -1966,7 +2034,7 @@ function headerUpdate(contract: CatalogCommandContract): string[] {
     "ELSE",
     ...indent(form(rest)),
     "END IF;",
-  ]
+  ])
 }
 
 /** ТЧ (спека П4 §6.6): після DML шапки, кожна — лише коли її названо в `p_item`. */

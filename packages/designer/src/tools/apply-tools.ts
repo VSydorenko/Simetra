@@ -705,7 +705,13 @@ export const applyTool = defineTool({
                 throw new Error(
                   `rehearsal evidence names ${b.step}, which is not a backfill step of the plan`
                 )
-              return { ...b, rowsAtPlan: facts.rowsAtPlan }
+              return {
+                ...b,
+                rowsAtPlan: facts.rowsAtPlan,
+                ...(facts.folder?.rows === "folders"
+                  ? { cleared: true as const }
+                  : {}),
+              }
             }),
             hostCompatibility: artifact.hostCompatibility,
           },

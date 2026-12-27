@@ -92,7 +92,7 @@ export {
   authorTriggerName,
   authorUpdateTriggerName,
 } from "./author-units"
-export { hierarchyNames } from "./hierarchy-units"
+export { folderLinesNames, hierarchyNames } from "./hierarchy-units"
 export { languageStateNames } from "./language-state-units"
 export {
   numberingArgsFit,
@@ -182,7 +182,7 @@ export type {
   RangeVar,
 } from "libpg-query"
 export { mainTableOf, qualified } from "./contracts"
-export { kindKeyColumns, type KindKey } from "./stages/model"
+export { folderCheckName, kindKeyColumns, type KindKey } from "./stages/model"
 export { roleTableJoin, sourceConditions } from "./rights/functions"
 export { rightsDomainRows } from "./rights/functions"
 export { rightsGuardNames } from "./rights/guard-names"
@@ -213,6 +213,7 @@ export type {
   VirtualTableColumn,
   VirtualTableContract,
 } from "./contracts"
+export type { FolderContract } from "./folders"
 export type { Presentation, PresentationBlock } from "./presentation"
 export { emitEntityTypes } from "./codegen"
 export { emitInterfaceNames } from "./interface/names"

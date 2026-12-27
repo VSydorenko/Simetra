@@ -352,6 +352,12 @@ describe("FieldEditor — редагування за таблицею §5.3", (
       "save",
     ],
     ["заповнює база", FILLED, undefined],
+    ["обов'язкове для елемента", { requiredForItem: true }, "save"],
+    [
+      "для елемента з типовим: стерте не збережеться",
+      { type: "Integer", notNullForItem: true, defaultValue: 1 },
+      "save",
+    ],
     [
       "Boolean не стирають",
       { ...FILLED, type: "Boolean", defaultValue: false },

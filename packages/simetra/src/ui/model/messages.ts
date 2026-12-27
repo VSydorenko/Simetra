@@ -323,6 +323,13 @@ export const en = {
     "The application defines this record or a subordinate one, so it cannot be marked for deletion.",
   "outcome.subordinatesTooMany":
     "There are too many subordinate records for one action. Go in parts, from the lowest level up.",
+  "outcome.folderFixed":
+    "A folder stays a folder and an item stays an item. Create a new record of the other kind.",
+  "outcome.folderParent":
+    "Only a folder can hold other records. Choose a folder or leave the field empty.",
+  "outcome.folderLines": "A folder has no lines. Add them to an item.",
+  "outcome.folderAttribute":
+    "A folder does not have this field. Leave it empty.",
   "outcome.subordinateForbidden":
     "You have no right to do this with one of the subordinate records.",
   "outcome.fillIn": "Fill in this field.",
@@ -677,6 +684,12 @@ export const uk: Record<MessageKey, string> = {
     "Цей або підлеглий запис визначено застосунком, тож позначити його на видалення не можна.",
   "outcome.subordinatesTooMany":
     "Підлеглих записів забагато для однієї дії. Дійте частинами, починаючи з найнижчого рівня.",
+  "outcome.folderFixed":
+    "Група лишається групою, а елемент — елементом. Створіть новий запис потрібного різновиду.",
+  "outcome.folderParent":
+    "Містити інші записи може лише група. Виберіть групу або лишіть поле порожнім.",
+  "outcome.folderLines": "Група не має рядків. Додайте їх до елемента.",
+  "outcome.folderAttribute": "Група не має цього поля. Лишіть його порожнім.",
   "outcome.subordinateForbidden":
     "Немає права зробити це з одним із підлеглих записів.",
   "outcome.fillIn": "Заповніть це поле.",

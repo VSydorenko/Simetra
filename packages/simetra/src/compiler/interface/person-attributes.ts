@@ -6,9 +6,10 @@ import { objectEntity } from "../entity-fields"
  * Обов'язкові реквізити шапки, які мусить дати людина при створенні чи до
  * проведення, за id: без типового значення, без ознаки `filledByCode` і не
  * номер з автонумерацією. Поле такого реквізиту форма мусить мати, і воно
- * закріплене (спека UI-1 §5.1). Обов'язковий при проведенні реквізит у схемі
- * nullable, тож `required` каталогу його не несе: про нього каже
- * `requiredOnPost`.
+ * закріплене (спека UI-1 §5.1). Обов'язковий при проведенні реквізит і
+ * обов'язковий реквізит елемента довідника з групами у схемі nullable, тож
+ * `required` каталогу їх не несе: про них кажуть `requiredOnPost` і
+ * `requiredForItem`.
  */
 export function personAttributes(
   model: CompiledModel,
@@ -24,7 +25,12 @@ export function personAttributes(
   const found = new Map<string, RuntimeAttribute>()
   for (const attribute of entry.attributes) {
     const { id, column } = attribute
-    if (!(attribute.required || attribute.requiredOnPost)) continue
+    if (!(
+      attribute.required ||
+      attribute.requiredOnPost ||
+      attribute.requiredForItem
+    ))
+      continue
     // Носій скоупу — не елемент моделі: його веде платформа.
     if (id === undefined || column === numbered) continue
     const declared = elements.get(id)

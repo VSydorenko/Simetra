@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "32c287e43db0819c5be466fe2b660785b2052be47971fda4d4fb1b4514b519c5",
+  "snapshotHash": "3b6c987c68c612428f77d6c1c0dcb36a6bcf508a5bb52eb564901dba5fdd54f5",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2942,7 +2942,7 @@
           "required": false,
           "notNull": true,
           "insert": true,
-          "update": true,
+          "update": false,
           "title": {
             "uk": "Це група",
             "en": "Is folder"

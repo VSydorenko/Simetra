@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import {
+  folderLinesNames,
+  hierarchyNames,
   loadSqlParser,
   platformTriggers,
   type SqlParser,
@@ -158,6 +160,7 @@ const input = (over: Partial<BackfillInput> = {}): BackfillInput => ({
   desired: DESIRED,
   physical: physical(),
   objects: [{ id: OBJECT_ID, kind: "Catalog" as MetadataKind }],
+  folders: [],
   ...over,
 })
 
@@ -1413,7 +1416,8 @@ describe("withNotNullChecks", () => {
         parse
       ),
       parse,
-      DESIRED
+      DESIRED,
+      []
     )
     expect(steps.map((s) => [s.id, s.origin, s.notNull])).toEqual([
       ["s1", "engine", undefined],
@@ -1436,7 +1440,8 @@ describe("withNotNullChecks", () => {
     const none = withNotNullChecks(
       classifySteps(run({}, { note: 0 }).actions, SOURCE, parse),
       parse,
-      DESIRED
+      DESIRED,
+      []
     )
     expect(none.map((s) => s.notNull)).toEqual([
       undefined,
@@ -1479,7 +1484,8 @@ describe("withNotNullChecks", () => {
         parse
       ),
       parse,
-      desired
+      desired,
+      []
     )
     const items = { schema: "app", name: "items" }
     expect(steps.map((s) => s.notNull)).toEqual([
@@ -1517,8 +1523,283 @@ describe("withNotNullChecks", () => {
         parse
       ),
       parse,
-      desired
+      desired,
+      []
     )
     expect(steps.map((s) => s.notNull)).toEqual([undefined])
+  })
+})
+
+/**
+ * `CHECK` групи довідника на діях двигуна, яких справжній двигун на звичайній
+ * зміні не дає: інший порядок default, зміна типу, межі промоції. Решта — на
+ * справжній базі (`folders-plan.db.test.ts` designer).
+ */
+describe("the folder rule of an own attribute", () => {
+  const FOLDER = "items_note_folder"
+  const REQUIRED = "items_note_required"
+  const EXPRESSIONS = {
+    [FOLDER]: "NOT is_folder OR note IS NULL",
+    [REQUIRED]: "is_folder OR note IS NOT NULL",
+  }
+  const add = (name: keyof typeof EXPRESSIONS) =>
+    action(
+      `ALTER TABLE "app"."items" ADD CONSTRAINT "${name}" CHECK (${EXPRESSIONS[name]})`,
+      {
+        produced: [{ kind: "constraint", schema: "app", table: "items", name }],
+      }
+    )
+  const [ADD_FOLDER, ADD_REQUIRED] = [add(FOLDER), add(REQUIRED)]
+  const isFolder = column("is_folder", { type: "boolean", notNull: true })
+  const withNote = (over: Partial<CatalogColumn>) =>
+    model(table([column("id"), isFolder, column("note", over)]))
+  const source = withNote({ default: "'n'::text" })
+  const desired = model(
+    table([column("id"), isFolder, column("note", { default: "'n'::text" })], {
+      checks: Object.entries(EXPRESSIONS).map(([name, expression]) => ({
+        name,
+        expression,
+      })),
+    })
+  )
+  const folders: BackfillInput["folders"] = [
+    {
+      objectId: OBJECT_ID,
+      table: { schema: "app", name: "items" },
+      key: "id",
+      folder: "is_folder",
+      parent: "parent_id",
+      attributes: [
+        {
+          attributeId: OBJECT_ID,
+          columns: ["note"],
+          check: FOLDER,
+          requiredCheck: REQUIRED,
+        },
+      ],
+      guard: hierarchyNames({ schema: "app", name: "items" }),
+      sections: [],
+    },
+  ]
+  const over = (extra: Partial<BackfillInput> = {}) => ({
+    actions: [ADD_FOLDER, ADD_REQUIRED],
+    source,
+    desired,
+    physical: physical("'n'::text"),
+    folders,
+    ...extra,
+  })
+  const plan = (
+    extra: Partial<BackfillInput> = {},
+    rows: Partial<Record<BackfillTarget["count"], number>> = { itemNulls: 2 }
+  ) =>
+    planBackfills({
+      ...input(over(extra)),
+      rows: (t) => rows[t.count] ?? 0,
+    })
+  const kinds = (extra: Partial<BackfillInput> = {}) =>
+    backfillTargets(input(over(extra))).map((t) => t.count)
+
+  it("fills after the default is set, even when the engine sets it later", () => {
+    const later = action(
+      'ALTER TABLE "app"."items" ALTER COLUMN "note" SET DEFAULT \'n\'::text'
+    )
+    const r = plan({
+      actions: [ADD_FOLDER, ADD_REQUIRED, later],
+      source: withNote({}),
+    })
+    expect(r.refusals).toEqual([])
+    expect(order(r.actions)).toEqual([
+      ADD_FOLDER.sql,
+      later.sql,
+      "BACKFILL note",
+      ADD_REQUIRED.sql,
+    ])
+    expect(r.actions[2]).toMatchObject({
+      sql: "UPDATE app.items SET note = DEFAULT WHERE NOT is_folder AND note IS NOT DISTINCT FROM NULL",
+    })
+  })
+
+  it("a stricter attribute counts the items and not the folders again", () => {
+    expect(kinds({ actions: [ADD_REQUIRED] })).toEqual([
+      "itemNulls",
+      "itemEmpty",
+    ])
+  })
+
+  it("never clears a value of an existing column: it is a refusal", () => {
+    const r = plan({}, { folderValues: 1, folders: 1 })
+    expect(codes(r)).toEqual(["plan.folder-values"])
+    expect(order(r.actions)).toEqual([ADD_FOLDER.sql, ADD_REQUIRED.sql])
+    expect(kinds()).not.toContain("folders")
+  })
+
+  it("asks for the same permission as a fill of NOT NULL", () => {
+    const fill = plan({ physical: physical("'other'::text") }).actions[1]
+    expect(fill).toMatchObject({ backfill: { permission: true } })
+    expect(plan().actions[1]).toMatchObject({
+      backfill: { permission: false },
+    })
+  })
+
+  it("keeps the limit of a unique key", () => {
+    const unique = table(source.tables[0]!.columns, {
+      uniques: [{ name: "u", columns: ["note"], nullsNotDistinct: false }],
+    })
+    expect(codes(plan({ source: model(unique) }))).toEqual([
+      "plan.backfill-unique",
+    ])
+  })
+
+  it("does not fill a promoted table: its empty items are refused", () => {
+    const promotion = {
+      tables: new Set([tableKey("app", "items")]),
+      dataColumns: new Set<string>(),
+    }
+    expect(kinds({ promotion })).toEqual(["folderValues", "itemEmpty"])
+    expect(plan({ promotion }, { itemEmpty: 1 }).refusals).toMatchObject([
+      { code: "plan.folder-item-empty", params: { detail: "promotion" } },
+    ])
+  })
+
+  // Порожнє видно за будь-якого типу: без цього план пропускав порушення, а
+  // застосування відмовляло порадою спланувати знову — і так по колу.
+  it("counts a column whose type the plan changes", () => {
+    const extra = {
+      source: withNote({ type: "integer" }),
+      desired: model(
+        table([column("id"), isFolder, column("note")], {
+          checks: desired.tables[0]!.checks,
+        })
+      ),
+    }
+    expect(kinds(extra)).toEqual(["folderValues", "itemEmpty"])
+    expect(codes(plan(extra, { folderValues: 1, itemEmpty: 1 }))).toEqual([
+      "plan.folder-values",
+      "plan.folder-item-empty",
+    ])
+    const [, empty] = backfillTargets(input(over(extra)))
+    expect(empty).toMatchObject({
+      where: "NOT is_folder AND (note IS NOT NULL) IS FALSE",
+    })
+  })
+
+  it.each<[string, Partial<BackfillInput>]>([
+    [
+      "a value a data step writes",
+      {
+        promotion: {
+          tables: new Set([tableKey("app", "items")]),
+          dataColumns: new Set([columnKey("app", "items", "note")]),
+        },
+      },
+    ],
+  ])("leaves %s to the check before the step", (_name, extra) => {
+    expect(
+      kinds(extra).filter((k) => k === "folderValues" || k === "itemEmpty")
+    ).toEqual([])
+    const steps = withNotNullChecks(
+      classifySteps([ADD_FOLDER, ADD_REQUIRED], extra.source ?? source, parse),
+      parse,
+      desired,
+      folders
+    )
+    expect(
+      steps.map((s) => s.folders!.map((g) => [g.when, g.check.count]))
+    ).toEqual([[["before", "folderValues"]], [["before", "itemEmpty"]]])
+  })
+
+  // Тригер наявних рядків не судить: сторож — після останнього кроку, що
+  // ставить запобіжник, бо доти інша сесія ще могла б записати порушення.
+  it("counts item parents and lines of folders after the last step of their guard", () => {
+    const names = hierarchyNames({ schema: "app", name: "items" })
+    const own = folderLinesNames({ schema: "app", name: "lines" })
+    const place = (
+      kind: "function" | "trigger",
+      name: string,
+      on: string = "items"
+    ) =>
+      action(`-- ${kind} ${name}`, {
+        produced: [
+          {
+            kind,
+            schema: "app",
+            name,
+            ...(kind === "trigger" ? { table: on } : {}),
+          },
+        ],
+      })
+    const actions = [
+      place("function", names.insert),
+      place("trigger", names.update),
+      place("trigger", own.insert, "lines"),
+      place("trigger", "another", "lines"),
+    ]
+    const state = model(table([column("id"), isFolder, column("parent_id")]), {
+      ...table([column("id"), column("parent_id")]),
+      name: "lines",
+    })
+    const contract = {
+      ...folders[0]!,
+      attributes: [],
+      sections: [
+        {
+          table: { schema: "app", name: "lines" },
+          parent: "parent_id",
+          guard: own,
+        },
+      ],
+    }
+    const p = { actions, source: state, desired: state, folders: [contract] }
+    expect(kinds(p)).toEqual(["itemParent", "folderLines"])
+    expect(codes(plan(p, { itemParent: 1, folderLines: 2 }))).toEqual([
+      "plan.folder-item-parent",
+      "plan.folder-lines",
+    ])
+    const steps = withNotNullChecks(
+      classifySteps(actions, state, parse),
+      parse,
+      state,
+      [contract]
+    )
+    expect(
+      steps.map((s) => s.folders?.map((g) => [g.when, g.check.count]))
+    ).toEqual([
+      undefined,
+      [["after", "itemParent"]],
+      [["after", "folderLines"]],
+      undefined,
+    ])
+    // Запобіжника план не чіпає — рахувати нема чого
+    expect(kinds({ ...p, actions: [] })).toEqual([])
+    // Батька запише крок даних промоції: його рахує лише сторож
+    expect(
+      kinds({
+        ...p,
+        promotion: {
+          tables: new Set(),
+          dataColumns: new Set([columnKey("app", "items", "parent_id")]),
+        },
+      })
+    ).toEqual(["folderLines"])
+  })
+
+  it("does not judge a table the plan creates", () => {
+    const create = action("CREATE TABLE app.items (id uuid)", {
+      verb: "create",
+      produced: [{ kind: "table", schema: "app", name: "items" }],
+    })
+    expect(kinds({ actions: [create, ADD_FOLDER, ADD_REQUIRED] })).toEqual([])
+    const steps = withNotNullChecks(
+      classifySteps([create, ADD_FOLDER, ADD_REQUIRED], source, parse),
+      parse,
+      desired,
+      folders
+    )
+    expect(steps.map((s) => s.folders)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ])
   })
 })

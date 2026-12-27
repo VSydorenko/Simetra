@@ -302,12 +302,11 @@ never the scope, a dimension or the period
 (`subscription.handler-assigns-record-key`). The scope of a row and movements of a
 register with a recorder: `references/sql-trust-boundary.md`.
 
-## Deletion mark on subordinate rows
+## Folders and the deletion mark on subordinate rows
 
-`markDeletion` of a group or an owner also marks or unmarks its subordinate rows
-(`hierarchyType`, `owners`). Which rows, the diagnostics
-(`catalog.owner-cycle`, `catalog.subordinate-unmarkable`) and the refusals
-(`subordinate`, `subordinates-too-many`): `references/deletion-mark.md`.
+`"hierarchyType": "FoldersAndItems"`: a folder has only standard attributes and stays a folder; the rules, rights and `plan.folder-*`: `references/folders.md`.
+`markDeletion` of a group or an owner also marks or unmarks its subordinate rows (`hierarchyType`, `owners`). Which rows, the diagnostics
+(`catalog.owner-cycle`, `catalog.subordinate-unmarkable`) and the refusals (`subordinate`, `subordinates-too-many`): `references/deletion-mark.md`.
 
 ## Users, membership and rights
 

@@ -67,8 +67,8 @@ export const client = defineObjectModule<Catalogs.Client>({
   owner's lines.
 - One command transaction may start at most `BATCH_MAX` phases through
   `ctx.run`, counted together with the subordinate rows a deletion mark spreads
-  to (`SKILL.md`, "Deletion mark on subordinate rows"); past it `ctx.run` fails
-  with `command.depth` `reason: "phases"`. Nesting deeper than the runtime's depth limit is
+  to (`SKILL.md`, "Folders and the deletion mark on subordinate rows"); past it
+  `ctx.run` fails with `command.depth` `reason: "phases"`. Nesting deeper than the runtime's depth limit is
   `command.depth` too.
 - Hook time counts toward the command's time budget: a command past it
   fails with `command.timeout`, and a lock wait past the lock timeout with

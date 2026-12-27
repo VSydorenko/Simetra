@@ -571,18 +571,21 @@ describe("RefField — choosing", () => {
     expect(o.changes).toEqual([])
   })
 
-  it("erased text keeps the value of a NOT NULL column", async () => {
-    const o = await mount({
-      value: key(3),
-      target: client(UNSCOPED),
-      attribute: reference({ notNull: true }),
-    })
-    await type(o, "")
-    expect(o.changes).toEqual([])
-    await act(async () => o.input.blur())
-    await flush()
-    expect(o.input.value).toBe("Beta")
-  })
+  it.each([{ notNull: true }, { notNullForItem: true }] as const)(
+    "erased text keeps the value of an attribute that is never empty: %o",
+    async (fact) => {
+      const o = await mount({
+        value: key(3),
+        target: client(UNSCOPED),
+        attribute: reference(fact),
+      })
+      await type(o, "")
+      expect(o.changes).toEqual([])
+      await act(async () => o.input.blur())
+      await flush()
+      expect(o.input.value).toBe("Beta")
+    }
+  )
 
   it("a field of a target without a text presentation only shows it", async () => {
     const o = await mount({

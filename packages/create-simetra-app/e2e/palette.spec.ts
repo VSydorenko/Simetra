@@ -271,7 +271,14 @@ test("the key of the search is one line inside the field; a long hint gives way"
     for (const width of [1280, 1001])
       for (const text of [own, "Знайти або виконати", own.repeat(4)]) {
         await page.setViewportSize({ width, height: 844 })
-        await hint.evaluate((node, next) => (node.textContent = next), text)
+        await hint.evaluate(async (node, next) => {
+          node.textContent = next
+          // Кириличний файл шрифту браузер бере лише з першою літерою з нього:
+          // доти міряли б ширину запасного шрифту. Розкладка змушує почати
+          // завантаження, і лише тоді `ready` його чекає
+          node.getBoundingClientRect()
+          await document.fonts.ready
+        }, text)
         expect(await measured(), `${width}: ${text}`).toEqual({
           lines: 1,
           // Підказка платформи обома мовами вміщується цілою

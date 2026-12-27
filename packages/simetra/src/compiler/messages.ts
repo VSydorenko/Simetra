@@ -1343,6 +1343,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : "choice порівнює два посилання на той самий об'єкт: назвіть реквізит Ref з одним ref, без allowedTypes і array, або стандартне посилання з однією ціллю (owner, parent), чи приберіть пару.",
     },
   },
+  "catalog.folders-incompatible": {
+    en: (p) =>
+      `A catalog with hierarchyType "FoldersAndItems" cannot use ${p.field}`,
+    uk: (p) =>
+      `Довідник із hierarchyType "FoldersAndItems" не може мати ${p.field}`,
+    hint: {
+      en: 'A group holds only standard attributes, while role and membership need values that a group does not have. Set hierarchyType to "ItemsOnly" or "None", or remove role or membership.',
+      uk: 'Група має лише стандартні реквізити, а role і membership вимагають значень, яких у групи немає. Задайте hierarchyType "ItemsOnly" чи "None" або приберіть role чи membership.',
+    },
+  },
   "storage.incompatible": {
     en: (p) => `A catalog with storage cannot use ${p.field}`,
     uk: (p) => `Довідник зі storage не може мати ${p.field}`,
@@ -6526,6 +6536,32 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не записано. Рядки чи значення NULL з'явилися після плану або їх записав попередній крок плану (зміна типу з USING). Сплануйте знову: план порахує їх і заповнить default або відмовить.",
     },
   },
+  "apply.folder-violation": {
+    en: (p) =>
+      `Plan step ${p.step} sets a folder rule on ${p.table}, and ${p.rows} row(s) break it (first keys: ${p.keys}): ${
+        p.detail === "folderValues"
+          ? `a folder has a value in ${p.column}`
+          : p.detail === "itemEmpty"
+            ? `an item has no value in required ${p.column}`
+            : p.detail === "itemParent"
+              ? `the parent in ${p.column} is an item, not a folder`
+              : "a line of a tabular section belongs to a folder"
+      }. The transaction was rolled back`,
+    uk: (p) =>
+      `Крок плану ${p.step} ставить правило групи на ${p.table}, а рядків, що його порушують: ${p.rows} (перші ключі: ${p.keys}): ${
+        p.detail === "folderValues"
+          ? `група має значення в ${p.column}`
+          : p.detail === "itemEmpty"
+            ? `елемент не має значення в обов'язковому ${p.column}`
+            : p.detail === "itemParent"
+              ? `батько в ${p.column} — елемент, а не група`
+              : "рядок табличної частини належить групі"
+      }. Транзакцію відкочено`,
+    hint: {
+      en: "Nothing was written. The rows appeared after the plan, or an earlier step of the plan wrote them (a type change with USING, a data step of a promotion: it must give NULL in a folder and a value in an item). Plan again: the plan counts these rows, fills what it may and names the steps for the rest. If the plan also changes the type of this column, plan and apply that change alone first.",
+      uk: "Нічого не записано. Рядки з'явилися після плану або їх записав попередній крок плану (зміна типу з USING, крок даних промоції: він має дати NULL у групі й значення в елементі). Сплануйте знову: план порахує ці рядки, заповнить дозволене й назве кроки для решти. Якщо план ще й міняє тип цієї колонки, спершу сплануйте й застосуйте саму зміну типу.",
+    },
+  },
   "apply.backfill-rows-changed": {
     en: (p) =>
       `Backfill step ${p.step} filled ${p.rows} row(s) of column ${p.column} of ${p.table} with the default, but the plan showed ${p.planned}. The transaction was rolled back`,
@@ -7452,7 +7488,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `Column ${p.column} is added to ${p.table} as NOT NULL without a default, and the table has ${p.rows} row(s), which would get NULL`
           : p.detail === "generated"
             ? `Generated column ${p.column} is added to ${p.table} as NOT NULL, and its expression gives NULL for ${p.rows} row(s)`
-            : `Column ${p.column} of ${p.table} becomes NOT NULL and has ${p.rows} row(s) with NULL, and the desired column has no default to fill them with`,
+            : `Column ${p.column} of ${p.table} becomes NOT NULL and has ${p.rows} row(s) with NULL, and the desired column has no default to fill them with${p.detail === "formerFolders" ? ". The catalog stops having folders, and a folder keeps this attribute empty" : ""}`,
     uk: (p) =>
       p.detail === "promotion"
         ? `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а таблиця належить промоції цього плану, тож план не заповнює її default: її значення звіряє доказ збереження`
@@ -7460,20 +7496,100 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `Колонку ${p.column} додають до ${p.table} як NOT NULL без default, а таблиця має рядків: ${p.rows}, і вони отримали б NULL`
           : p.detail === "generated"
             ? `Генеровану колонку ${p.column} додають до ${p.table} як NOT NULL, а її вираз дає NULL для рядків: ${p.rows}`
-            : `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а бажана колонка не має default, яким їх заповнити`,
+            : `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а бажана колонка не має default, яким їх заповнити${p.detail === "formerFolders" ? ". Довідник перестає мати групи, а в групи цей реквізит порожній" : ""}`,
     hint: {
       en: (p) =>
         p.detail === "promotion"
           ? "No plan was written. Declare a data step or a repair of the promotion for this column, or fill the NULL values before applying."
           : p.detail === "generated"
             ? "No plan was written. Change the expression so it gives a value for every row, drop notNull, or fix the data it reads before applying."
-            : "No plan was written. Give the attribute a defaultValue, or fill the NULL values before applying.",
+            : p.detail === "formerFolders"
+              ? "No plan was written and no row was changed. The database still keeps the attribute empty in a folder, so the folders cannot be filled yet. Either give the attribute a defaultValue: the plan writes it to the former folders. Or, in this order: 1) remove required from the attribute, plan and apply the change of hierarchyType; 2) fill the attribute in the former folders; 3) put required back, plan and apply."
+              : "No plan was written. Give the attribute a defaultValue, or fill the NULL values before applying.",
       uk: (p) =>
         p.detail === "promotion"
           ? "План не записано. Оголосіть для цієї колонки крок даних чи ремонт промоції або заповніть значення NULL до застосування."
           : p.detail === "generated"
             ? "План не записано. Змініть вираз так, щоб він давав значення для кожного рядка, зніміть notNull або виправте дані, які він читає, до застосування."
-            : "План не записано. Дайте реквізиту defaultValue або заповніть значення NULL до застосування.",
+            : p.detail === "formerFolders"
+              ? "План не записано, жодного рядка не змінено. База ще тримає реквізит у групах порожнім, тож заповнити їх поки не можна. Або дайте реквізиту defaultValue: план запише його колишнім групам. Або по порядку: 1) зніміть required з реквізиту, сплануйте й застосуйте зміну hierarchyType; 2) заповніть реквізит у колишніх групах; 3) поверніть required, сплануйте й застосуйте."
+              : "План не записано. Дайте реквізиту defaultValue або заповніть значення NULL до застосування.",
+    },
+  },
+  "plan.folder-values": {
+    en: (p) =>
+      `Attribute column(s) ${p.column} of ${p.table} have a value in ${p.rows} folder(s) (first keys: ${p.keys}). A folder has only standard attributes, and the plan never erases a value`,
+    uk: (p) =>
+      `Колонки реквізиту ${p.column} таблиці ${p.table} мають значення в групах: ${p.rows} (перші ключі: ${p.keys}). Група має лише стандартні реквізити, а план значень не стирає`,
+    hint: {
+      en: (p) =>
+        p.detail === "promotionNotNull"
+          ? `No plan was written and no row was changed. The column is NOT NULL in the adopted table, so the folders cannot be cleared there. In this order: 1) declare a data step (fill) of the promotion for this attribute with the expression: ${p.expression}. It erases the values: to keep them, copy them first: ${p.show}; 2) plan again and apply: the plan asks for a permission to drop NOT NULL.`
+          : p.detail === "promotion"
+            ? `No plan was written and no row was changed. In this order: 1) clear the attribute in the folders of the adopted table: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; if the attribute is filled by a data step of the promotion, make the step give NULL for a folder; 2) plan again.`
+            : p.detail === "notNull"
+              ? `No plan was written and no row was changed. The column is still NOT NULL, so a folder cannot be cleared yet. In this order: 1) stay on the previous platform version, or put it back; 2) remove required from the attribute, plan and apply: the plan asks for a permission to drop NOT NULL; 3) clear the attribute in the folders: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; 4) put required back in the metadata file, but do not apply it on the previous version; 5) update the platform, plan and apply: the new version requires the attribute of items only.`
+              : `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) clear the attribute in the folders: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; 3) update the platform, plan and apply.`,
+      uk: (p) =>
+        p.detail === "promotionNotNull"
+          ? `План не записано, жодного рядка не змінено. У прийнятій таблиці колонка NOT NULL, тож очистити групи там не можна. По порядку: 1) оголосіть для реквізиту крок даних (fill) промоції з виразом: ${p.expression}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 2) сплануйте знову й застосуйте: план попросить дозвіл на зняття NOT NULL.`
+          : p.detail === "promotion"
+            ? `План не записано, жодного рядка не змінено. По порядку: 1) очистіть реквізит у групах прийнятої таблиці: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; якщо реквізит заповнює крок даних промоції, нехай крок дає групі NULL; 2) сплануйте знову.`
+            : p.detail === "notNull"
+              ? `План не записано, жодного рядка не змінено. Колонка ще NOT NULL, тож очистити групу поки не можна. По порядку: 1) лишіть попередню версію платформи або поверніть її; 2) зніміть required з реквізиту, сплануйте й застосуйте: план попросить дозвіл на зняття NOT NULL; 3) очистіть реквізит у групах: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 4) поверніть required у файл метаданих, але попередньою версією не застосовуйте; 5) оновіть платформу, сплануйте й застосуйте: нова версія вимагає реквізиту лише в елементів.`
+              : `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) очистіть реквізит у групах: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
+    },
+  },
+  "plan.folder-item-empty": {
+    en: (p) =>
+      p.detail === "added"
+        ? `Required attribute column(s) ${p.column} are added to ${p.table} without a default, and the table has ${p.rows} item(s), which would have no value (first keys: ${p.keys})`
+        : `Attribute column(s) ${p.column} of ${p.table} are required, and ${p.rows} item(s) have no value (first keys: ${p.keys})`,
+    uk: (p) =>
+      p.detail === "added"
+        ? `Колонки обов'язкового реквізиту ${p.column} додаються до ${p.table} без типового значення, а таблиця має елементів: ${p.rows}, і вони лишилися б без значення (перші ключі: ${p.keys})`
+        : `Колонки реквізиту ${p.column} таблиці ${p.table} обов'язкові, а елементів без значення: ${p.rows} (перші ключі: ${p.keys})`,
+    hint: {
+      en: (p) =>
+        p.detail === "promotion"
+          ? "No plan was written and no row was changed. Declare a data step of the promotion that gives the attribute a value in every item and NULL in a folder, or fill these items before the promotion; then plan again."
+          : p.detail === "added"
+            ? "No plan was written and no row was changed. Either give the attribute a defaultValue: the plan writes it to the items only. Or, in this order: 1) remove required from the new attribute, plan and apply; 2) fill it in every item; 3) put required back, plan and apply."
+            : "No plan was written and no row was changed. In this order: 1) keep the attribute without required; 2) fill it in these items (a text of spaces only counts as empty); 3) set required, plan and apply. Or give the attribute a defaultValue: the plan writes it to the items that have NULL.",
+      uk: (p) =>
+        p.detail === "promotion"
+          ? "План не записано, жодного рядка не змінено. Оголосіть крок даних промоції, що дає реквізиту значення в кожному елементі й NULL у групі, або заповніть ці елементи до промоції; далі сплануйте знову."
+          : p.detail === "added"
+            ? "План не записано, жодного рядка не змінено. Або дайте реквізиту defaultValue: план запише його лише елементам. Або по порядку: 1) зніміть required з нового реквізиту, сплануйте й застосуйте; 2) заповніть його в кожному елементі; 3) поверніть required, сплануйте й застосуйте."
+            : "План не записано, жодного рядка не змінено. По порядку: 1) лишіть реквізит без required; 2) заповніть його в цих елементах (рядок із самих пробілів вважається порожнім); 3) поставте required, сплануйте й застосуйте. Або дайте реквізиту defaultValue: план запише його елементам, де NULL.",
+    },
+  },
+  "plan.folder-item-parent": {
+    en: (p) =>
+      `${p.rows} row(s) of ${p.table} have an item as the parent in ${p.column} (first keys: ${p.keys}). In a catalog with hierarchyType "FoldersAndItems" only a folder can be a parent`,
+    uk: (p) =>
+      `Рядків ${p.table}, у яких батько в ${p.column} — елемент: ${p.rows} (перші ключі: ${p.keys}). У довіднику з hierarchyType "FoldersAndItems" батьком може бути лише група`,
+    hint: {
+      en: (p) =>
+        p.folder === undefined
+          ? `No plan was written and no row was changed. The database has no folders yet. In this order: 1) save the current tree if you need it, then clear all parents: UPDATE ${p.table} SET ${p.column} = NULL; 2) plan and apply the change to "FoldersAndItems"; 3) create the folders; 4) move the items into them.`
+          : `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) in each of these rows choose a folder as the parent, or clear the parent; all the rows: ${p.show}; 3) update the platform, plan and apply.`,
+      uk: (p) =>
+        p.folder === undefined
+          ? `План не записано, жодного рядка не змінено. Груп у базі ще немає. По порядку: 1) збережіть теперішнє дерево, якщо воно потрібне, і приберіть усіх батьків: UPDATE ${p.table} SET ${p.column} = NULL; 2) сплануйте й застосуйте перехід на "FoldersAndItems"; 3) створіть групи; 4) перенесіть у них елементи.`
+          : `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) у кожному з цих рядків виберіть батьком групу або приберіть батька; усі рядки: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
+    },
+  },
+  "plan.folder-lines": {
+    en: (p) =>
+      `Tabular section ${p.table} has ${p.rows} line(s) that belong to a folder (first folders: ${p.keys}). A folder has only standard attributes and no lines`,
+    uk: (p) =>
+      `Таблична частина ${p.table} має рядків, що належать групі: ${p.rows} (перші групи: ${p.keys}). Група має лише стандартні реквізити, без рядків`,
+    hint: {
+      en: (p) =>
+        `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) delete the lines of these folders, or move them to an item; all the lines: ${p.show}; 3) update the platform, plan and apply.`,
+      uk: (p) =>
+        `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) видаліть рядки цих груп або перенесіть їх до елемента; усі рядки: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
     },
   },
   "plan.backfill-order": {
