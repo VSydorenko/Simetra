@@ -4,6 +4,7 @@ import {
   createFormController,
   type FormController,
   type FormContent,
+  type NewRecordPorts,
 } from "simetra/ui/model"
 import { expect } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
@@ -20,8 +21,13 @@ export const LOST: CommandError = {
 
 export function opened(
   entry: CatalogEntry = catalogEntry(),
-  defaults: Readonly<Record<string, unknown>> = { status: "Open" }
+  defaults: Readonly<Record<string, unknown>> = { status: "Open" },
+  /** Код форми й провадження. */
+  more: Pick<NewRecordPorts, "handler" | "onHandlerError"> & {
+    readonly posting?: NewRecordPorts["writer"]["posting"]
+  } = {}
 ) {
+  const { posting, ...code } = more
   const reader = fakeReader()
   reader.set(EMPTY)
   const answers: ((answer: RereadAnswer) => void)[] = []
@@ -52,7 +58,9 @@ export function opened(
         return writer.update(content, { expectedVersion: 0 })
       },
       defaults: () => defaults,
+      ...(posting === undefined ? {} : { posting }),
     },
+    ...code,
   })
   const states: ReturnType<FormController["getState"]>[] = []
   const release = form.subscribe(() => void states.push(form.getState()))

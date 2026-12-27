@@ -9,6 +9,7 @@ import {
 import { createFormController } from "simetra/ui/model"
 import { useTimeZone } from "../catalog"
 import { folderValues, isFolder } from "../folder"
+import { useFormCodePorts } from "./form-code"
 import { postingPorts } from "./posting"
 import type { CardForm } from "./use-card-form"
 
@@ -62,6 +63,7 @@ export function useNewCardForm(input: {
   const { object, entry, scope, initial, today, query, open } = input
   const writer = useWriter()
   const timezone = useTimeZone()
+  const formCode = useFormCodePorts(object)
   const [form] = useState(() =>
     createFormController({
       target: {
@@ -99,6 +101,7 @@ export function useNewCardForm(input: {
           }
         },
       },
+      ...formCode,
     })
   )
   const state = useSyncExternalStore(

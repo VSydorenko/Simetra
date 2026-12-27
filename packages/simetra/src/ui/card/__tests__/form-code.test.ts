@@ -2,7 +2,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { DataRuntime } from "simetra/data"
+import {
+  createDataRuntime,
+  type DataLogEntry,
+  type DataRuntime,
+} from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { en, uk, type ObjectForm, type ObjectForms } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
@@ -24,11 +28,18 @@ import {
   catalogEntryAttribute,
   catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
+import { confirmDiscard } from "../../__tests__/dialog.support"
 import { installStyles } from "../../__tests__/stylesheet"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
 import { CardHost } from "../card-host"
+import {
+  click,
+  opened as openedNew,
+  save,
+  type as typeNew,
+} from "./new-card.support"
 
 /*
  * Код форми в справжній картці збереженого запису над справжнім ядром: людина
@@ -95,9 +106,15 @@ async function open(
     { ref: LINES[0], lineNumber: 1, qty: 1, price: 10, amount: 10 },
     { ref: LINES[1], lineNumber: 2, qty: 2, price: 10, amount: 20 },
   ])
-  const { runtime, catalog } = createTestRuntime({
-    fake,
-    catalog: testCatalog(objects),
+  const catalog = testCatalog(objects)
+  const log: DataLogEntry[] = []
+  const { runtime } = createTestRuntime({
+    ...{ fake, catalog },
+    create: (options) =>
+      createDataRuntime({
+        ...{ ...options, catalog },
+        log: (entry) => void log.push(entry),
+      }),
   })
   runtimes.push(runtime)
   render(
@@ -130,6 +147,7 @@ async function open(
   )
   await flush()
   return {
+    log,
     server: () => ({
       total: fake.row(TASK, K)!.values.total,
       amounts: fake.linesOf(TASK, K, "lines").map(({ amount }) => amount),
@@ -263,8 +281,13 @@ describe("код ще не завантажено", () => {
     expect(shown()).toEqual({ amounts: ["10", "30"], total: "40" })
   })
 
-  it("збій збереження не спиняє: на сервер іде введене", async () => {
-    const o = await open(() => Promise.reject(new Error("offline")))
+  it("збій збереження не спиняє: на сервер іде введене; журнал тексту й чужого коду не несе", async () => {
+    const o = await open(() =>
+      Promise.reject(Object.assign(new Error("offline"), { code: "secret" }))
+    )
+    expect(o.log).toEqual([
+      { kind: "form-handler-failed", object: TASK, phase: "load" },
+    ])
     type(cell(1, "qty"), "3")
     await press(en["action.save"])
     expect(o.server()).toEqual({ total: 30, amounts: [10, 20], qty: [1, 3] })
@@ -273,21 +296,31 @@ describe("код ще не завантажено", () => {
   it.each([
     ["порожній default", { default: {} }],
     ["без default", {}],
-  ])("модуль без `change` (%s) — збій зі своїм кодом", async (_, module) => {
-    const write = vi.fn(() => Promise.resolve())
-    vi.stubGlobal("navigator", {
-      ...navigator,
-      clipboard: { writeText: write },
-    })
-    try {
-      await open((() => Promise.resolve(module)) as ObjectForms[string])
-      expect(notice()?.dataset.formCode).toBe("load")
-      await press(en["action.copyCode"])
-      expect(write).toHaveBeenCalledWith("ui.object-form-no-change")
-    } finally {
-      vi.unstubAllGlobals()
+  ])(
+    "модуль без `change` (%s) — збій зі своїм кодом, його несе й журнал",
+    async (_, module) => {
+      const write = vi.fn(() => Promise.resolve())
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        clipboard: { writeText: write },
+      })
+      try {
+        const { log } = await open((() =>
+          Promise.resolve(module)) as ObjectForms[string])
+        expect(log).toEqual([
+          {
+            ...{ kind: "form-handler-failed", object: TASK, phase: "load" },
+            code: "ui.object-form-no-change",
+          },
+        ])
+        expect(notice()?.dataset.formCode).toBe("load")
+        await press(en["action.copyCode"])
+        expect(write).toHaveBeenCalledWith("ui.object-form-no-change")
+      } finally {
+        vi.unstubAllGlobals()
+      }
     }
-  })
+  )
 })
 
 describe("код форми кинув", () => {
@@ -302,7 +335,7 @@ describe("код форми кинув", () => {
     }
   }
 
-  it("смуга до наступного успіху, правка лишається, «Зберегти» пише", async () => {
+  it("смуга до успішного запису чи виклику, правка лишається, «Зберегти» пише", async () => {
     const code = failing()
     const o = await open(code.load, "uk")
     type(cell(1, "qty"), "3")
@@ -311,8 +344,15 @@ describe("код форми кинув", () => {
     expect(notice()?.textContent).toBe(
       "Код форми не спрацював. Залежні значення порахує сервер під час збереження."
     )
+    expect(o.log).toEqual([
+      { kind: "form-handler-failed", object: TASK, phase: "change" },
+    ])
     await press(uk["action.save"])
     expect(o.server()).toEqual({ total: 30, amounts: [10, 20], qty: [1, 3] })
+    // Сервер уже порахував: «порахує під час збереження» більше не правда.
+    expect(notice()).toBeNull()
+    type(cell(1, "qty"), "5")
+    goTo(field("note"))
     expect(notice()).not.toBeNull()
     code.mend()
     type(cell(1, "qty"), "4")
@@ -341,5 +381,72 @@ describe("код форми кинув", () => {
     } finally {
       remove()
     }
+  })
+})
+
+describe("картка нового запису", () => {
+  const { attributes, tabularSections } = DOCUMENT
+  const create = (load: ObjectForms[string]) =>
+    openedNew({
+      entry: { attributes, tabularSections },
+      forms: { [TASK]: load },
+    })
+  /** Рядок 2 × 10; фокус лишається в кількості. */
+  const addLine = async () => {
+    act(
+      () => void fireEvent.click(document.querySelector('[data-do="addLine"]')!)
+    )
+    await flush()
+    type(cell(-1, "price"), "10")
+    type(cell(-1, "qty"), "2")
+  }
+
+  it("вихід рахує рядок і документ, сусідній той самий; «Зберегти» з фокусом у полі несе суму", async () => {
+    const o = await create(loads(count))
+    typeNew(o, "title", "new")
+    await addLine()
+    goTo(cell(0, "price"))
+    expect(shown()).toEqual({ amounts: ["20"], total: "20" })
+    await addLine()
+    type(cell(1, "qty"), "3")
+    goTo(field("note"))
+    expect(shown()).toEqual({ amounts: ["20", "30"], total: "50" })
+    type(cell(0, "qty"), "5")
+    await save(o)
+    const { id } = o.runs()[0]!
+    expect(o.runs()).toHaveLength(1)
+    expect(o.fake.row(TASK, id)!.values.total).toBe(80)
+    expect(
+      o.fake.linesOf(TASK, id, "lines").map(({ amount }) => amount)
+    ).toEqual([50, 30])
+    expect(shown()).toEqual({ amounts: ["50", "30"], total: "80" })
+  })
+
+  it("код прийшов згодом: завершене пораховано; «Скасувати» знімає смугу збою", async () => {
+    let arrive!: () => void
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    let broken = false
+    const o = await create(() =>
+      arrived.then(
+        loads((args) => {
+          if (broken) throw new Error("broken")
+          count(args)
+        })
+      )
+    )
+    await addLine()
+    goTo(field("note"))
+    expect(field("total").value).toBe("")
+    arrive()
+    await flush()
+    expect(shown()).toEqual({ amounts: ["20"], total: "20" })
+    broken = true
+    type(cell(0, "qty"), "3")
+    goTo(field("note"))
+    expect(notice()?.dataset.formCode).toBe("change")
+    click(o, "action.cancel")
+    act(confirmDiscard)
+    await flush()
+    expect(notice()).toBeNull()
   })
 })

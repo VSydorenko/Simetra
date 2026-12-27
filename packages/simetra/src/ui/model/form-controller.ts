@@ -37,6 +37,7 @@ import {
 import { atRisk, type ExitRisk } from "./exit"
 import {
   handlerRunner,
+  type FormCodePorts,
   type HandlerHost,
   type HandlerRunner,
 } from "./form-handler"
@@ -50,7 +51,6 @@ import {
   type LinesComparison,
 } from "./lines"
 import { newRecord, type NewRecordPorts } from "./new-record"
-import type { ObjectForm } from "./object-form"
 import {
   recordFacts,
   type MarkingColumns,
@@ -334,10 +334,10 @@ export interface FormState extends Pick<
   /**
    * The last call of the form code failed: none of its writes stayed, the edits
    * of the person did. Say that the dependent values may be old; saving is not
-   * blocked. Until the next successful call, a cancel or a dropped draft.
+   * blocked. Until the next successful call, a successful save of that edit, a
+   * cancel or a dropped draft.
    */
-  // Необов'язкове, доки форма нового запису обробника не має.
-  readonly handlerFailed?: boolean
+  readonly handlerFailed: boolean
   /**
    * «Cancel» and «Discard all my changes»: drops every edit and takes the refusal
    * out of the journal.
@@ -445,10 +445,9 @@ export interface FormController {
    * form code it does nothing. A forgotten call loses no input, see
    * {@link FormState.change}.
    */
-  // Обидва необов'язкові, доки форма нового запису обробника не має.
-  commit?(): void
+  commit(): void
   /** The form code has loaded: runs it for the edits completed meanwhile. */
-  handlerReady?(): void
+  handlerReady(): void
   /** What leaving the form would lose at the moment of the call. */
   atRisk(): ExitRisk
 }
@@ -1349,50 +1348,29 @@ export function existingForm(
  * `cardReader` with every tabular section of `entry`, because the lines of one
  * it leaves out stay blocked.
  */
-export function createFormController(ports: {
-  /** The object, as the client catalog describes it. */
-  readonly entry: CatalogEntry
-  readonly reader: FormReader
-  readonly writer: FormWriter
-  /**
-   * The `change` of the form code of the object. `undefined` as its answer —
-   * the code is still loading: the completed edits wait for
-   * {@link FormController.handlerReady}, as they wait for the lines while those
-   * are not read or an own write is in flight; a save does not wait. Leave the port
-   * out for an object without form code.
-   */
-  handler?(): ObjectForm["change"] | undefined
-  /**
-   * The form code threw or returned a promise; called after the transition. It
-   * must not throw: its error would replace the result of the call that ran the
-   * form code, such as a save that has left.
-   */
-  onHandlerError?(error: unknown): void
-}): FormController
+export function createFormController(
+  ports: FormCodePorts & {
+    /** The object, as the client catalog describes it. */
+    readonly entry: CatalogEntry
+    readonly reader: FormReader
+    readonly writer: FormWriter
+  }
+): FormController
 /** A controller of a new record, see {@link NewRecordPorts}. */
 export function createFormController(ports: NewRecordPorts): FormController
 // Дві сигнатури, а не об'єднання: порти запису різняться кількістю аргументів,
 // і викликач інакше мусив би сам писати їхні типи.
 export function createFormController(
   ports:
-    | {
+    | (FormCodePorts & {
         readonly entry: CatalogEntry
         readonly reader: FormReader
         readonly writer: FormWriter
-        handler?(): ObjectForm["change"] | undefined
-        onHandlerError?(error: unknown): void
-      }
+      })
     | NewRecordPorts
 ): FormController {
   if ("target" in ports) return newRecord(ports)
   const { entry, reader, writer } = ports
-  const runner =
-    ports.handler === undefined
-      ? undefined
-      : handlerRunner({
-          entry,
-          handler: () => ports.handler?.(),
-          onError: (error) => ports.onHandlerError?.(error),
-        })
+  const runner = handlerRunner(entry, ports)
   return existingForm({ entry, reader, writer, runner })
 }

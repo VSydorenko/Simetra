@@ -298,12 +298,15 @@ describe("entityCardRoute", () => {
     )
   })
 
-  it.each<[string, () => Promise<void>, boolean]>([
-    ["loaded", () => Promise.resolve(), true],
-    ["not loaded", () => Promise.reject(new Error("offline")), false],
+  const offline = () => Promise.reject(new Error("offline"))
+  it.each<[string, () => Promise<void>, boolean, string]>([
+    ["card, loaded", () => Promise.resolve(), true, `/tasks/${key(1)}`],
+    ["card, not loaded", offline, false, `/tasks/${key(1)}`],
+    ["new record, loaded", () => Promise.resolve(), true, "/tasks/new"],
+    ["new record, not loaded", offline, false, "/tasks/new"],
   ])(
     "waits for the form code with the data: %s",
-    async (_, arrived, isLoaded) => {
+    async (_, arrived, isLoaded, initial) => {
       const load = vi.fn(async () => {
         // Довше за дані: маршрут, що не чекає, віддав би сторінку раніше.
         await new Promise((resolve) => setTimeout(resolve, 50))
@@ -327,8 +330,9 @@ describe("entityCardRoute", () => {
       const { router } = memoryRouter({
         app,
         data: holder,
-        initial: `/tasks/${key(1)}`,
+        initial,
         routes: (root) => [
+          route(root, "/tasks/new", entityNewRoute(app.object(task))),
           route(root, "/tasks/$id", entityCardRoute(app.object(task))),
         ],
       })

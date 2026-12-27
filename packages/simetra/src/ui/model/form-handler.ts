@@ -1,5 +1,6 @@
 import {
-  encodeItemValue,
+  dayWithoutTime,
+  encodeWrittenValue,
   sameFieldValue,
   standardAttribute,
   type CatalogEntry,
@@ -21,6 +22,24 @@ type HandlerArgs = Parameters<Handler>[0]
 type Edit = HandlerArgs["change"]
 type HandlerDraft = HandlerArgs["draft"]
 type HandlerLine = ReturnType<HandlerDraft["lines"]>[number]
+
+/** The form code of an object, as a controller takes it. */
+export interface FormCodePorts {
+  /**
+   * The `change` of the form code of the object. `undefined` as its answer —
+   * the code is still loading: the completed edits wait for
+   * `handlerReady` of the controller, as they wait for the lines while those
+   * are not read or an own write is in flight; a save does not wait. Leave the port
+   * out for an object without form code.
+   */
+  handler?(): ObjectForm["change"] | undefined
+  /**
+   * The form code threw or returned a promise; called after the transition. It
+   * must not throw: its error would replace the result of the call that ran the
+   * form code, such as a save that has left.
+   */
+  onHandlerError?(error: unknown): void
+}
 
 /** What the runner needs of the controller that calls it; valid for one call. */
 export interface HandlerHost {
@@ -48,7 +67,7 @@ export interface HandlerHost {
  * the controller that calls it: a new record goes on as an existing row.
  */
 export interface HandlerRunner {
-  /** The last call of the handler failed. */
+  /** The last call of the handler failed, and no write has succeeded since. */
   readonly failed: boolean
   /** Takes the changes one by one through `enter`; a change of another place completes the previous one. */
   change(
@@ -66,9 +85,10 @@ export interface HandlerRunner {
   /** The moment an attempt leaves, for {@link written}. */
   mark(): number
   /**
-   * The attempt succeeded. While the code is still loading, what was completed
-   * before the attempt is dropped: the server has counted it. With the code
-   * there it only waits for the lines and runs over them.
+   * The attempt succeeded. A failure of an edit made before it is settled: the
+   * server has counted. While the code is still loading, what was completed
+   * before the attempt is dropped for the same reason. With the code there it
+   * only waits for the lines and runs over them.
    */
   written(mark: number): void
   /** The draft is gone. */
@@ -124,13 +144,13 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
   "then" in value &&
   typeof value.then === "function"
 
-export function handlerRunner(ports: {
-  readonly entry: CatalogEntry
-  /** `undefined` — the code is still loading. */
-  readonly handler: () => Handler | undefined
-  readonly onError?: ((error: unknown) => void) | undefined
-}): HandlerRunner {
-  const { entry, handler, onError } = ports
+/** `undefined` — the ports give no form code, and the form behaves without it. */
+export function handlerRunner(
+  entry: CatalogEntry,
+  ports: FormCodePorts
+): HandlerRunner | undefined {
+  if (ports.handler === undefined) return undefined
+  const handler = () => ports.handler?.()
   const object = `${entry.kind}.${entry.name}`
   const folder = standardAttribute(entry, "isFolder")
   const header = byName(entry.attributes)
@@ -144,7 +164,8 @@ export function handlerRunner(ports: {
   const open = new Map<string, OpenEdit>()
   let queue: readonly QueuedEdit[] = []
   let last = 0
-  let failed = false
+  /** Номер події, на якій обробник упав; 0 — не впав. */
+  let failedAt = 0
   let running = false
   let failures: unknown[] = []
 
@@ -160,7 +181,8 @@ export function handlerRunner(ports: {
     refused: boolean
   ): unknown =>
     refused ||
-    "error" in encodeItemValue(attribute, value, attribute.name, "attribute")
+    // День без часу — теж значення: час дасть сервер, коли писатиме.
+    "error" in encodeWrittenValue(attribute, value, attribute.name, "attribute")
       ? undefined
       : value
 
@@ -197,7 +219,12 @@ export function handlerRunner(ports: {
   }
   // `undefined` — не порожнє, а невідоме: рівним його не назвати.
   const same = (attribute: CatalogEntryAttribute, a: unknown, b: unknown) =>
-    a !== undefined && b !== undefined && sameFieldValue(attribute, a, b)
+    a !== undefined &&
+    b !== undefined &&
+    // День без часу рівний лише собі: момент того ж дня — інша правка.
+    (dayWithoutTime(attribute, a) === undefined
+      ? sameFieldValue(attribute, a, b)
+      : a === b)
 
   /** Чи тримає чернетка правку цього місця. */
   const held = (host: HandlerHost, place: Place): boolean => {
@@ -263,7 +290,7 @@ export function handlerRunner(ports: {
   ): FormAnswer {
     if (isLater(place)) return "stale-row"
     if (same(attribute, now, value)) return "ok"
-    const encoded = encodeItemValue(
+    const encoded = encodeWrittenValue(
       attribute,
       value,
       attribute.name,
@@ -385,7 +412,7 @@ export function handlerRunner(ports: {
     }
   }
 
-  function call(change: Handler, edit: Edit, host: HandlerHost) {
+  function call(change: Handler, { at, edit }: QueuedEdit, host: HandlerHost) {
     const restore = host.checkpoint()
     let alive = true
     running = true
@@ -403,11 +430,11 @@ export function handlerRunner(ports: {
             "Remove async and await from change, and compute values that need the server in beforeWrite. (ui.form-handler-async)"
         )
       }
-      failed = false
+      failedAt = 0
     } catch (error) {
       // Половина залежних значень гірша за жодного: вони не узгоджені між собою.
       restore()
-      failed = true
+      failedAt = at
       failures.push(error)
     } finally {
       alive = false
@@ -423,7 +450,7 @@ export function handlerRunner(ports: {
     if (change === undefined) return
     for (let next = queue[0]; next !== undefined; next = queue[0]) {
       queue = queue.slice(1)
-      call(change, next.edit, host)
+      call(change, next, host)
     }
   }
 
@@ -457,7 +484,7 @@ export function handlerRunner(ports: {
 
   return {
     get failed() {
-      return failed
+      return failedAt > 0
     },
     change(host, changes, commit, enter) {
       const answers = changes.map((change) => {
@@ -514,6 +541,8 @@ export function handlerRunner(ports: {
     },
     mark: () => last,
     written(mark) {
+      // Збій пізнішої правки лишається: її запис не ніс.
+      if (failedAt <= mark) failedAt = 0
       // Код є, а рядків ще не перечитано: без виклику залежне значення лишилось
       // би старим у вже збереженому записі, і людина цього не побачила б.
       if (handler() !== undefined) return
@@ -522,12 +551,12 @@ export function handlerRunner(ports: {
     clear() {
       open.clear()
       queue = []
-      failed = false
+      failedAt = 0
     },
     report() {
       const told = failures
       failures = []
-      for (const error of told) onError?.(error)
+      for (const error of told) ports.onHandlerError?.(error)
     },
   }
 }

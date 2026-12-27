@@ -1251,7 +1251,7 @@ export function CardScreen(props: {
     done?: boolean
   ) =>
     change([{ field, value, ...(error === undefined ? {} : { error }) }], done)
-  const onCommit = () => form.commit?.()
+  const onCommit = () => form.commit()
   const { error, fieldErrors } = draft
   const columnOf = (field: string) => fields.find(({ name }) => name === field)!
   const sectionNamed = (section: string) =>
@@ -1428,7 +1428,7 @@ export function CardScreen(props: {
     withFields
       ? createElement(FormCodeNotice, {
           load: loadFailure,
-          handlerFailed: draft.handlerFailed === true,
+          handlerFailed: draft.handlerFailed,
         })
       : null,
     !withFields

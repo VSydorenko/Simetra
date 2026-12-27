@@ -174,10 +174,10 @@ function opened(
     log,
     heard,
     enter,
-    commit: () => form.commit!(),
+    commit: () => form.commit(),
     load: () => {
       code = change
-      form.handlerReady!()
+      form.handlerReady()
     },
     values: () => form.getState().values,
     lines: () => form.getState().sections.lines!,
@@ -390,8 +390,8 @@ describe("коли обробник кличуть", () => {
     form.subscribe(heard)
     form.getState().change([field("title", "a")], true)
     expect(heard).toHaveBeenCalledTimes(1)
-    form.commit!()
-    form.handlerReady!()
+    form.commit()
+    form.handlerReady()
     expect(heard).toHaveBeenCalledTimes(1)
     expect(form.getState()).toMatchObject({
       handlerFailed: false,
@@ -742,6 +742,17 @@ describe("збій обробника", () => {
     expect(o.heard).toHaveLength(1)
     expect(o.heard[0]!.handlerFailed).toBe(true)
     o.form.getState().cancel!()
+    expect(o.form.getState().handlerFailed).toBe(false)
+  })
+
+  it("успішне збереження знімає збій: сервер уже порахував", async () => {
+    const o = opened(() => {
+      throw new Error("boom")
+    })
+    o.enter(field("title", "a"), true)
+    o.form.save()
+    expect(o.form.getState().handlerFailed).toBe(true)
+    await o.writer.attempts[0]!.succeed(2)
     expect(o.form.getState().handlerFailed).toBe(false)
   })
 

@@ -1,4 +1,5 @@
 import { createElement, useEffect, useState, type ReactElement } from "react"
+import { useFormCodeLog } from "simetra/data/react"
 import {
   loadObjectForm,
   objectFormChange,
@@ -10,33 +11,18 @@ import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Notice } from "../primitives/notice"
 
-/** A failure of the form code of an object: it did not load, or it threw. */
-export interface FormCodeFailure {
-  readonly object: string
-  readonly phase: "load" | "change"
-}
-
-const untold = () => {}
-
-/**
- * The one place that hears of every {@link FormCodeFailure}, for the journal.
- */
-// Журналу рантайм даних T5 ще не дає: запис під'єднують тут, і лише тут.
-export const useFormCodeFailed = (): ((failure: FormCodeFailure) => void) =>
-  untold
-
 /** The ports of the form code for a controller; none for an object without it. */
 export function useFormCodePorts(object: string): {
   handler?: () => ObjectForm["change"] | undefined
   onHandlerError?: () => void
 } {
   const loader = useObjectFormLoader(object)
-  const failed = useFormCodeFailed()
+  const log = useFormCodeLog()
   return loader === undefined
     ? {}
     : {
         handler: () => objectFormChange(loader),
-        onHandlerError: () => failed({ object, phase: "change" }),
+        onHandlerError: () => log({ object, phase: "change" }),
       }
 }
 
@@ -64,29 +50,32 @@ export function useFormCode(
   form: FormController
 ): LoadFailure | undefined {
   const loader = useObjectFormLoader(object)
-  const failed = useFormCodeFailed()
+  const log = useFormCodeLog()
   const [attempt, setAttempt] = useState(0)
   // Лише з ефекту: сервер і перший кадр браузера показують одне й те саме.
   const [failure, setFailure] = useState<{ attempt: number; code?: string }>()
   useEffect(() => {
-    // Форма, яка обробника не кличе, і коду не чекає.
-    if (loader === undefined || form.handlerReady === undefined) return
+    if (loader === undefined) return
     let mounted = true
     void loadObjectForm(object, loader).then(
       () => {
         if (!mounted) return
         setFailure(undefined)
-        form.handlerReady?.()
+        form.handlerReady()
       },
       (error: unknown) => {
         if (!mounted) return
         const code = codeOf(error)
         setFailure({ attempt, ...(code === undefined ? {} : { code }) })
-        failed({ object, phase: "load" })
+        log({
+          ...{ object, phase: "load" },
+          // Код застосунку журналу не дійде: у ньому може стояти значення.
+          ...(code?.startsWith("ui.") ? { code } : {}),
+        })
       }
     )
     return () => void (mounted = false)
-  }, [object, loader, form, attempt, failed])
+  }, [object, loader, form, attempt, log])
   return (
     failure && {
       code: failure.code,

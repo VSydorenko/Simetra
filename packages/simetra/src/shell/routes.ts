@@ -194,8 +194,9 @@ export function entityListRoute(
 /**
  * The route options of the standard card of an object: a loader that
  * preloads the card view and its tabular sections for the `id` path
- * parameter and the form code of the object, the `CardHost` component, `ssr: true` and the `staticData` the
- * navigation adapter looks up (P4-D spec §6). Use it as
+ * parameter and the form code of the object, the `CardHost` component,
+ * `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec
+ * §6). Use it as
  * `createFileRoute("/clients/$id")(entityCardRoute(Client))`.
  */
 export function entityCardRoute(entity: EntityDescriptor) {
@@ -251,18 +252,22 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * tabular sections are entered in the same form and saved with the record. For
  * a catalog with folders the address says what is created: `folder=true` — a
  * folder, `parent` — the key of the folder it goes into. Anything else there
- * means nothing. The loader reads the day a new document opens with.
+ * means nothing. The loader reads the day a new document opens with and loads
+ * the form code of the object.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
-  const { timezone } = entryOf(entity)
+  const { timezone, loadForm } = entryOf(entity)
   const object = entity.ref
   return {
     // День читається тут, а не під час рендера: сервер і перший кадр браузера
     // по різні боки півночі дали б різний.
     loader: {
-      handler: (): { today: string } => ({
-        today: dayInZone(new Date().toISOString(), timezone),
-      }),
+      handler: async (): Promise<{ today: string }> => {
+        // Про збій каже картка, як і для наявного запису.
+        if (loadForm !== undefined)
+          await loadObjectForm(object, loadForm).catch(() => {})
+        return { today: dayInZone(new Date().toISOString(), timezone) }
+      },
       // Форма читає день раз: кешований (повторний вхід, preload) дочитати
       // після першого кадру вже нічим.
       staleReloadMode: "blocking" as const,
