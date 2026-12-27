@@ -35,6 +35,7 @@ import {
   type ServerReadQuery,
   type ReadResultOf,
   type ReadRightsPart,
+  type ReportResult,
   type ReportSettings,
   type RequestRolePurpose,
   type RightsSnapshot,
@@ -87,7 +88,7 @@ import {
 } from "./read"
 import { prepareReport } from "./report"
 import { judgeReport, reportMoments } from "./report-access"
-import { reportNumbers, type ReportNumbers } from "./report-numbers"
+import { reportResult } from "./report-result"
 import {
   ANONYMOUS_SNAPSHOT,
   RIGHTS_SNAPSHOT_STATEMENT,
@@ -332,7 +333,8 @@ export interface CommandRuntime {
    * Forms a report: `report` is its `id`, with either `variant` (the `id` of a
    * declared variant) or the full `settings` by `id`. One `REPEATABLE READ
    * READ ONLY` transaction under the request role: the judgment of the rights
-   * first, then one statement of numbers with every level. A number is final
+   * first, then one statement of numbers with every level and one of names per
+   * kind of the references. A number is final
    * decimal text. Rejects with `CommandFailure`: `command.nested` from inside a
    * hook; `command.unauthenticated`; `command.forbidden` — for an anonymous
    * session and a project without rights functions before the database, naming
@@ -341,15 +343,12 @@ export interface CommandRuntime {
    * "too-many-groups"` over `REPORT_ROWS_MAX` rows; `command.timeout` past the
    * time budget of a read.
    *
-   * Unfinished, and the shape of the answer will change (#1413). Not there yet:
-   * - names of references: `presentation` is always `null`, and a row hidden
-   *   from the reader is not told from a visible one;
-   * - the order of rows: `order` is checked but has no effect, rows come as the
-   *   database returns them;
-   * - `applied`: the settings, moments and scopes the numbers were formed with;
-   * - a call from the browser and the tool of an agent: server code only.
+   * The rows are a tree laid flat: the grand total first, a parent before its
+   * children, siblings by `order`. A reference the reader may not see is a
+   * `hiddenRef`: its numbers stay, its name is not given. `applied` tells what
+   * the numbers were formed with.
    */
-  report(session: SessionClaims, request: ReportRequest): Promise<ReportNumbers>
+  report(session: SessionClaims, request: ReportRequest): Promise<ReportResult>
   /**
    * The rights snapshot of the session's user and its `rightsVersion`
    * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Знімок»), read as
@@ -1177,7 +1176,7 @@ export const RUNTIME_METHODS: Record<
   },
   report: {
     fate: "outside",
-    counts: (_, value) => ({ rows: (value as ReportNumbers).rows.length }),
+    counts: (_, value) => ({ rows: (value as ReportResult).rows.length }),
   },
   rightsSnapshot: { fate: "outside" },
   authorizeChannels: { fate: "outside" },
@@ -1856,7 +1855,7 @@ async function report(
   state: RuntimeState,
   session: SessionClaims,
   request: ReportRequest
-): Promise<ReportNumbers> {
+): Promise<ReportResult> {
   // До будь-якого I/O: друге з'єднання в хуку чекало б на замок своєї ж
   // команди.
   rejectNested()
@@ -1874,7 +1873,7 @@ async function report(
       const access = await judgeReport(resolved, run)
       if ("error" in access) return access
       const moments = await reportMoments(state.catalog, resolved, access, run)
-      return reportNumbers(state.catalog, resolved, access, moments, run)
+      return reportResult(state.catalog, resolved, access, moments, run)
     }
   ).then(valueOrThrow)
   // Відмова без помилки бази транзакції не рве, як і в частини читання.

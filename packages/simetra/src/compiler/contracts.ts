@@ -56,6 +56,10 @@ import {
   totalsFunctionName,
 } from "./totals-names"
 import { bodyFormatNames, bodyFormatTables } from "./body-format-units"
+import {
+  documentMomentNames,
+  documentMomentTables,
+} from "./document-moment-units"
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
@@ -1341,6 +1345,16 @@ export function derivedFunctions(
       object,
       bodyFormatNames(table).fn,
       `body format check of ${table.schema}.${table.name}`
+    )
+  }
+  // Функція моменту документа — так само.
+  for (const { table } of documentMomentTables(physical, objects)) {
+    const object = byId.get(table.origin.objectId)
+    if (object === undefined) continue
+    add(
+      object,
+      documentMomentNames(table).fn,
+      `document moment of ${table.schema}.${table.name}`
     )
   }
   // Функція тригера підсумків і функція коду ключа (регістри «Таблиці й правила компілятора») —

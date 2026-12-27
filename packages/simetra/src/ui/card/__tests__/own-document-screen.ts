@@ -57,7 +57,12 @@ function openForm({ runtime, entry, scope }: OwnDocumentProps) {
   const writer = writerOf(runtime)
   const object = `${entry.kind}.${entry.name}`
   return createFormController({
-    target: { new: true, entry, ...(scope === undefined ? {} : { scope }) },
+    target: {
+      new: true,
+      entry,
+      timezone: "UTC",
+      ...(scope === undefined ? {} : { scope }),
+    },
     open: (id) =>
       cardReader(runtime, {
         object,

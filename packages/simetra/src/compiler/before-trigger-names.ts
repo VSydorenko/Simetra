@@ -4,7 +4,8 @@ import { sha256HexSync } from "./sha256"
 /**
  * Мітки рядкових `BEFORE`-тригерів платформи в порядку спрацювання.
  * Postgres запускає тригери одного часу за іменем (порівняння байтів), тож
- * порядок `author → carriers → format → key → language → touch` тримається, лише коли всі імена групи
+ * порядок `author → carriers → format → key → language → moment → number → touch`
+ * тримається, лише коли всі імена групи
  * мають один префікс, а мітки сортуються як цей масив.
  */
 export const PLATFORM_BEFORE_ROW_LABELS = [
@@ -16,9 +17,11 @@ export const PLATFORM_BEFORE_ROW_LABELS = [
   "simetra_key",
   // Стан мови (Р-B2-4) — до `touch`: відмовлений запис не бере версії.
   "simetra_language",
+  // Момент документа — до номера: період номера рахується з дати, яку він
+  // поставив.
+  "simetra_moment",
   // Номер (`docs/architecture/numbering.md` «Тригери нумерації») — після стану
-  // мови й до `touch`: відмовлений запис не бере версії. `simetra_number`
-  // лежить між `language` і `touch` за байтами.
+  // мови й моменту, до `touch`: відмовлений запис не бере версії.
   "simetra_number",
   "simetra_touch",
   "simetra_touch_update",

@@ -1,5 +1,6 @@
 import {
   UUID_TEXT,
+  dayWithoutTime,
   encodeAttributes,
   encodeFilterValue,
   isPlainObject,
@@ -86,21 +87,31 @@ function keysOf(
   return keys
 }
 
+/** Вхід запису для ядра; `documentDay` — лише коли дату дано днем. */
+export interface EncodedItem {
+  item: Record<string, unknown>
+  documentDay: string | undefined
+}
+
 /**
  * The `p_item` of a save: the table key from `op.id`, physical columns,
  * `tabular` by section table. Перша помилка: реквізити — за
  * порядком каталогу, і поза грантом, і з невірним значенням; невідомі
  * ключі — після них, за порядком входу. Тіло документа (`documentBody`
  * запису) судять схеми `bodySchemas` після кодування реквізитів.
+ *
+ * `documentDay` — день, який вхід дав замість моменту. У `item` на його місці
+ * `null`: приведений до `timestamptz` день став би північчю поясу сесії, тож
+ * базі він іде окремо, налаштуванням фази.
  */
 export function encodeItem(
   object: RuntimeObject,
   op: Operation,
   draft: Draft<object>,
   bodySchemas?: DocumentBodySchemas
-): { item: Record<string, unknown> } | { error: CommandError } {
+): EncodedItem | { error: CommandError } {
   try {
-    return { item: itemOf(object, op, draft, bodySchemas) }
+    return itemOf(object, op, draft, bodySchemas)
   } catch (error) {
     if (error instanceof InvalidInput) {
       return {
@@ -120,8 +131,9 @@ function itemOf(
   op: Operation,
   draft: Draft<object>,
   bodySchemas: DocumentBodySchemas | undefined
-): Record<string, unknown> {
+): EncodedItem {
   const item: Record<string, unknown> = { [object.key]: op.id }
+  let documentDay: string | undefined
   // `create` пише ключі гранту вставки, решта — ключі гранту оновлення.
   const allowed = (a: RuntimeAttribute) =>
     op.action === "create" ? a.insert : a.update
@@ -134,8 +146,10 @@ function itemOf(
         pathKind: "attribute",
         prefix: "",
         maxBytes: true,
+        day: true,
       })
     )
+    documentDay = takeDocumentDay(object, columns)
     judgeBody(object, columns, bodySchemas)
     Object.assign(item, columns)
   }
@@ -144,7 +158,7 @@ function itemOf(
     "structural",
     () => draft.tabularSections
   )
-  if (sections === undefined) return item
+  if (sections === undefined) return { item, documentDay }
   const names = keysOf("tabularSections", "structural", sections)
   const unknownSection = names.find(
     (name) => !object.tabularSections.some((s) => s.name === name)
@@ -158,7 +172,21 @@ function itemOf(
     tabular[section.table.name] = encodeRows(section, rows)
   }
   item.tabular = tabular
-  return item
+  return { item, documentDay }
+}
+
+/** Виймає день без часу з колонок шапки, лишаючи дату порожньою. */
+function takeDocumentDay(
+  object: RuntimeObject,
+  columns: Record<string, unknown>
+): string | undefined {
+  for (const attribute of object.attributes) {
+    const day = dayWithoutTime(attribute, columns[attribute.column])
+    if (day === undefined) continue
+    columns[attribute.column] = null
+    return day
+  }
+  return undefined
 }
 
 function encodeRows(

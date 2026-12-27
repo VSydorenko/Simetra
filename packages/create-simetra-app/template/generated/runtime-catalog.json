@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "8117e42b7f2e13c52c717ddcc82e3a2005036b52eb375ad5d09e86ec9587a653",
+  "snapshotHash": "ce5d18b9a24689b6312b7d93d484dce21a4c7a986b98bd331558f45e2f8361f2",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -3453,8 +3453,9 @@
           "pgType": "timestamp with time zone",
           "castType": "timestamp with time zone",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true,
           "title": {
@@ -4052,8 +4053,9 @@
           "pgType": "timestamp with time zone",
           "castType": "timestamp with time zone",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true,
           "title": {

@@ -2,6 +2,7 @@ import {
   CommandFailure,
   KIND_REGISTRY,
   metadataRefSchema,
+  reportRef,
   type Batch,
   type CommandResult,
   type RuntimeCatalog,
@@ -9,22 +10,29 @@ import {
   type MetadataRef,
   type ServerReadQuery,
   type ReadResult,
+  type ReportResult,
+  type ReportSettings,
+  type RuntimeReport,
   type SessionClaims,
 } from "simetra/model"
 import {
   describeObject,
   describeRegister,
+  describeReport,
   summarizeObject,
   summarizeRegister,
+  summarizeReport,
   type AgentObjectDescription,
   type AgentObjectSummary,
   type AgentRegisterDescription,
   type AgentRegisterSummary,
+  type AgentReportDescription,
+  type AgentReportSummary,
 } from "./describe"
 import { toJson } from "./json"
 import { AgentWriteRefused, agentWriteRefusal } from "./write-refusal"
 
-/** A named object or register is not in the runtime catalog (`catalog.unknown-object`). */
+/** A named object, register or report is not in the runtime catalog (`catalog.unknown-object`). */
 export class AgentUnknownObject extends Error {
   readonly object: MetadataRef
 
@@ -78,6 +86,15 @@ const unknownObjectFailure = (operation?: number): CommandFailure =>
     ...(operation === undefined ? {} : { fate: "not_applied" }),
   })
 
+function reportOf(catalog: RuntimeCatalog, ref: MetadataRef): RuntimeReport {
+  const found = catalog.reports?.find((r) => {
+    const { kind, name } = reportRef(r)
+    return kind === ref.kind && name === ref.name
+  })
+  if (found === undefined) throw new AgentUnknownObject(ref)
+  return found
+}
+
 export interface AgentCorePermissions {
   /**
    * Permission to write rights: rights catalogs and a scope root with a
@@ -99,6 +116,10 @@ export interface AgentRuntime {
     input: readonly Batch[number][]
   ): Promise<CommandResult>
   read(session: SessionClaims, query: ServerReadQuery): Promise<ReadResult>
+  report(
+    session: SessionClaims,
+    request: { report: string; settings: ReportSettings }
+  ): Promise<ReportResult>
 }
 
 export interface AgentCoreOptions {
@@ -110,6 +131,7 @@ export interface AgentCoreOptions {
 export interface AgentCatalogSummary {
   objects: AgentObjectSummary[]
   registers: AgentRegisterSummary[]
+  reports: AgentReportSummary[]
 }
 
 /**
@@ -121,15 +143,22 @@ export interface AgentCatalogSummary {
  */
 export interface AgentCore {
   /**
-   * Without a name: every object and register of the catalog; with an object:
-   * its description; with `{ register }`, the key of a register read: the
-   * description of that register.
+   * Without a name: every object, register and report of the catalog; with an
+   * object: its description; with `{ register }`, the key of a register read:
+   * the description of that register; with `{ report }`: of that report.
    */
   describe(): AgentCatalogSummary
   describe(object: MetadataRef): AgentObjectDescription
   describe(target: { register: MetadataRef }): AgentRegisterDescription
+  describe(target: { report: MetadataRef }): AgentReportDescription
   /** Reads an object or a register source under the user's rights. */
   read(session: SessionClaims, query: ServerReadQuery): Promise<unknown>
+  /** Forms a report under the user's rights; the settings are full, by `id`. */
+  report(
+    session: SessionClaims,
+    report: MetadataRef,
+    settings: ReportSettings
+  ): Promise<unknown>
   /** Runs a batch of one or more objects; every verb goes through this one point. */
   execute(session: SessionClaims, batch: Batch): Promise<unknown>
 }
@@ -142,16 +171,24 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
   function describe(): AgentCatalogSummary
   function describe(object: MetadataRef): AgentObjectDescription
   function describe(target: { register: MetadataRef }): AgentRegisterDescription
+  function describe(target: { report: MetadataRef }): AgentReportDescription
   function describe(
-    target?: MetadataRef | { register: MetadataRef }
-  ): AgentCatalogSummary | AgentObjectDescription | AgentRegisterDescription {
+    target?: MetadataRef | { register: MetadataRef } | { report: MetadataRef }
+  ):
+    | AgentCatalogSummary
+    | AgentObjectDescription
+    | AgentRegisterDescription
+    | AgentReportDescription {
     const { catalog } = runtime
     const registers = catalog.registers ?? []
     if (target === undefined)
       return {
         objects: agentObjects(catalog).map(summarizeObject),
         registers: registers.map(summarizeRegister),
+        reports: (catalog.reports ?? []).map(summarizeReport),
       }
+    if ("report" in target)
+      return describeReport(catalog, reportOf(catalog, target.report))
     if ("register" in target) {
       const { register } = target
       const found = registers.find(
@@ -168,6 +205,10 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
   }
   return {
     describe,
+    async report(session, report, settings) {
+      const { id } = reportOf(runtime.catalog, report)
+      return toJson(await runtime.report(session, { report: id, settings }))
+    },
     async read(session, query) {
       if (namesClosed(runtime.catalog, query)) throw unknownObjectFailure()
       const result: ReadResult = await runtime.read(session, query)

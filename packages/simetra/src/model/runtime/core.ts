@@ -274,6 +274,16 @@ export const BALANCE_CHECK_ISOLATION_ERROR = {
 } as const
 
 /**
+ * Тригер моменту документа відмовляє поза `READ COMMITTED`, коли час обирає за
+ * іншими документами дня: останній з них мусить бути закомічений і видний
+ * після замка, інакше два документи дістали б однаковий час.
+ */
+export const DOCUMENT_MOMENT_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "document-moment.isolation",
+} as const
+
+/**
  * Ядро набору записів регістра відмовляє поза `READ COMMITTED`: заміна після
  * замка набору мусить бачити закомічене попередньою.
  */

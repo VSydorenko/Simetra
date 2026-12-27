@@ -609,6 +609,7 @@ describe("the rule table", () => {
       "request.jwt.claims",
       "simetra.command",
       "simetra.number_prefix",
+      "simetra.document_day",
       "simetra.rights_maintenance",
       "simetra.signal_mode",
       "simetra.touched_keys",
@@ -621,6 +622,7 @@ describe("the rule table", () => {
       "SESSION_CLAIMS_SETTING",
       "COMMAND_SETTING",
       "NUMBER_PREFIX_SETTING",
+      "DOCUMENT_DAY_SETTING",
       "RIGHTS_MAINTENANCE_SETTING",
       "TOUCHED_KEYS_SETTING",
     ])

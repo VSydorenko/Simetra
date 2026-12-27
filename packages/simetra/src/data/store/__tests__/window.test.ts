@@ -521,6 +521,7 @@ describe("window", () => {
     const core = createCore({
       subject: "u1",
       sortLanguage: "en-US",
+      timezone: "UTC",
       source: createCoreSource(
         () => adapter,
         fake.index,

@@ -961,7 +961,7 @@ describe("підписники", () => {
     const { writer } = opened()
     expect(() =>
       createFormController({
-        target: { new: true, entry: catalogEntry() },
+        target: { new: true, entry: catalogEntry(), timezone: "UTC" },
         open: () => {
           throw new Error("not opened")
         },

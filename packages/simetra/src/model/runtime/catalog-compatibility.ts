@@ -318,6 +318,9 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   minValue: "notJudged",
   maxValue: "notJudged",
   autonumber: "notJudged",
+  // На відміну від номера, T3 її читає: за нею приймає день без часу й
+  // залишає дату базі, а база без тригера моменту такий рядок відхилила б.
+  autotime: "equal",
   // Суму під рядками рахує екран: T3 ознаки не читає, на дроті її немає.
   total: "notJudged",
   pgType: "equal",

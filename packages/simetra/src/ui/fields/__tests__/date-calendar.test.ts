@@ -30,14 +30,21 @@ const flush = () => act(async () => void (await Promise.resolve()))
 function mounted(
   source: CalendarSource | undefined,
   type: "Date" | "DateTime" = "Date",
-  saved: string | null = null
+  saved: string | null = null,
+  onKeyDown?: (event: { key: string }) => void,
+  over: Partial<Parameters<typeof catalogEntryAttribute>[0]> = {}
 ) {
   seen.length = 0
   const given: [unknown, CommandError?][] = []
   function Host() {
     const [value, setValue] = useState<unknown>(saved)
     return createElement(FieldEditor, {
-      attribute: catalogEntryAttribute({ name: "at", column: "at", type }),
+      attribute: catalogEntryAttribute({
+        name: "at",
+        column: "at",
+        type,
+        ...over,
+      }),
       value,
       onChange: (...answer: [unknown, CommandError?]) => {
         given.push(answer)
@@ -55,7 +62,7 @@ function mounted(
           catalog: { ...clientCatalog(), timezone: "Europe/Kyiv" },
           calendar: source,
         },
-        createElement(Host)
+        createElement("div", { onKeyDown }, createElement(Host))
       )
     )
   )
@@ -167,10 +174,199 @@ describe("вибір дня в полі з часом", () => {
       "DateTime",
       "2026-12-25T12:30:07.120456Z"
     )
-    expect(o.input.value).toBe("25.12.2026 14:30:07.120456")
+    expect(o.input.value).toBe("25.12.2026 14:30:07")
     await o.press()
     await o.pick()
     expect(o.given).toEqual([["2027-01-05T12:30:07.120456Z"]])
+  })
+
+  const clock = () =>
+    document.querySelector<HTMLInputElement>('[aria-label="Час"]')
+  const done = () =>
+    [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Готово"
+    )!
+  const enter = async (text: string) =>
+    act(() => void fireEvent.change(clock()!, { target: { value: text } }))
+
+  it("день вікна не закриває; час із вікна йде в поле; «Готово» закриває", async () => {
+    const o = mounted(() => Promise.resolve(loaded), "DateTime")
+    await o.press()
+    await o.pick()
+    expect(o.day()).not.toBeNull()
+    await enter("915")
+    await enter("0915")
+    expect(o.given.at(-1)).toEqual(["2027-01-05T07:15:00Z"])
+    await act(async () => void fireEvent.click(done()))
+    expect(o.day()).toBeNull()
+    expect(o.input.value).toBe("05.01.2027 09:15")
+  })
+
+  it("відкрили й «Готово» без правки — запису немає", async () => {
+    const o = mounted(
+      () => Promise.resolve(loaded),
+      "DateTime",
+      "2026-12-25T12:30:07.120456Z"
+    )
+    await o.press()
+    expect(clock()!.value).toBe("14:30:07")
+    await act(async () => void fireEvent.click(done()))
+    expect(o.given).toEqual([])
+    await o.press()
+    await enter("14:31")
+    await enter("14:30:07")
+    expect(o.given.at(-1)).toEqual(["2026-12-25T12:30:07.120456Z"])
+  })
+
+  const press = (element: HTMLElement) =>
+    act(async () => void fireEvent.click(element))
+  const AUTOTIME = { autotime: true, required: false } as const
+
+  it.each([
+    ["DateTime", {}],
+    ["дата з autotime", AUTOTIME],
+  ])(
+    "%s: час без дня тримає поле, вікно бачить його знову, день доповнює",
+    async (_, over) => {
+      const o = mounted(
+        () => Promise.resolve(loaded),
+        "DateTime",
+        null,
+        undefined,
+        over
+      )
+      await o.press()
+      await enter("0915")
+      expect(o.given.at(-1)![1]).toMatchObject({ reason: "date-unfinished" })
+      await press(done())
+      await o.press()
+      expect(o.input.value).toBe("09:15")
+      expect(clock()!.value).toBe("09:15")
+      await o.pick()
+      expect(o.given.at(-1)).toEqual(["2027-01-05T07:15:00Z"])
+      // День без часу не пішов жодного разу: час людина вже набрала.
+      expect(o.given.map(([value]) => value)).not.toContain("2027-01-05")
+    }
+  )
+
+  it("час без дня змінюють у вікні, відкритому знову", async () => {
+    const o = mounted(() => Promise.resolve(loaded), "DateTime")
+    await o.press()
+    await enter("9:15")
+    await press(done())
+    await o.press()
+    expect(clock()!.value).toBe("9:15")
+    await enter("10:20")
+    await press(done())
+    expect(o.input.value).toBe("10:20")
+    await o.press()
+    expect(clock()!.value).toBe("10:20")
+  })
+
+  it("час поруч із днем, якого немає, не губиться", async () => {
+    const o = mounted(
+      () => Promise.resolve(loaded),
+      "DateTime",
+      null,
+      undefined,
+      AUTOTIME
+    )
+    o.type("31.02.2026")
+    await o.press()
+    await enter("10:20")
+    await press(done())
+    expect(o.input.value).toBe("31.02.2026 10:20")
+    expect(o.given.at(-1)![1]).toMatchObject({ reason: "date-nonexistent" })
+    await o.press()
+    expect(clock()!.value).toBe("10:20")
+    await o.pick()
+    expect(o.given.at(-1)).toEqual(["2027-01-05T08:20:00Z"])
+  })
+
+  it("набране у вікні лишається як є, а поле бере запис із двокрапкою", async () => {
+    const o = mounted(() => Promise.resolve(loaded), "DateTime")
+    await o.press()
+    for (const [typed, written] of [
+      ["0", "0:"],
+      ["09", "09:"],
+      ["091", "09:1"],
+      ["0915", "09:15"],
+      ["091530", "09:15:30"],
+    ] as const) {
+      await enter(typed)
+      expect(clock()!.value).toBe(typed)
+      expect(o.input.value).toBe(written)
+    }
+    for (const no of ["09.15", "9h", "9 15"]) {
+      await enter(no)
+      expect(clock()!.value).toBe("091530")
+    }
+    await enter("")
+    expect(o.given.at(-1)).toEqual([null])
+  })
+
+  it("недописаний у вікні час без дня не стає голим днем", async () => {
+    const o = mounted(
+      () => Promise.resolve(loaded),
+      "DateTime",
+      null,
+      undefined,
+      AUTOTIME
+    )
+    await o.press()
+    await enter("09")
+    await press(done())
+    await o.press()
+    await o.pick()
+    expect(o.input.value).toBe("05.01.2027 09:")
+    expect(o.given.at(-1)![1]).toMatchObject({ reason: "date-unfinished" })
+  })
+
+  it.each(["0512", "25", "091530"])(
+    "самі цифри %s, набрані в полі, — не час: вибраний день їх замінює",
+    async (typed) => {
+      const o = mounted(
+        () => Promise.resolve(loaded),
+        "DateTime",
+        null,
+        undefined,
+        AUTOTIME
+      )
+      o.type(typed)
+      await o.press()
+      expect(clock()!.value).toBe("")
+      await o.pick()
+      expect(o.given.at(-1)).toEqual(["2027-01-05"])
+      expect(o.input.value).toBe("05.01.2027")
+    }
+  )
+
+  it("клавіші поля часу не доходять до предків, крім сполучень; Enter і Esc закривають лише вікно", async () => {
+    const heard: string[] = []
+    const o = mounted(
+      () => Promise.resolve(loaded),
+      "DateTime",
+      null,
+      (e) => heard.push(e.key)
+    )
+    await o.press()
+    act(() => void fireEvent.keyDown(clock()!, { key: "ArrowDown" }))
+    act(() => void fireEvent.keyDown(clock()!, { key: "s", ctrlKey: true }))
+    expect(heard).toEqual(["s"])
+    await act(async () => void fireEvent.keyDown(clock()!, { key: "Enter" }))
+    expect(clock()).toBeNull()
+    await o.press()
+    await act(async () => void fireEvent.keyDown(clock()!, { key: "Escape" }))
+    expect(clock()).toBeNull()
+    expect(heard).toEqual(["s"])
+  })
+
+  it("поле Date часу й «Готово» не має", async () => {
+    const o = mounted(() => Promise.resolve(loaded), "Date")
+    await o.press()
+    expect(clock()).toBeNull()
+    await o.pick()
+    expect(o.day()).toBeNull()
   })
 
   it("без часу — дата й місце для часу, з відмовою «не дописано»", async () => {

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
 import {
@@ -6,7 +7,7 @@ import {
   VIRTUAL_TABLE_KINDS,
   conditionTreeSchema,
 } from "./read"
-import { reportBodyShape } from "./report"
+import { reportBodyShape, type ReportSettings } from "./report"
 
 // Розділ `reports` каталогу (спека звітів §5.4): розв'язане оголошення, де
 // кожне посилання — `id`. Двигун звіту рахує лише з нього й розділу
@@ -194,6 +195,34 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
 })
 
 export type CatalogEntryReport = z.infer<typeof catalogEntryReportSchema>
+
+/** The reference of a report, as an error names it. */
+// Вид — літерал: розділ `reports` іншого не має, а реєстр видів потягнув би
+// метамодель у клієнтську збірку. Рівність із реєстром тримає тест.
+export const reportRef = ({ name }: { name: string }): MetadataRef => ({
+  kind: "Report",
+  name,
+})
+
+/** The full settings of a declared variant: without its name and titles. */
+export function reportVariantSettings({
+  id,
+  period,
+  rows,
+  measures,
+  filters,
+  order,
+}: CatalogEntryReport["variants"][number]): ReportSettings {
+  return {
+    variant: id,
+    period,
+    rows,
+    measures,
+    ...(filters === undefined ? {} : { filters }),
+    ...(order === undefined ? {} : { order }),
+  }
+}
+
 export type RuntimeReport = z.infer<typeof runtimeReportSchema>
 
 /**

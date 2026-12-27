@@ -55,19 +55,22 @@ function partsOf(text: string): (string | undefined)[] {
 /**
  * Reads what a person typed into a date input: the text of the interface
  * language, `YYYY-MM-DD`, or the digits alone in the order of the language.
- * With `withTime` the clock is a must: a day alone is not finished.
+ * With `withTime` the clock is a must: a day alone is not finished; with
+ * `"optional"` a day alone is read as a day. A typed fraction of a second is
+ * kept.
  */
 export function readDateInput(
   text: string,
-  withTime: boolean,
+  withTime: boolean | "optional",
   options: Pick<TextOptions, "locale">
 ): DateReading {
   const [date = "", clock, ...rest] = partsOf(text)
   const day = readDay(date, options)
   if (day === undefined || rest.length > 0) return UNFINISHED
   if (!isDate(day)) return NONEXISTENT
-  if (!withTime)
-    return clock === undefined ? { kind: "read", local: day } : UNFINISHED
+  if (clock === undefined && withTime !== true)
+    return { kind: "read", local: day }
+  if (withTime === false) return UNFINISHED
   const time =
     clock === undefined ? null : (CLOCK.exec(clock) ?? SOLID_CLOCK.exec(clock))
   if (time === null) return UNFINISHED
@@ -78,13 +81,14 @@ export function readDateInput(
     (seconds !== undefined && Number(seconds) > 59)
   )
     return NONEXISTENT
-  const tail =
-    seconds === undefined
-      ? ""
-      : `:${seconds}${fraction === undefined ? "" : `.${fraction}`}`
+  const local = `${day}T${two(hours)}:${minutes}`
+  // Набрану частку показ відкинув би, а значення мусить її тримати.
+  const digits = fraction?.replace(/0+$/, "") ?? ""
+  if (digits !== "")
+    return { kind: "read", local: `${local}:${seconds}.${digits}` }
   return {
     kind: "read",
-    local: shortClock(`${day}T${two(hours)}:${minutes}${tail}`),
+    local: shortClock(seconds === undefined ? local : `${local}:${seconds}`),
   }
 }
 
@@ -92,7 +96,7 @@ const LOCAL = /^(\d{4}-\d{2}-\d{2})(?:T(.+))?$/
 
 /**
  * The text of a local date or time of ISO in a date input: `25.12.2026 14:30`.
- * The seconds and their fraction are all there when they are not zero. Any other
+ * The seconds are there when they are not zero, their fraction never. Any other
  * text stays as it is.
  */
 export function dateInputText(
@@ -104,6 +108,17 @@ export function dateInputText(
   const [, day = "", clock] = parts
   const date = dayText(day, options)
   return clock === undefined ? date : `${date} ${clock}`
+}
+
+// Без дня час упізнає лише двокрапка: самі цифри — це недописаний день.
+const CLOCK_ALONE = /^\d{1,2}:[\d:.,]*$/
+
+/** Набране як день, час і зайве; відсутнє — порожнє. */
+function dayAndClock(text: string): [string, string, ...string[]] {
+  const [date = "", clock, ...rest] = partsOf(text) as string[]
+  return clock === undefined && CLOCK_ALONE.test(date)
+    ? ["", date]
+    : [date, clock ?? "", ...rest]
 }
 
 /** The day `YYYY-MM-DD` a typed text starts with, for a calendar; `undefined` — none. */
@@ -124,9 +139,46 @@ export function withDay(
   day: string,
   options: Pick<TextOptions, "locale">
 ): string {
-  const [, clock = "", ...rest] = partsOf(text)
+  const [, clock, ...rest] = dayAndClock(text)
   const date = dateInputText(day, options)
   return [date, clock.replace(SOLID_CLOCK, withColons), ...rest]
     .join(" ")
     .trimEnd()
+}
+
+/** The clock a typed text holds, also one without a day; empty — none. */
+export function clockOfInput(text: string): string {
+  return dayAndClock(text)[1]
+}
+
+/** Набрані самі цифри — запис із двокрапкою, навіть недописаний. */
+const writtenClock = (clock: string) =>
+  /^\d{1,2}$/.test(clock)
+    ? `${clock}:`
+    : /^\d{3,6}$/.test(clock)
+      ? withColons(clock)
+      : clock
+
+/**
+ * The typed text with another clock, digits alone written with colons: what
+ * stands for the day stays as it was typed, a readable day in the form of the
+ * language. `undefined` — the text would not give this clock back, so it is no
+ * clock.
+ */
+export function withClock(
+  text: string,
+  clock: string,
+  options: Pick<TextOptions, "locale">
+): string | undefined {
+  const [date, , ...rest] = dayAndClock(text)
+  const written = writtenClock(clock)
+  const day = dayOfInput(date, options)
+  const next = [
+    day === undefined ? date : dateInputText(day, options),
+    written,
+    ...rest,
+  ]
+    .filter((part) => part !== "")
+    .join(" ")
+  return written === "" || clockOfInput(next) === written ? next : undefined
 }

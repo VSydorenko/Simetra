@@ -476,6 +476,13 @@ export type WireRunResult =
 const SECTIONS = "tabularSections"
 
 /**
+ * Whether a report fits the response budget: whole or refused, because a cut
+ * result would be read as full totals.
+ */
+export const reportFits = (value: unknown, serverHash: string): boolean =>
+  responseBytes(value, serverHash) <= RESPONSE_BUDGET_BYTES
+
+/**
  * Fits a `run` result into the response budget (`docs/architecture/data-read.md` «Конверт і обробник»):
  * rows lose their lazy columns and tabular sections; if the whole
  * `DataResponse` still exceeds the budget, the result carries

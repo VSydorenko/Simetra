@@ -161,6 +161,38 @@ describe("the entity types and the runtime catalog name the same fields", () => 
   })
 })
 
+describe("the date of a document", () => {
+  // Факт реєстру виду, а не ім'я `date` чи тип: інший `DateTime` часу від
+  // платформи не дістане, тож лишається обов'язковим, яким його оголошено.
+  it("only the date the kind numbers by is `autotime`, and a command may omit it", () => {
+    const attributes = [
+      ...catalog.objects.flatMap((o) => [
+        ...o.attributes.map((a) => ({ ...a, of: o })),
+        ...o.tabularSections.flatMap((s) =>
+          s.attributes.map((a) => ({ ...a, of: undefined }))
+        ),
+      ]),
+      ...(catalog.registers ?? []).flatMap((r) =>
+        r.fields.map((a) => ({ ...a, of: undefined }))
+      ),
+    ]
+    const documents = catalog.objects.filter((o) => o.kind === "Document")
+    expect(documents.length).toBeGreaterThan(1)
+    const timed = attributes.filter((a) => a.autotime === true)
+    expect(timed.map((a) => [a.of?.name, a.name])).toEqual(
+      documents.map((o) => [o.name, "date"])
+    )
+    for (const date of timed)
+      expect(date).toMatchObject({
+        type: "DateTime",
+        required: false,
+        notNull: true,
+        insert: true,
+        update: true,
+      })
+  })
+})
+
 describe("the runtime catalog and the physical columns", () => {
   // Типи сутностей і каталог читають той самий `entityFields`, тож поле,
   // загублене в ньому, видно лише проти самих колонок знімка.

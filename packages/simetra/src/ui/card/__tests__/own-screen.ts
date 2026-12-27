@@ -20,7 +20,7 @@ export function openOwnNewScreen(
   const object = `${entry.kind}.${entry.name}`
   return screenOf(
     createFormController({
-      target: { new: true, entry, scope },
+      target: { new: true, entry, scope, timezone: "UTC" },
       open: (id) =>
         cardReader(runtime, {
           object,

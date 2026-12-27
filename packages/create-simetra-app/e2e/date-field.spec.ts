@@ -52,9 +52,12 @@ test("a document: Alt+Down opens the calendar, the day leaves the clock, Esc clo
     await expect(calendar(page).locator(":focus")).toHaveText("5")
     await page.keyboard.press("ArrowRight")
     await page.keyboard.press("Enter")
+    // День вікна не закриває: далі час і «Done»
+    await expect(calendar(page)).toBeVisible()
+    await expect(date(page)).toHaveValue("2026-12-06 14:30")
+    await page.getByRole("button", { name: "Done", exact: true }).click()
     await expect(calendar(page)).toHaveCount(0)
     await expect(date(page)).toBeFocused()
-    await expect(date(page)).toHaveValue("2026-12-06 14:30")
     await page.keyboard.press("Tab")
     await expect(page.locator(":focus")).not.toHaveAttribute(
       "data-action",
@@ -133,6 +136,8 @@ test("a phone: digits alone, the size of the field and of a day, the calendar in
       await date(page).evaluate((node) => getComputedStyle(node).fontSize)
     ).toBe("16px")
     expect((await date(page).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    // Новий документ відкривається з сьогоднішнім днем
+    await date(page).fill("")
     await date(page).pressSequentially("202612051430")
     await date(page).blur()
     await expect(date(page)).toHaveValue("2026-12-05 14:30")
@@ -151,6 +156,15 @@ test("a phone: digits alone, the size of the field and of a day, the calendar in
     expect((await day.boundingBox())!.width).toBeGreaterThanOrEqual(40)
     await day.click()
     await expect(date(page)).toHaveValue("2026-12-06 14:30")
+    const time = page.getByRole("textbox", { name: "Time", exact: true })
+    const done = page.getByRole("button", { name: "Done", exact: true })
+    for (const target of [time, done]) {
+      const area = (await target.boundingBox())!
+      expect(area.height).toBeGreaterThanOrEqual(40)
+      expect(area.x + area.width).toBeLessThanOrEqual(390)
+    }
+    await done.click()
+    await expect(calendar(page)).toHaveCount(0)
   } finally {
     await context.close()
   }

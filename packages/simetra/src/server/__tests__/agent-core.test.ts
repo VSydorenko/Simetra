@@ -42,6 +42,9 @@ import {
   registerCatalog,
 } from "./register-fixtures"
 
+/** Звіти доводить `agent-report.test.ts`. */
+const noReport = () => Promise.reject(new Error("no report is expected"))
+
 const OPTED_IN = { rightsWrite: true }
 const NO_RIGHTS = { rightsWrite: false }
 
@@ -352,6 +355,7 @@ describe("agent core JSON values", () => {
       runtime: {
         catalog,
         read: async () => ({ rows: [{ big: BIG, bigs: [BIG, 1n] }] }),
+        report: noReport,
         run: async () => ({
           operations: [
             { row: { big: BIG }, previousVersion: null, writtenVersion: 1 },
@@ -389,6 +393,7 @@ describe("agent core JSON values", () => {
       runtime: {
         catalog,
         read: async () => ({ rows: [] }),
+        report: noReport,
         run: async () => ({
           operations: [
             {
@@ -454,6 +459,7 @@ describe("agent core describe allow-list", () => {
       runtime: {
         catalog: labelled,
         read: async () => ({ rows: [] }),
+        report: noReport,
         run: async () => ({
           operations: [],
           changes: [],
@@ -496,6 +502,7 @@ describe("agent core describe allow-list", () => {
           ],
         },
         read: async () => ({ rows: [] }),
+        report: noReport,
         run: async () => ({ operations: [], changes: [], epoch: "e" }),
       },
     })
@@ -541,6 +548,7 @@ describe("agent core describe: limits of an object (#1617)", () => {
     "minValue",
     "maxValue",
     "autonumber",
+    "autotime",
   ] as const
   /** Обмеження кожного реквізиту, що має хоч одне: зайве поле теж видно. */
   const limitsOf = (attributes: AgentAttributeDescription[]) =>
@@ -567,7 +575,10 @@ describe("agent core describe: limits of an object (#1617)", () => {
         maxValue: "1000000",
       },
     })
-    expect(limitsOf(d.attributes)).toEqual(declared("sale"))
+    expect(limitsOf(d.attributes)).toEqual({
+      ...declared("sale"),
+      date: { autotime: true },
+    })
     const goods = d.tabularSections.find((s) => s.name === "goods")!
     expect(limitsOf(goods.attributes)).toEqual({
       qty: { precision: 15, scale: 3 },
@@ -594,7 +605,12 @@ describe("agent core describe: limits of an object (#1617)", () => {
     const receipt = await describeOf("Document", "Receipt")
     expect(limitsOf(receipt.attributes)).toEqual({
       number: { autonumber: true },
+      date: { autotime: true },
     })
+    // Дату можна не давати, тож агент не сміє вважати її обов'язковою
+    expect(receipt.attributes.find((a) => a.name === "date")!.required).toBe(
+      false
+    )
   })
 
   // Проводиться кожен документ, тож без `post` — інший вид: той самий

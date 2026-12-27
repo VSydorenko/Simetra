@@ -1,6 +1,5 @@
 import {
   CommandFailure,
-  KIND_REGISTRY,
   compileFilter,
   conditionLeaves,
   fieldInfoOfColumns,
@@ -8,14 +7,14 @@ import {
   formulaMeasures,
   isDate,
   measureClosure,
+  reportRef,
+  reportVariantSettings,
   reportSettingsSchema,
   withinAggregateLimit,
   type CommandError,
   type FieldInfo,
   type Filter,
   type FilterCondition,
-  type MetadataKind,
-  type MetadataRef,
   type ReportSettings,
   type RuntimeCatalog,
   type RuntimeRegister,
@@ -74,18 +73,6 @@ const invalid = (path?: string, reason?: string): never => {
   )
 }
 
-// Вид звіту каже реєстр: літерал виду тут був би другим його джерелом.
-const reportKind = (): MetadataKind =>
-  (Object.keys(KIND_REGISTRY) as MetadataKind[]).find(
-    (kind) => KIND_REGISTRY[kind].report === true
-  )!
-
-/** The reference of a report, as an error names it. */
-export const reportRef = ({ name }: RuntimeReport): MetadataRef => ({
-  kind: reportKind(),
-  name,
-})
-
 const requestSchema = z.strictObject({
   report: z.guid(),
   variant: z.guid().optional(),
@@ -106,19 +93,11 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   return invalid(path.length === 0 ? undefined : path.map(String).join("."))
 }
 
-/** Варіант оголошення — ті самі налаштування без `id`, імені й назв. */
 function variantSettings(report: RuntimeReport, id: string): unknown {
   const variant = report.variants.find((v) => v.id === id)
-  if (variant === undefined) return invalid("variant")
-  const { period, rows, measures, filters, order } = variant
-  return {
-    variant: id,
-    period,
-    rows,
-    measures,
-    ...(filters === undefined ? {} : { filters }),
-    ...(order === undefined ? {} : { order }),
-  }
+  return variant === undefined
+    ? invalid("variant")
+    : reportVariantSettings(variant)
 }
 
 /** Лист судить той самий суддя T0, що й умови оголошення; тоді `id` — в ім'я. */

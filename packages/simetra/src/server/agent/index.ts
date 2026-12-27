@@ -15,6 +15,10 @@ export {
   type AgentRegisterField,
   type AgentRegisterSource,
   type AgentRegisterSummary,
+  type AgentReportDescription,
+  type AgentReportField,
+  type AgentReportMeasure,
+  type AgentReportSummary,
 } from "./describe"
 export {
   AGENT_ERROR_CODES,

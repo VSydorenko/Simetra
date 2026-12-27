@@ -42,7 +42,12 @@ const indexes = new WeakMap<RuntimeCatalog, CatalogIndex>()
 function indexOf(catalog: RuntimeCatalog): CatalogIndex {
   let index = indexes.get(catalog)
   if (index === undefined) {
-    index = catalogIndex(catalog.objects, catalog.registers)
+    index = catalogIndex(
+      catalog.objects,
+      catalog.registers,
+      undefined,
+      catalog.reports
+    )
     indexes.set(catalog, index)
   }
   return index

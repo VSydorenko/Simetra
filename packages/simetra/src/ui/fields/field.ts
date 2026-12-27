@@ -7,6 +7,7 @@ import {
 import type { RowView } from "simetra/data/react"
 import {
   encodeItemValue,
+  encodeWrittenValue,
   violatedBound,
   type CatalogEntry,
   type CatalogEntryAttribute,
@@ -373,8 +374,20 @@ export function HostFieldEditor({
   if (!editableType(attribute)) {
     return createElement(FieldView, { attribute, value })
   }
+  // В умові відбору день без часу — не момент: там його не беруть.
+  const autotime = attribute.autotime === true && !condition
   const emit = (next: unknown, done = false) => {
-    const encoded = encodeItemValue(
+    // Порожнє в новому записі — «сьогодні», а збережений без дати не лишається:
+    // слова ті самі, якими відмовив би сервер.
+    if (autotime && next === null && record?.key !== undefined)
+      return onChange(next, {
+        code: "command.constraint",
+        kind: "notNull",
+        path: attribute.name,
+        pathKind: "attribute",
+      })
+    // Стертий час лишає день, який приймає лише кодек запису.
+    const encoded = (autotime ? encodeWrittenValue : encodeItemValue)(
       attribute,
       next,
       attribute.name,
@@ -449,10 +462,12 @@ export function HostFieldEditor({
         onChange: (next) => emit(next, true),
       })
     case "date":
+      return createElement(DateField, { ...common, value, onChange: given })
     case "dateTime":
-      return createElement(kind === "date" ? DateField : DateTimeField, {
+      return createElement(DateTimeField, {
         ...common,
         value,
+        autotime,
         onChange: given,
       })
     case "integer":

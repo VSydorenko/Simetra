@@ -242,3 +242,11 @@ export function zonedDayStart(
     ? `${clockText(start, "")}Z`
     : undefined
 }
+
+/**
+ * The calendar day `YYYY-MM-DD` of a moment in a zone.
+ * @throws ZonedTimeError as {@link momentToZonedTime}.
+ */
+export function dayInZone(moment: string, zone: string): string {
+  return momentToZonedTime(moment, zone).local.slice(0, 10)
+}

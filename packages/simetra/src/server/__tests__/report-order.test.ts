@@ -1,0 +1,330 @@
+import { beforeAll, expect, it } from "vitest"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
+import type {
+  ReportResult,
+  ReportSettings,
+  RuntimeCatalog,
+} from "simetra/model"
+import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
+import { uuid } from "../../compiler/__tests__/helpers"
+import type { ReadStatement } from "../read"
+import { prepareReport } from "../report"
+import { reportResult } from "../report-result"
+
+/**
+ * Порядок рядків звіту й назви посилань проти літеральних списків (спека
+ * звітів §5.4 «Порядок»). Unit, бо порядок складає сервер над відповіддю бази;
+ * чи бачить читач рядок довідника, доводить DB-тест designer `report-numbers`.
+ */
+
+const FIELDS = {
+  item: "item_id",
+  rating: "place_rating",
+  mood: "place_sku",
+  note: "place_note",
+  amount: "place_amount",
+  owner: "place_owner_id",
+  seen: "place_seen",
+  token: "place_token",
+  active: "place_active",
+} as const
+type Field = keyof typeof FIELDS
+
+let catalog: RuntimeCatalog
+beforeAll(async () => {
+  catalog = structuredClone(
+    buildRuntimeCatalog((await compile(kitchenSink())).model!)
+  )
+  const report = catalog.reports![0]!
+  const [source] = report.sources
+  const { columns } = catalog
+    .registers!.find((r) => r.id === source!.register)!
+    .virtualTables.find((t) => t.kind === source!.virtualTable)!
+  // Перерахування: порядок метаданих — не абетка ні імен, ні міток.
+  Object.assign(
+    columns.find((c) => c.column === FIELDS.mood)!,
+    {
+      type: "Ref",
+      maxLength: undefined,
+      enumValues: [
+        { name: "Low", label: "z_low" },
+        { name: "High", label: "a_high" },
+        { name: "Calm", label: "m_calm" },
+      ],
+    }
+  )
+  report.fields = Object.entries(FIELDS).map(([name, column], i) => ({
+    ...report.fields[0]!,
+    id: uuid(700_000 + i),
+    name,
+    from: [
+      {
+        source: source!.id,
+        attribute: columns.find((c) => c.column === column)!.name,
+        column,
+      },
+    ],
+  }))
+  // Без `onlyBy`, що називає поле, якого тут уже немає.
+  for (const measure of report.measures)
+    if ("onlyBy" in measure) delete measure.onlyBy
+})
+
+const report = () => catalog.reports![0]!
+const field = (name: Field) => report().fields.find((f) => f.name === name)!.id
+const measure = (name: string) =>
+  report().measures.find((m) => m.name === name)!.id
+
+type Row = [key: Record<string, unknown>, value?: string | null]
+type Order = [by: string, direction: "asc" | "desc"][]
+
+/**
+ * Рядки результату: ключ і значення показника `closing`. Рівень рядка — число
+ * його колонок; `names` — видимі цілі за видом.
+ */
+async function formed(
+  groups: Field[],
+  rows: Row[],
+  order: Order = [],
+  names: Record<string, Record<string, string | null>> = {},
+  shown = "closing"
+) {
+  const settings: ReportSettings = {
+    variant: report().variants[0]!.id,
+    period: { from: null, to: null },
+    rows: [{ groups: groups.map((name) => ({ field: field(name) })) }],
+    measures: [measure(shown)],
+    order: order.map(([by, direction]) => ({ by, direction })),
+  }
+  const resolved = prepareReport(catalog, "user", {
+    report: report().id,
+    settings,
+  })
+  if ("error" in resolved) throw new Error(JSON.stringify(resolved.error))
+  const sent: ReadStatement[] = []
+  const all = [measure("closing"), measure("growth"), measure("opening")]
+  const result = await reportResult(
+    catalog,
+    resolved,
+    { now: "" },
+    { from: null, to: null },
+    (statement) => {
+      sent.push(statement)
+      if (!statement.text.includes("count(*)")) {
+        const target = /FROM "public"\."(\w+)"/.exec(statement.text)![1]!
+        const asked = statement.params[0]!.slice(1, -1).split(",")
+        return Promise.resolve(
+          Object.entries(names[target] ?? {})
+            .filter(([id]) => asked.includes(id))
+            .map(([id, name]) => ({ id, name }))
+        )
+      }
+      const wanted = all.filter((id) => statement.text.includes(`'${id}'`))
+      const absent = Object.fromEntries(
+        groups.flatMap((g) => [
+          [FIELDS[g], null],
+          ...(g === "owner" ? [["place_owner_type", null]] : []),
+        ])
+      )
+      return Promise.resolve(
+        rows.map(([key, value = "1"]) => {
+          const collapsed =
+            groups.length -
+            Object.keys(key).filter((c) => c !== "place_owner_type").length
+          return {
+            key: JSON.stringify({ ...absent, ...key }),
+            n: "1",
+            level: String(2 ** collapsed - 1),
+            sum: JSON.stringify(
+              Object.fromEntries(wanted.map((id) => [id, value]))
+            ),
+          }
+        })
+      )
+    }
+  )
+  if ("error" in result) throw new Error(JSON.stringify(result.error))
+  return { result, sent }
+}
+
+const keys = ({ rows }: ReportResult) =>
+  rows.map(({ key }) =>
+    key
+      .map(({ value }) =>
+        value.type === "value"
+          ? String(value.value)
+          : value.type === "ref"
+            ? (value.presentation ?? `#${value.id.slice(-1)}`)
+            : value.type === "hiddenRef"
+              ? `?${value.id.slice(-1)}`
+              : "∅"
+      )
+      .join("/")
+  )
+const orderOf = async (...args: Parameters<typeof formed>) =>
+  keys((await formed(...args)).result)
+const by = (name: Field, values: unknown[]): Row[] => [
+  ...values.map((value): Row => [{ [FIELDS[name]]: value }]),
+  [{}],
+]
+
+const [I1, I2, I3, I4, I5, I6] = [1, 2, 3, 4, 5, 6].map(uuid) as [
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+]
+
+it("a reference goes by its name, a numeric code as a number; without a name, hidden and empty have their places", async () => {
+  const rows = by("item", [null, I1, I2, I3, I4, I5, I6])
+  // Сховані мають найменші `id`; I5 видима, але назви не має.
+  const names = { item: { [I3]: "10", [I4]: "9", [I5]: null, [I6]: "100" } }
+  expect(await orderOf(["item"], rows, [], names)).toEqual([
+    "",
+    "9",
+    "10",
+    "100",
+    "#5",
+    "?1",
+    "?2",
+    "∅",
+  ])
+  expect(
+    await orderOf(["item"], rows, [[field("item"), "desc"]], names)
+  ).toEqual(["", "∅", "100", "10", "9", "#5", "?1", "?2"])
+})
+
+it("one statement reads the names of a kind, whatever the number of its rows", async () => {
+  const ids = Array.from({ length: 150 }, (_, i) => uuid(i + 1))
+  const { sent } = await formed(["item"], by("item", ids), [], {
+    item: Object.fromEntries(ids.map((id, i) => [id, String(i)])),
+  })
+  expect(sent).toHaveLength(2)
+  expect(sent[1]!.params).toEqual([`{${ids.join(",")}}`])
+})
+
+it("targets of different kinds stand by the label of the kind", async () => {
+  const { pair } = catalog
+    .registers!.flatMap((r) => r.virtualTables.flatMap((t) => t.columns))
+    .find((c) => c.column === FIELDS.owner)!
+  const [first, second] = pair!.targets.map((t) => t.label).sort()
+  const row = (label: string, id: string): Row => [
+    { place_owner_type: label, place_owner_id: id },
+  ]
+  const names = { [first!]: { [I1]: "9" }, [second!]: { [I2]: "1", [I3]: "2" } }
+  expect(
+    await orderOf(
+      ["owner"],
+      [row(second!, I3), row(second!, I2), row(first!, I1), [{}]],
+      [],
+      names
+    )
+  ).toEqual(["", "9", "1", "2"])
+})
+
+it("an enumeration comes by its logical name, in the order of the metadata", async () => {
+  const rows = by("mood", ["a_high", "m_calm", "z_low"])
+  expect(await orderOf(["mood"], rows)).toEqual(["", "Low", "High", "Calm"])
+  expect(await orderOf(["mood"], rows, [[field("mood"), "desc"]])).toEqual([
+    "",
+    "Calm",
+    "High",
+    "Low",
+  ])
+})
+
+it.each<[Field, unknown[], string[]]>([
+  ["rating", [10, null, 9, -1], ["-1", "9", "10", "∅"]],
+  ["amount", ["10.50", "9.00", "-1.00"], ["-1.00", "9.00", "10.50"]],
+  ["note", ["b", "A", "a"], ["a", "A", "b"]],
+  [
+    "seen",
+    ["2026-02-01T00:00:00Z", "2025-12-31T00:00:00+00:00"],
+    ["2025-12-31T00:00:00.000000Z", "2026-02-01T00:00:00.000000Z"],
+  ],
+  ["active", [true, false], ["false", "true"]],
+  ["token", [I2, I1], [I1, I2]],
+])("a value of %s goes by its type", async (name, values, expected) => {
+  expect(await orderOf([name], by(name, values))).toEqual(["", ...expected])
+})
+
+it("a measure goes by its number; no number is last both ways; equal ones by the field", async () => {
+  const rows: Row[] = [
+    [{ place_rating: 1 }, "10.00"],
+    [{ place_rating: 2 }, null],
+    [{ place_rating: 5 }, "9.00"],
+    [{ place_rating: 4 }, "9.00"],
+    [{ place_rating: 3 }, "-20.00"],
+    [{}, "0.00"],
+  ]
+  const order = (direction: "asc" | "desc"): Order => [
+    [measure("growth"), direction],
+  ]
+  expect(await orderOf(["rating"], rows, order("asc"), {}, "growth")).toEqual([
+    "",
+    "3",
+    "4",
+    "5",
+    "1",
+    "2",
+  ])
+  expect(await orderOf(["rating"], rows, order("desc"), {}, "growth")).toEqual([
+    "",
+    "1",
+    "4",
+    "5",
+    "3",
+    "2",
+  ])
+  // Непоказаний показник упорядковує, але клітинки не має.
+  const { result } = await formed(["rating"], rows, order("desc"))
+  expect(keys(result)).toEqual(["", "1", "4", "5", "3", "2"])
+  expect(result.columns).toHaveLength(1)
+  expect(result.rows.every(({ cells }) => cells.length === 1)).toBe(true)
+})
+
+it("children stay under their parent, each level in the same order", async () => {
+  const row = (rating: number, amount?: string, value?: string): Row => [
+    {
+      place_rating: rating,
+      ...(amount === undefined ? {} : { place_amount: amount }),
+    },
+    value,
+  ]
+  const rows = [
+    row(1, "1.00", "5"),
+    row(2, "1.00", "70"),
+    row(1, "2.00", "6"),
+    row(2, "2.00", "3"),
+    row(1, undefined, "11"),
+    row(2, undefined, "73"),
+    [{}, "84"] as Row,
+  ]
+  expect(
+    await orderOf(["rating", "amount"], rows, [[measure("closing"), "desc"]])
+  ).toEqual(["", "2", "2/1.00", "2/2.00", "1", "1/2.00", "1/1.00"])
+})
+
+it("one decimal key with another number of zeros is the same parent", async () => {
+  expect(
+    await orderOf(
+      ["amount", "rating"],
+      [
+        [{ place_amount: "1.0", place_rating: 1 }],
+        [{ place_amount: "1.00" }],
+        [{}],
+      ]
+    )
+  ).toEqual(["", "1.00", "1.0/1"])
+})
+
+it("a field the report does not group by has no effect", async () => {
+  const rows = by("rating", [2, 1])
+  expect(await orderOf(["rating"], rows, [[field("note"), "desc"]])).toEqual([
+    "",
+    "1",
+    "2",
+  ])
+})

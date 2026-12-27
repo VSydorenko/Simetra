@@ -79,7 +79,12 @@ export interface DataWriter {
    * leaves every refusal in place; `ok` without a `run` does not confirm
    * the value on the server. A base is the value the user saw in the field:
    * over an own edit still in flight, the value of that edit
-   * (`RowView.fields`). The bases are checked before the attempt against
+   * (`RowView.fields`). For a document date sent as a day without a time that
+   * value is the day: the same day is then no edit, and an edit called while
+   * that write is in flight stands over the moment the server gave. Called after
+   * its answer, pass as the base the moment of the row its `settled` carries:
+   * the day settles `conflict`. The
+   * bases are checked before the attempt against
    * the confirmed row; when the stored row is not confirmed — missing,
    * removed, hidden, marked stale by a version epoch switch or a newer known
    * version, of another epoch, or no current epoch is known yet (after

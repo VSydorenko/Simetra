@@ -44,8 +44,11 @@ function missingRequired(
           kind: object.kind,
           object: object.name,
           attribute: attribute.name,
-          // `required` — уже при створенні; інакше відмовить лише проведення.
-          requiredOn: attribute.required ? "create" : "posting",
+          // `required` і дата документа — уже при створенні; інакше відмовить лише проведення.
+          requiredOn:
+            attribute.required || attribute.autotime ? "create" : "posting",
+          // Дату документа сервер ставить і сам: у тексту своя причина.
+          ...(attribute.autotime ? { autotime: "yes" } : {}),
           ...params(id),
         })
       )

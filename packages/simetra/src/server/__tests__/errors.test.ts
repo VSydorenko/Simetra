@@ -793,6 +793,7 @@ describe("mapDatabaseError", () => {
   // користувача.
   it.each([
     "balance-check.isolation",
+    "document-moment.isolation",
     "hierarchy.isolation",
     "principal-key.isolation",
   ])("0A000 %s is command.internal", (message) => {

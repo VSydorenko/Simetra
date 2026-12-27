@@ -118,6 +118,7 @@ import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { folderContracts } from "./folders"
 import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildBodyFormatUnits } from "./body-format-units"
+import { buildDocumentMomentUnits } from "./document-moment-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
 import { buildMovementFunctionUnits, buildPostingUnits } from "./posting-units"
@@ -1111,6 +1112,7 @@ export async function runStages(
       parse
     )
   )
+  const rightsLabels = new Map(rights.map((r) => [r.objectId, r.kindLabel]))
   // Нумерація — для кожного проєкту (імпорт і мігратор пишуть без команд);
   // `command_current` для префікса є лише з функціями прав.
   baseUnits.push(
@@ -1124,7 +1126,22 @@ export async function runStages(
           numberings
         ),
         objects: stage1.objects,
-        kindLabels: new Map(rights.map((r) => [r.objectId, r.kindLabel])),
+        kindLabels: rightsLabels,
+        rightsFunctions,
+        timezone: stage1.project.timezone,
+      },
+      module,
+      parse
+    )
+  )
+  // Момент документа — теж для кожного проєкту; назвати день може лише команда.
+  baseUnits.push(
+    ...buildDocumentMomentUnits(
+      {
+        physical,
+        objects: stage1.objects,
+        references: stage2.references,
+        kindLabels: rightsLabels,
         rightsFunctions,
         timezone: stage1.project.timezone,
       },

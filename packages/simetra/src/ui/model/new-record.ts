@@ -5,7 +5,13 @@ import {
   type CardSnapshot,
   type Mutation,
 } from "simetra/data"
-import { sameFieldValue, scopeFieldOf, type CatalogEntry } from "simetra/model"
+import {
+  dayWithoutTime,
+  isMomentOfSentDay,
+  sameFieldValue,
+  scopeFieldOf,
+  type CatalogEntry,
+} from "simetra/model"
 import {
   draftBase,
   draftValues,
@@ -52,6 +58,11 @@ export interface NewRecordTarget {
   readonly new: true
   /** The object, as the client catalog describes it. */
   readonly entry: CatalogEntry
+  /**
+   * The time zone of the project: `timezone` of the client catalog. A date sent
+   * as a day comes back as a moment of that day.
+   */
+  readonly timezone: string
   /**
    * The key of the scope the record is created in. The form keeps it whatever
    * the user selects later, shows it in `values` and sends exactly it. Required
@@ -170,7 +181,7 @@ type Phase =
 /** The form of a new record; once the row is read it is the form of that row. */
 export function newRecord(ports: NewRecordPorts): FormController {
   const { target, open, writer } = ports
-  const { entry, scope } = target
+  const { entry, scope, timezone } = target
   const scopeField = scopeFieldOf(entry)
   const root = scopeField !== undefined && scopeField === entry.keyName
   const carrier = root ? undefined : scopeField
@@ -214,6 +225,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
   let attempts = 0
   /** The fields any attempt carried. */
   const everSent = new Set<string>()
+  /** The day without a time every attempt gave a field; `undefined` — not every one. */
+  const sentDays = new Map<string, string | undefined>()
   /** The sections any attempt carried lines of. */
   const everSentSections = new Set<string>()
   /** The version the own create left; the base of the edits made after it. */
@@ -465,11 +478,23 @@ export function newRecord(ports: NewRecordPorts): FormController {
       if (field === carrier) continue
       // Поле не прочитане чи невідоме каталогу (`undefined`) — не порожнє: різне.
       const attribute = attributes.get(field)
+      // Порожню дату з `autotime` жоден запис не ніс: її вибрав сервер.
+      if (
+        value === null &&
+        attribute?.autotime === true &&
+        !everSent.has(field)
+      )
+        continue
       if (
         attribute !== undefined &&
         Object.hasOwn(row, field) &&
         row[field] !== undefined &&
-        sameFieldValue(attribute, row[field], value)
+        (sameFieldValue(attribute, row[field], value) ||
+          // Час поставив сервер, лише коли момента не ніс жоден запис: стертий
+          // час — правка, хоч день той самий.
+          ((entryOf(draft.fields, field)?.revision ?? 0) <= draft.sent &&
+            sentDays.get(field) === value &&
+            isMomentOfSentDay(attribute, value, row[field], timezone)))
       )
         continue
 
@@ -526,7 +551,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
     else hold(undefined)
     apply({ type: "sent" })
     const { generation, sent } = draft
-    const values = { ...initial, ...draftValues(draft) }
+    // Порожню дату з `autotime` сервер заповнює, лише коли її в записі немає:
+    // явний `null` він відхиляє.
+    const values: Values = Object.fromEntries(
+      Object.entries({ ...initial, ...draftValues(draft) }).filter(
+        ([field, value]) =>
+          value !== null || attributes.get(field)?.autotime !== true
+      )
+    )
     const lines = draftLines(draft)
     // Порожньої ТЧ у нового запису сервер і так не має.
     const carried = sections.flatMap((section) => {
@@ -542,7 +574,13 @@ export function newRecord(ports: NewRecordPorts): FormController {
         : { tabularSections: Object.fromEntries(carried) }),
     })
     attempts++
-    for (const field of Object.keys(values)) everSent.add(field)
+    for (const [field, value] of Object.entries(values)) {
+      const attribute = attributes.get(field)
+      const day = attribute && dayWithoutTime(attribute, value)
+      const always = !everSent.has(field) || sentDays.get(field) === day
+      sentDays.set(field, always ? day : undefined)
+      everSent.add(field)
+    }
     for (const [name] of carried) everSentSections.add(name)
     judged = false
     hold(mutation)

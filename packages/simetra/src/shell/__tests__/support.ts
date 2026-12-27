@@ -55,6 +55,8 @@ export function harness(
     openMode?: CatalogInterfaceObject["openMode"]
     /** The form code of the objects, which `interface` then declares. */
     forms?: ObjectForms
+    /** The project zone; without it — that of the test catalog. */
+    timezone?: string
   } = {}
 ) {
   const own = options.objects ?? OBJECTS
@@ -67,6 +69,7 @@ export function harness(
   const { openMode } = options
   const catalog: ClientCatalog = {
     ...testCatalog(objects),
+    ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
     ...(options.interface && { interface: options.interface }),
     ...(openMode === undefined
       ? {}
