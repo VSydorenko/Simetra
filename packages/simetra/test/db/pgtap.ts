@@ -12,6 +12,7 @@ import {
   type ApiRolePurpose,
 } from "simetra/model"
 import { testDatabaseName } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 
 /** What a pgTAP suite reported. */
 export interface TapResult {
@@ -404,11 +405,7 @@ export async function inTemplateCopy<T>(
   }
   let dropError: { error: unknown } | undefined
   try {
-    // `FORCE` — на випадок бекенда клієнта набору, що ще не завершився після
-    // обірваного з'єднання: копія — лише цього раннера
-    await admin.query(
-      `DROP DATABASE IF EXISTS ${quoteIdent(name)} WITH (FORCE)`
-    )
+    await dropTestDatabase(admin, name)
   } catch (error) {
     dropError = { error }
   } finally {

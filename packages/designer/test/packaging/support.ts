@@ -14,6 +14,7 @@ import { promisify } from "node:util"
 import pg from "pg"
 import { stackUrl } from "../../../../scripts/db-stack.mjs"
 import { runObjectPatterns, runTag } from "../../../simetra/test/db/connection"
+import { dropTestDatabase } from "../../../simetra/test/db/drop-database"
 import { setup } from "../../../simetra/test/db/stack-guard"
 
 export const exec = promisify(execFile)
@@ -325,7 +326,7 @@ export async function guardStack(): Promise<() => Promise<void>> {
         await stackAdmin(
           `ALTER DATABASE "${name}" WITH IS_TEMPLATE false ALLOW_CONNECTIONS true`
         )
-        await stackAdmin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
+        await dropTestDatabase({ query: stackAdmin }, name)
       }
     } finally {
       await release()

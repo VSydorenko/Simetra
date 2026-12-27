@@ -3,6 +3,7 @@ import tseslint from "typescript-eslint"
 import { defineConfig, globalIgnores } from "eslint/config"
 import { standardColumnConfigs } from "./eslint.standard-columns.js"
 import { identityConfigs } from "./eslint.identity.js"
+import { dropDatabaseConfigs } from "./eslint.drop-database.js"
 import { cssConfigs } from "./eslint.css.js"
 import { storeVerdictConfigs } from "./eslint.store-verdict.js"
 import { tierZoneConfigs } from "./eslint.tier-zones.js"
@@ -103,4 +104,5 @@ export default defineConfig([
   ...storeVerdictConfigs,
   ...writeFateConfigs,
   ...cssConfigs,
+  ...dropDatabaseConfigs,
 ])
