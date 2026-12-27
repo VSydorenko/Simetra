@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "9790f8e11e0160f945d3c3d94234fbe50331e5a28e95c773af8c142f56ca72b7",
+  "snapshotHash": "fd2248a7fa1ba4eb83520ea43f233e6b63d287fc851e6c5f9755514acad0a031",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -1095,7 +1095,9 @@
             "439f3f91-d7ae-444c-b86a-cd984469751c",
             "1150b214-c419-4608-a8b5-05148f6320f5"
           ],
-          "screen": [],
+          "screen": [
+            "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1129,7 +1131,9 @@
           "measures": [
             "1150b214-c419-4608-a8b5-05148f6320f5"
           ],
-          "screen": [],
+          "screen": [
+            "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1233,7 +1237,10 @@
           "measures": [
             "faec7a57-992e-4800-9a8d-5c1b23139601"
           ],
-          "screen": [],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1267,7 +1274,10 @@
           "measures": [
             "faec7a57-992e-4800-9a8d-5c1b23139601"
           ],
-          "screen": [],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",

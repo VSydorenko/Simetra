@@ -7,7 +7,10 @@ import type { RowScope } from "./ref-search"
 /** Скільки назв показує перелік; решту каже число. */
 const NAMES = 2
 
-/** The first values of a list in words, and how many more there are. */
+/**
+ * The first values of a list in words, and how many more there are. A record that
+ * is gone or closed to the person is said in words: its key tells nothing.
+ */
 export function ValueList(props: {
   attribute: CatalogEntryAttribute
   values: readonly unknown[]
@@ -19,16 +22,17 @@ export function ValueList(props: {
   return createElement(
     Fragment,
     null,
-    values
-      .slice(0, NAMES)
-      .map((value, i) =>
-        createElement(
-          Fragment,
-          { key: i },
-          i === 0 ? null : ", ",
-          createElement(RefView, { attribute, value, rowScope })
-        )
-      ),
+    values.slice(0, NAMES).map((value, i) =>
+      createElement(
+        Fragment,
+        { key: i },
+        i === 0 ? null : ", ",
+        createElement(RefView, {
+          ...{ attribute, value, rowScope },
+          unavailable: message("value.missing.unavailable"),
+        })
+      )
+    ),
     rest > 0 ? `, ${message("filter.more")} ${rest}` : null
   )
 }

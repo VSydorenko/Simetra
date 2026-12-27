@@ -1857,6 +1857,54 @@
     padding: 0 var(--spacing-page-x);
   }
 
+  .simetra-report__filters {
+    display: grid;
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(var(--spacing-report-filter), 100%), 1fr)
+    );
+    gap: calc(var(--spacing) * 1.5) calc(var(--spacing) * 7);
+    padding-bottom: calc(var(--spacing) * 3);
+  }
+
+  .simetra-report__filter {
+    display: grid;
+    grid-template-columns: auto calc(var(--spacing) * 23) minmax(0, 1fr);
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+  }
+
+  .simetra-report__filter > input {
+    width: calc(var(--spacing) * 4);
+    height: calc(var(--spacing) * 4);
+    margin: 0;
+    accent-color: var(--color-accent);
+  }
+
+  .simetra-report__filter > label {
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
+  }
+
+  .simetra-report__filter > .simetra-button {
+    /* Прихована назва поля стоїть абсолютно: межа їй — кнопка */
+    position: relative;
+    justify-content: space-between;
+    min-width: 0;
+    font-weight: var(--font-weight-normal);
+  }
+
+  .simetra-report__filter[data-on="false"] > .simetra-button {
+    color: var(--color-text-secondary);
+  }
+
+  .simetra-report__value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .simetra-report__variants {
     display: none;
   }
@@ -1969,6 +2017,23 @@
     .simetra-report[data-quick="panel"] .simetra-period__resolved {
       margin-top: calc(var(--spacing) * -2);
       line-height: var(--leading-text);
+    }
+
+    .simetra-report[data-quick="panel"] .simetra-report__filters {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: calc(var(--spacing) * 3);
+      padding-bottom: 0;
+    }
+
+    .simetra-report[data-quick="panel"] .simetra-report__filter {
+      grid-template-columns: auto minmax(0, 1fr);
+      row-gap: var(--spacing);
+    }
+
+    .simetra-report[data-quick="panel"]
+      .simetra-report__filter
+      > .simetra-button {
+      grid-column: 1 / -1;
     }
 
     .simetra-report[data-quick="panel"] .simetra-report__variants {

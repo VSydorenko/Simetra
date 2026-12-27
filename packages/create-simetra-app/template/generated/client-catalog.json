@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "9790f8e11e0160f945d3c3d94234fbe50331e5a28e95c773af8c142f56ca72b7",
+  "snapshotHash": "fd2248a7fa1ba4eb83520ea43f233e6b63d287fc851e6c5f9755514acad0a031",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -963,7 +963,9 @@
             "uk": "Рух за період",
             "en": "Movement"
           },
-          "screen": [],
+          "screen": [
+            "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1000,7 +1002,9 @@
             "uk": "Лише залишок",
             "en": "Balance only"
           },
-          "screen": [],
+          "screen": [
+            "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1097,7 +1101,10 @@
             "uk": "За клієнтами й товарами",
             "en": "By client and product"
           },
-          "screen": [],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1134,7 +1141,10 @@
             "uk": "За товарами",
             "en": "By product"
           },
-          "screen": [],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",

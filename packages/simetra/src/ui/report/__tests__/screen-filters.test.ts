@@ -1,0 +1,217 @@
+import {
+  compileFilter,
+  fieldInfoOfColumns,
+  filterCollator,
+  type CatalogEntryAttribute,
+  type CatalogEntryReport,
+  type Filter,
+  type FilterOperator,
+  type ReportSettings,
+} from "simetra/model"
+import { describe, expect, it } from "vitest"
+import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
+import { conditionKinds, type ListCondition } from "../../list/list-address"
+import {
+  conditionOf,
+  enteredFilter,
+  filterOf,
+  isChanged,
+  screenRows,
+  withRow,
+  type ReportFilter,
+  type ScreenField,
+} from "../screen-filters"
+
+const KYIV = "Europe/Kyiv"
+const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
+const F = id(1)
+const G = id(2)
+const A = id(71)
+const B = id(72)
+
+const field = (over: Partial<CatalogEntryAttribute>, name = F): ScreenField => {
+  const attribute = catalogEntryAttribute({ ...over, name })
+  return { column: { name, attribute }, kinds: conditionKinds(attribute) }
+}
+const REF = { type: "Ref", ref: { object: id(9), constraint: "c" } } as const
+const leaf = (
+  op: FilterOperator,
+  value?: unknown,
+  attribute = F
+): ReportFilter => ({
+  where: { attribute, op, ...(value === undefined ? {} : { value }) },
+})
+const both = (...all: ReportFilter[]): ReportFilter => ({
+  where: { and: all.map(({ where }) => where) },
+})
+
+describe("a condition and its filter", () => {
+  it.each<
+    [string, Partial<CatalogEntryAttribute>, ListCondition, ReportFilter]
+  >([
+    ["reference", REF, { in: [A, B] }, leaf("in", [A, B])],
+    ["empty", REF, { empty: true }, leaf("isNull")],
+    ["text", { type: "String" }, { eq: "x" }, leaf("eq", "x")],
+    [
+      "part of a text",
+      { type: "String" },
+      { contains: "x" },
+      leaf("contains", "x"),
+    ],
+    ["start", { type: "String" }, { starts: "x" }, leaf("startsWith", "x")],
+    ["yes or no", { type: "Boolean" }, { eq: false }, leaf("eq", false)],
+    [
+      "numbers",
+      { type: "Numeric", precision: 12, scale: 2 },
+      { from: "1.5", to: "7" },
+      both(leaf("gte", "1.5"), leaf("lte", "7")),
+    ],
+    ["one bound", { type: "Integer" }, { to: 7 }, leaf("lte", 7)],
+    [
+      "days",
+      { type: "Date" },
+      { from: "2026-10-25", to: "2026-10-25" },
+      both(leaf("gte", "2026-10-25"), leaf("lte", "2026-10-25")),
+    ],
+    // День переведення годинника в Києві довший на годину.
+    [
+      "days of a moment",
+      { type: "DateTime" },
+      { from: "2026-10-25", to: "2026-10-25" },
+      both(
+        leaf("gte", "2026-10-24T21:00:00Z"),
+        leaf("lt", "2026-10-25T22:00:00Z")
+      ),
+    ],
+    [
+      "the last day of a moment",
+      { type: "DateTime" },
+      { to: "2026-12-31" },
+      leaf("lt", "2026-12-31T22:00:00Z"),
+    ],
+  ])("there and back: %s", (_, over, condition, filter) => {
+    const of = field(over)
+    expect(filterOf(of, condition, KYIV)).toEqual(filter)
+    expect(conditionOf(of, filter, KYIV)).toEqual(condition)
+  })
+
+  it("an equal reference of the developer is a list of one", () => {
+    expect(conditionOf(field(REF), leaf("eq", A), KYIV)).toEqual({ in: [A] })
+  })
+
+  it.each<[string, Partial<CatalogEntryAttribute>, ReportFilter]>([
+    ["does not equal", REF, leaf("ne", A)],
+    ["or", REF, { where: { or: [leaf("eq", A).where, leaf("eq", B).where] } }],
+    ["not", REF, { where: { not: leaf("eq", A).where } }],
+    ["another field", REF, leaf("eq", A, G)],
+    ["two fields", REF, both(leaf("eq", A), leaf("eq", B, G))],
+    ["a strict bound", { type: "Integer" }, leaf("lt", 7)],
+    [
+      "three bounds",
+      { type: "Integer" },
+      both(leaf("gte", 1), leaf("gte", 2), leaf("lte", 7)),
+    ],
+    [
+      "a moment inside a day",
+      { type: "DateTime" },
+      leaf("gte", "2026-12-31T10:00:00Z"),
+    ],
+  ])("the form does not say: %s", (_, over, filter) => {
+    expect(conditionOf(field(over), filter, KYIV)).toBeUndefined()
+  })
+
+  // Носій скоупу екран показує посиланням, а сервер судить його UUID.
+  it("a list of scopes is what the server takes", () => {
+    const { where } = filterOf(field(REF), { in: [A] }, KYIV)!
+    const info = fieldInfoOfColumns([
+      catalogEntryAttribute({ name: F, type: "UUID" }),
+    ])
+    expect(() =>
+      compileFilter(where as Filter, info, filterCollator("en"))
+    ).not.toThrow()
+  })
+})
+
+describe("the rows of the screen", () => {
+  const FIELDS = [field(REF), field(REF, G)]
+  const UNKNOWN = leaf("ne", B)
+  const variant = {
+    filters: [leaf("in", [A], G), UNKNOWN, leaf("eq", A)],
+  } as CatalogEntryReport["variants"][number]
+  const settings = {
+    ...{ variant: id(3), period: { from: null, to: null } },
+    ...{ parts: [], measures: [], filters: variant.filters, order: [] },
+  } as ReportSettings
+  const rows = (choice: Parameters<typeof screenRows>[2]) =>
+    screenRows(FIELDS, variant, choice, KYIV)
+  const set = (
+    choice: Parameters<typeof screenRows>[2],
+    filter: ReportFilter,
+    isOn: boolean,
+    of = F
+  ) => withRow(rows(choice), variant, choice, KYIV, of, { filter, isOn })
+  const shown = (choice: Parameters<typeof screenRows>[2]) =>
+    rows(choice).map(({ isOn, chosen }) => [isOn, chosen?.condition])
+
+  it("start with the filters of the variant", () => {
+    expect(shown({ settings })).toEqual([
+      [true, { in: [A] }],
+      [true, { in: [A] }],
+    ])
+  })
+
+  it("a change of one leaves the others and what the form does not say", () => {
+    const next = set({ settings }, leaf("in", [B]), true)
+    expect(next.settings.filters).toEqual([
+      leaf("in", [A], G),
+      UNKNOWN,
+      leaf("in", [B]),
+    ])
+    expect(isChanged(variant, next.settings)).toBe(true)
+    expect(shown(next)[0]).toEqual([true, { in: [B] }])
+  })
+
+  it("switched off and on again gives the same settings to the letter", () => {
+    const off = set({ settings }, leaf("eq", A), false)
+    expect(off.settings.filters).toEqual([leaf("in", [A], G), UNKNOWN])
+    expect(off.off).toEqual([leaf("eq", A)])
+    expect(shown(off)[0]).toEqual([false, { in: [A] }])
+    const on = set(off, leaf("eq", A), true)
+    expect(JSON.stringify(on.settings)).toBe(JSON.stringify(settings))
+    expect(on.off).toEqual([])
+    expect(isChanged(variant, on.settings)).toBe(false)
+  })
+
+  it("all switched off leaves only what no row shows", () => {
+    const one = set({ settings }, leaf("eq", A), false)
+    const none = set(one, leaf("in", [A], G), false, G)
+    expect(none.settings.filters).toEqual([UNKNOWN])
+    expect(none.off).toHaveLength(2)
+  })
+
+  it("the value of the variant entered by hand is the filter of the variant", () => {
+    expect(enteredFilter(FIELDS[0]!, variant, { in: [A] }, KYIV)).toEqual(
+      leaf("eq", A)
+    )
+    expect(enteredFilter(FIELDS[0]!, variant, { in: [B] }, KYIV)).toEqual(
+      leaf("in", [B])
+    )
+  })
+
+  // Два відбори одного поля: рядок веде перший, а зміна не робить ним другого.
+  it("a second filter of the same field stays in force beside the row", () => {
+    const two = {
+      filters: [leaf("in", [A, B]), leaf("in", [A])],
+    } as typeof variant
+    const of = { settings: { ...settings, filters: two.filters! } }
+    const read = (choice: typeof of) => screenRows(FIELDS, two, choice, KYIV)
+    const off = withRow(read(of), two, of, KYIV, F, {
+      ...{ filter: leaf("in", [A, B]), isOn: false },
+    })
+    expect(off.settings.filters).toEqual([leaf("in", [A])])
+    expect(screenRows(FIELDS, two, off, KYIV)[0]).toMatchObject({
+      isOn: false,
+      chosen: { condition: { in: [A, B] } },
+    })
+  })
+})

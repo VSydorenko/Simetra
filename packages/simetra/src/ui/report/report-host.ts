@@ -10,7 +10,11 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from "react"
-import { useReport, type UseReportResult } from "simetra/data/react"
+import {
+  useReport,
+  type ReportChoice,
+  type UseReportResult,
+} from "simetra/data/react"
 import {
   momentToZonedTime,
   periodDates,
@@ -22,7 +26,6 @@ import {
   type Filter,
   type MetadataRef,
   type ReportApplied,
-  type ReportSettings,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import {
@@ -40,9 +43,11 @@ import { RefusalText } from "../refusal"
 import { PeriodPicker, usePeriodText } from "../result/period-picker"
 import { FilterText } from "./filter-text"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
-import { carrierAsRef, ScopeNames, scopeRoot } from "./record-names"
+import { filterAttribute, ScopeNames, scopeRoot } from "./record-names"
 import { FormedAt } from "./formed-at"
-import { fieldAttribute, sheetPart, type SheetContext } from "./sheet-part"
+import { QuickFilters } from "./quick-filters"
+import { isChanged } from "./screen-filters"
+import { sheetPart, type SheetContext } from "./sheet-part"
 import type { SheetPlace } from "./types"
 
 export interface ReportHostProps {
@@ -56,22 +61,25 @@ export interface ReportHostProps {
    * know it yet: the report shows its first variant and cannot be formed.
    */
   instance?: string | null
-  /** The settings a new instance starts with; without them, the first variant. */
-  initial?: ReportSettings | undefined
-  /** The settings on the screen, at once and after every change. */
-  onSettings?(settings: ReportSettings): void
-  /** Offers «Open once more»: it gets the settings on the screen. */
-  onOpenAgain?(settings: ReportSettings): void
+  /** What a new instance starts with; without it, the first variant. */
+  initial?: ReportChoice | undefined
+  /** What is chosen on the screen, at once and after every change. */
+  onChoice?(choice: ReportChoice): void
+  /** Offers «Open once more»: it gets what is chosen on the screen. */
+  onOpenAgain?(choice: ReportChoice): void
 }
 
 const ONLY_ONE = "main"
+/** Рядок «Змінений» переліку варіантів; `id` варіанта — UUID. */
+const CHANGED = "changed"
 
 type Variant = CatalogEntryReport["variants"][number]
 
 /**
- * The screen of a report: the variants of the developer, the period and the
- * sheet with the numbers. Only a press of «Form» and a choice of a variant form
- * the report; a changed period leaves the numbers under a band that says so.
+ * The screen of a report: the variants of the developer, the period, the filters
+ * the developer brought to the screen and the sheet with the numbers. Only a
+ * press of «Form» and a choice of a variant form the report; a changed period or
+ * filter leaves the numbers under a band that says so.
  * Needs `CatalogProvider`, `DataRuntimeProvider`, `NavigationProvider`, and a
  * column of a known height around it: the sheet scrolls inside.
  */
@@ -79,13 +87,14 @@ export function ReportHost(props: ReportHostProps): ReactElement {
   const { entry } = useCatalogReport(props.report)
   const { message, title } = useTexts()
   const timezone = useTimeZone()
-  const { instance = ONLY_ONE, onSettings, onOpenAgain } = props
+  const { instance = ONLY_ONE, onChoice, onOpenAgain } = props
   const report = useReport(entry, instance ?? undefined, props.initial)
-  const { settings, status } = report
+  const { settings, off, status } = report
+  const choice = useMemo(() => ({ settings, off }), [settings, off])
   const isKnown = instance !== null
   useEffect(() => {
-    if (isKnown) onSettings?.(settings)
-  }, [isKnown, onSettings, settings])
+    if (isKnown) onChoice?.(choice)
+  }, [isKnown, onChoice, choice])
   const headingId = useId()
   const variantLabel = useId()
   const name = title(`catalog.${reportName(entry)}`, entry.title, entry.name)
@@ -99,7 +108,7 @@ export function ReportHost(props: ReportHostProps): ReactElement {
     // Дата, набрана для попереднього варіанта, у полі не лишається: з рівним
     // періодом пікер сам її не скинув би.
     setChoices((times) => times + 1)
-    report.setSettings(reportVariantSettings(variant))
+    report.choose({ settings: reportVariantSettings(variant) })
     report.form()
   }
   const variantTitle = (variant: Variant) =>
@@ -108,16 +117,28 @@ export function ReportHost(props: ReportHostProps): ReactElement {
       variant.title,
       variant.name
     )
-  const variants = entry.variants.map((variant) => ({
-    variant,
-    value: variant.id,
-    label: variantTitle(variant),
-  }))
+  const chosen = entry.variants.find(({ id }) => id === settings.variant)!
+  const changed = isChanged(chosen, settings)
+  const variants = [
+    ...(changed
+      ? [{ value: CHANGED, label: message("report.changedVariant") }]
+      : []),
+    ...entry.variants.map((variant) => ({
+      value: variant.id,
+      label: variantTitle(variant),
+    })),
+  ]
+  const current = changed ? CHANGED : chosen.id
   const chooseId = (id: string | null) => {
-    // Натиск на вже вибраний не має мовчки повертати змінений період.
-    if (id === settings.variant) return
+    if (id === current) return
     const found = entry.variants.find((one) => one.id === id)
-    if (found !== undefined) choose(found)
+    if (found === undefined) return
+    if (found !== chosen) return choose(found)
+    // Той самий варіант вертає лише свої відбори: змінений період — вибір
+    // людини, і варіанта він не змінював.
+    const { period } = settings
+    report.choose({ settings: { ...reportVariantSettings(found), period } })
+    form()
   }
 
   return createElement(
@@ -149,7 +170,7 @@ export function ReportHost(props: ReportHostProps): ReactElement {
         createElement(Select, {
           "aria-labelledby": variantLabel,
           options: variants,
-          value: settings.variant,
+          value: current,
           onChange: chooseId,
         })
       ),
@@ -164,7 +185,7 @@ export function ReportHost(props: ReportHostProps): ReactElement {
       ),
       onOpenAgain === undefined
         ? null
-        : createElement(More, { onOpenAgain: () => onOpenAgain(settings) })
+        : createElement(More, { onOpenAgain: () => onOpenAgain(choice) })
     ),
     createElement(
       "div",
@@ -174,7 +195,7 @@ export function ReportHost(props: ReportHostProps): ReactElement {
         { className: "simetra-report__quick", "data-region": "quick-settings" },
         createElement(VariantList, {
           variants,
-          current: settings.variant,
+          current,
           onChoose: chooseId,
         }),
         createElement(PeriodPicker, {
@@ -186,10 +207,20 @@ export function ReportHost(props: ReportHostProps): ReactElement {
             timezone,
             new Date().toISOString()
           ),
-          onChange: (period) => report.setSettings({ ...settings, period }),
+          onChange: (period) =>
+            report.choose({ settings: { ...settings, period }, off }),
           onReady: (is) => {
             ready.current = is
           },
+        }),
+        createElement(QuickFilters, {
+          ...{ entry, variant: chosen, choice, onChoice: report.choose },
+          titleOf: (field) =>
+            title(
+              `catalog.${reportName(entry)}.${field.name}`,
+              field.title,
+              field.name
+            ),
         })
       ),
       createElement(
@@ -454,15 +485,9 @@ function useAbout(
   const fieldOf = (id: string) => {
     const field = report.fields.find((one) => one.id === id)
     if (field === undefined) return { title: id, attribute: undefined }
-    const attribute = fieldAttribute(context, field)
-    const source = report.sources.find(
-      (one) => one.id === field.from[0]!.source
-    )
-    const register = catalog.registerById.get(source?.register ?? "")
     return {
       title: context.title(field),
-      attribute:
-        attribute && carrierAsRef(attribute, catalog, register?.scopeKind),
+      attribute: filterAttribute(context, field),
     }
   }
   const root = scopeRoot(catalog, report.scopeKind)

@@ -1,17 +1,17 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
-import {
-  reportVariantSettings,
-  type CatalogEntryReport,
-  type ReportSettings,
-} from "simetra/model"
+import { reportVariantSettings, type CatalogEntryReport } from "simetra/model"
 import { runtimeHandleOf } from "../runtime/handle"
-import type { ReportHandle, ReportSnapshot } from "../store/report-store"
+import type {
+  ReportChoice,
+  ReportHandle,
+  ReportSnapshot,
+} from "../store/report-store"
 import { useDataRuntime } from "./provider"
 
 /** The state of {@link useReport} and its actions. */
 export interface UseReportResult extends ReportSnapshot {
   /** Changes what the next forming asks for; sends nothing. */
-  setSettings(settings: ReportSettings): void
+  choose(choice: ReportChoice): void
   /** Forms the report with `settings`; cancels the previous request. */
   form(): void
   /** What the screen kept beside these numbers the last time, see `keep`. */
@@ -33,7 +33,7 @@ function withoutRuntime(report: CatalogEntryReport): ReportHandle {
   return {
     getSnapshot: () => snapshot,
     subscribe: () => noop,
-    ...{ setSettings: noop, form: noop, kept: undefined, keep: noop },
+    ...{ choose: noop, form: noop, kept: undefined, keep: noop },
   }
 }
 
@@ -42,14 +42,14 @@ function withoutRuntime(report: CatalogEntryReport): ReportHandle {
  * opened again shows the same numbers; the request lives as long as the hook.
  * Only `form` sends a request, never a change of the settings or of the data. The
  * numbers leave with the right that showed them, whether the screen is open or
- * not (`docs/architecture/client-data.md` «Звіт»). `initial` — the settings a new
+ * not (`docs/architecture/client-data.md` «Звіт»). `initial` — the choice a new
  * instance starts with. Without an `instance` the report cannot be formed yet:
  * the page does not know which one it shows.
  */
 export function useReport(
   report: CatalogEntryReport,
   instance: string | undefined,
-  initial?: ReportSettings
+  initial?: ReportChoice
 ): UseReportResult {
   const runtime = useDataRuntime()
   const handle = useMemo(
@@ -57,7 +57,7 @@ export function useReport(
       runtime === undefined || instance === undefined
         ? withoutRuntime(report)
         : runtimeHandleOf(runtime).reports.report(report, instance, initial),
-    // `initial` лише для нового екземпляра: далі налаштування тримає він сам.
+    // `initial` лише для нового екземпляра: далі вибране тримає він сам.
     [runtime, report, instance]
   )
   const snapshot = useSyncExternalStore(
@@ -68,7 +68,7 @@ export function useReport(
   return useMemo(
     () => ({
       ...snapshot,
-      ...{ setSettings: handle.setSettings, form: handle.form },
+      ...{ choose: handle.choose, form: handle.form },
       ...{ kept: () => handle.kept, keep: handle.keep },
     }),
     [snapshot, handle]

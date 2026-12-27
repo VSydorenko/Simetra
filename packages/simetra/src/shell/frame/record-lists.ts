@@ -6,6 +6,8 @@ import type { DeviceSettings } from "simetra/ui"
  */
 
 export type OpenPage = DeviceSettings["openPages"][number]
+/** Вибране у відкритому звіті, як його тримає запис. */
+export type OpenChoice = Pick<OpenPage, "settings" | "off">
 export type RecordRef = DeviceSettings["recentRecords"][number]
 
 /** Незакріплених сторінок не більше; те саме вміщує й сховище. */
@@ -25,13 +27,14 @@ const lastTurn = (pages: readonly OpenPage[]) =>
 export function opened(
   pages: readonly OpenPage[],
   { object, key }: RecordRef,
-  settings?: OpenPage["settings"]
+  choice?: OpenChoice
 ): readonly OpenPage[] {
   const at = pages.findIndex((one) => isSame(one, { object, key }))
-  const kept = settings ?? pages[at]?.settings
+  const { settings, off } = choice ?? pages[at] ?? {}
   const page = {
     ...{ object, key, used: lastTurn(pages) + 1 },
-    ...(kept === undefined ? {} : { settings: kept }),
+    ...(settings === undefined ? {} : { settings }),
+    ...(off === undefined || off.length === 0 ? {} : { off }),
   }
   if (at >= 0) {
     // Уже остання за використанням: сховище не чіпаємо.
@@ -47,17 +50,24 @@ export function opened(
   return next
 }
 
-/** Налаштування відкритого звіту; закритого вони не вертають. */
-export function withSettings(
+/** Вибране у відкритому звіті; закритого воно не вертає. */
+export function withChoice(
   pages: readonly OpenPage[],
   page: RecordRef,
-  settings: NonNullable<OpenPage["settings"]>
+  { settings, off = [] }: OpenChoice
 ): readonly OpenPage[] {
   const now = pages.find((one) => isSame(one, page))
-  return now === undefined ||
-    JSON.stringify(now.settings) === JSON.stringify(settings)
-    ? pages
-    : pages.map((one) => (one === now ? { ...one, settings } : one))
+  if (now === undefined) return pages
+  const text = (choice: OpenChoice) =>
+    JSON.stringify([choice.settings, choice.off ?? []])
+  if (text(now) === text({ settings, off })) return pages
+  const { object, key, used } = now
+  const next = {
+    ...{ object, key, used },
+    ...(settings === undefined ? {} : { settings }),
+    ...(off.length === 0 ? {} : { off }),
+  }
+  return pages.map((one) => (one === now ? next : one))
 }
 
 /** Відкрита сторінка об'єкта, до якої вертались останньою. */

@@ -358,7 +358,10 @@ function ConditionValue(props: {
                 createElement(
                   "span",
                   { className: "simetra-chip__text" },
-                  createElement(RefView, { attribute, value: item, rowScope })
+                  createElement(RefView, {
+                    ...{ attribute, value: item, rowScope },
+                    unavailable: message("value.missing.unavailable"),
+                  })
                 ),
                 createElement(
                   "button",

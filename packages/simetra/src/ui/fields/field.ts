@@ -178,7 +178,10 @@ export function HostFieldView({
 }
 
 type RefViewProps = Pick<FieldViewProps, "attribute" | "value" | "unknown"> &
-  Pick<HostEditorProps, "rowScope" | "target">
+  Pick<HostEditorProps, "rowScope" | "target"> & {
+    /** Shown when the record cannot be read; by default its key. */
+    unavailable?: string
+  }
 
 // Стан «ціль ще читається» знає лише хост цього шару: публічний контракт
 // `FieldEditor` його не несе.
@@ -225,11 +228,16 @@ function RefLabel({
   value,
   rowScope,
   target,
+  unavailable,
 }: RefViewProps & { entry: CatalogEntry }): ReactElement {
   const { label } = useRefLabel(entry, attribute, value, rowScope, target)
   return label === ""
     ? createElement(Skeleton, { lines: 1 })
-    : createElement(FieldView, { attribute, value: label })
+    : createElement(FieldView, {
+        attribute,
+        // Представлення немає — підписом став сам ключ.
+        value: label === value ? (unavailable ?? label) : label,
+      })
 }
 
 /**
