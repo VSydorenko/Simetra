@@ -69,6 +69,8 @@ describe("object-forms.ts", () => {
       'import type { ObjectForms } from "simetra/ui/model"'
     )
     expect(file).toContain("export const objectForms = {")
+    // Без цього ключа збірка застосунку не знайде жодного шляху.
+    expect(file).toContain('"imports": { "#metadata/*": "./metadata/*" }')
     expect(file).toContain("} satisfies ObjectForms")
     expect(entriesOf(file)).toEqual([
       '  "Catalog.Party": () => import("#metadata/catalogs/Party/Party.form.ts"),',
