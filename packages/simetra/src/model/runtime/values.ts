@@ -6,7 +6,7 @@ import {
   normalDateTime,
 } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
-import { momentToZonedTime } from "./zoned-time"
+import { dayInZone } from "./zoned-time"
 import {
   LIMIT_REASONS,
   VALUE_REASONS,
@@ -371,7 +371,7 @@ export function isMomentOfSentDay(
   const day = dayWithoutTime(attribute, sent)
   if (day === undefined || typeof moment !== "string") return false
   try {
-    return momentToZonedTime(moment, zone).local.split("T")[0] === day
+    return dayInZone(moment, zone) === day
   } catch {
     return false
   }

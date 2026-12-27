@@ -37,7 +37,7 @@ export {
   dateInputText,
   dayOfInput,
   readDateInput,
-  clockOfInput,
+  clockToEdit,
   withClock,
   withDay,
   type DateReading,
