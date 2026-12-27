@@ -533,6 +533,24 @@ describe("messages catalog", () => {
         params: {
           kind: "Document",
           object: "Order",
+          attribute: "date",
+          autotime: "yes",
+          builtIn: "yes",
+        },
+        en: {
+          message: ["every form of a document carries its date"],
+          hint: ['"attribute": "date"'],
+        },
+        uk: {
+          message: ["кожна форма документа несе його дату"],
+          hint: ['"attribute": "date"'],
+        },
+      },
+      {
+        code: "form.required-missing",
+        params: {
+          kind: "Document",
+          object: "Order",
           attribute: "reason",
           requiredOn: "posting",
         },

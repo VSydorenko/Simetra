@@ -115,6 +115,7 @@ export function harness(
   const core = createCore({
     subject: "u1",
     sortLanguage: "en-US",
+    timezone: "Europe/Kyiv",
     source,
     index: fake.index,
     log: () => {},

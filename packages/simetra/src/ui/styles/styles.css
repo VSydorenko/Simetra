@@ -34,9 +34,11 @@
       transform var(--duration);
   }
 
-  /* Доступне ім'я кнопки, на якій видно лише гліф */
+  /* Лише для диктора. Обрізаний текст ширини не втрачає: без власної ширини
+     довга підказка гортала б вузьку сторінку вбік */
   .simetra-hidden-text {
     position: absolute;
+    width: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
@@ -278,7 +280,8 @@
     opacity: 0.5;
   }
 
-  .simetra-date__status:not(:empty) {
+  .simetra-date__status:not(:empty),
+  .simetra-date__note {
     display: block;
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
@@ -297,6 +300,18 @@
 
   .simetra-popover.simetra-popover--content {
     width: auto;
+  }
+
+  .simetra-date__time {
+    display: flex;
+    gap: calc(var(--spacing) * 2);
+    margin-block-start: calc(var(--spacing) * 2);
+  }
+
+  .simetra-date__time > .simetra-input {
+    flex: 1;
+    width: 0;
+    min-width: 0;
   }
 
   .simetra-calendar__head {
@@ -1300,14 +1315,6 @@
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* Лише для диктора */
-  .simetra-hidden-text {
-    position: absolute;
-    overflow: hidden;
-    clip-path: inset(50%);
     white-space: nowrap;
   }
 

@@ -842,6 +842,8 @@ export function createCore(options: {
   log?: (e: CoreLogEntry) => void
   /** The `sortLanguage` of the client catalog: the order of the database. */
   sortLanguage: string
+  /** The `timezone` of the client catalog: the days of the project. */
+  timezone: string
   /** The `snapshotHash` of the client catalog: the first hash to compare with. */
   snapshotHash?: string
   /** Host callback: once per object or register, on its transition to stale-client. */
@@ -3564,6 +3566,7 @@ export function createCore(options: {
   }
 
   const overlay = createOverlay({
+    timezone: options.timezone,
     session,
     source,
     index,
