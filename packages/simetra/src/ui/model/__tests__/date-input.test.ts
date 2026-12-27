@@ -70,14 +70,22 @@ describe("readDateInput: день і час", () => {
   })
 })
 
+it.each<[string, object]>([
+  ["25.12.2026", read("2026-12-25")],
+  ["25.12.2026 14:30", read("2026-12-25T14:30")],
+  ["25.12.2026 14", UNFINISHED],
+  ["31.02.2026", NONEXISTENT],
+])(
+  'readDateInput "optional" %j: день без часу — значення',
+  (text, expected) => {
+    expect(readDateInput(text, "optional", uk)).toEqual(expected)
+  }
+)
+
 it.each([
   ["2026-12-25", "25.12.2026", "2026-12-25"],
   ["2026-12-25T14:30:00", "25.12.2026 14:30", "2026-12-25 14:30"],
-  [
-    "2026-12-25T14:30:07.120456",
-    "25.12.2026 14:30:07.120456",
-    "2026-12-25 14:30:07.120456",
-  ],
+  ["2026-12-25T14:30:07.120456", "25.12.2026 14:30:07", "2026-12-25 14:30:07"],
   // Набране, що не дата, показується як є.
   ["25.1", "25.1", "25.1"],
 ])("dateInputText %s; прочитане назад — те саме", (local, inUk, inEn) => {
@@ -98,3 +106,13 @@ it.each<[string, string | undefined, string]>([
   expect(dayOfInput(typed, uk)).toBe(day)
   expect(withDay(typed, "2027-01-05", uk)).toBe(picked)
 })
+
+it.each([
+  ["2026", en, "2027-01-05"],
+  ["0512", uk, "05.01.2027"],
+])(
+  "самі цифри %j у полі — недописаний день, а не час",
+  (typed, locale, day) => {
+    expect(withDay(typed, "2027-01-05", locale)).toBe(day)
+  }
+)

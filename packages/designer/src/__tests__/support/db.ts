@@ -48,6 +48,7 @@ import {
   testSuperuserUrl,
   setLocalSetting,
 } from "../../../../simetra/test/support"
+import { dropTestDatabase } from "../../../../simetra/test/db/drop-database"
 import { identityGrantSql } from "../../../../simetra/src/schema/apply/postgres-cluster"
 
 /**
@@ -211,7 +212,7 @@ export async function withCopy<T>(
     return await fn(url.toString(), name)
   } finally {
     // Прибирання й на шляху падіння: інакше копію зловить сторож стеку
-    await asStack(`drop database if exists "${name}" with (force)`)
+    await dropTestDatabase({ query: (text) => asStack(text) }, name)
   }
 }
 

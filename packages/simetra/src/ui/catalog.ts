@@ -7,16 +7,29 @@ import {
 } from "react"
 import {
   catalogIndex,
+  filterCollator,
+  reportName,
   type CatalogEntry,
+  type CatalogEntryReport,
   type CatalogIndex,
   type ClientCatalog,
+  type FilterCollator,
 } from "simetra/model"
 import type { CalendarSource } from "./calendar-source"
 import { useTexts } from "./messages"
+import type { ObjectForms } from "simetra/ui/model"
 
 // Каталог — артефакт збірки, а не стан сесії: хости читають його з власного
 // контексту, тож колонки є й тоді, коли рантайму даних ще чи вже немає.
 const CatalogContext = createContext<CatalogIndex | null>(null)
+
+// Звіти — окремо від індексу: він тримає лише те, чим відмова називає звіт, а
+// екрану потрібне все оголошення.
+const ReportsContext = createContext<{
+  readonly byName: ReadonlyMap<string, CatalogEntryReport>
+  /** Порядок тексту в умовах: мова проєкту, як у сервера. */
+  readonly collator: FilterCollator
+} | null>(null)
 
 // Пояс проєкту — окремим значенням: показ дати не потребує переліку об'єктів.
 const TimeZoneContext = createContext<string | null>(null)
@@ -24,6 +37,9 @@ const TimeZoneContext = createContext<string | null>(null)
 // Календар дає застосунок: чи стоїть його бібліотека, платформа до натиску не
 // знає.
 const CalendarContext = createContext<CalendarSource | undefined>(undefined)
+
+// Код форм дає застосунок згенерованою реєстрацією: каталог несе лише ознаку.
+const FormsContext = createContext<ObjectForms | undefined>(undefined)
 
 // Назва застосунку — окремо з тієї ж причини.
 const ApplicationContext = createContext<ClientCatalog["application"] | null>(
@@ -42,6 +58,11 @@ export function CatalogProvider(props: {
    * dates and have no calendar button.
    */
   calendar?: CalendarSource | undefined
+  /**
+   * The lazy imports of the object form code: `objectForms` of the generated
+   * `object-forms.ts`. `simetraApp` checks them against the catalog.
+   */
+  forms?: ObjectForms | undefined
   children?: ReactNode
 }) {
   const index = useMemo(
@@ -52,6 +73,15 @@ export function CatalogProvider(props: {
         props.catalog.registers,
         props.catalog.interface
       ),
+    [props.catalog]
+  )
+  const reports = useMemo(
+    () => ({
+      byName: new Map(
+        props.catalog.reports?.map((one) => [reportName(one), one])
+      ),
+      collator: filterCollator(props.catalog.sortLanguage),
+    }),
     [props.catalog]
   )
   return createElement(
@@ -66,7 +96,15 @@ export function CatalogProvider(props: {
         createElement(
           CalendarContext.Provider,
           { value: props.calendar },
-          props.children
+          createElement(
+            FormsContext.Provider,
+            { value: props.forms },
+            createElement(
+              ReportsContext.Provider,
+              { value: reports },
+              props.children
+            )
+          )
         )
       )
     )
@@ -93,6 +131,11 @@ export function PageTitle(props: { children?: string }) {
     props.children ? `${props.children} — ${name}` : name
   )
 }
+
+/** The loader of the form code of `object` (`"<Kind>.<Name>"`); не публічний API. */
+export const useObjectFormLoader = (
+  object: string
+): ObjectForms[string] | undefined => useContext(FormsContext)?.[object]
 
 /** What loads the calendar of the date fields; не публічний API. */
 export const useCalendarSource = (): CalendarSource | undefined =>
@@ -133,4 +176,22 @@ export function useCatalogEntry(object: string): CatalogEntry {
     throw new TypeError(`useCatalogEntry: unknown object ${object}`)
   }
   return entry
+}
+
+/** Оголошення звіту `"Report.<name>"`; не публічний API. */
+export function useCatalogReport(report: string): {
+  entry: CatalogEntryReport
+  collator: FilterCollator
+} {
+  const reports = useContext(ReportsContext)
+  const entry = reports?.byName.get(report)
+  if (reports === null || entry === undefined) {
+    throw new TypeError(
+      `ReportHost: the client catalog has no report "${report}"${reports === null ? ", because no CatalogProvider stands above it" : ""}. ` +
+        'ReportHost takes the logical name "Report.<name>" of a report of the metadata. ' +
+        "Name an existing report, or declare this one and regenerate the client catalog. " +
+        "(ui.report-unknown)"
+    )
+  }
+  return { entry, collator: reports.collator }
 }

@@ -196,9 +196,9 @@ offending field (for example `target.kind`); nothing is written.
   location are identical in both.
 - Start from the first error: one root cause often produces several follow-ups.
 - Artifacts (`snapshot.json`, `desired-state.sql`, `entities.d.ts`,
-  `interface-names.d.ts`, `runtime-catalog.json`, `client-catalog.json`) are
-  written only with `compile --out <dir>`, and `--out` takes one metadata
-  directory per run.
+  `interface-names.d.ts`, `object-forms.ts`, `runtime-catalog.json`,
+  `client-catalog.json`) are written only with `compile --out <dir>`, and
+  `--out` takes one metadata directory per run.
 
 ## Mutations are checked, never raw
 
@@ -296,7 +296,7 @@ firing on a content change only. Never maintain them (`moddatetime`) or list
 them in `whenChanged`. A `beforeWrite` handler never assigns `NEW.updated_at`
 or `NEW.version`, never a column of a transition (`posted`, `posted_at`,
 `posted_by_id`, `deletion_mark`, `published`: only its action writes it) and never replaces the row (`NEW := …`, `SELECT … INTO NEW`):
-it returns `NEW`, or `NULL` to skip the write, never `OLD` or a copy of the row.
+it returns `NEW`, or `NULL` to skip the write, never `OLD` or a copy of the row. On a Document it may see `NEW.date` empty (a platform trigger gives the time, in no guaranteed order): read the moment in `onWrite`.
 On an independent information register it assigns only resources and attributes,
 never the scope, a dimension or the period
 (`subscription.handler-assigns-record-key`). The scope of a row and movements of a
@@ -329,6 +329,7 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
 Whether a screen offers an action — `useCan` and its answers (`allowed`, `denied`, `awaiting-snapshot`,
 `server-decides`): `references/people-and-rights.md` § "Rights in the client: `useCan`".
 Your own form instead of the standard card, with lines: `references/own-form.md`. Totals of an accumulation register for a period (`Report`): `references/reports.md`.
+Dependent values while a person edits (`presentation.changeHandler`, `<Name>.form.ts`): `references/form-code.md`.
 
 ```json simetra:add
 {

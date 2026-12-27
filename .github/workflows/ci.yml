@@ -225,10 +225,28 @@ jobs:
   test:
     needs: changes
     if: needs.changes.outputs.full != 'false' # agent-kit: docs-only
-    name: Unit tests
+    name: Unit tests (${{ matrix.name }})
     runs-on: ubuntu-latest
-    # Модельні тести T4 мають бюджети 300/600 с, прогін іде 15–18 хв: межа із запасом
+    # Модельні тести T4 мають бюджети 300/600 с: межа частини — із запасом
     timeout-minutes: 30
+    strategy:
+      # Червона частина не скасовує решту: видно всі падіння одного прогону
+      fail-fast: false
+      matrix:
+        include:
+          # Одним прогоном `simetra` на повільному раннері впирається в межу job.
+          # Нова кількість шардів — одразу в усіх рядках: пропущений шард не
+          # запустить своїх файлів, а CI лишиться зеленим
+          - name: simetra 1/3
+            run: pnpm --filter simetra test --shard=1/3
+          - name: simetra 2/3
+            run: pnpm --filter simetra test --shard=2/3
+          - name: simetra 3/3
+            run: pnpm --filter simetra test --shard=3/3
+          # Решта — винятком, а не переліком: новий пакет із тестами
+          # потрапляє сюди сам
+          - name: other packages
+            run: pnpm test --filter='!simetra'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Версію pnpm бере з поля packageManager у package.json
@@ -240,7 +258,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Test
-        run: pnpm test
+        run: ${{ matrix.run }}
 
   # DB-тести (проєкт db) йдуть проти стека postgres: Postgres, Garage (Centrifugo
   # у стеку немає: стенди доставки й demo беруть власний контейнер).

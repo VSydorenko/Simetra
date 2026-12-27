@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { standardElementId } from "simetra/model"
 import { NavigationProvider } from "simetra/ui"
-import { en } from "simetra/ui/model"
+import { defineObjectForm, en, objectFormChange } from "simetra/ui/model"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import {
@@ -52,7 +52,7 @@ import {
 } from "../../ui/settings/__tests__/documents.support"
 import { simetraApp } from "../app"
 import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
-import { browserHistory, harness, memoryRouter, route } from "./support"
+import { browserHistory, formOf, harness, memoryRouter, route } from "./support"
 
 const flush = () => act(async () => void (await settle()))
 const task = { kind: "Catalog", name: "Task" } as const
@@ -297,6 +297,54 @@ describe("entityCardRoute", () => {
       "error"
     )
   })
+
+  const offline = () => Promise.reject(new Error("offline"))
+  it.each<[string, () => Promise<void>, boolean, string]>([
+    ["card, loaded", () => Promise.resolve(), true, `/tasks/${key(1)}`],
+    ["card, not loaded", offline, false, `/tasks/${key(1)}`],
+    ["new record, loaded", () => Promise.resolve(), true, "/tasks/new"],
+    ["new record, not loaded", offline, false, "/tasks/new"],
+  ])(
+    "waits for the form code with the data: %s",
+    async (_, arrived, isLoaded, initial) => {
+      const load = vi.fn(async () => {
+        // Довше за дані: маршрут, що не чекає, віддав би сторінку раніше.
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        await arrived()
+        return { default: defineObjectForm({ change() {} }) }
+      })
+      const { app, holder } = harness({
+        forms: { [TASK]: load },
+        interface: {
+          objects: [
+            {
+              ...{ id: taskEntry.id, icon: "book", commands: [] },
+              ...{ form: formOf(taskEntry), changeHandler: true },
+              elements: { attributes: [], relatedLists: [] },
+            },
+          ],
+          components: [],
+          subsystems: [],
+        },
+      })
+      const { router } = memoryRouter({
+        app,
+        data: holder,
+        initial,
+        routes: (root) => [
+          route(root, "/tasks/new", entityNewRoute(app.object(task))),
+          route(root, "/tasks/$id", entityCardRoute(app.object(task))),
+        ],
+      })
+      await router.load()
+      expect(load).toHaveBeenCalledOnce()
+      expect(objectFormChange(load) !== undefined).toBe(isLoaded)
+      // Без коду форми картка працює: сторінку збій не валить.
+      expect(router.state.matches.map((match) => match.status)).not.toContain(
+        "error"
+      )
+    }
+  )
 
   it("carries the staticData the adapter looks up; openCard finds it", async () => {
     const { app, holder } = harness()
@@ -1745,5 +1793,105 @@ describe("entityNewRoute", () => {
     vi.spyOn(console, "error").mockReturnValue()
     const { container } = await opened(true, false)
     expect(container.textContent).toContain("shell.card-route-missing")
+  })
+})
+
+describe("entityNewRoute: день нового документа", () => {
+  const dated = OBJECTS.map((entry) =>
+    entry.id === taskEntry.id
+      ? {
+          ...entry,
+          attributes: [
+            ...entry.attributes,
+            catalogEntryAttribute({
+              name: "date",
+              column: "date",
+              type: "DateTime",
+              required: false,
+              notNull: true,
+              autotime: true,
+            }),
+          ],
+        }
+      : entry
+  )
+
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }))
+  afterEach(() => void vi.useRealTimers())
+
+  function opened(initial: string, timezone?: string) {
+    const { app, holder } = harness({
+      create: true,
+      objects: dated,
+      ...(timezone === undefined ? {} : { timezone }),
+    })
+    const entity = app.object(task)
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      selectedScope: { org: S },
+      initial,
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(entity)),
+        route(root, "/tasks/new", entityNewRoute(entity)),
+      ],
+    })
+    const go = async (to: string) => {
+      await act(async () => void (await router.navigate({ to })))
+      await flush()
+    }
+    return { router, element, go }
+  }
+  const date = (container: HTMLElement) =>
+    container.querySelector<HTMLInputElement>('input[data-field="date"]')!
+
+  it("перший кадр показує день loader, хоч північ уже минула", async () => {
+    // Пояс проєкту тестового каталогу — UTC.
+    vi.setSystemTime("2026-12-31T23:59:59.900Z")
+    const { router, element, go } = opened("/tasks/new")
+    await router.load()
+    vi.setSystemTime("2027-01-01T00:00:00.100Z")
+    const { container } = render(element)
+    await flush()
+    expect(date(container).value).toBe("2026-12-31")
+    // Обов'язковості в нового немає, а під полем — що буде з часом.
+    const slot = date(container).closest("[data-field-slot]")!
+    expect(slot.querySelector("[data-required]")).toBeNull()
+    expect(slot.textContent).toContain(en["value.timeAutomatic"])
+    // Незаймана форма йде без питання.
+    await go("/tasks")
+    expect(router.state.location.pathname).toBe("/tasks")
+  })
+
+  it("день — поясу проєкту, а не UTC", async () => {
+    // У Києві вже наступний день.
+    vi.setSystemTime("2026-12-31T22:30:00Z")
+    const { router, element } = opened("/tasks/new", "Europe/Kyiv")
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    expect(date(container).value).toBe("2027-01-01")
+  })
+
+  it.each<[string, boolean]>([
+    ["повторний вхід", false],
+    ["перехід після preload", true],
+  ])("%s читає день наново", async (_, preload) => {
+    vi.setSystemTime("2026-12-30T12:00:00Z")
+    const { router, element, go } = opened("/tasks")
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    await go("/tasks/new")
+    expect(date(container).value).toBe("2026-12-30")
+    await go("/tasks")
+    if (preload) {
+      vi.setSystemTime("2026-12-30T23:59:59Z")
+      await router.preloadRoute({ to: "/tasks/new" })
+    }
+    // Preload щойно був: роутер за замовчуванням вважав би його свіжим.
+    vi.setSystemTime(preload ? "2026-12-31T00:00:05Z" : "2027-01-02T12:00:00Z")
+    await go("/tasks/new")
+    expect(date(container).value).toBe(preload ? "2026-12-31" : "2027-01-02")
   })
 })

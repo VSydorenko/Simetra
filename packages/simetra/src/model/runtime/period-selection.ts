@@ -4,7 +4,7 @@
  * розходяться хіба що в «зараз».
  */
 import { z } from "zod"
-import { momentToZonedTime } from "./zoned-time"
+import { dayInZone } from "./zoned-time"
 
 /** Periods that have a name; their dates follow from the current moment. */
 export const NAMED_PERIODS = [
@@ -61,10 +61,11 @@ export function periodDates(
   now: string
 ): PeriodDates {
   if (!("named" in period)) return period
-  const [year, month, day] = momentToZonedTime(now, zone)
-    .local.slice(0, 10)
-    .split("-")
-    .map(Number) as [number, number, number]
+  const [year, month, day] = dayInZone(now, zone).split("-").map(Number) as [
+    number,
+    number,
+    number,
+  ]
   const days = (first: number, count: number): PeriodDates => ({
     from: calendarDate(year, month - 1, first),
     to: calendarDate(year, month - 1, first + count - 1),

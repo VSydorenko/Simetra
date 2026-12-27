@@ -24,6 +24,7 @@ import {
   waitForLock,
   withSessionOptions,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 import { attempt, refusalOf } from "./numbering.support"
 
 /**
@@ -304,11 +305,11 @@ afterAll(async () => {
   await admin.connect()
   try {
     // База спершу: роль, що володіє нею, разом із базою не зникне
-    for (const sql of [
-      `DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`,
-      `DROP ROLE IF EXISTS ${quoteIdent(owner)}`,
+    for (const step of [
+      () => dropTestDatabase(admin, database),
+      () => admin.query(`DROP ROLE IF EXISTS ${quoteIdent(owner)}`),
     ])
-      await admin.query(sql).catch((e: unknown) => failures.push(e))
+      await step().catch((e: unknown) => failures.push(e))
   } finally {
     await admin.end()
   }

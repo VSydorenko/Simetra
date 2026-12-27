@@ -29,6 +29,9 @@ import {
   type ObjectTable,
   filterOperatorAllowed,
   sortLanguageOf,
+  recorderMomentColumn,
+  standardElementId,
+  standardLogicalName,
 } from "simetra/model"
 import {
   isSignalObject,
@@ -46,6 +49,7 @@ import type { CompiledModel, SourceObject } from "./compile"
 import { referenceResolver } from "./catalog-command/contracts"
 import {
   tableRights,
+  type PeriodPart,
   type VirtualTableColumn,
   type VirtualTableContract,
 } from "./contracts"
@@ -80,7 +84,7 @@ import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
 import { resolveSearch } from "./search-fields"
-import { findStandardColumn } from "./standard-column"
+import { findStandardColumn, numberingDateColumnOf } from "./standard-column"
 
 /** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
 function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
@@ -307,6 +311,7 @@ const REGISTER_PARAMETERS: Readonly<
   p_inclusive: "inclusive",
   p_from: "from",
   p_to: "to",
+  p_periodicity: "periodicity",
 }
 
 /**
@@ -428,6 +433,53 @@ function registersOf(
         attribute: must(described[index], `${object.name} attribute`),
       }
     }
+    // Колонки періоду схожі на поля рухів, але не є ними: `period` — дата, а не
+    // момент, а пара й момент порожні в кожній періодичності, крім реєстратора,
+    // тож опис рухів із `notNull` тут був би хибним.
+    const periodPart = (
+      column: VirtualTableColumn,
+      part: PeriodPart
+    ): RuntimeAttribute[] => {
+      switch (part) {
+        case "period": {
+          const { attribute } = fieldOf((f) => f.columns.includes(column.name))
+          return [
+            {
+              ...attribute,
+              type: "Date",
+              pgType: column.type,
+              castType: castTypeOf(column.type),
+            },
+          ]
+        }
+        case "recorderType": {
+          const { attribute } = fieldOf((f) => f.columns.includes(column.name))
+          const pair = { ...attribute }
+          delete pair.notNull
+          return [pair]
+        }
+        case "recorderId":
+          // Пара — один реквізит, його дала колонка мітки.
+          return []
+        case "recorderMoment": {
+          const moment = recorderMomentColumn()
+          return [
+            {
+              id: standardElementId(object.id, moment),
+              name: standardLogicalName(moment, style),
+              ...present("title", moment.title),
+              column: column.name,
+              pgType: column.type,
+              castType: castTypeOf(column.type),
+              type: "DateTime",
+              required: false,
+              insert: false,
+              update: false,
+            },
+          ]
+        }
+      }
+    }
     const virtualTables = contract.virtualTables.map((vt) => {
       // Поле — один опис: пара (`<x>_type` + `<x>_id`) — дві колонки
       // результату, але один реквізит, тож друга колонка поля пропускається.
@@ -435,6 +487,7 @@ function registersOf(
       // (`<ресурс>_<міра>` у `balanceAndTurnovers`), тож міри не зливаються.
       const seen = new Set<EntityField>()
       const columns = vt.columns.flatMap((c): RuntimeAttribute[] => {
+        if (c.part !== undefined) return periodPart(c, c.part)
         if (c.source === undefined) {
           const { field, attribute } = fieldOf((f) =>
             f.columns.includes(c.name)
@@ -450,8 +503,7 @@ function registersOf(
           {
             ...attribute,
             name:
-              vt.kind === "balanceAndTurnovers" &&
-              c.source.measure !== "turnover"
+              c.source.ownName === true
                 ? measureLogicalName(field.name, c.source.measure, style)
                 : attribute.name,
             column: c.name,
@@ -760,6 +812,7 @@ function runtimeObject(
         numbered: facts.model.contracts.numbering.find(
           (n) => n.objectId === object.id && n.autonumber
         )?.column,
+        timed: numberingDateColumnOf(object, table)?.name,
       },
       // Мітки стандартних реквізитів — з проєкції подання, не з файлу вдруге.
       overrides: block?.standardAttributes,
@@ -862,7 +915,7 @@ function runtimeObject(
                 .filter((r) => r.sectionId === source.id)
                 .flatMap((r) => r.columns.flatMap((c) => c.columns))
             ),
-            hints: { numbered: undefined },
+            hints: { numbered: undefined, timed: undefined },
             overrides: block?.sections?.find((b) => b.sectionId === source.id)
               ?.standardAttributes,
           },
@@ -1286,9 +1339,12 @@ function attributes(
     /**
      * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
      * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
-     * система.
+     * система, `timed` — колонка дати, якій система дає час.
      */
-    hints?: { readonly numbered: string | undefined }
+    hints?: {
+      readonly numbered: string | undefined
+      readonly timed: string | undefined
+    }
     /** Перевизначення міток стандартних реквізитів за канонічним іменем. */
     overrides?: PresentationBlock["standardAttributes"]
   },
@@ -1370,6 +1426,8 @@ function attributes(
         ? refOf(table, column.name, value?.crossScope, facts)
         : undefined
     const choice = choiceConditions(field.element?.choice, row)
+    const autotime =
+      keys.hints?.timed !== undefined && field.columns[0] === keys.hints.timed
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
@@ -1380,9 +1438,14 @@ function attributes(
       type: standardRef && ref !== undefined ? "Ref" : (value?.type ?? "Raw"),
       ...(value?.array === true ? { array: true as const } : {}),
       // Обов'язковість — лише для того, що команда сама вставляє: решту
-      // заповнює база чи платформа.
+      // заповнює база чи платформа. Дату документа — теж база: колонка без
+      // типового значення, але порожню заповнює тригер моменту.
       required:
-        insert && field.notNull && !field.hasDefault && !field.generated,
+        insert &&
+        field.notNull &&
+        !field.hasDefault &&
+        !field.generated &&
+        !autotime,
       ...(field.notNull ? { notNull: true as const } : {}),
       ...(field.columns.some((c) => keys.requiredOnPost.has(c))
         ? { requiredOnPost: true as const }
@@ -1400,6 +1463,7 @@ function attributes(
             ...(field.columns[0] === keys.hints.numbered
               ? { autonumber: true as const }
               : {}),
+            ...(autotime ? { autotime: true as const } : {}),
           }),
       ...present("total", field.element?.total),
       ...(value?.type === "String" && value.length !== undefined

@@ -13,7 +13,7 @@ the workspace one.
 
 ```bash
 pnpm install
-pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs, interface code names, entity types)
+pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs, interface code names, entity types, object form imports)
 pnpm db:setup     # prepare the development database (see below)
 pnpm build
 ```
@@ -143,9 +143,10 @@ global role of your own first.
 ## Try the warehouse sample
 
 The sample is the `Product` catalog, the documents `GoodsReceipt` and
-`GoodsIssue` with lines, and the balance register `Stock`. `pnpm seed` adds a few
-products and two contracts for every client, and no stock: stock comes only from
-a posted receipt. A goods issue has a `contract` field with
+`GoodsIssue` with lines, the balance register `Stock` and the turnover register
+`Sales`, and a report over each register. `pnpm seed` adds a few products and
+two contracts for every client, and no stock: stock comes only from a posted
+receipt. A goods issue has a `contract` field with
 `"choice": { "owner": "client" }`: once a client is chosen, the field offers only
 that client's contracts.
 
@@ -154,13 +155,22 @@ that client's contracts.
 3. Press "Save and post". The card then says "Posted"; "Undo posting" takes the
    movements back. "Save" keeps the document without posting it.
 4. Create and post a goods issue the same way. Ask for more than there is: the
-   card names the product, the resource and the register that fall short.
+   card names the product, the resource and the register that fall short. A
+   line of an issue also has a price, which posting requires. The amounts
+   fill in when you leave the quantity or the price.
 
 Posting writes the movements that `posting.movements` of the document declares.
 The modules next to the documents (`GoodsReceipt.module.ts`, `GoodsIssue.module.ts`)
 then read the balance and refuse with
 `command.rejected`, `reason` `stock-shortage` and the product in `shortage`, when
 an issue takes more than there is or an undone receipt is already issued.
+
+The amounts of a goods issue have one formula, `goods-issue-amounts.ts` next to
+the document, used in two places. `beforeWrite` in `GoodsIssue.module.ts` counts
+the amounts on every write of the lines and ignores the ones it was sent.
+`GoodsIssue.form.ts`, declared by `presentation.changeHandler`, is the form code
+that counts them from the entered values. The formula goes to the browser, so
+keep server imports out of both files.
 
 ## Refuse a write from a `beforeWrite` hook
 

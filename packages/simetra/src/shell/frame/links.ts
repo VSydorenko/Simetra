@@ -5,7 +5,7 @@ import {
   type ComponentProps,
   type ReactElement,
 } from "react"
-import type { Section, SectionObject } from "./hooks"
+import type { Section, SectionObject, SectionReport } from "./hooks"
 
 /*
  * Посилання роутера, але активність каже рамка: `Link` ставить
@@ -28,13 +28,14 @@ const RouterAnchor = createLink(Anchor)
 export function FrameLink(
   props: ComponentProps<typeof Anchor> & {
     to: string
+    search?: object | undefined
     [data: `data-${string}`]: string | undefined
   }
 ) {
   return createElement(RouterAnchor, props as never)
 }
 
-function SectionItem({ item }: { item: SectionObject }) {
+function SectionItem({ item }: { item: SectionObject | SectionReport }) {
   return createElement(
     "li",
     null,
@@ -42,6 +43,7 @@ function SectionItem({ item }: { item: SectionObject }) {
       FrameLink,
       {
         to: item.to,
+        search: item.type === "report" ? item.search : undefined,
         className: "simetra-frame-item",
         current: item.current,
         "data-object": item.object,
@@ -63,9 +65,9 @@ function Items(props: { id: string; items: Section["items"] }): ReactElement {
     },
     // Ключ — місце: той самий об'єкт може стояти в розділі двічі.
     props.items.map((item, place) =>
-      item.type === "object"
-        ? createElement(SectionItem, { key: place, item })
-        : createElement(NestedSection, { key: place, section: item })
+      item.type === "subsystem"
+        ? createElement(NestedSection, { key: place, section: item })
+        : createElement(SectionItem, { key: place, item })
     )
   )
 }

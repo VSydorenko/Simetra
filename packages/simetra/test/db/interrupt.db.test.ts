@@ -21,6 +21,7 @@ import {
   testDatabaseUrl,
   testSuperuserUrl,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 import { nodeExec, runBucketName, runContainers } from "./external"
 import { s3Of } from "./s3"
 import { stopRunBackends, sweepRun } from "./sweep"
@@ -403,11 +404,7 @@ async function createDatabase(name: string): Promise<void> {
 }
 
 async function dropDatabase(name: string): Promise<void> {
-  await asSuperuser((client) =>
-    client.query(
-      `DROP DATABASE IF EXISTS ${client.escapeIdentifier(name)} WITH (FORCE)`
-    )
-  )
+  await asSuperuser((client) => dropTestDatabase(client, name))
 }
 
 async function asSuperuser(

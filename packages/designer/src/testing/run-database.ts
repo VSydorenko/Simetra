@@ -30,6 +30,7 @@ import {
 } from "simetra/schema"
 import { readMetadataDir } from "../io/metadata-dir"
 import { createApplyDatabase, createPgDeltaEngine } from "../schema-engine"
+import { dropBusyDatabase } from "../schema-engine/pg-delta/template-shadow"
 import { type TestingAuthFactory, withAuthContext } from "./auth-pool"
 import {
   assertDevelopmentDatabase,
@@ -222,7 +223,7 @@ async function dropDatabase(admin: pg.Client, name: string): Promise<void> {
     await admin.query(
       `ALTER DATABASE ${quoteIdent(name)} WITH IS_TEMPLATE false`
     )
-  await admin.query(`DROP DATABASE IF EXISTS ${quoteIdent(name)} WITH (FORCE)`)
+  await dropBusyDatabase(admin, name)
 }
 
 /**

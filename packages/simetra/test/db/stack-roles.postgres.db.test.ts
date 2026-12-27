@@ -2,6 +2,7 @@ import pg from "pg"
 import { PROVIDER_EVENT_SOURCES, PROVIDER_OWNER_ROLES } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { testDatabaseName, testSuperuserUrl } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 
 // DB-тест, бо стан бази `simetra` — результат `db:pg:start` (roles, пароли,
 // міграція Better Auth), який видно лише в каталозі живого Postgres
@@ -111,11 +112,9 @@ describe("database simetra of the postgres stack", () => {
     } catch (error) {
       failures.push(error)
     } finally {
-      await admin
-        .query(
-          `drop database if exists ${admin.escapeIdentifier(copy)} with (force)`
-        )
-        .catch((e: unknown) => failures.push(e))
+      await dropTestDatabase(admin, copy).catch((e: unknown) =>
+        failures.push(e)
+      )
       await admin.end().catch((e: unknown) => failures.push(e))
     }
     if (failures.length > 0) throw failures[0]

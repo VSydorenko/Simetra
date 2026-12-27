@@ -1,6 +1,7 @@
 export {
   simetraApp,
   type EntityDescriptor,
+  type ReportDescriptor,
   type SimetraApp,
   type SimetraAppOptions,
 } from "./app"
@@ -9,6 +10,7 @@ export {
   entityCardRoute,
   entityListRoute,
   entityNewRoute,
+  reportRoute,
   type EntityListRouteOptions,
 } from "./routes"
 export { routerNavigation } from "./navigation"
@@ -19,6 +21,7 @@ export {
   type FrameNames,
   type FrameObject,
   type FrameOptions,
+  type FrameReport,
   type FrameSubsystem,
 } from "./frame/define"
 export {
@@ -27,6 +30,7 @@ export {
   type Place,
   type Section,
   type SectionObject,
+  type SectionReport,
 } from "./frame/hooks"
 export {
   FrameMenu,

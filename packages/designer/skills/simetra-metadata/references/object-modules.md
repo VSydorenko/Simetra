@@ -27,6 +27,15 @@ export const client = defineObjectModule<Catalogs.Client>({
 - `beforeWrite` (1C `ПередЗаписью`) runs before the core function and returns
   the draft `{ values?, tabularSections? }` the phase writes. It never adds
   `id` or `mark`; the runtime checks the returned draft again.
+- The draft of a document holds the date the command gave, not the moment of the
+  row: `draft.values.date` is absent when the caller omitted it, a day
+  `YYYY-MM-DD` when the caller gave no time, or a moment with an offset. The
+  database chooses the time later, on the write: a missing date of a new document
+  is now, a day is after the last document of that day. The hook may set `date`
+  to a moment or to a day, or remove it (on `update` the stored date then stays);
+  `null` and a day that does not exist are `command.invalid`. Handle all three
+  forms when you derive something from the date (`numberPrefix`); read the real
+  moment from `row.date` in `onWrite` or `posting`.
 - `onWrite` (1C `ПриЗаписи`) sees the written row in the same transaction.
   The row has the shape of a card read: the tabular sections that the phase
   wrote are under `row.tabularSections.<name>`, never at the top level;

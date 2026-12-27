@@ -17,6 +17,7 @@ import {
   eventSubscriptionSchema,
   COMMAND_SETTING,
   NUMBER_PREFIX_SETTING,
+  DOCUMENT_DAY_SETTING,
   numeratorSchema,
   PROTECTED_SESSION_SETTINGS,
   PROVIDER_API_ROLES,
@@ -921,6 +922,7 @@ describe("publicRead", () => {
     for (const setting of [
       COMMAND_SETTING,
       NUMBER_PREFIX_SETTING,
+      DOCUMENT_DAY_SETTING,
       SESSION_CLAIMS_SETTING,
     ]) {
       expect(

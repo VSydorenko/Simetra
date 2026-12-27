@@ -309,6 +309,7 @@ export async function createJournalRun(options: JournalRunOptions) {
   const core: CoreSession = createCore({
     subject: "u1",
     sortLanguage: "en-US",
+    timezone: "UTC",
     source: createCoreSource(
       () => fake.adapter,
       fake.index,

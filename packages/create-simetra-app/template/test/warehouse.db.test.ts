@@ -7,8 +7,9 @@ import {
   type TestUserRuntime,
 } from "@simetrajs/designer/testing"
 import { betterAuth } from "better-auth"
+import { runtimeCatalogSchema } from "simetra/model"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import runtimeCatalog from "../generated/runtime-catalog.json" with { type: "json" }
+import catalogJson from "../generated/runtime-catalog.json" with { type: "json" }
 import { authSchemaOptions } from "../scripts/auth-options.mjs"
 import { runSimetra } from "../scripts/run-process.mjs"
 import config from "../simetra.config"
@@ -21,9 +22,13 @@ import { asAdmin, openRunDatabase } from "./run-database"
 const RECEIPT = { kind: "Document", name: "GoodsReceipt" } as const
 const ISSUE = { kind: "Document", name: "GoodsIssue" } as const
 
+// Тип — зі схеми, а не з файлу: без демо каталог звітів не має, а тест лишається
+const runtimeCatalog = runtimeCatalogSchema.parse(catalogJson)
+
 let db: RunDatabase | undefined
 let testRuntime: TestRuntime | undefined
 let keeper: TestUserRuntime
+let keeperId: string
 
 const query = (sql: string, params: unknown[]) =>
   asAdmin(db!.name, async (client) => (await client.query(sql, params)).rows)
@@ -44,16 +49,25 @@ async function posted(
   object: typeof RECEIPT | typeof ISSUE,
   item: string,
   quantity: string,
-  id = randomUUID()
+  id = randomUUID(),
+  values: Record<string, unknown> = {}
 ): Promise<string> {
   await keeper.run([
     {
       action: "create",
       object,
       id,
-      values: { date: "2026-12-25T09:00:00Z" },
+      values: { date: "2026-12-25T09:00:00Z", ...values },
       tabularSections: {
-        lines: [{ ref: randomUUID(), product: item, quantity }],
+        lines: [
+          {
+            ref: randomUUID(),
+            product: item,
+            quantity,
+            // Ціна — лише у видатковій
+            ...(object === ISSUE ? { price: "10" } : {}),
+          },
+        ],
       },
     },
     { action: "post", object, id },
@@ -111,6 +125,7 @@ beforeAll(async () => {
     objectModules,
   })
   keeper = testRuntime.as({ id: user })
+  keeperId = user
 }, 240_000)
 
 afterAll(async () => {
@@ -178,5 +193,206 @@ describe("warehouse sample", () => {
       })
     ).rejects.toMatchObject(shortageOf(item))
     expect(await movementsOf(item)).toHaveLength(2)
+  }, 60_000)
+
+  describe("amounts of an issue", () => {
+    const amountsOf = async (id: string) => ({
+      document: (
+        await query("SELECT amount::text FROM app.goods_issue WHERE id = $1", [
+          id,
+        ])
+      )[0]?.amount,
+      lines: (
+        await query(
+          "SELECT amount::text FROM app.goods_issue_lines WHERE parent_id = $1 ORDER BY line_number",
+          [id]
+        )
+      ).map((line) => line.amount),
+    })
+    const line = (item: string, values: Record<string, string>) => ({
+      ...values,
+      ref: randomUUID(),
+      product: item,
+    })
+    const issue = (
+      lines: Record<string, string>[],
+      amount = "999",
+      id = randomUUID()
+    ) =>
+      keeper
+        .run({
+          action: "create",
+          object: ISSUE,
+          id,
+          values: { date: "2026-12-25T09:00:00Z", amount },
+          tabularSections: { lines },
+        })
+        .then(() => id)
+    const versionOf = async (id: string): Promise<number> =>
+      (
+        await query("SELECT version::int FROM app.goods_issue WHERE id = $1", [
+          id,
+        ])
+      )[0]!.version
+    const change = async (id: string, input: Record<string, unknown>) => {
+      await keeper.run({
+        action: "update",
+        object: ISSUE,
+        id,
+        expectedVersion: await versionOf(id),
+        ...input,
+      } as Parameters<typeof keeper.run>[0])
+    }
+
+    it("are counted by the server, whatever the client sends", async () => {
+      const item = await product()
+      const first = line(item, { quantity: "0.333", price: "1.50" })
+      const second = line(item, { quantity: "3", price: "10.50" })
+      const id = await issue([
+        { ...first, amount: "999" },
+        { ...second, amount: "999" },
+      ])
+      expect(await amountsOf(id)).toEqual({
+        document: "32.00",
+        lines: ["0.50", "31.50"],
+      })
+      await change(id, {
+        values: { amount: "1" },
+        tabularSections: {
+          lines: [{ ...second, quantity: "4", amount: "1" }],
+        },
+        deleteIds: { lines: [first.ref] },
+      })
+      expect(await amountsOf(id)).toEqual({
+        document: "42.00",
+        lines: ["42.00"],
+      })
+    }, 60_000)
+
+    it("stay as saved when only the header is written", async () => {
+      const item = await product()
+      const id = await issue([line(item, { quantity: "3", price: "10.50" })])
+      await change(id, { values: { amount: "1", comment: "kept" } })
+      await change(id, { values: { amount: "2" } })
+      expect(await amountsOf(id)).toEqual({
+        document: "31.50",
+        lines: ["31.50"],
+      })
+      expect(
+        await query("SELECT comment FROM app.goods_issue WHERE id = $1", [id])
+      ).toEqual([{ comment: "kept" }])
+    }, 60_000)
+
+    // Пропущений ключ рядка ядро лишає збереженим, `null` — очищує. Id рядка
+    // великими літерами — той самий рядок
+    it.each([
+      ["only a quantity", { quantity: "4" }, "42.00", "42.00"],
+      ["only a price", { price: "2" }, "6.00", "6.00"],
+      ["no factor", {}, "31.50", "31.50"],
+      ["a cleared price", { price: null }, null, "0.00"],
+    ])(
+      "follow the stored line when an update sends %s",
+      async (_name, sent, amount, total) => {
+        const saved = line(await product(), { quantity: "3", price: "10.50" })
+        const id = await issue([saved])
+        await change(id, {
+          tabularSections: {
+            lines: [{ ref: saved.ref.toUpperCase(), ...sent }],
+          },
+        })
+        expect(await amountsOf(id)).toEqual({
+          document: total,
+          lines: [amount],
+        })
+      },
+      60_000
+    )
+
+    // Обов'язкове документа судить проведення: чернетку без ціни зберегти можна
+    it("without a price the posting is refused and names the price", async () => {
+      const id = await issue([line(await product(), { quantity: "3" })])
+      await expect(
+        keeper.run({
+          action: "post",
+          object: ISSUE,
+          id,
+          expectedVersion: await versionOf(id),
+        })
+      ).rejects.toMatchObject({
+        error: { attributes: ["lines.price"], path: "lines.0.price" },
+      })
+    }, 60_000)
+  })
+
+  // Права тут теж під перевіркою: звіт формує роль складу, а не адміністратор
+  it("counts an issue without a client as a row of its own in the sales report, until it is undone", async () => {
+    const item = await product()
+    const client = randomUUID()
+    await query(
+      "INSERT INTO app.client (id, code, description, owner_id) VALUES ($1, $2, 'Buyer', $3)",
+      [client, client.slice(0, 8), keeperId]
+    )
+    await posted(RECEIPT, item, "5")
+    await posted(ISSUE, item, "3", undefined, { client })
+    const without = await posted(ISSUE, item, "2")
+
+    const report = runtimeCatalog.reports!.find(({ name }) => name === "Sales")!
+    const { id: variant, parts, measures } = report.variants[0]!
+    const productField = report.fields.find(({ name }) => name === "product")!
+    const sales = async () => {
+      const result = await testRuntime!.runtime.report(
+        { sub: keeperId, is_anonymous: false },
+        {
+          report: report.id,
+          settings: {
+            variant,
+            parts,
+            measures,
+            period: { from: "2026-12-25", to: "2026-12-25" },
+            // База спільна для тестів файла: лише власний товар
+            filters: [
+              { where: { attribute: productField.id, op: "eq", value: item } },
+            ],
+          },
+        }
+      )
+      return result.parts[0]!.rows.filter(({ level }) => level < 2)
+        .map(({ key, cells }) => {
+          const value = key[0]?.value
+          const group =
+            value === undefined
+              ? "total"
+              : // Недоступний клієнт теж несе `id`: назву роль має бачити
+                "id" in value
+                ? `${value.type} ${value.id}`
+                : value.type
+          return [group, cells[0]]
+        })
+        .sort()
+    }
+    expect(await sales()).toEqual(
+      [
+        ["total", { value: "5.000" }],
+        [`ref ${client}`, { value: "3.000" }],
+        ["empty", { value: "2.000" }],
+      ].sort()
+    )
+
+    const [saved] = await query(
+      "SELECT version::int FROM app.goods_issue WHERE id = $1",
+      [without]
+    )
+    await keeper.run({
+      action: "unpost",
+      object: ISSUE,
+      id: without,
+      expectedVersion: saved.version,
+    })
+    expect(await sales()).toEqual(
+      [
+        ["total", { value: "3.000" }],
+        [`ref ${client}`, { value: "3.000" }],
+      ].sort()
+    )
   }, 60_000)
 })

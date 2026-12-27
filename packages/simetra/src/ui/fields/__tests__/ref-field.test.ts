@@ -151,6 +151,8 @@ async function mount(options: Options = {}) {
   cleanups.push(() => runtime.dispose())
   const holder = createRuntimeHolder(runtime)
   const changes: unknown[] = []
+  /** Whether each change completed the edit, and every `onCommit`. */
+  const completed: (boolean | "commit")[] = []
   const frames: string[] = []
   const attribute = options.attribute ?? reference()
   const snapshot = () =>
@@ -184,8 +186,10 @@ async function mount(options: Options = {}) {
           value,
           rowScope,
           target: options.row,
-          onChange: (next, error) => {
+          onCommit: () => void completed.push("commit"),
+          onChange: (next, error, done) => {
             changes.push(next)
+            completed.push(done === true)
             setValue(next)
             setRefusal(error?.reason)
           },
@@ -222,6 +226,7 @@ async function mount(options: Options = {}) {
     fake,
     runtime,
     changes,
+    completed,
     frames,
     input,
     setRowScope: async (next: RowScope | undefined) => {
@@ -409,6 +414,7 @@ describe("RefField — choosing", () => {
     ).toBe("true")
     await click("Beta")
     expect(o.changes).toEqual([key(3)])
+    expect(o.completed).toEqual([true])
     expect(o.input.value).toBe("Beta")
   })
 
@@ -445,6 +451,8 @@ describe("RefField — choosing", () => {
     expect(o.input.value).toBe("Al")
     expect(refusal()).toBe("ref-not-chosen")
     expect(o.changes).toEqual([key(3)])
+    // Набране без вибору — відмова: завершувати нічого.
+    expect(o.completed).toEqual([false])
   })
 
   it.each<[string, (o: Mounted) => Promise<void> | void, string]>([
@@ -536,6 +544,7 @@ describe("RefField — choosing", () => {
     const o = await mount({ value: key(3), target: client(UNSCOPED) })
     await type(o, "")
     expect(o.changes).toEqual([null])
+    expect(o.completed).toEqual([true])
     expect(o.input.value).toBe("")
   })
 

@@ -232,6 +232,8 @@ async function opened(options: Options = {}) {
     useLeaving: () => false,
   }
   const { alone } = options
+  /** Whether each change of the field alone completed the edit. */
+  const completed: boolean[] = []
   const host: { set?: (next: Partial<AloneState>) => void } = {}
   function Alone() {
     const [state, setState] = useState<AloneState>({
@@ -244,8 +246,10 @@ async function opened(options: Options = {}) {
       "aria-labelledby": "client",
       attribute: reference("client", CLIENT_ID),
       record: { values: {} },
-      onChange: (next, error) =>
-        void alone!.push(error === undefined ? next : [next, error.reason]),
+      onChange: (next, error, done) => {
+        alone!.push(error === undefined ? next : [next, error.reason])
+        completed.push(done === true)
+      },
     })
   }
   render(
@@ -277,6 +281,7 @@ async function opened(options: Options = {}) {
   return {
     fake,
     newCard,
+    completed,
     /** The host gives the field alone another value or scope. */
     set: async (next: Partial<AloneState>) => {
       act(() => host.set!(next))
@@ -576,7 +581,7 @@ describe("вибір зі списку", () => {
 
   it("два натиски в одну мить дають одне значення", async () => {
     const changes: unknown[] = []
-    await opened({ alone: changes })
+    const o = await opened({ alone: changes })
     await open(only())
     await act_(PICK)
     const [one, two] = [row(11), row(12)]
@@ -586,6 +591,7 @@ describe("вибір зі списку", () => {
     })
     await flush()
     expect(changes).toEqual([key(12)])
+    expect(o.completed).toEqual([true])
   })
 
   it("збігів більше, ніж показано: поле з діями радить і список", async () => {

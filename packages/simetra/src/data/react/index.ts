@@ -19,6 +19,8 @@ export {
   type UseResultInput,
   type UseResultResult,
 } from "./use-result"
+export { useCloseReport, useReport, type UseReportResult } from "./use-report"
+export type { ReportSnapshot, ReportStatus } from "../store/report-store"
 export type { ResultRow } from "../store/result-view"
 export {
   useTargets,
@@ -29,6 +31,7 @@ export {
 } from "./use-targets"
 export { useMutation } from "./use-mutation"
 export { useWriter } from "./use-writer"
+export { useFormCodeLog } from "./use-form-code-log"
 export { useCan, useCanEach, type CanTarget } from "./use-can"
 export { useLiveUpdatesLost } from "./use-live-updates-lost"
 export type { CanAnswer, CanOptions } from "../store/rights"

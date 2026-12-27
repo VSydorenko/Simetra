@@ -150,7 +150,6 @@ export function movementRows(
   const type = movementColumn(register, "movementType")
   return rows.map(({ key, values, refs }) => ({
     key,
-    groups: [],
     cells: columns.map((column) => {
       const value = values[column.name]
       const named = column === type ? MOVEMENT_TYPES[String(value)] : undefined

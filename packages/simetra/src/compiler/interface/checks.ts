@@ -176,8 +176,13 @@ function subsystemDiagnostics(
     const object = model.objects.find((o) => o.id === target)
     if (object === undefined) return []
     const entry = entries.get(object.id)
-    // Без запису каталогу стандартних команд не вивести (як і вище).
-    if (entry === undefined && isStandardCommandId(object.id, item.command)) {
+    // Без запису каталогу стандартних команд не вивести (як і вище). Звіт
+    // запису не має ніколи й команд теж: його пункт судить перелік нижче.
+    if (
+      entry === undefined &&
+      KIND_REGISTRY[object.kind].presentation === true &&
+      isStandardCommandId(object.id, item.command)
+    ) {
       return []
     }
     const commands = objectCommands(object, entry, model.references)

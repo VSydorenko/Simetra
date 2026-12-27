@@ -48,16 +48,10 @@ export interface ResultColumn {
 
 export interface ResultTableRow {
   /**
-   * Its own for every row of a result, and the same for the same row of the next
-   * one: collapsing is remembered by it. A repeated key throws.
+   * Its own for every row, and the same for the same row of the next result. A
+   * repeated key throws.
    */
   readonly key: string
-  /**
-   * The chain of groups from the root: `groups[i]` stands in `groupColumns[i]`,
-   * and its length is the level of the row. Empty while there are group
-   * columns — the grand total.
-   */
-  readonly groups: readonly ResultCell[]
   /** `cells[i]` belongs to `columns[i]`. */
   readonly cells: readonly ResultCell[]
 }
@@ -67,8 +61,6 @@ export type ResultTableState =
   /** The rows are valid. Only here no rows mean «nothing found». */
   | { readonly type: "ready" }
   | { readonly type: "reading" }
-  /** The rows are old, and nobody reads new ones. */
-  | { readonly type: "previous" }
   | {
       readonly type: "failed"
       readonly message: string
@@ -89,25 +81,17 @@ export interface ResultPaging {
 export interface ResultTableProps {
   /** The accessible name of the table. */
   readonly label: string
-  /** Group columns, pinned at the start; `[]` — flat rows without levels. */
-  readonly groupColumns: readonly ResultColumn[]
   readonly columns: readonly ResultColumn[]
   /**
-   * In a narrow container a flat row has two lines instead of scrolling: the
+   * In a narrow container a row has two lines instead of scrolling: the
    * columns `lead` and `value` by their ids, the rest under them without titles.
    */
   readonly narrow?:
     { readonly lead: string; readonly value: string } | undefined
-  /** A tree laid flat: a parent before its children, the grand total first. */
   readonly rows: readonly ResultTableRow[]
   readonly state: ResultTableState
   /** Said when the rows are valid and there are none; «Nothing found» without it. */
   readonly emptyText?: string
-  /**
-   * How many levels of groups show at first; all without it. The grand total
-   * does not count: 1 shows the groups of the first level.
-   */
-  readonly openLevels?: number
   readonly paging?: ResultPaging
   /** The most visible height of the rows with the header, px; few rows take less. */
   readonly height: number

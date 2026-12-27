@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -13,6 +14,8 @@ import type { CalendarModule, CalendarSource } from "../calendar-source"
 import { useTimeZone } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
 import { AnchoredPopover } from "../primitives/anchored-popover"
+import { Button } from "../primitives/button"
+import { TextInput } from "../primitives/input"
 
 export interface DateCalendarProps {
   source: CalendarSource
@@ -23,6 +26,20 @@ export interface DateCalendarProps {
   /** The typed text: a change means the person has gone on typing. */
   typed: string
   disabled: boolean
+  /**
+   * The field has a time of day: the popup enters it too and stays open after a
+   * day, until «Done», `Esc` or a press outside.
+   */
+  time?:
+    | {
+        /** The clock of the typed text: the popup opens with it. */
+        readonly value: string
+        /** `false` — the text is no clock and is not taken. */
+        onChange(this: void, clock: string): boolean
+        /** The popup closes. */
+        onClose(this: void): void
+      }
+    | undefined
   onPick(this: void, day: string): void
   /** The input itself: the button stands in it. */
   children: ReactNode
@@ -35,7 +52,8 @@ export interface DateCalendarProps {
  * is one stop.
  */
 export function DateCalendar(props: DateCalendarProps): ReactElement {
-  const { source, input, value, typed, disabled, onPick, children } = props
+  const { source, input, value, typed, disabled, time, onPick, children } =
+    props
   const { message } = useTexts()
   const { locale } = useTextOptions()
   const timezone = useTimeZone()
@@ -43,6 +61,8 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
   const [state, setState] = useState<"closed" | "loading" | "failed" | "open">(
     "closed"
   )
+  /** Набране у вікні: поле тримає той самий час уже в записі з двокрапкою. */
+  const [clock, setClock] = useState("")
   /** Останній натиск, який ще чекає свого календаря. */
   const wanted = useRef<object>(undefined)
   const cancel = () => {
@@ -51,10 +71,15 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
   }
   const box = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
+  const close = () => {
+    setState("closed")
+    time?.onClose()
+  }
   const open = () => {
     if (state === "loading" || disabled) return
     // Другий натиск кнопки закриває те, що відкрив перший.
-    if (state === "open") return setState("closed")
+    if (state === "open") return close()
+    setClock(time?.value ?? "")
     if (module !== undefined) return setState("open")
     const press = {}
     wanted.current = press
@@ -151,19 +176,59 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
           label: message("calendar.label"),
           anchor: input,
           opener: button,
-          onClose: () => setState("closed"),
-          children: createElement(module.Calendar, {
-            value,
-            locale,
-            timezone,
-            label: message("calendar.label"),
-            previous: message("calendar.previous"),
-            next: message("calendar.next"),
-            onPick: (day) => {
-              setState("closed")
-              onPick(day)
-            },
-          }),
+          onClose: close,
+          children: createElement(
+            Fragment,
+            null,
+            createElement(module.Calendar, {
+              value,
+              locale,
+              timezone,
+              label: message("calendar.label"),
+              previous: message("calendar.previous"),
+              next: message("calendar.next"),
+              onPick: (day) => {
+                if (time === undefined) setState("closed")
+                onPick(day)
+              },
+            }),
+            time === undefined
+              ? null
+              : createElement(
+                  "div",
+                  {
+                    className: "simetra-date__time",
+                    // Портал передає подію предкам поля: їхні клавіші тут не
+                    // діють. `Esc` лишається вікну, сполучення — картці.
+                    onKeyDown: (event: ReactKeyboardEvent) => {
+                      if (event.key === "Escape" || event.key === "Tab") return
+                      if (event.ctrlKey || event.metaKey) return
+                      event.stopPropagation()
+                    },
+                  },
+                  createElement(TextInput, {
+                    type: "text",
+                    inputMode: "numeric",
+                    autoComplete: "off",
+                    "aria-label": message("calendar.time"),
+                    placeholder: message("value.clockHint"),
+                    value: clock,
+                    onChange: ({ target }) => {
+                      if (time.onChange(target.value)) setClock(target.value)
+                    },
+                    onKeyDown: (event) => {
+                      if (event.key !== "Enter") return
+                      event.preventDefault()
+                      close()
+                    },
+                  }),
+                  createElement(
+                    Button,
+                    { variant: "primary", onClick: close },
+                    message("calendar.done")
+                  )
+                )
+          ),
         })
       : null
   )

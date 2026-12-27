@@ -10,6 +10,7 @@ import {
   testRoleName,
   testSuperuserUrl,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 
 /**
  * Пароль ролей входу, яким `setTestPasswords` їх забезпечує. Лише для
@@ -127,9 +128,9 @@ export async function dropTaggedCluster(
 ): Promise<void> {
   const patterns = runObjectPatterns(runTag())
   const errors: unknown[] = []
-  const step = async (client: pg.Client, sql: string): Promise<void> => {
+  const attempt = async (action: Promise<unknown>): Promise<void> => {
     try {
-      await client.query(sql)
+      await action
     } catch (error) {
       errors.push(error)
     }
@@ -144,29 +145,21 @@ export async function dropTaggedCluster(
       if (!patterns.roles.test(name))
         throw new Error(`Refusing to drop the role "${name}": not tagged`)
     for (const name of extraDatabases)
-      await step(
-        client,
-        `drop database if exists ${quoteIdent(name)} with (force)`
-      )
+      await attempt(dropTestDatabase(client, name))
     const template = await client.query(
       "select 1 from pg_database where datname = $1",
       [set.template]
     )
     if (template.rowCount !== 0)
-      await step(
-        client,
-        `alter database ${quoteIdent(set.template)} is_template false`
+      await attempt(
+        client.query(
+          `alter database ${quoteIdent(set.template)} is_template false`
+        )
       )
-    await step(
-      client,
-      `drop database if exists ${quoteIdent(set.template)} with (force)`
-    )
-    await step(
-      client,
-      `drop database if exists ${quoteIdent(set.database)} with (force)`
-    )
+    await attempt(dropTestDatabase(client, set.template))
+    await attempt(dropTestDatabase(client, set.database))
     for (const name of roles)
-      await step(client, `drop role if exists ${quoteIdent(name)}`)
+      await attempt(client.query(`drop role if exists ${quoteIdent(name)}`))
   })
   if (errors.length > 0) throw errors[0]
 }

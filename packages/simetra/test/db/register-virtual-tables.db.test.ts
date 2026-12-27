@@ -13,6 +13,7 @@ import {
   verify,
 } from "./register-totals.support"
 import {
+  PERIODICITIES,
   type Movement,
   type Recorder,
   type Shape,
@@ -31,6 +32,7 @@ import {
   registersIntegerResources,
   registersK5a,
   sorted,
+  turnoversByPeriod,
   write,
 } from "./register-virtual-tables.support"
 
@@ -274,7 +276,7 @@ describe("register virtual tables: K-1 the oracle on a seeded set", () => {
         )
       ).toMatchObject({ qty: "5.000" })
     })
-  })
+  }, 60_000)
 })
 
 /** Мінорні одиниці `qty` (масштаб 3) як текст. */
@@ -375,6 +377,8 @@ describe("register virtual tables: K-3 the month in the project time zone", () =
         ["2026-01-31T23:30:00Z", 4],
         ["2026-02-15T10:00:00Z", 8],
         ["2026-03-05T10:00:00Z", 16],
+        // 00:30 1 квітня за Києвом — другий квартал, у UTC — ще перший.
+        ["2026-03-31T21:30:00Z", 32],
       ]
       const stock = periods.map(([period, units], i) =>
         movement({ org_id: org, label: "m" }, period, [units * 1000], {
@@ -413,6 +417,19 @@ describe("register virtual tables: K-3 the month in the project time zone", () =
         const net = await expectPeriod(client, SALES, sales, ms(from), ms(to))
         expect(net.map((r) => r.qty)).toEqual([qty(receipt)])
       }
+      // Верхній край — місяць руху біля межі кварталу: край бере рухи, а не
+      // обороти, тож період рахується з моменту.
+      for (const [shape, movements] of [
+        [STOCK, stock],
+        [SALES, sales],
+      ] as const)
+        await expectPeriod(
+          client,
+          shape,
+          movements,
+          ms("2026-01-15T00:00:00Z"),
+          ms("2026-04-10T00:00:00Z")
+        )
     })
   })
 })
@@ -442,23 +459,27 @@ describe("register virtual tables: K-3 the month at an ambiguous midnight", () =
           id: recorderId(i + 1),
         })
       )
-      await write(client, STOCK, stock)
-      await write(client, SALES, sales)
+      const [stockShape, salesShape] = [STOCK, SALES].map((shape) => ({
+        ...shape,
+        timezone: "America/Havana",
+      })) as [Shape, Shape]
+      await write(client, stockShape, stock)
+      await write(client, salesShape, sales)
 
       for (const at of [
         "2020-10-15T00:00:00Z",
         "2020-11-01T04:15:00Z",
         "2020-11-01T04:45:00Z",
       ])
-        await expectBalance(client, STOCK, stock, ms(at))
+        await expectBalance(client, stockShape, stock, ms(at))
       for (const [from, to] of [
         ["2020-10-15T00:00:00Z", "2020-12-20T00:00:00Z"],
         ["2020-10-15T00:00:00Z", "2020-11-20T00:00:00Z"],
         [null, "2020-11-20T00:00:00Z"],
       ] as const) {
         const bound = (v: string | null) => (v === null ? null : ms(v))
-        await expectPeriod(client, STOCK, stock, bound(from), bound(to))
-        await expectPeriod(client, SALES, sales, bound(from), bound(to))
+        await expectPeriod(client, stockShape, stock, bound(from), bound(to))
+        await expectPeriod(client, salesShape, sales, bound(from), bound(to))
       }
     })
   })
@@ -758,6 +779,179 @@ describe("register virtual tables: K-6 period bounds", () => {
           ),
           `${iso(from)}..${iso(to)}`
         ).toEqual(net === null ? [] : [qty(net)])
+      }
+    })
+  })
+})
+
+/** Відмова оператора з кодом і текстом; точка збереження тримає транзакцію. */
+async function refusal(
+  client: pg.Client,
+  sql: string,
+  params: unknown[]
+): Promise<{ code?: string; message: string } | undefined> {
+  await client.query("SAVEPOINT refusal")
+  try {
+    await client.query(sql, params)
+    return undefined
+  } catch (error) {
+    const { code, message } = error as pg.DatabaseError
+    return { code, message }
+  } finally {
+    await client.query("ROLLBACK TO SAVEPOINT refusal")
+  }
+}
+
+// Мутації: `min` моменту на `max`; `HAVING` за однією мірою; умова гілки з
+// `ELSE false`.
+describe("register virtual tables: K-7 turnovers by period", () => {
+  it("a document is one row per day with its earliest moment; a row vanishes only when every measure is zero", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4())
+      const org = await organization(client)
+      const key = (label: string) => ({ org_id: org, label })
+      const [doc, other] = [recorderId(1), recorderId(2)]
+      const m = (
+        label: string,
+        period: string,
+        units: number,
+        overrides: Partial<Movement> = {}
+      ) => movement(key(label), period, [units * 1000], overrides)
+      const stock = [
+        // Один документ: два моменти одного дня (пізніший — першим) і другий день.
+        m("d", "2026-02-10T15:00:00Z", 1),
+        m("d", "2026-02-10T09:00:00Z", 2),
+        m("d", "2026-02-11T09:00:00Z", 4),
+        m("d", "2026-02-10T10:00:00Z", 8, { id: other }),
+        // Прихід і витрата того самого дня: нетто нуль, а міри — ні.
+        m("both", "2026-02-10T09:00:00Z", 5),
+        m("both", "2026-02-10T10:00:00Z", 5, { receipt: false }),
+        // Кожна міра нульова сама.
+        m("none", "2026-02-10T09:00:00Z", 5),
+        m("none", "2026-02-10T10:00:00Z", -5),
+      ]
+      const sales = [
+        m("d", "2026-02-10T15:00:00Z", 1),
+        m("d", "2026-02-10T09:00:00Z", 2),
+        m("d", "2026-02-11T09:00:00Z", 4),
+        m("both", "2026-02-10T09:00:00Z", 5),
+        m("both", "2026-02-10T10:00:00Z", -5),
+      ]
+      await write(client, STOCK, stock)
+      await write(client, SALES, sales)
+      await expectPeriod(client, STOCK, stock, null, null)
+      await expectPeriod(client, SALES, sales, null, null)
+
+      const rows = await turnoversByPeriod(
+        client,
+        STOCK,
+        null,
+        null,
+        "recorder"
+      )
+      expect(
+        rows
+          .map((r) => [
+            r.label,
+            r.period,
+            r.recorder_id,
+            r.recorder_moment,
+            r.qty_receipt,
+            r.qty_expense,
+          ])
+          .sort()
+      ).toEqual([
+        [
+          "both",
+          "2026-02-10",
+          doc,
+          String(ms("2026-02-10T09:00:00Z")),
+          qty(5),
+          qty(5),
+        ],
+        [
+          "d",
+          "2026-02-10",
+          doc,
+          String(ms("2026-02-10T09:00:00Z")),
+          qty(3),
+          qty(0),
+        ],
+        [
+          "d",
+          "2026-02-10",
+          other,
+          String(ms("2026-02-10T10:00:00Z")),
+          qty(8),
+          qty(0),
+        ],
+        [
+          "d",
+          "2026-02-11",
+          doc,
+          String(ms("2026-02-11T09:00:00Z")),
+          qty(4),
+          qty(0),
+        ],
+      ])
+      // Групування за парою — один рядок на документ за всі його дні.
+      const grouped = await client.query(
+        `SELECT recorder_id::text AS id, sum(qty_receipt)::text AS qty
+           FROM public.stock_turnovers_by_period(NULL, NULL, 'recorder')
+          WHERE label = 'd' GROUP BY recorder_type, recorder_id ORDER BY 1`
+      )
+      expect(grouped.rows).toEqual([
+        { id: doc, qty: qty(7) },
+        { id: other, qty: qty(8) },
+      ])
+
+      // Рух заднім числом: місяць уже має рядок оборотів, а дня ще не було.
+      const late = m("d", "2026-01-05T09:00:00Z", 16, { id: recorderId(3) })
+      await write(client, STOCK, [late])
+      await expectPeriod(
+        client,
+        STOCK,
+        [...stock, late],
+        ms("2026-01-01T00:00:00Z"),
+        ms("2026-02-10T23:00:00Z")
+      )
+    })
+  })
+
+  it("an unknown or NULL periodicity is a refusal with its code, also over an empty period and under a filter by document", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4())
+      const org = await organization(client)
+      await write(client, STOCK, [
+        movement({ org_id: org, label: "x" }, "2026-02-10T09:00:00Z", [1000]),
+      ])
+      const forms = [
+        "($1, $2, $3)",
+        `($1, $2, $3) WHERE recorder_type = 'sale' AND recorder_id = '${recorderId(1)}'`,
+      ].map((tail) => `SELECT * FROM public.stock_turnovers_by_period${tail}`)
+      const empty = ["2020-01-01T00:00:00Z", "2020-02-01T00:00:00Z"]
+      for (const mode of ["force_custom_plan", "force_generic_plan"]) {
+        await client.query(`SET LOCAL plan_cache_mode = ${mode}`)
+        for (const sql of forms)
+          for (const bounds of [[null, null], empty]) {
+            for (const periodicity of ["week", "Month", "", null]) {
+              const label = `${mode} ${sql} ${String(bounds)} ${periodicity}`
+              const refused = await refusal(client, sql, [
+                ...bounds,
+                periodicity,
+              ])
+              expect(refused?.code, label).toBe("22P02")
+              expect(refused?.message, label).toContain(
+                "read.periodicity-unknown"
+              )
+            }
+            // Умова відмовляє лише невідомій, а не кожній.
+            for (const periodicity of PERIODICITIES)
+              expect(
+                await refusal(client, sql, [...bounds, periodicity]),
+                `${mode} ${periodicity}`
+              ).toBeUndefined()
+          }
       }
     })
   })

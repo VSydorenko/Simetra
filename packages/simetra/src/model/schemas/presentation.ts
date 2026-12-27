@@ -224,6 +224,10 @@ export const presentationSchema = z
       description: "How a record opens: panel, window or page.",
     }),
     contributions: z.array(slotContributionSchema).optional(),
+    changeHandler: z.literal(true).optional().meta({
+      description:
+        "The form code of the object (<Name>.form.ts beside the metadata file) writes dependent values when a person has finished an edit; requires saveMode explicit.",
+    }),
   })
   .meta({ description: "Presentation of the object: form, list, commands." })
 export type Presentation = z.infer<typeof presentationSchema>

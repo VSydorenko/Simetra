@@ -8,7 +8,10 @@ import {
 import { ShadowServerError } from "../errors"
 import { createPgDeltaEngine } from ".."
 import { dropAfter } from "../pg-delta/adapter"
-import type { ProvisionedShadow } from "../pg-delta/template-shadow"
+import {
+  provisionTemplateShadow,
+  type ProvisionedShadow,
+} from "../pg-delta/template-shadow"
 
 /**
  * Невидалена тінь не зникає мовчки (прибиральника тіней `pgdelta_shadow_*`
@@ -76,6 +79,59 @@ const WARNING = {
 
 beforeEach(() => {
   respond = () => ({ rows: [] })
+})
+
+describe("the attempts to drop a shadow", () => {
+  /** `cleanup()` проти сервера, який відмовляє `DROP` кодами з черги. */
+  const cleanupAgainst = async (codes: string[]) => {
+    const forced: boolean[] = []
+    respond = (sql) => {
+      if (!sql.startsWith("DROP DATABASE")) return unreachableShadow(false)(sql)
+      forced.push(sql.endsWith(" WITH (FORCE)"))
+      const code = codes.shift()
+      if (code !== undefined) throw pgError(code)
+      return { rows: [] }
+    }
+    const shadow = await provisionTemplateShadow("postgres://db.test/app", "t")
+    return { failure: await shadow.cleanup(), forced, name: shadow.name }
+  }
+
+  it.each<[string, string[], boolean[]]>([
+    ["nobody in the way", [], [true]],
+    ["autovacuum in the shadow", ["42501"], [true, false]],
+    [
+      "a busy backend beside autovacuum, then the backend alone",
+      ["42501", "55006"],
+      [true, false, true],
+    ],
+    [
+      "autovacuum comes back before the second FORCE",
+      ["42501", "55006", "42501"],
+      [true, false, true, false],
+    ],
+  ])("%s: the shadow is dropped", async (_, codes, forced) => {
+    const run = await cleanupAgainst(codes)
+    expect(run.failure).toBeUndefined()
+    expect(run.forced).toEqual(forced)
+  })
+
+  it("the rounds are bounded and the last refusal is reported, not thrown", async () => {
+    const run = await cleanupAgainst([
+      "42501",
+      "55006",
+      "42501",
+      "55006",
+      "42501",
+    ])
+    expect(run.failure).toEqual({ shadow: run.name, sqlstate: "55006" })
+    expect(run.forced).toHaveLength(4)
+  })
+
+  it("another error is not repeated", async () => {
+    const run = await cleanupAgainst(["57P01"])
+    expect(run.failure).toEqual({ shadow: run.name, sqlstate: "57P01" })
+    expect(run.forced).toHaveLength(1)
+  })
 })
 
 describe("a shadow that could not be dropped", () => {

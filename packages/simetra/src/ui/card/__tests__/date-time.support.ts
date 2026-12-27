@@ -1,7 +1,7 @@
 import { act, fireEvent, render } from "@testing-library/react"
 import { createElement, type FunctionComponent } from "react"
 import { vi } from "vitest"
-import type { ClientCatalog } from "simetra/model"
+import type { CatalogEntryAttribute, ClientCatalog } from "simetra/model"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { en, type MessageKey } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
@@ -59,15 +59,23 @@ const OBJECTS: ClientCatalog["objects"] = [
 export async function openMoment(
   host: FunctionComponent<{ object: string; id: string }>,
   value: string | null,
-  runtimes: DataRuntime[]
+  runtimes: DataRuntime[],
+  /** Changes of the header attribute `at`. */
+  over: Partial<CatalogEntryAttribute> = {}
 ) {
-  const fake = createFakeSource({ objects: OBJECTS, epoch: "e".repeat(64) })
+  const objects = OBJECTS.map((entry) => ({
+    ...entry,
+    attributes: entry.attributes.map((a) =>
+      a.name === "at" ? { ...a, ...over } : a
+    ),
+  }))
+  const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   fake.insert(ORG, { ref: S })
   fake.insert(TASK, taskValues(1, { at: value, seen: value }))
   fake.setLines(TASK, K, "lines", [{ ref: key(11), lineNumber: 1, at: value }])
   const { runtime, catalog, wire } = createTestRuntime({
     fake,
-    catalog: { ...testCatalog(OBJECTS), timezone: KYIV },
+    catalog: { ...testCatalog(objects), timezone: KYIV },
   })
   runtimes.push(runtime)
   const nav = {
