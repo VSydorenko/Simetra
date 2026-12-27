@@ -342,7 +342,9 @@ const settingsOf = (
 ): ReportSettings => ({
   variant: reportOf(id).variants[0]!.id,
   period: { from: "2026-03-01", to: "2026-03-31" },
-  rows: [{ groups: groups.map((name) => ({ field: field(id, name) })) }],
+  parts: [
+    { rows: [{ groups: groups.map((name) => ({ field: field(id, name) })) }] },
+  ],
   measures: [elementOf(reportOf(id).measures, measure)],
   ...(where === undefined ? {} : { filters: [{ where }] }),
 })

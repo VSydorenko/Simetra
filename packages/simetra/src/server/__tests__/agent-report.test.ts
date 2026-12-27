@@ -27,7 +27,7 @@ beforeAll(async () => {
 })
 
 const FLOW = { kind: "Report", name: "StockFlow" }
-const VALUE = { applied: {}, columns: [], rows: [] }
+const VALUE = { applied: {}, parts: [{ columns: [], rows: [] }] }
 
 function agent(
   report: CommandRuntime["report"] = () => Promise.resolve(VALUE as never),
@@ -119,7 +119,16 @@ it("describes by logical names and ids, without columns and labels of the databa
     [measure("closing").id, measure("opening").id].sort()
   )
   const text = JSON.stringify(described)
-  for (const inner of ["item_id", "qty_closing", "readHash", "kindLabel"])
+  for (const inner of [
+    "item_id",
+    "qty_closing",
+    "readHash",
+    "kindLabel",
+    "quickSettings",
+    "screen",
+    "view",
+    "format",
+  ])
     expect(text).not.toContain(inner)
 })
 
@@ -157,7 +166,7 @@ describe("refusals", () => {
 
   it("a report over the size of an answer is refused whole", async () => {
     const { call } = agent(
-      () => Promise.resolve({ ...VALUE, rows: Array(100).fill({}) } as never),
+      () => Promise.resolve({ ...VALUE, parts: Array(100).fill({}) } as never),
       200
     )
     const { settings } = (await describeFlow()).variants[0]!
@@ -170,11 +179,33 @@ describe("refusals", () => {
     expect(r).not.toHaveProperty("fate")
   })
 
+  it("what the engine does not form yet says what to remove", async () => {
+    const { settings } = (await describeFlow()).variants[0]!
+    const parts = [...settings.parts, ...settings.parts]
+    expect(
+      await refused(
+        agent((_, request) => {
+          const { error } = prepareReport(catalog, "user", request) as {
+            error: never
+          }
+          return Promise.reject(new CommandFailure(error))
+        }).call("report", {
+          report: FLOW,
+          settings: { ...settings, parts },
+        })
+      )
+    ).toMatchObject({
+      code: "command.invalid",
+      error: { path: "settings.parts.1", reason: "report-unsupported" },
+      hint: expect.stringContaining("without `cols`"),
+    })
+  })
+
   it("a refusal of the runtime keeps its error and says how to narrow", async () => {
     const error = {
       code: "command.invalid",
       reason: LIMIT_REASONS.tooManyGroups,
-      path: "settings.rows",
+      path: "settings.parts.0.rows",
       pathKind: "structural",
       object: FLOW,
     } as const

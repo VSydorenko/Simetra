@@ -1339,7 +1339,9 @@ export function kitchenSink(): Map<string, string> {
         name: "main",
         ...caption("main"),
         period: { named: "thisMonth" },
-        rows: [{ groups: [{ field: "company" }, { field: "item" }] }],
+        parts: [
+          { rows: [{ groups: [{ field: "company" }, { field: "item" }] }] },
+        ],
         measures: ["opening", "closing", "growth"],
         // Відбір кожної форми на верхньому рівні: ратчет читає шлях даних, а
         // вкладений вузол дав би інший шлях.
@@ -1368,7 +1370,7 @@ export function kitchenSink(): Map<string, string> {
         id: id(),
         name: "range",
         period: { from: "2026-01-01", to: null },
-        rows: [{ groups: [] }],
+        parts: [{ rows: [{ groups: [] }] }],
         measures: ["opening"],
       },
     ],

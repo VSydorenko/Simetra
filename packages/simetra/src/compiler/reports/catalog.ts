@@ -1,5 +1,6 @@
 import {
   KIND_REGISTRY,
+  REPORT_FORM_VERSION,
   parseExpression,
   type CatalogReportFormula,
   type ConditionTree,
@@ -90,6 +91,20 @@ function periodOf(
     : { from: period.from, to: period.to }
 }
 
+type Block = ReportVariant["parts"][number]["rows"][number]
+
+const blocksOf = (
+  blocks: readonly Block[],
+  path: (string | number)[],
+  target: Lookup
+) =>
+  blocks.map(({ groups }, b) => ({
+    groups: groups.map(({ step }, g) => ({
+      field: target([...path, b, "groups", g, "field"], "report.group"),
+      ...present("step", step),
+    })),
+  }))
+
 function variantOf(
   variant: ReportVariant,
   v: number,
@@ -102,11 +117,22 @@ function variantOf(
     ...present("title", variant.title),
     ...present("description", variant.description),
     period: periodOf(variant.period),
-    rows: variant.rows.map((block, b) => ({
-      groups: block.groups.map((_, g) => ({
-        field: target([...at, "rows", b, "groups", g, "field"], "report.group"),
-      })),
-    })),
+    parts: variant.parts.map((part, p) => {
+      const inPart = [...at, "parts", p]
+      return {
+        rows: blocksOf(part.rows, [...inPart, "rows"], target),
+        ...present(
+          "cols",
+          part.cols && blocksOf(part.cols, [...inPart, "cols"], target)
+        ),
+        ...present(
+          "measures",
+          part.measures?.map((_, i) =>
+            target([...inPart, "measures", i], "report.variantMeasure")
+          )
+        ),
+      }
+    }),
     measures: variant.measures.map((_, i) =>
       target([...at, "measures", i], "report.variantMeasure")
     ),
@@ -127,6 +153,25 @@ function variantOf(
         direction: item.direction,
       }))
     ),
+    screen: (variant.screen ?? []).map((_, i) =>
+      target([...at, "screen", i], "report.screen")
+    ),
+    view: {
+      palette: variant.view?.palette ?? "blue",
+      layout: variant.view?.layout ?? "steps",
+      total: variant.view?.total ?? "bottom",
+    },
+    format: (variant.format ?? []).map(({ when, style }, i) => ({
+      when: {
+        attribute: target(
+          [...at, "format", i, "when", "attribute"],
+          "report.format"
+        ),
+        op: when.op,
+        ...present("value", when.value),
+      },
+      style,
+    })),
   }
 }
 
@@ -155,7 +200,9 @@ export interface CatalogFacts {
  * Хеш форми результату: джерела, колонки полів і показників, ресурси регістра
  * під показниками, дерева формул, `onlyBy` і масштаб формули. Ресурс входить
  * окремо від колонки: колонка підсумку не має `precision` і `scale`, а за
- * масштабом ресурсу типово округлюється формула. Назви, підписи й варіанти не
+ * масштабом ресурсу типово округлюється формула. Версія форми входить, бо за
+ * тим самим оголошенням стара вкладка складає налаштування старої форми. Назви,
+ * підписи, розміщення швидких налаштувань і варіанти з їхнім виглядом не
  * входять: варіант — лише пропозиція налаштувань, застосовані вертаються в
  * результаті.
  */
@@ -168,6 +215,7 @@ function reportReadHashOf(
     [...list].sort((a, b) => compareStrings(a.id, b.id))
   return sha256HexSync(
     canonicalize({
+      form: REPORT_FORM_VERSION,
       ...present("scopeKind", report.scopeKind),
       sources: byId(report.sources).map((s) => ({
         id: s.id,
@@ -328,6 +376,7 @@ function reportOf(
     ...present("description", report.description),
     kindLabel: known(report.kindLabel),
     ...present("scopeKind", object.scopeKindId),
+    quickSettings: report.quickSettings ?? "panel",
     sources: sources.map((s) => ({
       id: s.id,
       name: s.name,

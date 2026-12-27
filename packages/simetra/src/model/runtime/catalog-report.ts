@@ -2,12 +2,19 @@ import { z } from "zod"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
+import type { RuntimeAttribute } from "./catalog"
 import {
   FILTER_OPERATORS,
   VIRTUAL_TABLE_KINDS,
   conditionTreeSchema,
 } from "./read"
-import { reportBodyShape, type ReportSettings } from "./report"
+import {
+  REPORT_NAMING_BY_ID,
+  REPORT_QUICK_SETTINGS,
+  reportBodyShape,
+  reportLookShape,
+  type ReportSettings,
+} from "./report"
 
 // Розділ `reports` каталогу (спека звітів §5.4): розв'язане оголошення, де
 // кожне посилання — `id`. Двигун звіту рахує лише з нього й розділу
@@ -105,7 +112,7 @@ const filtersSchema = z.array(
   z.strictObject({
     where: conditionTreeSchema(
       z.strictObject({
-        attribute: z.guid(),
+        attribute: REPORT_NAMING_BY_ID.field,
         op: z.enum(FILTER_OPERATORS),
         value: z
           .union([filterScalarSchema, z.array(filterScalarSchema)])
@@ -115,12 +122,14 @@ const filtersSchema = z.array(
   })
 )
 
-const body = reportBodyShape(z.guid())
+const body = reportBodyShape(REPORT_NAMING_BY_ID)
 
+// Вигляд каталог несе повний: типових значень екран не вигадує.
 const variantShape = {
   ...elementShape,
+  ...reportLookShape(REPORT_NAMING_BY_ID),
   period: body.period,
-  rows: body.rows,
+  parts: body.parts,
   measures: body.measures,
   filters: filtersSchema.optional(),
   order: body.order,
@@ -133,6 +142,8 @@ const reportShape = {
   /** Мітка виду: на ній тримаються гранти дії `use`. */
   kindLabel: z.string(),
   scopeKind: z.guid().optional(),
+  /** Where the quick settings stand. */
+  quickSettings: z.enum(REPORT_QUICK_SETTINGS),
   /** Hash of the shape of the result; names and titles are not in it. */
   readHash: z.string(),
 }
@@ -204,11 +215,26 @@ export const reportRef = ({ name }: { name: string }): MetadataRef => ({
   name,
 })
 
-/** The full settings of a declared variant: without its name and titles. */
+/**
+ * The attribute a cell of a measure is read, ordered and compared as: decimal
+ * text without bounds, or `null`.
+ */
+export const reportCellAttribute = (id: string): RuntimeAttribute => ({
+  name: id,
+  column: id,
+  type: "Numeric",
+  pgType: "numeric",
+  castType: "numeric",
+  required: false,
+  insert: false,
+  update: false,
+})
+
+/** The full settings of a declared variant: without its name, titles and look. */
 export function reportVariantSettings({
   id,
   period,
-  rows,
+  parts,
   measures,
   filters,
   order,
@@ -216,7 +242,7 @@ export function reportVariantSettings({
   return {
     variant: id,
     period,
-    rows,
+    parts,
     measures,
     ...(filters === undefined ? {} : { filters }),
     ...(order === undefined ? {} : { order }),

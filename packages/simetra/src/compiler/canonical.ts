@@ -167,6 +167,8 @@ const ELEMENT_NAME_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
   "report.filter",
   "report.variantMeasure",
   "report.order",
+  "report.screen",
+  "report.format",
 ])
 /** Те саме для ключа об'єкта. */
 const ELEMENT_KEY_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([

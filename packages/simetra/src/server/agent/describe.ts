@@ -157,7 +157,7 @@ export interface AgentReportMeasure extends AgentReportElement {
   /** The resource it sums and which value of it: `opening`, `receipt`, … */
   resource?: string
   value?: string
-  /** `id` of the fields a row must be grouped by; otherwise `notApplicable`. */
+  /** `id` of the fields a row must be grouped by, or a filter must hold to one value; otherwise `notApplicable`. */
   onlyBy?: string[]
   /** `id` of the measures a computed measure is made of. */
   computedFrom?: string[]

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   reportResultSchema,
   type Filter,
+  type ReportResult,
   type ReportSettings,
   type SessionClaims,
 } from "simetra/model"
@@ -87,19 +88,26 @@ const form = (
     settings: {
       variant: report().variants[0]!.id,
       period,
-      rows: [{ groups: groups.map((name) => ({ field: field(name) })) }],
+      parts: [
+        { rows: [{ groups: groups.map((name) => ({ field: field(name) })) }] },
+      ],
       measures: measures.map(measure),
       ...(where === undefined ? {} : { filters: [{ where }] }),
       ...(order === undefined ? {} : { order }),
     },
   })
 
+/** Частини результату; рушій формує одну. */
+const partsOf = async (...args: Parameters<typeof form>) =>
+  (await form(...args)).parts as [ReportResult["parts"][number]]
+
 /** Рядки звіту за ключем `поле=значення`; `missing` — зі знаком питання. */
 async function table(session: SessionClaims, query: Query) {
-  const { columns, rows } = await form(session, query)
+  const [{ columns, rows }] = await partsOf(session, query)
   expect(columns).toEqual(
     query.measures.map((name) => ({
       id: measure(name),
+      block: 0,
       measure: measure(name),
       path: [],
     }))
@@ -270,7 +278,7 @@ describe("the numbers of every level", () => {
       { period: "2025-02-01T10:00:00Z", region: r1, amount: "1" },
       { period: "2025-02-01T10:00:00Z", region: r2, amount: "10" },
     ])
-    const { rows } = await form(session, {
+    const [{ rows }] = await partsOf(session, {
       groups: ["tenant"],
       measures: ["closing"],
       where: { attribute: field("region"), op: "eq", value: r2 },
@@ -466,6 +474,30 @@ describe("derived measures and scales", () => {
     ).toEqual({ [`1/${good}`]: both, "1": no, "": no })
   })
 
+  // Доказ розшифровки: поле клітинки стоїть у відборі, а число те саме.
+  it("4: a filter that holds the onlyBy field gives the number of the cell, for an empty group too", async () => {
+    const { org, session } = await tenant()
+    const good = await newGood()
+    const at = "2025-02-01T10:00:00Z"
+    await move(env.owner, org, [
+      { period: at, good, amount: "5", pieces: "2.5" },
+      { period: at, amount: "7", pieces: "1.25" },
+    ])
+    const measures = ["pieces", "price"]
+    const cells = await table(session, { groups: ["good"], measures })
+    expect(cells[""]![0]).toBe("?notApplicable")
+    for (const [cell, leaf] of [
+      [good, { op: "eq", value: good }],
+      ["∅", { op: "isNull" }],
+    ] as const) {
+      expect(cells[cell]).not.toContain("?notApplicable")
+      const where = { attribute: field("good"), ...leaf } as Filter
+      expect(await table(session, { measures, where })).toEqual({
+        "": cells[cell],
+      })
+    }
+  })
+
   it("4: a level outside onlyBy wins over a division by zero", async () => {
     const { org, session } = await tenant()
     await move(env.owner, org, [
@@ -533,8 +565,8 @@ describe("derived measures and scales", () => {
 
 describe("names of references and the order of rows", () => {
   const at = "2025-02-01T10:00:00Z"
-  const keysOf = ({ rows }: Awaited<ReturnType<typeof form>>) =>
-    rows.map(({ key }) => key.at(-1)?.value)
+  const keysOf = ({ parts }: ReportResult) =>
+    parts[0]!.rows.map(({ key }) => key.at(-1)?.value)
   const named = (kind: string, name: string) => (id: string, text: string) => ({
     type: "ref",
     ref: { kind, name },
@@ -594,7 +626,7 @@ describe("names of references and the order of rows", () => {
 
     const hidden = await form(narrow, by("good"))
     const byId = (key: string | undefined) =>
-      hidden.rows.find(({ key: [part] }) =>
+      hidden.parts[0]!.rows.find(({ key: [part] }) =>
         key === undefined
           ? part === undefined
           : part !== undefined && "id" in part.value && part.value.id === key
@@ -611,7 +643,9 @@ describe("names of references and the order of rows", () => {
       expect(byId(id).cells).toEqual([{ value: amount }])
     }
     expect(byId(undefined).cells).toEqual([{ value: "321.00" }])
-    expect(hidden.rows.at(-1)!.key[0]!.value).toEqual({ type: "empty" })
+    expect(hidden.parts[0]!.rows.at(-1)!.key[0]!.value).toEqual({
+      type: "empty",
+    })
   })
 
   // Мутація: сховане стоїть там само, де видиме (`placeOf`).
@@ -758,7 +792,7 @@ describe("the bound of rows", () => {
       const settings: ReportSettings = {
         variant: variants[0]!.id,
         period: OPEN,
-        rows: [{ groups: [{ field: field("batch") }] }],
+        parts: [{ rows: [{ groups: [{ field: field("batch") }] }] }],
         measures: [measure("closing")],
       }
       return createDataHandler(rt)(
@@ -774,12 +808,16 @@ describe("the bound of rows", () => {
         }
       )
     }
-    const { rows, applied } = await form(session, query)
+    const {
+      parts: [part],
+      applied,
+    } = await form(session, query)
+    const { rows } = part!
     expect(rows).toHaveLength(10_000)
     const response = await answer()
     if (!response.ok) throw new Error(JSON.stringify(response.error))
     const value = reportResultSchema.parse(response.value)
-    expect(value.rows).toEqual(rows)
+    expect(value.parts[0]!.rows).toEqual(rows)
     expect(value.applied.readHash).toBe(applied.readHash)
     expect(rows.filter((row) => row.level === 0)).toEqual([
       { level: 0, key: [], cells: [{ value: "9999.00" }] },
@@ -796,7 +834,7 @@ describe("the bound of rows", () => {
     expect(await commandRefusal(form(session, query))).toEqual({
       code: "command.invalid",
       reason: "too-many-groups",
-      path: "settings.rows",
+      path: "settings.parts.0.rows",
       pathKind: "structural",
       object: { kind: "Report", name: "SettledReport" },
     })
@@ -850,10 +888,10 @@ describe("who forms the report", () => {
     const call = (person: SessionClaims) =>
       tools.call({ ...person, ...act }, "report", { report: ref, settings })
     const human = await rt.report(session, { report: REPORT_ID, settings })
-    expect(human.rows[0]!.cells).toEqual([{ value: "7.00" }])
+    expect(human.parts[0]!.rows[0]!.cells).toEqual([{ value: "7.00" }])
     expect(await call(session)).toMatchObject({
       state: "done",
-      data: { columns: human.columns, rows: human.rows },
+      data: { parts: human.parts },
     })
     const { user } = await seedMember(env.owner, [org], [READER_ROLE_ID])
     expect(await call(sessionOf(user))).toMatchObject({

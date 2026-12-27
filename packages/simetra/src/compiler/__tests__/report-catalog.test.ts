@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import {
   applyChanges,
   buildClientCatalog,
@@ -17,6 +17,17 @@ import {
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
+
+const form = vi.hoisted(() => ({ version: undefined as number | undefined }))
+vi.mock("simetra/model", async (original) => {
+  const model = await original<typeof import("simetra/model")>()
+  return {
+    ...model,
+    get REPORT_FORM_VERSION() {
+      return form.version ?? model.REPORT_FORM_VERSION
+    },
+  }
+})
 
 // Розділ `reports` каталогу (спека звітів §5.4) і `readHash` (§5.5). Звіт
 // повної фікстури: каталог регістрів буває лише з функціями прав.
@@ -58,6 +69,20 @@ async function catalogs(found: Map<string, string>) {
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   const server = buildRuntimeCatalog(result.model!)
   return { server, client: buildClientCatalog(server, result.model!) }
+}
+
+/** Вигляд, якого запит не несе. */
+const LOOK: Change = {
+  report: (r) => {
+    r.quickSettings = "strip"
+    Object.assign(r.variants[0]!, {
+      screen: ["company"],
+      view: { layout: "columns" },
+      format: [
+        { when: { attribute: "growth", op: "lt", value: "0" }, style: "red" },
+      ],
+    })
+  },
 }
 
 const reportOf = async (change: Change = {}): Promise<RuntimeReport> =>
@@ -146,7 +171,7 @@ describe("reports section of the runtime catalog", () => {
     expect(report.variants.map((v) => v.name)).toEqual(["main", "range"])
     expect(report.variants[0]).toMatchObject({
       period: { named: "thisMonth" },
-      rows: [{ groups: [{ field: company }, { field: item }] }],
+      parts: [{ rows: [{ groups: [{ field: company }, { field: item }] }] }],
       measures: ["opening", "closing", "growth"].map(measure),
       filters: [
         {
@@ -166,6 +191,28 @@ describe("reports section of the runtime catalog", () => {
       from: "2026-01-01",
       to: null,
     })
+  })
+
+  it("fills the look of a variant, and carries the one it declares over ids", async () => {
+    const plain = { palette: "blue", layout: "steps", total: "bottom" }
+    expect(report.quickSettings).toBe("panel")
+    expect(report.variants[1]).toMatchObject({
+      screen: [],
+      view: plain,
+      format: [],
+    })
+    const { server, client } = await catalogs(files(LOOK))
+    const when = { op: "lt", value: "0" }
+    for (const { reports } of [server, client]) {
+      expect(reports![0]).toMatchObject({ quickSettings: "strip" })
+      expect(reports![0]!.variants[0]).toMatchObject({
+        screen: [field("company")],
+        view: { ...plain, layout: "columns" },
+        format: [
+          { when: { ...when, attribute: measure("growth") }, style: "red" },
+        ],
+      })
+    }
   })
 
   it("leaves the flag off a register that is not read publicly", async () => {
@@ -317,6 +364,16 @@ describe("readHash of a report", () => {
     expect(await hashOf(change)).not.toBe(report.readHash)
   })
 
+  it("changes with the version of the form, though the report is the same", async () => {
+    form.version = 1_000
+    try {
+      expect(await hashOf({})).not.toBe(report.readHash)
+    } finally {
+      form.version = undefined
+    }
+    expect(await hashOf({})).toBe(report.readHash)
+  })
+
   it("changes with the type of a column a field takes", async () => {
     const onSku = (r: Loose) => {
       r.fields[0]!.from = { stock: "placeSku" }
@@ -354,6 +411,7 @@ describe("readHash of a report", () => {
         },
       },
     ],
+    ["the look and the quick settings", LOOK],
     [
       "a variant",
       {
