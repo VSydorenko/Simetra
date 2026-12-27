@@ -9,6 +9,16 @@ import {
   standardAttributeOverridesSchema,
 } from "./object-header"
 
+/** Періодичність регістра відомостей. */
+export const registerPeriodicitySchema = z.enum([
+  "NonPeriodic",
+  "Second",
+  "Day",
+  "Month",
+  "Quarter",
+  "Year",
+])
+
 /** Регістр відомостей. */
 export const informationRegisterSchema = z.strictObject({
   ...objectHeaderShape,
@@ -23,8 +33,7 @@ export const informationRegisterSchema = z.strictObject({
       "Physical kind label of the object. Assigned once at creation and never changed, so a rename keeps it.",
   }),
 
-  periodicity: z
-    .enum(["NonPeriodic", "Day", "Month", "Quarter", "Year"])
+  periodicity: registerPeriodicitySchema
     .default("NonPeriodic")
     .meta({ description: "Period granularity of the register records." }),
   writeMode: z

@@ -1,0 +1,71 @@
+# Information registers: the period and the record key
+
+An information register keeps one record per key: the scope, the dimensions and,
+in a periodic register, the period.
+
+```json
+{
+  "kind": "InformationRegister",
+  "name": "ExchangeRates",
+  "periodicity": "Second",
+  "dimensions": [
+    {
+      "name": "currency",
+      "type": "Ref",
+      "ref": { "kind": "Catalog", "name": "Currency" },
+      "required": true
+    }
+  ],
+  "resources": [
+    {
+      "name": "rate",
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 6,
+      "required": true
+    }
+  ]
+}
+```
+
+`periodicity` is `NonPeriodic` (default), `Second`, `Day`, `Month`, `Quarter` or
+`Year`. The database stores `period` cut to the start of the period in the time
+zone of the project: two writes of one day in a `Day` register are one record.
+Choose `Second` when a value changes several times a day, `Day` when only the
+date matters. Do not cut the moment yourself, and do not add an attribute with
+the exact time to work around `Day`.
+
+A register written by posting (`"writeMode": "RecorderSubordinate"`, documents in
+`recorderTypes`) takes the same values. Its period is the date of the document,
+or `period` of the movement.
+
+## Posting is refused with `register.record-key-taken`
+
+Another movement already wrote a record with the same key: the refusal names the
+register in `object` and the fields of the key in `attributes`, never the values.
+Change these values in the document or unpost the document that wrote the other
+record. If two documents of one day are normal for the application, the
+periodicity is too coarse: use `Second`.
+
+## A plan refuses to change the periodicity
+
+A finer periodicity (`Month` to `Day` to `Second`) always passes. The rest depends
+on the records, and the refusal carries their count and the query that shows them:
+
+- `plan.register-period-untruncated`: a coarser periodicity, or another time zone
+  of the project. Register with a recorder: unpost its documents, plan and apply,
+  post them again. Independent register: as the owner of the database, leave one
+  record per key in each new period with `period` at its start, then plan again.
+  For the time zone alone, first apply `"Second"`, move the records, then apply the
+  zone with the former periodicity.
+- `plan.register-key-duplicates`: the change takes the period or a dimension out of
+  the key, and records would repeat. Leave one record per key, or keep the field.
+- `plan.not-null-violation` on a register that becomes periodic: its records have
+  no period. Save them, delete them, apply, write them back with a period.
+
+`apply.register-*` means that such records appeared after the plan, or that the
+change itself wrote them: in a promotion, for `"Second"` fill the period with
+`date_bin('1 second', <column>, '2000-01-01 00:00:00+00')`; for a longer period
+truncate the source column before the promotion, because a `fill` may not call
+`date_trunc`. The `fill` of a dimension keeps one record per key. Never drop the
+`CHECK` of the period or the `UNIQUE` of the key to get past a refusal.

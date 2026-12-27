@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../../../node_modules/simetra/schemas/information-registers.schema.json",
+  "id": "f1e641c3-a180-427e-b789-7e15d946d3ed",
+  "kind": "InformationRegister",
+  "name": "ContractRates",
+  "physicalName": "contract_rates",
+  "kindLabel": "contract_rates",
+  "scope": "org",
+  "title": {
+    "uk": "Ставки договорів"
+  },
+  "periodicity": "Second",
+  "writeMode": "RecorderSubordinate",
+  "recorderTypes": [
+    {
+      "kind": "Document",
+      "name": "RateChange"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "d81998c9-c2ed-401c-8e03-3406394c3d0e",
+      "name": "contract",
+      "physicalName": "contract_id",
+      "title": {
+        "uk": "Договір"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Contract"
+      },
+      "required": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "d88e6715-35d3-42c1-bb68-586427920a32",
+      "name": "rate",
+      "physicalName": "rate",
+      "title": {
+        "uk": "Ставка"
+      },
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 6,
+      "required": true
+    }
+  ]
+}

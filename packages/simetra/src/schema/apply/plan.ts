@@ -15,6 +15,8 @@ import {
   type RuleCode,
   type SqlParser,
   type SqlUnit,
+  registerKeyContracts,
+  type RegisterKeyContract,
 } from "simetra/compiler"
 import {
   diffCatalogModels,
@@ -177,7 +179,17 @@ import {
   type TransitionVerdict,
 } from "./promotion"
 import { kindLabelReuse, readLabelHolders } from "./kind-labels"
-import { readSessionSearchPath } from "./settings"
+import {
+  countRegisterCheck,
+  registerRefusal,
+  type RegisterCheck,
+  withRegisterChecks,
+} from "./register-keys"
+import {
+  BACKFILL_SETTINGS,
+  readSessionSearchPath,
+  withLocalSettings,
+} from "./settings"
 import { currentDatabaseLocaleRefusal } from "./postgres-cluster"
 import { readServerFacts, serverVersionRefusal } from "./server"
 import {
@@ -538,12 +550,27 @@ async function backfillChecks(p: {
   /** Модель бажаної тіні. */
   desired: CatalogModel
   folders: readonly FolderContract[]
+  registers: readonly RegisterKeyContract[]
   names: TargetNames
+  /** `columnKey` колонок, які пишуть кроки даних промоції. */
+  dataColumns?: ReadonlySet<string>
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
 > {
-  const steps = withNotNullChecks(p.steps, p.parse, p.desired, p.folders)
+  const { steps, countable } = withRegisterChecks(
+    withNotNullChecks(p.steps, p.parse, p.desired, p.folders),
+    p.registers,
+    {
+      live: p.live,
+      desired: p.desired,
+      names: p.names,
+      written: (t, column) =>
+        p.dataColumns?.has(columnKey(t.schema, t.name, column)) === true,
+    }
+  )
+  const registers = await registerRefusals(p.reader, p.target, countable)
+  if (registers.length > 0) return { ok: false, diagnostics: registers }
   const tables = backfillWriteTables(steps).map((t) => {
     const table = { schema: t.before.schema, name: t.before.table }
     const live = p.names.table(table)
@@ -575,6 +602,41 @@ async function backfillChecks(p: {
       liveName: p.names.table,
     }),
   }
+}
+
+/**
+ * Рядки цілі, на яких упало б обмеження ключа запису регістра, — відмови плану.
+ * Без таких кроків ціль не читається.
+ */
+async function registerRefusals(
+  reader: ApplyDatabase,
+  target: DbConnection,
+  checks: readonly RegisterCheck[]
+): Promise<EngineDiagnostic[]> {
+  if (checks.length === 0) return []
+  return reader.transaction(target, "rollback", async (tx) => {
+    let current: RegisterCheck | undefined
+    try {
+      return await withLocalSettings(tx, BACKFILL_SETTINGS, async () => {
+        const refusals: EngineDiagnostic[] = []
+        for (const check of checks) {
+          current = check
+          const rows = await countRegisterCheck(tx, check)
+          if (rows > 0) refusals.push(registerRefusal(check, rows))
+        }
+        return refusals
+      })
+    } catch (error) {
+      if (!(error instanceof ApplyDbError) || current === undefined) throw error
+      return [
+        applyDiagnostic("plan.register-count-failed", "error", {
+          table: current.target.table,
+          sqlstate: error.sqlstate ?? "unknown",
+          error: error.message,
+        }),
+      ]
+    }
+  })
 }
 
 /** Генератори, чиї тригери стоять і на таблицях провайдера. */
@@ -1337,6 +1399,7 @@ export async function buildPlan(
       physical: model.physical,
       objects: model.objects,
       folders: model.folders,
+      registers: registerKeyContracts(model),
     },
     names: SAME_NAMES,
     applied:
@@ -1383,6 +1446,7 @@ export async function buildPlan(
     live: live.extracted.model,
     desired: target.extracted.model,
     folders: model.folders,
+    registers: registerKeyContracts(model),
     names: SAME_NAMES,
   })
   if (!checked.ok) return refused([...diagnostics, ...checked.diagnostics])
@@ -1791,6 +1855,13 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     column: (t, column) =>
       columnsOld.get(JSON.stringify([t.schema, t.name, column])) ?? column,
   }
+  const dataColumns = new Set(
+    data.tables.flatMap((t) =>
+      t.columns.map((col) =>
+        columnKey(t.after.schema, t.after.table, col.column)
+      )
+    )
+  )
   const backfills = (
     actions: readonly EngineAction[],
     source: CatalogModel
@@ -1806,15 +1877,10 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         physical: c.model.physical,
         objects: c.model.objects,
         folders: c.model.folders,
+        registers: registerKeyContracts(c.model),
         promotion: {
           tables: new Set(newTables.map((t) => tableKey(t.schema, t.name))),
-          dataColumns: new Set(
-            data.tables.flatMap((t) =>
-              t.columns.map((col) =>
-                columnKey(t.after.schema, t.after.table, col.column)
-              )
-            )
-          ),
+          dataColumns,
         },
       },
       names,
@@ -1870,7 +1936,9 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     live: live.extracted.model,
     desired: target.extracted.model,
     folders: c.model.folders,
+    registers: registerKeyContracts(c.model),
     names,
+    dataColumns,
   })
   if (!checked.ok) return refused([...withClone, ...checked.diagnostics])
   const planSteps = checked.steps
