@@ -68,7 +68,8 @@ SQL, view or totals in application code for it.
 
 ## Formulas
 
-- Names of measures, numbers, `+ - * /`, parentheses and unary minus. Anything
+- Names of measures of this report, computed ones too (`result / income * 100`),
+  numbers, `+ - * /`, parentheses and unary minus. Anything
   else is `report.formula-operation`.
 - `*` needs a number on one side: price times quantity is wrong on a total.
 - The formula is computed on every level from the totals of that level, so a
@@ -110,6 +111,7 @@ SQL, view or totals in application code for it.
 { "grant": { "objects": [{ "kind": "Report", "name": "StockFlow" }], "actions": ["use"], "extent": "any" } }
 ```
 
+- Add the grant to the role file by hand: `add` does not take `grants`.
 - `use` gives no data. The same person also needs `read` of the register; rows
   are cut by its rights, and names of the targets by the rights of the targets.
   `grantAll` and `fullAccess` include `use`; `everyUser` cannot have it.
@@ -118,20 +120,41 @@ SQL, view or totals in application code for it.
 
 ## The request and the answer
 
-- Server code: `runtime.report(session, { report, variant })` or
-  `{ report, settings }`; every reference is an `id`.
+`settings` is a variant without its name and titles, where every reference is
+the `id` of a field or a measure, and `variant` is the `id` of the variant it
+started from (required):
+
+```json
+{
+  "variant": "<variant id>",
+  "period": { "from": "2026-01-01", "to": null },
+  "rows": [{ "groups": [{ "field": "<field id>" }] }],
+  "measures": ["<measure id>"],
+  "filters": [{ "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }],
+  "order": [{ "by": "<measure id>", "direction": "desc" }]
+}
+```
+
+- Server code: `runtime.report(session, { report, variant })` for a declared
+  variant as it is, or `{ report, settings }`; `report` and `variant` are ids.
 - The browser sends the data request
-  `{ "type": "report", "report", "readHash", "settings" }`, always with full
-  settings. `readHash` comes from the client catalog; another hash is
-  `command.stale-client`.
-- An agent of the application calls the tool `describe` with `report`, then the
-  tool `report` with the `settings` of a variant, changed as needed.
+  `{ "type": "report", "report": "<id>", "readHash": "…", "settings": { … } }`,
+  always with full settings. `readHash` is that of the report in the client
+  catalog; another hash is `command.stale-client`.
+- An agent of the application calls the tool `describe` with
+  `{ "report": { "kind": "Report", "name": "StockFlow" } }`: it lists the ids and
+  the ready `settings` of every variant. Then the tool `report` with
+  `{ "report": { "kind": "Report", "name": "StockFlow" }, "settings": { … } }`.
 - `rows` is a tree laid flat: the grand total first, a parent before its
   children. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
   do not add or round it.
-- A key value is `value`, `empty`, `ref` with `presentation`, or `hiddenRef`: a
-  row the reader may not see. Its name is not given, its numbers and the totals
-  are right.
+- A key is a list of `{ "field": "<field id>", "value": … }`. The value is one of:
+  `{ "type": "value", "value": "10" }` (an enumeration gives the name of its
+  value, the same for every reader); `{ "type": "empty" }`;
+  `{ "type": "ref", "ref": { "kind", "name" }, "id", "presentation" }`;
+  `{ "type": "hiddenRef", "ref", "id" }` — a row the reader may not see. Its name
+  is not given; its numbers and the totals are right, and every hidden row stays
+  a row of its own.
 - `missing` instead of a value: `undefined` — division by zero;
   `notApplicable` — a level outside `onlyBy`. Zero is always a real number.
 - `applied` holds the settings, the resolved period, the covered tenants and the
