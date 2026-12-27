@@ -1,6 +1,11 @@
-import { useRow, type TargetState } from "simetra/data/react"
+import { useRow } from "simetra/data/react"
 import { useCatalogIndex } from "../catalog"
-import { titleOf, useRecordTitle, type RecordTitle } from "../record-title"
+import {
+  READS,
+  titleOf,
+  useRecordTitle,
+  type RecordTitle,
+} from "../record-title"
 import { cardQuery } from "./card-host"
 
 /**
@@ -26,11 +31,3 @@ export function useCardTitle(
     ? undefined
     : titleOf({ row, read: READS[status], isStale }, entry, title)
 }
-
-const READS = {
-  loading: "reading",
-  refreshing: "reading",
-  ready: "read",
-  error: "failed",
-  purged: "closed",
-} as const satisfies Record<string, TargetState["read"]>

@@ -432,8 +432,8 @@ describe("the filters on the screen", () => {
     ])
   })
 
-  // Право на довідник забрали, чи запис прибрано: числа звужено й далі.
-  it("a record closed to the person is said in words, and its filter stays", async () => {
+  // Назви немає (стани — `record-words.test.ts`): числа звужено й далі.
+  it("a record that cannot be named is said in words, and its filter stays", async () => {
     const [register] = catalog.registerById.values()
     const columns = register!.movements!.columns.map((column) =>
       column.name === "client"
@@ -449,7 +449,7 @@ describe("the filters on the screen", () => {
     )
     await flush()
     const value = o.region.querySelector(`[data-field-id="${CLIENT}"] button`)!
-    expect(value.textContent).toBe(`Client: ${en["value.missing.unavailable"]}`)
+    expect(value.textContent).toBe(`Client: ${en["record.unreadable"]}`)
     expect(o.region.innerHTML).not.toContain(id(77))
     await o.form()
     expect(sent[0]!.settings.filters).toEqual(filters)

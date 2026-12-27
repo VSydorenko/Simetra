@@ -94,12 +94,17 @@ function FilterRow(props: {
       "data-field-id": column.name,
       "data-on": isOn,
     },
-    createElement("input", {
-      ...{ id, type: "checkbox", checked: isOn },
-      // Вмикати ще нічого: значення вибирають кнопкою, і воно вмикає рядок.
-      disabled: chosen === undefined,
-      onChange: () => onSwitch(!isOn),
-    }),
+    // Підпис довкола позначки — лише зона натиску: сама вона замала для пальця.
+    createElement(
+      "label",
+      { className: "simetra-report__mark" },
+      createElement("input", {
+        ...{ id, type: "checkbox", checked: isOn },
+        // Вмикати ще нічого: значення вибирають кнопкою, і воно вмикає рядок.
+        disabled: chosen === undefined,
+        onChange: () => onSwitch(!isOn),
+      })
+    ),
     createElement("label", { htmlFor: id }, title),
     createElement(Popover, {
       trigger: [
