@@ -641,15 +641,14 @@ describe("periods without movements", () => {
       "",
       ...months(2, 3, 4, 5, 6, 7, 8),
     ])
-    // Товари під документом місяця без документів не тримають.
+    // Під місяцем ще й документ із товарами: рядки місяців ті самі, і їхній
+    // залишок наростає за місяцями, а не за документами.
     const documents = await table(session, {
       period: YEAR,
       groups: ["month", "recorder", "good"],
       measures,
     })
-    expect(
-      documents.map(([key]) => key).filter((key) => !key!.includes("/"))
-    ).toEqual(["", ...months(2, 3, 4, 5, 6, 7, 8)])
+    expect(documents.filter(([key]) => !key!.includes("/"))).toEqual(alone)
     // Кожен крок — свого розміру.
     for (const [step, to, starts] of [
       [
