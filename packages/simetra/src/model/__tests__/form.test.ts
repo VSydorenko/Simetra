@@ -32,6 +32,11 @@ const make = (type: string, children: unknown[] = []): unknown => {
         object: { kind: "Document", name: "Order" },
         attribute: "client",
       }
+    case "report":
+      return {
+        ...{ type, field: "client", variant: "byProduct" },
+        report: { kind: "Report", name: "Sales" },
+      }
     case "slot":
       return { type, key: "sidebar" }
     case "component":
@@ -70,6 +75,7 @@ describe("form nesting table", () => {
       "field",
       "table",
       "relatedList",
+      "report",
       "slot",
       "component",
       "text",
@@ -82,6 +88,7 @@ describe("form nesting table", () => {
       field: [],
       column: [],
       relatedList: [],
+      report: [],
       slot: [],
       component: [],
       text: [],
@@ -227,6 +234,7 @@ describe("form elements", () => {
       "tabs",
       "tab",
       "relatedList",
+      "report",
       "slot",
       "component",
       "text",

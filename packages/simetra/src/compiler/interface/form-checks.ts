@@ -10,6 +10,7 @@ import {
   type Presentation,
   type ReferenceRole,
   type RuntimeAttribute,
+  type RuntimeCatalog,
   type RuntimeObject,
 } from "simetra/model"
 import type { CompiledModel, SourceObject } from "../compile"
@@ -241,6 +242,53 @@ export function relatedListDiagnostics(
           attributes: fitting.map(({ name }) => name).join(", "),
         }
       ),
+    ]
+  })
+}
+
+/**
+ * `report` форми й внесків, чиє поле закріпити записом форми не можна: у якомусь
+ * джерелі воно не посилання на об'єкт форми або має ще й інші види цілі.
+ */
+export function reportElementDiagnostics(
+  model: CompiledModel,
+  object: SourceObject,
+  { reports = [], registers = [] }: RuntimeCatalog
+): Diagnostic[] {
+  const presentation = (object.data as { presentation?: Presentation })
+    .presentation
+  if (presentation === undefined) return []
+  return formElements(presentation).flatMap(({ element, pointer }) => {
+    if (element.type !== "report") return []
+    const target = (key: "report" | "field", role: ReferenceRole) =>
+      objectTarget(object, `${pointer}/${key}`, role, model.references)
+    const report = reports.find(
+      ({ id }) => id === target("report", "presentation.report")
+    )
+    if (report === undefined) return []
+    const fitting = report.fields.filter(({ from }) =>
+      from.every(({ source, attribute }) => {
+        const { register, virtualTable } = report.sources.find(
+          ({ id }) => id === source
+        )!
+        return registers
+          .find(({ id }) => id === register)
+          ?.virtualTables.find(({ kind }) => kind === virtualTable)
+          ?.columns.some(
+            ({ name, ref }) => name === attribute && ref?.object === object.id
+          )
+      })
+    )
+    const field = target("field", "presentation.reportField")
+    if (fitting.some(({ id }) => id === field)) return []
+    return [
+      diagnostic("form.report-field-target", object.file, `${pointer}/field`, {
+        kind: object.kind,
+        object: object.name,
+        report: report.name,
+        field: element.field,
+        fields: fitting.map(({ name }) => name).join(", "),
+      }),
     ]
   })
 }
