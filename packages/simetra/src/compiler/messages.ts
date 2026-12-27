@@ -6558,8 +6558,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
               : "рядок табличної частини належить групі"
       }. Транзакцію відкочено`,
     hint: {
-      en: "Nothing was written. The rows appeared after the plan, or an earlier step of the plan wrote them (a type change with USING, a data step of a promotion: it must give NULL in a folder and a value in an item). Plan again: the plan counts these rows, fills what it may and names the steps for the rest.",
-      uk: "Нічого не записано. Рядки з'явилися після плану або їх записав попередній крок плану (зміна типу з USING, крок даних промоції: він має дати NULL у групі й значення в елементі). Сплануйте знову: план порахує ці рядки, заповнить дозволене й назве кроки для решти.",
+      en: "Nothing was written. The rows appeared after the plan, or an earlier step of the plan wrote them (a type change with USING, a data step of a promotion: it must give NULL in a folder and a value in an item). Plan again: the plan counts these rows, fills what it may and names the steps for the rest. If the plan also changes the type of this column, plan and apply that change alone first.",
+      uk: "Нічого не записано. Рядки з'явилися після плану або їх записав попередній крок плану (зміна типу з USING, крок даних промоції: він має дати NULL у групі й значення в елементі). Сплануйте знову: план порахує ці рядки, заповнить дозволене й назве кроки для решти. Якщо план ще й міняє тип цієї колонки, спершу сплануйте й застосуйте саму зміну типу.",
     },
   },
   "apply.backfill-rows-changed": {
@@ -7523,17 +7523,21 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Колонки реквізиту ${p.column} таблиці ${p.table} мають значення в групах: ${p.rows} (перші ключі: ${p.keys}). Група має лише стандартні реквізити, а план значень не стирає`,
     hint: {
       en: (p) =>
-        p.detail === "promotion"
-          ? `No plan was written and no row was changed. In this order: 1) clear the attribute in the folders of the adopted table: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; if the attribute is filled by a data step of the promotion, make the step give NULL for a folder; 2) plan again.`
-          : p.detail === "notNull"
-            ? `No plan was written and no row was changed. The column is still NOT NULL, so a folder cannot be cleared yet. In this order: 1) stay on the previous platform version, or put it back; 2) remove required from the attribute, plan and apply: the plan asks for a permission to drop NOT NULL; 3) clear the attribute in the folders: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; 4) put required back in the metadata file, but do not apply it on the previous version; 5) update the platform, plan and apply: the new version requires the attribute of items only.`
-            : `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) clear the attribute in the folders: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; 3) update the platform, plan and apply.`,
+        p.detail === "promotionNotNull"
+          ? `No plan was written and no row was changed. The column is NOT NULL in the adopted table, so the folders cannot be cleared there. In this order: 1) declare a data step (fill) of the promotion for this attribute with the expression: ${p.expression}. It erases the values: to keep them, copy them first: ${p.show}; 2) plan again and apply: the plan asks for a permission to drop NOT NULL.`
+          : p.detail === "promotion"
+            ? `No plan was written and no row was changed. In this order: 1) clear the attribute in the folders of the adopted table: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; if the attribute is filled by a data step of the promotion, make the step give NULL for a folder; 2) plan again.`
+            : p.detail === "notNull"
+              ? `No plan was written and no row was changed. The column is still NOT NULL, so a folder cannot be cleared yet. In this order: 1) stay on the previous platform version, or put it back; 2) remove required from the attribute, plan and apply: the plan asks for a permission to drop NOT NULL; 3) clear the attribute in the folders: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; 4) put required back in the metadata file, but do not apply it on the previous version; 5) update the platform, plan and apply: the new version requires the attribute of items only.`
+              : `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) clear the attribute in the folders: ${p.clear}. It erases the values: to keep them, copy them first: ${p.show}; 3) update the platform, plan and apply.`,
       uk: (p) =>
-        p.detail === "promotion"
-          ? `План не записано, жодного рядка не змінено. По порядку: 1) очистіть реквізит у групах прийнятої таблиці: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; якщо реквізит заповнює крок даних промоції, нехай крок дає групі NULL; 2) сплануйте знову.`
-          : p.detail === "notNull"
-            ? `План не записано, жодного рядка не змінено. Колонка ще NOT NULL, тож очистити групу поки не можна. По порядку: 1) лишіть попередню версію платформи або поверніть її; 2) зніміть required з реквізиту, сплануйте й застосуйте: план попросить дозвіл на зняття NOT NULL; 3) очистіть реквізит у групах: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 4) поверніть required у файл метаданих, але попередньою версією не застосовуйте; 5) оновіть платформу, сплануйте й застосуйте: нова версія вимагає реквізиту лише в елементів.`
-            : `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) очистіть реквізит у групах: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
+        p.detail === "promotionNotNull"
+          ? `План не записано, жодного рядка не змінено. У прийнятій таблиці колонка NOT NULL, тож очистити групи там не можна. По порядку: 1) оголосіть для реквізиту крок даних (fill) промоції з виразом: ${p.expression}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 2) сплануйте знову й застосуйте: план попросить дозвіл на зняття NOT NULL.`
+          : p.detail === "promotion"
+            ? `План не записано, жодного рядка не змінено. По порядку: 1) очистіть реквізит у групах прийнятої таблиці: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; якщо реквізит заповнює крок даних промоції, нехай крок дає групі NULL; 2) сплануйте знову.`
+            : p.detail === "notNull"
+              ? `План не записано, жодного рядка не змінено. Колонка ще NOT NULL, тож очистити групу поки не можна. По порядку: 1) лишіть попередню версію платформи або поверніть її; 2) зніміть required з реквізиту, сплануйте й застосуйте: план попросить дозвіл на зняття NOT NULL; 3) очистіть реквізит у групах: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 4) поверніть required у файл метаданих, але попередньою версією не застосовуйте; 5) оновіть платформу, сплануйте й застосуйте: нова версія вимагає реквізиту лише в елементів.`
+              : `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) очистіть реквізит у групах: ${p.clear}. Значення зітруться: потрібні — спершу збережіть їх: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
     },
   },
   "plan.folder-item-empty": {

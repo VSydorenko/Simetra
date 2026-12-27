@@ -219,6 +219,36 @@ describe("a base of the previous platform version", () => {
     })
   })
 
+  it("folders become ItemsOnly: the default fills the former folders", async () => {
+    await target(async (url) => {
+      await deploy(url, await itemModel([rate({ required: true })]))
+      await addRow(url, F1, true)
+      await addRow(url, I1, false, { rate: "1" }, F1)
+      await deploy(
+        url,
+        await itemModel(
+          [rate({ required: true, defaultValue: 7 })],
+          "ItemsOnly"
+        )
+      )
+      expect(await query(url, "select rate from app.item order by id")).toEqual(
+        [{ rate: 7 }, { rate: 1 }]
+      )
+    })
+  })
+
+  it("a folder value is refused together with a change of the type, and clearing is enough", async () => {
+    await target(async (url) => {
+      await deploy(url, await beforeFolders([note()]))
+      await addRow(url, F1, true, { note: "'x'" })
+      const wanted = await itemModel([note({ length: 50 })])
+      const [refusal] = errorsOf(await planOn(url, wanted))
+      expect(refusal).toMatchObject({ code: "plan.folder-values", rows: 1 })
+      await query(url, String((refusal as { clear?: unknown }).clear))
+      await deploy(url, wanted)
+    })
+  })
+
   it("item parents and lines of folders are refused together, and the steps work", async () => {
     const wanted = await itemModel([])
     await target(async (url) => {

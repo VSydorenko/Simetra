@@ -2,6 +2,8 @@ import type { PromotionRecord } from "simetra/compiler"
 import {
   isObjectOrigin,
   quoteIdent,
+  type CatalogModel,
+  type CatalogTable,
   type PhysicalSnapshot,
 } from "simetra/model"
 import type { LockedTable } from "../../engine"
@@ -235,6 +237,61 @@ function isTableOf(
   if (!isObjectOrigin(table.origin)) return false
   const { objectId, tabularSectionId, part } = table.origin
   return part === undefined && (tabularSectionId ?? objectId) === id
+}
+
+/**
+ * Чи `NOT NULL` колонки цілі можна зняти до кроків двигуна. Під первинним
+ * ключем і `IDENTITY` Postgres його не віддає, доки двигун не зняв їх самих.
+ */
+const held = (table: CatalogTable | undefined, name: string): boolean => {
+  const column = table?.columns.find((c) => c.name === name)
+  return (
+    column?.notNull === true &&
+    column.identity === undefined &&
+    table?.primaryKey?.columns.includes(name) !== true
+  )
+}
+
+/**
+ * Намір, що звільняє від `NOT NULL` прийняті колонки, які пише крок даних і
+ * які в бажаному стані порожніми бувають. Крок даних пише до кроків двигуна,
+ * тож інакше його `NULL` (власний реквізит групи) впав би `23502`, хоч далі
+ * план обмеження однаково знімає. Дозвіл той самий: клас `relaxation`.
+ */
+export function withFreedColumns(
+  intent: RenameIntent,
+  record: PromotionRecord,
+  desired: Pick<PhysicalSnapshot, "tables">,
+  live: Pick<CatalogModel, "tables">
+): RenameIntent {
+  const steps = record.tables.flatMap((t) => {
+    const target = desired.tables.find((d) => isTableOf(d, t.id))
+    const source = live.tables.find(
+      (l) => l.schema === t.schema && l.name === t.from
+    )
+    const written = new Set(
+      record.dataSteps
+        .filter((s) => s.schema === t.schema && s.table === t.from)
+        .map((s) => s.column)
+    )
+    return record.columns
+      .filter(
+        (c) =>
+          c.schema === t.schema &&
+          c.table === t.to &&
+          written.has(c.to) &&
+          held(source, c.from) &&
+          target?.columns.find((d) => d.name === c.to)?.notNull === false
+      )
+      .map((c) => ({
+        ...intentStep(
+          `ALTER TABLE ${qualified(t.schema, t.to)} ALTER COLUMN ${quoteIdent(c.to)} DROP NOT NULL`,
+          [{ schema: t.schema, name: t.from }]
+        ),
+        class: "relaxation" as const,
+      }))
+  })
+  return { ...intent, steps: [...intent.steps, ...steps] }
 }
 
 /** Намір із додатковими тимчасовими іменами (канонічні імена, спека промоції §5). */

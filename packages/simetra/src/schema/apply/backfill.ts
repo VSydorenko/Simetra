@@ -234,7 +234,8 @@ interface FolderSite {
 }
 
 /** Чому порушення є: від цього залежать кроки, які називає відмова. */
-type FolderDetail = "notNull" | "nullable" | "added" | "promotion"
+type FolderDetail =
+  "notNull" | "nullable" | "added" | "promotion" | "promotionNotNull"
 
 const producesConstraint = (
   action: Pick<EngineAction, "produced">,
@@ -277,9 +278,9 @@ const addsFilled = (
  * Кожна дія, що ставить `CHECK` групи на наявну таблицю: що заповнити, що
  * зняти й що порахувати. Рядок рахується таким, яким його побачить
  * обмеження: порожнє значення елемента — уже з default, нова колонка — зі
- * своїм. Чого вихідний стан не показує — тип, який план змінює, значення, яке
- * запише крок даних промоції, — план не рахує: це робить сторож перед кроком
- * (`withNotNullChecks`).
+ * своїм. Чого вихідний стан не показує — значення, яке запише крок даних
+ * промоції, рядок із самих пробілів у колонці, чий тип план змінює, — план не
+ * рахує: це робить сторож перед кроком (`withNotNullChecks`).
  */
 function folderSites(p: BackfillInput): FolderSite[] {
   const created = createdByPlan(p.actions)
@@ -318,11 +319,11 @@ function folderSites(p: BackfillInput): FolderSite[] {
       const isNew = columns.every((c) => c.live === undefined)
       const countable =
         !written(folder) &&
-        columns.every(
-          ({ name, live, desired }) =>
-            live === undefined ||
-            (live.type === desired?.type && !written(name))
-        )
+        columns.every(({ name, live }) => live === undefined || !written(name))
+      // Порожнє видно за будь-якого типу, а вираз обмеження — лише за бажаного
+      const sameType = columns.every(
+        ({ live, desired }) => live === undefined || live.type === desired?.type
+      )
       const folderColumn: FolderColumn =
         liveFolder === undefined
           ? { name: folder, value: "false" }
@@ -361,10 +362,12 @@ function folderSites(p: BackfillInput): FolderSite[] {
               ],
               expression: checkExpression(wanted, folderRule),
             }),
-            detail: promoted
-              ? "promotion"
-              : columns.some((c) => c.live?.notNull === true)
-                ? "notNull"
+            detail: columns.some((c) => c.live?.notNull === true)
+              ? promoted
+                ? "promotionNotNull"
+                : "notNull"
+              : promoted
+                ? "promotion"
                 : "nullable",
           })
         sites.push({
@@ -390,13 +393,18 @@ function folderSites(p: BackfillInput): FolderSite[] {
               ]
             : []
         )
+        const filledHere = (name: string) =>
+          fills.some((f) => f.column === name)
+        const judged = sameType
+          ? columns
+          : columns.filter((c) => !c.filled && !filledHere(c.name))
         const checks: FolderSite["checks"] = []
-        if (countable)
+        if (countable && judged.length > 0)
           checks.push({
             check: folderCheck("itemEmpty", contract, attribute, {
               columns: [
                 folderColumn,
-                ...columns.map(
+                ...judged.map(
                   ({ name, live, desired, filled }): FolderColumn => {
                     if (live === undefined)
                       return {
@@ -406,7 +414,7 @@ function folderSites(p: BackfillInput): FolderSite[] {
                           desired?.type
                         ),
                       }
-                    return fills.some((f) => f.column === name)
+                    return filledHere(name)
                       ? {
                           name,
                           from: name,
@@ -416,7 +424,11 @@ function folderSites(p: BackfillInput): FolderSite[] {
                   }
                 ),
               ],
-              expression: checkExpression(wanted, requiredCheck),
+              expression: sameType
+                ? checkExpression(wanted, requiredCheck)
+                : judged
+                    .map((c) => `${quoteIdent(c.name)} IS NOT NULL`)
+                    .join(" AND "),
             }),
             detail: promoted ? "promotion" : isNew ? "added" : "nullable",
           })
@@ -621,6 +633,16 @@ function folderRefusal(
     ...(folder === undefined ? {} : { folder: quoteIdent(folder) }),
     ...(detail === undefined ? {} : { detail }),
     ...(structure ? { show: folderStructureRows(check) } : {}),
+    ...(detail === "promotionNotNull"
+      ? {
+          expression: columns
+            .map(
+              (c) =>
+                `CASE WHEN ${quoteIdent(folder!)} THEN NULL ELSE ${quoteIdent(c)} END`
+            )
+            .join("; "),
+        }
+      : {}),
     ...(check.count === "folderValues"
       ? {
           show: `SELECT ${[check.key, ...columns].map(quoteIdent).join(", ")} FROM ${qualified(check.table)} WHERE ${quoteIdent(folder!)}`,

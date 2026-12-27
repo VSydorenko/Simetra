@@ -11,7 +11,9 @@ import {
   errors,
   member,
   options,
+  mapping as plain,
   planned,
+  promoted,
   projectWith,
   scope,
   templateOf,
@@ -217,6 +219,173 @@ describe("a promotion into a catalog with folders", () => {
       ).toEqual([
         { id: GROUP, is_folder: true, rate: null },
         { id: ITEM, is_folder: false, rate: 5 },
+      ])
+    })
+  })
+
+  // Колонка прийнятої таблиці — `NOT NULL`: очистити групу SQL там не можна, а
+  // крок даних пише раніше за кроки двигуна. Вихід із відмови йде до кінця.
+  it("refuses a value of a folder in a NOT NULL column, and the data step it names works", async () => {
+    await inTarget(EMPTY, scope, async (url) => {
+      const table = adopted()
+      const coded = {
+        ...table,
+        columns: [
+          ...table.columns,
+          {
+            id: uuid(9641),
+            name: "code",
+            physicalName: "code",
+            type: "Text",
+            notNull: true,
+          },
+        ],
+      }
+      const withFill = async (fill: unknown[]) => {
+        const dir = await projectWith({ member: coded })
+        const planning = async () => {
+          const r = await call(
+            "promote",
+            promoteInput.parse({
+              ...mapping,
+              columns: {
+                ...mapping.columns,
+                code: { to: "attribute", element: { name: "code" } },
+              },
+              fill: [...mapping.fill, ...fill],
+            }),
+            options(dir, url)
+          )
+          expect(errors(r), JSON.stringify(r.diagnostics)).toEqual([])
+        }
+        return { dir, planning }
+      }
+      const before = await withFill([])
+      const first = await apply(before.dir, url, await planned(before.dir, url))
+      expect(errors(first), JSON.stringify(first.diagnostics)).toEqual([])
+      await query(
+        url,
+        `insert into app.members (id, name, is_group, code) values
+           ('${GROUP}', 'group', true, 'g'), ('${ITEM}', 'item', false, 'i')`
+      )
+      await before.planning()
+      const refused = await call("plan", {}, options(before.dir, url))
+      const [refusal, ...rest] = refused.diagnostics.filter(
+        (d) => d.severity === "error"
+      )
+      expect(rest).toEqual([])
+      expect(refusal).toMatchObject({
+        code: "plan.folder-values",
+        params: {
+          detail: "promotionNotNull",
+          expression: "CASE WHEN is_group THEN NULL ELSE code END",
+        },
+      })
+
+      const after = await withFill([
+        {
+          target: { to: "attribute", name: "code" },
+          expression: String(refusal!.params!.expression),
+        },
+      ])
+      await after.planning()
+      const data = await planned(after.dir, url)
+      await withCopy(templateOf(url), async (copy) => {
+        const rehearsed = await apply(after.dir, copy, data, { rehearse: true })
+        expect(
+          errors(rehearsed),
+          JSON.stringify(rehearsed.diagnostics)
+        ).toEqual([])
+      })
+      const applied = await apply(after.dir, url, data)
+      expect(errors(applied), JSON.stringify(applied.diagnostics)).toEqual([])
+      expect(
+        await query(
+          url,
+          "select id, is_folder, code from app.member order by id"
+        )
+      ).toEqual([
+        { id: GROUP, is_folder: true, code: null },
+        { id: ITEM, is_folder: false, code: "i" },
+      ])
+    })
+  })
+})
+
+describe("a data step writes NULL to an adopted NOT NULL column", () => {
+  // Правило загальне: колонку звільняє намір, бо крок даних пише раніше за
+  // двигун. Дозвіл на послаблення від цього не зникає.
+  it("writes it when the attribute is optional, and asks for the permission", async () => {
+    await inTarget(EMPTY, scope, async (url) => {
+      const table = member()
+      const { dir, data } = await promoted(url, {
+        member: {
+          ...table,
+          columns: [
+            ...table.columns,
+            {
+              id: uuid(9651),
+              name: "code",
+              physicalName: "code",
+              type: "Text",
+              notNull: true,
+            },
+          ],
+        },
+        seed: `insert into app.members (id, name, code) values
+                 ('${GROUP}', 'none', '-'), ('${ITEM}', 'some', 'i')`,
+        mapping: promoteInput.parse({
+          ...plain(),
+          columns: {
+            ...plain().columns,
+            code: {
+              to: "attribute",
+              element: { name: "code", required: false },
+            },
+          },
+          fill: [
+            ...plain().fill,
+            {
+              target: { to: "attribute", name: "code" },
+              expression: "nullif(code, '-')",
+            },
+          ],
+        }),
+      })
+      // Поруч є й послаблення прийнятої політики: судиться лише ця колонка
+      const relaxing = data.steps.filter((s) =>
+        /"?code"? DROP NOT NULL/.test(s.sql)
+      )
+      expect(
+        relaxing.map((s) => [s.origin, s.class]),
+        JSON.stringify(
+          data.steps
+            .filter((s) => s.class === "relaxation")
+            .map((s) => [s.id, s.sql])
+        )
+      ).toEqual([["intent", "relaxation"]])
+      expect(data.requiredPermissions).toContain(relaxing[0]!.id)
+      await withCopy(templateOf(url), async (copy) => {
+        const rehearsed = await apply(dir, copy, data, { rehearse: true })
+        expect(
+          errors(rehearsed),
+          JSON.stringify(rehearsed.diagnostics)
+        ).toEqual([])
+      })
+      const refused = await apply(dir, url, {
+        ...data,
+        requiredPermissions: data.requiredPermissions.filter(
+          (id) => id !== relaxing[0]!.id
+        ),
+      })
+      expect(errors(refused)).toEqual(["apply.permission-required"])
+      const applied = await apply(dir, url, data)
+      expect(errors(applied), JSON.stringify(applied.diagnostics)).toEqual([])
+      expect(
+        await query(url, "select id, code from app.member order by id")
+      ).toEqual([
+        { id: GROUP, code: null },
+        { id: ITEM, code: "i" },
       ])
     })
   })

@@ -1662,13 +1662,29 @@ describe("the folder rule of an own attribute", () => {
     ])
   })
 
+  // Порожнє видно за будь-якого типу: без цього план пропускав порушення, а
+  // застосування відмовляло порадою спланувати знову — і так по колу.
+  it("counts a column whose type the plan changes", () => {
+    const extra = {
+      source: withNote({ type: "integer" }),
+      desired: model(
+        table([column("id"), isFolder, column("note")], {
+          checks: desired.tables[0]!.checks,
+        })
+      ),
+    }
+    expect(kinds(extra)).toEqual(["folderValues", "itemEmpty"])
+    expect(codes(plan(extra, { folderValues: 1, itemEmpty: 1 }))).toEqual([
+      "plan.folder-values",
+      "plan.folder-item-empty",
+    ])
+    const [, empty] = backfillTargets(input(over(extra)))
+    expect(empty).toMatchObject({
+      where: "NOT is_folder AND (note IS NOT NULL) IS FALSE",
+    })
+  })
+
   it.each<[string, Partial<BackfillInput>]>([
-    [
-      "a type the plan changes",
-      {
-        source: withNote({ type: "integer" }),
-      },
-    ],
     [
       "a value a data step writes",
       {

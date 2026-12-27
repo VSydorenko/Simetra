@@ -83,6 +83,7 @@ export {
   readAccessDependents,
   readEquivalenceObjects,
   renameIntent,
+  withFreedColumns,
   stepConversions,
   unclassifiedRemovals,
   unrealizedRenames,

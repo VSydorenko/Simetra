@@ -159,6 +159,7 @@ import {
   promotionDriftRefusal,
   readDescendants,
   renameIntent,
+  withFreedColumns,
   stepConversions,
   unclassifiedRemovals,
   unrealizedRenames,
@@ -1696,7 +1697,12 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
 
   // Власники тіні — у нових іменах, цілі — ще в старих: без перекладу
   // перейменовані таблиці випали б із порівняння (спека промоції §7.2)
-  const intent = renameIntent(record, c.model.physical)
+  const intent = withFreedColumns(
+    renameIntent(record, c.model.physical),
+    record,
+    c.model.physical,
+    live.extracted.model
+  )
   const mismatched = ownerMismatches(
     c.targetOwners,
     ownersInOldNames(target.owners, intent.tablesNewToOld)

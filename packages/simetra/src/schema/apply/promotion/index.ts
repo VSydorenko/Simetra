@@ -8,6 +8,7 @@ export {
 export {
   addedColumns,
   renameIntent,
+  withFreedColumns,
   withTempNames,
   type RenameIntent,
 } from "./intent"
