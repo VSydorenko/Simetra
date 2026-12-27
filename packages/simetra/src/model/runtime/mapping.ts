@@ -40,6 +40,7 @@ import {
   INTEGER_TEXT,
   encodeItemValue,
   encodePair,
+  encodeWrittenValue,
   isNonNegativeInteger,
   isPlainObject,
 } from "./values"
@@ -291,6 +292,11 @@ interface Level {
   prefix: string
   /** Вид шляху реквізитів рівня: шапка й ТЧ — `attribute`, решта — свій. */
   pathKind: ErrorPathKind
+  /**
+   * Рівень несе значення для запису шапки: лише тут дата документа буває днем
+   * без часу. База CAS і рядки ТЧ його не мають.
+   */
+  day?: true
   /** Де шукалося ім'я — для `unknown`. */
   where: { object: string; section?: string }
 }
@@ -317,7 +323,7 @@ function levelToWire(
   containerKind: ErrorPathKind
 ): Row {
   if (!isPlainObject(record)) return refuseInvalid(path, containerKind)
-  const { plain, attributes, prefix, pathKind, where } = level
+  const { plain, attributes, prefix, pathKind, day, where } = level
   // Спершу невідомі імена: це дефект T4, і він важливіший за значення.
   for (const key of Object.keys(record)) {
     if (
@@ -334,7 +340,7 @@ function levelToWire(
   for (const attribute of attributes) {
     // Відсутнє лишається відсутнім (В9): ядро лишає старе значення.
     if (!own(record, attribute.name)) continue
-    const encoded = encodeItemValue(
+    const encoded = (day === true ? encodeWrittenValue : encodeItemValue)(
       attribute,
       record[attribute.name],
       `${prefix}${attribute.name}`,
@@ -405,8 +411,9 @@ const memberLevel = (membership: CatalogEntry): Level => ({
 /**
  * Maps a logical operation to its wire form (T4): the object becomes its
  * UUID, names become physical columns and section ids, values go through
- * `encodeItemValue` (a pair becomes two columns, an enumeration its label).
- * A name outside the catalog is `unknown`; a value `encodeItemValue`
+ * `encodeItemValue` (a pair becomes two columns, an enumeration its label); a
+ * day without a time passes in `values` as it is ({@link encodeWrittenValue}).
+ * A name outside the catalog is `unknown`; a value the codec
  * refuses is `invalid` with the logical path. A field absent from the input
  * stays absent.
  */
@@ -426,6 +433,7 @@ export function operationToWire(
           attributes: entry.attributes,
           prefix: "",
           pathKind: "attribute",
+          day: true,
           where: { object: entry.id },
         },
         op.values,
