@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from "react"
-import { momentToZonedTime, zonedTimeToMoment } from "simetra/model"
+import { isDate, momentToZonedTime, zonedTimeToMoment } from "simetra/model"
 import {
   dateInputText,
   dayOfInput,
@@ -66,6 +66,7 @@ export type DateInputProps = Omit<
  */
 export function DateInput({
   withTime,
+  note,
   value,
   text,
   read,
@@ -74,17 +75,28 @@ export function DateInput({
   "aria-describedby": describedBy,
   ...input
 }: DateInputProps & {
-  withTime: boolean
+  /** `"optional"` — a day alone is a value of the input too. */
+  withTime: boolean | "optional"
+  /** Words under the input about its value, part of its description. */
+  note?: string | undefined
   /** The text of a value for the input. */
   text(value: unknown): string
-  /** The value of a read text of ISO; `given` is {@link Memory.given}. */
-  read(local: string, given: unknown): { value: unknown; reason?: InputReason }
+  /**
+   * The value of a read text of ISO; `given` is {@link Memory.given}. `moved`
+   * is the value a chosen day was put into: its clock is not typed anew.
+   */
+  read(
+    local: string,
+    given: unknown,
+    moved?: unknown
+  ): { value: unknown; reason?: InputReason }
 }): ReactElement {
   const options = useTextOptions()
   const { message } = useTexts()
   const source = useCalendarSource()
   const element = useRef<HTMLInputElement>(null)
   const hintId = useId()
+  const noteId = useId()
   const [memory, setMemory] = useState<Memory>({ given: value })
   /** Людина ще набирає: слова відмови були б уже на першій цифрі. */
   const [typing, setTyping] = useState(false)
@@ -102,13 +114,13 @@ export function DateInput({
     setMemory({ given: value })
   const shown = memory.own?.text ?? text(value)
 
-  const give = (typed: string) => {
+  const give = (typed: string, moved?: unknown) => {
     const answer = (): ReturnType<typeof read> => {
       if (typed.trim() === "") return { value: null }
       const reading = readDateInput(typed, withTime, options)
       switch (reading.kind) {
         case "read":
-          return read(reading.local, memory.given)
+          return read(reading.local, memory.given, moved)
         case "unfinished":
           return { value: typed, reason: INPUT_REASONS.unfinished }
         case "nonexistent":
@@ -128,8 +140,9 @@ export function DateInput({
     const next = withTime ? withDay(shown, day, options) : text(day)
     // Часу за людину не ставимо: лишається його дописати.
     const isShort =
-      withTime && readDateInput(next, true, options).kind === "unfinished"
-    give(isShort ? `${next} ` : next)
+      withTime === true &&
+      readDateInput(next, true, options).kind === "unfinished"
+    give(isShort ? `${next} ` : next, value)
   }
   const day = message("value.dayHint")
   const hint = withTime ? `${day} ${message("value.clockHint")}` : day
@@ -141,7 +154,11 @@ export function DateInput({
     inputMode: "numeric",
     placeholder: hint,
     "aria-invalid": typing ? undefined : invalid,
-    "aria-describedby": [describedBy, hintId]
+    "aria-describedby": [
+      describedBy,
+      note === undefined ? undefined : noteId,
+      hintId,
+    ]
       .filter((id) => id !== undefined)
       .join(" "),
     value: shown,
@@ -182,7 +199,14 @@ export function DateInput({
       "span",
       { id: hintId, className: "simetra-hidden-text" },
       source === undefined ? hint : `${hint}. ${message("calendar.key")}`
-    )
+    ),
+    note === undefined
+      ? null
+      : createElement(
+          "span",
+          { id: noteId, className: "simetra-date__note" },
+          note
+        )
   )
 }
 
@@ -259,13 +283,16 @@ const useForeignBrowser = (zone: string): boolean =>
 /**
  * The editor of a `DateTime`: the local time of the project.
  * It names the zone when the browser lives in another one, and the offset when
- * the shown local time happens twice.
+ * the shown local time happens twice. With `autotime` a day without a time is a
+ * value too: the server gives it the time, and the field says so.
  */
 export function DateTimeField({
   value,
+  autotime = false,
   "aria-describedby": describedBy,
   ...input
-}: DateInputProps): ReactElement {
+}: DateInputProps & { autotime?: boolean }): ReactElement {
+  const { message } = useTexts()
   const zone = useTimeZone()
   const foreign = useForeignBrowser(zone)
   const noteId = useId()
@@ -279,12 +306,21 @@ export function DateTimeField({
     // Відмовлений текст — уже місцевий час: моментом його не читають.
     return dateInputText(zoned?.local ?? String(shown), options)
   }
-  const read = (local: string, given: unknown) => {
+  const read = (local: string, given: unknown, moved?: unknown) => {
+    // Лише день: момент йому поставить сервер.
+    if (!local.includes("T")) return { value: local }
     const before = zonedTimeOf(given, zone)
-    // Той самий показ — той самий момент: зсуву в тексті немає.
+    // Той самий показ — той самий момент: зсуву й часток у тексті немає.
     if (before !== undefined && shortClock(before.local) === local)
       return { value: given }
-    const found = zonedTimeToMoment(local, zone)
+    // Вибраний день лишає час цілим: часток у показаному тексті немає.
+    const clock = (text: string) => text.slice(text.indexOf("T"))
+    const source = zonedTimeOf(moved, zone)
+    const entered =
+      source !== undefined && clock(shortClock(source.local)) === clock(local)
+        ? local.slice(0, local.indexOf("T")) + clock(source.local)
+        : local
+    const found = zonedTimeToMoment(entered, zone)
     switch (found.kind) {
       case "single":
         return { value: found.moment }
@@ -298,10 +334,10 @@ export function DateTimeField({
               : found.moment,
         }
       case "nonexistent":
-        return { value: local, reason: INPUT_REASONS.nonexistent }
+        return { value: entered, reason: INPUT_REASONS.nonexistent }
       case "out-of-range":
         // Без зсуву це не момент: такий текст відхиляє кодек.
-        return { value: local }
+        return { value: entered }
     }
   }
   return createElement(
@@ -309,7 +345,11 @@ export function DateTimeField({
     { className: "simetra-date-time" },
     createElement(DateInput, {
       ...input,
-      withTime: true,
+      withTime: autotime ? "optional" : true,
+      note:
+        autotime && typeof value === "string" && isDate(value)
+          ? message("value.timeAutomatic")
+          : undefined,
       value,
       text,
       read,

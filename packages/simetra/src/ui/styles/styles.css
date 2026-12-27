@@ -278,7 +278,8 @@
     opacity: 0.5;
   }
 
-  .simetra-date__status:not(:empty) {
+  .simetra-date__status:not(:empty),
+  .simetra-date__note {
     display: block;
     color: var(--color-text-secondary);
     font-size: var(--text-xs);

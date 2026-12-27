@@ -137,6 +137,25 @@ describe("новий запис: послано день, у рядку — мо
     expect(o.writer.attempts).toHaveLength(2)
   })
 
+  it("стерта дата не їде в записі: день вибере сервер", async () => {
+    const o = opened({ date: DAY })
+    type(o.form, "date", null)
+    o.form.save()
+    expect(o.contents[0]!.values).not.toHaveProperty("date")
+  })
+
+  it("стерта дата, відповідь загублено: рядок із моментом — не різниця", async () => {
+    const o = opened({ date: DAY })
+    type(o.form, "date", null)
+    await lost(o)
+    await o.read("read", EMPTY)
+    await foundAfterSecond(o, MOMENT)
+    expect(o.form.getState()).toMatchObject({
+      ...clean,
+      values: { date: MOMENT },
+    })
+  })
+
   const kept = {
     stage: "existing",
     state: "conflict",

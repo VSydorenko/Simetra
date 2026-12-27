@@ -167,7 +167,7 @@ describe("вибір дня в полі з часом", () => {
       "DateTime",
       "2026-12-25T12:30:07.120456Z"
     )
-    expect(o.input.value).toBe("25.12.2026 14:30:07.120456")
+    expect(o.input.value).toBe("25.12.2026 14:30:07")
     await o.press()
     await o.pick()
     expect(o.given).toEqual([["2027-01-05T12:30:07.120456Z"]])

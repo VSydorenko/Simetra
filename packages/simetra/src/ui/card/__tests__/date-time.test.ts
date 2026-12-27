@@ -163,6 +163,20 @@ describe("поле дати в картці", () => {
     expect(o.writes()).toEqual(["2026-03-29T01:30:00Z"])
   })
 
+  it("дата з autotime збереженого запису обов'язкова, стерта — не пишеться", async () => {
+    const o = await openMoment(CardHost, NEW_YEAR_EVE, runtimes, {
+      autotime: true,
+      notNull: true,
+    })
+    const mark = () =>
+      o.c.querySelector('[data-field-slot="at"] [data-required="save"]')
+    expect(mark()).not.toBeNull()
+    type(o, "")
+    expect(o.refusal()).not.toBeNull()
+    expect(canSave(o)).toBe(false)
+    expect(o.writes()).toEqual([])
+  })
+
   it("правка іншого поля не обрізає збереженого моменту", async () => {
     const saved = "2026-07-15T10:00:07.120456Z"
     const o = await openMoment(CardHost, saved, runtimes)
@@ -184,9 +198,9 @@ describe("поле дати в картці", () => {
     await o.press("action.save")
     await o.press("action.takeServer")
     confirmDiscard()
-    expect(o.input().value).toBe("2026-07-15 13:00:07.120999")
+    expect(o.input().value).toBe("2026-07-15 13:00:07")
     type(o, "2026-08-15 13:00")
-    type(o, "2026-07-15 13:00:07.120999")
+    type(o, "2026-07-15 13:00:07")
     await o.press("action.save")
     expect(o.writes()).toEqual([
       "2026-08-15T10:00:00Z",

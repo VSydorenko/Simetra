@@ -6,7 +6,12 @@ import { renderToString } from "react-dom/server"
 import type { CatalogEntryAttribute, CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
-import { FieldEditor, FieldView } from "../field"
+import {
+  FieldEditor,
+  FieldView,
+  HostFieldEditor,
+  type EditedRecord,
+} from "../field"
 import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"
 import { inZone, useProcessZone } from "./zone.support"
@@ -72,7 +77,11 @@ describe("DateTime без CatalogProvider", () => {
 })
 
 /** The field over a host that keeps its value and refusal as a draft does. */
-function mounted(attribute: CatalogEntryAttribute, saved: string | null) {
+function mounted(
+  attribute: CatalogEntryAttribute,
+  saved: string | null,
+  props: { condition?: boolean; record?: EditedRecord } = {}
+) {
   const given: [value: unknown, error?: CommandError][] = []
   let host!: (value: unknown, error?: CommandError) => void
   function Host() {
@@ -82,7 +91,8 @@ function mounted(attribute: CatalogEntryAttribute, saved: string | null) {
     }>({ value: saved })
     host = (value, error) =>
       setDraft(error === undefined ? { value } : { value, error })
-    return createElement(FieldEditor, {
+    return createElement(HostFieldEditor, {
+      ...props,
       attribute,
       value: draft.value,
       "aria-invalid": draft.error !== undefined || undefined,
@@ -121,7 +131,7 @@ const UNFINISHED = refusal("at", "date-unfinished")
 describe("поле DateTime: місцевий час ↔ момент", () => {
   it("вводить і показує час проєкту, а не браузера", () => {
     const o = mounted(AT, "2026-07-15T10:00:07.123Z")
-    expect(o.input().value).toBe("2026-07-15 13:00:07.123")
+    expect(o.input().value).toBe("2026-07-15 13:00:07")
     // Правка хвилин не губить секунд і мілісекунд.
     o.type("2026-07-15 13:05:07.123")
     o.type("2026-12-31 23:30")
@@ -132,16 +142,25 @@ describe("поле DateTime: місцевий час ↔ момент", () => {
   })
 
   it.each([
-    ["2026-07-15T10:00:07.120456Z", "2026-07-15 13:00:07.120456"],
-    ["2026-07-15T10:00:00.000456Z", "2026-07-15 13:00:00.000456"],
+    ["2026-07-15T10:00:07.120456Z", "2026-07-15 13:00:07"],
+    ["2026-07-15T10:00:00.000456Z", "2026-07-15 13:00"],
     ["2026-07-15T10:00:00+00:00", "2026-07-15 13:00"],
   ])("%s: змінили й повернули — момент той самий", (saved, local) => {
-    const o = mounted(AT, saved)
-    expect(o.input().value).toBe(local)
-    o.type("2026-08-15 13:00")
-    // Той самий час і тоді, коли його набрано з нульовими секундами.
-    o.type(local === "2026-07-15 13:00" ? `${local}:00` : local)
-    expect(o.given).toEqual([["2026-08-15T10:00:00Z"], [saved]])
+    for (const condition of [false, true]) {
+      const o = mounted(AT, saved, { condition })
+      expect(o.input().value).toBe(local)
+      o.type("2026-08-15 13:00")
+      // Той самий показ і тоді, коли його набрано з нульовими секундами.
+      o.type(local === "2026-07-15 13:00" ? `${local}:00` : local)
+      expect(o.given).toEqual([["2026-08-15T10:00:00Z"], [saved]])
+      cleanup()
+    }
+  })
+
+  it("набрані частки секунди лишаються в значенні", () => {
+    const o = mounted(AT, "2026-07-15T10:00:07.120456Z")
+    o.type("2026-07-15 13:00:07.5")
+    expect(o.given).toEqual([["2026-07-15T10:00:07.5Z"]])
   })
 
   it("«взяти серверне» замінює пам'ять: повертається новий момент", () => {
@@ -149,7 +168,7 @@ describe("поле DateTime: місцевий час ↔ момент", () => {
     o.type("2026-08-15 13:00")
     o.replace("2026-07-15T10:00:07.120999Z")
     o.type("2026-08-15 13:00")
-    o.type("2026-07-15 13:00:07.120999")
+    o.type("2026-07-15 13:00:07")
     expect(o.given.at(-1)).toEqual(["2026-07-15T10:00:07.120999Z"])
   })
 
@@ -445,4 +464,65 @@ describe("назва поясу біля поля", () => {
       spy.mockRestore()
     }
   )
+})
+
+describe("дата з autotime: день без часу", () => {
+  const DATE = catalogEntryAttribute({
+    name: "at",
+    column: "at",
+    type: "DateTime",
+    required: false,
+    notNull: true,
+    autotime: true,
+  })
+  const SAVED = "2026-07-15T10:00:00Z"
+  const STORED = { record: { key: "k", values: {} } }
+  const note = (o: ReturnType<typeof mounted>) =>
+    o.input().parentElement!.parentElement!.querySelector(".simetra-date__note")
+
+  it("прийнятий день; слова — описом, доки часу немає", () => {
+    const o = mounted(DATE, SAVED, STORED)
+    expect(note(o)).toBeNull()
+    o.type("2026-07-15")
+    expect(o.given).toEqual([["2026-07-15"]])
+    const said = note(o)!
+    expect(said.textContent).toBe(en["value.timeAutomatic"])
+    expect(o.input().getAttribute("aria-describedby")!.split(" ")).toContain(
+      said.id
+    )
+    expect(o.input().getAttribute("aria-invalid")).toBeNull()
+    o.type("2026-07-15 13:00")
+    expect(o.given.at(-1)).toEqual([SAVED])
+    expect(note(o)).toBeNull()
+  })
+
+  it.each([
+    ["2026-07-15 14", "date-unfinished"],
+    ["2026-02-31", "date-nonexistent"],
+    ["2026-03-29 03:30", "time-nonexistent"],
+  ])("%s — відмова %s", (typed, reason) => {
+    const o = mounted(DATE, SAVED, STORED)
+    o.type(typed)
+    expect(o.given.at(-1)![1]).toMatchObject({ reason })
+    expect(note(o)).toBeNull()
+  })
+
+  it("стерта дата: у збереженому — відмова, у новому — ні", () => {
+    const stored = mounted(DATE, SAVED, STORED)
+    stored.type("")
+    expect(stored.given).toEqual([
+      [null, { code: "command.invalid", path: "at", pathKind: "attribute" }],
+    ])
+    cleanup()
+    const created = mounted(DATE, "2026-07-15", { record: { values: {} } })
+    created.type("")
+    expect(created.given).toEqual([[null]])
+  })
+
+  it("в умові відбору день без часу — не дописано", () => {
+    const o = mounted(DATE, null, { condition: true })
+    o.type("2026-07-15")
+    expect(o.given.at(-1)![1]).toMatchObject({ reason: "date-unfinished" })
+    expect(note(o)).toBeNull()
+  })
 })

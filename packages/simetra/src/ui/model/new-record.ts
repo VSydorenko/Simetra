@@ -478,6 +478,13 @@ export function newRecord(ports: NewRecordPorts): FormController {
       if (field === carrier) continue
       // Поле не прочитане чи невідоме каталогу (`undefined`) — не порожнє: різне.
       const attribute = attributes.get(field)
+      // Порожню дату з `autotime` жоден запис не ніс: її вибрав сервер.
+      if (
+        value === null &&
+        attribute?.autotime === true &&
+        !everSent.has(field)
+      )
+        continue
       if (
         attribute !== undefined &&
         Object.hasOwn(row, field) &&
@@ -544,7 +551,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
     else hold(undefined)
     apply({ type: "sent" })
     const { generation, sent } = draft
-    const values = { ...initial, ...draftValues(draft) }
+    // Порожню дату з `autotime` сервер заповнює, лише коли її в записі немає:
+    // явний `null` він відхиляє.
+    const values: Values = Object.fromEntries(
+      Object.entries({ ...initial, ...draftValues(draft) }).filter(
+        ([field, value]) =>
+          value !== null || attributes.get(field)?.autotime !== true
+      )
+    )
     const lines = draftLines(draft)
     // Порожньої ТЧ у нового запису сервер і так не має.
     const carried = sections.flatMap((section) => {

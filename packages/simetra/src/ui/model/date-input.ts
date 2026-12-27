@@ -55,19 +55,22 @@ function partsOf(text: string): (string | undefined)[] {
 /**
  * Reads what a person typed into a date input: the text of the interface
  * language, `YYYY-MM-DD`, or the digits alone in the order of the language.
- * With `withTime` the clock is a must: a day alone is not finished.
+ * With `withTime` the clock is a must: a day alone is not finished; with
+ * `"optional"` a day alone is read as a day. A typed fraction of a second is
+ * kept.
  */
 export function readDateInput(
   text: string,
-  withTime: boolean,
+  withTime: boolean | "optional",
   options: Pick<TextOptions, "locale">
 ): DateReading {
   const [date = "", clock, ...rest] = partsOf(text)
   const day = readDay(date, options)
   if (day === undefined || rest.length > 0) return UNFINISHED
   if (!isDate(day)) return NONEXISTENT
-  if (!withTime)
-    return clock === undefined ? { kind: "read", local: day } : UNFINISHED
+  if (clock === undefined && withTime !== true)
+    return { kind: "read", local: day }
+  if (withTime === false) return UNFINISHED
   const time =
     clock === undefined ? null : (CLOCK.exec(clock) ?? SOLID_CLOCK.exec(clock))
   if (time === null) return UNFINISHED
@@ -78,13 +81,14 @@ export function readDateInput(
     (seconds !== undefined && Number(seconds) > 59)
   )
     return NONEXISTENT
-  const tail =
-    seconds === undefined
-      ? ""
-      : `:${seconds}${fraction === undefined ? "" : `.${fraction}`}`
+  const local = `${day}T${two(hours)}:${minutes}`
+  // Набрану частку показ відкинув би, а значення мусить її тримати.
+  const digits = fraction?.replace(/0+$/, "") ?? ""
+  if (digits !== "")
+    return { kind: "read", local: `${local}:${seconds}.${digits}` }
   return {
     kind: "read",
-    local: shortClock(`${day}T${two(hours)}:${minutes}${tail}`),
+    local: shortClock(seconds === undefined ? local : `${local}:${seconds}`),
   }
 }
 
@@ -92,7 +96,7 @@ const LOCAL = /^(\d{4}-\d{2}-\d{2})(?:T(.+))?$/
 
 /**
  * The text of a local date or time of ISO in a date input: `25.12.2026 14:30`.
- * The seconds and their fraction are all there when they are not zero. Any other
+ * The seconds are there when they are not zero, their fraction never. Any other
  * text stays as it is.
  */
 export function dateInputText(
