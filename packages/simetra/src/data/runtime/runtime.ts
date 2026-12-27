@@ -762,6 +762,8 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     send,
     core,
     writer: createWriter(core, index),
+    logFormCode: ({ object, phase, error }) =>
+      log({ kind: "form-handler-failed", object, phase, error }),
     reports: createReportStore({
       core,
       port: reportPort(send),

@@ -973,7 +973,11 @@ describe("rename cascades into the presentation and the interface kinds", () => 
         form: { elements: { children?: { attribute: string }[] }[] }
       }
     ).form.elements[2]!.children!
-    expect(columns.map((c) => c.attribute)).toEqual(["workName", "quantity"])
+    expect(columns.map((c) => c.attribute)).toEqual([
+      "workName",
+      "quantity",
+      "amount",
+    ])
   })
 
   it("keeps the same-named column of another section untouched (section context)", async () => {
@@ -983,14 +987,14 @@ describe("rename cascades into the presentation and the interface kinds", () => 
       form: { elements: unknown[] }
     }
     // `amount` є і в `services`, і в `performers`: колонка адресується разом з ТЧ.
-    ;(presentation.form.elements[2] as { children: unknown[] }).children.push({
-      type: "column",
-      attribute: "amount",
-    })
     presentation.form.elements.push({
       type: "table",
       section: "performers",
-      children: [{ type: "column", attribute: "amount" }],
+      // `performer` — обов'язковий: без колонки форма не компілюється.
+      children: [
+        { type: "column", attribute: "amount" },
+        { type: "column", attribute: "performer" },
+      ],
     })
     files.set(ACCRUAL, JSON.stringify(accrual))
     const after = await rename(

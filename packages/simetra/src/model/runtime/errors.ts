@@ -1,6 +1,7 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { RuntimeCatalog } from "./catalog"
 import { COMMAND_CORE_ERRORS } from "./core"
+import type { LocalizedString } from "../schemas/localized-string"
 import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 
@@ -280,6 +281,12 @@ interface CommandErrorFields {
    * and the key are physical columns.
    */
   shortage?: Shortage
+  /**
+   * The text of the application for the refusal: only `ctx.reject` gives it,
+   * never a database error. It may hold values of the row, so it goes to the
+   * person and the agent, but not to the events of the technical journal.
+   */
+  message?: LocalizedString
   /**
    * What became of the write (the diagnostic journal spec §5.3): set on every
    * error of a write and only there; it crosses the wire (`wireWriteErrorSchema`).

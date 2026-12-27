@@ -8,6 +8,7 @@ import {
   type FormController,
   type FormState,
 } from "simetra/ui/model"
+import { useFormCodePorts } from "./form-code"
 import { postingPorts } from "./posting"
 
 export interface CardForm {
@@ -17,7 +18,7 @@ export interface CardForm {
    * `change` when it is not `"ok"`: the input was not taken.
    */
   readonly state: FormState
-  /** `save` and `atRisk`: both judge the moment of the call. */
+  /** `save`, `commit` and `atRisk`: each judges the moment of the call. */
   readonly form: FormController
 }
 
@@ -34,6 +35,7 @@ export function useCardForm(input: CardInput, entry: CatalogEntry): CardForm {
   const { id } = input
   const reader = useCardReader(input)
   const writer = useWriter()
+  const formCode = useFormCodePorts(input.object)
   // `useState`, а не `useMemo`: скинутий кеш стер би введене. Порти першого
   // кадру чинні весь час життя: інший рантайм чи рядок — інший екземпляр.
   const [form] = useState(() =>
@@ -41,6 +43,7 @@ export function useCardForm(input: CardInput, entry: CatalogEntry): CardForm {
       entry,
       reader,
       writer: rowWriter(postingPorts(writer, entry), id),
+      ...formCode,
     })
   )
   const state = useSyncExternalStore(

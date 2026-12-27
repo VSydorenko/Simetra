@@ -258,6 +258,33 @@ describe("renameElement", () => {
     ])
   })
 
+  it("renames a document with its form file", async () => {
+    const files = readReferenceDomain()
+    const accrual = json(files, SERVICE_ACCRUAL)
+    files.set(
+      SERVICE_ACCRUAL,
+      JSON.stringify({
+        ...accrual,
+        presentation: {
+          ...(accrual.presentation as Json | undefined),
+          changeHandler: true,
+        },
+      })
+    )
+    const form = "documents/ServiceAccrual/ServiceAccrual.form.ts"
+    files.set(form, "export default {}\n")
+    const { result } = await renamed(
+      files,
+      { kind: "Document", name: "ServiceAccrual" },
+      "Accrual"
+    )
+    const changed = new Map(result.changes.map((c) => [c.path, c.content]))
+    expect(changed.get(form)).toBeNull()
+    expect(changed.get("documents/Accrual/Accrual.form.ts")).toBe(
+      "export default {}\n"
+    )
+  })
+
   it("renames a CustomTable column used as scopeColumn and in a key", async () => {
     const files = readReferenceDomain()
     const { after } = await renamed(

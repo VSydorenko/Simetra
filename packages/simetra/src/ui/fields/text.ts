@@ -3,10 +3,12 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type KeyboardEvent,
   type ReactElement,
 } from "react"
 import type { FieldControl } from "../primitives/field"
 import { TextArea, TextInput } from "../primitives/input"
+import { isEnter } from "./enter-key"
 
 const BREAK = /\r\n|\r|\n/
 
@@ -55,6 +57,8 @@ export interface TextEditorProps extends FieldControl {
   /** `long` — always many lines; `line` — always one. */
   form: "long" | "line" | "byValue"
   onText(this: void, text: string): void
+  /** The person left the input, or pressed `Enter` in one line. */
+  onCommit?: ((this: void) => void) | undefined
 }
 
 /**
@@ -62,7 +66,7 @@ export interface TextEditorProps extends FieldControl {
  * away, so a value that has one is edited in many lines.
  */
 export function TextEditor(props: TextEditorProps): ReactElement {
-  const { value, form, onText, ...control } = props
+  const { value, form, onText, onCommit, ...control } = props
   // Стертий перенос поля не вертає: заміна посеред набору забрала б фокус.
   const [hadBreak, setHadBreak] = useState(false)
   if (!hadBreak && BREAK.test(value)) setHadBreak(true)
@@ -78,11 +82,17 @@ export function TextEditor(props: TextEditorProps): ReactElement {
       // `maxLength` перевіряє кодек: атрибут input обрізав би вставку мовчки.
       value,
       onChange: (e: ChangeEvent<HTMLInputElement>) => onText(e.target.value),
+      onBlur: onCommit,
+      onKeyDown: (e: KeyboardEvent) => {
+        if (isEnter(e)) onCommit?.()
+      },
     })
   return createElement(TextArea, {
     ...control,
     inRow: form === "byValue" && !isEntered,
     onFocus: () => setEntered(true),
+    // Enter тут — новий рядок тексту, а не кінець правки.
+    onBlur: onCommit,
     value: value.replace(/\r\n?/g, "\n"),
     onChange: (e: ChangeEvent<HTMLTextAreaElement>) => {
       eol.current = BREAK.exec(value)?.[0] ?? eol.current

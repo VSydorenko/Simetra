@@ -218,6 +218,10 @@
             {
               "type": "column",
               "attribute": "quantity"
+            },
+            {
+              "type": "column",
+              "attribute": "amount"
             }
           ]
         },

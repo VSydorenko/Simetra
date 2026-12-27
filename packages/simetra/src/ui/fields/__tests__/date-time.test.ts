@@ -492,6 +492,13 @@ describe("дата з autotime: день без часу", () => {
     expect(note(o)).toBeNull()
   })
 
+  it("порожня: дату обіцяно лише новому запису", () => {
+    expect(note(mounted(DATE, null, STORED))).toBeNull()
+    expect(
+      note(mounted(DATE, null, { record: { values: {} } }))!.textContent
+    ).toBe(en["value.dateAutomatic"])
+  })
+
   it.each([
     ["2026-07-15 14", "date-unfinished"],
     ["2026-02-31", "date-nonexistent"],

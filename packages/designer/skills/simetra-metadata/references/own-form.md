@@ -56,6 +56,9 @@ export function openNewDocument(
   root of a scope kind, take no `scope`.
 - `open` must name every tabular section of the object. A reader that leaves one
   out is an error, `ui.new-record-section-not-read`.
+- An object with `presentation.changeHandler` also needs `handler`,
+  `handlerReady()` and `commit()`: "A form of your own" in the reference on form
+  code (`SKILL.md`).
 - Pass `content` of `create` and `update` to `perform` unchanged: it holds the
   header values and the lines. Do not call `writer.create` or `writer.update`
   here, they take no lines.
@@ -162,9 +165,11 @@ Ask `isUnknownValue(line.values, name)` from `simetra/data` before you show an
 empty cell. `true` means that the server sent a value this version of the
 application does not know, such as a new enumeration label: show `value.unknown`.
 
-Resolve every text with `resolveText(key, { locale })`, a refusal with
-`consequenceText(error).key` and a title with `resolveTitle`, all from
-`simetra/ui/model`.
+Resolve every text with `resolveText(key, { locale })` and a title with
+`resolveTitle`. For a refusal ask `applicationReason(error, { locale })` first: it
+is the reason the application gave in `ctx.reject`, ready to show. Without one
+resolve `consequenceText(error).key`. All are from `simetra/ui/model`; a React form
+may render `RefusalText` from `simetra/ui`, which does both.
 
 ## After a lost answer
 

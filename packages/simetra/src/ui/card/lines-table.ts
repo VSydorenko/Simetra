@@ -20,7 +20,9 @@ import {
   type CommandError,
 } from "simetra/model"
 import {
+  applicationReason,
   refusalPlaces,
+  type CardWriteError,
   type DraftLine,
   type FormChange,
   type FormSection,
@@ -32,13 +34,14 @@ import {
   RefView,
   namedColumns,
   isEditableType,
+  isEnter,
   requiredFor,
   type FieldColumn,
   useLineTargets,
   type HostTarget,
   type RowScope,
 } from "../fields"
-import { useTexts } from "../messages"
+import { useTextOptions, useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import {
   MenuButton,
@@ -112,15 +115,12 @@ const elementAt = (section: Element | null, { rowId, by, name }: Spot) =>
 // Перелік дозволеного: кнопка, перемикач, багаторядковий текст і пункт списку
 // в порталі, чиї події React веде сюди ж, вживають Enter самі.
 function isFreeEnter(event: KeyboardEvent): boolean {
-  const { key, target, nativeEvent } = event
+  const { target, nativeEvent } = event
   return (
-    key === "Enter" &&
+    isEnter(event) &&
     !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) &&
     // Затиснута клавіша додавала б рядок за рядком.
     !event.repeat &&
-    // Enter, що завершує набір IME, Safari шле вже після нього, з кодом 229.
-    !nativeEvent.isComposing &&
-    event.keyCode !== 229 &&
     !nativeEvent.defaultPrevented &&
     (target as Element).matches(
       'input[data-field]:not([type="checkbox"], [aria-expanded="true"])'
@@ -134,8 +134,11 @@ interface LineActs {
     rowId: string,
     attribute: string,
     value: unknown,
-    error?: CommandError
+    error?: CommandError,
+    done?: boolean
   ): void
+  /** The person completed what they typed in a cell. */
+  commit(this: void): void
 }
 
 interface LineProps {
@@ -163,6 +166,10 @@ interface LineProps {
   toggle(this: void, rowId: string): void
   /** The refusal above the table is about this line. */
   refused: boolean
+  /** The column whose cell shows the refusal itself, not a pointer to it. */
+  refusedColumn: string | undefined
+  /** The refusal {@link refusedColumn} shows. */
+  refusal: CardWriteError | undefined
   /** How the line differs from the one on the server, in a conflict. */
   mark: LineMark | undefined
   titles: ColumnTitles
@@ -189,7 +196,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, menu } = props
   const { errors, blocked, rowScope, header, targets, acts, mark, titles } =
     props
-  const { required, open, toggle, refused } = props
+  const { required, open, toggle, refused, refusedColumn, refusal } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
   const lead = columns[0]
@@ -221,14 +228,15 @@ const Line = memo(function Line(props: LineProps): ReactElement {
     ),
     ...columns.map((column) => {
       const { name, attribute } = column
-      const error = errors?.[name]
+      const error =
+        errors?.[name] ?? (name === refusedColumn ? refusal : undefined)
       const errorId = `${id}-${name}-error`
       // Невідоме цій версії значення поле видало б за порожнє; з відмовою воно —
       // недописане людиною.
       const edits =
         !blocked &&
         editable.has(name) &&
-        (error !== undefined || !isUnknownValue(line.values, name))
+        (errors?.[name] !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
       const view = createElement(RefView, {
@@ -274,8 +282,9 @@ const Line = memo(function Line(props: LineProps): ReactElement {
                 rowScope,
                 record: { values: line.values, header },
                 target,
-                onChange: (next, refused) =>
-                  acts.enter(line.key, name, next, refused),
+                onChange: (next, refused, done) =>
+                  acts.enter(line.key, name, next, refused, done),
+                onCommit: acts.commit,
               })
             : view
         ),
@@ -288,7 +297,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
               view
             )
           : null,
-        refused && column === lead
+        refused && refusedColumn === undefined && column === lead
           ? createElement(
               "span",
               { "data-refused": "", className: "simetra-card__line-refused" },
@@ -351,11 +360,13 @@ export function LinesTable(props: {
   header: Readonly<Record<string, unknown>>
   /**
    * `change` of the state on the screen: whether it was taken. The caller tells
-   * what was not.
+   * what was not. `done` — the change is completed at once.
    */
-  change(changes: readonly FormChange[]): boolean
+  change(changes: readonly FormChange[], done?: boolean): boolean
+  /** The person completed what they typed in a cell. */
+  commit(this: void): void
 }): ReactElement {
-  const { object, section, shown, change } = props
+  const { object, section, shown, change, commit } = props
   const { lines, blocked, lineErrors, error, server } = shown
   const marks = useMemo(
     () =>
@@ -365,6 +376,7 @@ export function LinesTable(props: {
     [section, server]
   )
   const { message } = useTexts()
+  const options = useTextOptions()
   const catalog = useCatalogIndex()
   const headingId = useId()
   const entry = useCatalogEntry(object)
@@ -416,9 +428,9 @@ export function LinesTable(props: {
     [columns, editable]
   )
 
-  const now = useRef({ change, lines, name: section.name })
+  const now = useRef({ change, commit, lines, name: section.name })
   useLayoutEffect(() => {
-    now.current = { change, lines, name: section.name }
+    now.current = { change, commit, lines, name: section.name }
   })
 
   /**
@@ -433,9 +445,15 @@ export function LinesTable(props: {
   // Рядки стоять, як їх послано: будь-яка правка знімає відмову.
   const refusedAt = refusalPlaces(error, entry).find(
     (at) => at.section === section.name && at.line !== undefined
-  )?.line
+  )
   const refusedLine =
-    refusedAt === undefined ? undefined : lines[refusedAt]?.key
+    refusedAt?.line === undefined ? undefined : lines[refusedAt.line]?.key
+  // Причину словами застосунку каже сама клітинка: загальний текст коду там
+  // нічого не додав би, тож лишає вказівку на смугу.
+  const refusedColumn =
+    error === undefined || applicationReason(error, options) === undefined
+      ? undefined
+      : columns.find(({ name }) => name === refusedAt?.field)?.name
   const [seen, setSeen] = useState<typeof error>(undefined)
   if (error !== seen) {
     setSeen(error)
@@ -526,40 +544,44 @@ export function LinesTable(props: {
       remove(rowId: string): void
     }
   >(() => {
-    const edit = (one: LineEditOf) =>
-      now.current.change([{ section: now.current.name, ...one }])
-    const done = (what: MessageKey, line: number, spot: Spot | "added") => {
+    const edit = (one: LineEditOf, done?: boolean) =>
+      now.current.change([{ section: now.current.name, ...one }], done)
+    const told = (what: MessageKey, line: number, spot: Spot | "added") => {
       next.current = spot
       setSaid((before) => ({ what, line, turn: (before?.turn ?? 0) + 1 }))
     }
     return {
       add() {
         const { length } = now.current.lines
-        if (edit({ type: "add" })) done("lines.added", length + 1, "added")
+        if (edit({ type: "add" })) told("lines.added", length + 1, "added")
       },
-      enter(rowId, attribute, value, refused) {
-        edit({
-          type: "cell",
-          rowId,
-          attribute,
-          value,
-          ...(refused === undefined ? {} : { error: refused }),
-        })
+      enter(rowId, attribute, value, refused, done) {
+        edit(
+          {
+            type: "cell",
+            rowId,
+            attribute,
+            value,
+            ...(refused === undefined ? {} : { error: refused }),
+          },
+          done
+        )
       },
+      commit: () => now.current.commit(),
       move(rowId, by) {
         const rowIds = now.current.lines.map(({ key }) => key)
         const from = rowIds.indexOf(rowId)
         rowIds.splice(from, 1)
         rowIds.splice(from + by, 0, rowId)
         if (edit({ type: "order", rowIds }))
-          done("lines.moved", from + by + 1, menuOf(rowId))
+          told("lines.moved", from + by + 1, menuOf(rowId))
       },
       remove(rowId) {
         const { lines: before } = now.current
         const at = before.findIndex(({ key }) => key === rowId)
         const neighbour = before[at + 1] ?? before[at - 1]
         if (edit({ type: "remove", rowId }))
-          done(
+          told(
             "lines.removed",
             at + 1,
             neighbour === undefined ? ADD : menuOf(neighbour.key)
@@ -700,6 +722,9 @@ export function LinesTable(props: {
           open: opened.has(line.key),
           toggle,
           refused: line.key === refusedLine,
+          ...(line.key === refusedLine
+            ? { refusedColumn, refusal: error }
+            : { refusedColumn: undefined, refusal: undefined }),
           errors: lineErrors[line.key],
           mark: marks?.get(line.key),
           titles,
