@@ -658,6 +658,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       log,
       snapshotHash: catalog.snapshotHash,
       sortLanguage: catalog.sortLanguage,
+      timezone: catalog.timezone,
       rightsSnapshot: catalog.rightsSnapshot === true,
       ...(signalTransport === undefined ? {} : { signals: signalTransport }),
       // Інший користувач у відповіді `rights` (спека ядра §6) — той самий шлях, що й

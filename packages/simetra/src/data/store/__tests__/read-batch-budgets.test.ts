@@ -155,6 +155,7 @@ function coreOver(fake: FakeSource): CoreSession {
   const core = createCore({
     subject: "u1",
     sortLanguage: "en-US",
+    timezone: "UTC",
     source,
     index: fake.index,
   })

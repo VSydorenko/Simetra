@@ -232,6 +232,7 @@ export function setup(
   const core = createCore({
     subject: "u1",
     sortLanguage: "en-US",
+    timezone: "UTC",
     source,
     index: fake.index,
     ...(options.limits === undefined ? {} : { limits: options.limits }),

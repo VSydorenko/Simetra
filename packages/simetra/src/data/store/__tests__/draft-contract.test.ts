@@ -60,6 +60,7 @@ function harness() {
   const core = createCore({
     subject: "u1",
     sortLanguage: "en-US",
+    timezone: "UTC",
     source: createCoreSource(
       () => fake.adapter,
       fake.index,

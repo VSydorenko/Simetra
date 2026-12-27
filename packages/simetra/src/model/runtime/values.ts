@@ -6,6 +6,7 @@ import {
   normalDateTime,
 } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
+import { momentToZonedTime } from "./zoned-time"
 import {
   LIMIT_REASONS,
   VALUE_REASONS,
@@ -352,6 +353,28 @@ export function dayWithoutTime(
     isDate(value)
     ? value
     : undefined
+}
+
+/**
+ * Whether `moment`, a value the server stores, is what it made of `sent`: a day
+ * without a time ({@link dayWithoutTime}) stands for any moment of that day in
+ * `zone`, the time zone of the project. Only for a value known to have been
+ * sent as a day: the time a person typed or erased is an edit of its own, and
+ * `sameFieldValue` keeps it one. A doubt is `false`; it never throws.
+ */
+export function isMomentOfSentDay(
+  attribute: CatalogEntryAttribute,
+  sent: unknown,
+  moment: unknown,
+  zone: string
+): boolean {
+  const day = dayWithoutTime(attribute, sent)
+  if (day === undefined || typeof moment !== "string") return false
+  try {
+    return momentToZonedTime(moment, zone).local.split("T")[0] === day
+  } catch {
+    return false
+  }
 }
 
 /**

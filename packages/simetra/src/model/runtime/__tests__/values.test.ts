@@ -3,7 +3,11 @@ import type { CatalogEntryAttribute } from "../catalog"
 import { jsonBytes } from "../limits"
 import { encodeFilterValue } from "../filter-evaluator"
 import { sameFieldValue } from "../same-field-value"
-import { encodeAttributes, type EncodeAttributesOptions } from "../values"
+import {
+  encodeAttributes,
+  isMomentOfSentDay,
+  type EncodeAttributesOptions,
+} from "../values"
 import { catalogEntryAttribute } from "./entries"
 
 // Кодувальник читає лише спільну частину запису: реквізити — з будівника T0.
@@ -469,4 +473,27 @@ describe("a day without a time", () => {
     // Хибне «рівні» мовчки загубило б введене
     expect(sameFieldValue(date, DAY, "2026-12-25T00:00:00Z")).toBe(false)
   })
+
+  it.each([
+    ["its first instant", date, DAY, "2026-12-24T22:00:00Z", true],
+    ["its last microsecond", date, DAY, "2026-12-25T21:59:59.999999Z", true],
+    ["another offset", date, DAY, "2026-12-26T01:00:00+04:00", true],
+    ["the day before", date, DAY, "2026-12-24T21:59:59.999999Z", false],
+    ["the day after", date, DAY, "2026-12-25T22:00:00Z", false],
+    ["a date that is not `autotime`", due, DAY, "2026-12-25T10:00:00Z", false],
+    [
+      "a moment that was sent",
+      date,
+      "2026-12-25T10:00:00Z",
+      "2026-12-25T10:00:00Z",
+      false,
+    ],
+    ["a day in the row", date, DAY, DAY, false],
+    ["an empty row", date, DAY, null, false],
+  ] as const)(
+    "a sent day and a moment of the project time zone: %s",
+    (_, attribute, sent, moment, is) => {
+      expect(isMomentOfSentDay(attribute, sent, moment, "Europe/Kyiv")).toBe(is)
+    }
+  )
 })
