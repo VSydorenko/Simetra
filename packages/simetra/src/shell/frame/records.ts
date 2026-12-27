@@ -164,7 +164,7 @@ function useReportItems(frame: Frame, open: readonly OpenPage[]) {
       same.length < 2 || label === undefined
         ? name
         : isTwin
-          ? `${period.short} · ${label}`
+          ? `${period.short} · ${name}`
           : `${label} · ${name}`
     const denied = answers[objects.indexOf(object)] === "denied"
     return {

@@ -132,8 +132,8 @@ describe("an open report", () => {
     expect(status(o)).toBe("idle")
     // Той самий варіант: різнить період, і він стоїть першим.
     expect(open(o)).toEqual([
-      expect.stringMatching(/^\d\d-\d\d – \d\d-\d\d · Mine$/),
-      expect.stringMatching(/^\d\d-\d\d – \d\d-\d\d · Mine$/),
+      expect.stringMatching(/^\d\d-\d\d – \d\d-\d\d · Hours by task$/),
+      expect.stringMatching(/^\d\d-\d\d – \d\d-\d\d · Hours by task$/),
     ])
     const link = o.one('[data-region="frame-open"] a')!
     expect(link.title).toMatch(
