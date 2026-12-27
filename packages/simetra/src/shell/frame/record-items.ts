@@ -51,7 +51,8 @@ function RecordLink(props: {
       href: item.href,
       className: "simetra-frame-item",
       "aria-current": current,
-      title: text,
+      title: item.fullTitle ?? text,
+      "aria-label": item.fullTitle,
       "data-object": item.object,
       "data-key": item.key,
       "data-title": item.title.state,
@@ -161,7 +162,7 @@ export function OpenPages(props: {
         unsaved: item.unsaved ? message("frame.unsaved") : undefined,
       }),
       createElement(RemoveButton, {
-        label: `${message("action.close")}: ${text}`,
+        label: `${message("action.close")}: ${item.fullTitle ?? text}`,
         onClick: item.remove,
       })
     )

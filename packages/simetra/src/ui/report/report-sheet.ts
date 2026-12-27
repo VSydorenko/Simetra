@@ -11,13 +11,20 @@ import {
   type ReactNode,
 } from "react"
 import { useTexts } from "../messages"
+import { useSheetScroll } from "../list/sheet-place"
 import { useSheetWindow } from "../list/sheet-window"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
 import { useReturnFocus } from "../return-focus"
 import { useCellText } from "../result/result-cell"
 import type { ResultTarget } from "../result/types"
-import type { SheetCell, SheetPart, SheetRow, SheetView } from "./types"
+import type {
+  SheetCell,
+  SheetPart,
+  SheetPlace,
+  SheetRow,
+  SheetView,
+} from "./types"
 
 /*
  * Аркуш звіту: частини одна під одною в одній прокрутці. Рядків і чисел ніде не
@@ -41,6 +48,10 @@ export interface ReportSheetProps {
    * is on the way. The numbers stay in both.
    */
   readonly state: "ready" | "previous" | "running"
+  /** Where the sheet opens: what `onPlace` gave the last time for these numbers. */
+  readonly place?: SheetPlace | undefined
+  /** The person collapsed a group or scrolled; called often, so render nothing. */
+  onPlace?(place: SheetPlace): void
   /** Forms the report from the band over the previous numbers. */
   onForm(): void
 }
@@ -84,7 +95,9 @@ function shownRows(
 export function ReportSheet(props: ReportSheetProps): ReactElement {
   const { parts, view, state } = props
   const { message } = useTexts()
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set())
+  const [closed, setClosed] = useState<ReadonlySet<string>>(
+    () => props.place?.closed ?? new Set()
+  )
   const [active, setActive] = useState<Place | undefined>()
   // Станом, а не лише посиланням: ефекти таблиць ідуть раніше, ніж React ставить
   // посилання на область над ними, і без нового кадру прокрутки не чули б.
@@ -93,6 +106,17 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     () => parts.map((part) => shownRows(part, closed)),
     [parts, closed]
   )
+  // Останнє сказане: згорнута група не скидає прокрутки, а прокрутка — груп.
+  const place = useRef<SheetPlace>(props.place ?? { closed, top: 0, left: 0 })
+  const { onPlace } = props
+  const tell = (part: Partial<SheetPlace>) => {
+    place.current = { ...place.current, ...part }
+    onPlace?.(place.current)
+  }
+  useSheetScroll(area, props.place, tell)
+  useLayoutEffect(() => {
+    if (place.current.closed !== closed) tell({ closed })
+  }, [closed])
   const nameColumns = (part: SheetPart) =>
     view.layout === "columns" ? Math.max(part.depth, 1) : 1
 
@@ -286,7 +310,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         props.about.map(({ id, label, value }) =>
           createElement(
             "div",
-            { key: id },
+            { key: id, "data-about": id },
             createElement("dt", null, label),
             createElement("dd", null, value)
           )

@@ -159,7 +159,7 @@ function FramePalette(props: {
       run: () => setTheme(one),
     })
   )
-  const go = (to: string, search?: { q: string }) =>
+  const go = (to: string, search?: object) =>
     void router.navigate({ to, search } as never)
   const sections: PaletteGroup = {
     id: "sections",
@@ -169,7 +169,7 @@ function FramePalette(props: {
       title: item.title,
       note: over,
       icon: item.icon,
-      run: () => go(item.to),
+      run: () => go(item.to, item.type === "report" ? item.search : undefined),
     })),
   }
   const items = objectsOf(all)

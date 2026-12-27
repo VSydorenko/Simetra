@@ -2078,9 +2078,11 @@
     opacity: 0.38;
   }
 
+  /* «Період» і «Сформовано» — в один рядок, доки вміщаються; решта — кожне у своєму */
   .simetra-sheet__about {
-    display: grid;
-    gap: calc(var(--spacing) * 0.5);
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--spacing) * 0.5) calc(var(--spacing) * 6);
     margin: 0 0 calc(var(--spacing) * 3);
   }
 
@@ -2088,6 +2090,10 @@
     display: flex;
     gap: calc(var(--spacing) * 2.5);
     max-width: 90ch;
+  }
+
+  .simetra-sheet__about > :not([data-about="period"], [data-about="formed"]) {
+    flex-basis: 100%;
   }
 
   .simetra-sheet__about dt {
