@@ -111,7 +111,7 @@ export const cellProps = (column: FieldColumn, isLead: boolean) => ({
 /** Перший рядок сітки — заголовок, а нумерація — з одиниці. */
 export const rowIndexOf = (index: number): number => index + 2
 
-export interface TableRowProps {
+export interface TableRowOptions {
   row: TableRowData
   /** Position in the rows of the view, not in the rendered window. */
   index: number
@@ -138,8 +138,12 @@ export interface TableRowProps {
   onOpen(key: string, page: boolean): void
 }
 
-/** One row of `ListTable`: the cells of the columns and what the host adds. */
-export function TableRow(props: TableRowProps): ReactElement {
+/**
+ * One row of `ListTable`: the cells of the columns and what the host adds. A
+ * function, not a component: a host whose row loses its values draws another
+ * `div` in the same place, and the element with the focus stays.
+ */
+export function tableRow(props: TableRowOptions): ReactElement {
   const { row, lines } = props
   const open = (event: { ctrlKey: boolean; metaKey: boolean }) =>
     props.onOpen(row.key, event.ctrlKey || event.metaKey)

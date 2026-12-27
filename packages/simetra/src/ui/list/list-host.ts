@@ -75,7 +75,7 @@ import { ListTable, NothingFound, useTableFocus } from "./list-table"
 import { SearchField } from "./search-field"
 import { SelectionPanel } from "./selection-panel"
 import { StateCell } from "./state-cell"
-import { narrowLines, rowIndexOf, TableRow, type OwnCell } from "./table-row"
+import { narrowLines, rowIndexOf, tableRow, type OwnCell } from "./table-row"
 
 export interface ListHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -473,7 +473,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       { className: "simetra-hidden-text" },
       `${message(key)}: `
     )
-  return createElement(TableRow, {
+  return tableRow({
     row,
     index: props.index,
     columns: props.columns,

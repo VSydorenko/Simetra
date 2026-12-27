@@ -46,10 +46,10 @@
 | модулі без React: чернетка, наслідки, тексти, сторож виходу                                               | `model/` (вхід `simetra/ui/model`)                                    |
 | мова й `translate` застосунку, текст відмови                                                              | `messages.ts`, `refusal.ts`                                           |
 | хост списку, запит списку `listQuery`, дочитування країв                                                  | `list/list-host.ts`                                                   |
-| спільна таблиця `ListTable`: шапка з порядком, прокрутка, порожній стан, фокус `useTableFocus` | `list/list-table.ts` |
-| рядок таблиці `TableRow`: клітинки й лінії вузького рядка `narrowLines` | `list/table-row.ts` |
-| смуга над таблицею `ListBar`, адреса та її зміни `useListAddress` | `list/list-bar.ts` |
-| колонки списку й вибір людини | `list/list-columns.ts`, `list/list-choice.ts` |
+| спільна таблиця `ListTable`: шапка з порядком, прокрутка, порожній стан, фокус `useTableFocus`            | `list/list-table.ts`                                                  |
+| рядок таблиці `tableRow`: клітинки й лінії вузького рядка `narrowLines`                                   | `list/table-row.ts`                                                   |
+| смуга над таблицею `ListBar`, адреса та її зміни `useListAddress`                                         | `list/list-bar.ts`                                                    |
+| колонки списку й вибір людини                                                                             | `list/list-columns.ts`, `list/list-choice.ts`                         |
 | рядок пошуку: поле, текст → умова                                                                         | `list/search-field.ts`, `list/list-search.ts`                         |
 | вибраний скоуп: провайдер `SelectedScopeProvider`, умова на носій                                         | `selected-scope.ts`                                                   |
 | віртуалізатор `VirtualList`                                                                               | `list/virtual-list.ts`                                                |
@@ -65,7 +65,7 @@
 | поля за логічним типом                                                                                    | `fields/`                                                             |
 | текст значення мовою інтерфейсу `valueText`, запис і читання числа                                        | `model/value-text.ts`                                                 |
 
-**Таблиця не знає об'єкта.** `ListTable`, `TableRow` і `ListBar` беруть колонки,
+**Таблиця не знає об'єкта.** `ListTable`, `tableRow` і `ListBar` беруть колонки,
 порядок і рядок `{ key, values, refs }`; стан, версії й запису каталогу рядка
 вони не питають. Останню клітинку зі станом та ознаками, знаки перед назвою й
 вміст клітинки ознаки дає хост. Без останньої клітинки перелік із тоном стоїть

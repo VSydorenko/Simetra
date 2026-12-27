@@ -14,7 +14,7 @@ import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { installStyles } from "../../__tests__/stylesheet"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListTable } from "../list-table"
-import { narrowLines, TableRow, type TableRowData } from "../table-row"
+import { narrowLines, tableRow, type TableRowData } from "../table-row"
 
 beforeAll(() => {
   installStyles("simetra-virtual")
@@ -73,7 +73,7 @@ describe("таблиця над рядками без стану", () => {
         rows: [row],
         setVisibleRange: () => {},
         renderRow: (one, index) =>
-          createElement(TableRow, {
+          tableRow({
             row: one,
             index,
             columns,
@@ -95,6 +95,9 @@ describe("таблиця над рядками без стану", () => {
     expect(container.querySelectorAll('[role="columnheader"]')).toHaveLength(
       columns.length
     )
+    expect(
+      container.querySelector<HTMLElement>("[data-scroll] > *")!.outerHTML
+    ).not.toContain("--spacing-state")
     expect(cells.map((cell) => cell.getAttribute("data-line"))).toEqual([
       "1",
       "2",
