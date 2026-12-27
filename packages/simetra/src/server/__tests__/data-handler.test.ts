@@ -1252,7 +1252,10 @@ describe("createDataHandler: steps 4–6", () => {
             items: [
               {
                 ok: false,
-                error: { code: "command.rejected", ...{ message: SECRET } },
+                error: {
+                  code: "command.rejected",
+                  message: SECRET as never,
+                },
               },
             ],
           }),
@@ -1292,7 +1295,7 @@ describe("createDataHandler: steps 4–6", () => {
           Promise.reject(
             new CommandFailure({
               code: "command.rejected",
-              ...{ message: SECRET },
+              message: SECRET as never,
             })
           ),
       },

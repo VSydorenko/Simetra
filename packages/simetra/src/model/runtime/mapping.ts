@@ -12,13 +12,14 @@ import { reportRef, type CatalogEntryReport } from "./catalog-report"
 import type {
   WireChange,
   WireCommandError,
+  WireWriteError,
   WireOperation,
   WireReadPart,
   WireReadQuery,
   WireReadResult,
   WireServerReadQuery,
 } from "./envelope"
-import type { CommandError, ErrorPathKind, WriteFate } from "./errors"
+import type { CommandError, ErrorPathKind } from "./errors"
 import type {
   CatalogInterfaceObject,
   InterfaceCatalog,
@@ -658,10 +659,12 @@ export function operationFromWire(
 
 /**
  * An error in wire form as the mappers see it: the read form plus the `fate`
- * of a write, which they keep untouched (`wireWriteErrorSchema` requires it,
- * `wireCommandErrorSchema` refuses it).
+ * and the
+ * `message` of a write, which they keep untouched (`wireCommandErrorSchema`
+ * refuses both).
  */
-export type WireMappedError = WireCommandError & { fate?: WriteFate }
+export type WireMappedError = WireCommandError &
+  Partial<Pick<WireWriteError, "fate" | "message">>
 
 /**
  * Maps a command error to its wire form: `object` becomes its UUID, `path`

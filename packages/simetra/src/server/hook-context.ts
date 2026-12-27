@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
   CommandFailure,
+  REJECT_MESSAGE_MAX,
   WireEncodeError,
   encodeColumns,
   isPlainObject,
   metadataRefSchema,
+  rejectMessageSchema,
   shortageKeyAttributes,
 } from "simetra/model"
 import type {
@@ -19,7 +21,7 @@ import type {
   RuntimeObject,
   Shortage,
 } from "simetra/model"
-import { withObject } from "./errors"
+import { refOf, withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
 import { executeRead, prepareRead } from "./read"
 import type { TransactionHandle } from "./db-transaction"
@@ -280,13 +282,24 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
       }),
     reject(code, options) {
       if (!valid()) throw misuse()
-      const { path, shortage: raw } = options ?? {}
+      const { path, shortage: raw, message: text } = options ?? {}
       const shortage =
         raw === undefined
           ? undefined
           : shortageOf(tx.state.catalog, object, raw)
       if (raw !== undefined && shortage === undefined) {
         throw misuse("ctx.reject with a shortage the catalog does not know")
+      }
+      const message =
+        text === undefined
+          ? undefined
+          : rejectMessageSchema.safeParse(copy(text))
+      if (message?.success === false) {
+        throw misuse(
+          "reject-message: ctx.reject got a message it cannot send. " +
+            `The message is { uk?, en? } with at least one language, each not blank and at most ${REJECT_MESSAGE_MAX} characters. ` +
+            "Shorten the text to one sentence, or omit message."
+        )
       }
       // Шлях застосунку — відносно об'єкта фази хука, тож його простір імен —
       // реквізити й ТЧ цього об'єкта.
@@ -296,6 +309,14 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
         // Дія фази хука, а не команди: `undoPosting` позначки — це `unpost`.
         operation: op.action,
         ...(shortage === undefined ? {} : { shortage }),
+        ...(message === undefined ? {} : { message: message.data }),
+      }
+      // Фаза `ctx.run` — не команда людини: за її шляхом форма зовнішнього
+      // документа того самого виду поставила б чужу причину біля свого поля.
+      // Ознака — глибина кадру: `update` проведеного документа веде свої
+      // `unpost` і `post` теж окремими фазами, але на глибині команди.
+      if (frames.getStore()!.depth > 0) {
+        tx.abort({ ...base, object: refOf(object) })
       }
       tx.abort(
         withObject(
@@ -323,6 +344,10 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   // Типи розділяють контекст запису й проведення; рантайм — одна форма.
   return Object.freeze(ctx)
 }
+
+// Перевіряється і йде далі одна копія: геттер хука прочитано один раз.
+const copy = (value: unknown): unknown =>
+  isPlainObject(value) ? { ...value } : value
 
 /**
  * `shortage` of `ctx.reject` checked against the catalog

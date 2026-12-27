@@ -108,9 +108,9 @@ describe("wire schemas", () => {
     expectTypeOf<keyof WireWriteError>().toEqualTypeOf<
       Exclude<keyof CommandError, "section" | "id">
     >()
-    // Читання долі запису не знає.
+    // Читання долі запису не знає, а хуків, що дають `message`, не має.
     expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
-      Exclude<keyof CommandError, "section" | "id" | "fate">
+      Exclude<keyof CommandError, "section" | "id" | "fate" | "message">
     >()
     expectTypeOf<keyof WireChange>().toEqualTypeOf<keyof Change>()
   })

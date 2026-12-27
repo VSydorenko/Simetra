@@ -600,7 +600,8 @@ describe("update of a posted document posts it again itself (#1449)", () => {
     const w = world({ version: 10, posted: true })
     const { result } = await run(w, upd() as Operation, {
       "Document.Doc": {
-        posting: ({ ctx }) => ctx.reject("period-closed"),
+        // `post` тут — фаза самої команди, а не `ctx.run`: шлях лишається.
+        posting: ({ ctx }) => ctx.reject("period-closed", { path: "period" }),
       },
     })
     expect(await failureOf(result)).toEqual({
@@ -608,6 +609,9 @@ describe("update of a posted document posts it again itself (#1449)", () => {
       code: "command.rejected",
       reason: "period-closed",
       operation: "post",
+      path: "period",
+      pathKind: "attribute",
+      object: DOC,
     })
   })
 })
