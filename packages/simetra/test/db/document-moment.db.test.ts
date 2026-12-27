@@ -25,6 +25,7 @@ import {
   expectClean,
   uuid,
 } from "../../src/compiler/__tests__/helpers"
+import { DOCUMENT_DAY_LOCK_SPACE } from "../../src/compiler/document-moment-units"
 import { signUp } from "./auth"
 import {
   claimsFor,
@@ -242,6 +243,18 @@ async function writeDay(
   return { id, at: await write(client, table, { id, org }) }
 }
 
+/** Замки дня, які тримає друга сесія. */
+async function heldDayLocks(): Promise<number> {
+  const { rows: own } = await other.query<{ pid: number }>(
+    "SELECT pg_backend_pid() AS pid"
+  )
+  const { rows } = await observer.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = ${DOCUMENT_DAY_LOCK_SPACE} AND pid = $1`,
+    [own[0]!.pid]
+  )
+  return rows[0]!.n
+}
+
 const SAVE = "SELECT public.task_save($1::jsonb, $2::bigint, NULL::jsonb) AS r"
 
 /** Створення задачі ядром від користувача; день — у налаштуванні. */
@@ -344,6 +357,20 @@ describe("the moment of a document in Postgres", () => {
       await tx.query("ROLLBACK")
       await other.query("ROLLBACK")
     }
+  })
+
+  it("another scope and another day do not wait for the lock of the day", async () => {
+    await rolledBack(other, async () => {
+      await writeDay(other, "memo", DAY)
+      expect(await heldDayLocks()).toBe(1)
+      await rolledBack(tx, async () => {
+        await tx.query("SET LOCAL lock_timeout = '2s'")
+        expect((await writeDay(tx, "memo", DAY, ids.B)).at).toBe(NOON)
+        expect((await writeDay(tx, "memo", "2025-12-12")).at).toBe(
+          "2025-12-12T10:00:00.000000"
+        )
+      })
+    })
   })
 
   it("outside READ COMMITTED another day is refused, today passes", async () => {
@@ -475,6 +502,8 @@ describe("the moment of a document in Postgres", () => {
       await rolledBack(other, async () => {
         const held = await writeDay(other, "task", DAY)
         expect(held.at).toBe(NOON)
+        // Стан кейсу: замок дня справді тримають
+        expect(await heldDayLocks()).toBe(1)
         await rolledBack(tx, async () => {
           await tx.query("SET LOCAL lock_timeout = '500ms'")
           await setLocalSetting(tx, DOCUMENT_DAY_SETTING, DAY)
@@ -482,8 +511,6 @@ describe("the moment of a document in Postgres", () => {
             code: COMMAND_CORE_ERRORS.forbidden.errcode,
             detail: COMMAND_CORE_ERRORS.forbidden.noRight,
           })
-          // Стан кейсу: замок дня тримають, законний запис на нього чекає
-          expect(await saveTask("writer")).toMatchObject({ code: "55P03" })
         })
       })
     })

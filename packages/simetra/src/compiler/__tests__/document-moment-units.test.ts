@@ -16,6 +16,11 @@ import {
   policyDomain,
   writeRoles,
 } from "./fixtures/rights"
+import {
+  bodyShape,
+  expectedFunction,
+  loadShapeParsers,
+} from "./fixtures/sql-shape"
 import { catalog, document, expectClean, metaFiles, project } from "./helpers"
 
 const movement = (document: string, register: string) =>
@@ -90,6 +95,7 @@ describe("the document moment trigger", () => {
   let rights: CompiledModel
   let roots: CompiledModel
   beforeAll(async () => {
+    await loadShapeParsers()
     const compiled = await compile(
       metaFiles({
         "project.meta.json": project(),
@@ -129,12 +135,46 @@ describe("the document moment trigger", () => {
     expect(date.default).toBeUndefined()
   })
 
-  it("a project without the rights functions has no command context to read", () => {
-    expect(functionOf(plain, "invoice").sql).not.toContain("command_current")
-    expect(functionOf(rights, "task").requires).toContainEqual({
-      type: "unit",
-      identity: "function:simetra.command_current()",
-    })
+  // Стерта дата збереженого лишається порожньою: її відхиляє `NOT NULL`
+  it("a project without the rights functions sets only the date of a new document", () => {
+    expect(bodyShape(functionOf(plain, "invoice").sql)).toEqual(
+      bodyShape(
+        expectedFunction(
+          "public.invoice_simetra_moment",
+          [
+            "BEGIN",
+            "  IF TG_OP = 'INSERT' THEN",
+            "    NEW.date := clock_timestamp();",
+            "  END IF;",
+            "  RETURN NEW;",
+            "END",
+          ].join("\n")
+        )
+      )
+    )
+  })
+
+  // Документ без мітки мовчки дістав би сьогодні замість названого дня
+  it("with the rights functions every document reads the command context", () => {
+    const functions = [rights, roots].flatMap((model) =>
+      model.sqlUnits.filter(
+        (u) => u.class === "function" && u.name.endsWith("_simetra_moment")
+      )
+    )
+    expect(functions.length).toBeGreaterThan(3)
+    for (const fn of functions)
+      expect(fn.requires, fn.identity).toContainEqual({
+        type: "unit",
+        identity: "function:simetra.command_current()",
+      })
+  })
+
+  // У базі Simetra власник обходить RLS сам, тож DB-кейс цього рядка не бачить: він
+  // дає гучну відмову там, де власник RLS не обходить, замість збігу часу
+  it("the function runs as the owner past RLS with an empty search_path", () => {
+    expect(functionOf(rights, "task").sql).toContain(
+      "LANGUAGE plpgsql SECURITY DEFINER\nSET search_path = ''\nSET row_security = off\nAS "
+    )
   })
 
   // Корінь виду скоупу колонки скоупу не має: його скоуп — власний ключ. Без
