@@ -1,6 +1,14 @@
+import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import type { z } from "zod"
-import { reportResultSchema, reportSettingsSchema } from "../runtime/report"
+import { z } from "zod"
+import {
+  REPORT_FORM_VERSION,
+  REPORT_STANDARD_FIELDS,
+  reportHeldFields,
+  reportResultSchema,
+  reportSettingsSchema,
+} from "../runtime/report"
+import { periodColumn, recorderColumns } from "../kinds/standard"
 import { reportSchema } from "../schemas/report"
 
 const id = (n: number) =>
@@ -53,7 +61,9 @@ const example = () => ({
       id: id(8),
       name: "main",
       period: { named: "thisMonth" },
-      rows: [{ groups: [{ field: "warehouse" }, { field: "product" }] }],
+      parts: [
+        { rows: [{ groups: [{ field: "warehouse" }, { field: "product" }] }] },
+      ],
       measures: ["opening", "closing", "growth"],
       filters: [{ where: { attribute: "warehouse", op: "eq", value: id(9) } }],
       order: [{ by: "closing", direction: "desc" }],
@@ -87,6 +97,12 @@ const names = (count: number) =>
 
 const leaf = { attribute: "warehouse", op: "eq", value: "x" }
 
+const groups = (...fields: string[]) => fields.map((field) => ({ field }))
+const list = (...fields: string[]) => ({
+  rows: [{ groups: groups(...fields) }],
+})
+const period = (step: string) => ({ field: "period", step })
+
 const nested = (depth: number): object =>
   depth === 1 ? leaf : { not: nested(depth - 1) }
 
@@ -111,7 +127,10 @@ describe("reportSchema", () => {
       "a range with an open bound",
       variant({ period: { from: "2026-01-01", to: null } }),
     ],
-    ["a variant with a total only", variant({ rows: [{ groups: [] }] })],
+    [
+      "a variant with a total only",
+      variant({ parts: [{ rows: [{ groups: [] }] }] }),
+    ],
   ])("accepts %s", (_, change) => {
     expect(refusals(reportSchema, change(example()))).toEqual([])
   })
@@ -157,27 +176,126 @@ describe("reportSchema", () => {
       variant({ measures: [] }),
       ["variants.0.measures report.variant-empty"],
     ],
+    ...(
+      [
+        ["no part", [], " report.part-empty"],
+        ["5 parts", Array(5).fill(list("product")), " report.limits"],
+        ["the old form", { rows: [{ groups: [] }] }, ""],
+        ["no block of rows", [{ rows: [] }], ".0.rows report.part-empty"],
+        [
+          "5 blocks of rows",
+          [{ rows: Array(5).fill({ groups: [] }) }],
+          ".0.rows report.limits",
+        ],
+        [
+          "an empty list of columns",
+          [{ ...list("product"), cols: [] }],
+          ".0.cols report.part-empty",
+        ],
+        [
+          "5 blocks of columns",
+          [
+            {
+              rows: [{ groups: [] }],
+              cols: Array(5).fill({ groups: groups("product") }),
+            },
+          ],
+          ".0.cols report.limits",
+        ],
+        [
+          "a block of columns without groups",
+          [{ ...list("product"), cols: [{ groups: [] }] }],
+          ".0.cols.0.groups report.part-empty",
+        ],
+        [
+          "too many groups of a block",
+          [list(...names(5))],
+          ".0.rows.0.groups report.limits",
+        ],
+        [
+          "a repeated group",
+          [list("product", "product")],
+          ".0.rows.0.groups.1.field report.duplicate",
+        ],
+        [
+          "too many groups of a block of rows with one of the blocks of columns",
+          [
+            {
+              rows: [{ groups: groups("a", "b", "c") }],
+              cols: [{ groups: groups("d") }, { groups: groups("d", "e") }],
+            },
+          ],
+          ".0.cols.1.groups report.limits",
+        ],
+        [
+          "a group in rows and in columns",
+          [{ ...list("product"), cols: [{ groups: groups("product") }] }],
+          ".0.cols.0.groups.0.field report.duplicate",
+        ],
+        [
+          "a period without a step",
+          [list("period")],
+          ".0.rows.0.groups.0.step report.period-step",
+        ],
+        [
+          "a step of another field",
+          [{ rows: [{ groups: [{ field: "product", step: "month" }] }] }],
+          ".0.rows.0.groups.0.step report.period-step",
+        ],
+        [
+          "the same step of the period twice",
+          [{ rows: [{ groups: [period("month"), period("month")] }] }],
+          ".0.rows.0.groups.1.field report.duplicate",
+        ],
+        [
+          "a part without measures of its own list",
+          [{ ...list("product"), measures: [] }],
+          ".0.measures report.variant-empty",
+        ],
+      ] as [string, unknown, string][]
+    ).map(([name, parts, at]): [string, Change, string[]] => [
+      name,
+      variant({ parts }),
+      [`variants.0.parts${at}`],
+    ]),
     [
-      "no block of rows",
-      variant({ rows: [] }),
-      ["variants.0.rows report.rows-count"],
-    ],
-    [
-      "two blocks of rows",
-      variant({ rows: [{ groups: [] }, { groups: [] }] }),
-      ["variants.0.rows report.rows-count"],
-    ],
-    [
-      "too many groups",
-      variant({ rows: [{ groups: names(5).map((field) => ({ field })) }] }),
-      ["variants.0.rows report.limits"],
-    ],
-    [
-      "a repeated group",
+      "a period in a filter",
       variant({
-        rows: [{ groups: [{ field: "product" }, { field: "product" }] }],
+        filters: [{ where: { not: { ...leaf, attribute: "period" } } }],
       }),
-      ["variants.0.rows.0.groups.1.field report.duplicate"],
+      ["variants.0.filters.0.where.not.attribute report.filter-period"],
+    ],
+    [
+      "a period among the quick settings",
+      variant({ screen: ["product", "period"] }),
+      ["variants.0.screen.1 report.filter-period"],
+    ],
+    [
+      "two filters on a field of the quick settings",
+      variant({
+        screen: ["warehouse"],
+        filters: [{ where: leaf }, { where: leaf }],
+      }),
+      ["variants.0.filters.1.where.attribute report.duplicate"],
+    ],
+    [
+      "a rule of look over a tree",
+      variant({ format: [{ when: { not: leaf }, style: "red" }] }),
+      [
+        "variants.0.format.0.when.attribute",
+        "variants.0.format.0.when.op",
+        "variants.0.format.0.when",
+      ],
+    ],
+    [
+      "a look of its own invention",
+      variant({ view: { palette: "pink" } }),
+      ["variants.0.view.palette"],
+    ],
+    [
+      "a place of the quick settings of its own invention",
+      (r) => ({ ...r, quickSettings: "left" }),
+      ["quickSettings"],
     ],
     [
       "too many measures",
@@ -243,7 +361,7 @@ describe("reportSchema", () => {
 const settings = () => ({
   variant: id(8),
   period: { from: "2026-01-01", to: "2026-01-31" },
-  rows: [{ groups: [{ field: id(3) }] }],
+  parts: [{ rows: [{ groups: [{ field: id(3) }] }] }],
   measures: [id(6)],
   filters: [{ where: { attribute: id(3), op: "eq", value: id(9) } }],
   order: [{ by: id(6), direction: "asc" }],
@@ -260,11 +378,69 @@ describe("reportSettingsSchema", () => {
       { measures: [] },
       ["measures report.variant-empty"],
     ],
+    ["the look of a variant", { view: { palette: "blue" } }, [""]],
+    [
+      "the standard fields by their ids, and a repeated filter",
+      {
+        parts: [
+          {
+            rows: [
+              { groups: [{ field: `${id(1)}#period`, step: "day" }] },
+              { groups: [{ field: `${id(1)}#recorder` }] },
+            ],
+          },
+        ],
+        filters: [settings().filters[0], settings().filters[0]],
+      },
+      [],
+    ],
+    [
+      "an id of another standard element",
+      { order: [{ by: `${id(1)}#version`, direction: "asc" }] },
+      ["order.0.by"],
+    ],
+    [
+      "a period in a filter",
+      {
+        filters: [{ where: { attribute: `${id(1)}#period`, op: "isNull" } }],
+      },
+      ["filters.0.where.attribute report.filter-period"],
+    ],
   ])("%s", (_, patch, expected) => {
     expect(refusals(reportSettingsSchema, { ...settings(), ...patch })).toEqual(
       expected
     )
   })
+})
+
+const part = () => ({
+  columns: [
+    {
+      id: "c0",
+      block: 0,
+      measure: id(6),
+      path: [
+        {
+          field: `${id(1)}#period`,
+          step: "month",
+          value: { type: "value", value: "2026-01-01" },
+        },
+      ],
+    },
+  ],
+  rows: [
+    {
+      block: 0,
+      level: 1,
+      key: [
+        {
+          field: id(3),
+          value: { type: "ref", ref: null, id: id(9), presentation: null },
+        },
+      ],
+      cells: [{ value: "1.5" }, { missing: "notApplicable" }],
+    },
+  ],
 })
 
 const result = () => ({
@@ -276,19 +452,11 @@ const result = () => ({
     scopes: [{ source: id(2), ids: [id(10)] }],
     formedAt: "2026-02-01T00:00:00Z",
   },
-  columns: [{ id: "c0", measure: id(6), path: [] }],
-  rows: [
-    {
-      level: 1,
-      key: [
-        {
-          field: id(3),
-          value: { type: "ref", ref: null, id: id(9), presentation: null },
-        },
-      ],
-      cells: [{ value: "1.5" }, { missing: "notApplicable" }],
-    },
-  ],
+  parts: [part()],
+})
+
+const inPart = (row: object) => ({
+  parts: [{ ...part(), rows: [{ ...part().rows[0], ...row }] }],
 })
 
 describe("reportResultSchema", () => {
@@ -312,17 +480,75 @@ describe("reportResultSchema", () => {
     ],
     [
       "a cell of both forms",
-      {
-        rows: [{ level: 0, key: [], cells: [{ value: "1", missing: "none" }] }],
-      },
+      inPart({ cells: [{ value: "1", missing: "none" }] }),
     ],
-    [
-      "a number as a cell value",
-      { rows: [{ level: 0, key: [], cells: [{ value: 1 }] }] },
-    ],
+    ["a number as a cell value", inPart({ cells: [{ value: 1 }] })],
+    ["a row that does not name its block", inPart({ block: undefined })],
   ])("refuses %s", (_, patch) => {
     expect(
       reportResultSchema.safeParse({ ...result(), ...patch }).success
     ).toBe(false)
+  })
+})
+
+// Стара вкладка дізнається про нову форму лише з `readHash`, а форму в ньому
+// каже стала. Форма змінилась несумісно — підніміть сталу й додайте рядок;
+// сумісно (новий необов'язковий ключ) — замініть відбиток.
+it("a change of the form of settings or result asks for the version", () => {
+  const FORMS: Record<number, string> = {
+    1: "39ee80737a902c8b3216db42542860c77d92e38383c9245b943e015041b69d61",
+  }
+  const form = [reportSettingsSchema, reportResultSchema].map((schema) =>
+    z.toJSONSchema(schema, { io: "input", unrepresentable: "any" })
+  )
+  expect(createHash("sha256").update(JSON.stringify(form)).digest("hex")).toBe(
+    FORMS[REPORT_FORM_VERSION]
+  )
+})
+
+it("the standard fields are the columns a register has", () => {
+  const columns = [periodColumn(), ...recorderColumns()].map(
+    (column) => column.logicalName
+  )
+  expect(columns).toEqual(expect.arrayContaining([...REPORT_STANDARD_FIELDS]))
+})
+
+// Форму запиту судять до сесії й прав: понад межу робота не сміє рости з
+// перетинами, бо пам'ять сервера скінчилась би раніше за відмову.
+it("lists over the limits are refused without the work of their crossings", () => {
+  const block = { groups: [{ field: id(3) }] }
+  const many = <T>(n: number, item: T): T[] => Array(n).fill(item) as T[]
+  const wide = { rows: many(300, block), cols: many(300, block) }
+  const long = { rows: [{ groups: many(300, block.groups[0]) }], cols: [block] }
+  const refused = (parts: object[]) =>
+    refusals(reportSettingsSchema, { ...settings(), parts })
+  expect(refused([wide])).toEqual([
+    "parts.0.rows report.limits",
+    "parts.0.cols report.limits",
+  ])
+  expect(refused([long])).toEqual(["parts.0.rows.0.groups report.limits"])
+  expect(refused(many(300, { rows: [block], cols: [block] }))).toEqual([
+    "parts report.limits",
+  ])
+})
+
+describe("reportHeldFields", () => {
+  const eq = { attribute: "a", op: "eq", value: "1" }
+  const one = { attribute: "b", op: "in", value: ["1"] }
+  it.each<[string, object[], string[]]>([
+    [
+      "eq, isNull and in with one value",
+      [eq, one, { attribute: "c", op: "isNull" }],
+      ["a", "b", "c"],
+    ],
+    ["an and inside an and", [{ and: [{ and: [eq] }, one] }], ["a", "b"]],
+    ["in with two values", [{ ...one, value: ["1", "2"] }], []],
+    ["ne", [{ ...eq, op: "ne" }], []],
+    ["or, also inside an and", [{ and: [{ or: [eq, one] }] }], []],
+    ["not", [{ not: { and: [eq] } }], []],
+  ])("%s", (_, trees, held) => {
+    expect([...reportHeldFields(trees.map((where) => ({ where })))]).toEqual(
+      held
+    )
   })
 })

@@ -92,7 +92,9 @@ async function formed(
   const settings: ReportSettings = {
     variant: report().variants[0]!.id,
     period: { from: null, to: null },
-    rows: [{ groups: groups.map((name) => ({ field: field(name) })) }],
+    parts: [
+      { rows: [{ groups: groups.map((name) => ({ field: field(name) })) }] },
+    ],
     measures: [measure(shown)],
     order: order.map(([by, direction]) => ({ by, direction })),
   }
@@ -147,8 +149,8 @@ async function formed(
   return { result, sent }
 }
 
-const keys = ({ rows }: ReportResult) =>
-  rows.map(({ key }) =>
+const keys = ({ parts }: ReportResult) =>
+  parts[0]!.rows.map(({ key }) =>
     key
       .map(({ value }) =>
         value.type === "value"
@@ -281,8 +283,10 @@ it("a measure goes by its number; no number is last both ways; equal ones by the
   // Непоказаний показник упорядковує, але клітинки не має.
   const { result } = await formed(["rating"], rows, order("desc"))
   expect(keys(result)).toEqual(["", "1", "4", "5", "3", "2"])
-  expect(result.columns).toHaveLength(1)
-  expect(result.rows.every(({ cells }) => cells.length === 1)).toBe(true)
+  expect(result.parts[0]!.columns).toHaveLength(1)
+  expect(result.parts[0]!.rows.every(({ cells }) => cells.length === 1)).toBe(
+    true
+  )
 })
 
 it("children stay under their parent, each level in the same order", async () => {
