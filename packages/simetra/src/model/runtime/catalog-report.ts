@@ -7,7 +7,7 @@ import {
   VIRTUAL_TABLE_KINDS,
   conditionTreeSchema,
 } from "./read"
-import { reportBodyShape } from "./report"
+import { reportBodyShape, type ReportSettings } from "./report"
 
 // Розділ `reports` каталогу (спека звітів §5.4): розв'язане оголошення, де
 // кожне посилання — `id`. Двигун звіту рахує лише з нього й розділу
@@ -203,6 +203,26 @@ export const reportRef = ({ name }: { name: string }): MetadataRef => ({
   kind: "Report",
   name,
 })
+
+/** The full settings of a declared variant: without its name and titles. */
+export function reportVariantSettings({
+  id,
+  period,
+  rows,
+  measures,
+  filters,
+  order,
+}: CatalogEntryReport["variants"][number]): ReportSettings {
+  return {
+    variant: id,
+    period,
+    rows,
+    measures,
+    ...(filters === undefined ? {} : { filters }),
+    ...(order === undefined ? {} : { order }),
+  }
+}
+
 export type RuntimeReport = z.infer<typeof runtimeReportSchema>
 
 /**

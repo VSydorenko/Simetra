@@ -8,6 +8,7 @@ import {
   type SessionClaims,
 } from "simetra/model"
 import {
+  createAgentToolCatalog,
   createDataHandler,
   fromPgPool,
   type CommandRuntime,
@@ -833,6 +834,33 @@ describe("who forms the report", () => {
     expect(await commandRefusal(form(sessionOf(user), query))).toEqual(
       refusal("Report", "SettledReport")
     )
+  })
+
+  // І8: інструмент агента не дає ні прав, ні чисел понад людину.
+  it("the tool of an agent gives the numbers of the person, and a refusal without use", async () => {
+    const { org, session } = await tenant()
+    await move(env.owner, org, [{ period: at, amount: "7" }])
+    const other = await tenant()
+    await move(env.owner, other.org, [{ period: at, amount: "50" }])
+    // Агент зі своїм правом у чужому тенанті діє від імені людини.
+    const act = { act: { sub: other.session.sub } }
+    const tools = createAgentToolCatalog({ runtime: rt })
+    const ref = { kind: "Report", name: "SettledReport" } as const
+    const { settings } = tools.describe({ report: ref }).variants[0]!
+    const call = (person: SessionClaims) =>
+      tools.call({ ...person, ...act }, "report", { report: ref, settings })
+    const human = await rt.report(session, { report: REPORT_ID, settings })
+    expect(human.rows[0]!.cells).toEqual([{ value: "7.00" }])
+    expect(await call(session)).toMatchObject({
+      state: "done",
+      data: { columns: human.columns, rows: human.rows },
+    })
+    const { user } = await seedMember(env.owner, [org], [READER_ROLE_ID])
+    expect(await call(sessionOf(user))).toMatchObject({
+      code: "command.forbidden",
+      outcome: "ask_user",
+      error: refusal("Report", "SettledReport"),
+    })
   })
 
   it("a service user with use forms the report inside its scope, without use it is refused", async () => {

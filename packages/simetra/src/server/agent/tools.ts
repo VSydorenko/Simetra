@@ -4,10 +4,12 @@ import {
   MARK_TARGETS_MAX,
   metadataRefSchema,
   readQuerySchema,
+  reportSettingsSchema,
   thrownFate,
   type Batch,
   type MetadataRef,
   type ReadQuery,
+  type ReportSettings,
   type RunOperationResult,
   type RuntimeCatalog,
   type SessionClaims,
@@ -107,32 +109,33 @@ const removeInput = narrowedBatch("remove")
 export const AGENT_TOOLS: readonly AgentTool[] = [
   {
     name: "describe",
-    title: "Describe objects and registers",
+    title: "Describe objects, registers and reports",
     description:
-      "List the objects and registers of the application, or describe one of them. Without arguments it returns `objects` with their title, description, tools (verbs) and runtime operations, then `registers`; a long list is cut with `truncated` and `continuation.offset`, pass it as `offset` to get the next entries. With `object` ({ kind, name }) it returns that object's attributes (name, type, required, requiredOnPost, requiredForItem, maxLength, precision, scale, maxBytes, number bounds, autonumber, enum values, Ref target and its `choice`), its `search` fields and mode, the rule of `folders` when it has them, tabular sections, tools and operations. With `register` ({ kind, name }) it returns the fields of that register with their role (dimension, resource, attribute) and its `sources`: the value of `source` for read, the `parameters` that go into it, the columns a query may name and the key. Call it first to learn the names and types that read, write and remove need. It does not judge access rights: the database does when you read or change data.",
+      "List the objects, registers and reports of the application, or describe one of them. Without arguments it returns `objects` with their title, description, tools (verbs) and runtime operations, then `registers` and `reports`; a long list is cut with `truncated` and `continuation.offset`, pass it as `offset` to get the next entries. With `object` ({ kind, name }) it returns that object's attributes (name, type, required, requiredOnPost, requiredForItem, maxLength, precision, scale, maxBytes, number bounds, autonumber, enum values, Ref target and its `choice`), its `search` fields and mode, the rule of `folders` when it has them, tabular sections, tools and operations. With `register` ({ kind, name }) it returns the fields of that register with their role (dimension, resource, attribute) and its `sources`: the value of `source` for read, the `parameters` that go into it, the columns a query may name and the key. With `report` ({ kind, name }) it returns its fields, measures and variants with the `id` of each: the `report` tool takes these ids, and `settings` of a variant is ready to send. Call it first to learn the names and types that the other tools need. It does not judge access rights: the database does when you read or change data.",
     input: z
       .strictObject({
         object: metadataRefSchema.optional(),
         register: metadataRefSchema.optional(),
+        report: metadataRefSchema.optional(),
         offset: z.int().min(0).optional(),
       })
       .superRefine((value, ctx) => {
-        if (value.object !== undefined && value.register !== undefined)
+        const named = (["object", "register", "report"] as const).filter(
+          (key) => value[key] !== undefined
+        )
+        if (named.length > 1)
           ctx.addIssue({
             code: "custom",
-            path: ["register"],
+            path: [named[1]!],
             message:
-              "One call describes one object or one register; send object and register in separate calls",
+              "One call describes one object, register or report; send them in separate calls",
           })
-        if (
-          value.offset !== undefined &&
-          (value.object !== undefined || value.register !== undefined)
-        )
+        if (value.offset !== undefined && named.length > 0)
           ctx.addIssue({
             code: "custom",
             path: ["offset"],
             message:
-              "offset continues the list of objects and registers; remove it, or remove object and register to get the list",
+              "offset continues the list of objects, registers and reports; remove it, or remove the name to get the list",
           })
       }),
     annotations: READ_ONLY,
@@ -143,6 +146,17 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     description:
       "Read data under the current user's rights. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all your tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe first to learn the names of objects, registers, their attributes and sources.",
     input: z.strictObject({ query: readQuerySchema }),
+    annotations: READ_ONLY,
+  },
+  {
+    name: "report",
+    title: "Form a report",
+    description:
+      "Form a declared report under the current user's rights: totals of registers for a period, on every level of groups. Call describe with this `report` first: it lists the `id` of its fields, measures and variants. `settings` is the `settings` of a variant, as it is or changed: another `period`, `rows` (groups), `measures`, `filters` or `order`, all by `id`. A filter by a reference needs the `id` of the target row: find it with read. The answer has `columns` and `rows`: the first row is the grand total, a row with a longer `key` is inside the one above it, `cells[i]` belongs to `columns[i]`. A number is final text: do not add or round it. `hiddenRef` in a key is a row the user may not see; its numbers are right. `missing` instead of a value: undefined is a division by zero, notApplicable means the measure has no sense on this level. `applied` tells the period and the scopes the numbers cover. The answer is never cut: when it is too large, narrow the period, add a filter or remove a group.",
+    input: z.strictObject({
+      report: metadataRefSchema,
+      settings: reportSettingsSchema,
+    }),
     annotations: READ_ONLY,
   },
   {
@@ -363,11 +377,20 @@ export function createToolCaller(
         const {
           object,
           register,
+          report,
           offset = 0,
         } = input as {
           object?: MetadataRef
           register?: MetadataRef
+          report?: MetadataRef
           offset?: number
+        }
+        if (report !== undefined) {
+          const full: AgentToolSuccess = {
+            state: "done",
+            data: core.describe({ report }),
+          }
+          return fits(full) ? full : tooLarge("report description")
         }
         if (register !== undefined) {
           const full: AgentToolSuccess = {
@@ -383,17 +406,24 @@ export function createToolCaller(
           }
           return fits(full) ? full : tooLarge("object description")
         }
-        const { objects, registers } = core.describe()
-        // Зсув наскрізний: спершу об'єкти, за ними регістри.
+        const { objects, registers, reports } = core.describe()
+        // Зсув наскрізний: об'єкти, за ними регістри, тоді звіти.
         const page = (count: number) => {
-          const first = Math.max(0, offset - objects.length)
-          const end = Math.max(0, offset + count - objects.length)
+          const part = <T>(list: readonly T[], before: number) =>
+            list.slice(
+              Math.max(0, offset - before),
+              Math.max(0, offset + count - before)
+            )
           return {
-            objects: objects.slice(offset, offset + count),
-            registers: registers.slice(first, end),
+            objects: part(objects, 0),
+            registers: part(registers, objects.length),
+            reports: part(reports, objects.length + registers.length),
           }
         }
-        const rest = Math.max(0, objects.length + registers.length - offset)
+        const rest = Math.max(
+          0,
+          objects.length + registers.length + reports.length - offset
+        )
         const full: AgentToolSuccess = { state: "done", data: page(rest) }
         if (fits(full)) return full
         // Продовження — зсув, як у `read`: назви агент не знає, поки
@@ -417,6 +447,17 @@ export function createToolCaller(
         if ("limit" in query && Array.isArray(data.rows))
           return cutPage(catalog, query, data, fits)
         return tooLarge(readForm(query))
+      }
+      case "report": {
+        const { report, settings } = input as {
+          report: MetadataRef
+          settings: ReportSettings
+        }
+        const full: AgentToolSuccess = {
+          state: "done",
+          data: await core.report(session, report, settings),
+        }
+        return fits(full) ? full : tooLarge("report")
       }
       default: {
         const { operations } = input as { operations: Batch }
