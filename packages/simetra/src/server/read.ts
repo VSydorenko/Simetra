@@ -837,10 +837,10 @@ function groupsPlan(
         return `, coalesce(pg_catalog.sum(pg_catalog.sum(t.${openingColumn(i)} + ${turnover})) OVER w, 0) AS c${i}`
       })
       .join("")
-    const absent = planned
+    const present = planned
       .filter(({ time }) => time !== undefined)
       .map(({ columns: [column] }) => isPresentKey(column!))
-    shown = absent.length === 0 ? "" : `, ${absent.join(" AND ")} AS shown`
+    shown = present.length === 0 ? "" : `, ${present.join(" AND ")} AS shown`
     // Момент мають лише рухи самого документа: нуль у підсумку каже, що їх
     // у відрізку немає.
     if (balance.document !== undefined)
