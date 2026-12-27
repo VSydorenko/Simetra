@@ -1771,8 +1771,12 @@ describe("entityNewRoute: день нового документа", () => {
   beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }))
   afterEach(() => void vi.useRealTimers())
 
-  function opened(initial: string) {
-    const { app, holder } = harness({ create: true, objects: dated })
+  function opened(initial: string, timezone?: string) {
+    const { app, holder } = harness({
+      create: true,
+      objects: dated,
+      ...(timezone === undefined ? {} : { timezone }),
+    })
     const entity = app.object(task)
     const { router, element } = memoryRouter({
       app,
@@ -1809,6 +1813,16 @@ describe("entityNewRoute: день нового документа", () => {
     // Незаймана форма йде без питання.
     await go("/tasks")
     expect(router.state.location.pathname).toBe("/tasks")
+  })
+
+  it("день — поясу проєкту, а не UTC", async () => {
+    // У Києві вже наступний день.
+    vi.setSystemTime("2026-12-31T22:30:00Z")
+    const { router, element } = opened("/tasks/new", "Europe/Kyiv")
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    expect(date(container).value).toBe("2027-01-01")
   })
 
   it.each<[string, boolean]>([
