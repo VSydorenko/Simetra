@@ -33,7 +33,8 @@ const part = (key, clients, columns) => {
   row("total", 0, [])
   return {
     key, caption: undefined, depth: 3, isEmpty: false, rows,
-    corner: [["Client", "Product", "Document"]],
+    // Однорядкова шапка нижча за смугу над старими числами.
+    corner: [key === "0" ? ["Client"] : ["Client", "Product", "Document"]],
     head: [Array.from({ length: columns }, (_, i) => ({
       key: "h" + i, text: "Measure " + i, colSpan: 1, rowSpan: 1, isLeaf: true }))],
     columns: Array.from({ length: columns }, (_, i) => ({ id: "c" + i })),
