@@ -401,6 +401,22 @@ describe("спроба без успіху", () => {
     expect(o.form.getState().state).toBe("purged")
     expect(o.calls).toEqual([])
   })
+
+  it("доступ відкликано: збій іде разом із чернеткою", async () => {
+    const o = opened(() => {
+      throw new Error("boom")
+    })
+    o.enter(field("title", "a"), true)
+    o.form.save()
+    await last(o).refuse("unknown", LOST)
+    expect(o.form.getState()).toMatchObject({
+      ...{ stage: "checking", handlerFailed: true },
+    })
+    o.reader.show(PURGED)
+    expect(o.form.getState()).toMatchObject({
+      ...{ state: "purged", handlerFailed: false },
+    })
+  })
 })
 
 describe("успішний запис скидає збій, який він уже порахував", () => {
