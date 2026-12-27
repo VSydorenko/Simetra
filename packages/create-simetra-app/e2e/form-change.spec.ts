@@ -25,6 +25,28 @@ const notice = (page: Page) => page.locator("[data-form-code]")
 const save = (page: Page) =>
   page.getByRole("button", { name: "Save", exact: true }).click()
 
+/** Суми накладної в базі. */
+const storedOf = async (app: App, issue: string) => ({
+  total: (
+    await app.query<{ amount: string }>(
+      "SELECT amount::text FROM app.goods_issue WHERE id = $1",
+      [issue]
+    )
+  )[0]!.amount,
+  lines: (
+    await app.query<{ amount: string }>(
+      "SELECT amount::text FROM app.goods_issue_lines WHERE parent_id = $1 ORDER BY line_number",
+      [issue]
+    )
+  ).map(({ amount }) => amount),
+})
+async function removeIssue(app: App, issue: string) {
+  await app.query("DELETE FROM app.goods_issue_lines WHERE parent_id = $1", [
+    issue,
+  ])
+  await app.query("DELETE FROM app.goods_issue WHERE id = $1", [issue])
+}
+
 /** Накладна з двома рядками: 2 × 10 і 1 × 10. */
 async function issued(app: App) {
   const products = await app.query<{ id: string }>(
@@ -46,27 +68,8 @@ async function issued(app: App) {
   })
   return {
     issue,
-    stored: async () => ({
-      total: (
-        await app.query<{ amount: string }>(
-          "SELECT amount::text FROM app.goods_issue WHERE id = $1",
-          [issue]
-        )
-      )[0]!.amount,
-      lines: (
-        await app.query<{ amount: string }>(
-          "SELECT amount::text FROM app.goods_issue_lines WHERE parent_id = $1 ORDER BY line_number",
-          [issue]
-        )
-      ).map(({ amount }) => amount),
-    }),
-    remove: async () => {
-      await app.query(
-        "DELETE FROM app.goods_issue_lines WHERE parent_id = $1",
-        [issue]
-      )
-      await app.query("DELETE FROM app.goods_issue WHERE id = $1", [issue])
-    },
+    stored: () => storedOf(app, issue),
+    remove: () => removeIssue(app, issue),
   }
 }
 
@@ -176,6 +179,80 @@ for (const width of [1280, 390])
     } finally {
       await context.close()
       await o.remove()
+    }
+  })
+
+for (const width of [1280, 390])
+  test(`a new goods issue counts before the first save, ${width} px wide`, async ({
+    app,
+    browser,
+  }, testInfo) => {
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    let issue: string | undefined
+    try {
+      const page = await context.newPage()
+      await page.setViewportSize({ width, height: 844 })
+      await page.goto(`${app.origin}/goods-issues/new`)
+      await page.waitForSelector("html[data-hydrated]")
+      // Поле рядка за розміткою: на вузькій картці згорнутий рядок ховає його
+      const amounts = page.locator(
+        'tr[data-line-key] input[data-field="amount"]'
+      )
+      const addLine = async (line: number, price: string, quantity: string) => {
+        await page.locator('[data-do="addLine"]').click()
+        const product = page.getByRole("combobox", { name: `Product ${line}` })
+        await product.fill(`Product ${line}`)
+        await page
+          .getByRole("option", { name: new RegExp(`^Product ${line}(?: |$)`) })
+          .click()
+        await cell(page, "Price", line).fill(price)
+        await cell(page, "Quantity", line).fill(quantity)
+      }
+      await addLine(1, "12.5", "2")
+      // Набір не рахує: сума — ще від доданого порожнього рядка
+      await expect(total(page)).toHaveValue("0.00")
+      await page.keyboard.press("Tab")
+      await expect(amounts.first()).toHaveValue("25.00")
+      await expect(total(page)).toHaveValue("25.00")
+
+      // Наступний рядок сусіднього не міняє; Enter рахує, не виходячи з поля
+      await addLine(2, "10", "1")
+      await cell(page, "Quantity", 2).press("Enter")
+      await expect(amounts.nth(1)).toHaveValue("10.00")
+      await expect(amounts.first()).toHaveValue("25.00")
+      await expect(total(page)).toHaveValue("35.00")
+      await page.screenshot({
+        path: testInfo.outputPath(`form-change-new-${width}.png`),
+        fullPage: true,
+      })
+      // Enter останнього рядка додав порожній: його прибирають
+      const lines = page.locator("tr[data-line-key]")
+      await expect(lines).toHaveCount(3)
+      await lines.nth(2).locator('[data-action="more"]').click()
+      await page.locator('[role="menuitem"][data-do="removeLine"]').click()
+      await expect(lines).toHaveCount(2)
+      await expect(total(page)).toHaveValue("35.00")
+
+      // «Зберегти» з фокусом у полі: пораховане йде першим же записом
+      if (width < 620) await page.locator("[data-line-toggle]").nth(1).click()
+      await cell(page, "Quantity", 2).fill("3")
+      await save(page)
+      await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
+      issue = page.url().split("/").at(-1)!
+      expect(await storedOf(app, issue)).toEqual({
+        total: "55.00",
+        lines: ["25.00", "30.00"],
+      })
+      await expect(total(page)).toHaveValue("55.00")
+      await expect(amounts.first()).toHaveValue("25.00")
+      await expect(amounts.nth(1)).toHaveValue("30.00")
+      await expect(
+        page.getByRole("button", { name: "Cancel", exact: true })
+      ).toHaveCount(0)
+      await expect(notice(page)).toHaveCount(0)
+    } finally {
+      await context.close()
+      if (issue !== undefined) await removeIssue(app, issue)
     }
   })
 
