@@ -9,9 +9,13 @@ import {
   type RefObject,
 } from "react"
 import { useCanEach, type CanAnswer } from "simetra/data/react"
-import type { CatalogEntry, CatalogRelatedList } from "simetra/model"
-import type { RelatedListNode } from "simetra/ui/model"
-import { useCatalogIndex } from "../catalog"
+import { reportName, type CatalogEntry } from "simetra/model"
+import type {
+  RelatedElement,
+  RelatedListNode,
+  RelatedNode,
+} from "simetra/ui/model"
+import { useCatalogIndex, useReportById } from "../catalog"
 import type { RowScope } from "../fields"
 import { linkCondition, valuesOf } from "../fields/ref-search"
 import { WindowsBelow } from "../fields/ref-windows"
@@ -25,7 +29,8 @@ import {
   useSelectedScope,
   type SelectedScope,
 } from "../selected-scope"
-import { relatedLists } from "./form-body"
+import { CardReport } from "./card-report"
+import { relatedElements } from "./form-body"
 import { NewCardWindow } from "./new-card-window"
 
 /** The selected scope inside a card: that of its row stands over the choice. */
@@ -36,46 +41,52 @@ const scopeInCard = (
   rowScope ? { ...selected, [rowScope.kind]: rowScope.value } : selected
 
 /**
- * Which related lists of its form the card has: those whose rows the user may
- * read. One subscription, however many of them there are. A new record has none:
- * nothing can refer to it yet. A list of the open tab is there while its rights
- * are being read, though it reads nothing: the card remembered the tab, and
- * another one in its place would be gone a moment later.
+ * Which related lists and reports of its form the card has: the lists whose rows
+ * the user may read and the reports they may use. One subscription, however many
+ * of them there are. A new record has none: nothing can refer to it yet. One on
+ * the open tab is there while its rights are being read, though it reads nothing:
+ * the card remembered the tab, and another one in its place would be gone a
+ * moment later.
  */
-export function useRelatedLists(
+export function useRelatedElements(
   entry: CatalogEntry,
   rowScope: RowScope | null | undefined,
   creating: boolean,
   /** The open tab. */
   open: string
 ): {
-  has(this: void, list: CatalogRelatedList): boolean
-  /** The rights to read the list are not known yet. */
-  waits(this: void, list: CatalogRelatedList): boolean
+  has(this: void, element: RelatedElement): boolean
+  /** The rights to the element are not known yet. */
+  waits(this: void, element: Pick<RelatedElement, "id">): boolean
 } {
   const { byId, presentationById } = useCatalogIndex()
+  const reportById = useReportById()
   const form = presentationById.get(entry.id)?.form
   const selected = useSelectedScope()
-  const lists = useMemo(
-    () => (creating || form === undefined ? [] : relatedLists(form.elements)),
-    [creating, form]
-  )
-  const targets = useMemo(
+  const placed = useMemo(
     () =>
-      [...new Set(lists.map(({ object }) => object))].flatMap(
-        (id) => byId.get(id) ?? []
-      ),
-    [lists, byId]
+      creating || form === undefined ? [] : relatedElements(form.elements),
+    [creating, form]
   )
   // Провайдер скоупу стоїть нижче, над самою вкладкою, тож тут скоуп — явно.
   const scope = scopeInCard(selected, rowScope)
-  const asked = useCanEach(
-    "read",
-    targets.map((target) => ({
-      object: `${target.kind}.${target.name}`,
-      scope: selectedScopeOf(target, scope),
-    }))
-  )
+  const targets = [
+    ...new Set(placed.map(({ element }) => targetOf(element))),
+  ].flatMap((id) => {
+    const target = byId.get(id)
+    if (target !== undefined)
+      return {
+        id,
+        object: `${target.kind}.${target.name}`,
+        scope: selectedScopeOf(target, scope),
+      }
+    const report = reportById(id)
+    // Звіт охоплює всі доступні скоупи, тож права питають без вибраного.
+    return report === undefined
+      ? []
+      : { id, object: reportName(report), action: "use" }
+  })
+  const asked = useCanEach("read", targets)
   // Рядок картки ще не прочитано: у вибраному скоупі відповідь була б про інше.
   const answers =
     rowScope === undefined
@@ -101,17 +112,25 @@ export function useRelatedLists(
     .map(({ id }) => id)
     .join()
   return useMemo(() => {
-    const waits = ({ object, attribute }: CatalogRelatedList) =>
-      unknown.split(",").includes(object) &&
-      lists.some(
-        (list) =>
-          list.tab === open &&
-          list.object === object &&
-          list.attribute === attribute
-      )
-    return { has: (list) => now.includes(list.object) || waits(list), waits }
-  }, [now, unknown, lists, open])
+    const waiting = new Set(
+      placed
+        .filter(
+          ({ tab, element }) =>
+            tab === open && unknown.split(",").includes(targetOf(element))
+        )
+        .map(({ element }) => element.id)
+    )
+    return {
+      has: (element) =>
+        now.includes(targetOf(element)) || waiting.has(element.id),
+      waits: ({ id }) => waiting.has(id),
+    }
+  }, [now, unknown, placed, open])
 }
+
+/** The object of a related list or the report, whose right decides. */
+const targetOf = (element: RelatedElement): string =>
+  element.type === "relatedList" ? element.object : element.report
 
 /** The scope of the row of the card for everything inside. */
 function CardScope(props: {
@@ -159,16 +178,17 @@ function useLink(node: RelatedListNode, { object, id }: RecordOfCard) {
 }
 
 /**
- * The related lists of one card: `list` draws one on its open tab, `window` is
+ * The related lists and reports of one card: `draw` draws one on its open tab,
+ * `window` is
  * the form of a new record over the card. The window stands apart from the tab:
  * a right read anew may take the tab away, but not what is entered.
  */
 export function useRelatedTabs(
   record: Omit<RecordOfCard, "id"> & { id: string | undefined },
   card: RefObject<HTMLElement | null>,
-  waits: (list: CatalogRelatedList) => boolean
+  waits: (element: Pick<RelatedElement, "id">) => boolean
 ): {
-  list(this: void, node: RelatedListNode, alone: boolean): ReactElement
+  draw(this: void, node: RelatedNode, alone: boolean): ReactElement
   window: ReactElement | null
 } {
   const [memory, setMemory] = useState<Readonly<Record<string, ListMemory>>>({})
@@ -180,7 +200,7 @@ export function useRelatedTabs(
   // Списки має лише збережений запис.
   const saved = { ...record, id: record.id! }
   return {
-    list: (node, alone) =>
+    draw: (node, alone) =>
       waits(node)
         ? createElement(
             "div",
@@ -191,18 +211,24 @@ export function useRelatedTabs(
             },
             createElement(Skeleton, { lines: PART_ROWS_EMPTY })
           )
-        : createElement(RelatedList, {
-            key: node.id,
-            ...saved,
-            ...{ node, alone, memory: memory[node.id] ?? NOTHING },
-            // Про створене сказано під тим відбором, під яким його створили.
-            onSearch: (change) =>
-              update(node, ({ search }) => ({ search: change(search) })),
-            onCreate() {
-              update(node, ({ search }) => ({ search }))
-              setAdding(node)
-            },
-          }),
+        : node.type === "report"
+          ? createElement(CardReport, {
+              // Інший запис — інший екземпляр: набране в попередньому не лишається.
+              key: `${node.id} ${saved.id}`,
+              ...{ node, alone, id: saved.id, object: saved.object },
+            })
+          : createElement(RelatedList, {
+              key: node.id,
+              ...saved,
+              ...{ node, alone, memory: memory[node.id] ?? NOTHING },
+              // Про створене сказано під тим відбором, під яким його створили.
+              onSearch: (change) =>
+                update(node, ({ search }) => ({ search: change(search) })),
+              onCreate() {
+                update(node, ({ search }) => ({ search }))
+                setAdding(node)
+              },
+            }),
     window:
       adding === undefined
         ? null

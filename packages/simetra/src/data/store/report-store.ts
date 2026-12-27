@@ -50,6 +50,18 @@ export interface ReportChoice {
   readonly off?: ReportFilters | undefined
 }
 
+/** What a new open report starts with. */
+export interface ReportStart {
+  /** The first variant without it, or when the report has not what it names. */
+  readonly initial?: ReportChoice | undefined
+  /**
+   * The filters of the place the report stands in, such as the record of a card.
+   * Every request carries them beside the chosen ones; the person cannot take
+   * them off. Not a boundary of rights: the server judges those.
+   */
+  readonly fixed?: ReportFilters | undefined
+}
+
 export interface ReportSnapshot extends ReportChoice {
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
@@ -95,14 +107,13 @@ export interface ReportStoreDeps {
 export interface ReportStore {
   /**
    * The open `instance` of the report: its settings, request and result are its
-   * own. The same report and `instance` give the same handle. `initial` — the
-   * choice a new instance starts with; the first variant without it or when the
-   * report has not what its settings name.
+   * own. The same report and `instance` give the same handle; `start` is only for
+   * a new one, so an instance belongs to one place.
    */
   report(
     entry: CatalogEntryReport,
     instance: string,
-    initial?: ReportChoice
+    start?: ReportStart
   ): ReportHandle
   /** The user closed the instance: its request is cancelled and its numbers are gone. */
   close(report: string, instance: string): void
@@ -157,13 +168,11 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
     }
   }
   return {
-    report(entry, instance, initial) {
+    report(entry, instance, start = {}) {
       const key = keyOf(entry.id, instance)
       let found = instances.get(key)
       if (found === undefined) {
-        found = createInstance(entry, fitting(entry, initial), deps, () =>
-          used(key)
-        )
+        found = createInstance(entry, start, deps, () => used(key))
         instances.set(key, found)
       }
       return found.handle
@@ -191,16 +200,25 @@ function fitting(
   return { settings, off }
 }
 
+const withFixed = (
+  settings: ReportSettings,
+  fixed: ReportFilters
+): ReportSettings =>
+  fixed.length === 0
+    ? settings
+    : { ...settings, filters: [...fixed, ...(settings.filters ?? [])] }
+
 function createInstance(
   entry: CatalogEntryReport,
-  initial: ReportChoice,
+  start: ReportStart,
   { core, port, registersOf, timeoutMs }: ReportStoreDeps,
   onUse: () => void
 ): Instance {
   const { rightsLosses } = core
   const registers = registersOf(entry)
   const listeners = new Set<{ readonly hear: () => void }>()
-  let choice = initial
+  const { fixed = [] } = start
+  let choice = fitting(entry, start.initial)
   let formed: Formed | undefined
   let kept: unknown
   let closed = false
@@ -287,7 +305,9 @@ function createInstance(
       await core.preloadRights()
       if (run !== current) return
       const start = (current.start = core.readEpoch())
-      const value = await port(entry, asked, { signal: current.abort.signal })
+      const value = await port(entry, withFixed(asked, fixed), {
+        signal: current.abort.signal,
+      })
       settle({ value, settings: JSON.stringify(asked), start })
     } catch (error) {
       settle(

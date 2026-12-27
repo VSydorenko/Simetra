@@ -18,6 +18,45 @@
       "uk": "Товар",
       "en": "Product"
     },
+    "form": {
+      "elements": [
+        {
+          "type": "field",
+          "attribute": "code"
+        },
+        {
+          "type": "field",
+          "attribute": "description"
+        },
+        {
+          "type": "field",
+          "attribute": "parent"
+        },
+        {
+          "type": "field",
+          "attribute": "isFolder"
+        },
+        {
+          "type": "report",
+          "report": {
+            "kind": "Report",
+            "name": "Sales"
+          },
+          "field": "product",
+          "variant": "byBuyer",
+          "id": "d60bbd87-7ea4-479b-993d-5763017b740d"
+        },
+        {
+          "type": "report",
+          "report": {
+            "kind": "Report",
+            "name": "Stock"
+          },
+          "field": "product",
+          "id": "f7971166-1e58-41da-9bdf-0c74a888b686"
+        }
+      ]
+    },
     "list": {
       "columns": ["description", "code", "parent"]
     },

@@ -11,6 +11,7 @@ import {
 import { useCan, useDataRuntime, type ReportChoice } from "simetra/data/react"
 import { ReportHost, useDeviceSetting } from "simetra/ui"
 import { isSame, lastOf, opened, withChoice } from "./frame/record-lists"
+import { useVisit } from "./frame/visit"
 
 /*
  * Сторінка звіту: який екземпляр показано, каже адреса (`?view=<ключ>`), а його
@@ -72,22 +73,18 @@ export function ReportPage({ report }: { report: string }): ReactElement {
       goTo(latest ?? newView(), true)
   }, [isKnown, subject, view, latest, goTo])
 
-  // Раз на відкриття: закрите в іншій вкладці не вертається, а зміна скоупу під
-  // звітом не кладе його в перелік іншої організації. Звіт, якого людина
-  // формувати не може, сліду не лишає.
+  // Звіт, якого людина формувати не може, сліду не лишає.
   const answer = useCan("use", report)
   const allowed = answer !== "denied" && answer !== "awaiting-snapshot"
-  const written = useRef<string>(undefined)
   // Вибране до того, як запис з'явиться: хост каже його раніше.
   const chosen = useRef<ReportChoice>(undefined)
-  useEffect(() => {
-    if (!isKnown || here === undefined || subject === undefined || !allowed)
-      return
-    const visit = `${subject} ${here.key}`
-    if (written.current === visit) return
-    written.current = visit
-    setPages((now) => opened(now, here, chosen.current))
-  }, [isKnown, here, subject, allowed, setPages])
+  useVisit(
+    isKnown && here !== undefined && subject !== undefined
+      ? `${subject} ${here.key}`
+      : undefined,
+    allowed,
+    () => setPages((now) => opened(now, here!, chosen.current))
+  )
   const keep = useCallback(
     (choice: ReportChoice) => {
       chosen.current = choice

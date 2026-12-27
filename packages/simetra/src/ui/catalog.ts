@@ -178,6 +178,17 @@ export function useCatalogEntry(object: string): CatalogEntry {
   return entry
 }
 
+/** Оголошення звіту за `id`; не публічний API. */
+export function useReportById(): (
+  id: string
+) => CatalogEntryReport | undefined {
+  const reports = useContext(ReportsContext)
+  return (id) =>
+    reports === null
+      ? undefined
+      : [...reports.byName.values()].find((one) => one.id === id)
+}
+
 /** Оголошення звіту `"Report.<name>"`; не публічний API. */
 export function useCatalogReport(report: string): {
   entry: CatalogEntryReport
