@@ -426,6 +426,17 @@ describe("фокус, чий елемент зник", () => {
     expect(document.activeElement).toBe(o.row(3))
   })
 
+  // Новий вузол фокус дістав би знову, але диктор прочитав би рядок удруге.
+  it("рядок утратив значення — той самий елемент із фокусом", async () => {
+    const o = await open()
+    const row = o.row(2)
+    row.focus()
+    o.show({ rows: withState(2, "removed") })
+    expect(row.className).toContain("closed")
+    expect(o.row(2)).toBe(row)
+    expect(document.activeElement).toBe(row)
+  })
+
   it("прокрутка винесла рядок за вікно — фокус на області прокрутки", async () => {
     const o = await open(60)
     const scroll = o.c.querySelector<HTMLElement>("[data-scroll]")!

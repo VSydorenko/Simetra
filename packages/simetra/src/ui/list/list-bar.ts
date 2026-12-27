@@ -1,0 +1,168 @@
+import {
+  createElement,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react"
+import { fieldOrderable, type OrderBy } from "simetra/model"
+import type { FieldColumn } from "../fields"
+import type { RowScope } from "../fields/ref-search"
+import { ColumnsButton } from "./columns-button"
+import { FilterBar } from "./filter-bar"
+import {
+  writeListAddress,
+  type ListAddress,
+  type ListSearch,
+  type ListSelection,
+} from "./list-address"
+import type { ListChoice } from "./list-choice"
+import { OrderLabel } from "./order-label"
+import { directionOf, nextSort } from "./sort-button"
+
+/** The address of a list and its changes. */
+export interface ListAddressState {
+  /** What the address says now, not yet judged. */
+  readonly search: ListSearch | undefined
+  /** Changes the latest address; the promise gives it once it has settled. */
+  go(
+    change: (latest: ListSelection) => ListSelection,
+    options: { replace: boolean }
+  ): Promise<ListSearch> | void
+  onFilter(
+    change: (filter: ListSelection["filter"]) => ListSelection["filter"]
+  ): void
+  onSort(name: string): void
+}
+
+/** The filter and the order of a list: of its page, else kept beside the list. */
+export function useListAddress(options: {
+  search: ListSearch | undefined
+  /** Without it the list keeps the address itself. */
+  onSearch:
+    | ((
+        change: (latest: ListSearch) => ListSearch,
+        options: { replace: boolean }
+      ) => Promise<ListSearch> | void)
+    | undefined
+  /** The address a list that keeps it opens with. */
+  initial(): ListSearch
+  /** What of an address is in force. */
+  read(search: ListSearch): ListAddress
+  /** The order without the choice of a person. */
+  usual: OrderBy
+  /** Called at each change of the address. */
+  onChange(): void
+}): ListAddressState {
+  const { onSearch, read, usual } = options
+  // Вбудований список адреси не має: відбір живе разом із ним.
+  const [ownSearch, setOwnSearch] = useState<ListSearch>(options.initial)
+  // Наступний відбір — від останньої адреси, а не від показаної: доки рядки
+  // їдуть, екран ще тримає попередню, і друга дія скасувала б першу.
+  const go: ListAddressState["go"] = (change, how) => {
+    const update = (latest: ListSearch) =>
+      writeListAddress(change(read(latest)))
+    options.onChange()
+    if (onSearch !== undefined) return onSearch(update, how)
+    setOwnSearch(update)
+  }
+  return {
+    search: onSearch === undefined ? ownSearch : options.search,
+    go,
+    // Новий запис історії: «Назад» скасовує відбір. Сортування — заміна: три
+    // натиски на заголовок не коштують трьох «Назад».
+    onFilter: (change) =>
+      void go((latest) => ({ ...latest, filter: change(latest.filter) }), {
+        replace: false,
+      }),
+    onSort: (name) =>
+      void go(
+        (latest) => ({ ...latest, sort: nextSort(name, latest.sort, usual) }),
+        { replace: true }
+      ),
+  }
+}
+
+export interface ListBarProps {
+  /** Every column an address may name. */
+  known: readonly FieldColumn[]
+  /** The columns a person may show and filter by. */
+  available: readonly FieldColumn[]
+  shown: readonly FieldColumn[]
+  titleOf(this: void, column: FieldColumn): string
+  /** What of the address is in force. */
+  address: ListAddress
+  /** The order as a person knows it. */
+  order: OrderBy
+  change: Omit<ListAddressState, "search">
+  rowScope: RowScope | null
+  /** The object that keeps the choice of columns; `undefined` — nothing does. */
+  store: string | undefined
+  edit: ListChoice["edit"]
+  /** The id of the text that tells why the choice cannot be changed. */
+  reasonId: string
+  /** The table under the bar. */
+  grid: RefObject<HTMLElement | null>
+  /** The search line. */
+  search?: ReactNode
+}
+
+/** The bar over a table: the filter, the choice of columns, the order. */
+export function ListBar(props: ListBarProps): ReactElement {
+  const { known, available, shown, titleOf, address, order, store } = props
+  const { go, onFilter, onSort } = props.change
+  const ordered = known.find(({ name }) => name === order[0]?.attribute)
+  return createElement(FilterBar, {
+    columns: available,
+    known,
+    titleOf,
+    filter: address.filter,
+    rowScope: props.rowScope,
+    onFilter,
+    search: props.search,
+    columnsButton:
+      store === undefined
+        ? null
+        : createElement(ColumnsButton, {
+            store,
+            available,
+            shown,
+            titleOf,
+            edit: props.edit,
+            reasonId: props.reasonId,
+            // Вузька таблиця шапки не має: інших ознак ширини тут не треба.
+            isNarrow: () => {
+              const head = props.grid.current?.querySelector(
+                ".simetra-list__head"
+              )
+              return head != null && getComputedStyle(head).display === "none"
+            },
+          }),
+    order: createElement(OrderLabel, {
+      shown: ordered && {
+        title: titleOf(ordered),
+        direction: directionOf(order, ordered.name)!,
+      },
+      needed:
+        ordered !== undefined &&
+        !shown.some(({ name }) => name === ordered.name),
+      columns: shown
+        .filter(({ attribute }) => fieldOrderable(attribute))
+        .map((column) => ({
+          name: column.name,
+          title: titleOf(column),
+          direction: directionOf(order, column.name),
+        })),
+      onSort,
+      onClear:
+        address.sort === undefined
+          ? undefined
+          : () =>
+              void go((latest) => ({ ...latest, sort: undefined }), {
+                replace: true,
+              }),
+    }),
+    dropped: address.dropped,
+    onForget: () => void go((latest) => latest, { replace: true }),
+  })
+}
