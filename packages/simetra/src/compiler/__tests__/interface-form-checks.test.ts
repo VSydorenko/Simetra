@@ -538,6 +538,17 @@ describe("required attributes of a declared form", () => {
     }
   )
 
+  it("the date of a document has its own reason: a hidden one is a day nobody can give", async () => {
+    const result = await compileRights(
+      domain((file) => (file === NOTE ? [] : undefined))
+    )
+    expect(
+      errors(result)
+        .filter(({ params }) => params!.attribute === "date")
+        .map(({ code, params }) => [code, params!.autotime])
+    ).toEqual([["form.required-missing", "yes"]])
+  })
+
   // Типову форму будує компілятор: судиться лише оголошена (тут — Card).
   it("judges only a declared form (here Card alone)", async () => {
     const result = await compileRights(domain(() => undefined))

@@ -39,8 +39,10 @@ function missingRequired(
         kind: object.kind,
         object: object.name,
         attribute: name,
-        // `required` і дата документа — уже при створенні; інакше відмовить лише проведення.
-        requiredOn: required || autotime ? "create" : "posting",
+        // `required` — уже при створенні; інакше відмовить лише проведення.
+        requiredOn: required ? "create" : "posting",
+        // Дату документа сервер ставить і сам: у тексту своя причина.
+        ...(autotime ? { autotime: "yes" } : {}),
         // Стандартний реквізит `filledByCode` не має: порада — лише поле.
         ...(parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }),
       })
