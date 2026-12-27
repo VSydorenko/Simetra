@@ -175,6 +175,8 @@ export function setup(
     visible?: boolean
     /** The client catalog has `rightsSnapshot`; default no (no `rights` part). */
     rightsSnapshot?: boolean
+    /** Kind labels of the reports; default none. */
+    reportLabels?: ReadonlyMap<string, string>
     onRightsReplaced?: Parameters<typeof createCore>[0]["onRightsReplaced"]
     onSessionChanged?: () => void
     /** The signal transport of the core; needs `rightsSnapshot` to be used. */
@@ -230,6 +232,9 @@ export function setup(
   )
   const log: CoreLogEntry[] = []
   const core = createCore({
+    ...(options.reportLabels === undefined
+      ? {}
+      : { reportLabels: options.reportLabels }),
     subject: "u1",
     sortLanguage: "en-US",
     source,

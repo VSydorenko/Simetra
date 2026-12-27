@@ -783,6 +783,12 @@ export interface CoreLimits {
    * the server still runs.
    */
   readonly runTimeoutMs: number
+  /**
+   * How long a sent report waits for its answer (default 30 s): past it the
+   * request is aborted and the report fails with `command.timeout`. Keep it
+   * above the server read budget, as `readTimeoutMs`.
+   */
+  readonly reportTimeoutMs: number
   readonly keysPerRequest: number
   readonly fullPageSize: number
   /**
@@ -823,6 +829,7 @@ export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   readParallel: 4,
   readTimeoutMs: 30_000,
   runTimeoutMs: 75_000,
+  reportTimeoutMs: 30_000,
   keysPerRequest: 200,
   fullPageSize: 200,
   windowPage: 100,

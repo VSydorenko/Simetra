@@ -654,6 +654,12 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       snapshotHash: catalog.snapshotHash,
       sortLanguage: catalog.sortLanguage,
       rightsSnapshot: catalog.rightsSnapshot === true,
+      reportLabels: new Map(
+        catalog.reports?.map((report) => [
+          `Report.${report.name}`,
+          report.kindLabel,
+        ])
+      ),
       ...(signalTransport === undefined ? {} : { signals: signalTransport }),
       // Інший користувач у відповіді `rights` (спека ядра §6) — той самий шлях, що й
       // відмова `session-changed` транспорту: ядро кличе це поза `commit`.
