@@ -7,7 +7,7 @@ import {
   useSearch,
 } from "@tanstack/react-router"
 import { createElement, useCallback, type ReactElement } from "react"
-import { momentToZonedTime, type Filter, type OrderBy } from "simetra/model"
+import { dayInZone, type Filter, type OrderBy } from "simetra/model"
 import {
   CardHost,
   ListHost,
@@ -255,10 +255,7 @@ export function entityNewRoute(entity: EntityDescriptor) {
     // по різні боки півночі дали б різний.
     loader: {
       handler: (): { today: string } => ({
-        today: momentToZonedTime(
-          new Date().toISOString(),
-          timezone
-        ).local.slice(0, 10),
+        today: dayInZone(new Date().toISOString(), timezone),
       }),
       // Форма читає день раз: кешований (повторний вхід, preload) дочитати
       // після першого кадру вже нічим.

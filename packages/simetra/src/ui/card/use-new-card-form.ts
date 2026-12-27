@@ -3,7 +3,7 @@ import type { CardInput } from "simetra/data"
 import { useWriter, type CardReaders } from "simetra/data/react"
 import {
   encodeAttributeValue,
-  momentToZonedTime,
+  dayInZone,
   type CatalogEntry,
 } from "simetra/model"
 import { createFormController } from "simetra/ui/model"
@@ -84,12 +84,7 @@ export function useNewCardForm(input: {
         defaults() {
           const given = writable(entry, initial ?? {})
           // Лише день: час поставить сервер, коли писатиме.
-          const day =
-            today ??
-            momentToZonedTime(new Date().toISOString(), timezone).local.slice(
-              0,
-              10
-            )
+          const day = today ?? dayInZone(new Date().toISOString(), timezone)
           const dated = entry.attributes.filter((a) => a.autotime === true)
           const usual = {
             ...writer.defaults(object),
