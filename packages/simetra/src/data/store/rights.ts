@@ -241,6 +241,24 @@ export function can(
 }
 
 /**
+ * Право на дію над звітом (`use`). Звіт запису каталогу об'єктів не має, а
+ * формує числа одразу за всіма скоупами, де людина має право, тож про один
+ * скоуп не питаємо: `false` — лише без жодного рядка дії, решту судить сервер.
+ */
+export function judgeReport(
+  snapshot: RightsSnapshot | undefined,
+  action: string,
+  kindLabel: string
+): false | "snapshot" | "server" {
+  if (snapshot === undefined) return "snapshot"
+  return snapshot.rights.some(
+    (r) => r.action === action && r.object === kindLabel
+  )
+    ? "server"
+    : false
+}
+
+/**
  * Клас причини `unknown` (`docs/architecture/client-data.md` «Кеш прав клієнта») разом із
  * відповіддю обчислювача. `true` і `false` грубого `can` проходять як є
  * (`allowed` — «нинішнє `true`»): так `publicRead` скоупленого об'єкта без

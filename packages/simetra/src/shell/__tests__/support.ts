@@ -51,6 +51,7 @@ export function harness(
     create?: boolean
     objects?: typeof OBJECTS
     interface?: ClientCatalog["interface"]
+    reports?: ClientCatalog["reports"]
     /** `presentation.openMode` of every object. */
     openMode?: CatalogInterfaceObject["openMode"]
     /** The form code of the objects, which `interface` then declares. */
@@ -71,6 +72,7 @@ export function harness(
     ...testCatalog(objects),
     ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
     ...(options.interface && { interface: options.interface }),
+    ...(options.reports && { reports: options.reports }),
     ...(openMode === undefined
       ? {}
       : {

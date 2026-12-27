@@ -12,13 +12,14 @@ import {
   CardHost,
   ListHost,
   NewCardHost,
+  ReportHost,
   cardQuery,
   listQuery,
   preloadListColumns,
   type ListSearch,
 } from "simetra/ui"
 import { loadObjectForm } from "simetra/ui/model"
-import { entryOf, type EntityDescriptor } from "./app"
+import { entryOf, type EntityDescriptor, type ReportDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
 import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
 import { RecordsOver } from "./record-window"
@@ -35,7 +36,9 @@ declare module "@tanstack/react-router" {
     simetraCard?: string
     /** Set on the route of a new record of an object: its UUID. */
     simetraNew?: string
-    /** The logical name of the object of a simetra route. */
+    /** Set on the route of a report: its UUID. */
+    simetraReport?: string
+    /** The logical name of the object or the report of a simetra route. */
     simetraObject?: string
     /** `false` — `AppFrame` draws no menu and no bar on this route, as on a sign-in page. */
     simetraFrame?: boolean
@@ -288,5 +291,21 @@ export function entityNewRoute(entity: EntityDescriptor) {
     },
     ssr: true as const,
     staticData: { simetraNew: entity.id, simetraObject: object },
+  }
+}
+
+/**
+ * The route options of a report: the `ReportHost` component and the `staticData`
+ * by which the menu and the bar find the route. It has no loader: only the user forms a report, so the server
+ * render holds no numbers, and the address holds no settings. Use it as
+ * `createFileRoute("/reports/sales")(reportRoute(Sales))`.
+ */
+export function reportRoute(report: ReportDescriptor) {
+  return {
+    component: function ReportPage(): ReactElement {
+      return createElement(ReportHost, { report: report.ref, page: true })
+    },
+    ssr: true as const,
+    staticData: { simetraReport: report.id, simetraObject: report.ref },
   }
 }

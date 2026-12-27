@@ -2,6 +2,7 @@ import type { DataRequest, RequestOptions } from "simetra/model"
 import { DataError, what } from "../errors"
 import type { DataWriter } from "../data-writer"
 import type { CoreSession } from "../store/core"
+import type { ReportStore } from "../store/report-store"
 import type { CanAnswer, CanOptions, PlannedRead } from "../store/rights"
 import type { FormCodeFailure } from "../store/types"
 import type { DataRuntime } from "./runtime"
@@ -39,6 +40,8 @@ export interface RuntimeHandle {
   readonly logFormCode: (this: void, failure: FormCodeFailure) => void
   /** The writer of the core: one object per runtime (`writerOf`, `useWriter`). */
   readonly writer: DataWriter
+  /** The results of the reports: one store per runtime (`useReport`). */
+  readonly reports: ReportStore
   /**
    * {@link DataRuntime.can} with the internal mark of a planned rights read
    * from `useCan`: `"hydration"` for its server

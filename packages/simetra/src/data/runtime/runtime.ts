@@ -7,6 +7,7 @@ import {
   dataResponseSchema,
   errorFromWire,
   jsonBytes,
+  reportName,
   runResponseSchema,
   type CommandError,
   type DataRequest,
@@ -18,6 +19,7 @@ import {
   type SourceAdapter,
 } from "simetra/model"
 import {
+  reportPort,
   selectSource,
   serverFunctionAdapter,
   serverFunctionPort,
@@ -25,6 +27,7 @@ import {
 import { createWriter } from "../data-writer"
 import { DataError, count, ident, namesOf, what } from "../errors"
 import { createCore, limitsOf } from "../store/core"
+import { createReportStore } from "../store/report-store"
 import { createCoreSource, createReadLimiter } from "../store/source"
 import { notSent } from "../store/write-fate"
 import {
@@ -660,6 +663,9 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       sortLanguage: catalog.sortLanguage,
       timezone: catalog.timezone,
       rightsSnapshot: catalog.rightsSnapshot === true,
+      reportLabels: new Map(
+        catalog.reports?.map((report) => [reportName(report), report.kindLabel])
+      ),
       ...(signalTransport === undefined ? {} : { signals: signalTransport }),
       // Інший користувач у відповіді `rights` (спека ядра §6) — той самий шлях, що й
       // відмова `session-changed` транспорту: ядро кличе це поза `commit`.
@@ -758,6 +764,14 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     writer: createWriter(core, index),
     logFormCode: ({ object, phase, error }) =>
       log({ kind: "form-handler-failed", object, phase, error }),
+    reports: createReportStore({
+      core,
+      port: reportPort(send),
+      // Кожне джерело називає регістр каталогу: це перевірила схема каталогу.
+      registersOf: ({ sources }) =>
+        sources.map(({ register }) => index.targetById.get(register)!.name),
+      timeoutMs: limits.reportTimeoutMs,
+    }),
     can: canOf,
   })
   return runtime

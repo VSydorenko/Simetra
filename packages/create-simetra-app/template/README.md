@@ -143,9 +143,10 @@ global role of your own first.
 ## Try the warehouse sample
 
 The sample is the `Product` catalog, the documents `GoodsReceipt` and
-`GoodsIssue` with lines, and the balance register `Stock`. `pnpm seed` adds a few
-products and two contracts for every client, and no stock: stock comes only from
-a posted receipt. A goods issue has a `contract` field with
+`GoodsIssue` with lines, the balance register `Stock` and the turnover register
+`Sales`, and a report over each register. `pnpm seed` adds a few products and
+two contracts for every client, and no stock: stock comes only from a posted
+receipt. A goods issue has a `contract` field with
 `"choice": { "owner": "client" }`: once a client is chosen, the field offers only
 that client's contracts.
 
