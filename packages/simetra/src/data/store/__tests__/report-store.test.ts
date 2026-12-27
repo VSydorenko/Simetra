@@ -63,7 +63,7 @@ interface Sent {
 
 function reports(core: ReportStoreDeps["core"], timeoutMs = 30_000) {
   const sent: Sent[] = []
-  const handle = createReportStore({
+  const store = createReportStore({
     core,
     port: (_, settings, { signal }) =>
       new Promise((resolve, reject) => {
@@ -82,14 +82,15 @@ function reports(core: ReportStoreDeps["core"], timeoutMs = 30_000) {
       }),
     registersOf: () => [STOCK],
     timeoutMs,
-  }).report(REPORT)
+  })
+  const handle = store.report(REPORT, "a")
   /** Стан і число в ньому: `cleared` із числом — теж витік. */
-  const seen = () => {
-    const { status, result } = handle.getSnapshot()
+  const seen = (of = handle) => {
+    const { status, result } = of.getSnapshot()
     const cell = result?.rows[0]?.cells[0]
     return [status, cell !== undefined && "value" in cell ? cell.value : null]
   }
-  return { handle, sent, seen }
+  return { store, handle, sent, seen }
 }
 
 /** Звіт над справжнім ядром зі знімком прав. */
@@ -212,6 +213,43 @@ describe("the rights and the session", () => {
     expect(rightsLosses.watched()).toBe(true)
     await sent[0]!.fail({ code: "command.forbidden" })
     expect(rightsLosses.watched()).toBe(false)
+  })
+})
+
+describe("one report opened twice", () => {
+  async function twice() {
+    const h = await formed()
+    const other = h.store.report(REPORT, "b")
+    other.setSettings({ ...other.getSnapshot().settings, period: YEAR })
+    other.form()
+    await settle()
+    return { ...h, other }
+  }
+
+  it("each has its own settings, request and numbers", async () => {
+    const h = await twice()
+    expect(h.sent[1]!.settings.period).toEqual(YEAR)
+    expect(h.seen()).toEqual(["ready", "10"])
+    // Нове формування першого не скасовує запиту другого.
+    h.handle.form()
+    await settle()
+    await h.sent[1]!.answer("20")
+    await h.sent[2]!.answer("11")
+    expect([h.seen(), h.seen(h.other)]).toEqual([
+      ["ready", "11"],
+      ["ready", "20"],
+    ])
+    expect(h.store.report(REPORT, "b")).toBe(h.other)
+  })
+
+  it("a lost right clears both", async () => {
+    const h = await twice()
+    await h.sent[1]!.answer("20")
+    await loseRows(h.core, h.fake)
+    expect([h.seen(), h.seen(h.other)]).toEqual([
+      ["cleared", null],
+      ["cleared", null],
+    ])
   })
 })
 

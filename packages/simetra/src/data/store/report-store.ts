@@ -8,7 +8,8 @@ import {
 import type { CoreSession } from "./core"
 
 /*
- * Результати звітів одного рантайму (спека звітів §5.6): останній на звіт. Він
+ * Результати звітів одного рантайму (спека звітів §5.6): останній на екземпляр
+ * звіту, бо той самий звіт відкривають кілька разів з різними налаштуваннями. Він
  * живе тут, а не в екрані, щоб «Назад» повертало числа; тому й втрату права
  * слухає сховище, а не екран: поки людина на іншій сторінці, екрана немає, а
  * числа вже чужі. Окремого рядка в підсумку не сховати, тож результат
@@ -65,7 +66,11 @@ export interface ReportStoreDeps {
 }
 
 export interface ReportStore {
-  report(entry: CatalogEntryReport): ReportHandle
+  /**
+   * The open `instance` of the report: its settings, request and result are its
+   * own. The same report and `instance` give the same handle.
+   */
+  report(entry: CatalogEntryReport, instance: string): ReportHandle
 }
 
 /** Повні налаштування варіанта розробника (§5.3): без його `id` і назв. */
@@ -107,10 +112,11 @@ interface Formed {
 export function createReportStore(deps: ReportStoreDeps): ReportStore {
   const handles = new Map<string, ReportHandle>()
   return {
-    report(entry) {
-      let handle = handles.get(entry.id)
+    report(entry, instance) {
+      const key = `${entry.id} ${instance}`
+      let handle = handles.get(key)
       if (handle === undefined)
-        handles.set(entry.id, (handle = createHandle(entry, deps)))
+        handles.set(key, (handle = createHandle(entry, deps)))
       return handle
     },
   }
