@@ -1652,17 +1652,17 @@ function checkRecorderMoment(
       physicalName?: string
     }[]
     elements.forEach((element, index) => {
-      if (
-        element.name !== measure &&
-        element.physicalName !== moment.physicalName
-      )
-        return
+      const logical = element.name === measure
+      if (!logical && element.physicalName !== moment.physicalName) return
       diagnostics.push(
         diagnostic(
           "register.measure-name-clash",
           object.file,
-          `/${field}/${index}/name`,
-          { name: element.name, measure }
+          `/${field}/${index}/${logical ? "name" : "physicalName"}`,
+          {
+            name: element.name,
+            measure: logical ? measure : moment.physicalName,
+          }
         )
       )
     })

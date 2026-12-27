@@ -852,24 +852,28 @@ describe("stage 2: a measure name does not clash with another field", () => {
     ).toEqual([])
   })
 
+  const LOGICAL = ["name", "recorderMoment"] as const
   // Момент реєстратора має кожен регістр накопичення; фізичне ім'я дало б
   // функції дві однакові колонки, хоч логічні й різні.
   it.each([
-    ["Stock", "dimensions", named("recorderMoment")],
-    ["Sales", "dimensions", named("recorderMoment")],
+    ["Stock", "dimensions", named("recorderMoment"), ...LOGICAL],
+    ["Sales", "dimensions", named("recorderMoment"), ...LOGICAL],
     [
       "Sales",
       "dimensions",
       { ...named("shiftStart"), physicalName: "recorder_moment" },
+      "physicalName",
+      "recorder_moment",
     ],
     [
       "Sales",
       "resources",
       { ...named("recorderMoment"), type: "Integer", length: undefined },
+      ...LOGICAL,
     ],
   ])(
     "%s: a field of %s with the name of the recorder moment is an error: %o",
-    async (register, field, element) => {
+    async (register, field, element, key, measure) => {
       const file = `accumulation-registers/${register}/${register}.meta.json`
       const files = registersK4()
       const data = JSON.parse(files.get(file)!) as Record<string, unknown[]>
@@ -881,11 +885,7 @@ describe("stage 2: a measure name does not clash with another field", () => {
           .filter((d) => d.code === "register.measure-name-clash")
           .map((d) => [d.file, d.pointer, d.params])
       ).toEqual([
-        [
-          file,
-          `/${field}/${index}/name`,
-          { name: element.name, measure: "recorderMoment" },
-        ],
+        [file, `/${field}/${index}/${key}`, { name: element.name, measure }],
       ])
     }
   )
