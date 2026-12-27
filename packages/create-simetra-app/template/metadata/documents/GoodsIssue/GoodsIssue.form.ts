@@ -4,12 +4,6 @@ import { documentAmount, lineAmount } from "./goods-issue-amounts.ts"
 
 type Shown = string | null | undefined
 
-/** Чи писати: `6` і `6.00` — та сама сума, зайвий запис зробив би правку. */
-const differs = (shown: Shown, amount: string | null) =>
-  shown == null || amount === null
-    ? shown !== amount
-    : documentAmount([shown]) !== amount
-
 export default defineObjectForm<Documents.GoodsIssue>({
   change({ change, draft }) {
     // Реквізит, від якого суми не залежать
@@ -34,7 +28,7 @@ export default defineObjectForm<Documents.GoodsIssue>({
         if (quantity === undefined || price === undefined) known = false
         else {
           const counted = lineAmount(quantity, price)
-          if (differs(amount, counted)) line.set("amount", counted)
+          line.set("amount", counted)
           amount = counted
         }
       }
@@ -42,7 +36,6 @@ export default defineObjectForm<Documents.GoodsIssue>({
     }
 
     if (!known || amounts.includes(undefined)) return
-    const total = documentAmount(amounts)
-    if (differs(draft.get("amount"), total)) draft.set("amount", total)
+    draft.set("amount", documentAmount(amounts))
   },
 })

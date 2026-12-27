@@ -155,8 +155,8 @@ that client's contracts.
    movements back. "Save" keeps the document without posting it.
 4. Create and post a goods issue the same way. Ask for more than there is: the
    card names the product, the resource and the register that fall short. A
-   line of an issue also has a price, which posting requires. Leave the amounts
-   empty: the server counts them when the document is saved.
+   line of an issue also has a price, which posting requires. The amounts
+   fill in when you leave the quantity or the price.
 
 Posting writes the movements that `posting.movements` of the document declares.
 The modules next to the documents (`GoodsReceipt.module.ts`, `GoodsIssue.module.ts`)

@@ -6,6 +6,10 @@ import form from "./GoodsIssue.form.ts"
 type Issue = Documents.GoodsIssue
 type Values = Record<string, unknown>
 
+// Числа документа мають щонайбільше три знаки після коми: `Number` їх рівняє точно
+const isSame = (a: unknown, b: unknown) =>
+  a == null || b == null ? a === b : Number(a) === Number(b)
+
 const line = (
   id: string,
   quantity: unknown,
@@ -15,7 +19,8 @@ const line = (
 
 /**
  * Запускає `change` над підробкою чернетки. Повертає записи за порядком:
- * `<рядок>.<реквізит> = <значення>`, шапка — без рядка.
+ * `<рядок>.<реквізит> = <значення>`, шапка — без рядка. Рівне показаному, як у
+ * справжній чернетці, — не запис: `6` і `6.00` — та сама сума.
  */
 function run(
   change: FormEdit<Issue>,
@@ -26,6 +31,7 @@ function run(
   const fields = (values: Values, prefix: string) => ({
     get: (name: string) => values[name],
     set: (name: string, value: unknown): FormAnswer => {
+      if (isSame(values[name], value)) return "ok"
       values[name] = value
       written.push(`${prefix}${name} = ${String(value)}`)
       return "ok"
