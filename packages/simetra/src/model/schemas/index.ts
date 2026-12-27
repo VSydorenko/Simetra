@@ -95,6 +95,7 @@ export {
   defaultViolatesValueChecks,
   violatedBound,
   sumDecimals,
+  multiplyDecimals,
   type NumberBound,
   isDate,
   isDateTime,
