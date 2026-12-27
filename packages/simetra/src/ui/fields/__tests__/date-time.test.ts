@@ -6,12 +6,8 @@ import { renderToString } from "react-dom/server"
 import type { CatalogEntryAttribute, CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
-import {
-  FieldEditor,
-  FieldView,
-  HostFieldEditor,
-  type EditedRecord,
-} from "../field"
+import { FieldEditor, FieldView, HostFieldEditor } from "../field"
+import type { EditedRecord } from "../ref-search"
 import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"
 import { inZone, useProcessZone } from "./zone.support"
