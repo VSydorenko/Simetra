@@ -13,7 +13,7 @@ the workspace one.
 
 ```bash
 pnpm install
-pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs, interface code names, entity types)
+pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs, interface code names, entity types, object form imports)
 pnpm db:setup     # prepare the development database (see below)
 pnpm build
 ```

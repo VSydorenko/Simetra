@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "imports": {
+    "#metadata/*": "./metadata/*",
     "#instrument": "./src/instrument.ts",
     "#mail": {
       "simetra-e2e": "./src/server/mail-file.ts",
