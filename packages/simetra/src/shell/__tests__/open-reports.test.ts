@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent } from "@testing-library/react"
+import { createElement, useState, type ReactElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReportSettings } from "simetra/model"
+import { SelectedScopeProvider } from "simetra/ui"
 import { ok, SUBJECT } from "../../data/__tests__/support"
-import { key, settle } from "../../data/store/__tests__/core-support"
+import { S, key, settle } from "../../data/store/__tests__/core-support"
 import { runtimeHandleOf } from "../../data/runtime/handle"
 import { en } from "../../ui/model/messages"
-import { REPORT, framed, withUse } from "./frame.support"
+import { AppFrame } from "../frame/app-frame"
+import { HOURS, REPORT, framed, withUse } from "./frame.support"
 
 // Звіти у «Відкритих» над справжнім рантаймом, роутером і сховищем браузера.
 
@@ -20,8 +23,12 @@ afterEach(() => {
 })
 
 type Framed = Awaited<ReturnType<typeof framed>>
-const start = (initial: string) =>
+const start = (
+  initial: string,
+  frame?: NonNullable<Parameters<typeof framed>[0]>["frame"]
+) =>
   framed({
+    ...(frame === undefined ? {} : { frame }),
     ...{ initial, report: true, before: withUse },
     menu: { Root: ["Work"], Work: [{ type: "object", object: REPORT.id }] },
   })
@@ -128,6 +135,61 @@ describe("an open report", () => {
   })
 })
 
+describe("what stays as it was", () => {
+  it("a card opened after a report is written again", async () => {
+    const o = await start(`/tasks/${key(1)}`)
+    await o.go("/hours")
+    await close(o, key(1))
+    await o.go(`/tasks/${key(1)}`)
+    await o.go("/")
+    expect(open(o)).toEqual(["Hours by task", "t1"])
+  })
+
+  it("a press on the menu item of the shown report neither stops the forming nor adds a step", async () => {
+    const o = await start("/hours")
+    const view = viewOf(o)!
+    o.wire.hold = true
+    await press(o, '[data-region="report"] [data-action="form"]')
+    const steps = o.router.history.length
+    await press(o, `[data-region="frame-menu"] [data-object="${HOURS}"]`)
+    expect(viewOf(o)).toBe(view)
+    expect(instance(o, view).status).toBe("running")
+    expect(o.router.history.length).toBe(steps)
+  })
+
+  it("a change of the scope under a report does not put it into the list of the other scope", async () => {
+    let select: (scope: string) => void = () => {}
+    const Scoped = (props: { children: ReactElement }) => {
+      const [org, setOrg] = useState(S)
+      select = setOrg
+      return createElement(
+        SelectedScopeProvider,
+        { value: { org } },
+        props.children
+      )
+    }
+    const o = await start("/hours", (frame, page) =>
+      createElement(
+        Scoped,
+        null,
+        createElement(
+          AppFrame,
+          { frame, onSignOut: () => Promise.resolve({ ok: true }) },
+          page
+        ) as never
+      )
+    )
+    await choose(o, "Mine")
+    await step(() => select("00000000-0000-4000-8000-0000000000b2"))
+    expect(open(o)).toEqual(["Hours by task"])
+    expect(pressed(o)).toBe("Mine")
+    await o.go("/")
+    expect(open(o)).toEqual([])
+    await step(() => select(S))
+    expect(open(o)).toEqual(["Hours by task"])
+  })
+})
+
 describe("a closed report", () => {
   it("loses its numbers: closed here and in another tab", async () => {
     const o = await start("/hours")
@@ -189,6 +251,7 @@ describe("a closed report", () => {
 
 it("a report without the right leaves no trace", async () => {
   const o = await framed({ initial: "/hours", report: true })
+  expect(o.one('[data-region="report"] [data-action="more"]')).toBeNull()
   await o.go("/")
   expect(open(o)).toEqual([])
 })

@@ -46,6 +46,11 @@ export interface SectionObject extends SectionLink {
 /** A report of the menu that the user may form. */
 export interface SectionReport extends SectionLink {
   readonly type: "report"
+  /**
+   * On the page of the report: the address it already has, so that a press does
+   * not leave it. Give it to `Link` with `to`.
+   */
+  readonly search?: { readonly view: string } | undefined
   /** `aria-current`: `"page"` on the page of the report. */
   readonly current: "page" | undefined
 }
@@ -157,7 +162,7 @@ export function useSections(frame: Frame): readonly Section[] {
   const runtime = useDataRuntime()
   const scopeOf = useObjectScope()
   const { title } = useTexts()
-  const { page, object: here } = usePage()
+  const { page, object: here, key: view } = usePage()
 
   const paths = new Map<string, string>()
   const targets: CanTarget[] = []
@@ -199,6 +204,8 @@ export function useSections(frame: Frame): readonly Section[] {
       const to = paths.get(object)!
       if (item.type === "report") {
         const { report } = item
+        const search =
+          here === object && view !== undefined ? { view } : undefined
         return [
           {
             type: "report",
@@ -206,7 +213,8 @@ export function useSections(frame: Frame): readonly Section[] {
             title: title(`catalog.${object}`, report.title, report.name),
             icon: ChartColumn,
             to,
-            href: hrefOf(router, to),
+            search,
+            href: hrefOf(router, { to, search }),
             current: here === object ? "page" : undefined,
           },
         ]

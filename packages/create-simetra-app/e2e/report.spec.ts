@@ -106,7 +106,7 @@ async function choosePeriod(page: Page, from: string, to: string) {
   await page.getByRole("textbox", { name: "Від" }).fill(from)
   await page.getByRole("textbox", { name: "До" }).fill(to)
 }
-const REPORT_URL = /\/reports\/sales\?view=[0-9a-f-]{36}$/
+const REPORT_URL = /\/reports\/sales\?view=[0-9a-f]{32}$/
 const form = (page: Page) => page.locator('header [data-action="form"]').click()
 
 for (const width of [1280, 390])

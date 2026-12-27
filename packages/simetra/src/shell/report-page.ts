@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactElement,
 } from "react"
@@ -19,6 +20,15 @@ import { isSame, lastOf, opened, withSettings } from "./frame/record-lists"
  */
 
 const never = () => () => {}
+
+/**
+ * Новий ключ екземпляра. Не `crypto.randomUUID`: поза HTTPS, як-от за адресою в
+ * мережі, його немає, а перегляд звіту від цього падати не має.
+ */
+const newView = () =>
+  [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")
 
 /** Ключ екземпляра з адреси; чужий вхід, як і вся вона. */
 export function viewOf(search: unknown): string | undefined {
@@ -60,24 +70,38 @@ export function ReportPage({ report }: { report: string }): ReactElement {
   const latest = lastOf(pages, report)?.key
   useEffect(() => {
     if (isKnown && subject !== undefined && view === undefined)
-      goTo(latest ?? crypto.randomUUID(), true)
+      goTo(latest ?? newView(), true)
   }, [isKnown, subject, view, latest, goTo])
 
-  // Раз на відкриття: закрите в іншій вкладці не вертається. Звіт, якого людина
+  // Раз на відкриття: закрите в іншій вкладці не вертається, а зміна скоупу під
+  // звітом не кладе його в перелік іншої організації. Звіт, якого людина
   // формувати не може, сліду не лишає.
   const answer = useCan("use", report)
   const allowed = answer !== "denied" && answer !== "awaiting-snapshot"
+  const written = useRef<string>(undefined)
+  // Вибране до того, як запис з'явиться: хост каже його раніше.
+  const chosen = useRef<ReportSettings>(undefined)
   useEffect(() => {
-    if (here !== undefined && subject !== undefined && allowed)
-      setPages((now) => opened(now, here))
-  }, [here, subject, allowed, setPages])
+    if (!isKnown || here === undefined || subject === undefined || !allowed)
+      return
+    const visit = `${subject} ${here.key}`
+    if (written.current === visit) return
+    written.current = visit
+    setPages((now) => opened(now, here, chosen.current))
+  }, [isKnown, here, subject, allowed, setPages])
   const keep = useCallback(
     (settings: ReportSettings) => {
+      chosen.current = settings
       if (here !== undefined)
         setPages((now) => withSettings(now, here, settings))
     },
     [here, setPages]
   )
+  const openAgain = (settings: ReportSettings) => {
+    const key = newView()
+    setPages((now) => opened(now, { object: report, key }, settings))
+    goTo(key, false)
+  }
 
   return createElement(ReportHost, {
     // Інший екземпляр — інший екран: набране в попередньому сюди не переходить.
@@ -86,10 +110,6 @@ export function ReportPage({ report }: { report: string }): ReactElement {
     instance: isKnown && view !== undefined ? view : null,
     initial: here && pages.find((one) => isSame(one, here))?.settings,
     onSettings: keep,
-    onOpenAgain: (settings) => {
-      const key = crypto.randomUUID()
-      setPages((now) => opened(now, { object: report, key }, settings))
-      goTo(key, false)
-    },
+    ...(allowed ? { onOpenAgain: openAgain } : {}),
   })
 }

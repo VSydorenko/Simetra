@@ -6,6 +6,9 @@ export interface SheetScroll {
   readonly left: number
 }
 
+/** Кадрів, за які рядки дають області висоту. */
+const TRIES = 10
+
 /**
  * Brings the scroll of a sheet back once and tells every later one. The rows give
  * the area its height a few frames after it is there, so it tries until the place
@@ -18,12 +21,15 @@ export function useSheetScroll(
   onScroll: (scroll: SheetScroll) => void
 ): void {
   const back = useRef(start)
+  const tries = useRef(TRIES)
   useLayoutEffect(() => {
     const to = back.current
     if (area === null || to === undefined) return
     area.scrollTop = to.top
     area.scrollLeft = to.left
-    if (Math.abs(area.scrollTop - to.top) <= 1) back.current = undefined
+    // Нижчому екрану такого місця може й не бути: далі не тягнемо.
+    if (Math.abs(area.scrollTop - to.top) <= 1 || --tries.current <= 0)
+      back.current = undefined
   })
   const tell = useRef(onScroll)
   useLayoutEffect(() => {

@@ -215,7 +215,8 @@ function useVisits(
   )
   const last = useRef<string>(undefined)
   useEffect(() => {
-    if (shown === undefined || subject === undefined) {
+    // Звіт пише себе сам, а картку після нього відкрито знову.
+    if (shown === undefined || subject === undefined || !known) {
       last.current = undefined
       return
     }
@@ -224,7 +225,7 @@ function useVisits(
     last.current = visit
     setRecent((records) => visited(records, shown))
     if (shown.page) setOpenPages((pages) => opened(pages, shown))
-  }, [subject, shown, title, setOpenPages, setRecent])
+  }, [subject, shown, known, title, setOpenPages, setRecent])
 }
 
 /**
