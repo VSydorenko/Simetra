@@ -1,5 +1,6 @@
 import {
   COMMAND_SETTING,
+  DOCUMENT_DAY_SETTING,
   NUMBER_PREFIX_SETTING,
   RIGHTS_MAINTENANCE_SETTING,
   SESSION_CLAIMS_SETTING,
@@ -67,6 +68,9 @@ export const ALLOWED_SETTINGS: readonly string[] = [
   // Префікс номера ставить T3 разом із контекстом команди
   // (`docs/architecture/numbering.md` «Префікс»).
   NUMBER_PREFIX_SETTING,
+  // День документа без часу — теж T3 і тим самим оператором: читає його тригер
+  // моменту.
+  DOCUMENT_DAY_SETTING,
   RIGHTS_MAINTENANCE_SETTING,
   // Режим злиття сигналів ставить і скидає T3 (`docs/architecture/realtime.md`
   // «Злиття»).
@@ -84,6 +88,7 @@ export const SETTING_CONSTANTS: readonly string[] = [
   "SESSION_CLAIMS_SETTING",
   "COMMAND_SETTING",
   "NUMBER_PREFIX_SETTING",
+  "DOCUMENT_DAY_SETTING",
   "RIGHTS_MAINTENANCE_SETTING",
   // Тригер підсумків пише множину, а DB-тест підсумків її скидає (регістри
   // «Тригер підсумків»).
