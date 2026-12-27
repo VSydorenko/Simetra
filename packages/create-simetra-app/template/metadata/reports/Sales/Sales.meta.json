@@ -85,6 +85,10 @@
       ],
       "measures": [
         "quantity"
+      ],
+      "screen": [
+        "client",
+        "product"
       ]
     },
     {
@@ -112,6 +116,10 @@
       ],
       "measures": [
         "quantity"
+      ],
+      "screen": [
+        "client",
+        "product"
       ]
     }
   ]

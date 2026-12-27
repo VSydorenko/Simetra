@@ -37,10 +37,21 @@ export type ReportStatus =
   | "cleared"
   | "released"
 
-export interface ReportSnapshot {
-  readonly status: ReportStatus
+type ReportFilters = NonNullable<ReportSettings["filters"]>
+
+/** What the person chose in one open report. */
+export interface ReportChoice {
   /** What the next forming asks for; the first declared variant at the start. */
   readonly settings: ReportSettings
+  /**
+   * The filters that are switched off: kept so that a switch gives them back, and
+   * never sent. None of them stands in `settings` too.
+   */
+  readonly off?: ReportFilters | undefined
+}
+
+export interface ReportSnapshot extends ReportChoice {
+  readonly status: ReportStatus
   readonly result: ReportResult | undefined
   /** Only with `failed`. */
   readonly error: CommandError | undefined
@@ -50,8 +61,8 @@ export interface ReportHandle {
   getSnapshot(): ReportSnapshot
   /** The last unsubscribe cancels the request in flight; the result stays. */
   subscribe(listener: () => void): () => void
-  /** Changes the settings and sends nothing. */
-  setSettings(settings: ReportSettings): void
+  /** Changes what is chosen and sends nothing. */
+  choose(choice: ReportChoice): void
   /** Forms the report with the current settings; cancels the previous request. */
   form(): void
   /**
@@ -85,13 +96,13 @@ export interface ReportStore {
   /**
    * The open `instance` of the report: its settings, request and result are its
    * own. The same report and `instance` give the same handle. `initial` — the
-   * settings a new instance starts with; the first variant without them or when
-   * the report has not what they name.
+   * choice a new instance starts with; the first variant without it or when the
+   * report has not what its settings name.
    */
   report(
     entry: CatalogEntryReport,
     instance: string,
-    initial?: ReportSettings
+    initial?: ReportChoice
   ): ReportHandle
   /** The user closed the instance: its request is cancelled and its numbers are gone. */
   close(report: string, instance: string): void
@@ -150,11 +161,9 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
       const key = keyOf(entry.id, instance)
       let found = instances.get(key)
       if (found === undefined) {
-        const settings =
-          initial !== undefined && reportSettingsFit(entry, initial)
-            ? initial
-            : reportVariantSettings(entry.variants[0]!)
-        found = createInstance(entry, settings, deps, () => used(key))
+        found = createInstance(entry, fitting(entry, initial), deps, () =>
+          used(key)
+        )
         instances.set(key, found)
       }
       return found.handle
@@ -168,16 +177,30 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
   }
 }
 
+/** Збережене на пристрої переживає оголошення, з яким його вибрали. */
+function fitting(
+  entry: CatalogEntryReport,
+  initial: ReportChoice | undefined
+): ReportChoice {
+  if (initial === undefined || !reportSettingsFit(entry, initial.settings))
+    return { settings: reportVariantSettings(entry.variants[0]!) }
+  const { settings } = initial
+  const off = initial.off?.filter((filter) =>
+    reportSettingsFit(entry, { ...settings, filters: [filter] })
+  )
+  return { settings, off }
+}
+
 function createInstance(
   entry: CatalogEntryReport,
-  initial: ReportSettings,
+  initial: ReportChoice,
   { core, port, registersOf, timeoutMs }: ReportStoreDeps,
   onUse: () => void
 ): Instance {
   const { rightsLosses } = core
   const registers = registersOf(entry)
   const listeners = new Set<{ readonly hear: () => void }>()
-  let settings = initial
+  let choice = initial
   let formed: Formed | undefined
   let kept: unknown
   let closed = false
@@ -191,7 +214,7 @@ function createInstance(
     if (last === "cleared" || last === "released") return last
     if (last !== "none") return "failed"
     if (formed === undefined) return "idle"
-    return formed.settings === JSON.stringify(settings)
+    return formed.settings === JSON.stringify(choice.settings)
       ? "ready"
       : "settings-changed"
   }
@@ -237,7 +260,7 @@ function createInstance(
     if (closed) return
     stop()
     const current: NonNullable<typeof run> = { abort: new AbortController() }
-    const asked = settings
+    const asked = choice.settings
     run = current
     changed()
     const settle = (outcome: Formed | CommandError) => {
@@ -281,7 +304,7 @@ function createInstance(
     getSnapshot: () =>
       (snapshot ??= {
         status: status(),
-        settings,
+        ...choice,
         result: formed?.value,
         error: status() === "failed" ? (last as CommandError) : undefined,
       }),
@@ -296,10 +319,11 @@ function createInstance(
         changed()
       }
     },
-    setSettings(next) {
-      settings = next
+    choose(next) {
       // Відмова була про попередні налаштування: з новими це просто старі числа.
-      if (typeof last === "object") last = "none"
+      if (typeof last === "object" && next.settings !== choice.settings)
+        last = "none"
+      choice = next
       changed()
     },
     form: () => void form(),

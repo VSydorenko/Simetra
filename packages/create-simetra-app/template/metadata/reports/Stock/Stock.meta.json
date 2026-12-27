@@ -107,6 +107,9 @@
         "receipt",
         "expense",
         "closing"
+      ],
+      "screen": [
+        "product"
       ]
     },
     {
@@ -134,6 +137,9 @@
       ],
       "measures": [
         "closing"
+      ],
+      "screen": [
+        "product"
       ]
     }
   ]
