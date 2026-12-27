@@ -112,6 +112,14 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       return next
     })
 
+  const exists = ({ part, row, column }: Place) => {
+    const at = parts.findIndex(({ key }) => key === part)
+    return (
+      at >= 0 &&
+      column <= lastColumn(parts[at]!) &&
+      shown[at]!.some(({ key }) => key === row)
+    )
+  }
   // Рядок, до якого йдуть стрілки, може ще не стояти в DOM: прокрутка його
   // домалює, а фокус переходить тоді.
   const wanted = useRef<Place | undefined>(undefined)
@@ -122,11 +130,20 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     )
   useLayoutEffect(() => {
     if (wanted.current === undefined) return
+    // Людина вже деінде, або клітинки більше немає: забирати фокус згодом не можна.
+    const on = document.activeElement
+    const isHere = on === null || on === document.body || area?.contains(on)
+    if (isHere !== true || !exists(wanted.current)) {
+      wanted.current = undefined
+      return
+    }
     const cell = cellAt(wanted.current)
     if (cell === undefined) return
     wanted.current = undefined
     cell.focus()
   })
+  const lastColumn = (part: SheetPart) =>
+    nameColumns(part) + part.columns.length - 1
   const go = (at: number, index: number, column: number) => {
     const part = parts[at]!
     const place = { part: part.key, row: shown[at]![index]!.key, column }
@@ -144,7 +161,11 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     const index = shown[at]?.findIndex(({ key }) => key === active?.row) ?? -1
     return index < 0
       ? { at: first, index: 0, column: 0 }
-      : { at, index, column: active!.column }
+      : {
+          at,
+          index,
+          column: Math.min(active!.column, lastColumn(parts[at]!)),
+        }
   }
   const tabStop = first < 0 ? undefined : current()
 
@@ -157,7 +178,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     const part = parts[at]!
     const row = shown[at]![index]!
     const names = nameColumns(part)
-    const last = names + part.columns.length - 1
+    const last = lastColumn(part)
     const isOpen = !closed.has(collapseKey(part.key, row.key))
     const isGroup = row.level > 0 && !row.isLeaf && column < names
     const vertical = (step: 1 | -1) => {
@@ -170,10 +191,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
           return go(
             i,
             step > 0 ? 0 : count - 1,
-            Math.min(
-              column,
-              nameColumns(parts[i]!) + parts[i]!.columns.length - 1
-            )
+            Math.min(column, lastColumn(parts[i]!))
           )
       }
     }
@@ -248,7 +266,11 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         ? null
         : createElement(
             "div",
-            { className: "simetra-sheet__band", role: "status" },
+            {
+              className: "simetra-sheet__band",
+              role: "status",
+              "data-band": "",
+            },
             createElement("span", null, message("report.changed")),
             createElement(
               Button,
@@ -293,7 +315,13 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
                   ? scrollers.current.delete(part.key)
                   : scrollers.current.set(part.key, scroll)),
               onActive: setActive,
-              onToggle: (row) => toggle(part, row),
+              onToggle: (row) => {
+                toggle(part, row)
+                // Після миші стрілки діють далі: фокус — на назві групи.
+                const place = { part: part.key, row: row.key, column: 0 }
+                setActive(place)
+                wanted.current = place
+              },
               onLevels: (levels) => openLevels(part, levels),
             })
           )
@@ -328,6 +356,9 @@ interface PartTableProps {
 function PartTable(props: PartTableProps): ReactElement {
   const { part, rows, names, area, closed } = props
   const { message } = useTexts()
+  // Прокрутка малює лише цю таблицю, тож фокус рядка, що поїхав за вікно,
+  // повертає вона сама, а не аркуш над нею.
+  const onFocus = useReturnFocus(() => () => [area])
   const { head, body, items, before, after, scrollTo } = useSheetWindow(
     area,
     rows
@@ -361,6 +392,7 @@ function PartTable(props: PartTableProps): ReactElement {
       // У DOM лише вікно рядків, тож число каже сама таблиця.
       "aria-rowcount": rows.length + measureRows,
       "data-part": part.key,
+      onFocus,
     },
     part.caption === undefined
       ? null

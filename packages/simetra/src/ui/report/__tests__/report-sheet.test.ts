@@ -257,6 +257,45 @@ describe("the keyboard", () => {
   })
 })
 
+describe("the current cell after a new result", () => {
+  const cells = (o: ReturnType<typeof mount>) =>
+    o.c.querySelectorAll<HTMLElement>('[data-place][tabindex="0"]')
+
+  it("stays within the columns there are, and the arrows go on", () => {
+    const o = mount()
+    act(() => cells(o)[0]!.focus())
+    o.press("End")
+    expect(o.focused()).toBe("1,800.00")
+    o.show({ parts: [made("0", part([[CLIENT, PRODUCT]], [], [QUANTITY]))] })
+    expect(cells(o)).toHaveLength(1)
+    act(() => o.c.querySelector<HTMLElement>("[data-scroll]")!.focus())
+    o.press("ArrowDown")
+    expect(o.focused()).toBe("180.000")
+    o.press("ArrowDown")
+    expect(o.focused()).toBe("165.000")
+  })
+
+  it("never takes the focus from another place", () => {
+    const o = mount()
+    const field = document.body.appendChild(document.createElement("input"))
+    act(() => cells(o)[0]!.focus())
+    o.press("ArrowDown")
+    act(() => field.focus())
+    o.show({ parts: [LIST, TABLE] })
+    o.show({ parts: [LIST] })
+    expect(document.activeElement).toBe(field)
+    field.remove()
+  })
+
+  it("a press on «−» leaves the focus on the name of its group", () => {
+    const o = mount()
+    o.click('button[aria-expanded="true"]', 0)
+    expect(o.focused()).toBe("Master")
+    o.press("ArrowRight")
+    expect(o.lines()).toHaveLength(7)
+  })
+})
+
 describe("the states", () => {
   const EMPTY = made("0", part([[CLIENT, PRODUCT]], [], [QUANTITY], []))
   it("says that nothing was found only when every part is empty", () => {

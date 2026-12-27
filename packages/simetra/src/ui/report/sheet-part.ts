@@ -122,11 +122,22 @@ function leavesOf(paths: readonly Path[]): Path[] {
   return under([])
 }
 
-/** Шапка над показниками: сусідні колонки з однаковим початком шляху — разом. */
+/** Колонка шапки: назви згори вниз і тотожність кожної, разом із вищими. */
+interface Leaf {
+  readonly names: readonly string[]
+  readonly keys: readonly string[]
+}
+
+/**
+ * Шапка над показниками: сусідні колонки з однаковим початком шляху — разом. За
+ * ключами, а не за назвами: два недоступні записи звуться однаково, а це різні
+ * групи.
+ */
 function headOf(
-  names: readonly (readonly string[])[],
+  leaves: readonly Leaf[],
   measures: readonly string[]
 ): SheetHead[][] {
+  const names = leaves.map((leaf) => leaf.names)
   const depth = Math.max(...names.map((name) => name.length))
   const spread = measures.length
   const head: SheetHead[][] = []
@@ -141,7 +152,7 @@ function headOf(
           !isLast &&
           next < names.length &&
           names[next]!.length > level + 1 &&
-          names[next]!.slice(0, level + 1).every((text, j) => text === name[j])
+          leaves[next]!.keys[level] === leaves[i]!.keys[level]
         )
           next++
         line.push({
@@ -282,15 +293,18 @@ export function sheetPart(
     id: result.columns[from]?.id ?? `none:${i}`,
     measure: measures[i % measures.length]!,
   }))
-  const names = leaves.map(({ block, path }) => {
-    const own = path.map(nameOf)
+  const heads = leaves.map(({ block, path }): Leaf => {
+    if (!isTable) return { names: [], keys: [] }
     const groups = settings.cols?.[block]?.groups.length ?? 0
-    return isTable && path.length < groups ? [...own, total] : own
+    const names = path.map(nameOf)
+    return {
+      names: path.length < groups ? [...names, total] : names,
+      keys: path.map((_, i) =>
+        JSON.stringify([block, identity(path.slice(0, i + 1))])
+      ),
+    }
   })
-  const head = headOf(
-    isTable ? names : names.map(() => []),
-    measures.map(measureTitle)
-  )
+  const head = headOf(heads, measures.map(measureTitle))
 
   const rules = context.format.map((rule) => {
     const { attribute } = rule.when

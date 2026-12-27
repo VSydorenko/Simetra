@@ -118,6 +118,25 @@ describe("a table", () => {
     ])
   })
 
+  it("two closed records are two columns, though their names are the same", () => {
+    const made = part([[CLIENT]], [[PRODUCT, STORE]], [QUANTITY])
+    const columns = made.result.columns.map((column) => ({
+      ...column,
+      path: column.path.map((one) =>
+        one.value.type === "ref"
+          ? {
+              ...one,
+              value: { ...one.value, type: "hiddenRef" as const },
+            }
+          : one
+      ),
+    }))
+    const sheet = make({ ...made, result: { ...made.result, columns } })
+    expect(headOf(sheet)[0]).toEqual([
+      ...["unavailable record 3×1", "unavailable record 3×1", "Total 1×2"],
+    ])
+  })
+
   it("two blocks of columns stand side by side", () => {
     const sheet = make(part([[CLIENT]], [[STORE], [PRODUCT]], [QUANTITY]))
     expect(headOf(sheet)[0]!.map((text) => text.split(" ")[0])).toEqual([

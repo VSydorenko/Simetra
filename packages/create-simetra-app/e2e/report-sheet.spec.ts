@@ -43,15 +43,17 @@ const adapter = {
   openCard() {}, list: () => undefined, newCard: () => undefined, useExitGuard() {},
   leave: (proceed) => proceed(), useLeaving: () => false,
 }
-createRoot(document.getElementById("sheet")).render(
+const root = createRoot(document.getElementById("sheet"))
+window.show = (state) => root.render(
   createElement(NavigationProvider, { adapter },
     createElement(ReportSheet, {
-      label: "Sales", period: "December", state: "ready", onForm() {},
+      label: "Sales", period: "December", state, onForm() {},
       parts: [part("0", 100, 3), part("1", 2, 12)],
       view: { palette: "blue", layout: "steps", total: "bottom" },
     })
   )
 )
+window.show("ready")
 `
 
 let script: Promise<string> | undefined
@@ -112,31 +114,63 @@ test("the widths hold, the header and the names stay, no gap opens while the she
     .toMatchObject({ widths, onRow: true, headTop: 0, name: 0 })
 })
 
-test("the arrow keys keep the current cell out of the header and the names", async ({
+test("a row that scrolls away leaves its focus to the sheet", async ({
   page,
 }) => {
   const area = await open(page, 700)
   await area.locator('[data-place][tabindex="0"]').focus()
-  const seen = () =>
-    page.evaluate(() => {
-      const cell = document.activeElement!
-      const box = cell.getBoundingClientRect()
-      const at = document.elementFromPoint(
-        box.left + box.width / 2,
-        box.top + box.height / 2
-      )
-      return cell.hasAttribute("data-place") && cell.contains(at)
-    })
-  for (const [key, times] of [
-    ["ArrowDown", 40],
-    ["End", 1],
-    ["ArrowUp", 38],
-  ] as const)
-    for (let i = 0; i < times; i++) {
-      await page.keyboard.press(key)
-      expect(await seen(), `${key} ${i + 1}`).toBe(true)
+  const top = () => area.evaluate((node) => node.scrollTop)
+  for (let i = 0; i < 5; i++) {
+    const before = await top()
+    await page.keyboard.press("PageDown")
+    await expect.poll(top).toBeGreaterThan(before)
+  }
+  await expect(area).toBeFocused()
+  // Клавіша гортає плавно: наступна стрілка — вже після зупинки.
+  await area.evaluate(async (node) => {
+    let [last, still] = [-1, 0]
+    while (still < 5) {
+      await new Promise(requestAnimationFrame)
+      still = node.scrollTop === last ? still + 1 : 0
+      last = node.scrollTop
     }
+  })
+  await page.keyboard.press("ArrowDown")
+  await expect(area.locator("[data-place]:focus")).toBeInViewport()
 })
+
+for (const state of ["ready", "previous"])
+  test(`the arrow keys keep the current cell in sight (${state})`, async ({
+    page,
+  }) => {
+    const area = await open(page, 700)
+    await page.evaluate((to) => {
+      ;(window as unknown as { show(state: string): void }).show(to)
+    }, state)
+    await area.locator('[data-place][tabindex="0"]').focus()
+    const seen = () =>
+      page.evaluate(() => {
+        const cell = document.activeElement!
+        const box = cell.getBoundingClientRect()
+        const at = document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2
+        )
+        return cell.hasAttribute("data-place") && cell.contains(at)
+      })
+    for (const [key, times] of [
+      ["ArrowDown", 40],
+      ["End", 1],
+      ["ArrowUp", 38],
+      ["Home", 1],
+      ["ArrowDown", 40],
+      ["ArrowUp", 38],
+    ] as const)
+      for (let i = 0; i < times; i++) {
+        await page.keyboard.press(key)
+        expect(await seen(), `${key} ${i + 1}`).toBe(true)
+      }
+  })
 
 test("every text of every palette reads in both themes", async ({ page }) => {
   await open(page, 900)

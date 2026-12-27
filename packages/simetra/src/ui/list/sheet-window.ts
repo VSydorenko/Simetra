@@ -26,6 +26,17 @@ export interface SheetWindow {
   scrollTo(index: number): void
 }
 
+/** Скільки згори області закривають липкі шапка таблиці й смуга над нею, px. */
+function coverOf(area: HTMLElement, head: HTMLElement | null): number {
+  const band = area.querySelector("[data-band]")?.getBoundingClientRect()
+  return Math.max(
+    head?.offsetHeight ?? 0,
+    band === undefined
+      ? 0
+      : Math.ceil(band.bottom - area.getBoundingClientRect().top)
+  )
+}
+
 /**
  * The rows of one table of a sheet to draw. The tables stand one under another
  * in one scroll area, so each has a window of its own that starts where the
@@ -72,7 +83,7 @@ export function useSheetWindow(
     const table = from.parentElement
     if (top !== null && table !== null) {
       const name = top.querySelector<HTMLElement>("[data-pinned]")
-      table.style.setProperty("--sheet-head", `${top.offsetHeight}px`)
+      table.style.setProperty("--sheet-head", `${coverOf(node, top)}px`)
       table.style.setProperty("--sheet-pinned", `${name?.offsetWidth ?? 0}px`)
     }
     const row = from.querySelector("[data-row-key]")
@@ -91,8 +102,7 @@ export function useSheetWindow(
       const node = area
       if (node === null) return
       const top = margin + index * height
-      // Липка шапка закриває верх області.
-      const cover = head.current?.offsetHeight ?? 0
+      const cover = coverOf(node, head.current)
       if (top - cover < node.scrollTop) node.scrollTop = top - cover
       else if (top + height > node.scrollTop + node.clientHeight)
         node.scrollTop = top + height - node.clientHeight
