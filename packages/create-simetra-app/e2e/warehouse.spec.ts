@@ -185,9 +185,13 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     const date = page.getByRole("textbox", { name: "date" })
     const saved = await date.inputValue()
     await date.fill("")
-    await expect(page.locator('[data-field-slot="date"]')).toContainText(
-      "Fill in this field."
+    // Доки людина набирає, слова сховані: спершу піти з поля
+    await date.press("Tab")
+    const refusal = page.locator(
+      '[data-field-slot="date"] .simetra-field__error'
     )
+    await expect(refusal).toBeVisible()
+    await expect(refusal).toContainText("Fill in this field.")
     await date.fill(saved)
     await page.getByRole("textbox", { name: "Comment" }).fill("first")
     await press("Save and post")
