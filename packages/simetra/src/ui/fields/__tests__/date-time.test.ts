@@ -507,7 +507,15 @@ describe("дата з autotime: день без часу", () => {
     const stored = mounted(DATE, SAVED, STORED)
     stored.type("")
     expect(stored.given).toEqual([
-      [null, { code: "command.invalid", path: "at", pathKind: "attribute" }],
+      [
+        null,
+        {
+          code: "command.constraint",
+          kind: "notNull",
+          path: "at",
+          pathKind: "attribute",
+        },
+      ],
     ])
     cleanup()
     const created = mounted(DATE, "2026-07-15", { record: { values: {} } })
