@@ -1239,6 +1239,42 @@ describe("картка — запис", () => {
     expect(o.blocks.at(-1)).toBe(false)
   })
 
+  // Текст — значення: він стоїть на місці відмови й зникає разом із рядком.
+  it.each([
+    ["біля поля", { path: "title", pathKind: "attribute" }],
+    ["над формою", {}],
+  ] as const)(
+    "причина словами застосунку — %s; з утратою доступу її немає в жодному кадрі",
+    async (name, at) => {
+      const TEXT = "Client Daisy is closed"
+      const o = await opened()
+      type(o.c, "title", "bad")
+      o.wire.replies.push(
+        failedWrite({
+          code: "command.rejected",
+          reason: "client-closed",
+          fate: "not_applied",
+          message: { en: TEXT },
+          ...at,
+        })
+      )
+      click(o.c, "action.save")
+      await flush()
+      const field = slot(o.c, "title").querySelector("[data-field-error]")
+      const band = o.c.querySelector("[data-save-error]")
+      const [said, silent] =
+        name === "біля поля" ? [field, band] : [band, field]
+      expect(said?.textContent).toBe(TEXT)
+      expect(silent).toBeNull()
+      const before = o.frames.length
+      await act(async () => void (await o.events.accessLost()))
+      expect(o.c.textContent).not.toContain(TEXT)
+      const later = o.frames.slice(before)
+      expect(later.length).toBeGreaterThan(0)
+      expect(later.every((frame) => !frame.includes(TEXT))).toBe(true)
+    }
+  )
+
   // Структурний шлях може збігатися з іменем поля (`action`, `values`, …):
   // біля поля його показувати не можна (#349).
   it("failed зі структурним path не підсвічує однойменне поле", async () => {

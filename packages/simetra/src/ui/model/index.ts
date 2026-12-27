@@ -4,6 +4,7 @@
  */
 export { en, uk, type MessageKey } from "./messages"
 export {
+  applicationReason,
   consequenceText,
   errorCodeOf,
   isTabularTooLarge,

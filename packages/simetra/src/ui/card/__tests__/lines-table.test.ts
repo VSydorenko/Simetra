@@ -1461,6 +1461,40 @@ describe("таблиця рядків — згорнутий рядок", () => 
     expect(said()).toEqual([])
   })
 
+  it("причину словами застосунку каже клітинка: поле нею описане, вказівки на смугу немає", async () => {
+    const o = await lines()
+    const message = { uk: "Вкажіть ціну", en: "Give a price" }
+    const refusal = {
+      code: "command.rejected",
+      reason: "price-missing",
+      fate: "not_applied",
+      path: "lines.1.qty",
+      pathKind: "attribute",
+    } as const
+    o.server.refuse({ ...refusal, message })
+    await save(o)
+    const cell = o.at(1, "qty").closest("td")!
+    expect(cell.querySelector("[data-field-error]")?.textContent).toMatch(
+      /^(Вкажіть ціну|Give a price)$/
+    )
+    const described = o
+      .at(1, "qty")
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent)
+    expect(described).toContain(
+      cell.querySelector("[data-field-error]")!.textContent
+    )
+    expect(o.at(1, "qty").getAttribute("aria-invalid")).toBe("true")
+    expect(o.at(0, "qty").getAttribute("aria-invalid")).toBeNull()
+    expect(o.rows().some((row) => row.querySelector("[data-refused]"))).toBe(
+      false
+    )
+    expect(openRows(o)).toContain(1)
+    o.enter(0, "qty", "9")
+    expect(o.at(1, "qty").getAttribute("aria-invalid")).toBeNull()
+  })
+
   it("рядок, у якому пишуть, відкрито й без натиску на підсумок: поворот поля не сховає", async () => {
     const o = await lines()
     act(() => o.at(0, "qty").focus())
