@@ -99,7 +99,8 @@ export interface HookContext {
    * see. `code` is a constant without values: it goes to the journal.
    *
    * In a phase started by `ctx.run` the refusal carries no `path`: the form of
-   * the outer command would put it at its own field.
+   * the outer command would put it at its own field. In a phase of a row a
+   * deletion mark spreads to, only `code` reaches the caller, as `reason`.
    */
   reject(code: string, options?: RejectOptions): never
   afterCommit(fn: () => unknown): void

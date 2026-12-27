@@ -94,7 +94,8 @@ export const client = defineObjectModule<Catalogs.Client>({
   - `code` is a constant, never built from values: it goes to the journal, the
     text does not.
   - A refusal inside a phase of `ctx.run` carries no `path`: it stands above the
-    form.
+    form. In a phase of a subordinate row that a deletion mark spreads to, only
+    `code` reaches the caller, as `reason`.
 
 ## Posting documents
 

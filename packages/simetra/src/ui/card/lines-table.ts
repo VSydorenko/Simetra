@@ -235,7 +235,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
       const edits =
         !blocked &&
         editable.has(name) &&
-        (error !== undefined || !isUnknownValue(line.values, name))
+        (errors?.[name] !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
       const view = createElement(RefView, {

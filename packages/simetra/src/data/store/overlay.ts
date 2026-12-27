@@ -285,6 +285,11 @@ export interface Overlay {
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
   /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
   erase(object: ObjectName, key: Key): void
+  /**
+   * Inside a `commit`: the slot of a hidden row is gone. The refusals of its
+   * key queue keep only {@link bareRefusal}, the values stay for `retry`.
+   */
+  conceal(object: ObjectName, key: Key): void
   /** Inside a `commit`: the purge of a pair erased the fields of its key queues. */
   eraseScope(object: ObjectName, scope: string | null): void
   /** Settles every mutation, each key queue whole, and empties the journal. */
@@ -2971,6 +2976,15 @@ export function createOverlay(deps: {
     erase(object, key) {
       const queue = queueOf(object, key)
       if (queue !== undefined) eraseQueue(object, key, queue)
+    },
+
+    conceal(object, key) {
+      for (const entry of queueOf(object, key)?.entries ?? []) {
+        if (entry.error === undefined) continue
+        entry.error = bareRefusal(entry.error)
+        stripResult(entry.attempt)
+        changed(entry)
+      }
     },
 
     eraseScope(object, scope) {

@@ -1,7 +1,8 @@
 import type { CommandError } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import { coreInternals } from "../core"
 import { mutationStatus } from "../mutation-status"
-import type { Mutation } from "../types"
+import type { CoreLimits, Mutation } from "../types"
 import { S, TASK, key, settle } from "./core-support"
 import { K, harness, holdReads, mounted, rowOf } from "./overlay-harness"
 
@@ -33,9 +34,9 @@ const TOLD: CommandError = {
 /** Та сама відмова з кодом, який можна повторити. */
 const BUSY = { ...TOLD, code: "command.busy" } as const
 
-async function open(error: CommandError = TOLD) {
-  const h = harness()
-  const { card, version } = await mounted(h)
+async function open(error: CommandError = TOLD, limits?: Partial<CoreLimits>) {
+  const h = harness(limits)
+  const { card, seen, version } = await mounted(h)
   h.port.hold = true
   h.port.refuse = error
   const edit = (values = { title: "b" }) =>
@@ -47,6 +48,7 @@ async function open(error: CommandError = TOLD) {
   return {
     h,
     card,
+    release: seen.unsubscribe,
     edit,
     answer,
     purge: () =>
@@ -106,6 +108,20 @@ describe("the text of a refusal goes with the values", () => {
     await settle()
     expect(rowOf(t.card).state).not.toBe("hidden")
     expect(errorOf(m)).toEqual(TOLD)
+  })
+
+  it("the slot of a hidden row is dropped with its last view: the text does not return", async () => {
+    const t = await open(TOLD, { releaseDelayMs: 10 })
+    const m = await t.refused()
+    holdReads(t.h.fake)
+    t.h.core.commit((w) => w.hide(TASK, [K]), t.h.core.token())
+    t.release()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    await settle()
+    expect(
+      coreInternals(t.h.core).objects.get(TASK)!.rows.get(K)
+    ).toBeUndefined()
+    expect(errorOf(m)).toEqual(BARE)
   })
 
   it.each(["command.rejected", "command.busy"] as const)(
