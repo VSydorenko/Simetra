@@ -640,6 +640,11 @@ function zodDiagnostics(
           ...(issue.code === "custom" && typeof issue.params?.name === "string"
             ? { name: issue.params.name }
             : {}),
+          // Перетин блоків частини звіту (`report.limits`, `report.duplicate`).
+          ...(issue.code === "custom" &&
+          typeof issue.params?.blocks === "string"
+            ? { blocks: issue.params.blocks }
+            : {}),
           ...(issue.code === "custom" && typeof issue.params?.child === "string"
             ? { child: issue.params.child }
             : {}),

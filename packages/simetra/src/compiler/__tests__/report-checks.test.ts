@@ -81,6 +81,14 @@ const filter =
     r.variants[0]!.filters = [{ where }]
   }
 
+const inVariant =
+  (patch: object): Change =>
+  (r) => {
+    Object.assign(r.variants[0]!, patch)
+  }
+const rows = [{ groups: [{ field: "warehouse" }] }]
+const recorder = { field: "recorder" }
+
 const WHERE = "/variants/0/filters/0/where"
 const GROWTH = "/measures/3/formula"
 
@@ -209,6 +217,92 @@ describe("report checks", () => {
       }),
       "condition.operator-unknown",
       `${WHERE}/or/0/not/op`,
+    ],
+    [
+      "a field named like a standard one",
+      (r) => {
+        Object.assign(r.fields[2]!, { name: "recorder" })
+        r.variants[0]!.filters = []
+      },
+      "report.name-reserved",
+      "/fields/2/name",
+    ],
+    [
+      "a measure named like a standard field",
+      (r) => {
+        r.measures.push({ id: uuid(700_030), name: "period", formula: "1" })
+      },
+      "report.name-reserved",
+      "/measures/4/name",
+    ],
+    ...(
+      [
+        ["a second part", { parts: [{ rows }, { rows }] }, "parts/1"],
+        [
+          "columns",
+          { parts: [{ rows, cols: [{ groups: [{ field: "product" }] }] }] },
+          "parts/0/cols",
+        ],
+        [
+          "a second block of rows",
+          { parts: [{ rows: [...rows, ...rows] }] },
+          "parts/0/rows/1",
+        ],
+        [
+          "a group by the document",
+          { parts: [{ rows: [{ groups: [recorder] }] }] },
+          "parts/0/rows/0/groups/0/field",
+        ],
+        [
+          "a group by the period",
+          {
+            parts: [{ rows: [{ groups: [{ field: "period", step: "day" }] }] }],
+          },
+          "parts/0/rows/0/groups/0/field",
+        ],
+        [
+          "a filter by the document",
+          { filters: [{ where: { attribute: "recorder", op: "isNull" } }] },
+          "filters/0/where/attribute",
+        ],
+        [
+          "an order by the period",
+          { order: [{ by: "period", direction: "asc" }] },
+          "order/0/by",
+        ],
+        [
+          "the document among the quick settings",
+          { screen: ["recorder"] },
+          "screen/0",
+        ],
+        [
+          "a rule of look over the document",
+          {
+            format: [
+              { when: { attribute: "recorder", op: "isNull" }, style: "red" },
+            ],
+          },
+          "format/0/when/attribute",
+        ],
+      ] as [string, object, string][]
+    ).map(([name, patch, at]): [string, Change, string, string] => [
+      `${name}, which the engine does not form yet`,
+      inVariant(patch),
+      "report.unsupported",
+      `/variants/0/${at}`,
+    ]),
+    [
+      "a rule of look with a text for a measure",
+      inVariant({
+        format: [
+          {
+            when: { attribute: "growth", op: "lt", value: "low" },
+            style: "red",
+          },
+        ],
+      }),
+      "interface.condition-value",
+      "/variants/0/format/0/when/value",
     ],
   ])("%s", async (_, change, code, pointer) => {
     const { diagnostics } = await compile(files(change))

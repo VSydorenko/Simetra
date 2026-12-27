@@ -82,8 +82,10 @@ const claims = session as SessionClaims
 // входу `register` і опис відповіді, #1155) і перелік операцій, що передають
 // версію: до — 45764, після — 46910 символів → бюджет 49 256 (46910 × 1,05).
 // Опис `remove` без прикладу з двох операцій (#1409): -38 символи → бюджет
-// 49 256 − 38 = 49218.
-const AGENT_TOOLS_BUDGET = 49_218
+// 49 256 − 38 = 49218. Інструмент `report` зі схемою налаштувань і звіти в
+// `describe` (#1413): до — 47494, після — 53228 символів → бюджет 55 890
+// (53228 × 1,05).
+const AGENT_TOOLS_BUDGET = 55_890
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -177,10 +179,11 @@ function ok(r: AgentToolResult): AgentToolSuccess {
 describe("descriptors", () => {
   const { tools } = fake().tools
 
-  it("перелічують describe, read, write, remove з іменами й описами за межами", () => {
+  it("перелічують describe, read, report, write, remove з іменами й описами за межами", () => {
     expect(tools.map((t) => t.name)).toEqual([
       "describe",
       "read",
+      "report",
       "write",
       "remove",
     ])
@@ -210,6 +213,7 @@ describe("descriptors", () => {
     expect(hints).toEqual({
       describe: readOnly,
       read: readOnly,
+      report: readOnly,
       write: writes,
       remove: writes,
     })
@@ -606,12 +610,13 @@ describe("describe tool", () => {
         { register: RATES },
         { register: { kind: "InformationRegister", name: "Banner" } },
       ],
+      reports: [],
     })
   })
 
   it("offset поза переліком — порожня сторінка без помилки", async () => {
     const r = ok(await fake().tools.call(claims, "describe", { offset: 999 }))
-    expect(r.data).toEqual({ objects: [], registers: [] })
+    expect(r.data).toEqual({ objects: [], registers: [], reports: [] })
     expect(r.truncated).toBeUndefined()
   })
 })

@@ -42,6 +42,9 @@ import {
   registerCatalog,
 } from "./register-fixtures"
 
+/** Звіти доводить `agent-report.test.ts`. */
+const noReport = () => Promise.reject(new Error("no report is expected"))
+
 const OPTED_IN = { rightsWrite: true }
 const NO_RIGHTS = { rightsWrite: false }
 
@@ -352,6 +355,7 @@ describe("agent core JSON values", () => {
       runtime: {
         catalog,
         read: async () => ({ rows: [{ big: BIG, bigs: [BIG, 1n] }] }),
+        report: noReport,
         run: async () => ({
           operations: [
             { row: { big: BIG }, previousVersion: null, writtenVersion: 1 },
@@ -389,6 +393,7 @@ describe("agent core JSON values", () => {
       runtime: {
         catalog,
         read: async () => ({ rows: [] }),
+        report: noReport,
         run: async () => ({
           operations: [
             {
@@ -454,6 +459,7 @@ describe("agent core describe allow-list", () => {
       runtime: {
         catalog: labelled,
         read: async () => ({ rows: [] }),
+        report: noReport,
         run: async () => ({
           operations: [],
           changes: [],
@@ -496,6 +502,7 @@ describe("agent core describe allow-list", () => {
           ],
         },
         read: async () => ({ rows: [] }),
+        report: noReport,
         run: async () => ({ operations: [], changes: [], epoch: "e" }),
       },
     })

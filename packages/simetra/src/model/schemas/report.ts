@@ -1,6 +1,12 @@
 import { z } from "zod"
 import type { ExprForm } from "../posting"
-import { REPORT_SCALE_MAX, reportBodyShape } from "../runtime/report"
+import {
+  REPORT_QUICK_SETTINGS,
+  REPORT_SCALE_MAX,
+  reportBodyShape,
+  reportLookShape,
+  reportNamingByName,
+} from "../runtime/report"
 import {
   elementNameSchema,
   metadataIdSchema,
@@ -115,11 +121,43 @@ export const reportMeasureSchema = z.union(
   }
 )
 
-export const reportVariantSchema = z.strictObject({
-  ...elementShape,
-  ...captionShape,
-  ...reportBodyShape(elementNameSchema),
-})
+const naming = reportNamingByName(elementNameSchema)
+const look = reportLookShape(naming)
+
+export const reportVariantSchema = z
+  .strictObject({
+    ...elementShape,
+    ...captionShape,
+    ...reportBodyShape(naming),
+    screen: look.screen.optional(),
+    view: look.view.partial().optional().meta({
+      description:
+        "Look of the sheet: palette of the levels (blue), layout of the groups of rows (steps), place of the grand total (bottom).",
+    }),
+    format: look.format.optional(),
+  })
+  .superRefine(({ screen, filters }, ctx) => {
+    // Початкове значення поля на екрані — відбір з одним листом: з двох екран
+    // не знав би, котрий міняти. Запит повтору не боїться.
+    const seen = new Set<string>()
+    filters?.forEach(({ where }, i) => {
+      if (!("attribute" in where)) return
+      const { attribute } = where
+      if (seen.has(attribute) && screen?.includes(attribute)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["filters", i, "where", "attribute"],
+          message: `two filters on "${attribute}" of the quick settings`,
+          params: {
+            rule: "report.duplicate",
+            name: attribute,
+            parent: "screen",
+          },
+        })
+      }
+      seen.add(attribute)
+    })
+  })
 
 /** A report: a declaration without a table over register sources. */
 export const reportSchema = z.strictObject({
@@ -149,6 +187,10 @@ export const reportSchema = z.strictObject({
   }),
   measures: z.array(reportMeasureSchema).meta({
     description: "Numbers the report shows.",
+  }),
+  quickSettings: z.enum(REPORT_QUICK_SETTINGS).optional().meta({
+    description:
+      "Where the quick settings stand: a panel at the side (default) or a strip above the sheet.",
   }),
   variants: z
     .array(reportVariantSchema)
