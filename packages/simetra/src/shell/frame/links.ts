@@ -28,6 +28,7 @@ const RouterAnchor = createLink(Anchor)
 export function FrameLink(
   props: ComponentProps<typeof Anchor> & {
     to: string
+    search?: object | undefined
     [data: `data-${string}`]: string | undefined
   }
 ) {
@@ -42,6 +43,7 @@ function SectionItem({ item }: { item: SectionObject | SectionReport }) {
       FrameLink,
       {
         to: item.to,
+        search: item.type === "report" ? item.search : undefined,
         className: "simetra-frame-item",
         current: item.current,
         "data-object": item.object,

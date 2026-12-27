@@ -215,7 +215,8 @@ describe("a report in the menu", () => {
     expect(o.menu()).toEqual([TASK, HOURS])
     await o.go("/hours")
     const link = o.one(`[data-region="frame-menu"] [data-object="${HOURS}"]`)!
-    expect(link.getAttribute("href")).toBe("/hours")
+    // Показаний звіт лишається собою: натиск на пункт його не міняє.
+    expect(link.getAttribute("href")).toMatch(/^\/hours\?view=[0-9a-f]{32}$/)
     expect(link.getAttribute("aria-current")).toBe("page")
     expect(o.one(".simetra-frame-bar__place")!.textContent).toBe(
       "Work title/Hours by task"

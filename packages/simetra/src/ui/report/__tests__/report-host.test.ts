@@ -221,7 +221,7 @@ describe("the way to the numbers", () => {
     expect(o.text()).toContain(en["report.forming"])
     await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
     expect(o.region.querySelector("dl")!.textContent).toBe(
-      "Period2026-12-01 – 2026-12-31"
+      "Period2026-12-01 – 2026-12-31Formed2026-12-27 12:00"
     )
     expect(o.rows()).toBe(7)
   })

@@ -20,6 +20,7 @@ export {
   formulaMeasures,
   reportName,
   reportRef,
+  reportSettingsFit,
   reportVariantSettings,
   runtimeReportSchema,
   type CatalogEntryReport,

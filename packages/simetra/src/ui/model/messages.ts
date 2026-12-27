@@ -264,12 +264,18 @@ export const en = {
   "report.cleared": "The numbers are removed",
   "report.clearedHint":
     "Your access rights changed. Form the report again: it will show what you may see now.",
+  "report.releasedHint":
+    "Newer reports took their place in memory. Form the report again: its settings are kept.",
+  "report.openAgain": "Open once more",
+  "report.more": "More actions of the report",
+  "report.one": "Report",
   "report.tooMuch":
     "There is too much data for one report. Narrow the period or the filters.",
   "report.timeout":
     "The report takes too long to form. Narrow the period or the filters.",
   "report.forbidden": "You have no right to form this report. No access to",
   "report.previousKept": "The previous numbers are below.",
+  "report.formedAt": "Formed",
   "report.scope": "Access",
   "report.scopePart": "only the data open to you",
   "report.not": "not",
@@ -656,11 +662,17 @@ export const uk: Record<MessageKey, string> = {
   "report.cleared": "Числа прибрано",
   "report.clearedHint":
     "Ваші права доступу змінились. Сформуйте звіт знову: він покаже те, що вам видно тепер.",
+  "report.releasedHint":
+    "Їхнє місце в пам'яті зайняли новіші звіти. Сформуйте звіт знову: його налаштування збережено.",
+  "report.openAgain": "Відкрити ще раз",
+  "report.more": "Інші дії зі звітом",
+  "report.one": "Звіт",
   "report.tooMuch":
     "Забагато даних для одного звіту. Звузьте період або відбори.",
   "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousKept": "Нижче попередні числа.",
+  "report.formedAt": "Сформовано",
   "report.scope": "Доступ",
   "report.scopePart": "лише відкрита вам частина даних",
   "report.not": "не",
