@@ -159,8 +159,8 @@ export type Locale = "en" | "uk"
 const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
   p.show === undefined
     ? {
-        en: `The change itself writes these values (a data step of the promotion, or a new type of the column). For periodicity "Second" make the step give date_bin('1 second', <column>, '2000-01-01 00:00:00+00'). For a longer period, as the owner of the database, first set the source column of the table to date_trunc(<unit of the periodicity>, <column>, '${p.timezone}') and drop the step. Leave one record per key; then plan again.`,
-        uk: `Ці значення пише сама зміна (крок даних промоції чи новий тип колонки). Для periodicity "Second" нехай крок дає date_bin('1 second', <колонка>, '2000-01-01 00:00:00+00'). Для довшого періоду спершу, від власника бази, запишіть у вихідну колонку таблиці date_trunc(<одиниця періодичності>, <колонка>, '${p.timezone}') і приберіть крок. Лишіть один запис на ключ; далі сплануйте знову.`,
+        en: `The change itself gives the period column a new type, and the converted values are not the start of a period. In this order: 1) apply the new type alone, before the change that needs this periodicity; 2) as the owner of the database, set the column to date_trunc(<unit of the periodicity>, <column>, '${p.timezone}') and leave one record per key; 3) plan the change again.`,
+        uk: `Сама зміна дає колонці періоду новий тип, і перетворені значення — не початок періоду. По порядку: 1) застосуйте лише новий тип, до зміни, якій потрібна ця періодичність; 2) від власника бази запишіть у колонку date_trunc(<одиниця періодичності>, <колонка>, '${p.timezone}') і лишіть один запис на ключ; 3) сплануйте зміну знову.`,
       }[locale]
     : p.detail === "subordinate"
       ? {
@@ -175,8 +175,8 @@ const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
 const registerKeyFix = (p: DiagnosticParams, locale: "en" | "uk") =>
   p.show === undefined
     ? {
-        en: `The change itself writes a field of the key (a data step of the promotion, or the default of a new field). Make it give one record per key, or keep the former field in the key.`,
-        uk: `Поле ключа пише сама зміна (крок даних промоції чи типове значення нового поля). Нехай вона дає один запис на ключ, або залиште в ключі попереднє поле.`,
+        en: `The default of a new field writes the key. Make it give one record per key, or keep the former field in the key.`,
+        uk: `Поле ключа пише типове значення нового поля. Нехай воно дає один запис на ключ, або залиште в ключі попереднє поле.`,
       }[locale]
     : p.detail === "subordinate"
       ? {

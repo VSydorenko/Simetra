@@ -75,7 +75,7 @@ export async function countRegisterCheck(
   return Number(row.n)
 }
 
-/** Ціль плану: що в ній є до кроків, під якими іменами й що запишуть кроки даних. */
+/** Ціль плану: що в ній є до кроків і під якими іменами. */
 export interface RegisterTarget {
   live: CatalogModel
   desired: CatalogModel
@@ -83,8 +83,6 @@ export interface RegisterTarget {
     table: (t: Table) => Table
     column: (t: Table, column: string) => string
   }
-  /** Колонку заповнює крок даних промоції: на плані її значень ще немає. */
-  written: (t: Table, column: string) => boolean
 }
 
 /**
@@ -159,10 +157,11 @@ function checksOf(step: PlanStep, r: RegisterKeyContract): StepCheck[] {
 
 /**
  * Перевірка, яку план може порахувати на цілі до кроків. Решту рахує лише
- * раннер, перед самим обмеженням: значення, які запише крок даних промоції чи
- * default нової колонки (він буває різним у кожного рядка), і період, що
- * змінює тип. Нову колонку без default ключ не враховує: вона порожня в усіх
- * рядків.
+ * раннер, перед самим обмеженням: default нової колонки (він буває різним у
+ * кожного рядка) і період, що змінює тип. Нову колонку без default ключ не
+ * враховує: вона порожня в усіх рядків. Кроків даних промоції тут не буває:
+ * вони адресують рядки одноколонковим первинним ключем, а прийняту таблицю з
+ * таким ключем план у регістр відомостей не пускає.
  */
 function onLiveTable(
   check: Check,
@@ -182,14 +181,10 @@ function onLiveTable(
       name: before,
       live: live.columns.find((c) => c.name === before),
       desired: desired.columns.find((c) => c.name === name),
-      written: p.written(check.table, name),
     }
   })
   if (
-    read.some(
-      (c) =>
-        c.written || (c.live === undefined && c.desired?.default !== undefined)
-    )
+    read.some((c) => c.live === undefined && c.desired?.default !== undefined)
   )
     return undefined
   if (check.count === "duplicates")

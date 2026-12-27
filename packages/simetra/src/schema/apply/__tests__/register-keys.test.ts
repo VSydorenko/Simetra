@@ -65,7 +65,6 @@ const checks = (over: Partial<RegisterTarget> = {}) =>
     live: model("price", [ITEM, PERIOD]),
     desired: model("price", [ITEM, PERIOD]),
     names: { table: (t) => t, column: (_, c) => c },
-    written: () => false,
     ...over,
   })
 
@@ -83,14 +82,6 @@ const BOTH = ["untruncated", "duplicates"]
 describe("what the plan counts and what it leaves to the runner", () => {
   it("both constraints on a table that keeps its columns", () => {
     expect(split()).toEqual({ guarded: BOTH, counted: BOTH })
-  })
-
-  it("a value of a data step is not judged before the step", () => {
-    const written = (_: unknown, name: string) => name === "period"
-    expect(split({ written })).toEqual({ guarded: BOTH, counted: [] })
-    const { steps } = checks({ written })
-    // Запиту немає: на цілі він показав би значення, яких уже не буде
-    expect(steps[0]!.registers![0]!.target).toEqual({ table: "app.price" })
   })
 
   it("a renamed table and period are counted and named as the database has them", () => {
@@ -135,9 +126,11 @@ describe("what the plan counts and what it leaves to the runner", () => {
   })
 
   it("a period that changes its type waits for the step", () => {
-    expect(
-      split({ live: model("price", [ITEM, column("period", "date")]) })
-    ).toEqual({ guarded: BOTH, counted: ["duplicates"] })
+    const live = model("price", [ITEM, column("period", "date")])
+    expect(split({ live })).toEqual({ guarded: BOTH, counted: ["duplicates"] })
+    const { steps } = checks({ live })
+    // Запиту немає: на цілі він показав би значення, яких уже не буде
+    expect(steps[0]!.registers![0]!.target).toEqual({ table: "app.price" })
   })
 
   it("a table the plan creates has no records", () => {
@@ -149,7 +142,6 @@ describe("what the plan counts and what it leaves to the runner", () => {
         live: model("other", []),
         desired: model("price", [ITEM, PERIOD]),
         names: { table: (t) => t, column: (_, c) => c },
-        written: () => false,
       })
     ).toEqual({ steps: [create, ...STEPS], countable: [] })
   })

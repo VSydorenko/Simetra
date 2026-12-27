@@ -552,8 +552,6 @@ async function backfillChecks(p: {
   folders: readonly FolderContract[]
   registers: readonly RegisterKeyContract[]
   names: TargetNames
-  /** `columnKey` колонок, які пишуть кроки даних промоції. */
-  dataColumns?: ReadonlySet<string>
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
@@ -565,8 +563,6 @@ async function backfillChecks(p: {
       live: p.live,
       desired: p.desired,
       names: p.names,
-      written: (t, column) =>
-        p.dataColumns?.has(columnKey(t.schema, t.name, column)) === true,
     }
   )
   const registers = await registerRefusals(p.reader, p.target, countable)
@@ -1855,13 +1851,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     column: (t, column) =>
       columnsOld.get(JSON.stringify([t.schema, t.name, column])) ?? column,
   }
-  const dataColumns = new Set(
-    data.tables.flatMap((t) =>
-      t.columns.map((col) =>
-        columnKey(t.after.schema, t.after.table, col.column)
-      )
-    )
-  )
   const backfills = (
     actions: readonly EngineAction[],
     source: CatalogModel
@@ -1880,7 +1869,13 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         registers: registerKeyContracts(c.model),
         promotion: {
           tables: new Set(newTables.map((t) => tableKey(t.schema, t.name))),
-          dataColumns,
+          dataColumns: new Set(
+            data.tables.flatMap((t) =>
+              t.columns.map((col) =>
+                columnKey(t.after.schema, t.after.table, col.column)
+              )
+            )
+          ),
         },
       },
       names,
@@ -1938,7 +1933,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     folders: c.model.folders,
     registers: registerKeyContracts(c.model),
     names,
-    dataColumns,
   })
   if (!checked.ok) return refused([...withClone, ...checked.diagnostics])
   const planSteps = checked.steps
