@@ -490,6 +490,7 @@ export const COMPILER_RULES = [
   "plan.folder-lines",
   "plan.register-period-untruncated",
   "plan.register-key-duplicates",
+  "plan.register-count-failed",
   "plan.backfill-order",
   "plan.backfill-unique",
   "plan.backfill-check",

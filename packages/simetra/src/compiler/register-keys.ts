@@ -18,6 +18,8 @@ export interface RegisterKeyContract {
     /** The CHECK that the moment is the start of its period. */
     constraint: string
     expression: string
+    /** The same condition over a column that has another name yet. */
+    on: (column: string) => string
     /** `periodicity` of the register, as the file writes it. */
     periodicity: string
     timezone: string
@@ -56,6 +58,8 @@ export function registerKeyContracts(
               column,
               constraint: check.name,
               expression,
+              on: (other: string) =>
+                periodCheckExpression(object, other, timezone) ?? expression,
               periodicity: data.periodicity ?? "NonPeriodic",
               timezone,
             },

@@ -373,6 +373,11 @@ const tableNameSchema = z.strictObject({
   name: z.string(),
 })
 
+const registerTargetSchema = z.strictObject({
+  table: z.string(),
+  show: z.string().optional(),
+})
+
 const stepSchema = z.strictObject({
   id: z.string(),
   origin: z.enum([
@@ -460,6 +465,7 @@ const stepSchema = z.strictObject({
         z.strictObject({
           table: tableNameSchema,
           subordinate: z.boolean(),
+          target: registerTargetSchema,
           count: z.literal("untruncated"),
           column: z.string(),
           expression: z.string(),
@@ -469,6 +475,7 @@ const stepSchema = z.strictObject({
         z.strictObject({
           table: tableNameSchema,
           subordinate: z.boolean(),
+          target: registerTargetSchema,
           count: z.literal("duplicates"),
           columns: z.array(z.string()),
         }),

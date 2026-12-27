@@ -157,25 +157,44 @@ export type Locale = "en" | "uk"
 
 /** Вихід для рядків, які не пускає обмеження ключа запису регістра. */
 const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
-  p.detail === "subordinate"
+  p.show === undefined
     ? {
-        en: `In this order: 1) keep the periodicity and the time zone as they are and cancel the posting of the documents that wrote these records; 2) plan and apply the change; 3) post the documents again. The records: ${p.show}.`,
-        uk: `По порядку: 1) лишіть періодичність і пояс як є та скасуйте проведення документів, що записали ці рядки; 2) сплануйте й застосуйте зміну; 3) проведіть документи знову. Рядки: ${p.show}.`,
+        en: `The change itself writes these values (a data step of the promotion, or a new type of the column). Make the step give the start of the period: date_trunc(<unit of the periodicity>, <moment>, '${p.timezone}'), and one record per key; then plan again.`,
+        uk: `Ці значення пише сама зміна (крок даних промоції чи новий тип колонки). Нехай крок дає початок періоду: date_trunc(<одиниця періодичності>, <момент>, '${p.timezone}'), і один запис на ключ; далі сплануйте знову.`,
       }[locale]
-    : {
-        en: `In this order: 1) before the change, as the owner of the database, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. If only the time zone changes, first apply periodicity "Second", then do step 1, then apply the time zone together with the former periodicity.`,
-        uk: `По порядку: 1) до зміни, від власника бази, лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Якщо міняється лише пояс, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із попередньою періодичністю.`,
-      }[locale]
+    : p.detail === "subordinate"
+      ? {
+          en: `In this order: 1) keep the periodicity and the time zone as they are and cancel the posting of the documents that wrote these records; 2) plan and apply the change; 3) post the documents again. The records: ${p.show}.`,
+          uk: `По порядку: 1) лишіть періодичність і пояс як є та скасуйте проведення документів, що записали ці рядки; 2) сплануйте й застосуйте зміну; 3) проведіть документи знову. Рядки: ${p.show}.`,
+        }[locale]
+      : {
+          en: `In this order: 1) before the change, as the owner of the database, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. If only the time zone changes, first apply periodicity "Second", then do step 1, then apply the time zone together with the former periodicity.`,
+          uk: `По порядку: 1) до зміни, від власника бази, лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Якщо міняється лише пояс, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із попередньою періодичністю.`,
+        }[locale]
 
 const registerKeyFix = (p: DiagnosticParams, locale: "en" | "uk") =>
-  p.detail === "subordinate"
+  p.show === undefined
     ? {
-        en: `Cancel the posting of the documents until one record per key is left, or keep the field in the key. The repeated keys: ${p.show}.`,
-        uk: `Скасуйте проведення документів, доки на ключ лишиться один запис, або залиште поле в ключі. Повторені ключі: ${p.show}.`,
+        en: `The change itself writes a field of the key (a data step of the promotion, or the default of a new field). Make it give one record per key, or keep the former field in the key.`,
+        uk: `Поле ключа пише сама зміна (крок даних промоції чи типове значення нового поля). Нехай вона дає один запис на ключ, або залиште в ключі попереднє поле.`,
       }[locale]
+    : p.detail === "subordinate"
+      ? {
+          en: `Cancel the posting of the documents until one record per key is left, or keep the field in the key. The repeated keys: ${p.show}.`,
+          uk: `Скасуйте проведення документів, доки на ключ лишиться один запис, або залиште поле в ключі. Повторені ключі: ${p.show}.`,
+        }[locale]
+      : {
+          en: `As the owner of the database, leave one record per key, or keep the field in the key. The repeated keys: ${p.show}.`,
+          uk: `Від власника бази лишіть на кожен ключ один запис або залиште поле в ключі. Повторені ключі: ${p.show}.`,
+        }[locale]
+
+/** Чому рядки знайшов лише раннер. */
+const registerLate = (p: DiagnosticParams, locale: "en" | "uk") =>
+  p.show === undefined
+    ? { en: "Nothing was written.", uk: "Нічого не записано." }[locale]
     : {
-        en: `As the owner of the database, leave one record per key, or keep the field in the key. The repeated keys: ${p.show}.`,
-        uk: `Від власника бази лишіть на кожен ключ один запис або залиште поле в ключі. Повторені ключі: ${p.show}.`,
+        en: "Nothing was written. The records appeared after the plan.",
+        uk: "Нічого не записано. Записи з'явилися після плану.",
       }[locale]
 
 type Text = (params: DiagnosticParams) => string
@@ -6660,10 +6679,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Перед кроком плану ${p.step} записів таблиці регістра ${p.table}, у яких period — не початок періоду (періодичність ${p.periodicity}, пояс ${p.timezone}): ${p.rows}, і план їх не рахував. Транзакцію відкочено`,
     hint: {
-      en: (p) =>
-        `Nothing was written. The records appeared after the plan. ${registerPeriodFix(p, "en")}`,
-      uk: (p) =>
-        `Нічого не записано. Записи з'явилися після плану. ${registerPeriodFix(p, "uk")}`,
+      en: (p) => `${registerLate(p, "en")} ${registerPeriodFix(p, "en")}`,
+      uk: (p) => `${registerLate(p, "uk")} ${registerPeriodFix(p, "uk")}`,
     },
   },
   "apply.register-key-duplicates": {
@@ -6673,9 +6690,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Перед кроком плану ${p.step} новий ключ запису таблиці регістра ${p.table} повторюється в записах: ${p.rows}, і план їх не рахував. Транзакцію відкочено`,
     hint: {
       en: (p) =>
-        `Nothing was written. The records appeared after the plan. ${registerKeyFix(p, "en")} Then plan again.`,
+        `${registerLate(p, "en")} ${registerKeyFix(p, "en")} Then plan again.`,
       uk: (p) =>
-        `Нічого не записано. Записи з'явилися після плану. ${registerKeyFix(p, "uk")} Далі сплануйте знову.`,
+        `${registerLate(p, "uk")} ${registerKeyFix(p, "uk")} Далі сплануйте знову.`,
     },
   },
   "apply.backfill-rows-changed": {
@@ -7742,6 +7759,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `No plan was written and no row was changed. The change takes the period or a dimension out of the key. ${registerKeyFix(p, "en")} Then plan again.`,
       uk: (p) =>
         `План не записано, жодного рядка не змінено. Зміна вилучає з ключа період або вимір. ${registerKeyFix(p, "uk")} Далі сплануйте знову.`,
+    },
+  },
+  "plan.register-count-failed": {
+    en: (p) =>
+      `The plan could not count the records of register table ${p.table} against its new constraint: ${p.error} (SQLSTATE ${p.sqlstate})`,
+    uk: (p) =>
+      `План не зміг порахувати записи таблиці регістра ${p.table} проти її нового обмеження: ${p.error} (SQLSTATE ${p.sqlstate})`,
+    hint: {
+      en: "No plan was written. The count reads every record of the table. SQLSTATE 42501: plan with a role that sees all rows (the owner of the table without FORCE ROW LEVEL SECURITY, or a role with BYPASSRLS). 57014: the statement timeout is too short for the table; raise it for the planning connection and plan again.",
+      uk: "План не записано. Підрахунок читає кожен запис таблиці. SQLSTATE 42501: плануйте роллю, що бачить усі рядки (власником таблиці без FORCE ROW LEVEL SECURITY чи роллю з BYPASSRLS). 57014: межа часу оператора закоротка для таблиці; збільште її для підключення плану й сплануйте знову.",
     },
   },
   "plan.backfill-order": {

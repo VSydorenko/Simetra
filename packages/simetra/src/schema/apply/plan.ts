@@ -181,8 +181,8 @@ import {
 import { kindLabelReuse, readLabelHolders } from "./kind-labels"
 import {
   countRegisterCheck,
-  onLiveTable,
   registerRefusal,
+  type RegisterCheck,
   withRegisterChecks,
 } from "./register-keys"
 import {
@@ -552,15 +552,24 @@ async function backfillChecks(p: {
   folders: readonly FolderContract[]
   registers: readonly RegisterKeyContract[]
   names: TargetNames
+  /** `columnKey` колонок, які пишуть кроки даних промоції. */
+  dataColumns?: ReadonlySet<string>
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
 > {
-  const steps = withRegisterChecks(
+  const { steps, countable } = withRegisterChecks(
     withNotNullChecks(p.steps, p.parse, p.desired, p.folders),
-    p.registers
+    p.registers,
+    {
+      live: p.live,
+      desired: p.desired,
+      names: p.names,
+      written: (t, column) =>
+        p.dataColumns?.has(columnKey(t.schema, t.name, column)) === true,
+    }
   )
-  const registers = await registerRefusals({ ...p, steps })
+  const registers = await registerRefusals(p.reader, p.target, countable)
   if (registers.length > 0) return { ok: false, diagnostics: registers }
   const tables = backfillWriteTables(steps).map((t) => {
     const table = { schema: t.before.schema, name: t.before.table }
@@ -599,28 +608,35 @@ async function backfillChecks(p: {
  * Рядки цілі, на яких упало б обмеження ключа запису регістра, — відмови плану.
  * Без таких кроків ціль не читається.
  */
-async function registerRefusals(p: {
-  reader: ApplyDatabase
-  target: DbConnection
-  steps: readonly PlanStep[]
-  live: CatalogModel
-  desired: CatalogModel
-  names: TargetNames
-}): Promise<EngineDiagnostic[]> {
-  const checks = p.steps
-    .flatMap((s) => s.registers ?? [])
-    .flatMap((c) => onLiveTable(c, p) ?? [])
+async function registerRefusals(
+  reader: ApplyDatabase,
+  target: DbConnection,
+  checks: readonly RegisterCheck[]
+): Promise<EngineDiagnostic[]> {
   if (checks.length === 0) return []
-  return p.reader.transaction(p.target, "rollback", (tx) =>
-    withLocalSettings(tx, BACKFILL_SETTINGS, async () => {
-      const refusals: EngineDiagnostic[] = []
-      for (const check of checks) {
-        const rows = await countRegisterCheck(tx, check)
-        if (rows > 0) refusals.push(registerRefusal(check, rows))
-      }
-      return refusals
-    })
-  )
+  return reader.transaction(target, "rollback", async (tx) => {
+    let current: RegisterCheck | undefined
+    try {
+      return await withLocalSettings(tx, BACKFILL_SETTINGS, async () => {
+        const refusals: EngineDiagnostic[] = []
+        for (const check of checks) {
+          current = check
+          const rows = await countRegisterCheck(tx, check)
+          if (rows > 0) refusals.push(registerRefusal(check, rows))
+        }
+        return refusals
+      })
+    } catch (error) {
+      if (!(error instanceof ApplyDbError) || current === undefined) throw error
+      return [
+        applyDiagnostic("plan.register-count-failed", "error", {
+          table: current.target.table,
+          sqlstate: error.sqlstate ?? "unknown",
+          error: error.message,
+        }),
+      ]
+    }
+  })
 }
 
 /** Генератори, чиї тригери стоять і на таблицях провайдера. */
@@ -1839,6 +1855,13 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     column: (t, column) =>
       columnsOld.get(JSON.stringify([t.schema, t.name, column])) ?? column,
   }
+  const dataColumns = new Set(
+    data.tables.flatMap((t) =>
+      t.columns.map((col) =>
+        columnKey(t.after.schema, t.after.table, col.column)
+      )
+    )
+  )
   const backfills = (
     actions: readonly EngineAction[],
     source: CatalogModel
@@ -1857,13 +1880,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         registers: registerKeyContracts(c.model),
         promotion: {
           tables: new Set(newTables.map((t) => tableKey(t.schema, t.name))),
-          dataColumns: new Set(
-            data.tables.flatMap((t) =>
-              t.columns.map((col) =>
-                columnKey(t.after.schema, t.after.table, col.column)
-              )
-            )
-          ),
+          dataColumns,
         },
       },
       names,
@@ -1921,6 +1938,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     folders: c.model.folders,
     registers: registerKeyContracts(c.model),
     names,
+    dataColumns,
   })
   if (!checked.ok) return refused([...withClone, ...checked.diagnostics])
   const planSteps = checked.steps

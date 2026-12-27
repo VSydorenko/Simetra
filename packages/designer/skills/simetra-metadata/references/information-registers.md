@@ -48,5 +48,7 @@ on the records, and the refusal carries their count and the query that shows the
 - `plan.not-null-violation` on a register that becomes periodic: its records have
   no period. Save them, delete them, apply, write them back with a period.
 
-`apply.register-*` means that such records appeared after the plan. Never drop the
+`apply.register-*` means that such records appeared after the plan, or that the
+change itself wrote them: in a promotion, make the `fill` of the period give the
+start of the period and the `fill` of a dimension keep one record per key. Never drop the
 `CHECK` of the period or the `UNIQUE` of the key to get past a refusal.

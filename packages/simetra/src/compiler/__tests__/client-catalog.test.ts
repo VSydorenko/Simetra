@@ -125,7 +125,15 @@ const withoutServerOnly = (value: unknown): unknown =>
               ([key, v]) =>
                 !SERVER_ONLY.includes(key) && !isSearchColumn(key, v)
             )
-            .map(([key, v]) => [key, withoutServerOnly(v)])
+            .map(([key, v]) => [
+              key,
+              // Таблицю об'єкта клієнт має, а таблиці ключа запису — ні.
+              key === "recordKeys"
+                ? (v as { register: unknown; fields: unknown }[]).map(
+                    ({ register, fields }) => ({ register, fields })
+                  )
+                : withoutServerOnly(v),
+            ])
         )
       : value
 
@@ -233,6 +241,7 @@ describe("buildClientCatalog", () => {
         "author",
         "subject",
         "scopeSet",
+        "recordKeys",
       ].filter((key) => !keys.has(key))
     ).toEqual([])
     clients.forEach((client, index) => {
