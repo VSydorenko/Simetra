@@ -1,6 +1,7 @@
 import { Check } from "lucide-react"
 import {
   createElement,
+  Fragment,
   useId,
   useMemo,
   useRef,
@@ -88,6 +89,8 @@ export function ReportHost(props: ReportHostProps): ReactElement {
     label: variantTitle(variant),
   }))
   const chooseId = (id: string | null) => {
+    // Натиск на вже вибраний не має мовчки повертати змінений період.
+    if (id === settings.variant) return
     const found = entry.variants.find((one) => one.id === id)
     if (found !== undefined) choose(found)
   }
@@ -297,13 +300,22 @@ const SHEET_STATE = {
   ReportSheetProps["state"]
 >
 
+/** Слова на місці чисел; причину відмови сказано над цим місцем. */
+const WORDS: Partial<
+  Record<UseReportResult["status"], readonly [MessageKey, MessageKey?]>
+> = {
+  idle: ["report.idle", "report.idleHint"],
+  running: ["report.forming"],
+  cleared: ["report.cleared", "report.clearedHint"],
+}
+
 /** Аркуш із числами або слова, чому чисел немає. */
 function Numbers(props: {
   report: UseReportResult
   entry: CatalogEntryReport
   name: string
   onForm(): void
-}): ReactElement | null {
+}): ReactElement {
   const { report, entry, name, onForm } = props
   const { status, result } = report
   const { message, title } = useTexts()
@@ -346,25 +358,28 @@ function Numbers(props: {
   )
   const about = useAbout(applied, context)
 
-  if (parts !== undefined && variant !== undefined)
-    return createElement(ReportSheet, {
-      label: name,
-      ...{ about, parts, view: variant.view, onForm },
-      state: SHEET_STATE[status],
-    })
-  // Причину відмови сказано над цим місцем.
-  if (status === "failed") return null
-  const words = (heading: MessageKey, hint?: MessageKey) =>
+  const hasSheet = parts !== undefined && variant !== undefined
+  const [heading, hint] = hasSheet ? [] : (WORDS[status] ?? [])
+  return createElement(
+    Fragment,
+    null,
+    // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(
       "div",
       { className: "simetra-report__state", role: "status" },
-      createElement("h2", null, message(heading)),
+      heading === undefined
+        ? null
+        : createElement("h2", null, message(heading)),
       hint === undefined ? null : createElement("p", null, message(hint))
-    )
-  if (status === "running") return words("report.forming")
-  return status === "cleared"
-    ? words("report.cleared", "report.clearedHint")
-    : words("report.idle", "report.idleHint")
+    ),
+    hasSheet
+      ? createElement(ReportSheet, {
+          label: name,
+          ...{ about, parts, view: variant.view, onForm },
+          state: SHEET_STATE[status],
+        })
+      : null
+  )
 }
 
 /** З чим сформовано числа: період, відбори, охоплені скоупи. */

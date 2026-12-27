@@ -221,6 +221,8 @@ function createHandle(
     },
     setSettings(next) {
       settings = next
+      // Відмова була про попередні налаштування: з новими це просто старі числа.
+      if (typeof last === "object") last = "none"
       changed()
     },
     form: () => void form(),

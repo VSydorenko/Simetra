@@ -129,9 +129,9 @@ for (const width of [1280, 390])
         ])
       ).toEqual([0, 0])
 
-      await page.getByRole("button", { name: "Згорнути" }).click()
+      await page.getByRole("button", { name: /^Згорнути: ТОВ/ }).click()
       expect(await lines(page)).toEqual([SALES[0], SALES[3]])
-      await page.getByRole("button", { name: "Розгорнути" }).click()
+      await page.getByRole("button", { name: /^Розгорнути: ТОВ/ }).click()
       await page
         .locator("[data-place]")
         .getByRole("button", { name: "Болт", exact: true })

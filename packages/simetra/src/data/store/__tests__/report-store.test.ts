@@ -276,6 +276,17 @@ describe("a refusal", () => {
     expect(h.handle.getSnapshot().error).toEqual({ code })
   })
 
+  it("belongs to the settings it refused: after a change the numbers are only old", async () => {
+    const h = await formed()
+    h.handle.form()
+    await settle()
+    await h.sent[1]!.fail({ code: "command.timeout" })
+    const { settings } = h.handle.getSnapshot()
+    h.handle.setSettings({ ...settings, period: YEAR })
+    expect(h.seen()).toEqual(["settings-changed", "10"])
+    expect(h.handle.getSnapshot().error).toBeUndefined()
+  })
+
   it("no answer in time is a timeout, and a late answer changes nothing", async () => {
     const h = await formed()
     h.handle.form()

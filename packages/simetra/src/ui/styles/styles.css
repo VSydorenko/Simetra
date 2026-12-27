@@ -1866,7 +1866,7 @@
     padding: calc(var(--spacing) * 3) var(--spacing-page-x);
   }
 
-  .simetra-report__state {
+  .simetra-report__state:not(:empty) {
     display: grid;
     flex: 1;
     place-content: center;

@@ -272,6 +272,16 @@ describe("the variants", () => {
     )
   })
 
+  it("a press on the chosen variant keeps the changed period", async () => {
+    const o = await formed()
+    fireEvent.change(o.date("From"), { target: { value: "2026-12-10" } })
+    fireEvent.blur(o.date("From"))
+    fireEvent.click(o.variant("By client"))
+    await flush()
+    expect(sent).toHaveLength(1)
+    expect(o.date("From").value).toBe("2026-12-10")
+  })
+
   it("the strip has the variant in a list over the sheet", () => {
     const o = open({ ...ENTRY, quickSettings: "strip" })
     expect(o.region.dataset.quick).toBe("strip")
