@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
 import {
@@ -194,6 +195,14 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
 })
 
 export type CatalogEntryReport = z.infer<typeof catalogEntryReportSchema>
+
+/** The reference of a report, as an error names it. */
+// Вид — літерал: розділ `reports` іншого не має, а реєстр видів потягнув би
+// метамодель у клієнтську збірку. Рівність із реєстром тримає тест.
+export const reportRef = ({ name }: { name: string }): MetadataRef => ({
+  kind: "Report",
+  name,
+})
 export type RuntimeReport = z.infer<typeof runtimeReportSchema>
 
 /**

@@ -2043,3 +2043,46 @@ describe("runtime liveUpdatesLost", () => {
     }
   })
 })
+
+it("a refused report reaches the screen with the name of the report", async () => {
+  const report = "33333333-3333-4333-8333-333333333333"
+  const runtime = createDataRuntime({
+    catalog: {
+      ...clientCatalog(),
+      reports: [
+        {
+          id: report,
+          name: "Sales",
+          kindLabel: "sales",
+          readHash: "a".repeat(64),
+          sources: [],
+          fields: [],
+          measures: [],
+          variants: [],
+        },
+      ],
+    },
+    subject: SUBJECT,
+    transport: answeringTransport(
+      failed({ code: "command.forbidden", object: report })
+    ).transport,
+  })
+  const sent = runtimeHandleOf(runtime).send({
+    type: "report",
+    report,
+    readHash: "a".repeat(64),
+    settings: {
+      variant: ID,
+      period: { from: null, to: null },
+      rows: [{ groups: [] }],
+      measures: [ID],
+    },
+  })
+  await expect(sent).rejects.toMatchObject({
+    error: {
+      code: "command.forbidden",
+      object: { kind: "Report", name: "Sales" },
+    },
+  })
+  runtime.dispose()
+})

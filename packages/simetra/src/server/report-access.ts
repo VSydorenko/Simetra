@@ -7,6 +7,7 @@ import {
   firstInstantOf,
   lastInstantOf,
   periodDates,
+  reportRef,
   type CommandError,
   type FilterCondition,
   type MetadataRef,
@@ -20,7 +21,7 @@ import {
   type RegisterLevelsQuery,
   type SourceNarrowing,
 } from "./read"
-import { reportRef, type ResolvedReport } from "./report"
+import type { ResolvedReport } from "./report"
 
 /**
  * Суд і межі звіту в його транзакції, до чисел (спека звітів §5.4 «Період»,

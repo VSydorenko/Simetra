@@ -1,13 +1,13 @@
 import {
   REPORT_ROWS_MAX,
   measureClosure,
+  reportRef,
   type CatalogReportFormula,
   type CommandError,
   type MetadataRef,
   type ReportCell,
   type ReportKeyPart,
   type ReportKeyValue,
-  type ReportResult,
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeReport,
@@ -25,7 +25,7 @@ import {
   type ReportAccess,
   type ReportMoments,
 } from "./report-access"
-import { componentsOf, reportRef, type ResolvedReport } from "./report"
+import { componentsOf, type ResolvedReport } from "./report"
 
 /**
  * Числа звіту (спека звітів §5.4 «Один оператор», §5.5): один оператор плану
@@ -34,10 +34,15 @@ import { componentsOf, reportRef, type ResolvedReport } from "./report"
  */
 
 /**
- * What the numbers give to the result: rows without order, a reference of a
- * key with no presentation yet.
+ * One row of the numbers, not ordered yet: a reference of its key has no
+ * presentation, `raw` holds the decoded key values by field, and `measures`
+ * the cell of every measure the report shows or is ordered by.
  */
-export type ReportNumbers = Pick<ReportResult, "columns" | "rows">
+export interface NumbersRow {
+  key: ReportKeyPart[]
+  raw: ReadonlyMap<string, unknown>
+  measures: ReadonlyMap<string, ReportCell>
+}
 
 type Measure = RuntimeReport["measures"][number]
 type Aggregate = Extract<Measure, { column: string }>
@@ -167,7 +172,7 @@ function fractionOf(
 }
 
 /** Показник у відповіді бази: десятковий текст або `null`, за своїм `id`. */
-const cellAttribute = (id: string): RuntimeAttribute => ({
+export const cellAttribute = (id: string): RuntimeAttribute => ({
   name: id,
   column: id,
   type: "Numeric",
@@ -201,10 +206,18 @@ function cellSql(
   return `pg_catalog.round((${over} + ${zero}) / ${under}, ${scale})`
 }
 
+/** Показники рядка: показані й ті, що лише впорядковують. */
+function measuresOf({ settings, measures }: ResolvedReport): string[] {
+  const ordering = (settings.order ?? [])
+    .map(({ by }) => by)
+    .filter((by) => measures.some((measure) => measure.id === by))
+  return [...new Set([...settings.measures, ...ordering])]
+}
+
 const valuesOf =
   (resolved: ResolvedReport): GroupValues =>
   (sumOf, bind) =>
-    resolved.settings.measures.map((id) => ({
+    measuresOf(resolved).map((id) => ({
       attribute: cellAttribute(id),
       sql: cellSql(resolved, id, sumOf, bind),
     }))
@@ -215,9 +228,9 @@ const levelsOf = (attributes: readonly string[]) =>
     attributes.slice(0, attributes.length - i)
   )
 
-/** Агрегати показаних показників, кожен реквізит раз. */
+/** Агрегати показників рядка, кожен реквізит раз. */
 function sumsOf(resolved: ResolvedReport): string[] {
-  const needed = measureClosure(resolved.settings.measures, (id) =>
+  const needed = measureClosure(measuresOf(resolved), (id) =>
     componentsOf(measureOf(resolved, id))
   )
   return [
@@ -240,6 +253,15 @@ function onlyByOf(resolved: ResolvedReport, id: string): string[] {
     return "formula" in measure ? [] : (measure.onlyBy ?? [])
   })
 }
+
+/** Чи дає колонка в ключі посилання ({@link keyValueOf}). */
+export const isReferenceColumn = (
+  { source }: ResolvedReport,
+  column: SourceColumn
+): boolean =>
+  column.pair !== undefined ||
+  column.ref !== undefined ||
+  column.column === source.scopeColumn
 
 /** Цілі посилань ключа: метадані, а для зовнішнього кореня скоупу — `null`. */
 function keyValueOf(
@@ -287,12 +309,12 @@ function keyValueOf(
 function rowOf(
   catalog: RuntimeCatalog,
   resolved: ResolvedReport,
-  onlyBy: readonly (readonly string[])[],
+  onlyBy: ReadonlyMap<string, readonly string[]>,
   { level, key, sum }: LevelGroup
-): ReportResult["rows"][number] {
+): NumbersRow {
   const groups = resolved.groups.filter((g) => level.includes(g.attribute))
   return {
-    level: groups.length,
+    raw: new Map(groups.map((g) => [g.field, key[g.attribute]])),
     key: groups.map(({ field, attribute }): ReportKeyPart => ({
       field,
       value: keyValueOf(
@@ -302,14 +324,16 @@ function rowOf(
         key[attribute]
       ),
     })),
-    cells: resolved.settings.measures.map((id, i): ReportCell => {
-      // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2).
-      if (!onlyBy[i]!.every((f) => groups.some((g) => g.field === f)))
-        return { missing: "notApplicable" }
-      const value = sum![id]!
-      // Агрегати не порожні, тож `NULL` дає лише нуль у дільнику.
-      return value === null ? { missing: "undefined" } : { value }
-    }),
+    measures: new Map(
+      [...onlyBy].map(([id, fields]): [string, ReportCell] => {
+        // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2).
+        if (!fields.every((f) => groups.some((g) => g.field === f)))
+          return [id, { missing: "notApplicable" }]
+        const value = sum![id]!
+        // Агрегати не порожні, тож `NULL` дає лише нуль у дільнику.
+        return [id, value === null ? { missing: "undefined" } : { value }]
+      })
+    ),
   }
 }
 
@@ -325,7 +349,7 @@ export async function reportNumbers(
   access: ReportAccess,
   moments: ReportMoments,
   run: ReadStatementRunner
-): Promise<ReportNumbers | { error: CommandError }> {
+): Promise<NumbersRow[] | { error: CommandError }> {
   const attributes = resolved.groups.map((group) => group.attribute)
   const prepared = prepareRegisterLevels(catalog, {
     ...reportSource(resolved, access, moments),
@@ -352,10 +376,8 @@ export async function reportNumbers(
       } as CommandError,
     }
   }
-  const measures = resolved.settings.measures
-  const onlyBy = measures.map((id) => onlyByOf(resolved, id))
-  return {
-    columns: measures.map((id) => ({ id, measure: id, path: [] })),
-    rows: groups.map((group) => rowOf(catalog, resolved, onlyBy, group)),
-  }
+  const onlyBy = new Map(
+    measuresOf(resolved).map((id) => [id, onlyByOf(resolved, id)])
+  )
+  return groups.map((group) => rowOf(catalog, resolved, onlyBy, group))
 }
