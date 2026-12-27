@@ -218,6 +218,7 @@ export type { FolderContract } from "./folders"
 export type { Presentation, PresentationBlock } from "./presentation"
 export { emitEntityTypes } from "./codegen"
 export { emitInterfaceNames } from "./interface/names"
+export { emitObjectForms } from "./interface/object-forms"
 export {
   entityFields,
   type ElementSource,

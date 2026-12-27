@@ -120,6 +120,7 @@ describe("simetra compile", TOOL_PIPELINE, () => {
       "desired-state.sql",
       "entities.d.ts",
       "interface-names.d.ts",
+      "object-forms.ts",
       "runtime-catalog.json",
       "snapshot.json",
     ])
