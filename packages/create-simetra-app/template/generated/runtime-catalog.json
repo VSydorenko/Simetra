@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "d9b28d8ab1a1c0294ebc8b8bf3edf0c8c925de0488d6b574ff7590cdc3ec96cd",
+  "snapshotHash": "fe042e801a890c8f07e80aedd3f98a55cbb8b022b506fa9dd23c15b46dbca3d2",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -718,6 +718,7 @@
         "en": "Stock"
       },
       "kindLabel": "stock_report",
+      "quickSettings": "panel",
       "sources": [
         {
           "id": "0c079537-1e13-459e-8d29-996f11353ee7",
@@ -804,11 +805,15 @@
           "period": {
             "named": "thisMonth"
           },
-          "rows": [
+          "parts": [
             {
-              "groups": [
+              "rows": [
                 {
-                  "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+                  "groups": [
+                    {
+                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+                    }
+                  ]
                 }
               ]
             }
@@ -818,10 +823,17 @@
             "8506bb7a-d01e-4bab-9bd3-669946f04b21",
             "439f3f91-d7ae-444c-b86a-cd984469751c",
             "1150b214-c419-4608-a8b5-05148f6320f5"
-          ]
+          ],
+          "screen": [],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
         }
       ],
-      "readHash": "628b3bcf097c176a059ac60cd3a3ba229f117de87f8dbc8f4abc0dccbf232eec"
+      "readHash": "134e838621a5b7624ca8248a8a381863baacdeff0f345f27dea765e821bdbd0a"
     },
     {
       "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
@@ -831,6 +843,7 @@
         "en": "Sales"
       },
       "kindLabel": "sales_report",
+      "quickSettings": "panel",
       "sources": [
         {
           "id": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
@@ -896,24 +909,35 @@
           "period": {
             "named": "thisMonth"
           },
-          "rows": [
+          "parts": [
             {
-              "groups": [
+              "rows": [
                 {
-                  "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
-                },
-                {
-                  "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                  "groups": [
+                    {
+                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
+                    },
+                    {
+                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
                 }
               ]
             }
           ],
           "measures": [
             "faec7a57-992e-4800-9a8d-5c1b23139601"
-          ]
+          ],
+          "screen": [],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
         }
       ],
-      "readHash": "76b994236097026c5345ead7778e8da44c3eff2154db93754e22299dbfde1632"
+      "readHash": "b9e3694d366c16bbcedd06cd01b25ea6d128c006cf939b5e2e751f71cdea382f"
     }
   ],
   "objects": [

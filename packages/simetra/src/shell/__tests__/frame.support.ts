@@ -61,6 +61,7 @@ export const REPORT: CatalogEntryReport = {
   kindLabel: "hours",
   title: { en: "Hours by task" },
   readHash: "a".repeat(64),
+  quickSettings: "panel",
   sources: [],
   fields: [],
   measures: [],

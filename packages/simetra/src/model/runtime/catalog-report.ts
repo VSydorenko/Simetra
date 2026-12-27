@@ -212,6 +212,10 @@ export const reportRef = ({ name }: { name: string }): MetadataRef => ({
   name,
 })
 
+/** The logical name of a report, `"Report.<name>"`: rights and routes use it. */
+export const reportName = (report: { name: string }): string =>
+  `${reportRef(report).kind}.${report.name}`
+
 /** The full settings of a declared variant: without its name, titles and look. */
 export function reportVariantSettings({
   id,

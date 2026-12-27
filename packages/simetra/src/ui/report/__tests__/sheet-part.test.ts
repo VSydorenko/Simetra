@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ReportCell } from "simetra/model"
-import { sheetPart, type FormatRule, type SheetContext } from "../sheet-part"
+import { sheetPart, type SheetContext } from "../sheet-part"
 import type { SheetCell, SheetPart } from "../types"
 import {
   CLIENT,
@@ -15,6 +15,8 @@ import {
 } from "./sheet-examples"
 
 // Частина результату → таблиця аркуша: яке число під якою назвою.
+
+type SheetRule = SheetContext["format"][number]
 
 const textOf = (cell: SheetCell | undefined) =>
   cell === undefined
@@ -186,11 +188,11 @@ describe("a cell", () => {
 })
 
 describe("the rules of the format", () => {
-  const styles = (format: FormatRule[], made = part([[CLIENT, PRODUCT]])) =>
+  const styles = (format: SheetRule[], made = part([[CLIENT, PRODUCT]])) =>
     make(made, { format }).rows.map(({ groups, cells }) =>
       [...groups.slice(-1), ...cells].map(({ style }) => style ?? "-").join(" ")
     )
-  const less = (value: string, style: FormatRule["style"]): FormatRule => ({
+  const less = (value: string, style: SheetRule["style"]): SheetRule => ({
     ...{ when: { attribute: QUANTITY, op: "lt", value }, style },
   })
 
@@ -212,8 +214,28 @@ describe("the rules of the format", () => {
     ])
   })
 
+  // Реквізит під групою клієнта: товар не червоний, хоч клієнт умову проходить.
+  it.each(["steps", "columns"] as const)(
+    "a colour over a field marks its own row alone, %s",
+    (layout) => {
+      const [client] = part([[CLIENT]]).result.rows[1]!.key
+      const value = client!.value.type === "ref" ? client!.value.id : ""
+      const when = { attribute: CLIENT, op: "eq", value } as const
+      const { rows } = make(part([[CLIENT, PRODUCT]]), {
+        format: [{ when, style: "red" }],
+        view: { layout, total: "bottom" },
+      })
+      expect(
+        rows.map(({ groups }) => groups.map((cell) => cell.style ?? "-"))
+      ).toEqual([
+        ...[["red"], ["-", "-"], ["-", "-"]],
+        ...[["-"], ["-", "-"], ["-", "-"], []],
+      ])
+    }
+  )
+
   it("on one cell the last rule wins", () => {
-    const row = (...rules: FormatRule[]) => styles(rules)[2]
+    const row = (...rules: SheetRule[]) => styles(rules)[2]
     expect(row(less("20", "red"), less("30", "green"))).toBe("- green -")
     expect(row(less("30", "green"), less("20", "red"))).toBe("- red -")
   })

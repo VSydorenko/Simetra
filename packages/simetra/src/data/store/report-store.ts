@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  reportVariantSettings,
   type CatalogEntryReport,
   type CommandError,
   type ReportResult,
@@ -73,25 +74,6 @@ export interface ReportStore {
   report(entry: CatalogEntryReport, instance: string): ReportHandle
 }
 
-/** Повні налаштування варіанта розробника (§5.3): без його `id` і назв. */
-export function settingsOf({
-  id: variant,
-  period,
-  rows,
-  measures,
-  filters,
-  order,
-}: CatalogEntryReport["variants"][number]): ReportSettings {
-  return {
-    variant,
-    period,
-    rows,
-    measures,
-    ...(filters === undefined ? {} : { filters }),
-    ...(order === undefined ? {} : { order }),
-  }
-}
-
 /**
  * Відмови, після яких не можна показувати й старі числа: сервер каже, що права
  * чи сесії вже немає, раніше за новий знімок прав, або форма результату інша.
@@ -129,7 +111,7 @@ function createHandle(
   const { rightsLosses } = core
   const registers = registersOf(entry)
   const listeners = new Set<{ readonly hear: () => void }>()
-  let settings = settingsOf(entry.variants[0]!)
+  let settings = reportVariantSettings(entry.variants[0]!)
   let formed: Formed | undefined
   let run: { readonly abort: AbortController; start?: number } | undefined
   let last: "none" | "cleared" | CommandError = "none"

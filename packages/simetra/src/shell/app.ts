@@ -6,6 +6,7 @@ import {
 } from "simetra/data"
 import {
   catalogIndex,
+  reportName,
   type CatalogEntry,
   type CatalogIndex,
   type ClientCatalog,
@@ -148,7 +149,7 @@ export function simetraApp(
             "(shell.report-unknown)"
         )
       }
-      return { ref: `Report.${name}`, id: report.id }
+      return { ref: reportName(report), id: report.id }
     },
     createRuntime: (options) => createDataRuntime({ ...options, catalog }),
     Provider: (props) =>

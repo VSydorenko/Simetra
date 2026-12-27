@@ -89,11 +89,15 @@
       "period": {
         "named": "thisMonth"
       },
-      "rows": [
+      "parts": [
         {
-          "groups": [
+          "rows": [
             {
-              "field": "product"
+              "groups": [
+                {
+                  "field": "product"
+                }
+              ]
             }
           ]
         }

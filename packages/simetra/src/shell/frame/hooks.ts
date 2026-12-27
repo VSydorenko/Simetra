@@ -13,7 +13,7 @@ import {
   type CanAnswer,
   type CanTarget,
 } from "simetra/data/react"
-import type { CatalogEntry, CatalogEntryReport } from "simetra/model"
+import { reportName, type CatalogEntry } from "simetra/model"
 import {
   useCardTitle,
   useNavigation,
@@ -59,8 +59,6 @@ export interface Section {
 }
 
 const refOf = (entry: CatalogEntry) => `${entry.kind}.${entry.name}`
-
-const reportName = ({ name }: CatalogEntryReport) => `Report.${name}`
 
 /** Пункти розділу разом із вкладеними; звіт стоїть поруч з об'єктами. */
 const linksOf = (subsystem: FrameSubsystem): (FrameObject | FrameReport)[] =>

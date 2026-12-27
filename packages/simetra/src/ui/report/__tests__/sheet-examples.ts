@@ -5,13 +5,14 @@ import {
   type CatalogIndex,
   type ReportCell,
   type ReportKeyPart,
+  type ReportResultPart,
 } from "simetra/model"
 import {
   catalogEntry,
   catalogEntryAttribute,
   catalogEntryRegister,
 } from "../../../model/runtime/__tests__/entries"
-import type { PartResult, PartSettings, SheetContext } from "../sheet-part"
+import type { PartSettings, SheetContext } from "../sheet-part"
 
 /*
  * Підставні результати звіту «Продажі»: клієнт, товар і склад; кількість і сума.
@@ -55,6 +56,7 @@ const field = (of: string, name: string, title: string) => ({
 export const REPORT: CatalogEntryReport = {
   ...{ id: id(1), name: "Sales", kindLabel: "sales_report" },
   readHash: "a".repeat(64),
+  quickSettings: "panel",
   sources: [{ id: id(2), name: "sales", register: register.id }],
   fields: [
     field(CLIENT, "client", "Client"),
@@ -138,7 +140,7 @@ const MEASURE: Record<string, (sales: readonly Sale[]) => ReportCell> = {
 export { PRICE }
 
 interface Node {
-  readonly key: readonly ReportKeyPart[]
+  readonly key: ReportKeyPart[]
   readonly sales: readonly Sale[]
 }
 /** Дерево плоско: батько перед дітьми, підсумок перший — як віддає сервер. */
@@ -167,9 +169,9 @@ function tree(fields: readonly Field[], sales: readonly Sale[]): Node[] {
 export function part(
   rows: readonly (readonly Field[])[],
   cols: readonly (readonly Field[])[] = [],
-  measures: readonly string[] = [QUANTITY, SUM],
+  measures: string[] = [QUANTITY, SUM],
   sales: readonly Sale[] = SALES
-): { settings: PartSettings; result: PartResult } {
+): { settings: PartSettings; result: ReportResultPart } {
   const blocksOf = (blocks: readonly (readonly Field[])[]) =>
     blocks.map((fields) => ({ groups: fields.map((of) => ({ field: of })) }))
   const heads = (cols.length === 0 ? [[]] : cols).flatMap((fields, block) =>

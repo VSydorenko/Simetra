@@ -24,6 +24,7 @@ const REPORT: CatalogEntryReport = {
   name: "StockFlow",
   kindLabel: "stock_flow",
   readHash: "a".repeat(64),
+  quickSettings: "panel",
   sources: [{ id: id(2), name: "stock", register: id(3) }],
   fields: [],
   measures: [],
@@ -32,8 +33,10 @@ const REPORT: CatalogEntryReport = {
       id: id(4),
       name: "main",
       period: { named: "thisMonth" },
-      rows: [{ groups: [] }],
+      parts: [{ rows: [{ groups: [] }] }],
       measures: [id(5)],
+      ...{ screen: [], format: [] },
+      view: { palette: "blue", layout: "steps", total: "bottom" },
     },
   ],
 }
@@ -50,8 +53,12 @@ const answer = (value: string, settings: ReportSettings): ReportResult => ({
     scopes: [],
     formedAt: "2026-12-27T10:00:00Z",
   },
-  columns: [{ id: "c", measure: id(5), path: [] }],
-  rows: [{ level: 0, key: [], cells: [{ value }] }],
+  parts: [
+    {
+      columns: [{ id: "c", block: 0, measure: id(5), path: [] }],
+      rows: [{ block: 0, level: 0, key: [], cells: [{ value }] }],
+    },
+  ],
 })
 
 interface Sent {
@@ -87,7 +94,7 @@ function reports(core: ReportStoreDeps["core"], timeoutMs = 30_000) {
   /** Стан і число в ньому: `cleared` із числом — теж витік. */
   const seen = (of = handle) => {
     const { status, result } = of.getSnapshot()
-    const cell = result?.rows[0]?.cells[0]
+    const cell = result?.parts[0]?.rows[0]?.cells[0]
     return [status, cell !== undefined && "value" in cell ? cell.value : null]
   }
   return { store, handle, sent, seen }
@@ -288,7 +295,7 @@ describe("forming", () => {
     expect(h.handle.getSnapshot().settings).toEqual({
       variant: id(4),
       period: { named: "thisMonth" },
-      rows: [{ groups: [] }],
+      parts: [{ rows: [{ groups: [] }] }],
       measures: [id(5)],
     })
     expect(h.sent).toEqual([])

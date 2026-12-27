@@ -1,12 +1,13 @@
 import {
   compileFilter,
+  reportCellAttribute,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
   type FilterCollator,
-  type FilterCondition,
-  type ReportCell,
   type ReportKeyPart,
+  type ReportResultPart,
+  type ReportSettings,
 } from "simetra/model"
 import {
   numberText,
@@ -29,45 +30,22 @@ import type {
  * правилами оформлення. Єдине місце, що знає форму результату.
  */
 
-interface Block {
-  readonly groups: readonly { readonly field: string }[]
-}
+type Settings = ReportSettings["parts"][number]
+type Block = Settings["rows"][number]
 
 /** A part of the settings the numbers were formed with. */
-export interface PartSettings {
-  readonly rows: readonly Block[]
-  readonly cols?: readonly Block[]
+export interface PartSettings extends Settings {
   /** The measures of this part, also when they come from the whole report. */
-  readonly measures: readonly string[]
+  readonly measures: string[]
 }
 
 type Path = readonly ReportKeyPart[]
-
-/** A part of the result; `block` is the place of the block in its part. */
-export interface PartResult {
-  readonly columns: readonly {
-    readonly id: string
-    readonly measure: string
-    readonly block: number
-    readonly path: Path
-  }[]
-  readonly rows: readonly {
-    readonly block: number
-    readonly level: number
-    readonly key: Path
-    readonly cells: readonly ReportCell[]
-  }[]
-}
-
-export interface FormatRule {
-  readonly when: FilterCondition
-  readonly style: SheetStyle
-}
+type Variant = CatalogEntryReport["variants"][number]
 
 export interface SheetContext {
   readonly report: CatalogEntryReport
   readonly catalog: CatalogIndex
-  readonly format: readonly FormatRule[]
+  readonly format: Variant["format"]
   readonly view: Pick<SheetView, "layout" | "total">
   readonly collator: FilterCollator
   readonly options: Omit<ValueTextOptions, "unknown">
@@ -186,7 +164,7 @@ function headOf(
 export function sheetPart(
   key: string,
   settings: PartSettings,
-  result: PartResult,
+  result: ReportResultPart,
   context: SheetContext
 ): SheetPart {
   const { report, catalog, options, title, view } = context
@@ -308,24 +286,21 @@ export function sheetPart(
 
   const rules = context.format.map((rule) => {
     const { attribute } = rule.when
-    const type = measureType.get(attribute) ?? attributes.get(attribute)
+    const isMeasure = measureType.has(attribute)
+    // Клітинку показника судить той самий опис, що й компілятор: десятковий
+    // текст, хоч би яким був ресурс.
+    const type = isMeasure
+      ? reportCellAttribute(attribute)
+      : attributes.get(attribute)
     return {
       ...rule,
-      isMeasure: measureType.has(attribute),
+      isMeasure,
       test:
         type === undefined
           ? () => false
           : compileFilter(
               rule.when,
-              new Map([
-                [
-                  attribute,
-                  {
-                    type: type.type,
-                    attribute: type as CatalogEntryAttribute,
-                  },
-                ],
-              ]),
+              new Map([[attribute, { type: type.type, attribute: type }]]),
               context.collator
             ),
     }
@@ -361,8 +336,10 @@ export function sheetPart(
       if (style === "highlight") {
         groupStyles.fill(style)
         cellStyles.fill(style)
-      } else
-        for (const i of hit) (isMeasure ? cellStyles : groupStyles)[i] = style
+      } else if (isMeasure) for (const i of hit) cellStyles[i] = style
+      // Колір — лише рядкові самого поля: у рядках під ним поле — чужа назва.
+      else if (hit.includes(row.key.length - 1))
+        groupStyles[row.key.length - 1] = style
     }
     const paint = (list: SheetCell[], styles: (SheetStyle | undefined)[]) =>
       list.map((cell, i) =>
@@ -415,7 +392,7 @@ export function sheetPart(
   }
 }
 
-type Row = PartResult["rows"][number]
+type Row = ReportResultPart["rows"][number]
 type Styled = Pick<SheetRow, "groups" | "cells">
 
 /** Значення групи таким, яким його читає суддя умов. */

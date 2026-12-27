@@ -7,7 +7,9 @@ import {
 } from "react"
 import {
   catalogIndex,
+  reportName,
   type CatalogEntry,
+  type CatalogEntryReport,
   type CatalogIndex,
   type ClientCatalog,
 } from "simetra/model"
@@ -17,6 +19,13 @@ import { useTexts } from "./messages"
 // Каталог — артефакт збірки, а не стан сесії: хости читають його з власного
 // контексту, тож колонки є й тоді, коли рантайму даних ще чи вже немає.
 const CatalogContext = createContext<CatalogIndex | null>(null)
+
+// Звіти — окремо від індексу: він тримає лише те, чим відмова називає звіт, а
+// екрану потрібне все оголошення.
+const ReportsContext = createContext<ReadonlyMap<
+  string,
+  CatalogEntryReport
+> | null>(null)
 
 // Пояс проєкту — окремим значенням: показ дати не потребує переліку об'єктів.
 const TimeZoneContext = createContext<string | null>(null)
@@ -54,6 +63,10 @@ export function CatalogProvider(props: {
       ),
     [props.catalog]
   )
+  const reports = useMemo(
+    () => new Map(props.catalog.reports?.map((one) => [reportName(one), one])),
+    [props.catalog]
+  )
   return createElement(
     CatalogContext.Provider,
     { value: index },
@@ -66,7 +79,11 @@ export function CatalogProvider(props: {
         createElement(
           CalendarContext.Provider,
           { value: props.calendar },
-          props.children
+          createElement(
+            ReportsContext.Provider,
+            { value: reports },
+            props.children
+          )
         )
       )
     )
@@ -131,6 +148,21 @@ export function useCatalogEntry(object: string): CatalogEntry {
   const entry = useCatalogIndex().byRef.get(object)
   if (entry === undefined) {
     throw new TypeError(`useCatalogEntry: unknown object ${object}`)
+  }
+  return entry
+}
+
+/** Оголошення звіту `"Report.<name>"`; не публічний API. */
+export function useCatalogReport(report: string): CatalogEntryReport {
+  const reports = useContext(ReportsContext)
+  const entry = reports?.get(report)
+  if (entry === undefined) {
+    throw new TypeError(
+      `ReportHost: the client catalog has no report "${report}"${reports === null ? ", because no CatalogProvider stands above it" : ""}. ` +
+        'ReportHost takes the logical name "Report.<name>" of a report of the metadata. ' +
+        "Name an existing report, or declare this one and regenerate the client catalog. " +
+        "(ui.report-unknown)"
+    )
   }
   return entry
 }

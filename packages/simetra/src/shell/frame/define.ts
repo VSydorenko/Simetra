@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react"
 import {
   catalogIndex,
+  reportName,
   type CatalogEntry,
   type CatalogEntryReport,
   type CatalogSubsystem,
@@ -99,7 +100,7 @@ export function defineFrame<Names extends FrameNames>(
     sections: sectionsOf(subsystems, options.menu).map(nested),
     objects: byRef,
     reports: new Map(
-      catalog.reports?.map((report) => [`Report.${report.name}`, report])
+      catalog.reports?.map((report) => [reportName(report), report])
     ),
     icons: new Map(
       [...byRef].flatMap(([name, { id }]) => {

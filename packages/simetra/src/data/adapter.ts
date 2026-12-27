@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  reportResultSchema,
   wireReadPartsResultSchema,
   type RequestOptions,
   type SourceAdapter,
@@ -8,6 +9,7 @@ import {
 } from "simetra/model"
 import { runtimeHandleOf, type RuntimeHandle } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
+import type { ReportPort } from "./store/report-store"
 import type { ServerPort } from "./store/source"
 
 /**
@@ -73,6 +75,24 @@ export function serverFunctionPort(
   return {
     run: (request, options) => send({ type: "run", ...request }, options),
     read: adapter.read,
+  }
+}
+
+/**
+ * Forms a report through the transport wrapper, outside the reads of the core: a
+ * long report must not hold back the rights and the lists.
+ */
+export function reportPort(send: RuntimeHandle["send"]): ReportPort {
+  return async (report, settings, options) => {
+    const request = {
+      ...{ type: "report" as const, report: report.id },
+      ...{ readHash: report.readHash, settings },
+    }
+    const parsed = reportResultSchema.safeParse(await send(request, options))
+    // Конверт цілий, а числа не тієї форми: показувати їх не можна.
+    if (!parsed.success)
+      throw new CommandFailure({ code: "command.unavailable" })
+    return parsed.data
   }
 }
 
