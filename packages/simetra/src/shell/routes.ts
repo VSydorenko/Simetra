@@ -16,6 +16,7 @@ import {
   preloadListColumns,
   type ListSearch,
 } from "simetra/ui"
+import { loadObjectForm } from "simetra/ui/model"
 import { entryOf, type EntityDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
 import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
@@ -192,14 +193,14 @@ export function entityListRoute(
 /**
  * The route options of the standard card of an object: a loader that
  * preloads the card view and its tabular sections for the `id` path
- * parameter, the `CardHost` component, `ssr: true` and the `staticData` the
+ * parameter and the form code of the object, the `CardHost` component, `ssr: true` and the `staticData` the
  * navigation adapter looks up (P4-D spec §6). Use it as
  * `createFileRoute("/clients/$id")(entityCardRoute(Client))`.
  */
 export function entityCardRoute(entity: EntityDescriptor) {
   // Той самий `cardQuery`, що в `CardHost`: loader гріє саме ті вигляди
   // (шапка й кожна ТЧ), на які підпишеться `useRow` хоста.
-  const { entry, catalog } = entryOf(entity)
+  const { entry, catalog, loadForm } = entryOf(entity)
   const { tabularSections, include } = cardQuery(entry, catalog)
   const object = entity.ref
   return {
@@ -223,6 +224,11 @@ export function entityCardRoute(entity: EntityDescriptor) {
         ...tabularSections.map((section) =>
           runtime.preload({ kind: "section", object, owner: id, section })
         ),
+        // Збій сторінки не валить: без коду форми працює й картка, вона ж і
+        // каже про нього.
+        ...(loadForm === undefined
+          ? []
+          : [loadObjectForm(object, loadForm).catch(() => {})]),
       ])
     },
     component: function EntityCard(): ReactElement {

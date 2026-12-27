@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { standardElementId } from "simetra/model"
 import { NavigationProvider } from "simetra/ui"
-import { en } from "simetra/ui/model"
+import { defineObjectForm, en, objectFormChange } from "simetra/ui/model"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import {
@@ -52,7 +52,7 @@ import {
 } from "../../ui/settings/__tests__/documents.support"
 import { simetraApp } from "../app"
 import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
-import { browserHistory, harness, memoryRouter, route } from "./support"
+import { browserHistory, formOf, harness, memoryRouter, route } from "./support"
 
 const flush = () => act(async () => void (await settle()))
 const task = { kind: "Catalog", name: "Task" } as const
@@ -297,6 +297,50 @@ describe("entityCardRoute", () => {
       "error"
     )
   })
+
+  it.each<[string, () => Promise<void>, boolean]>([
+    ["loaded", () => Promise.resolve(), true],
+    ["not loaded", () => Promise.reject(new Error("offline")), false],
+  ])(
+    "waits for the form code with the data: %s",
+    async (_, arrived, isLoaded) => {
+      const load = vi.fn(async () => {
+        // Довше за дані: маршрут, що не чекає, віддав би сторінку раніше.
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        await arrived()
+        return { default: defineObjectForm({ change() {} }) }
+      })
+      const { app, holder } = harness({
+        forms: { [TASK]: load },
+        interface: {
+          objects: [
+            {
+              ...{ id: taskEntry.id, icon: "book", commands: [] },
+              ...{ form: formOf(taskEntry), changeHandler: true },
+              elements: { attributes: [], relatedLists: [] },
+            },
+          ],
+          components: [],
+          subsystems: [],
+        },
+      })
+      const { router } = memoryRouter({
+        app,
+        data: holder,
+        initial: `/tasks/${key(1)}`,
+        routes: (root) => [
+          route(root, "/tasks/$id", entityCardRoute(app.object(task))),
+        ],
+      })
+      await router.load()
+      expect(load).toHaveBeenCalledOnce()
+      expect(objectFormChange(load) !== undefined).toBe(isLoaded)
+      // Без коду форми картка працює: сторінку збій не валить.
+      expect(router.state.matches.map((match) => match.status)).not.toContain(
+        "error"
+      )
+    }
+  )
 
   it("carries the staticData the adapter looks up; openCard finds it", async () => {
     const { app, holder } = harness()

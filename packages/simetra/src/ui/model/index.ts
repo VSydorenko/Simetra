@@ -88,6 +88,7 @@ export {
   type ObjectForm,
   type ObjectForms,
 } from "./object-form"
+export { loadObjectForm, objectFormChange } from "./object-form-load"
 export {
   refusalPlaces,
   type RefusalPlace,

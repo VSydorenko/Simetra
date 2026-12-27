@@ -35,17 +35,24 @@ export interface EntityDescriptor {
 // викликача, і цей WeakMap — єдиний шлях до нього.
 const entries = new WeakMap<
   EntityDescriptor,
-  { entry: CatalogEntry; catalog: CatalogIndex; timezone: string }
+  {
+    entry: CatalogEntry
+    catalog: CatalogIndex
+    timezone: string
+    loadForm: ObjectForms[string] | undefined
+  }
 >()
 
 /**
  * The catalog entry behind a descriptor made by `simetraApp(...).object`, with
- * the catalog and the time zone of that app.
+ * the catalog and the time zone of that app and the lazy import of the form code
+ * of the object, when it has one.
  */
 export function entryOf(entity: EntityDescriptor): {
   entry: CatalogEntry
   catalog: CatalogIndex
   timezone: string
+  loadForm: ObjectForms[string] | undefined
 } {
   const found = entries.get(entity)
   if (found === undefined) {
@@ -169,6 +176,7 @@ export function simetraApp(
         entry,
         catalog: index,
         timezone: catalog.timezone,
+        loadForm: forms?.[name],
       })
       return entity
     },
