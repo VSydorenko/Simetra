@@ -4,12 +4,15 @@ import { createElement, useState } from "react"
 import type { CatalogEntryAttribute, CommandError } from "simetra/model"
 import { afterEach, describe, expect, it } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
+import { clientCatalog } from "../../../data/__tests__/support"
+import { CatalogProvider } from "../../catalog"
 import { FieldEditor } from "../field"
 
 /*
  * Коли поле каже, що правку завершено. Журнал хоста — усе, що він почув, за
  * порядком: зайве завершення кликало б код форми на кожну літеру, пропущене
- * лишило б залежні значення старими. Посилання — у ref-field та ref-windows.
+ * лишило б залежні значення старими. Посилання — у ref-field та ref-windows,
+ * календар — у date-calendar.
  */
 
 afterEach(cleanup)
@@ -40,7 +43,13 @@ function mount(attribute: CatalogEntryAttribute, start: unknown = null) {
       onCommit: () => void heard.push(["commit"]),
     })
   }
-  const { container } = render(createElement(Host))
+  const { container } = render(
+    createElement(
+      CatalogProvider,
+      { catalog: { ...clientCatalog(), timezone: "Europe/Kyiv" } },
+      createElement(Host)
+    )
+  )
   const input = container.querySelector<HTMLInputElement>(
     "input[data-field], textarea[data-field], button[data-field]"
   )!
@@ -59,6 +68,21 @@ describe("рівно одне завершення на правку", () => {
     ["ціле", { type: "Integer" }, "7", 7, true],
     ["дробове", NUMERIC, "7.5", "7.5", true],
     ["довгий текст", { type: "Text" }, "ab", "ab", false],
+    ["дата", { type: "Date" }, "2026-12-25", "2026-12-25", true],
+    [
+      "дата з часом",
+      { type: "DateTime" },
+      "2026-12-25 10:00",
+      "2026-12-25T08:00:00Z",
+      true,
+    ],
+    [
+      "день, якому час дасть сервер",
+      { type: "DateTime", autotime: true },
+      "2026-12-25",
+      "2026-12-25",
+      true,
+    ],
   ])(
     "%s: вихід завершує, набір — ні",
     (_, overrides, typed, value, oneLine) => {
@@ -125,8 +149,11 @@ describe("Enter у числі", () => {
 it.each([
   ["числі", NUMERIC],
   ["тексті", { type: "String" as const }],
+  ["даті", { type: "Date" as const }],
 ])("Enter, що завершує набір IME, у %s правки не завершує", (_, overrides) => {
   const { heard, input } = mount(attr(overrides))
+  type(input, "7")
+  heard.length = 0
   enter(input, { isComposing: true })
   // Safari: подія вже після набору, з кодом 229
   enter(input, { keyCode: 229 })

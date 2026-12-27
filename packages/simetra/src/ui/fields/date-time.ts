@@ -25,6 +25,7 @@ import { useCalendarSource, useTimeZone } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
 import { TextInput } from "../primitives/input"
 import { DateCalendar } from "./date-calendar"
+import { isEnter } from "./enter-key"
 import { INPUT_REASONS, type InputReason } from "./input-refusal"
 
 /*
@@ -57,8 +58,16 @@ export type DateInputProps = Omit<
   | "inputMode"
 > & {
   value: unknown
-  /** `reason` — the refusal; `value` is then the typed text. */
-  onChange(value: unknown, reason?: InputReason): void
+  /**
+   * `reason` — the refusal; `value` is then the typed text. `done: true` — the
+   * edit is completed at once, by a day of the calendar.
+   */
+  onChange(value: unknown, reason?: InputReason, done?: boolean): void
+  /**
+   * What was typed is completed: the person left the input, pressed `Enter` or
+   * closed the window of the date and the time.
+   */
+  onCommit?: ((this: void) => void) | undefined
 }
 
 /**
@@ -73,6 +82,7 @@ export function DateInput({
   text,
   read,
   onChange,
+  onCommit,
   "aria-invalid": invalid,
   "aria-describedby": describedBy,
   ...input
@@ -102,6 +112,13 @@ export function DateInput({
   const [memory, setMemory] = useState<Memory>({ given: value })
   /** Людина ще набирає: слова відмови були б уже на першій цифрі. */
   const [typing, setTyping] = useState(false)
+  // Вікно повертає фокус у поле: вихід після вибраного дня правки не завершує.
+  const open = useRef(false)
+  const complete = () => {
+    if (!open.current) return
+    open.current = false
+    onCommit?.()
+  }
   // Вимкнене «Зберегти» фокуса з поля не забирає, а людина чекає пояснення.
   useEffect(() => {
     if (!typing) return
@@ -116,7 +133,7 @@ export function DateInput({
     setMemory({ given: value })
   const shown = memory.own?.text ?? text(value)
 
-  const give = (typed: string, moved?: unknown) => {
+  const give = (typed: string, moved?: unknown, done = false) => {
     const answer = (): ReturnType<typeof read> => {
       if (typed.trim() === "") return { value: null }
       const reading = readDateInput(typed, withTime, options)
@@ -135,7 +152,9 @@ export function DateInput({
       own: { value: next, text: typed, refused: reason !== undefined },
     })
     setTyping(true)
-    if (reason === undefined) onChange(next)
+    open.current = !done
+    if (done) onChange(next, reason, true)
+    else if (reason === undefined) onChange(next)
     else onChange(next, reason)
   }
   /** Людина пішла з поля: прочитане стає записом мови, решта лишається. */
@@ -146,6 +165,7 @@ export function DateInput({
         ? { ...now, own: { value: now.own.value } }
         : now
     )
+    complete()
   }
   const pick = (day: string) => {
     const next = withTime ? withDay(shown, day, options) : text(day)
@@ -153,7 +173,8 @@ export function DateInput({
     const isShort =
       withTime === true &&
       readDateInput(next, true, options).kind === "unfinished"
-    give(isShort ? `${next} ` : next, value)
+    // З часом правку завершує закрите вікно: людина ще може змінити час.
+    give(isShort ? `${next} ` : next, value, withTime === false)
   }
   const day = message("value.dayHint")
   const hint = withTime ? `${day} ${message("value.clockHint")}` : day
@@ -185,6 +206,7 @@ export function DateInput({
         event.key === "Escape"
       )
         setTyping(false)
+      if (isEnter(event)) complete()
     },
   })
   return createElement(

@@ -252,14 +252,15 @@ export interface FieldEditorProps extends FieldControl {
    * input keeps what was typed. Keep the refusal and pass `aria-invalid` while
    * it stands: a value with a refusal is not to be saved, and `aria-invalid`
    * gone tells the input that the host dropped the edit. `done: true` — the
-   * edit is completed at once (a choice, a checkbox, a cleared reference), and no
-   * {@link onCommit} follows it.
+   * edit is completed at once (a choice, a checkbox, a cleared reference, a day
+   * of the calendar), and no {@link onCommit} follows it.
    */
   onChange(value: unknown, error?: CommandError, done?: boolean): void
   /**
    * The person completed what they typed: they left the field, or pressed
    * `Enter` in a field of one line. It comes after the last {@link onChange} and
-   * may come again with nothing typed since. A field of a date does not call it.
+   * may come again with nothing typed since. A field of a date and a time also
+   * calls it when its window closes.
    */
   onCommit?(): void
   disabled?: boolean
@@ -399,9 +400,9 @@ export function HostFieldEditor({
     else onChange(next)
   }
   /** The value of an input that may refuse what was typed itself. */
-  const given = (next: unknown, reason?: InputReason) =>
+  const given = (next: unknown, reason?: InputReason, done?: boolean) =>
     reason === undefined
-      ? emit(next)
+      ? emit(next, done)
       : onChange(next, inputRefusal(attribute.name, reason))
   const common = {
     id: control.id,
@@ -462,13 +463,19 @@ export function HostFieldEditor({
         onChange: (next) => emit(next, true),
       })
     case "date":
-      return createElement(DateField, { ...common, value, onChange: given })
+      return createElement(DateField, {
+        ...common,
+        value,
+        onChange: given,
+        onCommit,
+      })
     case "dateTime":
       return createElement(DateTimeField, {
         ...common,
         value,
         autotime,
         onChange: given,
+        onCommit,
       })
     case "integer":
     case "decimal":
