@@ -1357,6 +1357,8 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
               "export type ServerReadQuery = object\nexport type ReadResultOf<Q> = Q",
             "../schemas/metadata-ref.d.ts":
               "export type MetadataRef = { kind: string; name: string }",
+            "../schemas/localized-string.d.ts":
+              "export type LocalizedString = { uk?: string; en?: string }",
           }
         )
       ).toEqual([])

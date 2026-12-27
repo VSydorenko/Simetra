@@ -286,10 +286,11 @@ export interface Overlay {
   /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
   erase(object: ObjectName, key: Key): void
   /**
-   * Inside a `commit`: the slot of a hidden row is gone. The refusals of its
-   * key queue keep only {@link bareRefusal}, the values stay for `retry`.
+   * Inside a `commit`: the slot of the row is gone; `hidden` — its access was
+   * still being checked. The refusals of its key queue, also those yet to
+   * come, then keep only {@link bareRefusal}; the values stay for `retry`.
    */
-  conceal(object: ObjectName, key: Key): void
+  slotDropped(object: ObjectName, key: Key, hidden: boolean): void
   /** Inside a `commit`: the purge of a pair erased the fields of its key queues. */
   eraseScope(object: ObjectName, scope: string | null): void
   /** Settles every mutation, each key queue whole, and empties the journal. */
@@ -517,6 +518,12 @@ interface JournalEntry {
   readonly based: boolean
   state: JournalState
   error: CommandError | undefined
+  /**
+   * The slot of the row was last dropped while `hidden`: until a slot stands
+   * again nobody confirmed the access, so a refusal, also a later one, is
+   * {@link bareRefusal}.
+   */
+  concealed: boolean
   attempt: Attempt
   /** Row mutation views by the {@link actionsKey} they were built for. */
   readonly views: Map<string, RowMutation>
@@ -1223,6 +1230,7 @@ export function createOverlay(deps: {
       // Стан до старту: передачу бази судять раніше, ніж `begin`.
       state: "queued",
       error: undefined,
+      concealed: false,
       attempt,
       views: new Map(),
       carried: new Map(),
@@ -1319,10 +1327,16 @@ export function createOverlay(deps: {
     }
   }
 
-  /** Whether the row of the entry gives its values: no slot hides nothing. */
-  const showsValues = ({ object, key }: JournalEntry): boolean => {
+  /**
+   * Whether a refusal of the entry may be shown whole: its row gives values.
+   * Without a slot (a `create`, a write with no view) nothing hides it, unless
+   * the slot went away hidden.
+   */
+  const showsValues = ({ object, key, concealed }: JournalEntry): boolean => {
     const e = objectOf(object).rows.get(key)
-    return e?.removed === undefined && e?.stale.hidden === undefined
+    return e === undefined
+      ? !concealed
+      : e.removed === undefined && e.stale.hidden === undefined
   }
 
   /**
@@ -1472,9 +1486,11 @@ export function createOverlay(deps: {
         if (outcome.confirmed !== undefined) confirmed(entry, outcome.confirmed)
         break
       case "refused": {
-        // Значення стерто, доки відповідь летіла: текст відмови — теж їхній.
+        // Значення стерто, доки відповідь летіла, чи прихований рядок покинув
+        // сховище: повної відмови вже ніхто не поверне на екран.
+        const slot = objectOf(entry.object).rows.get(entry.key)
         const error =
-          entry.content === undefined
+          entry.content === undefined || (slot === undefined && entry.concealed)
             ? bareRefusal(outcome.error)
             : outcome.error
         entry.state = outcome.state
@@ -2978,9 +2994,10 @@ export function createOverlay(deps: {
       if (queue !== undefined) eraseQueue(object, key, queue)
     },
 
-    conceal(object, key) {
+    slotDropped(object, key, hidden) {
       for (const entry of queueOf(object, key)?.entries ?? []) {
-        if (entry.error === undefined) continue
+        entry.concealed = hidden
+        if (!hidden || entry.error === undefined) continue
         entry.error = bareRefusal(entry.error)
         stripResult(entry.attempt)
         changed(entry)

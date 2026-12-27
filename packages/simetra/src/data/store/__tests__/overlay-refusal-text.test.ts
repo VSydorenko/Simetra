@@ -48,7 +48,15 @@ async function open(error: CommandError = TOLD, limits?: Partial<CoreLimits>) {
   return {
     h,
     card,
-    release: seen.unsubscribe,
+    /** Останній вигляд відпустив рядок, і слот пішов зі сховища. */
+    async dropSlot() {
+      seen.unsubscribe()
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      await settle()
+      expect(
+        coreInternals(h.core).objects.get(TASK)!.rows.get(K)
+      ).toBeUndefined()
+    },
     edit,
     answer,
     purge: () =>
@@ -110,17 +118,32 @@ describe("the text of a refusal goes with the values", () => {
     expect(errorOf(m)).toEqual(TOLD)
   })
 
+  // Відповідь після зникнення слота: доступу так ніхто й не підтвердив.
+  it("the slot of a hidden row is dropped before the refusal: neither the status nor settled has it", async () => {
+    const t = await open(TOLD, { releaseDelayMs: 10 })
+    const m = t.edit()
+    holdReads(t.h.fake)
+    t.h.core.commit((w) => w.hide(TASK, [K]), t.h.core.token())
+    await t.dropSlot()
+    await t.answer()
+    expect(errorOf(m)).toEqual(BARE)
+    expect(await m.settled).toEqual({ ok: false, error: BARE })
+  })
+
+  it("the slot of a row with values is dropped before the refusal: the text stays", async () => {
+    const t = await open(TOLD, { releaseDelayMs: 10 })
+    const m = t.edit()
+    await t.dropSlot()
+    await t.answer()
+    expect(errorOf(m)).toEqual(TOLD)
+  })
+
   it("the slot of a hidden row is dropped with its last view: the text does not return", async () => {
     const t = await open(TOLD, { releaseDelayMs: 10 })
     const m = await t.refused()
     holdReads(t.h.fake)
     t.h.core.commit((w) => w.hide(TASK, [K]), t.h.core.token())
-    t.release()
-    await new Promise((resolve) => setTimeout(resolve, 40))
-    await settle()
-    expect(
-      coreInternals(t.h.core).objects.get(TASK)!.rows.get(K)
-    ).toBeUndefined()
+    await t.dropSlot()
     expect(errorOf(m)).toEqual(BARE)
   })
 

@@ -190,6 +190,7 @@ it("simetra/ui/model exports exactly the public names, types included", () => {
     "ValueAttribute",
     "ValueText",
     "ValueTextOptions",
+    "applicationReason",
     "atRisk",
     "consequenceText",
     "createFormController",
