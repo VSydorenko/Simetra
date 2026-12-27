@@ -8,6 +8,7 @@ import {
   testSuperuserUrl,
   loginUrl,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 
 const PASSWORD = "better-auth-test"
 
@@ -97,8 +98,7 @@ describe("Better Auth migration on the postgres stack", () => {
       // не видалиться разом із базою. Кожен крок іде незалежно від збою
       // попереднього: тест нічого не лишає навіть на шляху помилки
       for (const step of [
-        () =>
-          admin.query(`DROP DATABASE IF EXISTS ${id(database)} WITH (FORCE)`),
+        () => dropTestDatabase(admin, database),
         () => admin.query(`DROP ROLE IF EXISTS ${id(role)}`),
         () => admin.end(),
       ])

@@ -258,8 +258,9 @@ describe("the place and the current item", () => {
     const bar = () => o.one(".simetra-frame-bar__place")!.textContent
     expect(bar()).toContain("t1")
     o.fake.hold = () => true
+    let moved: Promise<void> | undefined
     await act(async () => {
-      void o.router.navigate({ to: `/companies/${S}` })
+      moved = o.router.navigate({ to: `/companies/${S}` })
       await settle()
     })
     // Картка ще стара, а смуга вже каже нове місце.
@@ -270,6 +271,13 @@ describe("the place and the current item", () => {
       .map(({ query }) => JSON.stringify(query))
     expect(asked.length + o.fake.pending.length).toBeGreaterThan(0)
     expect(asked.filter((text) => text.includes(key(1)))).toEqual([])
+    // Кинута навігація дійшла б за секунду, коли `window` тесту вже нема.
+    o.fake.hold = undefined
+    await act(async () => {
+      o.fake.deliverAll()
+      await moved
+    })
+    expect(o.one("[data-region=card]")!.dataset.object).toBe(ORG)
   })
 
   it("the object in the bar opens the list with the address it was left with", async () => {

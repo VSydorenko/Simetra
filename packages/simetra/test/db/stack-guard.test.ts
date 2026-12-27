@@ -132,13 +132,13 @@ describe("dropping a tagged database", () => {
   it("clears the template flag before the DROP", async () => {
     expect(await statements(true)).toEqual([
       'ALTER DATABASE "simetra_tpl_abc123_k3j2h1" WITH IS_TEMPLATE false',
-      'DROP DATABASE "simetra_tpl_abc123_k3j2h1" WITH (FORCE)',
+      "DROP DATABASE IF EXISTS simetra_tpl_abc123_k3j2h1 WITH (FORCE)",
     ])
   })
 
   it("a plain database is only dropped", async () => {
     expect(await statements(false)).toEqual([
-      'DROP DATABASE "simetra_tpl_abc123_k3j2h1" WITH (FORCE)',
+      "DROP DATABASE IF EXISTS simetra_tpl_abc123_k3j2h1 WITH (FORCE)",
     ])
   })
 

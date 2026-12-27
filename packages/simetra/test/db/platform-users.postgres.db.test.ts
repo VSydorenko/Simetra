@@ -27,6 +27,7 @@ import {
   withRollback,
   withSessionOptions,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 
 /**
  * Платформний шар користувачів на таблицях справжньої міграції Better Auth
@@ -131,12 +132,12 @@ afterAll(async () => {
   // База спершу: роль, що володіє схемою в ній, разом із базою не зникне.
   // Кожен крок незалежний від збою попереднього
   await withClient(testSuperuserUrl(), async (admin) => {
-    for (const sql of [
-      `DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`,
-      `DROP ROLE IF EXISTS ${quoteIdent(auth)}`,
-      `DROP ROLE IF EXISTS ${quoteIdent(owner)}`,
+    for (const step of [
+      () => dropTestDatabase(admin, database),
+      () => admin.query(`DROP ROLE IF EXISTS ${quoteIdent(auth)}`),
+      () => admin.query(`DROP ROLE IF EXISTS ${quoteIdent(owner)}`),
     ])
-      await admin.query(sql).catch((e: unknown) => failures.push(e))
+      await step().catch((e: unknown) => failures.push(e))
   })
   if (failures.length > 0) throw failures[0]
 }, 60_000)

@@ -14,6 +14,7 @@ import {
   testDatabaseName,
   testSuperuserUrl,
 } from "../../../simetra/test/db/connection"
+import { dropTestDatabase } from "../../../simetra/test/db/drop-database"
 import type { AppDsns } from "../../scripts/lib/app-database.mts"
 
 const TEMPLATE = resolve(import.meta.dirname, "../../template")
@@ -58,7 +59,7 @@ export async function prepareRun(origin: string): Promise<PreparedRun> {
     try {
       const admin = await superuserClient()
       try {
-        await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`)
+        await dropTestDatabase(admin, database)
       } finally {
         await admin.end()
       }

@@ -15,6 +15,7 @@ import {
   testDatabaseUrl,
   testSuperuserUrl,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 import { type Exec, type Fetch, nodeExec, removeRunResources } from "./external"
 import { stackIndex } from "../../../../scripts/db-stack-index.mjs"
 import { SUPERUSER_PRELUDE, testStack, stackEnvPrefix } from "./profile"
@@ -277,10 +278,11 @@ export async function dropRunDatabase(
   name: string,
   isTemplate: boolean
 ): Promise<void> {
-  const id = client.escapeIdentifier(name)
   if (isTemplate)
-    await client.query(`ALTER DATABASE ${id} WITH IS_TEMPLATE false`)
-  await client.query(`DROP DATABASE ${id} WITH (FORCE)`)
+    await client.query(
+      `ALTER DATABASE ${client.escapeIdentifier(name)} WITH IS_TEMPLATE false`
+    )
+  await dropTestDatabase(client, name)
 }
 
 /**

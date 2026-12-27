@@ -16,6 +16,7 @@ import {
   testSuperuserUrl,
   withSessionOptions,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 
 /**
  * Матриця рядка «функція» перепису `EXECUTE` (спека
@@ -351,9 +352,7 @@ describe("the census against the calls Postgres makes", () => {
     await admin?.end()
     const stack = await superuserClient()
     try {
-      await stack.query(
-        `DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`
-      )
+      await dropTestDatabase(stack, database)
       await stack.query(`DROP ROLE IF EXISTS ${FOLDER}, ${STRANGER}`)
     } finally {
       await stack.end()
