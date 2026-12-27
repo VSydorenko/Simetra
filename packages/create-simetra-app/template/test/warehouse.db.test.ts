@@ -7,8 +7,9 @@ import {
   type TestUserRuntime,
 } from "@simetrajs/designer/testing"
 import { betterAuth } from "better-auth"
+import { runtimeCatalogSchema } from "simetra/model"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import runtimeCatalog from "../generated/runtime-catalog.json" with { type: "json" }
+import catalogJson from "../generated/runtime-catalog.json" with { type: "json" }
 import { authSchemaOptions } from "../scripts/auth-options.mjs"
 import { runSimetra } from "../scripts/run-process.mjs"
 import config from "../simetra.config"
@@ -20,6 +21,9 @@ import { asAdmin, openRunDatabase } from "./run-database"
 // лише роль складу
 const RECEIPT = { kind: "Document", name: "GoodsReceipt" } as const
 const ISSUE = { kind: "Document", name: "GoodsIssue" } as const
+
+// Тип — зі схеми, а не з файлу: без демо каталог звітів не має, а тест лишається
+const runtimeCatalog = runtimeCatalogSchema.parse(catalogJson)
 
 let db: RunDatabase | undefined
 let testRuntime: TestRuntime | undefined
@@ -195,7 +199,7 @@ describe("warehouse sample", () => {
     await posted(ISSUE, item, "3", undefined, { client })
     const without = await posted(ISSUE, item, "2")
 
-    const report = runtimeCatalog.reports.find(({ name }) => name === "Sales")!
+    const report = runtimeCatalog.reports!.find(({ name }) => name === "Sales")!
     const { id: variant, parts, measures } = report.variants[0]!
     const productField = report.fields.find(({ name }) => name === "product")!
     const sales = async () => {
