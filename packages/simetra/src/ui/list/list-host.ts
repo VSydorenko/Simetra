@@ -90,7 +90,7 @@ import { columnWidth, rowWidth } from "./column-width"
 import { ChoiceNotice, ColumnsButton } from "./columns-button"
 import { FilterBar } from "./filter-bar"
 import { useListChoice } from "./list-choice"
-import { availableColumns, declaredOrder } from "./list-columns"
+import { availableColumns, declaredOrder, usualColumns } from "./list-columns"
 import { OrderLabel } from "./order-label"
 import { SearchField } from "./search-field"
 import { SelectionPanel } from "./selection-panel"
@@ -731,11 +731,14 @@ function ListScreen(
   const titleId = useId()
   const presentation = catalog.presentationById.get(entry.id)
   const known = useMemo(() => headerColumns(entry), [entry])
-  const available = useMemo(
-    () => availableColumns(entry, presentation),
+  const offered = useMemo(
+    () => ({
+      available: availableColumns(entry, presentation),
+      usual: usualColumns(entry, presentation),
+    }),
     [entry, presentation]
   )
-  const chosen = useListChoice(entry, presentation, choice)
+  const chosen = useListChoice(offered, choice)
   const reasonId = useId()
   // Доки вибір читається, колонок не показуємо: вони перескочили б.
   const columns = chosen.columns ?? NO_COLUMNS
@@ -1150,7 +1153,7 @@ function ListScreen(
             })
       ),
       createElement(FilterBar, {
-        columns: available,
+        columns: offered.available,
         known,
         titleOf,
         filter: address.filter,
@@ -1173,7 +1176,7 @@ function ListScreen(
         columnsButton: choice.available
           ? createElement(ColumnsButton, {
               store: choice.object,
-              available,
+              available: offered.available,
               shown: columns,
               titleOf,
               edit: chosen.edit,
