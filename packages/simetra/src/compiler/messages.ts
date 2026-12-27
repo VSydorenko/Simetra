@@ -7488,7 +7488,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `Column ${p.column} is added to ${p.table} as NOT NULL without a default, and the table has ${p.rows} row(s), which would get NULL`
           : p.detail === "generated"
             ? `Generated column ${p.column} is added to ${p.table} as NOT NULL, and its expression gives NULL for ${p.rows} row(s)`
-            : `Column ${p.column} of ${p.table} becomes NOT NULL and has ${p.rows} row(s) with NULL, and the desired column has no default to fill them with`,
+            : `Column ${p.column} of ${p.table} becomes NOT NULL and has ${p.rows} row(s) with NULL, and the desired column has no default to fill them with${p.detail === "formerFolders" ? ". The catalog stops having folders, and a folder keeps this attribute empty" : ""}`,
     uk: (p) =>
       p.detail === "promotion"
         ? `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а таблиця належить промоції цього плану, тож план не заповнює її default: її значення звіряє доказ збереження`
@@ -7496,20 +7496,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `Колонку ${p.column} додають до ${p.table} як NOT NULL без default, а таблиця має рядків: ${p.rows}, і вони отримали б NULL`
           : p.detail === "generated"
             ? `Генеровану колонку ${p.column} додають до ${p.table} як NOT NULL, а її вираз дає NULL для рядків: ${p.rows}`
-            : `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а бажана колонка не має default, яким їх заповнити`,
+            : `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а бажана колонка не має default, яким їх заповнити${p.detail === "formerFolders" ? ". Довідник перестає мати групи, а в групи цей реквізит порожній" : ""}`,
     hint: {
       en: (p) =>
         p.detail === "promotion"
           ? "No plan was written. Declare a data step or a repair of the promotion for this column, or fill the NULL values before applying."
           : p.detail === "generated"
             ? "No plan was written. Change the expression so it gives a value for every row, drop notNull, or fix the data it reads before applying."
-            : "No plan was written. Give the attribute a defaultValue, or fill the NULL values before applying.",
+            : p.detail === "formerFolders"
+              ? "No plan was written and no row was changed. The database still keeps the attribute empty in a folder, so the folders cannot be filled yet. Either give the attribute a defaultValue: the plan writes it to the former folders. Or, in this order: 1) remove required from the attribute, plan and apply the change of hierarchyType; 2) fill the attribute in the former folders; 3) put required back, plan and apply."
+              : "No plan was written. Give the attribute a defaultValue, or fill the NULL values before applying.",
       uk: (p) =>
         p.detail === "promotion"
           ? "План не записано. Оголосіть для цієї колонки крок даних чи ремонт промоції або заповніть значення NULL до застосування."
           : p.detail === "generated"
             ? "План не записано. Змініть вираз так, щоб він давав значення для кожного рядка, зніміть notNull або виправте дані, які він читає, до застосування."
-            : "План не записано. Дайте реквізиту defaultValue або заповніть значення NULL до застосування.",
+            : p.detail === "formerFolders"
+              ? "План не записано, жодного рядка не змінено. База ще тримає реквізит у групах порожнім, тож заповнити їх поки не можна. Або дайте реквізиту defaultValue: план запише його колишнім групам. Або по порядку: 1) зніміть required з реквізиту, сплануйте й застосуйте зміну hierarchyType; 2) заповніть реквізит у колишніх групах; 3) поверніть required, сплануйте й застосуйте."
+              : "План не записано. Дайте реквізиту defaultValue або заповніть значення NULL до застосування.",
     },
   },
   "plan.folder-values": {

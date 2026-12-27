@@ -1,5 +1,6 @@
 import type { Node } from "libpg-query"
 import {
+  folderCheckName,
   platformTriggers,
   unitIdentity,
   withoutLocations,
@@ -224,6 +225,11 @@ interface FolderSite {
   fills: FolderFillCount[]
   /** Групи, яким default щойно доданої колонки не належить. */
   clears: FolderFillCount[]
+  /**
+   * Ті самі колонки, коли ознаку групи дає крок даних промоції: на плані її
+   * ще немає, тож групи не рахуються, а крок ставиться завжди.
+   */
+  uncounted: string[]
   checks: { check: FolderCheck; detail: FolderDetail }[]
 }
 
@@ -325,8 +331,11 @@ function folderSites(p: BackfillInput): FolderSite[] {
         type === undefined ? value : `(${value})::${type}`
       const sites: FolderSite[] = []
       if (placed(folderRule)) {
+        const uncounted = columns.flatMap(({ name, filled }) =>
+          filled && written(folder) ? [name] : []
+        )
         const clears = columns.flatMap(({ name, filled }) =>
-          filled && liveFolder !== undefined
+          filled && liveFolder !== undefined && !written(folder)
             ? [
                 {
                   table: at,
@@ -363,6 +372,7 @@ function folderSites(p: BackfillInput): FolderSite[] {
           constraint: folderRule,
           fills: [],
           clears,
+          uncounted,
           checks,
         })
       }
@@ -415,6 +425,7 @@ function folderSites(p: BackfillInput): FolderSite[] {
           constraint: requiredCheck,
           fills,
           clears: [],
+          uncounted: [],
           checks,
         })
       }
@@ -422,6 +433,32 @@ function folderSites(p: BackfillInput): FolderSite[] {
     })
   })
 }
+
+/**
+ * Чи план знімає з колонки правило групи: довідник перестає мати групи. Доти
+ * воно діє на базі, тож заповнити колонку в групах наперед не можна.
+ */
+const dropsFolderRule = (
+  p: BackfillInput,
+  table: CatalogTable,
+  column: string
+): boolean =>
+  table.checks.some(
+    (check) =>
+      table.columns.some(
+        (c) => folderCheckName(table.name, c.name) === check.name
+      ) &&
+      mentions(check.expression, column, p.parse) &&
+      p.actions.some((a) =>
+        a.destroyed.some(
+          (r) =>
+            r.kind === "constraint" &&
+            r.schema === table.schema &&
+            r.table === table.name &&
+            r.name === check.name
+        )
+      )
+  )
 
 /** Чи колонка має default, яким план заповнює порожнє. */
 const fillable = (
@@ -1167,7 +1204,14 @@ export function planBackfills(
       continue
     }
     if (!fillable(desiredColumn(p, target))) {
-      refusals.push(refusal("plan.not-null-violation", params))
+      refusals.push(
+        refusal("plan.not-null-violation", {
+          ...params,
+          ...(dropsFolderRule(p, site.table, target.column)
+            ? { detail: "formerFolders" }
+            : {}),
+        })
+      )
       continue
     }
     fill(target, rows, site.table)
@@ -1177,7 +1221,7 @@ export function planBackfills(
     column: string
     constraint: string
     folder: string
-    rows: number
+    rows: number | undefined
   }[] = []
   for (const site of folderSites(p)) {
     const { constraint } = site
@@ -1201,6 +1245,14 @@ export function planBackfills(
           rows,
         })
     }
+    for (const column of site.uncounted)
+      clears.push({
+        table: { schema: site.table.schema, name: site.table.name },
+        column,
+        constraint,
+        folder: folderColumn(p, site.table),
+        rows: undefined,
+      })
     for (const { check, detail } of site.checks) refuse(check, detail)
   }
   for (const check of folderStructureTargets(p)) refuse(check)
@@ -1328,12 +1380,16 @@ export function planBackfills(
       backfillAction({
         table: clear.table,
         column: clear.column,
-        rowsAtPlan: clear.rows,
+        rowsAtPlan: clear.rows ?? 0,
         // Значення дав default цього самого плану, а не людина
         permission: false,
         default: "NULL",
         triggers: [],
-        folder: { column: clear.folder, rows: "folders" },
+        folder: {
+          column: clear.folder,
+          rows: "folders",
+          ...(clear.rows === undefined ? { uncounted: true as const } : {}),
+        },
       }),
     ])
   }

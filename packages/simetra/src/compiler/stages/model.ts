@@ -2316,6 +2316,10 @@ const REQUIRED_LABEL = "required"
 /** Мітка CHECK реквізиту, порожнього в групи (`<таблиця>_<колонка>_folder`). */
 const FOLDER_LABEL = "folder"
 
+/** The name of the `CHECK` that keeps an own attribute of a folder empty. */
+export const folderCheckName = (table: string, column: string): string =>
+  makeObjectName(table, column, FOLDER_LABEL)
+
 /** Мітка CHECK непорожнього рядка (`<таблиця>_<колонка>_nonempty`). */
 const NONEMPTY_LABEL = "nonempty"
 

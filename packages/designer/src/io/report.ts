@@ -232,7 +232,7 @@ export function renderPlan(
     return [
       `    backfill ${qualified(b.table.schema, b.table.name)}.${quoteIdent(b.column)}: ${
         b.folder?.rows === "folders"
-          ? `NULL for ${b.rowsAtPlan} folder(s) at plan, the new column's default is for items only`
+          ? `NULL for ${b.folder.uncounted === true ? "every folder, not counted at plan" : `${b.rowsAtPlan} folder(s) at plan`}, the new column's default is for items only`
           : `${b.rowsAtPlan} row(s) with NULL at plan`
       }`,
       ...(needs.has(s.id) ? [`    default: ${b.default}`] : []),

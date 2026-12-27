@@ -443,13 +443,23 @@ async function backfillActions(p: {
     ),
   }
   const targets = backfillTargets(input)
-  if (targets.length === 0) return { ok: true, actions: [...input.actions] }
-  const read = await p.reader.transaction(p.target, "rollback", (tx) =>
-    readBackfillCounts(
-      tx,
-      targets.map((t) => onTarget(p.names, t))
-    )
-  )
+  // Без цілей — однаково до `planBackfills`: крок, що знімає в груп default
+  // нової колонки, буває і без підрахунку
+  const read =
+    targets.length === 0
+      ? {
+          counts: {
+            rows: new Map<string, number>(),
+            excluded: new Set<string>(),
+            keys: new Map<string, readonly string[]>(),
+          },
+        }
+      : await p.reader.transaction(p.target, "rollback", (tx) =>
+          readBackfillCounts(
+            tx,
+            targets.map((t) => onTarget(p.names, t))
+          )
+        )
   if ("refusal" in read) return { ok: false, diagnostics: [read.refusal] }
   const { rows, excluded, keys } = read.counts
   const key = (t: BackfillTarget) => backfillTargetKey(onTarget(p.names, t))

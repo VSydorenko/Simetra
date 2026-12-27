@@ -142,4 +142,86 @@ describe("a promotion into a catalog with folders", () => {
       ])
     })
   })
+
+  // Ознаки групи в прийнятій таблиці немає: її дає крок даних, тож порахувати
+  // групи на плані нічим, а default нового реквізиту їм однаково не належить.
+  it("computes isFolder and gives the default of a new attribute to the items only", async () => {
+    await inTarget(EMPTY, scope, async (url) => {
+      const table = member()
+      const dir = await projectWith({
+        member: {
+          ...table,
+          columns: [
+            ...table.columns,
+            {
+              id: uuid(9631),
+              name: "sort",
+              physicalName: "sort",
+              type: "Text",
+            },
+          ],
+        },
+      })
+      const first = await apply(dir, url, await planned(dir, url))
+      expect(errors(first), JSON.stringify(first.diagnostics)).toEqual([])
+      await query(
+        url,
+        `insert into app.members (id, name, sort) values
+           ('${GROUP}', 'group', 'g'), ('${ITEM}', 'item', 'i')`
+      )
+      const {
+        isGroup: _group,
+        parentRef: _parent,
+        ...columns
+      } = mapping.columns
+      const r = await call(
+        "promote",
+        promoteInput.parse({
+          ...mapping,
+          columns: { ...columns, sort: { to: "retire" } },
+          fill: [
+            ...mapping.fill,
+            {
+              target: { to: "standard", name: "isFolder" },
+              expression: "coalesce(sort = 'g', false)",
+            },
+          ],
+        }),
+        options(dir, url)
+      )
+      expect(errors(r), JSON.stringify(r.diagnostics)).toEqual([])
+      const file = JSON.parse(await readFile(join(dir, FILE), "utf8")) as {
+        attributes?: unknown[]
+      }
+      file.attributes = [
+        ...(file.attributes ?? []),
+        attribute("rate", {
+          id: uuid(9621),
+          type: "Integer",
+          required: true,
+          defaultValue: 5,
+        }),
+      ]
+      await writeFile(join(dir, FILE), JSON.stringify(file))
+      const data = await planned(dir, url)
+      await withCopy(templateOf(url), async (copy) => {
+        const rehearsed = await apply(dir, copy, data, { rehearse: true })
+        expect(
+          errors(rehearsed),
+          JSON.stringify(rehearsed.diagnostics)
+        ).toEqual([])
+      })
+      const applied = await apply(dir, url, data)
+      expect(errors(applied), JSON.stringify(applied.diagnostics)).toEqual([])
+      expect(
+        await query(
+          url,
+          "select id, is_folder, rate from app.member order by id"
+        )
+      ).toEqual([
+        { id: GROUP, is_folder: true, rate: null },
+        { id: ITEM, is_folder: false, rate: 5 },
+      ])
+    })
+  })
 })

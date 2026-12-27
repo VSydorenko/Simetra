@@ -287,9 +287,10 @@ export interface BackfillFacts {
   /**
    * Довідник з групами: `items` — default дістають лише елементи; `folders` —
    * колонку щойно додав сам план, і її default у груп знімається. Наявного
-   * значення групи план не стирає: для нього — відмова.
+   * значення групи план не стирає: для нього — відмова. `uncounted` — ознаку
+   * групи дає крок даних промоції, тож план груп не рахував.
    */
-  folder?: { column: string; rows: "items" | "folders" }
+  folder?: { column: string; rows: "items" | "folders"; uncounted?: true }
 }
 
 /** Синтетична дія заповнення серед дій двигуна (`backfillAction`). */

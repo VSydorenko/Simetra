@@ -415,6 +415,7 @@ const stepSchema = z.strictObject({
         .strictObject({
           column: z.string(),
           rows: z.enum(["items", "folders"]),
+          uncounted: z.literal(true).optional(),
         })
         .optional(),
     })

@@ -189,6 +189,36 @@ describe("a base of the previous platform version", () => {
     })
   })
 
+  // Зворотний напрям: колишні групи порожні, а `CHECK` групи ще живий, тож
+  // заповнити їх до переходу не можна — кроки відмови мусять це знати.
+  it("folders become ItemsOnly: a required attribute refuses with steps that work", async () => {
+    const wanted = await itemModel([note({ required: true })], "ItemsOnly")
+    await target(async (url) => {
+      await deploy(url, await itemModel([note({ required: true })]))
+      await addRow(url, F1, true)
+      await addRow(url, I1, false, { note: "'one'" }, F1)
+      expect(errorsOf(await planOn(url, wanted))).toEqual([
+        {
+          code: "plan.not-null-violation",
+          table: "app.item",
+          column: "note",
+          rows: 1,
+          detail: "formerFolders",
+        },
+      ])
+      await expect(
+        query(url, "update app.item set note = 'x'")
+      ).rejects.toMatchObject({ code: "23514" })
+
+      await deploy(url, await itemModel([note()], "ItemsOnly"))
+      await query(url, "update app.item set note = 'x' where note is null")
+      await deploy(url, wanted)
+      expect(await query(url, "select note from app.item order by id")).toEqual(
+        [{ note: "x" }, { note: "one" }]
+      )
+    })
+  })
+
   it("item parents and lines of folders are refused together, and the steps work", async () => {
     const wanted = await itemModel([])
     await target(async (url) => {
