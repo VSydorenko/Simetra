@@ -26,6 +26,14 @@ export interface EntityDescriptor {
   readonly id: string
 }
 
+/** A report of the catalog as {@link reportRoute} takes it. */
+export interface ReportDescriptor {
+  /** Logical name `"Report.<name>"`. */
+  readonly ref: string
+  /** The report UUID. */
+  readonly id: string
+}
+
 // Запис каталогу не входить у публічну форму дескриптора `{ ref, id }`
 // (спека §6): маршрути беруть його з каталогу додатка, а не з пам'яті
 // викликача, і цей WeakMap — єдиний шлях до нього.
@@ -77,6 +85,8 @@ export interface SimetraApp {
    * catalog, so a wrong route fails when the module is imported.
    */
   object(ref: MetadataRef): EntityDescriptor
+  /** The descriptor of a report by its name; a `TypeError` outside the catalog. */
+  report(name: string): ReportDescriptor
   /** Creates the data runtime of a session over this app's catalog. */
   createRuntime(options: Omit<DataRuntimeOptions, "catalog">): DataRuntime
   /**
@@ -127,6 +137,18 @@ export function simetraApp(
         timezone: catalog.timezone,
       })
       return entity
+    },
+    report(name) {
+      const report = catalog.reports?.find((one) => one.name === name)
+      if (report === undefined) {
+        throw new TypeError(
+          `simetraApp: the client catalog has no report "${name}". ` +
+            "report() takes the name of a Report object of the metadata. " +
+            "Name an existing report, or declare this one and regenerate the client catalog. " +
+            "(shell.report-unknown)"
+        )
+      }
+      return { ref: `Report.${name}`, id: report.id }
     },
     createRuntime: (options) => createDataRuntime({ ...options, catalog }),
     Provider: (props) =>

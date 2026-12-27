@@ -50,6 +50,7 @@ export function harness(
     create?: boolean
     objects?: typeof OBJECTS
     interface?: ClientCatalog["interface"]
+    reports?: ClientCatalog["reports"]
     /** `presentation.openMode` of every object. */
     openMode?: CatalogInterfaceObject["openMode"]
   } = {}
@@ -65,6 +66,7 @@ export function harness(
   const catalog: ClientCatalog = {
     ...testCatalog(objects),
     ...(options.interface && { interface: options.interface }),
+    ...(options.reports && { reports: options.reports }),
     ...(openMode === undefined
       ? {}
       : {

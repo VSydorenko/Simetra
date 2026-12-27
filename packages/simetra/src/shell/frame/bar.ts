@@ -80,7 +80,7 @@ function PlaceText({ place }: { place: Place }): ReactElement | null {
   const { message } = useTexts()
   if (page === "home") return here(message("frame.home"))
   if (object === undefined) return null
-  if (page === "list") {
+  if (page === "list" || page === "report") {
     return createElement(
       Fragment,
       null,

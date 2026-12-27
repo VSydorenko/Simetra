@@ -29,13 +29,16 @@ import { usePlace, useSections, type Section } from "../frame/hooks"
 import { FrameMenu, type SignOutResult } from "../frame/menu"
 import { testCatalog } from "../../data/store/testing/test-runtime"
 import {
+  HOURS,
   ICONS,
   MENU,
   OBJECTS_WITH_RIGHTS,
   ORG,
+  REPORT,
   TASK,
   framed,
   interfaceOf,
+  withUse,
 } from "./frame.support"
 import { harness } from "./support"
 
@@ -195,6 +198,38 @@ describe("the sections by the rights", () => {
     expect(o.menu()).toEqual([TASK, ORG])
     await act(() => o.events.accessLost())
     expect(o.menu()).toEqual([ORG])
+  })
+})
+
+const WITH_REPORT = {
+  report: true,
+  menu: {
+    Root: ["Work"],
+    Work: [{ object: task }, { type: "object" as const, object: REPORT.id }],
+  },
+}
+
+describe("a report in the menu", () => {
+  it("stands among the objects and is the place of its page", async () => {
+    const o = await framed({ ...WITH_REPORT, before: withUse })
+    expect(o.menu()).toEqual([TASK, HOURS])
+    await o.go("/hours")
+    const link = o.one(`[data-region="frame-menu"] [data-object="${HOURS}"]`)!
+    expect(link.getAttribute("href")).toBe("/hours")
+    expect(link.getAttribute("aria-current")).toBe("page")
+    expect(o.one(".simetra-frame-bar__place")!.textContent).toBe(
+      "Work title/Hours by task"
+    )
+  })
+
+  it("is not there without the right to use it", async () => {
+    const o = await framed(WITH_REPORT)
+    expect(o.menu()).toEqual([TASK])
+  })
+
+  it("is not there without a route", async () => {
+    const o = await framed({ ...WITH_REPORT, report: false, before: withUse })
+    expect(o.menu()).toEqual([TASK])
   })
 })
 
@@ -680,7 +715,7 @@ describe("the frame in parts", () => {
     const lines = (section: Section): unknown[] => [
       section.title,
       ...section.items.map((item) =>
-        item.type === "object"
+        item.type !== "subsystem"
           ? [item.title, item.to, item.href, item.current]
           : lines(item)
       ),

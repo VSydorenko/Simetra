@@ -4,6 +4,7 @@ import { Building2, ListChecks } from "lucide-react"
 import { createElement, useState, type ReactElement } from "react"
 import type {
   CatalogEntry,
+  CatalogEntryReport,
   CatalogSubsystem,
   ClientCatalog,
 } from "simetra/model"
@@ -20,7 +21,12 @@ import {
 } from "../../data/store/__tests__/core-support"
 import { AppFrame, type AppFrameProps } from "../frame/app-frame"
 import { defineFrame, type Frame } from "../frame/define"
-import { entityCardRoute, entityListRoute, entityNewRoute } from "../routes"
+import {
+  entityCardRoute,
+  entityListRoute,
+  entityNewRoute,
+  reportRoute,
+} from "../routes"
 import { formOf, harness, memoryRouter, route } from "./support"
 
 /*
@@ -47,6 +53,33 @@ export const OBJECTS_WITH_RIGHTS: CatalogEntry[] = [
   },
   { ...org, title: { en: "Companies" }, rights: catalogRights() },
 ]
+
+/** Звіт для меню: рахувати його тут нема кому, тож тіло порожнє. */
+export const REPORT: CatalogEntryReport = {
+  id: id(800),
+  name: "Hours",
+  kindLabel: "hours",
+  title: { en: "Hours by task" },
+  readHash: "a".repeat(64),
+  sources: [],
+  fields: [],
+  measures: [],
+  variants: [],
+}
+export const HOURS = "Report.Hours"
+
+/** Право формувати звіт, рядком знімка. */
+export const withUse = ({ fake }: ReturnType<typeof harness>) => {
+  const [row] = fake.rightsSnapshot.rights
+  fake.rightsSnapshot = {
+    ...fake.rightsSnapshot,
+    rights: [
+      ...fake.rightsSnapshot.rights,
+      { ...row!, object: REPORT.kindLabel, action: "use" },
+    ],
+  }
+  fake.rightsVersion = "3".repeat(64)
+}
 
 type Item = string | { object: CatalogEntry } | CatalogSubsystem["items"][0]
 
@@ -122,11 +155,14 @@ export async function framed(
     history?: RouterHistory
     /** Routes beside the ones of the frame. */
     more?: (root: AnyRoute) => unknown[]
+    /** The catalog has {@link REPORT}, and `/hours` is its route. */
+    report?: boolean
   } = {}
 ) {
   const made = harness({
     objects: options.objects ?? OBJECTS_WITH_RIGHTS,
     interface: interfaceOf(options.menu ?? MENU),
+    ...(options.report === true ? { reports: [REPORT] } : {}),
   })
   options.before?.(made)
   const { app, holder } = made
@@ -159,6 +195,9 @@ export async function framed(
         component: Counter,
         staticData: { simetraFrame: false },
       }),
+      ...(options.report === true
+        ? [route(root, "/hours", light(reportRoute(app.report("Hours"))))]
+        : []),
       ...(options.more?.(root) ?? []),
     ],
     frame: (page) =>

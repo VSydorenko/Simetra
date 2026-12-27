@@ -4,11 +4,16 @@ import {
   useRouterState,
   type AnyRouter,
 } from "@tanstack/react-router"
-import type { LucideIcon } from "lucide-react"
+import { ChartColumn, type LucideIcon } from "lucide-react"
 import { useLayoutEffect } from "react"
 import type { DataRuntime } from "simetra/data"
-import { useCanEach, useDataRuntime, type CanAnswer } from "simetra/data/react"
-import type { CatalogEntry } from "simetra/model"
+import {
+  useCanEach,
+  useDataRuntime,
+  type CanAnswer,
+  type CanTarget,
+} from "simetra/data/react"
+import type { CatalogEntry, CatalogEntryReport } from "simetra/model"
 import {
   useCardTitle,
   useNavigation,
@@ -17,21 +22,31 @@ import {
   type RecordTitle,
 } from "simetra/ui"
 import { findRoute } from "../navigation"
-import type { Frame, FrameObject, FrameSubsystem } from "./define"
+import type { Frame, FrameObject, FrameReport, FrameSubsystem } from "./define"
 
-/** An object of the menu that the user may open. */
-export interface SectionObject {
-  readonly type: "object"
+interface SectionLink {
   /** The logical name, `"<Kind>.<Name>"`. */
   readonly object: string
   readonly title: string
   readonly icon: LucideIcon
-  /** The path of the list route, for `Link` of the router. */
+  /** The path of the route, for `Link` of the router. */
   readonly to: string
-  /** The address of the list, for an element of your own. */
+  /** The address of the page, for an element of your own. */
   readonly href: string
+}
+
+/** An object of the menu that the user may open: the link leads to its list. */
+export interface SectionObject extends SectionLink {
+  readonly type: "object"
   /** `aria-current`: `"page"` on the list, `"true"` on a card or a new record of the object. */
   readonly current: "page" | "true" | undefined
+}
+
+/** A report of the menu that the user may form. */
+export interface SectionReport extends SectionLink {
+  readonly type: "report"
+  /** `aria-current`: `"page"` on the page of the report. */
+  readonly current: "page" | undefined
 }
 
 /** A section of the menu, or a subsystem nested in one. */
@@ -40,22 +55,29 @@ export interface Section {
   /** The name of the subsystem. */
   readonly name: string
   readonly title: string
-  readonly items: readonly (SectionObject | Section)[]
+  readonly items: readonly (SectionObject | SectionReport | Section)[]
 }
 
 const refOf = (entry: CatalogEntry) => `${entry.kind}.${entry.name}`
 
-const objectsOf = (subsystem: FrameSubsystem): FrameObject[] =>
+const reportName = ({ name }: CatalogEntryReport) => `Report.${name}`
+
+/** Пункти розділу разом із вкладеними; звіт стоїть поруч з об'єктами. */
+const linksOf = (subsystem: FrameSubsystem): (FrameObject | FrameReport)[] =>
   subsystem.items.flatMap((item) =>
-    item.type === "object" ? [item] : objectsOf(item)
+    item.type === "subsystem" ? linksOf(item) : [item]
   )
 
-type Page = "home" | "list" | "card" | "new"
+const nameOf = (item: FrameObject | FrameReport) =>
+  item.type === "report" ? reportName(item.report) : refOf(item.entry)
+
+type Page = "home" | "list" | "card" | "new" | "report"
 
 const PAGES = [
   ["simetraList", "list"],
   ["simetraCard", "card"],
   ["simetraNew", "new"],
+  ["simetraReport", "report"],
 ] as const
 
 /**
@@ -119,11 +141,12 @@ function visible(answer: CanAnswer, wasShown: boolean): boolean {
 }
 
 /**
- * The sections of the menu with the objects the user may read, in the order of
- * the metadata, for a menu of your own. An object without a list route is not
- * there, and neither is a section left without objects; without a data runtime
- * there are none. The right is asked in the scope of the nearest
- * `SelectedScopeProvider`: call the hook below it.
+ * The sections of the menu with the objects the user may read and the reports the
+ * user may form, in the order of the metadata, for a menu of your own. An object
+ * without a list route and a report without its route are not there, and neither
+ * is a section left without items; without a data runtime there are none. The
+ * right on an object is asked in the scope of the nearest
+ * `SelectedScopeProvider`: call the hook below it. A report covers every scope.
  */
 export function useSections(frame: Frame): readonly Section[] {
   const router = useRouter()
@@ -133,13 +156,22 @@ export function useSections(frame: Frame): readonly Section[] {
   const { page, object: here } = usePage()
 
   const paths = new Map<string, string>()
-  const targets: { object: string; scope: string | undefined }[] = []
-  for (const { entry } of frame.sections.flatMap(objectsOf)) {
-    const object = refOf(entry)
-    const route = findRoute(router, "simetraList", object)
+  const targets: CanTarget[] = []
+  for (const item of frame.sections.flatMap(linksOf)) {
+    const object = nameOf(item)
+    const isReport = item.type === "report"
+    const route = findRoute(
+      router,
+      isReport ? "simetraReport" : "simetraList",
+      object
+    )
     if (route === undefined || paths.has(object)) continue
     paths.set(object, route.fullPath)
-    targets.push({ object, scope: scopeOf(entry) })
+    targets.push(
+      isReport
+        ? { object, action: "use" }
+        : { object, scope: scopeOf(item.entry) }
+    )
   }
   const answers = useCanEach("read", targets)
   const shown = runtime && shownIn.get(runtime)
@@ -156,11 +188,25 @@ export function useSections(frame: Frame): readonly Section[] {
   if (runtime === undefined) return []
 
   const sectionOf = (one: FrameSubsystem): Section[] => {
-    const items = one.items.flatMap((item): (SectionObject | Section)[] => {
+    const items = one.items.flatMap((item): Section["items"] => {
       if (item.type === "subsystem") return sectionOf(item)
-      const object = refOf(item.entry)
+      const object = nameOf(item)
       if (!open.has(object)) return []
       const to = paths.get(object)!
+      if (item.type === "report") {
+        const { report } = item
+        return [
+          {
+            type: "report",
+            object,
+            title: title(`catalog.${object}`, report.title, report.name),
+            icon: ChartColumn,
+            to,
+            href: hrefOf(router, to),
+            current: here === object ? "page" : undefined,
+          },
+        ]
+      }
       return [
         {
           type: "object",
@@ -200,9 +246,10 @@ export const titleText = (title: RecordTitle | undefined) =>
 /** Where the user is or is going to, for a bar of your own. */
 export interface Place {
   /** The kind of the page; `undefined` — a page of the application itself. */
-  readonly page: "home" | "list" | "card" | "new" | undefined
-  /** The title of the section that holds the object, when one does. */
+  readonly page: "home" | "list" | "card" | "new" | "report" | undefined
+  /** The title of the section that holds the object or the report, when one does. */
   readonly section: string | undefined
+  /** The object of the page, or its report: that one has no list. */
   readonly object:
     | {
         readonly title: string
@@ -227,9 +274,12 @@ export function usePlace(frame: Frame): Place {
   const { title } = useTexts()
   const { page, object, key } = usePage()
   const section = frame.sections.find((one) =>
-    objectsOf(one).some(({ entry }) => refOf(entry) === object)
+    linksOf(one).some((item) => nameOf(item) === object)
   )
-  const entry = object === undefined ? undefined : frame.objects.get(object)
+  const entry =
+    object === undefined
+      ? undefined
+      : (frame.objects.get(object) ?? frame.reports.get(object))
   const to = object && findRoute(router, "simetraList", object)?.fullPath
   const record = titleText(useCardTitle(object, key))
   return {

@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react"
 import {
   catalogIndex,
   type CatalogEntry,
+  type CatalogEntryReport,
   type CatalogSubsystem,
   type ClientCatalog,
 } from "simetra/model"
@@ -30,11 +31,17 @@ export interface FrameObject {
   readonly icon: LucideIcon
 }
 
+/** A report of a section. */
+export interface FrameReport {
+  readonly type: "report"
+  readonly report: CatalogEntryReport
+}
+
 /** A section, or a subsystem nested in one. */
 export interface FrameSubsystem {
   readonly type: "subsystem"
   readonly subsystem: CatalogSubsystem
-  readonly items: readonly (FrameObject | FrameSubsystem)[]
+  readonly items: readonly (FrameObject | FrameReport | FrameSubsystem)[]
 }
 
 /** The menu of the application, made by {@link defineFrame} for the hooks and the parts. */
@@ -43,6 +50,8 @@ export interface Frame {
   readonly sections: readonly FrameSubsystem[]
   /** The objects of the catalog by the logical name, also those outside the menu. */
   readonly objects: ReadonlyMap<string, CatalogEntry>
+  /** The reports of the catalog by the logical name, also those outside the menu. */
+  readonly reports: ReadonlyMap<string, CatalogEntryReport>
   /** The icons of the objects by the logical name. */
   readonly icons: ReadonlyMap<string, LucideIcon>
 }
@@ -70,8 +79,10 @@ export function defineFrame<Names extends FrameNames>(
     subsystem,
     // Команда чекає розв'язувача команд, сторінка — свого маршруту
     // (модель інтерфейсу §5.6).
-    items: subsystem.items.flatMap((item): (FrameObject | FrameSubsystem)[] => {
+    items: subsystem.items.flatMap((item): FrameSubsystem["items"] => {
       if (item.type === "object") {
+        const report = catalog.reports?.find(({ id }) => id === item.object)
+        if (report !== undefined) return [{ type: "report", report }]
         const entry = byId.get(item.object)
         const icon = icons.get(item.object)
         return entry === undefined || icon === undefined
@@ -87,6 +98,9 @@ export function defineFrame<Names extends FrameNames>(
     application: catalog.application,
     sections: sectionsOf(subsystems, options.menu).map(nested),
     objects: byRef,
+    reports: new Map(
+      catalog.reports?.map((report) => [`Report.${report.name}`, report])
+    ),
     icons: new Map(
       [...byRef].flatMap(([name, { id }]) => {
         const icon = icons.get(id)

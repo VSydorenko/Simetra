@@ -41,6 +41,12 @@ describe("simetraApp", () => {
     ).toThrow(TypeError)
   })
 
+  it("throws TypeError for a report outside the catalog", () => {
+    expect(() => simetraApp(catalog).report("Nope")).toThrow(
+      "(shell.report-unknown)"
+    )
+  })
+
   it("gives the runtime factory and the provider the same catalog object", () => {
     const app = simetraApp(catalog)
     app
