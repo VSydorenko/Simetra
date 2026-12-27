@@ -1516,8 +1516,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `${p.kind} "${p.object}" has no event "${p.event}"`,
     uk: (p) => `У ${p.kind} "${p.object}" немає події "${p.event}"`,
     hint: {
-      en: "Only catalogs and documents have object events. Remove the entry from events.",
-      uk: "Події об'єкта мають лише довідники й документи. Приберіть запис з events.",
+      en: (p) =>
+        `Only these kinds have object events: ${p.supported}. Remove the entry from events.`,
+      uk: (p) =>
+        `Події об'єкта мають лише види: ${p.supported}. Приберіть запис з events.`,
     },
   },
   "events.when-changed": {

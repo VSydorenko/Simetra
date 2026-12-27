@@ -271,7 +271,9 @@ describe("filling in the catalogs", () => {
   it("SQL і kernelHash ті самі, хеш знімка інший", () => {
     const sqlOf = (model: CompiledModel) =>
       model.sqlUnits.map((u) => [u.identity, u.sql])
+    expect(sqlOf(plain).length).toBeGreaterThan(0)
     expect(sqlOf(declared)).toEqual(sqlOf(plain))
+    expect(declared.physical).toEqual(plain.physical)
     const base = buildRuntimeCatalog(plain)
     expect(runtime.objects.map((o) => o.kernelHash)).toEqual(
       base.objects.map((o) => o.kernelHash)

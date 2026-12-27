@@ -198,9 +198,15 @@ export type FillingContext = Pick<
 
 /**
  * The full candidate `filling` gets: the defaults or the stored row under the
- * working values of the caller, with every row of every tabular section.
+ * working values of the caller, with every row of every tabular section. An
+ * erased value is `null`, also on a required attribute.
  */
-export type FillDraft<E> = Pick<Draft<E>, "values" | "tabularSections">
+export interface FillDraft<E> {
+  /** Attributes only: a tabular section goes to `tabularSections`. */
+  values?: { [K in keyof EntityHeader<E>]?: EntityHeader<E>[K] | null }
+  /** Whole section arrays. */
+  tabularSections?: Record<string, Record<string, unknown>[]>
+}
 
 /**
  * What `filling` returns: the changes, in the shape of a draft. An absent key

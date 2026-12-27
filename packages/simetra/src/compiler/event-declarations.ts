@@ -51,6 +51,10 @@ export function checkObjectEvents(
           diagnostic("events.not-supported", object.file, `${pointer}/event`, {
             ...params,
             event,
+            supported: Object.values(KIND_REGISTRY)
+              .filter((def) => (def.events?.length ?? 0) > 0)
+              .map((def) => def.kind)
+              .join(", "),
           })
         )
         return
