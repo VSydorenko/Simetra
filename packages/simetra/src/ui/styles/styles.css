@@ -1830,6 +1830,11 @@
     max-width: var(--spacing-report-variant);
   }
 
+  /* Стоїть поруч із кнопкою: одна висота */
+  .simetra-report__variant > .simetra-select {
+    height: var(--spacing-control-md);
+  }
+
   .simetra-report__main {
     display: flex;
     flex: 1 1 0;
@@ -1936,6 +1941,8 @@
     }
 
     .simetra-report[data-quick="panel"] .simetra-report__quick {
+      /* Прихований текст полів стоїть абсолютно: без цього ширшав би документ */
+      position: relative;
       display: flex;
       flex-direction: column;
       gap: calc(var(--spacing) * 4);
@@ -1944,18 +1951,24 @@
       padding: calc(var(--spacing) * 3.5) calc(var(--spacing) * 4);
       border: solid var(--color-line);
       border-width: 1px 0 0 1px;
-      overflow: auto;
+      overflow: hidden auto;
     }
 
     /* Дати — завжди під назвою: поруч короткі вміщались би, а довгі ні */
-    .simetra-report[data-quick="panel"] .simetra-period {
+    .simetra-report[data-quick="panel"]
+      :is(.simetra-period, .simetra-period__dates) {
       flex-flow: column nowrap;
       align-items: stretch;
-      gap: var(--spacing);
     }
 
-    .simetra-report[data-quick="panel"] .simetra-period .simetra-select {
+    .simetra-report[data-quick="panel"]
+      :is(.simetra-date, .simetra-date__box, .simetra-select) {
       width: 100%;
+    }
+
+    .simetra-report[data-quick="panel"] .simetra-period__resolved {
+      margin-top: calc(var(--spacing) * -2);
+      line-height: var(--leading-text);
     }
 
     .simetra-report[data-quick="panel"] .simetra-report__variants {
@@ -2343,7 +2356,8 @@
 
   .simetra-sheet__levels {
     gap: calc(var(--spacing) * 0.5);
-    padding: calc(var(--spacing) * 1.25) 1px;
+    padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 1.5)
+      calc(var(--spacing) * 1.25) 1px;
   }
 
   .simetra-sheet__levels > button {

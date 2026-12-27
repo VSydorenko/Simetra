@@ -1,0 +1,175 @@
+// Звіт у браузері: від меню до чисел і назад (спека звітів §5.6). Пояс проєкту —
+// Київ, а сервер і браузер живуть в інших: дні періоду мають бути київські.
+// Стани, відмови й розкладку аркуша доводять unit-тести й `report-sheet.spec.ts`.
+import { randomUUID } from "node:crypto"
+import type { Page } from "@playwright/test"
+import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
+import { contextWithCookie, menuLink } from "./browser"
+import { expect, test, type App } from "./fixtures"
+
+test.use({ moment: true })
+
+const ROLE = "WarehouseKeeper"
+const change = (app: App, step: typeof grantRole) =>
+  step(
+    app.runtimeAdmin.runtime,
+    app.runtimeAdmin.claims.sub,
+    app.users.b.id,
+    ROLE
+  )
+
+/** Довідник і проведена накладна від адміністратора. */
+async function seedSales(app: App) {
+  const { runtime, claims } = app.runtimeAdmin
+  const make = async (name: string, values: Record<string, unknown>) => {
+    const id = randomUUID()
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Catalog", name },
+      ...{ id, values },
+    })
+    return id
+  }
+  const bolt = await make("Product", { description: "Болт" })
+  const nut = await make("Product", { description: "Гайка" })
+  const client = await make("Client", {
+    description: "ТОВ «Гранд-Буд»",
+    owner: app.users.b.id,
+  })
+  const post = async (
+    name: string,
+    values: Record<string, unknown>,
+    lines: readonly (readonly [string, string])[]
+  ) => {
+    const id = randomUUID()
+    const object = { kind: "Document", name } as const
+    await runtime.run(claims, [
+      {
+        ...{ action: "create", object, id, values },
+        tabularSections: {
+          lines: lines.map(([product, quantity]) => ({
+            ...{ ref: randomUUID(), product, quantity },
+          })),
+        },
+      },
+      { action: "post", object, id },
+    ])
+  }
+  await post("GoodsReceipt", { date: "2025-01-10T09:00:00Z" }, [
+    [bolt, "100"],
+    [nut, "100"],
+  ])
+  // Перша година березня в Києві — ще лютий за Гринвічем
+  await post("GoodsIssue", { date: "2025-02-28T22:30:00Z", client }, [
+    [bolt, "7"],
+    [nut, "5"],
+  ])
+}
+
+test.beforeAll(async ({ app }) => {
+  await change(app, grantRole)
+  await seedSales(app)
+})
+
+/** Рядки аркуша: клітинки через «|». */
+const lines = (page: Page) =>
+  page
+    .locator("[data-row-key]")
+    .evaluateAll((rows) =>
+      rows.map((row) =>
+        [...row.querySelectorAll("[data-place]")]
+          .map((cell) => cell.textContent)
+          .join("|")
+      )
+    )
+const SALES = [
+  "ТОВ «Гранд-Буд»|12,000",
+  "Болт|7,000",
+  "Гайка|5,000",
+  "Разом|12,000",
+]
+
+async function choosePeriod(page: Page, from: string, to: string) {
+  await page.getByRole("combobox", { name: "Період" }).click()
+  await page.getByRole("option", { name: "Дати" }).click()
+  await page.getByRole("textbox", { name: "Від" }).fill(from)
+  await page.getByRole("textbox", { name: "До" }).fill(to)
+}
+const form = (page: Page) => page.locator('header [data-action="form"]').click()
+
+for (const width of [1280, 390])
+  test(`from the menu to the numbers, to a product and back (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    try {
+      const page = await context.newPage()
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/`)
+      await page.waitForSelector("html[data-hydrated]")
+      if (width < 760)
+        await page.getByRole("button", { name: "Меню", exact: true }).click()
+      await menuLink(page, "Продажі").click()
+      await expect(page).toHaveURL(`${app.origin}/reports/sales`)
+      await expect(page).toHaveTitle("Продажі — Застосунок із шаблону")
+      await expect(page.getByText("Звіт ще не сформовано")).toBeVisible()
+
+      await choosePeriod(page, "01.03.2025", "31.03.2025")
+      await form(page)
+      await expect.poll(() => lines(page)).toEqual(SALES)
+      await expect(page.locator(".simetra-sheet__about")).toContainText(
+        "01.03.2025 – 31.03.2025"
+      )
+      // Гортається аркуш, а сторінка — ні
+      expect(
+        await page.evaluate(() => [
+          document.documentElement.scrollWidth - innerWidth,
+          document.documentElement.scrollHeight - innerHeight,
+        ])
+      ).toEqual([0, 0])
+
+      await page.getByRole("button", { name: "Згорнути" }).click()
+      expect(await lines(page)).toEqual([SALES[0], SALES[3]])
+      await page.getByRole("button", { name: "Розгорнути" }).click()
+      await page
+        .locator("[data-place]")
+        .getByRole("button", { name: "Болт", exact: true })
+        .click()
+      await expect(page).toHaveURL(/\/products\/[0-9a-f-]{36}/)
+      await page.goBack()
+      await expect(page).toHaveURL(`${app.origin}/reports/sales`)
+      expect(await lines(page)).toEqual(SALES)
+
+      // Лютий у Києві цієї накладної не має
+      await choosePeriod(page, "01.02.2025", "28.02.2025")
+      await form(page)
+      await expect(page.getByText("Рухів немає")).toBeVisible()
+      expect(await lines(page)).toEqual([])
+    } finally {
+      await context.close()
+    }
+  })
+
+test("a role taken away: the numbers go, and the refusal names the report", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.goto(`${app.origin}/reports/sales`)
+    await page.waitForSelector("html[data-hydrated]")
+    await choosePeriod(page, "01.03.2025", "31.03.2025")
+    await form(page)
+    await expect.poll(() => lines(page)).toEqual(SALES)
+    await change(app, revokeRole)
+    await form(page)
+    await expect(page.getByRole("alert")).toContainText(
+      "Немає права сформувати цей звіт"
+    )
+    expect(await lines(page)).toEqual([])
+  } finally {
+    await context.close()
+  }
+})
