@@ -179,17 +179,8 @@ import {
   type TransitionVerdict,
 } from "./promotion"
 import { kindLabelReuse, readLabelHolders } from "./kind-labels"
-import {
-  countRegisterCheck,
-  registerRefusal,
-  type RegisterCheck,
-  withRegisterChecks,
-} from "./register-keys"
-import {
-  BACKFILL_SETTINGS,
-  readSessionSearchPath,
-  withLocalSettings,
-} from "./settings"
+import { registerRefusals, withRegisterChecks } from "./register-keys"
+import { readSessionSearchPath } from "./settings"
 import { currentDatabaseLocaleRefusal } from "./postgres-cluster"
 import { readServerFacts, serverVersionRefusal } from "./server"
 import {
@@ -552,8 +543,6 @@ async function backfillChecks(p: {
   folders: readonly FolderContract[]
   registers: readonly RegisterKeyContract[]
   names: TargetNames
-  /** `columnKey` колонок, які пишуть кроки даних промоції. */
-  dataColumns?: ReadonlySet<string>
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
@@ -565,8 +554,6 @@ async function backfillChecks(p: {
       live: p.live,
       desired: p.desired,
       names: p.names,
-      written: (t, column) =>
-        p.dataColumns?.has(columnKey(t.schema, t.name, column)) === true,
     }
   )
   const registers = await registerRefusals(p.reader, p.target, countable)
@@ -602,41 +589,6 @@ async function backfillChecks(p: {
       liveName: p.names.table,
     }),
   }
-}
-
-/**
- * Рядки цілі, на яких упало б обмеження ключа запису регістра, — відмови плану.
- * Без таких кроків ціль не читається.
- */
-async function registerRefusals(
-  reader: ApplyDatabase,
-  target: DbConnection,
-  checks: readonly RegisterCheck[]
-): Promise<EngineDiagnostic[]> {
-  if (checks.length === 0) return []
-  return reader.transaction(target, "rollback", async (tx) => {
-    let current: RegisterCheck | undefined
-    try {
-      return await withLocalSettings(tx, BACKFILL_SETTINGS, async () => {
-        const refusals: EngineDiagnostic[] = []
-        for (const check of checks) {
-          current = check
-          const rows = await countRegisterCheck(tx, check)
-          if (rows > 0) refusals.push(registerRefusal(check, rows))
-        }
-        return refusals
-      })
-    } catch (error) {
-      if (!(error instanceof ApplyDbError) || current === undefined) throw error
-      return [
-        applyDiagnostic("plan.register-count-failed", "error", {
-          table: current.target.table,
-          sqlstate: error.sqlstate ?? "unknown",
-          error: error.message,
-        }),
-      ]
-    }
-  })
 }
 
 /** Генератори, чиї тригери стоять і на таблицях провайдера. */
@@ -1855,13 +1807,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     column: (t, column) =>
       columnsOld.get(JSON.stringify([t.schema, t.name, column])) ?? column,
   }
-  const dataColumns = new Set(
-    data.tables.flatMap((t) =>
-      t.columns.map((col) =>
-        columnKey(t.after.schema, t.after.table, col.column)
-      )
-    )
-  )
   const backfills = (
     actions: readonly EngineAction[],
     source: CatalogModel
@@ -1880,7 +1825,13 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         registers: registerKeyContracts(c.model),
         promotion: {
           tables: new Set(newTables.map((t) => tableKey(t.schema, t.name))),
-          dataColumns,
+          dataColumns: new Set(
+            data.tables.flatMap((t) =>
+              t.columns.map((col) =>
+                columnKey(t.after.schema, t.after.table, col.column)
+              )
+            )
+          ),
         },
       },
       names,
@@ -1928,6 +1879,46 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   ]
   if (locked.length > 0) return refused([...withClone, ...locked])
   const { model: cloneModel } = analysis
+  // Класи видалень і нереалізовані перейменування — копія після наміру
+  // проти бажаної тіні (спека промоції §7.2, §8). Раніше за
+  // лічбу рядків: її відмова радить правити дані, а це марно, коли самої
+  // промоції план не підтримує
+  const removals = classifyRemovals({
+    record,
+    intent: analysis.intent,
+    clone: cloneModel,
+    desired: target.extracted.model,
+    parse,
+    applied: c.appliedTables,
+  })
+  // Клас `platform` — лише за наявного механізму-заміни
+  // (спека промоції §8, §9.2): колонки `Ref` на перерахування — з бажаної моделі через реєстр
+  const unclassified = [
+    ...unrealizedRenames(analysis.steps, analysis.intent, record),
+    ...unclassifiedRemovals(removals),
+    ...platformReplacements({
+      record,
+      cloneEquivalence: analysis.equivalence,
+      shadowEquivalence: target.equivalence,
+      desired: target.extracted.model,
+      // Прийняті гранти й політики — з копії після наміру (спека промоції
+      // §8): у ній таблиці вже в нових іменах, як у тіні
+      clone: cloneModel,
+      valueElementColumns: valueElementColumns(c.model),
+      physical: c.model.physical,
+      attributeCase: c.model.project.naming.attributeCase,
+      parse,
+    }),
+    // Клас `property` — лише за еквівалентного відтворення в тіні
+    // (спека промоції §8): запис, метадані після `promote` чи ручна правка класу не доводять
+    ...propertyReproductions({
+      record,
+      cloneEquivalence: analysis.equivalence,
+      shadowEquivalence: target.equivalence,
+      parse,
+    }),
+  ]
+  if (unclassified.length > 0) return refused([...withClone, ...unclassified])
   const checked = await backfillChecks({
     reader: dbs.reader,
     target: o.target,
@@ -1938,7 +1929,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     folders: c.model.folders,
     registers: registerKeyContracts(c.model),
     names,
-    dataColumns,
   })
   if (!checked.ok) return refused([...withClone, ...checked.diagnostics])
   const planSteps = checked.steps
@@ -1965,44 +1955,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     facts ?? { triggers: new Map() }
   )
 
-  // Класи видалень і нереалізовані перейменування — копія після наміру
-  // проти бажаної тіні (спека промоції §7.2, §8)
-  const removals = classifyRemovals({
-    record,
-    intent: analysis.intent,
-    clone: cloneModel,
-    desired: target.extracted.model,
-    parse,
-    applied: c.appliedTables,
-  })
-  // Клас `platform` — лише за наявного механізму-заміни
-  // (спека промоції §8, §9.2): колонки `Ref` на перерахування — з бажаної моделі через реєстр
-  const unclassified = [
-    ...unrealizedRenames(planSteps, analysis.intent, record),
-    ...unclassifiedRemovals(removals),
-    ...platformReplacements({
-      record,
-      cloneEquivalence: analysis.equivalence,
-      shadowEquivalence: target.equivalence,
-      desired: target.extracted.model,
-      // Прийняті гранти й політики — з копії після наміру (спека промоції
-      // §8): у ній таблиці вже в нових іменах, як у тіні
-      clone: cloneModel,
-      valueElementColumns: valueElementColumns(c.model),
-      physical: c.model.physical,
-      attributeCase: c.model.project.naming.attributeCase,
-      parse,
-    }),
-    // Клас `property` — лише за еквівалентного відтворення в тіні
-    // (спека промоції §8): запис, метадані після `promote` чи ручна правка класу не доводять
-    ...propertyReproductions({
-      record,
-      cloneEquivalence: analysis.equivalence,
-      shadowEquivalence: target.equivalence,
-      parse,
-    }),
-  ]
-  if (unclassified.length > 0) return refused([...withClone, ...unclassified])
   // Заміна `UPDATE OF` підпискою з `whenChanged` звужує тригер до справжньої
   // зміни значення (спека промоції §8): план можливий, але автор має це
   // побачити

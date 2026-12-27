@@ -1,10 +1,11 @@
 import type { RegisterKeyContract } from "simetra/compiler"
 import { quoteIdent, type CatalogModel } from "simetra/model"
-import type { EngineDiagnostic } from "../engine"
+import type { DbConnection, EngineDiagnostic } from "../engine"
 import { createdByPlan } from "./carrier-backfill"
 import { applyDiagnostic } from "./diagnostic"
-import type { ApplyTransaction } from "./port"
-import type { PlanStep } from "./steps"
+import { ApplyDbError, type ApplyDatabase, type ApplyTransaction } from "./port"
+import { BACKFILL_SETTINGS, withLocalSettings } from "./settings"
+import type { BackfillFacts, PlanStep } from "./steps"
 import { tableKey } from "./table-key"
 
 /**
@@ -75,7 +76,7 @@ export async function countRegisterCheck(
   return Number(row.n)
 }
 
-/** Ціль плану: що в ній є до кроків, під якими іменами й що запишуть кроки даних. */
+/** Ціль плану: що в ній є до кроків і під якими іменами. */
 export interface RegisterTarget {
   live: CatalogModel
   desired: CatalogModel
@@ -83,8 +84,6 @@ export interface RegisterTarget {
     table: (t: Table) => Table
     column: (t: Table, column: string) => string
   }
-  /** Колонку заповнює крок даних промоції: на плані її значень ще немає. */
-  written: (t: Table, column: string) => boolean
 }
 
 /**
@@ -101,11 +100,12 @@ export function withRegisterChecks(
     (r) => !created.tables.has(tableKey(r.table.schema, r.table.name))
   )
   const countable: RegisterCheck[] = []
+  const fills = steps.flatMap((step) => step.backfill ?? [])
   const guarded = steps.map((step) => {
     const checks = existing
       .flatMap((r) => checksOf(step, r))
       .map((check) => {
-        const live = onLiveTable(check.check, check.on, p)
+        const live = onLiveTable(check.check, check.on, p, fills)
         const target = {
           table: relation(p.names.table(check.check.table)),
           ...(live === undefined ? {} : { show: registerRowsSql(live) }),
@@ -159,15 +159,17 @@ function checksOf(step: PlanStep, r: RegisterKeyContract): StepCheck[] {
 
 /**
  * Перевірка, яку план може порахувати на цілі до кроків. Решту рахує лише
- * раннер, перед самим обмеженням: значення, які запише крок даних промоції чи
- * default нової колонки (він буває різним у кожного рядка), і період, що
- * змінює тип. Нову колонку без default ключ не враховує: вона порожня в усіх
- * рядків.
+ * раннер, перед самим обмеженням: default, який дістане нова чи порожня
+ * колонка (він буває різним у кожного рядка), і період, що змінює тип. Нову колонку без default ключ не
+ * враховує: вона порожня в усіх рядків. Кроків даних промоції тут не буває:
+ * вони адресують рядки одноколонковим первинним ключем, а прийняту таблицю з
+ * таким ключем план у регістр відомостей не пускає.
  */
 function onLiveTable(
   check: Check,
   on: StepCheck["on"],
-  p: RegisterTarget
+  p: RegisterTarget,
+  fills: readonly Pick<BackfillFacts, "table" | "column">[]
 ): Check | undefined {
   const find = (model: CatalogModel, t: Table) =>
     model.tables.find((x) => x.schema === t.schema && x.name === t.name)
@@ -182,13 +184,18 @@ function onLiveTable(
       name: before,
       live: live.columns.find((c) => c.name === before),
       desired: desired.columns.find((c) => c.name === name),
-      written: p.written(check.table, name),
+      filled: fills.some(
+        (f) =>
+          f.column === name &&
+          f.table.schema === check.table.schema &&
+          f.table.name === check.table.name
+      ),
     }
   })
   if (
     read.some(
       (c) =>
-        c.written || (c.live === undefined && c.desired?.default !== undefined)
+        c.filled || (c.live === undefined && c.desired?.default !== undefined)
     )
   )
     return undefined
@@ -228,6 +235,41 @@ export const registerRefusal = (
     "error",
     registerCheckParams(check, rows)
   )
+
+/**
+ * Рядки цілі, на яких упало б обмеження ключа запису регістра, — відмови плану.
+ * Без таких кроків ціль не читається.
+ */
+export async function registerRefusals(
+  reader: ApplyDatabase,
+  target: DbConnection,
+  checks: readonly RegisterCheck[]
+): Promise<EngineDiagnostic[]> {
+  if (checks.length === 0) return []
+  return reader.transaction(target, "rollback", async (tx) => {
+    let current: RegisterCheck | undefined
+    try {
+      return await withLocalSettings(tx, BACKFILL_SETTINGS, async () => {
+        const refusals: EngineDiagnostic[] = []
+        for (const check of checks) {
+          current = check
+          const rows = await countRegisterCheck(tx, check)
+          if (rows > 0) refusals.push(registerRefusal(check, rows))
+        }
+        return refusals
+      })
+    } catch (error) {
+      if (!(error instanceof ApplyDbError) || current === undefined) throw error
+      return [
+        applyDiagnostic("plan.register-count-failed", "error", {
+          table: current.target.table,
+          sqlstate: error.sqlstate ?? "unknown",
+          error: error.message,
+        }),
+      ]
+    }
+  })
+}
 
 /** Чи колонка — період регістра, якого до плану не було. */
 export const addsRegisterPeriod = (

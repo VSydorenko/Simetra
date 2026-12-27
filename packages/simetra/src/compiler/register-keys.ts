@@ -1,6 +1,7 @@
 import type { CompiledModel } from "./compile"
 import type { QualifiedName } from "./contracts"
 import { periodCheckExpression } from "./record-period"
+import { singletonColumn } from "simetra/model"
 
 /**
  * What keeps the records of an information register apart, by the names stage 3
@@ -11,7 +12,10 @@ export interface RegisterKeyContract {
   table: QualifiedName
   /** Records are written by posting, not by a command. */
   subordinate: boolean
-  /** Absent for a register without a scope, dimensions and a period. */
+  /**
+   * `columns` is empty for a register without a scope, dimensions and a period:
+   * it keeps one record, by the key of its singleton column.
+   */
   key?: { constraint: string; columns: string[] }
   period?: {
     column: string
@@ -42,10 +46,18 @@ export function registerKeyContracts(
     )
     if (object === undefined || table === undefined)
       throw new Error(`internal: register ${registerId} has no table`)
-    const same = (columns: readonly string[]) =>
-      columns.length === recordKey.length &&
-      columns.every((c, i) => c === recordKey[i])
-    const unique = table.uniques.find((u) => same(u.columns))
+    // Без вимірів і періоду ключ незалежного регістра — первинний: колонка
+    // скоупу або одинак.
+    const placed =
+      recordKey.length === 0 ? [singletonColumn().physicalName] : recordKey
+    const unique = [
+      ...table.uniques,
+      ...(table.primaryKey === undefined ? [] : [table.primaryKey]),
+    ].find(
+      (u) =>
+        u.columns.length === placed.length &&
+        u.columns.every((c, i) => c === placed[i])
+    )
     const { timezone } = model.project
     const data = object.data as { periodicity?: string; writeMode?: string }
     const period = recordKey.flatMap((column) => {
@@ -70,7 +82,7 @@ export function registerKeyContracts(
         registerId,
         table: movements,
         subordinate: data.writeMode === "RecorderSubordinate",
-        ...(unique === undefined || recordKey.length === 0
+        ...(unique === undefined
           ? {}
           : { key: { constraint: unique.name, columns: recordKey } }),
         ...(period === undefined ? {} : { period }),

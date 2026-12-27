@@ -1219,7 +1219,8 @@ function recordKeysOf(
   )
   const recordKeys = registerKeyContracts(model).flatMap(
     ({ registerId, subordinate, table: at, key }) => {
-      if (!subordinate || key === undefined || !written.has(registerId))
+      // Ключ без полів назвати нічим: такий регістр тримає один запис
+      if (!subordinate || !key?.columns.length || !written.has(registerId))
         return []
       const register = must(
         model.objects.find((o) => o.id === registerId),
