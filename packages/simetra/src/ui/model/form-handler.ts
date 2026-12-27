@@ -65,7 +65,11 @@ export interface HandlerRunner {
   rebase(host: HandlerHost): void
   /** The moment an attempt leaves, for {@link written}. */
   mark(): number
-  /** The attempt succeeded: the server has counted what was completed before it. */
+  /**
+   * The attempt succeeded. While the code is still loading, what was completed
+   * before the attempt is dropped: the server has counted it. With the code
+   * there it only waits for the lines and runs over them.
+   */
   written(mark: number): void
   /** The draft is gone. */
   clear(): void
@@ -510,6 +514,9 @@ export function handlerRunner(ports: {
     },
     mark: () => last,
     written(mark) {
+      // Код є, а рядків ще не перечитано: без виклику залежне значення лишилось
+      // би старим у вже збереженому записі, і людина цього не побачила б.
+      if (handler() !== undefined) return
       queue = queue.filter(({ at }) => at > mark)
     },
     clear() {

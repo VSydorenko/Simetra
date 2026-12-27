@@ -973,6 +973,30 @@ describe("рядків ТЧ ще не прочитано", () => {
     expect(o.column("amount")).toEqual(["7", "7"])
   })
 
+  it.each([
+    ["залежне застаріло — незбережена зміна", "k1", null, true],
+    ["залежне вже правильне — правок немає", null, null, false],
+  ])(
+    "друге збереження до перечитування події не губить: %s",
+    async (_, contract, shown, canSave) => {
+      const o = opened(contractOfClient)
+      o.enter(field("title", "a"), true)
+      o.form.save()
+      o.enter(field("client", "c2"), true)
+      await o.writer.attempts[0]!.succeed(2)
+      expect(o.form.save()).toBe(true)
+      expect(o.writer.attempts[1]!.values).toEqual({ client: "c2" })
+      await o.writer.attempts[1]!.succeed(3)
+      expect(o.calls).toHaveLength(1)
+      o.reader.show(
+        card(3, { values: { title: "a", client: "c2", contract } as never })
+      )
+      expect(o.calls.slice(1)).toEqual([{ type: "field", field: "client" }])
+      expect(o.values()).toMatchObject({ client: "c2", contract: shown })
+      expect(o.form.getState().canSave).toBe(canSave)
+    }
+  )
+
   it("запису відмовлено: правка, що чекала його, обробника дістає", async () => {
     const o = opened(byDiscount)
     o.enter(field("title", "a"), true)
