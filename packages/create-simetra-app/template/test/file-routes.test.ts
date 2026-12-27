@@ -1388,7 +1388,7 @@ describe("routes and the data handler share the wire error (Ф1)", () => {
       () =>
         new CommandFailure({
           code: "command.rejected",
-          ...{ message: SECRET_NAME },
+          message: SECRET_NAME as never,
         }),
       { code: "command.internal" },
     ],
