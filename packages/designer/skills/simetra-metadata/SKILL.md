@@ -329,7 +329,7 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
 
 Whether a screen offers an action — `useCan` and its answers (`allowed`, `denied`, `awaiting-snapshot`,
 `server-decides`): `references/people-and-rights.md` § "Rights in the client: `useCan`".
-Your own form instead of the standard card, with lines: `references/own-form.md`.
+Your own form instead of the standard card, with lines: `references/own-form.md`. Totals of an accumulation register for a period (`Report`): `references/reports.md`.
 
 ```json simetra:add
 {

@@ -1,0 +1,193 @@
+import { beforeAll, describe, expect, it, vi } from "vitest"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
+import {
+  CommandFailure,
+  LIMIT_REASONS,
+  type RuntimeCatalog,
+} from "simetra/model"
+import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
+import type {
+  AgentReportDescription,
+  AgentToolError,
+  AgentToolSuccess,
+} from "../agent"
+import { createAgentToolCatalog } from "../agent-catalog"
+import { prepareReport } from "../report"
+import type { CommandRuntime } from "../runtime"
+import { session } from "./harness"
+
+/**
+ * Звіти в каталозі інструментів агента (спека звітів §5.4 «Агент»): перелік,
+ * опис і виклик. Права й числа — у DB-тесті designer `report-numbers`.
+ */
+
+let catalog: RuntimeCatalog
+beforeAll(async () => {
+  catalog = buildRuntimeCatalog((await compile(kitchenSink())).model!)
+})
+
+const FLOW = { kind: "Report", name: "StockFlow" }
+const VALUE = { applied: {}, columns: [], rows: [] }
+
+function agent(
+  report: CommandRuntime["report"] = () => Promise.resolve(VALUE as never),
+  maxResultChars?: number
+) {
+  const spy = vi.fn(report)
+  const tools = createAgentToolCatalog({
+    runtime: { catalog, report: spy } as unknown as CommandRuntime,
+    ...(maxResultChars === undefined ? {} : { maxResultChars }),
+  })
+  return {
+    spy,
+    call: (name: string, input: unknown) => tools.call(session, name, input),
+  }
+}
+const done = async (result: Promise<unknown>) => {
+  const r = (await result) as AgentToolSuccess
+  if (r.state !== "done") throw new Error(JSON.stringify(r))
+  return r.data
+}
+const refused = async (result: Promise<unknown>) => {
+  const r = (await result) as AgentToolError
+  if (r.code === undefined) throw new Error("expected an error")
+  return r
+}
+const describeFlow = async () =>
+  (await done(
+    agent().call("describe", { report: FLOW })
+  )) as AgentReportDescription
+
+it("an agent that knows no names finds a report and forms its variant as described", async () => {
+  const { spy, call } = agent()
+  const { reports } = (await done(call("describe", {}))) as {
+    reports: { report: typeof FLOW }[]
+  }
+  expect(reports.map(({ report }) => report)).toEqual([FLOW])
+  const { variants } = (await done(
+    call("describe", { report: reports[0]!.report })
+  )) as AgentReportDescription
+  const { settings } = variants[0]!
+  expect(await done(call("report", { report: FLOW, settings }))).toEqual(VALUE)
+  const request = { report: catalog.reports![0]!.id, settings }
+  expect(spy).toHaveBeenCalledExactlyOnceWith(session, request)
+  // Опис дає рівно ті налаштування, що й виклик за `id` варіанта.
+  const resolved = prepareReport(catalog, "user", request)
+  expect(resolved).toEqual(
+    prepareReport(catalog, "user", {
+      report: request.report,
+      variant: settings.variant,
+    })
+  )
+  expect(resolved).not.toHaveProperty("error")
+})
+
+it("describes by logical names and ids, without columns and labels of the database", async () => {
+  const described = await describeFlow()
+  const [report] = catalog.reports!
+  const idOf = (list: readonly { id: string; name: string }[], name: string) =>
+    list.find((e) => e.name === name)!.id
+  expect(Object.keys(described).sort()).toEqual(
+    [
+      "report",
+      "registers",
+      "fields",
+      "measures",
+      "variants",
+      ...(report!.title === undefined ? [] : ["title"]),
+      ...(report!.description === undefined ? [] : ["description"]),
+    ].sort()
+  )
+  expect(described.registers).toEqual([
+    { kind: "AccumulationRegister", name: "Stock" },
+  ])
+  const field = described.fields.find(({ name }) => name === "item")!
+  expect(field).toMatchObject({
+    id: idOf(report!.fields, "item"),
+    type: "Ref",
+    ref: { kind: "Catalog", name: "Item" },
+  })
+  const measure = (name: string) =>
+    described.measures.find((m) => m.name === name)!
+  expect(measure("closing")).toMatchObject({
+    id: idOf(report!.measures, "closing"),
+    resource: "qty",
+    value: "closing",
+    onlyBy: [field.id],
+  })
+  expect([...measure("growth").computedFrom!].sort()).toEqual(
+    [measure("closing").id, measure("opening").id].sort()
+  )
+  const text = JSON.stringify(described)
+  for (const inner of ["item_id", "qty_closing", "readHash", "kindLabel"])
+    expect(text).not.toContain(inner)
+})
+
+it("a report stands after the registers in the paged list", async () => {
+  const offset = catalog.objects.length + catalog.registers!.length
+  expect(await done(agent().call("describe", { offset }))).toMatchObject({
+    objects: [],
+    registers: [],
+    reports: [{ report: FLOW }],
+  })
+})
+
+describe("refusals", () => {
+  it("an unknown report, by describe and by report, without a call of the runtime", async () => {
+    const { spy, call } = agent()
+    const report = { ...FLOW, name: "Ghost" }
+    const { settings } = (await describeFlow()).variants[0]!
+    for (const result of [
+      call("describe", { report }),
+      call("report", { report, settings }),
+    ])
+      expect(await refused(result)).toMatchObject({
+        code: "catalog.unknown-object",
+        outcome: "fix_input",
+        hint: expect.stringContaining("`report`"),
+      })
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it("two names in one describe", async () => {
+    expect(
+      await refused(agent().call("describe", { object: FLOW, report: FLOW }))
+    ).toMatchObject({ code: "catalog.invalid-input", path: "report" })
+  })
+
+  it("a report over the size of an answer is refused whole", async () => {
+    const { call } = agent(
+      () => Promise.resolve({ ...VALUE, rows: Array(100).fill({}) } as never),
+      200
+    )
+    const { settings } = (await describeFlow()).variants[0]!
+    const r = await refused(call("report", { report: FLOW, settings }))
+    expect(r).toMatchObject({
+      code: "catalog.result-too-large",
+      outcome: "fix_input",
+      hint: expect.stringContaining("shorter period"),
+    })
+    expect(r).not.toHaveProperty("fate")
+  })
+
+  it("a refusal of the runtime keeps its error and says how to narrow", async () => {
+    const error = {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.tooManyGroups,
+      path: "settings.rows",
+      pathKind: "structural",
+      object: FLOW,
+    } as const
+    const { call } = agent(() =>
+      Promise.reject(new CommandFailure(error as never))
+    )
+    const { settings } = (await describeFlow()).variants[0]!
+    expect(
+      await refused(call("report", { report: FLOW, settings }))
+    ).toMatchObject({
+      code: "command.invalid",
+      error,
+      hint: expect.stringContaining("never cut"),
+    })
+  })
+})

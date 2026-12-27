@@ -164,6 +164,7 @@ describe("the agent does not see an object closed to act", () => {
     createAgentCore({
       runtime: {
         catalog,
+        report: () => Promise.reject(new Error("no report is expected")),
         run: async (_, input) => {
           calls.push(input)
           return { operations: [], changes: [], epoch: "0" }

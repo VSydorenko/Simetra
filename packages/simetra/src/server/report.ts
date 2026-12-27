@@ -8,6 +8,7 @@ import {
   isDate,
   measureClosure,
   reportRef,
+  reportVariantSettings,
   reportSettingsSchema,
   withinAggregateLimit,
   type CommandError,
@@ -92,19 +93,11 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   return invalid(path.length === 0 ? undefined : path.map(String).join("."))
 }
 
-/** Варіант оголошення — ті самі налаштування без `id`, імені й назв. */
 function variantSettings(report: RuntimeReport, id: string): unknown {
   const variant = report.variants.find((v) => v.id === id)
-  if (variant === undefined) return invalid("variant")
-  const { period, rows, measures, filters, order } = variant
-  return {
-    variant: id,
-    period,
-    rows,
-    measures,
-    ...(filters === undefined ? {} : { filters }),
-    ...(order === undefined ? {} : { order }),
-  }
+  return variant === undefined
+    ? invalid("variant")
+    : reportVariantSettings(variant)
 }
 
 /** Лист судить той самий суддя T0, що й умови оголошення; тоді `id` — в ім'я. */

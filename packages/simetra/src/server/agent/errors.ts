@@ -1,6 +1,7 @@
 import {
   COMMAND_CORE_ERRORS,
   COMMAND_ERROR_CODES,
+  LIMIT_REASONS,
   POSTING_IN_PROGRESS,
   REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
@@ -143,11 +144,11 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
     "The input does not match the tool schema. Fix the field named in path and resend.",
   "catalog.unknown-tool": "There is no such tool. Use one of the listed tools.",
   "catalog.unknown-object":
-    "There is no such object or register. Call describe without arguments to list both; name a register under `register`, not `object`.",
+    "There is no such object, register or report. Call describe without arguments to list them; name a register under `register` and a report under `report`, not `object`.",
   "catalog.rights-write-refused":
     "This tool may not change rights. Ask the user to change them in the application.",
   "catalog.result-too-large":
-    "The result is too large for one answer. Narrow the request: fewer fields, tabular sections or a smaller limit; for groups, a narrower `where` or fewer `groupBy` attributes.",
+    "The result is too large for one answer. Narrow the request: fewer fields, tabular sections or a smaller limit; for groups, a narrower `where` or fewer `groupBy` attributes; for a report, a shorter period, a filter or fewer groups.",
 }
 
 /**
@@ -169,6 +170,10 @@ const EXACT_HINTS: readonly {
       "An event handler of the changed object, or of an object the change reaches (the error names it when it is known), reads an adopted table (CustomTable). " +
       "An agent session does not see adopted tables, so it may not change such an object (handler-reads-adopted). " +
       "Do not retry: ask the user to make this change in the application, or to have the developer move the adopted table to a kind.",
+  },
+  {
+    where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },
+    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields.",
   },
   {
     where: {
@@ -286,7 +291,7 @@ export interface AgentToolError {
   /**
    * The fate of a write (`write` and `remove`): `applied` — the write stands;
    * `not_applied` — nothing was written; `unknown` — it may or may not stand.
-   * A `describe` or `read` error has none.
+   * The error of a read-only tool has none.
    */
   fate?: WriteFate
   /** Logical path of the offending input (`catalog.invalid-input`). */
@@ -323,7 +328,7 @@ export function agentError(
 /**
  * The error result of a runtime failure; its `CommandError` arrives in its
  * JSON form (`toJson`: bigint as a decimal string). `fate` — the fate of a
- * write or remove; a `describe` or `read` failure has none.
+ * write or remove; the failure of a read-only tool has none.
  */
 export function failureError(
   failure: CommandFailure,
