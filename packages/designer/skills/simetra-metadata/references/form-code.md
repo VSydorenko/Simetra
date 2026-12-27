@@ -218,7 +218,8 @@ folder of a catalog, or when the value is back to what it was.
   `beforeWrite`.
 - `get` gives the value of the logical type, `null` for an empty field and
   `undefined` for a value not known or not accepted. Do not count from
-  `undefined`.
+  `undefined`. An empty field of a new record is `null`; a date with `autotime`
+  may be a day `YYYY-MM-DD` without a time, which the server completes.
 - `set` answers like an input of a person: `"ok"`, or why nothing was written —
   `"fixed"` (a field this write does not take), `"stale-row"` (the person has
   entered that place after the edit in hand, or holds it open), or the reason
@@ -227,7 +228,7 @@ folder of a catalog, or when the value is back to what it was.
 - A field or section the object does not have throws
   `ui.form-handler-unknown-name`. `draft` cannot add or remove lines.
 - When `change` throws, none of its writes stay, the edit of the person does,
-  the card warns, and saving still works.
+  the card warns until a later call or a save succeeds, and saving still works.
 - While the code is loading, or the lines of the record are not read, completed
   edits wait and run in order afterwards; fields stay open. A save does not wait
   for them.
@@ -303,6 +304,9 @@ export function openGoodsIssue(
 - Forgotten `commit` loses no input, but the dependent values stay old until the
   next change in another place or a save.
 - Name every tabular section in the reader, or the form code never runs.
+- A new record takes the same `handler` and `onHandlerError` beside its `target`,
+  `open` and `writer`. Keep the one controller: it goes on as the form of the
+  saved row, with the edits that still wait.
 - Show `state.handlerFailed`: the dependent values may be old.
 - `loadObjectForm` asks for the module again after a failure, so a "Try again"
   button calls it once more.
