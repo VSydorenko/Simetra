@@ -1,6 +1,7 @@
 import {
   ACTIONS_WITHOUT_WRITTEN_VERSION,
   COMMAND_SETTING,
+  DOCUMENT_DAY_SETTING,
   NUMBER_PREFIX_SETTING,
   LIMIT_REASONS,
   OPERATION_EVENTS,
@@ -562,20 +563,24 @@ function deleteOverlapOf(
 const fn = (target: RuntimeOperationTarget) =>
   `${ident(target.function.schema)}.${ident(target.function.name)}`
 
+/** Виклик ядра й день документа, який іде з ним налаштуванням. */
+type PhaseCall = Statement & Pick<PhaseSettings, "documentDay">
+
 /**
  * Виклик функції ядра фази зі зв'язаними параметрами. CAS за полями — лише
  * для `reconciliation: "fields"` (спека П4 §6.9 «Хуки й CAS за полями»): хук `beforeWrite`
  * виконується до замка рядка й може читати застарілий стан чи дописати в
  * чернетку поле без бази, тож для такого об'єкта ядру йде `NULL` і
  * перевіряється версія — суворіше, без тихого перезапису. `version` — з
- * носія версій, `null` — лише в `create` і фазі цілі позначки.
+ * носія версій, `null` — лише в `create` і фазі цілі позначки. День документа
+ * береться з чернетки після хука: хук міг поставити, змінити чи прибрати дату.
  */
 function callOf(
   { object, target }: Target,
   op: PreparedOperation,
   draft: Draft<object>,
   version: number | null
-): Statement | { error: CommandError } {
+): PhaseCall | { error: CommandError } {
   const byFields = op.reconciliation === "fields"
   switch (op.action) {
     case "create":
@@ -594,6 +599,7 @@ function callOf(
           version === null ? null : String(version),
           expected.columns === null ? null : JSON.stringify(expected.columns),
         ],
+        documentDay: encoded.documentDay,
       }
     }
     case "markDeletion":
@@ -630,20 +636,28 @@ function callOf(
   }
 }
 
-// Обидва налаштування — одним оператором, і префікс без ключа в чернетці — це
-// порожній рядок, а не відсутність: інакше префікс однієї фази пережив би її в
-// транзакції пакета й дістався б номеру наступної фази.
-const CONTEXT_TEXT = `SELECT pg_catalog.set_config(${literal(COMMAND_SETTING)}, $1, true), pg_catalog.set_config(${literal(NUMBER_PREFIX_SETTING)}, $2, true)`
+/** Що фаза каже тригерам про свій кореневий рядок поза `p_item`. */
+interface PhaseSettings {
+  /** Префікс номера з чернетки. */
+  numberPrefix?: string
+  /** День документа без часу (`EncodedItem.documentDay`). */
+  documentDay?: string
+}
+
+// Усі налаштування — одним оператором, і незадане — це порожній рядок, а не
+// відсутність: інакше префікс чи день однієї фази пережив би її в транзакції
+// пакета й дістався б документу наступної фази.
+const CONTEXT_TEXT = `SELECT pg_catalog.set_config(${literal(COMMAND_SETTING)}, $1, true), pg_catalog.set_config(${literal(NUMBER_PREFIX_SETTING)}, $2, true), pg_catalog.set_config(${literal(DOCUMENT_DAY_SETTING)}, $3, true)`
 
 /**
  * Оператор контексту команди фази (Рт5): той самий перед перевіркою ТЧ і
- * ядром. `numberPrefix` — з чернетки фази; де чернетки ще немає, префікс
- * порожній.
+ * ядром. Налаштування — з чернетки фази після хука; де чернетки ще немає, вони
+ * порожні.
  */
 function contextOf(
   { object, target }: Target,
   op: PreparedOperation,
-  numberPrefix = ""
+  { numberPrefix = "", documentDay = "" }: PhaseSettings = {}
 ): Statement {
   const context: CommandContext = {
     action: target.context,
@@ -652,7 +666,7 @@ function contextOf(
   }
   return {
     text: CONTEXT_TEXT,
-    params: [JSON.stringify(context), numberPrefix],
+    params: [JSON.stringify(context), numberPrefix, documentDay],
   }
 }
 
@@ -1118,17 +1132,13 @@ export async function runPhase(
   // Контекст фази ставиться після хука «до» (Рт5): фаза його `ctx.run`
   // ставить свій раніше.
   const draft = await beforeWrite(tx, phase, module, draftOf(op))
-  const call = callOf(found, op, draft, version)
-  if ("error" in call) tx.abort(call.error)
-  const { text, merged } = await callCore(
-    tx,
-    found,
-    op,
-    call,
-    object.signal,
-    undefined,
-    draft.numberPrefix
-  )
+  const built = callOf(found, op, draft, version)
+  if ("error" in built) tx.abort(built.error)
+  const { documentDay, ...call } = built
+  const { text, merged } = await callCore(tx, found, op, call, object.signal, {
+    numberPrefix: draft.numberPrefix,
+    documentDay,
+  })
   // Форму відповіді визначають лише аргументи виклику (`callOf`): `save` —
   // `p_expected_values`, позначка — `NULL` у версії.
   const saved =
@@ -1541,8 +1551,11 @@ async function runRootPhase(
     op,
     call,
     phaseSignals(object, membership),
-    membership,
-    draft.numberPrefix
+    {
+      numberPrefix: draft.numberPrefix,
+      documentDay: encoded.documentDay,
+    },
+    membership
   )
   let result: unknown
   const rootRow = decodeCoreRow(tx, object, () => {
@@ -1792,15 +1805,15 @@ async function callCore(
   op: PreparedOperation,
   call: Statement,
   signals: boolean,
-  membership?: RuntimeObject,
-  numberPrefix?: string
+  settings?: PhaseSettings,
+  membership?: RuntimeObject
 ): Promise<{ text: string; merged: boolean }> {
   const phase: ErrorPhase = {
     ...writePhase(object, op),
     ...(membership === undefined ? {} : { membership }),
   }
   const core = tx.enqueue(
-    [contextOf({ object, target }, op, numberPrefix), call],
+    [contextOf({ object, target }, op, settings), call],
     phase
   )
   // Лік — одразу за постановкою ядра в чергу, без `await` між ними.

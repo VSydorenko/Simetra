@@ -4,6 +4,8 @@
  * (`docs/architecture/interface-settings.md` «Стан інтерфейсу на пристрої»).
  */
 
+import { reportSettingsSchema, type ReportSettings } from "simetra/model"
+
 /** The values of the interface state kept on the device, by the key. */
 export interface DeviceSettings {
   /** `system` — as the operating system says. */
@@ -19,7 +21,7 @@ export interface DeviceSettings {
   cardTabs: readonly CardTab[]
 }
 
-/** A record on the device: never its name, which only the core reads. */
+/** A record on the device, or an open report: never its name, which only the core reads. */
 export interface RecordRef {
   /** The logical name, `"<Kind>.<Name>"`. */
   readonly object: string
@@ -29,6 +31,8 @@ export interface RecordRef {
 export interface OpenPage extends RecordRef {
   /** The turn of the last visit: the page with the least one is closed first. */
   readonly used: number
+  /** Of an open report: what the person chose; `key` tells its pages apart. */
+  readonly settings?: ReportSettings
 }
 
 /** `tab` — the id of a form element or of a tab of the platform. */
@@ -124,11 +128,18 @@ const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
     format: 1,
     initial: NO_RECORDS,
     scoped: true,
-    judge: recordsBy((ref, { used }) =>
-      Number.isSafeInteger(used) && (used as number) < USED_MAX
-        ? { ...ref, used: used as number }
-        : undefined
-    ),
+    judge: recordsBy((ref, { used, settings }) => {
+      if (!Number.isSafeInteger(used) || (used as number) >= USED_MAX)
+        return undefined
+      const page = { ...ref, used: used as number }
+      // Хибні налаштування сторінки не забирають: звіт відкриється з першим
+      // варіантом.
+      const own =
+        settings === undefined
+          ? undefined
+          : reportSettingsSchema.safeParse(settings)
+      return own?.success === true ? { ...page, settings: own.data } : page
+    }),
   },
   recentRecords: {
     format: 1,

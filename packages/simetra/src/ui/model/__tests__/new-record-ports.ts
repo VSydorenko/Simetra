@@ -18,7 +18,10 @@ export const LOST: CommandError = {
   fate: "unknown",
 }
 
-export function opened(entry: CatalogEntry = catalogEntry()) {
+export function opened(
+  entry: CatalogEntry = catalogEntry(),
+  defaults: Readonly<Record<string, unknown>> = { status: "Open" }
+) {
   const reader = fakeReader()
   reader.set(EMPTY)
   const answers: ((answer: RereadAnswer) => void)[] = []
@@ -31,7 +34,7 @@ export function opened(entry: CatalogEntry = catalogEntry()) {
   /** Ключ кожного запису наявного рядка. */
   const updated: string[] = []
   const form = createFormController({
-    target: { new: true, entry, scope: SCOPE },
+    target: { new: true, entry, scope: SCOPE, timezone: "Europe/Kyiv" },
     open: () => ({
       ...reader,
       reread: () =>
@@ -48,7 +51,7 @@ export function opened(entry: CatalogEntry = catalogEntry()) {
         sent.push(content.tabularSections)
         return writer.update(content, { expectedVersion: 0 })
       },
-      defaults: () => ({ status: "Open" }),
+      defaults: () => defaults,
     },
   })
   const states: ReturnType<FormController["getState"]>[] = []

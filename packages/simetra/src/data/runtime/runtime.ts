@@ -661,6 +661,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       log,
       snapshotHash: catalog.snapshotHash,
       sortLanguage: catalog.sortLanguage,
+      timezone: catalog.timezone,
       rightsSnapshot: catalog.rightsSnapshot === true,
       reportLabels: new Map(
         catalog.reports?.map((report) => [reportName(report), report.kindLabel])

@@ -216,6 +216,13 @@ export const COMMAND_SETTING = "simetra.command"
 export const NUMBER_PREFIX_SETTING = "simetra.number_prefix"
 
 /**
+ * The session setting through which T3 passes the day (`YYYY-MM-DD` in the
+ * project time zone) of a document whose input names a day without a time;
+ * the document moment trigger reads it for the root row of a phase only.
+ */
+export const DOCUMENT_DAY_SETTING = "simetra.document_day"
+
+/**
  * The transaction setting where the totals trigger records the key codes its
  * movements touched, per register and recorder: the text of a JSON object
  * `{"<registerId>:<recorder_type>:<recorder_id>": [<key code>, …]}`.

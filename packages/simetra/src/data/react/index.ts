@@ -19,7 +19,7 @@ export {
   type UseResultInput,
   type UseResultResult,
 } from "./use-result"
-export { useReport, type UseReportResult } from "./use-report"
+export { useCloseReport, useReport, type UseReportResult } from "./use-report"
 export type { ReportSnapshot, ReportStatus } from "../store/report-store"
 export type { ResultRow } from "../store/result-view"
 export {
