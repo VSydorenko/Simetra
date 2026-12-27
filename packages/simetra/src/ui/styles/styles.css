@@ -34,12 +34,11 @@
       transform var(--duration);
   }
 
-  /* Лише для диктора. Обрізаний текст ширини не втрачає: без власного розміру
+  /* Лише для диктора. Обрізаний текст ширини не втрачає: без власної ширини
      довга підказка гортала б вузьку сторінку вбік */
   .simetra-hidden-text {
     position: absolute;
     width: 1px;
-    height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
