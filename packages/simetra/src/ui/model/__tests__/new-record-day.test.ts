@@ -156,6 +156,20 @@ describe("новий запис: послано день, у рядку — мо
     })
   })
 
+  it("послано день, відповідь загублено, дату стерто: стирання лишається правкою", async () => {
+    const o = opened()
+    type(o.form, "date", DAY)
+    await lost(o)
+    type(o.form, "date", null)
+    await o.read("read", EMPTY)
+    await foundAfterSecond(o, MOMENT)
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      edited: new Set(["date"]),
+      values: { date: null },
+    })
+  })
+
   const kept = {
     stage: "existing",
     state: "conflict",
