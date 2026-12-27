@@ -250,9 +250,17 @@ export interface FieldEditorProps extends FieldControl {
    * (`ref-not-chosen`) is no value: the value is the one before it, and the
    * input keeps what was typed. Keep the refusal and pass `aria-invalid` while
    * it stands: a value with a refusal is not to be saved, and `aria-invalid`
-   * gone tells the input that the host dropped the edit.
+   * gone tells the input that the host dropped the edit. `done: true` — the
+   * edit is completed at once (a choice, a checkbox, a cleared reference), and no
+   * {@link onCommit} follows it.
    */
-  onChange(value: unknown, error?: CommandError): void
+  onChange(value: unknown, error?: CommandError, done?: boolean): void
+  /**
+   * The person completed what they typed: they left the field, or pressed
+   * `Enter` in a field of one line. It comes after the last {@link onChange} and
+   * may come again with nothing typed since. A field of a date does not call it.
+   */
+  onCommit?(): void
   disabled?: boolean
   /**
    * For a reference to an object: the scope of the edited row; `null` — its
@@ -348,6 +356,7 @@ export function HostFieldEditor({
   attribute,
   value,
   onChange,
+  onCommit,
   disabled,
   rowScope,
   record,
@@ -364,14 +373,16 @@ export function HostFieldEditor({
   if (!editableType(attribute)) {
     return createElement(FieldView, { attribute, value })
   }
-  const emit = (next: unknown) => {
+  const emit = (next: unknown, done = false) => {
     const encoded = encodeItemValue(
       attribute,
       next,
       attribute.name,
       "attribute"
     )
-    if ("error" in encoded) onChange(next, encoded.error)
+    const error = "error" in encoded ? encoded.error : undefined
+    if (done) onChange(next, error, true)
+    else if (error !== undefined) onChange(next, error)
     else onChange(next)
   }
   /** The value of an input that may refuse what was typed itself. */
@@ -401,7 +412,9 @@ export function HostFieldEditor({
         name,
         attribute,
         value,
-        onChange: given,
+        // Набране без вибору — відмова, а не завершена правка.
+        onChange: (next, reason) =>
+          reason === undefined ? emit(next, true) : given(next, reason),
         disabled,
         rowScope,
         record,
@@ -412,14 +425,16 @@ export function HostFieldEditor({
       return createElement(Switch, {
         ...common,
         checked: value === true,
-        onChange: (e: ChangeEvent<HTMLInputElement>) => emit(e.target.checked),
+        onChange: (e: ChangeEvent<HTMLInputElement>) =>
+          emit(e.target.checked, true),
       })
     case "longText":
       return createElement(TextEditor, {
         ...common,
         form: "long",
         value: text,
-        onText: emit,
+        onText: (next) => emit(next),
+        onCommit,
       })
     case "enum":
       return createElement(Select, {
@@ -431,7 +446,7 @@ export function HostFieldEditor({
         })),
         value: text === "" ? null : text,
         emptyLabel: message("value.notSelected"),
-        onChange: emit,
+        onChange: (next) => emit(next, true),
       })
     case "date":
     case "dateTime":
@@ -448,6 +463,7 @@ export function HostFieldEditor({
         value,
         onChange: (next) => emit(read(kind, next)),
         placeholder: hint,
+        onCommit,
         // Судиться значення хоста: набране він міг уже замінити чи скинути.
         onLeave: () => {
           const bound = condition ? undefined : brokenBound(attribute, value)
@@ -469,6 +485,7 @@ export function HostFieldEditor({
         value: text,
         placeholder: hint,
         onText: (next) => emit(read(kind, next)),
+        onCommit,
       })
   }
 }

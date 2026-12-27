@@ -486,11 +486,11 @@ describe("FieldEditor — редагування за таблицею §5.3", (
 
     const bool = edit(attr({ type: "Boolean" }), false)
     fireEvent.click(control(bool.container)!)
-    expect(bool.onChange).toHaveBeenCalledWith(true)
+    expect(bool.onChange).toHaveBeenCalledWith(true, undefined, true)
 
     const en = edit(attr({ type: "Ref", enumValues: ENUM }))
     await choose(en.container, "Done")
-    expect(en.onChange).toHaveBeenCalledWith("Closed")
+    expect(en.onChange).toHaveBeenCalledWith("Closed", undefined, true)
   })
 
   it("вибір значення переліку показує тон значення", () => {
@@ -507,7 +507,7 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     )
     expect(control(container)!.textContent).toBe("Gone")
     await choose(container, "Not selected")
-    expect(onChange.mock.calls).toEqual([[null]])
+    expect(onChange.mock.calls).toEqual([[null, undefined, true]])
   })
 
   it.each<[string, Partial<CatalogEntryAttribute>, string, unknown]>([

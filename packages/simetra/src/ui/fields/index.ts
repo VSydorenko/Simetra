@@ -21,6 +21,7 @@ export {
   type FieldEditorProps,
   type FieldViewProps,
 } from "./field"
+export { isEnter } from "./enter-key"
 export { useLineTargets } from "./line-targets"
 export { includedTarget, useRefsReading, type HostTarget } from "./ref-label"
 export { refPresentation } from "./ref-presentation"
