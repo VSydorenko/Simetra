@@ -106,3 +106,13 @@ it.each<[string, string | undefined, string]>([
   expect(dayOfInput(typed, uk)).toBe(day)
   expect(withDay(typed, "2027-01-05", uk)).toBe(picked)
 })
+
+it.each([
+  ["2026", en, "2027-01-05"],
+  ["0512", uk, "05.01.2027"],
+])(
+  "самі цифри %j у полі — недописаний день, а не час",
+  (typed, locale, day) => {
+    expect(withDay(typed, "2027-01-05", locale)).toBe(day)
+  }
+)

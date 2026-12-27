@@ -110,8 +110,8 @@ export function dateInputText(
   return clock === undefined ? date : `${date} ${clock}`
 }
 
-// Один відрізок цифр чи з двокрапкою — час без дня: повна дата довша.
-const CLOCK_ALONE = /^(?:\d{1,6}|\d{1,2}:[\d:.,]*)$/
+// Без дня час упізнає лише двокрапка: самі цифри — це недописаний день.
+const CLOCK_ALONE = /^\d{1,2}:[\d:.,]*$/
 
 /** Набране як день, час і зайве; відсутнє — порожнє. */
 function dayAndClock(text: string): [string, string, ...string[]] {
@@ -151,10 +151,19 @@ export function clockOfInput(text: string): string {
   return dayAndClock(text)[1]
 }
 
+/** Набрані самі цифри — запис із двокрапкою, навіть недописаний. */
+const writtenClock = (clock: string) =>
+  /^\d{1,2}$/.test(clock)
+    ? `${clock}:`
+    : /^\d{3,6}$/.test(clock)
+      ? withColons(clock)
+      : clock
+
 /**
- * The typed text with another clock: what stands for the day stays as it was
- * typed, a readable day in the form of the language. `undefined` — the text
- * would not give this clock back, so it is no clock.
+ * The typed text with another clock, digits alone written with colons: what
+ * stands for the day stays as it was typed, a readable day in the form of the
+ * language. `undefined` — the text would not give this clock back, so it is no
+ * clock.
  */
 export function withClock(
   text: string,
@@ -162,13 +171,14 @@ export function withClock(
   options: Pick<TextOptions, "locale">
 ): string | undefined {
   const [date, , ...rest] = dayAndClock(text)
+  const written = writtenClock(clock)
   const day = dayOfInput(date, options)
   const next = [
     day === undefined ? date : dateInputText(day, options),
-    clock,
+    written,
     ...rest,
   ]
     .filter((part) => part !== "")
     .join(" ")
-  return clock === "" || clockOfInput(next) === clock ? next : undefined
+  return written === "" || clockOfInput(next) === written ? next : undefined
 }

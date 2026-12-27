@@ -206,6 +206,7 @@ export function DateInput({
                   onChange: (clock) => {
                     const next = withClock(shown, clock, options)
                     if (next !== undefined) give(next)
+                    return next !== undefined
                   },
                   onClose: settle,
                 },

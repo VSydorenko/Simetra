@@ -32,9 +32,10 @@ export interface DateCalendarProps {
    */
   time?:
     | {
-        /** The clock of the typed text: the input of the popup shows it. */
+        /** The clock of the typed text: the popup opens with it. */
         readonly value: string
-        onChange(this: void, clock: string): void
+        /** `false` — the text is no clock and is not taken. */
+        onChange(this: void, clock: string): boolean
         /** The popup closes. */
         onClose(this: void): void
       }
@@ -60,6 +61,8 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
   const [state, setState] = useState<"closed" | "loading" | "failed" | "open">(
     "closed"
   )
+  /** Набране у вікні: поле тримає той самий час уже в записі з двокрапкою. */
+  const [clock, setClock] = useState("")
   /** Останній натиск, який ще чекає свого календаря. */
   const wanted = useRef<object>(undefined)
   const cancel = () => {
@@ -76,6 +79,7 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
     if (state === "loading" || disabled) return
     // Другий натиск кнопки закриває те, що відкрив перший.
     if (state === "open") return close()
+    setClock(time?.value ?? "")
     if (module !== undefined) return setState("open")
     const press = {}
     wanted.current = press
@@ -208,9 +212,10 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
                     autoComplete: "off",
                     "aria-label": message("calendar.time"),
                     placeholder: message("value.clockHint"),
-                    // Власної копії немає: час тримає поле.
-                    value: time.value,
-                    onChange: ({ target }) => time.onChange(target.value),
+                    value: clock,
+                    onChange: ({ target }) => {
+                      if (time.onChange(target.value)) setClock(target.value)
+                    },
                     onKeyDown: (event) => {
                       if (event.key !== "Enter") return
                       event.preventDefault()
