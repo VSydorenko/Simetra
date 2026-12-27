@@ -225,9 +225,11 @@ for (const width of [1280, 390])
       const menu = page.locator("[data-region=frame-open]")
       if (width < 760)
         await page.getByRole("button", { name: "Меню", exact: true }).click()
-      await expect(menu.getByRole("link", { name: /· Продажі$/ })).toHaveCount(
-        2
-      )
+      await expect(
+        menu.getByRole("link", {
+          name: /^Продажі · За клієнтами й товарами · /,
+        })
+      ).toHaveCount(2)
       await menu
         .locator("li:has([aria-current])")
         .getByRole("button", { name: /^Закрити/ })

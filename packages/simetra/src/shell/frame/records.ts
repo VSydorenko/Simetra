@@ -9,6 +9,7 @@ import { useCanEach, useCloseReport, useDataRuntime } from "simetra/data/react"
 import {
   useCardTitle,
   useDeviceSetting,
+  usePeriodLabel,
   useNavigation,
   useRecordTitles,
   useSingularTitles,
@@ -41,6 +42,8 @@ export interface RecordItem {
   readonly icon: LucideIcon | undefined
   /** The name of the record, or why there is none. */
   readonly title: RecordTitle
+  /** All of the name, when `title` leaves a part of it out. */
+  readonly fullTitle?: string | undefined
   /** The address of the card page. */
   readonly href: string
   /** Opens the card page. */
@@ -129,6 +132,7 @@ function useRecords(frame: Frame) {
  */
 function useReportItems(frame: Frame, open: readonly OpenPage[]) {
   const { title, message } = useTexts()
+  const periodOf = usePeriodLabel()
   const objects = [...new Set(open.map(({ object }) => object))].filter((one) =>
     frame.reports.has(one)
   )
@@ -145,10 +149,23 @@ function useReportItems(frame: Frame, open: readonly OpenPage[]) {
     const chosen = same.find((one) => one.key === key)?.settings?.variant
     const variant =
       entry.variants.find(({ id }) => id === chosen) ?? entry.variants[0]
+    const chosenOf = ({ settings }: OpenPage) =>
+      settings?.variant ?? entry.variants[0]?.id
+    const label =
+      variant && title(`${path}.${variant.name}`, variant.title, variant.name)
+    const period = periodOf(
+      same.find((one) => one.key === key)?.settings?.period ??
+        variant?.period ?? { from: null, to: null }
+    )
+    // Першим — те, чим рядки різняться: хвіст вузького меню обрізає.
+    const isTwin =
+      same.filter((one) => chosenOf(one) === variant?.id).length > 1
     const text =
-      same.length > 1 && variant !== undefined
-        ? `${title(`${path}.${variant.name}`, variant.title, variant.name)} · ${name}`
-        : name
+      same.length < 2 || label === undefined
+        ? name
+        : isTwin
+          ? `${period.short} · ${label}`
+          : `${label} · ${name}`
     const denied = answers[objects.indexOf(object)] === "denied"
     return {
       objectTitle: message("report.one"),
@@ -156,6 +173,10 @@ function useReportItems(frame: Frame, open: readonly OpenPage[]) {
       title: (denied
         ? { state: "denied" }
         : { state: "named", text }) as RecordTitle,
+      fullTitle:
+        denied || text === name || label === undefined
+          ? undefined
+          : `${name} · ${label} · ${period.full}`,
     }
   }
 }

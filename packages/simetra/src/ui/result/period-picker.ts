@@ -9,9 +9,12 @@ import {
 } from "react"
 import {
   NAMED_PERIODS,
+  momentToZonedTime,
+  periodDates,
   type PeriodDates,
   type PeriodSelection,
 } from "simetra/model"
+import { useTimeZone } from "../catalog"
 import { DateField } from "../fields/date-time"
 import { inputRefusalText, type InputReason } from "../fields/input-refusal"
 import { valueText } from "simetra/ui/model"
@@ -72,6 +75,42 @@ export function usePeriodText(): (dates: PeriodDates) => string {
     return day.type === "text" ? day.text : "…"
   }
   return ({ from, to }) => `${dayText(from)} – ${dayText(to)}`
+}
+
+/**
+ * A period as a label tells it apart: `short` leaves the current year out, `full`
+ * does not. A named period stands as its dates today, by the clock of the project.
+ */
+export function usePeriodLabel(): (period: PeriodSelection) => {
+  readonly short: string
+  readonly full: string
+} {
+  const datesText = usePeriodText()
+  const timezone = useTimeZone()
+  return (period) => {
+    const now = new Date().toISOString()
+    const dates = periodDates(period, timezone, now)
+    const full = datesText(dates)
+    const year = momentToZonedTime(now, timezone).local.slice(0, 4)
+    // Рік стоїть з краю дати, у кожної мови зі свого: разом із ним іде його
+    // роздільник.
+    const isThisYear = (date: string | null) =>
+      date === null || date.startsWith(year)
+    return {
+      full,
+      short:
+        isThisYear(dates.from) && isThisYear(dates.to)
+          ? full
+              .split(" – ")
+              .map((day) =>
+                day
+                  .replace(`${year}-`, "")
+                  .replace(new RegExp(`[./ ]${year}$`), "")
+              )
+              .join(" – ")
+          : full,
+    }
+  }
 }
 
 /**

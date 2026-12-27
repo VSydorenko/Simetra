@@ -2,11 +2,10 @@
 import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement, useState, type ReactElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { ReportSettings } from "simetra/model"
+import { reportVariantSettings, type ReportSettings } from "simetra/model"
 import { SelectedScopeProvider } from "simetra/ui"
 import { ok, SUBJECT } from "../../data/__tests__/support"
 import { S, key, settle } from "../../data/store/__tests__/core-support"
-import { runtimeHandleOf } from "../../data/runtime/handle"
 import { en } from "../../ui/model/messages"
 import { AppFrame } from "../frame/app-frame"
 import { HOURS, REPORT, framed, withUse } from "./frame.support"
@@ -50,8 +49,13 @@ const close = (o: Framed, view: string) =>
     o,
     `[data-region="frame-open"] li:has([data-key="${view}"]) [data-action="remove-record"]`
   )
-const instance = (o: Framed, view: string) =>
-  runtimeHandleOf(o.runtime).reports.report(REPORT, view).getSnapshot()
+/** Стан показаного звіту. */
+const status = (o: Framed) => o.one('[data-region="report"]')!.dataset.status
+/** Стан екземпляра, як його бачить людина, що прийшла за його адресою. */
+const statusAt = async (o: Framed, view: string) => {
+  await o.go(`/hours?view=${view}`)
+  return status(o)
+}
 const pressed = (o: Framed) =>
   o.one('[data-region="report"] [aria-pressed="true"]')!.textContent
 const answer = (settings: ReportSettings) =>
@@ -71,7 +75,7 @@ const answer = (settings: ReportSettings) =>
 /** Вибір варіанта формує звіт. */
 async function choose(o: Framed, name: "All" | "Mine") {
   const variant = REPORT.variants.find((one) => one.name === name)!
-  o.wire.replies.push(answer(instance(o, viewOf(o)!).settings))
+  o.wire.replies.push(answer(reportVariantSettings(variant)))
   await press(o, `[data-variant-id="${variant.id}"]`)
 }
 async function openAgain(o: Framed) {
@@ -98,11 +102,11 @@ describe("an open report", () => {
     const o = await start("/hours")
     await choose(o, "Mine")
     const view = viewOf(o)!
-    expect(instance(o, view).status).toBe("ready")
+    expect(status(o)).toBe("ready")
     cleanup()
     const again = await start(`/hours?view=${view}`)
     expect(pressed(again)).toBe("Mine")
-    expect(instance(again, view).status).toBe("idle")
+    expect(status(again)).toBe("idle")
     expect(again.one('[data-region="report"]')!.textContent).toContain(
       en["report.idle"]
     )
@@ -125,13 +129,22 @@ describe("an open report", () => {
     const second = viewOf(o)!
     expect(second).not.toBe(first)
     expect(pressed(o)).toBe("Mine")
-    expect(instance(o, second).status).toBe("idle")
-    expect(open(o)).toEqual(["Mine · Hours by task", "Mine · Hours by task"])
+    expect(status(o)).toBe("idle")
+    // Той самий варіант: різнить період, і він стоїть першим.
+    expect(open(o)).toEqual([
+      expect.stringMatching(/^\d\d-\d\d – \d\d-\d\d · Mine$/),
+      expect.stringMatching(/^\d\d-\d\d – \d\d-\d\d · Mine$/),
+    ])
+    const link = o.one('[data-region="frame-open"] a')!
+    expect(link.title).toMatch(
+      /^Hours by task · Mine · \d{4}-\d\d-\d\d – \d{4}-\d\d-\d\d$/
+    )
+    expect(link.getAttribute("aria-label")).toBe(link.title)
     await choose(o, "All")
     expect(open(o)).toEqual(["Mine · Hours by task", "All · Hours by task"])
     await step(() => o.router.history.back())
     expect(viewOf(o)).toBe(first)
-    expect(instance(o, first).status).toBe("ready")
+    expect(status(o)).toBe("ready")
   })
 })
 
@@ -153,7 +166,7 @@ describe("what stays as it was", () => {
     const steps = o.router.history.length
     await press(o, `[data-region="frame-menu"] [data-object="${HOURS}"]`)
     expect(viewOf(o)).toBe(view)
-    expect(instance(o, view).status).toBe("running")
+    expect(status(o)).toBe("running")
     expect(o.router.history.length).toBe(steps)
   })
 
@@ -196,10 +209,11 @@ describe("a closed report", () => {
     await choose(o, "Mine")
     const view = viewOf(o)!
     await o.go("/")
-    expect(instance(o, view).status).toBe("ready")
+    expect(await statusAt(o, view)).toBe("ready")
+    await o.go("/")
     await close(o, view)
     expect(open(o)).toEqual([])
-    expect(instance(o, view).status).toBe("idle")
+    expect(await statusAt(o, view)).toBe("idle")
 
     await o.go("/hours")
     await choose(o, "Mine")
@@ -212,7 +226,7 @@ describe("a closed report", () => {
     await step(() =>
       window.dispatchEvent(new StorageEvent("storage", { key: name }))
     )
-    expect(instance(o, next).status).toBe("idle")
+    expect(await statusAt(o, next)).toBe("idle")
   })
 
   it("on the screen cancels the request and goes to the neighbour", async () => {
@@ -221,13 +235,13 @@ describe("a closed report", () => {
     const view = viewOf(o)!
     o.wire.hold = true
     await press(o, '[data-region="report"] [data-action="form"]')
-    expect(instance(o, view).status).toBe("running")
+    expect(status(o)).toBe("running")
     await close(o, view)
     o.wire.release()
     await step(() => undefined)
     expect(o.router.state.location.pathname).toBe(`/tasks/${key(1)}`)
     expect(open(o)).toEqual(["t1"])
-    expect(instance(o, view).status).toBe("idle")
+    expect(await statusAt(o, view)).toBe("idle")
   })
 
   it("in another tab stays on the screen, and is gone when the person leaves", async () => {
@@ -241,11 +255,11 @@ describe("a closed report", () => {
     await step(() =>
       window.dispatchEvent(new StorageEvent("storage", { key: name }))
     )
-    expect(instance(o, view).status).toBe("ready")
+    expect(status(o)).toBe("ready")
     expect(open(o)).toEqual(["Hours by task"])
     await o.go("/")
     expect(open(o)).toEqual([])
-    expect(instance(o, view).status).toBe("idle")
+    expect(await statusAt(o, view)).toBe("idle")
   })
 })
 
