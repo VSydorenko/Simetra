@@ -84,7 +84,7 @@ import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
 import { resolveSearch } from "./search-fields"
-import { findStandardColumn } from "./standard-column"
+import { findStandardColumn, numberingDateColumnOf } from "./standard-column"
 
 /** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
 function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
@@ -812,6 +812,7 @@ function runtimeObject(
         numbered: facts.model.contracts.numbering.find(
           (n) => n.objectId === object.id && n.autonumber
         )?.column,
+        timed: numberingDateColumnOf(object, table)?.name,
       },
       // Мітки стандартних реквізитів — з проєкції подання, не з файлу вдруге.
       overrides: block?.standardAttributes,
@@ -914,7 +915,7 @@ function runtimeObject(
                 .filter((r) => r.sectionId === source.id)
                 .flatMap((r) => r.columns.flatMap((c) => c.columns))
             ),
-            hints: { numbered: undefined },
+            hints: { numbered: undefined, timed: undefined },
             overrides: block?.sections?.find((b) => b.sectionId === source.id)
               ?.standardAttributes,
           },
@@ -1338,9 +1339,12 @@ function attributes(
     /**
      * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
      * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
-     * система.
+     * система, `timed` — колонка дати, якій система дає час.
      */
-    hints?: { readonly numbered: string | undefined }
+    hints?: {
+      readonly numbered: string | undefined
+      readonly timed: string | undefined
+    }
     /** Перевизначення міток стандартних реквізитів за канонічним іменем. */
     overrides?: PresentationBlock["standardAttributes"]
   },
@@ -1422,6 +1426,8 @@ function attributes(
         ? refOf(table, column.name, value?.crossScope, facts)
         : undefined
     const choice = choiceConditions(field.element?.choice, row)
+    const autotime =
+      keys.hints?.timed !== undefined && field.columns[0] === keys.hints.timed
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
@@ -1432,9 +1438,14 @@ function attributes(
       type: standardRef && ref !== undefined ? "Ref" : (value?.type ?? "Raw"),
       ...(value?.array === true ? { array: true as const } : {}),
       // Обов'язковість — лише для того, що команда сама вставляє: решту
-      // заповнює база чи платформа.
+      // заповнює база чи платформа. Дату документа — теж база: колонка без
+      // типового значення, але порожню заповнює тригер моменту.
       required:
-        insert && field.notNull && !field.hasDefault && !field.generated,
+        insert &&
+        field.notNull &&
+        !field.hasDefault &&
+        !field.generated &&
+        !autotime,
       ...(field.notNull ? { notNull: true as const } : {}),
       ...(field.columns.some((c) => keys.requiredOnPost.has(c))
         ? { requiredOnPost: true as const }
@@ -1452,6 +1463,7 @@ function attributes(
             ...(field.columns[0] === keys.hints.numbered
               ? { autonumber: true as const }
               : {}),
+            ...(autotime ? { autotime: true as const } : {}),
           }),
       ...present("total", field.element?.total),
       ...(value?.type === "String" && value.length !== undefined

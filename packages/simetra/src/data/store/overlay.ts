@@ -1,5 +1,7 @@
 import {
   LIMIT_REASONS,
+  dayWithoutTime,
+  isMomentOfSentDay,
   operationToWire,
   headerWriteFields,
   isRetryable,
@@ -93,6 +95,11 @@ interface Base {
   readonly version: number
   /** The version epoch `version` belongs to; `null` — not known. */
   readonly epoch: string | null
+  /**
+   * The cells `expectedValues` carries: those of the mutation, a day without a
+   * time replaced by the moment of the checked row.
+   */
+  readonly cells: JournalEntry["cells"]
 }
 
 /*
@@ -493,7 +500,8 @@ interface JournalEntry {
   content: MutationContent | undefined
   /**
    * The version the attempt sends without a checked cell: the caller's; of a
-   * mark — moved by the own writes it waited for ({@link moveVersions}).
+   * mark and of an edit over a day without a time — moved by the own writes it
+   * waited for ({@link moveVersions}).
    */
   expectedVersion: number
   /**
@@ -504,9 +512,17 @@ interface JournalEntry {
   /**
    * The base cells of the sent fields (`client-write.md` «`update`: база — клітинки й версія»):
    * the caller's `baseValues`; only a refused edit it covers hands its own
-   * over ({@link supersede}). Empty without a base and once erased.
+   * over ({@link supersede}), and a day without a time becomes a moment as the
+   * attempt starts ({@link proceed}). Empty without a base and once erased.
    */
   cells: ReadonlyMap<string, unknown>
+  /**
+   * An own write of this queue sent every day without a time among the cells,
+   * and `expectedVersion` is a version own writes left: only then the time of
+   * the row of that version is the one the server gave that day
+   * ({@link moveVersions}, {@link against}).
+   */
+  overOwnDay: boolean
   /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
   readonly based: boolean
   state: JournalState
@@ -711,6 +727,8 @@ export function createOverlay(deps: {
   session: Session
   source: StoreSource
   index: CatalogIndex
+  /** The time zone of the project. */
+  timezone: string
   objectOf(name: ObjectName): ObjectState
   rowViews: RowViews
   /** `CoreSession.commit`: the writer is the only way to write the store. */
@@ -749,7 +767,7 @@ export function createOverlay(deps: {
   /** Deliberate defects of the model test's self-check. */
   defects?: Defects
 }): Overlay {
-  const { session, source, index, objectOf, rowViews } = deps
+  const { session, source, index, timezone, objectOf, rowViews } = deps
   // Спроби, стартовані всередині `commit`, ідуть на транспорт лише після
   // нього: область запису транспорту не кличе. Свій `commit` шле одразу по
   // виході, чужий (осідання перечитування) — мікрозадачею.
@@ -1213,6 +1231,7 @@ export function createOverlay(deps: {
       callEpoch: session.versions.current(),
       ...spec,
       policy: "await",
+      overOwnDay: false,
       // Стан до старту: передачу бази судять раніше, ніж `begin`.
       state: "queued",
       error: undefined,
@@ -1344,16 +1363,36 @@ export function createOverlay(deps: {
       entry.content = undefined
   }
 
+  const isDay = (entry: CatalogEntry, field: string, value: unknown) => {
+    const attribute = entry.attributes.find((a) => a.name === field)
+    return (
+      attribute !== undefined && dayWithoutTime(attribute, value) !== undefined
+    )
+  }
+  /** Дні без часу серед клітинок: людина бачила власний запис, що ще летів. */
+  const dayCells = ({ object, cells }: JournalEntry) =>
+    [...cells].filter(([field, cell]) =>
+      isDay(objectOf(object).entry, field, cell)
+    )
+  const sentDaysOf = (written: JournalEntry, next: JournalEntry) =>
+    dayCells(next).every(([field, day]) => headerOf(written)[field] === day)
+
   /**
    * Inside a `commit`: the one rule of the version in the key queue
-   * (`client-write.md` «Черга ключа запису й доказ бази»): only a mark moves,
-   * it writes no field. An own `ok` write took the row from `before` to
-   * `after`, so a newer mark still waiting that was made over `before` in the
-   * epoch of the answer (`callEpoch`, also one the caller gave) sends `after`.
-   * A foreign change leaves `before` unequal, and the server refuses the
-   * caller's version honestly. An `update` never moves: with a base its
-   * checked cells choose the version, without one the caller's version is all
-   * that shows the server a value its author has not seen.
+   * (`client-write.md` «Черга ключа запису й доказ бази»): only a mark and
+   * an edit over a day without a time move. An own `ok` write took the row from
+   * `before` to `after`, so a newer one still waiting that was made over
+   * `before` in the epoch of the answer (`callEpoch`, also one the caller gave)
+   * takes `after`. A foreign change leaves `before` unequal, and the server
+   * refuses the caller's version honestly. A mark writes no field. A day has no
+   * moment to compare until the write that sent it gives it one, so only that
+   * write vouches for the time of the row it left (`overOwnDay`), and the own
+   * writes after it carry that on. The version of the caller vouches for
+   * nothing: its row may already hold a foreign time while the own answer still
+   * travels.
+   * Another `update` never moves: with a base its checked cells choose the
+   * version, without one the caller's version is all that shows the server a
+   * value its author has not seen.
    */
   function moveVersions(entry: JournalEntry, attempt: Attempt) {
     // Без епохи сесії невідомо, над якою версією зроблено позначку в черзі.
@@ -1365,11 +1404,13 @@ export function createOverlay(deps: {
       if (
         newer &&
         next.state === "queued" &&
-        next.action === "markDeletion" &&
+        (next.action === "markDeletion" || dayCells(next).length > 0) &&
         next.callEpoch === session.versions.current() &&
         next.expectedVersion === attempt.written?.before
-      )
+      ) {
         next.expectedVersion = after
+        next.overOwnDay ||= sentDaysOf(entry, next)
+      }
       // Старша — повторена, поки ця летіла: свою версію вона лишає.
       newer ||= next === entry
     }
@@ -1556,7 +1597,9 @@ export function createOverlay(deps: {
   /**
    * Whether a field given to `update` equals its base in the wire form of its
    * type (`operationToWire`). A value or a base that has no wire form equals
-   * nothing: the field is sent, and its attempt gives the refusal.
+   * nothing: the field is sent, and its attempt gives the refusal. A day
+   * without a time equals only a base that is the same day: over a moment it
+   * asks for a new time.
    */
   function equalsBase(
     o: ObjectState,
@@ -1564,6 +1607,9 @@ export function createOverlay(deps: {
     value: unknown,
     base: unknown
   ): boolean {
+    // База-день — власна правка, що ще летить: дроту такої бази немає, а той
+    // самий день удруге переписав би час, який вона дістане.
+    if (isDay(o.entry, field, base)) return value === base
     // Поле окремо: одне значення без форми дроту не вирішує за решту. Форму
     // порівнюють закодованою, бо `5n` і `"5"` — те саме `BigInt`, а рівні
     // значення чужого типу — помилка викликача, а не «без змін».
@@ -1622,7 +1668,9 @@ export function createOverlay(deps: {
    * or a value of the row the catalog does not know; `checked` — every
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
    * nothing); the version and its epoch are the row's only when every cell is
-   * checked, else the mutation's own.
+   * checked, else the mutation's own. A day without a time equals a moment of
+   * that day only in the row an own write left (`overOwnDay`): in another one
+   * the time may be a foreign change.
    */
   function against(
     entry: JournalEntry,
@@ -1636,16 +1684,33 @@ export function createOverlay(deps: {
       checked: entry.cells.size === 0,
       version: entry.expectedVersion,
       epoch: entry.callEpoch,
+      cells: entry.cells,
     }
     if (row === undefined || entry.cells.size === 0) return caller
+    const { attributes } = objectOf(entry.object).entry
+    const isOwnRow =
+      entry.overOwnDay &&
+      row.version === entry.expectedVersion &&
+      (row.versionEpoch ?? null) === entry.callEpoch
+    const cells = new Map(entry.cells)
     let checked = 0
     for (const [field, cell] of entry.cells) {
       if (!Object.hasOwn(row.values, field) || !fresh(field)) continue
       const value = row.values[field]
       // Невідоме каталогу (`undefined`) не дорівнює нічому, навіть такій самій
       // клітинці: за нею може стояти інше чуже значення.
-      if (value === undefined || !equalValue(value, cell))
+      const attribute = attributes.find((a) => a.name === field)
+      if (
+        value === undefined ||
+        !(
+          equalValue(value, cell) ||
+          (isOwnRow &&
+            attribute !== undefined &&
+            isMomentOfSentDay(attribute, cell, value, timezone))
+        )
+      )
         return { ...caller, diverged: true }
+      cells.set(field, value)
       checked++
     }
     if (checked !== entry.cells.size) return caller
@@ -1654,6 +1719,7 @@ export function createOverlay(deps: {
       checked: true,
       version: row.version,
       epoch: row.versionEpoch ?? null,
+      cells,
     }
   }
 
@@ -2299,6 +2365,7 @@ export function createOverlay(deps: {
     }
     attempt.version = base.version
     attempt.epoch = base.epoch
+    entry.cells = base.cells
     entry.state = "pending"
     queueFor(entry.object, entry.key).busy = attempt
     changed(entry)

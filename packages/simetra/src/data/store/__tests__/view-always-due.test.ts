@@ -725,6 +725,7 @@ describe("the rights past the discard bound (#1182)", () => {
     const fresh = createCore({
       subject: "u1",
       sortLanguage: "en-US",
+      timezone: "UTC",
       source: createCoreSource(
         () => h.fake.adapter,
         h.fake.index,

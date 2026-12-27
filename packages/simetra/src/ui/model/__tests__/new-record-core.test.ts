@@ -83,7 +83,12 @@ async function opened(
             writer.perform(object, "unpost", { key: id, ...base }),
         }
   const form = createFormController({
-    target: { new: true, entry, ...(object === TASK ? { scope: S } : {}) },
+    target: {
+      new: true,
+      entry,
+      timezone: "UTC",
+      ...(object === TASK ? { scope: S } : {}),
+    },
     open: (id) =>
       cardReader(made.runtime, {
         object,

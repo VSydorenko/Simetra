@@ -312,7 +312,12 @@ function Field(props: {
     createElement(FieldFrame, {
       label: title(`catalog.${object}.${name}`, attribute.title, name),
       labelBy: labelBy(attribute),
-      required: requiredFor(attribute),
+      // Дату з `autotime` у новому записі поставить сервер, а в збереженому
+      // порожньою вона не лишається.
+      required:
+        attribute.autotime === true && props.id !== undefined
+          ? "save"
+          : requiredFor(attribute),
       // Біля поля — його відмова: кодек T0, `command.invalid` з `path` чи обмеження бази.
       error:
         error === undefined
