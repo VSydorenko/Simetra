@@ -618,4 +618,12 @@ describe("NewCardHost — дата з autotime", () => {
       { org_id: S, title: "first", date: "2027-01-01" },
     ])
   })
+
+  it("стерта дата каже, що її поставить сервер", async () => {
+    const o = await opened({ entry })
+    type(o, "date", "")
+    expect(o.c.querySelector(".simetra-date__note")!.textContent).toBe(
+      en["value.dateAutomatic"]
+    )
+  })
 })

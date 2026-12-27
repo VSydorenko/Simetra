@@ -37,12 +37,24 @@ function rowSections(owner: string) {
     name: section(depth),
     physicalName: `${owner}_ratchet_rows_${depth}`,
     indexes: [],
-    attributes: CELLS.map((column) => ({
-      id: id(),
-      name: `cell${column}`,
-      physicalName: `cell_${column}`,
-      type: "Integer",
-    })),
+    attributes: [
+      ...CELLS.map((column) => ({
+        id: id(),
+        name: `cell${column}`,
+        physicalName: `cell_${column}`,
+        type: "Integer",
+      })),
+      // `filledByCode` рядка читають лише для обов'язкового реквізиту без
+      // колонки в таблиці.
+      {
+        id: id(),
+        name: "cellFilled",
+        physicalName: "cell_filled",
+        type: "Integer",
+        required: true,
+        filledByCode: true,
+      },
+    ],
   }))
 }
 
@@ -201,6 +213,7 @@ function presentationFor(
       },
     ],
     openMode: "window",
+    changeHandler: true,
   }
 }
 
@@ -217,6 +230,15 @@ export function graftPresentation(stage1: FilesStageResult): void {
     stage1.objects.find((o) => o.kind === kind && o.name === name)!.data as Json
   const sale = find("Document", "Sale")
   const item = find("Catalog", "Item")
+  // `changeHandler` вимагає файл коду форми й явне збереження.
+  item.saveMode = "explicit"
+  for (const { file, data } of stage1.objects) {
+    if (data !== sale && data !== item) continue
+    stage1.formFiles.push({
+      file: file.replace(".meta.json", ".form.ts"),
+      ownerFile: file,
+    })
+  }
   for (const [data, prefix] of [
     [sale, "sale"],
     [item, "item"],

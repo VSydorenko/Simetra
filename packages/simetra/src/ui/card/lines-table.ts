@@ -32,6 +32,7 @@ import {
   RefView,
   namedColumns,
   isEditableType,
+  isEnter,
   requiredFor,
   type FieldColumn,
   useLineTargets,
@@ -112,15 +113,12 @@ const elementAt = (section: Element | null, { rowId, by, name }: Spot) =>
 // Перелік дозволеного: кнопка, перемикач, багаторядковий текст і пункт списку
 // в порталі, чиї події React веде сюди ж, вживають Enter самі.
 function isFreeEnter(event: KeyboardEvent): boolean {
-  const { key, target, nativeEvent } = event
+  const { target, nativeEvent } = event
   return (
-    key === "Enter" &&
+    isEnter(event) &&
     !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) &&
     // Затиснута клавіша додавала б рядок за рядком.
     !event.repeat &&
-    // Enter, що завершує набір IME, Safari шле вже після нього, з кодом 229.
-    !nativeEvent.isComposing &&
-    event.keyCode !== 229 &&
     !nativeEvent.defaultPrevented &&
     (target as Element).matches(
       'input[data-field]:not([type="checkbox"], [aria-expanded="true"])'
@@ -134,8 +132,11 @@ interface LineActs {
     rowId: string,
     attribute: string,
     value: unknown,
-    error?: CommandError
+    error?: CommandError,
+    done?: boolean
   ): void
+  /** The person completed what they typed in a cell. */
+  commit(this: void): void
 }
 
 interface LineProps {
@@ -274,8 +275,9 @@ const Line = memo(function Line(props: LineProps): ReactElement {
                 rowScope,
                 record: { values: line.values, header },
                 target,
-                onChange: (next, refused) =>
-                  acts.enter(line.key, name, next, refused),
+                onChange: (next, refused, done) =>
+                  acts.enter(line.key, name, next, refused, done),
+                onCommit: acts.commit,
               })
             : view
         ),
@@ -351,11 +353,13 @@ export function LinesTable(props: {
   header: Readonly<Record<string, unknown>>
   /**
    * `change` of the state on the screen: whether it was taken. The caller tells
-   * what was not.
+   * what was not. `done` — the change is completed at once.
    */
-  change(changes: readonly FormChange[]): boolean
+  change(changes: readonly FormChange[], done?: boolean): boolean
+  /** The person completed what they typed in a cell. */
+  commit(this: void): void
 }): ReactElement {
-  const { object, section, shown, change } = props
+  const { object, section, shown, change, commit } = props
   const { lines, blocked, lineErrors, error, server } = shown
   const marks = useMemo(
     () =>
@@ -416,9 +420,9 @@ export function LinesTable(props: {
     [columns, editable]
   )
 
-  const now = useRef({ change, lines, name: section.name })
+  const now = useRef({ change, commit, lines, name: section.name })
   useLayoutEffect(() => {
-    now.current = { change, lines, name: section.name }
+    now.current = { change, commit, lines, name: section.name }
   })
 
   /**
@@ -526,40 +530,44 @@ export function LinesTable(props: {
       remove(rowId: string): void
     }
   >(() => {
-    const edit = (one: LineEditOf) =>
-      now.current.change([{ section: now.current.name, ...one }])
-    const done = (what: MessageKey, line: number, spot: Spot | "added") => {
+    const edit = (one: LineEditOf, done?: boolean) =>
+      now.current.change([{ section: now.current.name, ...one }], done)
+    const told = (what: MessageKey, line: number, spot: Spot | "added") => {
       next.current = spot
       setSaid((before) => ({ what, line, turn: (before?.turn ?? 0) + 1 }))
     }
     return {
       add() {
         const { length } = now.current.lines
-        if (edit({ type: "add" })) done("lines.added", length + 1, "added")
+        if (edit({ type: "add" })) told("lines.added", length + 1, "added")
       },
-      enter(rowId, attribute, value, refused) {
-        edit({
-          type: "cell",
-          rowId,
-          attribute,
-          value,
-          ...(refused === undefined ? {} : { error: refused }),
-        })
+      enter(rowId, attribute, value, refused, done) {
+        edit(
+          {
+            type: "cell",
+            rowId,
+            attribute,
+            value,
+            ...(refused === undefined ? {} : { error: refused }),
+          },
+          done
+        )
       },
+      commit: () => now.current.commit(),
       move(rowId, by) {
         const rowIds = now.current.lines.map(({ key }) => key)
         const from = rowIds.indexOf(rowId)
         rowIds.splice(from, 1)
         rowIds.splice(from + by, 0, rowId)
         if (edit({ type: "order", rowIds }))
-          done("lines.moved", from + by + 1, menuOf(rowId))
+          told("lines.moved", from + by + 1, menuOf(rowId))
       },
       remove(rowId) {
         const { lines: before } = now.current
         const at = before.findIndex(({ key }) => key === rowId)
         const neighbour = before[at + 1] ?? before[at - 1]
         if (edit({ type: "remove", rowId }))
-          done(
+          told(
             "lines.removed",
             at + 1,
             neighbour === undefined ? ADD : menuOf(neighbour.key)

@@ -49,6 +49,8 @@ async function seedSales(app: App) {
         tabularSections: {
           lines: lines.map(([product, quantity]) => ({
             ...{ ref: randomUUID(), product, quantity },
+            // Без ціни проведення видаткової відмовить
+            ...(name === "GoodsIssue" ? { price: "10" } : {}),
           })),
         },
       },
