@@ -130,7 +130,7 @@ function interfaceTargetOf(role: string | number | undefined): string {
     case "presentation.relatedObject":
       return "a catalog or a document (a related list shows only a kind with presentation)"
     case "subsystem.object":
-      return "a catalog or a document (a subsystem shows only a kind with presentation)"
+      return "a catalog, a document or a report (a subsystem shows only what a person can open)"
     default:
       return "an object with storage (a table)"
   }
@@ -144,7 +144,7 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
     case "presentation.relatedObject":
       return "довідник або документ (пов'язаний список показує лише вид із поданням)"
     case "subsystem.object":
-      return "довідник або документ (підсистема показує лише вид із поданням)"
+      return "довідник, документ або звіт (підсистема показує лише те, що людина може відкрити)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }

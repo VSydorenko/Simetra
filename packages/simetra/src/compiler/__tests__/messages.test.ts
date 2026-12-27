@@ -492,12 +492,12 @@ describe("messages catalog", () => {
           name: "Rates",
         },
         en: {
-          message: ["a subsystem shows only a kind with presentation"],
-          hint: ["a catalog or a document"],
+          message: ["a subsystem shows only what a person can open"],
+          hint: ["a catalog, a document or a report"],
         },
         uk: {
-          message: ["підсистема показує лише вид із поданням"],
-          hint: ["довідник або документ"],
+          message: ["підсистема показує лише те, що людина може відкрити"],
+          hint: ["довідник, документ або звіт"],
         },
       },
       {

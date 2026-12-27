@@ -380,3 +380,45 @@ describe("readHash of a report", () => {
     expect(found.server.reports![0]!.readHash).toBe(report.readHash)
   })
 })
+
+describe("a report as an item of a subsystem", () => {
+  const MENU = "subsystems/Menu/Menu.meta.json"
+  const STOCK_FLOW = { kind: "Report", name: "StockFlow" }
+  const withItem = (item: Json) =>
+    files().set(
+      MENU,
+      JSON.stringify({
+        id: uuid(990_001),
+        kind: "Subsystem",
+        name: "Menu",
+        items: [item],
+      })
+    )
+
+  it("goes to the client catalog by the id of the report", async () => {
+    const { client } = await catalogs(
+      withItem({ type: "object", object: STOCK_FLOW })
+    )
+    const menu = client.interface!.subsystems.find((s) => s.name === "Menu")
+    expect(menu?.items).toEqual([
+      { type: "object", object: client.reports![0]!.id },
+    ])
+  })
+
+  // Звіт команд не має: мовчки прийнятий пункт меню не показав би ніде.
+  it("has no commands, standard ones either", async () => {
+    const { reports } = (await catalogs(files())).client
+    const result = await compile(
+      withItem({
+        type: "command",
+        object: STOCK_FLOW,
+        command: `${reports![0]!.id}#command:create`,
+      })
+    )
+    expect(
+      result.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => [d.code, d.pointer])
+    ).toEqual([["interface.subsystem-command-unknown", "/items/0/command"]])
+  })
+})
