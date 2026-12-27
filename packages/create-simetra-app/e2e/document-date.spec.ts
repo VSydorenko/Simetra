@@ -11,7 +11,6 @@ import { PROJECT_ZONE } from "./moment-overlay"
 
 test.use({ moment: true })
 
-const BROWSER_ZONE = "Pacific/Pago_Pago"
 const AUTOMATIC = "Час поставиться автоматично"
 const POST = /^(Провести|Зберегти й провести)$/
 
@@ -37,6 +36,20 @@ const dayInProject = (moment: Date): string =>
     timeZone: PROJECT_ZONE,
     dateStyle: "short",
   }).format(moment)
+/**
+ * Пояс браузера, чий день зараз не той, що в проєкті: з 13:00 за Києвом — уже
+ * завтра, доти — ще вчора.
+ */
+const BROWSER_ZONE =
+  Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: PROJECT_ZONE,
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(new Date())
+  ) >= 13
+    ? "Pacific/Kiritimati"
+    : "Pacific/Pago_Pago"
 /** День тим записом, який дає поле українською. */
 const written = (day: string): string => day.split("-").reverse().join(".")
 const before = (day: string): string =>
@@ -124,6 +137,10 @@ test("a document: the day in the popup, the time typed or left to the database, 
     const page = wide.page
     const errors = errorsOf(page)
     await open(page, app, "/goods-receipts/new")
+    // День браузера справді інший
+    expect(
+      await page.evaluate(() => new Date().toLocaleDateString("sv-SE"))
+    ).not.toBe(today)
     // Перший кадр має день сервера, а не пояса браузера
     await expect(date(page)).toHaveValue(written(today))
     await expect(slot(page)).toContainText(AUTOMATIC)
