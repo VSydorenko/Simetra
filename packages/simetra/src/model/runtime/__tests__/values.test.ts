@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import type { CatalogEntryAttribute } from "../catalog"
 import { jsonBytes } from "../limits"
+import { encodeFilterValue } from "../filter-evaluator"
+import { sameFieldValue } from "../same-field-value"
 import { encodeAttributes, type EncodeAttributesOptions } from "../values"
 import { catalogEntryAttribute } from "./entries"
 
@@ -413,5 +415,58 @@ describe("encodeAttributes: NOT NULL column with a default", () => {
     expect(encodeAttributes(named, { note: null }, HEADER)).toEqual({
       columns: { note_col: null },
     })
+  })
+})
+
+/**
+ * День замість моменту приймає лише запис дати документа. Прийнятий деінде,
+ * він дійшов би до `timestamptz` і став північчю поясу сесії.
+ */
+describe("a day without a time", () => {
+  const date = attr("date", "DateTime", { autotime: true, notNull: true })
+  const due = attr("due", "DateTime")
+  const DAY = "2026-12-25"
+  const encode = (value: unknown, day?: true) =>
+    encodeAttributes([date, due], value, { ...HEADER, day })
+  const refused = (path: string) => ({
+    error: { code: "command.invalid", path, pathKind: "attribute" },
+  })
+
+  it.each([
+    ["a day", DAY],
+    ["a leap day", "2028-02-29"],
+    ["a midnight", "2026-12-25T00:00:00+02:00"],
+    ["a moment", "2026-12-25T10:15:00.123456Z"],
+  ])("a written `autotime` date takes %s as it is", (_, value) => {
+    expect(encode({ date: value }, true)).toEqual({
+      columns: { date_col: value },
+    })
+  })
+
+  it.each([
+    ["a day that does not exist", "2026-02-31"],
+    ["null", null],
+    ["an empty text", ""],
+    ["a word Postgres reads as a day", "today"],
+    ["infinity", "infinity"],
+    ["another form of a day", "25.12.2026"],
+    ["a short form", "2026-1-5"],
+    ["a day with a zone", "2026-12-25Z"],
+    ["spaces around", " 2026-12-25"],
+    ["a line break after", "2026-12-25\n"],
+    ["a list", [DAY]],
+    ["a moment without an offset", "2026-12-25T10:15:00"],
+  ])("a written `autotime` date refuses %s with its path", (_, value) => {
+    expect(encode({ date: value }, true)).toEqual(refused("date"))
+  })
+
+  it("any other date and any value that is compared refuse a day", () => {
+    expect(encode({ due: DAY }, true)).toEqual(refused("due"))
+    expect(encode({ date: DAY })).toEqual(refused("date"))
+    expect(encodeFilterValue(date, DAY, "date", "attribute")).toEqual(
+      refused("date")
+    )
+    // Хибне «рівні» мовчки загубило б введене
+    expect(sameFieldValue(date, DAY, "2026-12-25T00:00:00Z")).toBe(false)
   })
 })

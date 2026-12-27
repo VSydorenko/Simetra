@@ -337,6 +337,42 @@ export function encodeItemValue(
   }
 }
 
+/**
+ * The calendar day a command gave instead of a moment: `value` when the
+ * attribute is `autotime` and the value is a real day `YYYY-MM-DD`, otherwise
+ * `undefined`. Such a day is input only: it never reaches the column, the
+ * database chooses the moment within it.
+ */
+export function dayWithoutTime(
+  attribute: CatalogEntryAttribute,
+  value: unknown
+): string | undefined {
+  return attribute.autotime === true &&
+    typeof value === "string" &&
+    isDate(value)
+    ? value
+    : undefined
+}
+
+/**
+ * {@link encodeItemValue} for a value a command writes: an `autotime` attribute
+ * also takes a day without a time ({@link dayWithoutTime}), as it is. A value
+ * that is compared, not written (`expectedValues`, a filter), never does.
+ */
+// Окремо від `encodeItemValue`: день у порівнянні чи в умові база прочитала б
+// як північ поясу сесії.
+export function encodeWrittenValue(
+  attribute: CatalogEntryAttribute,
+  value: unknown,
+  path: string,
+  pathKind: ErrorPathKind
+): Encoded<unknown> {
+  const day = dayWithoutTime(attribute, value)
+  return day === undefined
+    ? encodeItemValue(attribute, value, path, pathKind)
+    : { value: day }
+}
+
 // Число з дробом без експоненти: вхід `Numeric` рядком уже пройшов `scalar`.
 const DECIMAL_PARTS = /^([+-]?)0*(\d*)(?:\.(\d*))?$/
 
@@ -442,6 +478,12 @@ export interface EncodeValueOptions {
    * a stored document outside the profile would block it otherwise.
    */
   profile?: boolean
+  /**
+   * Accept a day without a time for an `autotime` attribute
+   * ({@link dayWithoutTime}); the caller must not send it to the column. Off by
+   * default.
+   */
+  day?: boolean
 }
 
 const refused = (
@@ -467,14 +509,19 @@ export function encodeAttributeValue(
   pathKind: ErrorPathKind,
   options: EncodeValueOptions = {}
 ): Encoded<unknown> {
-  const { maxBytes = false, profile = true } = options
+  const { maxBytes = false, profile = true, day = false } = options
   // Колонка NOT NULL з типовим значенням (`required` хибне): явний `null`
   // відхиляє команда, а не база — клієнт бачить `command.invalid` зі шляхом.
   // Пропущене значення лишається за типовим.
   if (value === null && attribute.notNull === true && !attribute.required) {
     return invalid(path, pathKind)
   }
-  const encoded = encodeItemValue(attribute, value, path, pathKind)
+  const encoded = (day ? encodeWrittenValue : encodeItemValue)(
+    attribute,
+    value,
+    path,
+    pathKind
+  )
   if ("error" in encoded) return encoded
   // Перевіряється копія `pureJson`, а не вхід: геттер не підмінить
   // перевірене значення.
@@ -531,6 +578,8 @@ export interface EncodeAttributesOptions<
   maxBytes?: true
   /** `false` — skip the `RichText` profile; see {@link EncodeValueOptions}. */
   profile?: false
+  /** Accept a day without a time; see {@link EncodeValueOptions}. */
+  day?: true
 }
 
 /**
@@ -556,6 +605,7 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
     rowKey,
     maxBytes,
     profile,
+    day,
   } = options
   let keys: Set<string>
   try {
@@ -583,6 +633,7 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
     const encoded = encodeAttributeValue(attribute, value, at, pathKind, {
       maxBytes,
       profile,
+      day,
     })
     if ("error" in encoded) return encoded
     if (attribute.pair !== undefined) {

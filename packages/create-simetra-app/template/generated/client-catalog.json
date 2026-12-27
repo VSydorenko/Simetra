@@ -2634,8 +2634,9 @@
           },
           "column": "date",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true
         },
@@ -2974,8 +2975,9 @@
           },
           "column": "date",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true
         },

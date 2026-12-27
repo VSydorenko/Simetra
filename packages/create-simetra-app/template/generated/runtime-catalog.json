@@ -3453,8 +3453,9 @@
           "pgType": "timestamp with time zone",
           "castType": "timestamp with time zone",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true,
           "title": {
@@ -3990,8 +3991,9 @@
           "pgType": "timestamp with time zone",
           "castType": "timestamp with time zone",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true,
           "title": {

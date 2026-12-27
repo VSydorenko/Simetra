@@ -27,7 +27,7 @@ import {
 
 /**
  * Префікс номера в T3 (`docs/architecture/numbering.md` «Префікс»): приймання
- * ключа чернетки, перевірка довжини й обидва налаштування контексту одним
+ * ключа чернетки, перевірка довжини й усі налаштування контексту одним
  * оператором. Рівень unit: тут доводиться SQL-текст і порядок операторів; що
  * тригер читає налаштування — доводить DB-кейс.
  */
@@ -60,24 +60,29 @@ describe("the number prefix in a phase", () => {
     ["a prefix", "AB-", "AB-"],
     ["no key", undefined, ""],
     ["an empty prefix", "", ""],
-  ])("sets both settings in one statement: %s", async (_, key, expected) => {
-    const { db, attempt } = await run(key === undefined ? {} : withPrefix(key))
-    await attempt()
-    const statement = db.calls[OPEN.length]
-    expect(statement).toEqual(context("create", "client", ID, expected))
-    // Один оператор: префікс не залежить від того, чи дійшов черга до ядра.
-    expect(db.calls[OPEN.length + 1]).toEqual(
-      call("client_save", SAVE, [
-        JSON.stringify({ id: ID, code: "A", company_id: COMPANY }),
-        null,
-        null,
-      ])
-    )
-    // Ключ `numberPrefix` не потрапляє в `p_item`.
-    expect(JSON.stringify(db.calls[OPEN.length + 1])).not.toContain(
-      "numberPrefix"
-    )
-  })
+  ])(
+    "sets it with the context in one statement: %s",
+    async (_, key, expected) => {
+      const { db, attempt } = await run(
+        key === undefined ? {} : withPrefix(key)
+      )
+      await attempt()
+      const statement = db.calls[OPEN.length]
+      expect(statement).toEqual(context("create", "client", ID, expected))
+      // Один оператор: префікс не залежить від того, чи дійшов черга до ядра.
+      expect(db.calls[OPEN.length + 1]).toEqual(
+        call("client_save", SAVE, [
+          JSON.stringify({ id: ID, code: "A", company_id: COMPANY }),
+          null,
+          null,
+        ])
+      )
+      // Ключ `numberPrefix` не потрапляє в `p_item`.
+      expect(JSON.stringify(db.calls[OPEN.length + 1])).not.toContain(
+        "numberPrefix"
+      )
+    }
+  )
 
   it("does not leak into the next phase", async () => {
     const { db, attempt } = await run({
@@ -191,7 +196,7 @@ describe("the number prefix in the root phase", () => {
       (c) => "text" in c && c.text.includes("_create_root")
     )
     expect(db.calls[at - 1]).toMatchObject({
-      params: [expect.stringContaining('"organization"'), "AB-"],
+      params: [expect.stringContaining('"organization"'), "AB-", ""],
     })
   })
 

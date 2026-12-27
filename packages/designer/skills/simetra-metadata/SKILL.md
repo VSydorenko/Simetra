@@ -297,6 +297,7 @@ them in `whenChanged`. A `beforeWrite` handler never assigns `NEW.updated_at`
 or `NEW.version`, never a column of a transition (`posted`, `posted_at`,
 `posted_by_id`, `deletion_mark`, `published`: only its action writes it) and never replaces the row (`NEW := …`, `SELECT … INTO NEW`):
 it returns `NEW`, or `NULL` to skip the write, never `OLD` or a copy of the row.
+On a Document it may see `NEW.date` empty (a platform trigger gives the time, in no guaranteed order): read the moment in `onWrite`.
 On an independent information register it assigns only resources and attributes,
 never the scope, a dimension or the period
 (`subscription.handler-assigns-record-key`). The scope of a row and movements of a

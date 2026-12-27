@@ -52,6 +52,12 @@ export interface AgentAttributeDescription extends AgentColumnDescription {
   /** The system gives the value when the attribute is empty. */
   autonumber?: true
   /**
+   * The date of a document. Omit it on create for the current time, or give a
+   * day `YYYY-MM-DD`: the system chooses the time after the last document of
+   * that day. A full moment with an offset is kept as it is.
+   */
+  autotime?: true
+  /**
    * The condition on the target of `ref`: `attribute` of the target equals the
    * own `from`, otherwise the write is refused `choice.mismatch`. `header` —
    * `from` of a tabular section attribute is in the header, not in the row. An
@@ -197,6 +203,7 @@ function attributeOf(
     ...(a.minValue === undefined ? {} : { minValue: a.minValue }),
     ...(a.maxValue === undefined ? {} : { maxValue: a.maxValue }),
     ...(a.autonumber === undefined ? {} : { autonumber: a.autonumber }),
+    ...(a.autotime === undefined ? {} : { autotime: a.autotime }),
     ...(a.choice === undefined ? {} : { choice: a.choice }),
     insert: a.insert,
     update: a.update,

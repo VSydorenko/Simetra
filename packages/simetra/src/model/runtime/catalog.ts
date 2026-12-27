@@ -116,6 +116,12 @@ export const catalogEntryAttributeSchema = z.strictObject({
   total: z.literal(true).optional(),
   /** The system gives the value when the field is left empty: a number of a record. */
   autonumber: z.literal(true).optional(),
+  /**
+   * The date of a document: a command may omit it on create (now), or give a
+   * calendar day `YYYY-MM-DD` instead of a moment, and the system chooses the
+   * time within that day.
+   */
+  autotime: z.literal(true).optional(),
   maxLength: z.int().min(1).optional(),
   precision: z.int().min(1).optional(),
   scale: z.int().min(0).optional(),

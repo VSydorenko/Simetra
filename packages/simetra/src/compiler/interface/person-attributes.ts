@@ -9,7 +9,8 @@ import { objectEntity } from "../entity-fields"
  * закріплене (спека UI-1 §5.1). Обов'язковий при проведенні реквізит і
  * обов'язковий реквізит елемента довідника з групами у схемі nullable, тож
  * `required` каталогу їх не несе: про них кажуть `requiredOnPost` і
- * `requiredForItem`.
+ * `requiredForItem`. Дату документа `required` теж не несе, бо порожню заповнює
+ * база, але поле її форма мусить мати: день документа обирає людина.
  */
 export function personAttributes(
   model: CompiledModel,
@@ -27,6 +28,7 @@ export function personAttributes(
     const { id, column } = attribute
     if (!(
       attribute.required ||
+      attribute.autotime ||
       attribute.requiredOnPost ||
       attribute.requiredForItem
     ))

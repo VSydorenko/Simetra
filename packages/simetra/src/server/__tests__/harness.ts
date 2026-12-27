@@ -135,12 +135,14 @@ export const context = (
   action: string,
   object: string,
   root: string,
-  prefix = ""
+  prefix = "",
+  day = ""
 ) => ({
   text:
     "SELECT pg_catalog.set_config('simetra.command', $1, true), " +
-    "pg_catalog.set_config('simetra.number_prefix', $2, true)",
-  params: [JSON.stringify({ action, object, root }), prefix],
+    "pg_catalog.set_config('simetra.number_prefix', $2, true), " +
+    "pg_catalog.set_config('simetra.document_day', $3, true)",
+  params: [JSON.stringify({ action, object, root }), prefix, day],
 })
 export const call = (fn: string, args: string, params: (string | null)[]) => ({
   text: `SELECT "public"."${fn}"(${args}) AS r`,

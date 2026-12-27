@@ -25,7 +25,14 @@ export type WrittenRow<E> = EntityHeader<E> & {
  * `ctx.mark`.
  */
 export interface Draft<E> {
-  /** Attributes only: a tabular section goes to `tabularSections`. */
+  /**
+   * Attributes only: a tabular section goes to `tabularSections`. They are the
+   * input of the command, not the row: the `date` of a document is absent when
+   * the caller omitted it, or a day `YYYY-MM-DD` without a time, because the
+   * database gives the moment later, on the write. The hook may set a moment or
+   * a day, or remove the date: on create that is the current time, on update
+   * the date stays as it was.
+   */
   values?: Partial<EntityHeader<E>>
   /** Whole section arrays of the operation; `deleteIds` is not part of the draft. */
   tabularSections?: Record<string, Record<string, unknown>[]>
