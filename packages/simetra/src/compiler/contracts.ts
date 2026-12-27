@@ -225,8 +225,12 @@ export interface VirtualTableColumn {
    * вони збігаються з власними колонками регістра, а `origin.elementId`
    * відображає їх однозначно. П3
    * читає відповідність звідси, а не за суфіксом імені.
+   *
+   * `ownName` — ім'я колонки несе міру (`<ресурс>_<міра>`): таблиця віддає
+   * кілька мір ресурсу, тож імені ресурсу їм замало. Без нього колонка
+   * зветься самим ресурсом.
    */
-  source?: { resourceId: string; measure: ResourceMeasure }
+  source?: { resourceId: string; measure: ResourceMeasure; ownName?: true }
 }
 
 export interface RegisterContract {
@@ -2209,15 +2213,20 @@ function registerContract(
   const groupKey = [...carrier, ...dimensions].map((c) => c.name)
 
   // Колонка ресурсу з джерелом: id елемента беремо з origin, а не з імені.
-  const measured = (
-    r: PhysicalColumn,
-    measure: ResourceMeasure,
-    name = r.name
-  ) => ({
-    name,
+  const measured = (r: PhysicalColumn, measure: ResourceMeasure) => ({
+    name: r.name,
     type: measureType(r.type),
     source: { resourceId: must(r.origin.elementId), measure },
   })
+  // Кілька мір одного ресурсу поруч: ім'я кожної несе міру.
+  const measuredApart = (r: PhysicalColumn, measure: ResourceMeasure) => {
+    const column = measured(r, measure)
+    return {
+      ...column,
+      name: makeObjectName(r.name, undefined, measure),
+      source: { ...column.source, ownName: true as const },
+    }
+  }
   // Колонки будуються лише для таблиць, які регістр має: міри є тільки в
   // регістра накопичення, а ресурс регістра відомостей — будь-якого типу.
   const columnsFor: Record<VirtualTableKind, () => VirtualTableColumn[]> = {
@@ -2228,9 +2237,7 @@ function registerContract(
     balanceAndTurnovers: () => [
       ...[...carrier, ...dimensions].map(column),
       ...resources.flatMap((r) =>
-        MEASURES.map((measure) =>
-          measured(r, measure, makeObjectName(r.name, undefined, measure))
-        )
+        MEASURES.map((measure) => measuredApart(r, measure))
       ),
     ],
     turnovers: () => [

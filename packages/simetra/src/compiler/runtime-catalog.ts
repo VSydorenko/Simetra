@@ -450,8 +450,7 @@ function registersOf(
           {
             ...attribute,
             name:
-              vt.kind === "balanceAndTurnovers" &&
-              c.source.measure !== "turnover"
+              c.source.ownName === true
                 ? measureLogicalName(field.name, c.source.measure, style)
                 : attribute.name,
             column: c.name,

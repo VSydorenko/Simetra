@@ -547,22 +547,38 @@ describe("posting and register contracts", () => {
           {
             name: "qty_opening",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "opening" },
+            source: {
+              resourceId: expect.any(String),
+              measure: "opening",
+              ownName: true,
+            },
           },
           {
             name: "qty_receipt",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "receipt" },
+            source: {
+              resourceId: expect.any(String),
+              measure: "receipt",
+              ownName: true,
+            },
           },
           {
             name: "qty_expense",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "expense" },
+            source: {
+              resourceId: expect.any(String),
+              measure: "expense",
+              ownName: true,
+            },
           },
           {
             name: "qty_closing",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "closing" },
+            source: {
+              resourceId: expect.any(String),
+              measure: "closing",
+              ownName: true,
+            },
           },
         ],
       },
@@ -942,7 +958,7 @@ describe("posting and register contracts", () => {
       ].flatMap(([name, resourceId]) =>
         ["opening", "receipt", "expense", "closing"].map((measure) => [
           `${name}_${measure}`,
-          { resourceId, measure },
+          { resourceId, measure, ownName: true },
         ])
       )
     )
