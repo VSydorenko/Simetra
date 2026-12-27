@@ -29,6 +29,7 @@ export {
 } from "./use-targets"
 export { useMutation } from "./use-mutation"
 export { useWriter } from "./use-writer"
+export { useFormCodeLog } from "./use-form-code-log"
 export { useCan, useCanEach, type CanTarget } from "./use-can"
 export { useLiveUpdatesLost } from "./use-live-updates-lost"
 export type { CanAnswer, CanOptions } from "../store/rights"

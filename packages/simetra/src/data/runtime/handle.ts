@@ -3,6 +3,7 @@ import { DataError, what } from "../errors"
 import type { DataWriter } from "../data-writer"
 import type { CoreSession } from "../store/core"
 import type { CanAnswer, CanOptions, PlannedRead } from "../store/rights"
+import type { FormCodeFailure } from "../store/types"
 import type { DataRuntime } from "./runtime"
 
 /** One request of the runtime: the envelope without `subject`. */
@@ -34,6 +35,8 @@ export interface RuntimeHandle {
    * (`disposed`) and by `session-changed`.
    */
   readonly core: CoreSession
+  /** Writes a failure of the form code of an object into the runtime `log`. */
+  readonly logFormCode: (this: void, failure: FormCodeFailure) => void
   /** The writer of the core: one object per runtime (`writerOf`, `useWriter`). */
   readonly writer: DataWriter
   /**

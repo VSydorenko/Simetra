@@ -58,6 +58,7 @@ import {
   useRow,
   useMutation,
   useRows,
+  useFormCodeLog,
   useWriter,
   type Mutation,
   type UseRowResult,
@@ -190,6 +191,19 @@ describe("runtime holder", () => {
     off()
     holder.replace(undefined)
     expect(calls).toBe(2)
+  })
+})
+
+describe("useFormCodeLog", () => {
+  it("one function while the runtime is; without a runtime it writes nothing", () => {
+    const holder = createRuntimeHolder(makeRuntime().runtime)
+    const view = mount(holder, () => useFormCodeLog())
+    const first = view.last()
+    act(() => view.rerender())
+    expect(view.last()).toBe(first)
+    act(() => holder.replace(undefined, "signed-out"))
+    expect(view.last()).not.toBe(first)
+    view.last()({ object: TASK, phase: "load" })
   })
 })
 
