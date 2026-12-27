@@ -10,7 +10,7 @@ import type {
   FilterOperator,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
-import { RefView } from "../fields"
+import { ValueList } from "../fields/value-list"
 import { useTexts } from "../messages"
 
 const WORDS = {
@@ -25,9 +25,6 @@ const WORDS = {
   contains: "filter.contains",
   startsWith: "filter.starts",
 } as const satisfies Record<FilterOperator, MessageKey>
-
-/** Скільки значень переліку показує рядок; решту каже число. */
-const VALUES = 3
 
 /** Поле відбору: назва й тип значення. */
 export interface FilterField {
@@ -79,26 +76,14 @@ export function FilterText(props: {
     const { attribute: field, op, value } = node
     const { title, attribute } = fieldOf(field)
     const values = op === "isNull" ? [] : Array.isArray(value) ? value : [value]
-    const rest = values.length - VALUES
     return createElement(
       Fragment,
       null,
       `${title} ${message(WORDS[op])}`,
-      values.slice(0, VALUES).map((one: unknown, i) =>
-        createElement(
-          Fragment,
-          { key: i },
-          i === 0 ? " " : ", ",
-          attribute === undefined
-            ? String(one)
-            : createElement(RefView, {
-                attribute,
-                value: one,
-                rowScope: null,
-              })
-        )
-      ),
-      rest > 0 ? `, ${message("filter.more")} ${rest}` : null
+      values.length === 0 ? null : " ",
+      attribute === undefined
+        ? values.map(String).join(", ")
+        : createElement(ValueList, { attribute, values, rowScope: null })
     )
   }
   return createElement(Fragment, null, textOf(props.filter, false))
