@@ -1,6 +1,7 @@
 import {
   REPORT_ROWS_MAX,
   measureClosure,
+  reportRef,
   type CatalogReportFormula,
   type CommandError,
   type MetadataRef,
@@ -25,7 +26,7 @@ import {
   type ReportAccess,
   type ReportMoments,
 } from "./report-access"
-import { componentsOf, reportRef, type ResolvedReport } from "./report"
+import { componentsOf, type ResolvedReport } from "./report"
 
 /**
  * Числа звіту (спека звітів §5.4 «Один оператор», §5.5): один оператор плану

@@ -54,6 +54,7 @@ import { decidingIssue, issueReason, operationRefusalPath } from "./read"
 import {
   fitParts,
   fitRunResult,
+  reportFits,
   type ReadSlot,
   type WireReadItem,
 } from "./response-budget"
@@ -71,6 +72,7 @@ import { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
 type Request = DataRequest["request"]
 type RunRequest = Extract<Request, { type: "run" }>
 type ReadRequest = Extract<Request, { type: "read" }>
+type ReportWireRequest = Extract<Request, { type: "report" }>
 
 /**
  * Етап запиту запису для долі помилки (спека журналу «Сервер» §5.3): до
@@ -113,7 +115,7 @@ function staleRequest(raw: unknown): boolean {
     if (!isPlainObject(request)) return false
     const { type } = request
     if (type === "read") return !Object.hasOwn(request, "items")
-    return typeof type === "string" && type !== "run"
+    return typeof type === "string" && type !== "run" && type !== "report"
   } catch {
     return false
   }
@@ -219,6 +221,11 @@ function envelopeRefusal(
       opIndex = at
       path = path.slice(3)
     } else {
+      // Відмову налаштувань називає звіт, як і відмова рантайму.
+      object = rawObject(() => {
+        const { type, report } = request() as Record<string, unknown>
+        return type === "report" ? report : undefined
+      })
       path = path.slice(1)
     }
   }
@@ -321,7 +328,12 @@ export function createDataHandler(
   const { catalog } = runtime
   const serverHash = catalog.snapshotHash
   // Один індекс на життя обробника: звірка, мапінг і бюджет бачать той самий.
-  const index = catalogIndex(catalog.objects, catalog.registers)
+  const index = catalogIndex(
+    catalog.objects,
+    catalog.registers,
+    undefined,
+    catalog.reports
+  )
   // Одне значення на всі відповіді `version`, тож заморожене: викликач у
   // процесі, що змінив би його, інакше змінив би й наступні відповіді.
   const version: VersionValue = Object.freeze({
@@ -474,6 +486,29 @@ export function createDataHandler(
     return "code" in value
       ? failure(errorToWire(index, value), {})
       : { ok: true, value, serverHash }
+  }
+
+  async function report(
+    runtime: CommandRuntime,
+    claims: SessionClaims,
+    { report, readHash, settings }: ReportWireRequest
+  ): Promise<DataResponse> {
+    // Налаштування називають `id` каталогу: під іншим хешем вони могли б
+    // означати інші числа, тож клієнт спершу оновлює каталог.
+    if (index.reportById.get(report)?.readHash !== readHash) {
+      return failure({ code: "command.stale-client", object: report }, {})
+    }
+    const value = await runtime.report(claims, { report, settings })
+    return reportFits(value, serverHash)
+      ? { ok: true, value, serverHash }
+      : failure(
+          {
+            code: "command.invalid",
+            reason: LIMIT_REASONS.responseTooLarge,
+            object: report,
+          },
+          {}
+        )
   }
 
   async function run(
@@ -636,9 +671,14 @@ export function createDataHandler(
     }
     // Кроки 4–6.
     try {
-      return request.type === "read"
-        ? await read(runtime, claims, request)
-        : await run(runtime, stage, claims, request)
+      switch (request.type) {
+        case "read":
+          return await read(runtime, claims, request)
+        case "report":
+          return await report(runtime, claims, request)
+        case "run":
+          return await run(runtime, stage, claims, request)
+      }
     } catch (error) {
       if (error instanceof CommandFailure) {
         return failure(errorToWire(index, error.error), stage)

@@ -1,6 +1,5 @@
 import {
   CommandFailure,
-  KIND_REGISTRY,
   compileFilter,
   conditionLeaves,
   fieldInfoOfColumns,
@@ -8,14 +7,13 @@ import {
   formulaMeasures,
   isDate,
   measureClosure,
+  reportRef,
   reportSettingsSchema,
   withinAggregateLimit,
   type CommandError,
   type FieldInfo,
   type Filter,
   type FilterCondition,
-  type MetadataKind,
-  type MetadataRef,
   type ReportSettings,
   type RuntimeCatalog,
   type RuntimeRegister,
@@ -73,18 +71,6 @@ const invalid = (path?: string, reason?: string): never => {
     path === undefined ? base : { ...base, path, pathKind: "structural" }
   )
 }
-
-// Вид звіту каже реєстр: літерал виду тут був би другим його джерелом.
-const reportKind = (): MetadataKind =>
-  (Object.keys(KIND_REGISTRY) as MetadataKind[]).find(
-    (kind) => KIND_REGISTRY[kind].report === true
-  )!
-
-/** The reference of a report, as an error names it. */
-export const reportRef = ({ name }: RuntimeReport): MetadataRef => ({
-  kind: reportKind(),
-  name,
-})
 
 const requestSchema = z.strictObject({
   report: z.guid(),
