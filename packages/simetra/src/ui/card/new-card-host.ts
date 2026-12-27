@@ -56,6 +56,13 @@ export interface NewCardHostProps {
    * field leaves the field empty.
    */
   parent?: string | undefined
+  /**
+   * The day `YYYY-MM-DD` the date of a new document opens with, read once;
+   * without it — the day of the project zone now. A route rendered on the
+   * server gives the day it read in its loader, so that both sides of a
+   * midnight show the same one.
+   */
+  today?: string | undefined
 }
 
 /** What only a window of the platform gives the host; not public. */
@@ -93,7 +100,7 @@ export interface HostNewCardProps extends Omit<
  * that belongs to a scope.
  */
 export function NewCardHost(props: NewCardHostProps): ReactElement {
-  const { object, page, folder = false, parent } = props
+  const { object, page, folder = false, parent, today } = props
   const entry = useCatalogEntry(object)
   const { scope } = useNewRecordScope(entry)
   const flag = folder && takesFolders(entry) ? folderFlag(entry) : undefined
@@ -113,6 +120,7 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
   return createElement(HostNewCard, {
     object,
     page,
+    today,
     waits:
       asked !== undefined &&
       read.row === undefined &&
@@ -189,6 +197,7 @@ export function HostNewCard(props: HostNewCardProps): ReactElement {
     open,
     onReopen: setChosen,
     initial: props.initial,
+    today: props.today,
     inWindow: props.inWindow === true,
     formRef: props.formRef,
   })
@@ -283,16 +292,17 @@ function NewCard(props: {
   open: NonNullable<CardReaders["open"]>
   onReopen(scope: string | undefined): void
   initial: InitialValues | undefined
+  today: string | undefined
   inWindow: boolean
   formRef: HostNewCardProps["formRef"]
 }): ReactElement {
   const { object, entry, scope, selected, open, onReopen } = props
-  const { initial, inWindow, formRef } = props
+  const { initial, today, inWindow, formRef } = props
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const { state, form } = useNewCardForm({
-    ...{ object, entry, scope, initial, query, open },
+    ...{ object, entry, scope, initial, today, query, open },
   })
   useImperativeHandle(formRef, () => form, [form])
   // Доки ключа немає, читати нічого.

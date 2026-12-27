@@ -1,7 +1,11 @@
 import { useState, useSyncExternalStore } from "react"
 import type { CardInput } from "simetra/data"
 import { useWriter, type CardReaders } from "simetra/data/react"
-import { encodeAttributeValue, type CatalogEntry } from "simetra/model"
+import {
+  encodeAttributeValue,
+  periodDates,
+  type CatalogEntry,
+} from "simetra/model"
 import { createFormController } from "simetra/ui/model"
 import { useTimeZone } from "../catalog"
 import { folderValues, isFolder } from "../folder"
@@ -26,6 +30,7 @@ function writable(entry: CatalogEntry, values: InitialValues): InitialValues {
           "error" in
           encodeAttributeValue(attribute, value, name, "attribute", {
             maxBytes: true,
+            day: true,
           })
         )
       )
@@ -45,11 +50,16 @@ export function useNewCardForm(input: {
   readonly scope: string | undefined
   /** Values beside the defaults, not entered by the user; read once, as the form opens. */
   readonly initial?: InitialValues | undefined
+  /**
+   * The day `YYYY-MM-DD` an `autotime` date opens with, read once; without it —
+   * the day of the project zone now.
+   */
+  readonly today?: string | undefined
   /** What the card of the row reads: that of the `useRow` beside it. */
   readonly query: Omit<CardInput, "object" | "id">
   readonly open: NonNullable<CardReaders["open"]>
 }): CardForm {
-  const { object, entry, scope, initial, query, open } = input
+  const { object, entry, scope, initial, today, query, open } = input
   const writer = useWriter()
   const timezone = useTimeZone()
   const [form] = useState(() =>
@@ -73,7 +83,19 @@ export function useNewCardForm(input: {
         // Під чернеткою, а не в ній: правкою людини ці значення не стають.
         defaults() {
           const given = writable(entry, initial ?? {})
-          const usual = writer.defaults(object)
+          // Лише день: час поставить сервер, коли писатиме.
+          const day =
+            today ??
+            periodDates({ named: "today" }, timezone, new Date().toISOString())
+              .from
+          const dated = entry.attributes.filter((a) => a.autotime === true)
+          const usual = {
+            ...writer.defaults(object),
+            ...writable(
+              entry,
+              Object.fromEntries(dated.map((a) => [a.name, day]))
+            ),
+          }
           return {
             ...(isFolder(entry, given) ? folderValues(entry, usual) : usual),
             ...given,

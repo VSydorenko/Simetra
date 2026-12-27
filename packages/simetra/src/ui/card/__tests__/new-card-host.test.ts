@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { writerOf } from "simetra/data"
 import { en } from "simetra/ui/model"
 import { failedWrite } from "../../../data/__tests__/support"
@@ -587,5 +587,35 @@ describe("NewCardHost — права", () => {
     await act(() => o.rightsChanged())
     await flush()
     expect(o.input("title")!.value).toBe("mine")
+  })
+})
+
+describe("NewCardHost — дата з autotime", () => {
+  const entry = {
+    attributes: [
+      ...task.attributes,
+      catalogEntryAttribute({
+        ...{ name: "date", column: "date", type: "DateTime" },
+        ...{ required: false, notNull: true, autotime: true },
+      }),
+    ],
+  }
+  afterEach(() => void vi.useRealTimers())
+
+  it("відкривається днем поясу проєкту й пише саме його, хоч настала нова доба", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    // У Києві вже наступний день.
+    vi.setSystemTime("2026-12-31T22:30:00Z")
+    const o = await opened({ entry, timezone: "Europe/Kyiv" })
+    const date = o.c.querySelector<HTMLInputElement>(
+      'input[data-field="date"]'
+    )!
+    expect(date.value).toBe("2027-01-01")
+    vi.setSystemTime("2027-01-05T10:00:00Z")
+    type(o, "title", "first")
+    await save(o)
+    expect(o.runs().map(({ values }) => values)).toEqual([
+      { org_id: S, title: "first", date: "2027-01-01" },
+    ])
   })
 })

@@ -1747,3 +1747,89 @@ describe("entityNewRoute", () => {
     expect(container.textContent).toContain("shell.card-route-missing")
   })
 })
+
+describe("entityNewRoute: день нового документа", () => {
+  const dated = OBJECTS.map((entry) =>
+    entry.id === taskEntry.id
+      ? {
+          ...entry,
+          attributes: [
+            ...entry.attributes,
+            catalogEntryAttribute({
+              name: "date",
+              column: "date",
+              type: "DateTime",
+              required: false,
+              notNull: true,
+              autotime: true,
+            }),
+          ],
+        }
+      : entry
+  )
+
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }))
+  afterEach(() => void vi.useRealTimers())
+
+  function opened(initial: string) {
+    const { app, holder } = harness({ create: true, objects: dated })
+    const entity = app.object(task)
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      selectedScope: { org: S },
+      initial,
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(entity)),
+        route(root, "/tasks/new", entityNewRoute(entity)),
+      ],
+    })
+    const go = async (to: string) => {
+      await act(async () => void (await router.navigate({ to })))
+      await flush()
+    }
+    return { router, element, go }
+  }
+  const date = (container: HTMLElement) =>
+    container.querySelector<HTMLInputElement>('input[data-field="date"]')!
+
+  it("перший кадр показує день loader, хоч північ уже минула", async () => {
+    // Пояс проєкту тестового каталогу — UTC.
+    vi.setSystemTime("2026-12-31T23:59:59.900Z")
+    const { router, element, go } = opened("/tasks/new")
+    await router.load()
+    vi.setSystemTime("2027-01-01T00:00:00.100Z")
+    const { container } = render(element)
+    await flush()
+    expect(date(container).value).toBe("2026-12-31")
+    // Обов'язковості в нового немає, а під полем — що буде з часом.
+    const slot = date(container).closest("[data-field-slot]")!
+    expect(slot.querySelector("[data-required]")).toBeNull()
+    expect(slot.textContent).toContain(en["value.timeAutomatic"])
+    // Незаймана форма йде без питання.
+    await go("/tasks")
+    expect(router.state.location.pathname).toBe("/tasks")
+  })
+
+  it.each<[string, boolean]>([
+    ["повторний вхід", false],
+    ["перехід після preload", true],
+  ])("%s читає день наново", async (_, preload) => {
+    vi.setSystemTime("2026-12-30T12:00:00Z")
+    const { router, element, go } = opened("/tasks")
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    await go("/tasks/new")
+    expect(date(container).value).toBe("2026-12-30")
+    await go("/tasks")
+    if (preload) {
+      vi.setSystemTime("2026-12-30T23:59:59Z")
+      await router.preloadRoute({ to: "/tasks/new" })
+    }
+    // Preload щойно був: роутер за замовчуванням вважав би його свіжим.
+    vi.setSystemTime(preload ? "2026-12-31T00:00:05Z" : "2027-01-02T12:00:00Z")
+    await go("/tasks/new")
+    expect(date(container).value).toBe(preload ? "2026-12-31" : "2027-01-02")
+  })
+})
