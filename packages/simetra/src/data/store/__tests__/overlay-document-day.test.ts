@@ -67,6 +67,7 @@ async function opened(beforeWrite = false) {
   const { version } = row()
   return {
     h,
+    card,
     row,
     version,
     server: () => h.fake.row(TASK, K)!.values.date,
@@ -151,16 +152,89 @@ describe.each([
     }
   )
 
-  it("an edit begun over the day and saved after the answer goes over the moment of that version", async () => {
+  it("an edit begun over the day and saved after the answer is a conflict: the version of the caller does not vouch for the time", async () => {
     const o = await opened(beforeWrite)
     const first = o.edit(DAY, TEN)
     await o.answer()
     const written = await first.settled
     if (!written.ok) throw new Error("the first edit was refused")
     const second = o.edit(ELEVEN, DAY, written.writtenVersions[0])
+    expect(o.h.port.runs).toBe(1)
+    expect(await second.settled).toEqual(conflict)
+    expect(o.server()).toBe(MOMENT)
+  })
+
+  it.each([
+    ["alone", false],
+    ["behind an own edit of another field", true],
+  ])(
+    "a foreign time read while the own answer still travels is a conflict, %s: the version of that row is no proof",
+    async (_, between) => {
+      const o = await opened(beforeWrite)
+      const first = o.edit(DAY, TEN)
+      // Сервер записав, а відповідь ще в дорозі.
+      let deliver: () => void = () => {}
+      o.h.port.transform = (value) =>
+        new Promise((resolve) => (deliver = () => resolve(value)))
+      await o.answer()
+      expect(o.server()).toBe(MOMENT)
+      o.h.port.transform = undefined
+      const theirs = "2026-12-25T10:00:00.000000Z"
+      o.h.fake.edit(TASK, K, { date: theirs })
+      o.card.refresh()
+      await settle()
+      expect(o.row()).toMatchObject({
+        values: { date: theirs },
+        fields: { date: { state: "pending", value: DAY } },
+      })
+      const seen = o.row().version
+      if (between)
+        void o.h.core.update(
+          TASK,
+          K,
+          { title: "mine" },
+          { expectedVersion: seen, baseValues: { title: o.row().values.title } }
+        )
+      const second = o.edit(ELEVEN, DAY, seen)
+      deliver()
+      await settle()
+      await o.answer()
+      expect(await first.settled).toMatchObject({ ok: true })
+      expect(o.h.port.runs).toBe(between ? 2 : 1)
+      expect(await second.settled).toEqual(conflict)
+      expect(o.server()).toBe(theirs)
+    }
+  )
+
+  it("an own edit of another field on either side of the day does not break the chain", async () => {
+    const o = await opened(beforeWrite)
+    const title = (from: string, to: string) =>
+      o.h.core.update(
+        TASK,
+        K,
+        { title: to },
+        { expectedVersion: o.version, baseValues: { title: from } }
+      )
+    void title("t1", "a")
+    void o.edit(DAY, TEN)
+    void title("a", "b")
+    const last = o.edit(ELEVEN, DAY)
+    for (let i = 0; i < 4; i++) await o.answer()
+    expect(o.h.port.runs).toBe(4)
+    expect(await last.settled).toMatchObject({ ok: true })
+    expect(o.wire()[3]).toMatchObject({ expectedValues: { date: MOMENT } })
+  })
+
+  it("a foreign change of another field before the own write: the next edit is a conflict, nothing is lost", async () => {
+    const o = await opened(beforeWrite)
+    o.h.fake.edit(TASK, K, { notes: "theirs" })
+    const first = o.edit(DAY, TEN)
+    const second = o.edit(ELEVEN, DAY)
     await o.answer()
-    expect(await second.settled).toMatchObject({ ok: true })
-    expect(o.wire()[1]).toMatchObject({ expectedValues: { date: MOMENT } })
+    await o.answer()
+    expect(await first.settled).toMatchObject({ ok: true })
+    expect(await second.settled).toEqual(conflict)
+    expect(o.server()).toBe(MOMENT)
   })
 
   it.each([

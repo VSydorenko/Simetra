@@ -516,6 +516,13 @@ interface JournalEntry {
    * attempt starts ({@link proceed}). Empty without a base and once erased.
    */
   cells: ReadonlyMap<string, unknown>
+  /**
+   * An own write of this queue sent every day without a time among the cells,
+   * and `expectedVersion` is a version own writes left: only then the time of
+   * the row of that version is the one the server gave that day
+   * ({@link moveVersions}, {@link against}).
+   */
+  overOwnDay: boolean
   /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
   readonly based: boolean
   state: JournalState
@@ -1224,6 +1231,7 @@ export function createOverlay(deps: {
       callEpoch: session.versions.current(),
       ...spec,
       policy: "await",
+      overOwnDay: false,
       // Стан до старту: передачу бази судять раніше, ніж `begin`.
       state: "queued",
       error: undefined,
@@ -1361,11 +1369,13 @@ export function createOverlay(deps: {
       attribute !== undefined && dayWithoutTime(attribute, value) !== undefined
     )
   }
-  /** Правка над днем без часу: людина бачила власний запис, що ще летів. */
-  const hasDayCell = ({ object, cells }: JournalEntry) =>
-    [...cells].some(([field, cell]) =>
+  /** Дні без часу серед клітинок: людина бачила власний запис, що ще летів. */
+  const dayCells = ({ object, cells }: JournalEntry) =>
+    [...cells].filter(([field, cell]) =>
       isDay(objectOf(object).entry, field, cell)
     )
+  const sentDaysOf = (written: JournalEntry, next: JournalEntry) =>
+    dayCells(next).every(([field, day]) => headerOf(written)[field] === day)
 
   /**
    * Inside a `commit`: the one rule of the version in the key queue
@@ -1375,8 +1385,11 @@ export function createOverlay(deps: {
    * `before` in the epoch of the answer (`callEpoch`, also one the caller gave)
    * takes `after`. A foreign change leaves `before` unequal, and the server
    * refuses the caller's version honestly. A mark writes no field. A day has no
-   * moment to compare until that write gives it one, so the version tells
-   * whether the time of the row is the one this write left ({@link against}).
+   * moment to compare until the write that sent it gives it one, so only that
+   * write vouches for the time of the row it left (`overOwnDay`), and the own
+   * writes after it carry that on. The version of the caller vouches for
+   * nothing: its row may already hold a foreign time while the own answer still
+   * travels.
    * Another `update` never moves: with a base its checked cells choose the
    * version, without one the caller's version is all that shows the server a
    * value its author has not seen.
@@ -1391,11 +1404,13 @@ export function createOverlay(deps: {
       if (
         newer &&
         next.state === "queued" &&
-        (next.action === "markDeletion" || hasDayCell(next)) &&
+        (next.action === "markDeletion" || dayCells(next).length > 0) &&
         next.callEpoch === session.versions.current() &&
         next.expectedVersion === attempt.written?.before
-      )
+      ) {
         next.expectedVersion = after
+        next.overOwnDay ||= sentDaysOf(entry, next)
+      }
       // Старша — повторена, поки ця летіла: свою версію вона лишає.
       newer ||= next === entry
     }
@@ -1654,8 +1669,8 @@ export function createOverlay(deps: {
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
    * nothing); the version and its epoch are the row's only when every cell is
    * checked, else the mutation's own. A day without a time equals a moment of
-   * that day only in the row of the mutation's own version: in another one the
-   * time may be a foreign change.
+   * that day only in the row an own write left (`overOwnDay`): in another one
+   * the time may be a foreign change.
    */
   function against(
     entry: JournalEntry,
@@ -1673,7 +1688,8 @@ export function createOverlay(deps: {
     }
     if (row === undefined || entry.cells.size === 0) return caller
     const { attributes } = objectOf(entry.object).entry
-    const isOwnVersion =
+    const isOwnRow =
+      entry.overOwnDay &&
       row.version === entry.expectedVersion &&
       (row.versionEpoch ?? null) === entry.callEpoch
     const cells = new Map(entry.cells)
@@ -1688,7 +1704,7 @@ export function createOverlay(deps: {
         value === undefined ||
         !(
           equalValue(value, cell) ||
-          (isOwnVersion &&
+          (isOwnRow &&
             attribute !== undefined &&
             isMomentOfSentDay(attribute, cell, value, timezone))
         )
