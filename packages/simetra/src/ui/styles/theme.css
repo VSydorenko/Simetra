@@ -176,6 +176,8 @@
     --text-input: var(--text-base);
     --leading-text: 1.45;
     --leading-textarea: 1.5;
+    /* Дві лінії назви в рядку аркуша для пальця */
+    --leading-sheet: 1.3;
     --font-weight-normal: 400;
     --font-weight-book: 450;
     --font-weight-medium: 500;
@@ -225,7 +227,7 @@
 
     /*
      * Таблиця результату. Ширина колонок стала: шапка й рядки — різні
-     * контейнери, а закріплена колонка стоїть на відстані попередніх.
+     * контейнери.
      */
     /*
      * Найменша ширина колонки списку за типом значення. Дата, момент і число
@@ -239,8 +241,51 @@
     --spacing-column-flag: 120px;
     --spacing-column-gap: 20px;
 
-    --spacing-result-group: 200px;
     --spacing-result-cell: 150px;
+
+    /*
+     * Аркуш звіту. Рядок щільний, бо звіт читають, а не заповнюють; назва має
+     * стелю, щоб один довгий запис не виштовхнув чисел за екран.
+     */
+    --spacing-sheet-row: 27px;
+    --spacing-sheet-name: 420px;
+    --spacing-sheet-number: 96px;
+    --spacing-sheet-step: 15px;
+    --spacing-sheet-gutter: 17px;
+    --spacing-sheet-term: 86px;
+    --spacing-report-panel: 292px;
+    --spacing-report-variant: 260px;
+    --spacing-report-min: 480px;
+
+    /* Правила оформлення: текст читається й на тлі кожного рівня */
+    --color-sheet-red: light-dark(
+      color-mix(in oklab, var(--color-tone-red) 85%, oklch(0% 0 0)),
+      color-mix(in oklab, var(--color-tone-red) 60%, oklch(100% 0 0))
+    );
+    --color-sheet-green: light-dark(
+      color-mix(in oklab, var(--color-tone-green) 85%, oklch(0% 0 0)),
+      color-mix(in oklab, var(--color-tone-green) 60%, oklch(100% 0 0))
+    );
+    /* Власний жовтий: бурштин тону зливався б із теплою палітрою */
+    --color-sheet-highlight: light-dark(
+      oklch(95.5% 0.1 102),
+      oklch(38% 0.07 100)
+    );
+    /* Сходинка групи: її число ставить рядок */
+    --sheet-step: 0;
+    /* Місце під липкою шапкою й назвою: міряє сам аркуш */
+    --sheet-head: 0px;
+    --sheet-pinned: 0px;
+
+    /* Рівні аркуша без палітри */
+    --color-sheet-line: var(--color-line);
+    --color-sheet-head: var(--color-surface-sunken);
+    --color-sheet-head-text: var(--color-text-secondary);
+    --color-sheet-head-line: var(--color-line);
+    --color-sheet-level-1: var(--color-surface);
+    --color-sheet-level-2: var(--color-surface);
+    --color-sheet-level-3: var(--color-surface);
+    --color-sheet-total: var(--color-surface-sunken);
 
     /*
      * Рух (спека візуальної мови §5.6). Тривалості, масштаби й зсуви —
@@ -331,6 +376,9 @@
       --spacing-control-md: 40px;
       --spacing-control-lg: 44px;
       --spacing-page-x: 16px;
+      /* Поруч із назвою видно ще колонку чисел */
+      --spacing-sheet-name: 172px;
+      --spacing-sheet-number: 84px;
       --text-input: var(--text-lg);
     }
 
@@ -338,6 +386,98 @@
     :root[data-density="compact"] {
       --spacing-row: var(--spacing-row-narrow);
       --spacing-sidebar-row: 30px;
+    }
+  }
+
+  /*
+   * Палітра рівнів аркуша звіту: складена з тонів, тож темна тема свого переліку
+   * не має.
+   */
+  .simetra-sheet[data-palette="blue"] {
+    --color-sheet-tone: var(--color-tone-blue);
+  }
+
+  .simetra-sheet[data-palette="green"] {
+    --color-sheet-tone: var(--color-tone-green);
+  }
+
+  .simetra-sheet[data-palette="warm"] {
+    --color-sheet-tone: var(--color-tone-orange);
+  }
+
+  .simetra-sheet:is(
+    [data-palette="blue"],
+    [data-palette="green"],
+    [data-palette="warm"]
+  ) {
+    --color-sheet-line: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 26%,
+      var(--color-surface)
+    );
+    --color-sheet-head: light-dark(
+      color-mix(in oklab, var(--color-sheet-tone) 94%, oklch(0% 0 0)),
+      color-mix(in oklab, var(--color-sheet-tone) 40%, var(--color-surface))
+    );
+    --color-sheet-head-text: light-dark(oklch(100% 0 0), var(--color-text));
+    --color-sheet-head-line: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 80%,
+      var(--color-surface)
+    );
+    --color-sheet-level-1: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 24%,
+      var(--color-surface)
+    );
+    --color-sheet-level-2: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 13%,
+      var(--color-surface)
+    );
+    --color-sheet-level-3: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 6%,
+      var(--color-surface)
+    );
+    --color-sheet-total: color-mix(
+      in oklab,
+      var(--color-sheet-tone) 36%,
+      var(--color-surface)
+    );
+  }
+
+  .simetra-sheet[data-palette="mixed"] {
+    --color-sheet-line: var(--color-line-strong);
+    --color-sheet-head: var(--color-surface-muted);
+    --color-sheet-head-text: var(--color-text);
+    --color-sheet-head-line: var(--color-line-strong);
+    --color-sheet-level-1: color-mix(
+      in oklab,
+      var(--color-tone-blue) 20%,
+      var(--color-surface)
+    );
+    --color-sheet-level-2: color-mix(
+      in oklab,
+      var(--color-tone-green) 18%,
+      var(--color-surface)
+    );
+    --color-sheet-level-3: color-mix(
+      in oklab,
+      var(--color-tone-amber) 15%,
+      var(--color-surface)
+    );
+    --color-sheet-total: color-mix(
+      in oklab,
+      var(--color-tone-violet) 24%,
+      var(--color-surface)
+    );
+  }
+
+  /* Дотик: рядок аркуша — ціль для пальця */
+  @media (pointer: coarse) {
+    :root {
+      --spacing-sheet-row: 40px;
     }
   }
 

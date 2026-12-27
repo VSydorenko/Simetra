@@ -1,6 +1,5 @@
 import {
   BALANCE_CHECK_ISOLATION_ERROR,
-  KIND_REGISTRY,
   COMMAND_CORE_ERRORS,
   authorColumns,
   quoteIdent,
@@ -32,7 +31,7 @@ import {
   readCommittedOnly,
 } from "./plpgsql-text"
 import { copyColumns } from "./copy-columns"
-import { standardColumn } from "./standard-column"
+import { numberingDateColumnOf } from "./standard-column"
 import {
   balanceReadOf,
   mainTableOf,
@@ -848,15 +847,7 @@ export function balanceCheckFunction(
   // Дата проведення — стандартна колонка `date` документа; її джерело —
   // `numberingDateColumn` реєстру виду (так само, як у нумерації), а не літерал.
   const document = must(input.objects.find((o) => o.id === contract.objectId))
-  const def = KIND_REGISTRY[document.kind]
-  const dateDef = must(
-    def
-      .standardColumns(document.data, undefined)
-      .find((d) => d.logicalName === def.numberingDateColumn)
-  )
-  const date = q(
-    standardColumn(contract.table, dateDef, input.attributeCase).name
-  )
+  const date = q(must(numberingDateColumnOf(document, contract.table)).name)
   const carrier = r.table.columns.find(
     (c) => c.origin.scopeKindId !== undefined
   )

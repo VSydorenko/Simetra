@@ -92,7 +92,7 @@ const K = `'${ORG_KIND_ID}'::uuid`
 const ROLE = `'${TENANT_OWNER_ID}'::uuid`
 const ME = "(SELECT simetra.current_user_id())"
 const context = (action: string, object: string, root: string) =>
-  `SELECT set_config('simetra.command', jsonb_build_object('action', '${action}', 'object', '${object}', 'root', ${root})::text, true), set_config('simetra.number_prefix', '', true)`
+  `SELECT set_config('simetra.command', jsonb_build_object('action', '${action}', 'object', '${object}', 'root', ${root})::text, true), set_config('simetra.number_prefix', '', true), set_config('simetra.document_day', '', true)`
 
 /** Очікуване тіло функції гранту виду `org`; `holders` — лише з `fullAccess`. */
 function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
@@ -151,11 +151,15 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
     ],
     ["refuse"],
     ["assign", "v_context := current_setting('simetra.command', true)"],
-    // префікс кореня скидається з кожним перемиканням контексту й
-    // повертається разом із контекстом кореня
+    // префікс і день кореня скидаються з кожним перемиканням контексту й
+    // повертаються разом із контекстом кореня
     [
       "assign",
       "v_prefix := coalesce(current_setting('simetra.number_prefix', true), '')",
+    ],
+    [
+      "assign",
+      "v_day := coalesce(current_setting('simetra.document_day', true), '')",
     ],
     ["perform", context("create", "org_member", "$2")],
     ["assign", "v_in := jsonb_populate_record(NULL::public.org_member, $3)"],
@@ -202,7 +206,7 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
     // (9) контекст кореня
     [
       "perform",
-      "SELECT set_config('simetra.command', v_context, true), set_config('simetra.number_prefix', v_prefix, true)",
+      "SELECT set_config('simetra.command', v_context, true), set_config('simetra.number_prefix', v_prefix, true), set_config('simetra.document_day', v_day, true)",
     ],
   ]
 }

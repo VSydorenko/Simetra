@@ -34,13 +34,15 @@ function missingRequired(
   )
   return [...personAttributes(model, object, entry)]
     .filter(([id]) => !shown.has(id))
-    .map(([id, { name, required }]) =>
+    .map(([id, { name, required, autotime }]) =>
       diagnostic("form.required-missing", object.file, "/presentation/form", {
         kind: object.kind,
         object: object.name,
         attribute: name,
-        // `required` — уже при створенні; інакше відмовить лише проведення.
-        requiredOn: required ? "create" : "posting",
+        // `required` і дата документа — уже при створенні; інакше відмовить лише проведення.
+        requiredOn: required || autotime ? "create" : "posting",
+        // Дату документа сервер ставить і сам: у тексту своя причина.
+        ...(autotime ? { autotime: "yes" } : {}),
         // Стандартний реквізит `filledByCode` не має: порада — лише поле.
         ...(parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }),
       })

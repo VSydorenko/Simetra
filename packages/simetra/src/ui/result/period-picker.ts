@@ -9,9 +9,12 @@ import {
 } from "react"
 import {
   NAMED_PERIODS,
+  momentToZonedTime,
+  periodDates,
   type PeriodDates,
   type PeriodSelection,
 } from "simetra/model"
+import { useTimeZone } from "../catalog"
 import { DateField } from "../fields/date-time"
 import { inputRefusalText, type InputReason } from "../fields/input-refusal"
 import { valueText } from "simetra/ui/model"
@@ -61,6 +64,55 @@ const isReversed = ({ from, to }: PeriodDates) =>
   // Дати одного запису: порядок тексту — порядок днів.
   from !== null && to !== null && from > to
 
+/** Дати періоду текстом; відкрита межа — «…». Не публічний API. */
+export function usePeriodText(): (dates: PeriodDates) => string {
+  const options = useTextOptions()
+  const dayText = (date: string | null) => {
+    const day = valueText({ type: "Date" }, date, {
+      ...options,
+      timezone: "UTC",
+    })
+    return day.type === "text" ? day.text : "…"
+  }
+  return ({ from, to }) => `${dayText(from)} – ${dayText(to)}`
+}
+
+/**
+ * A period as a label tells it apart: `short` leaves the current year out, `full`
+ * does not. A named period stands as its dates today, by the clock of the project.
+ */
+export function usePeriodLabel(): (period: PeriodSelection) => {
+  readonly short: string
+  readonly full: string
+} {
+  const datesText = usePeriodText()
+  const timezone = useTimeZone()
+  return (period) => {
+    const now = new Date().toISOString()
+    const dates = periodDates(period, timezone, now)
+    const full = datesText(dates)
+    const year = momentToZonedTime(now, timezone).local.slice(0, 4)
+    // Рік стоїть з краю дати, у кожної мови зі свого: разом із ним іде його
+    // роздільник.
+    const isThisYear = (date: string | null) =>
+      date === null || date.startsWith(year)
+    return {
+      full,
+      short:
+        isThisYear(dates.from) && isThisYear(dates.to)
+          ? full
+              .split(" – ")
+              .map((day) =>
+                day
+                  .replace(`${year}-`, "")
+                  .replace(new RegExp(`[./ ]${year}$`), "")
+              )
+              .join(" – ")
+          : full,
+    }
+  }
+}
+
 /**
  * The choice of a period: a name, or two dates with both days included; an empty
  * date is an open bound. It gives dates and names, never moments: what day a
@@ -70,14 +122,7 @@ const isReversed = ({ from, to }: PeriodDates) =>
 export function PeriodPicker(props: PeriodPickerProps): ReactElement {
   const { value, resolved, disabled } = props
   const { message } = useTexts()
-  const options = useTextOptions()
-  const dayText = (date: string | null) => {
-    const day = valueText({ type: "Date" }, date, {
-      ...options,
-      timezone: "UTC",
-    })
-    return day.type === "text" ? day.text : "…"
-  }
+  const datesText = usePeriodText()
   const id = useId()
   const [given, setGiven] = useState(keyOf(value))
   /** Людина вибрала «Дати», а першої дати ще не дала. */
@@ -214,7 +259,7 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
         : createElement(
             "span",
             { className: "simetra-period__resolved" },
-            `${dayText(resolved.from)} – ${dayText(resolved.to)}`
+            datesText(resolved)
           ),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(

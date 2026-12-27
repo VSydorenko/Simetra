@@ -227,6 +227,7 @@ describe("buildClientCatalog", () => {
         "requiredOnPost",
         "nonNegative",
         "autonumber",
+        "autotime",
         "parentConstraint",
         "creatorMembership",
         "rootCreate",
@@ -267,7 +268,9 @@ describe("buildClientCatalog", () => {
     for (const field of fields)
       expect(Object.keys(field)).not.toEqual(
         expect.arrayContaining([
-          expect.stringMatching(`^(${[...hints, "autonumber"].join("|")})$`),
+          expect.stringMatching(
+            `^(${[...hints, "autonumber", "autotime"].join("|")})$`
+          ),
         ])
       )
   })

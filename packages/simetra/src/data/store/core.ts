@@ -37,6 +37,7 @@ import { createBatcher } from "./batcher"
 import {
   deniesSomePair,
   judgeCan,
+  judgeReport,
   rememberedReads,
   type CanOptions,
   type CoreCanAnswer,
@@ -381,8 +382,9 @@ export interface CoreSession {
    * reads the rights after `endHydration` — or `planned` `"subscription"` —
    * the client snapshot of a mounted `useCan` while no snapshot requirement
    * stands yet: its subscription sets one). A closed core is judged
-   * by the runtime. Throws `DataError` `data.unknown-object` on an object
-   * outside the catalog.
+   * by the runtime. A report answers for any scope: `false` only without a
+   * single row of the action. Throws `DataError` `data.unknown-object` on an
+   * object outside the catalog.
    */
   can(
     action: string,
@@ -840,6 +842,8 @@ export function createCore(options: {
   log?: (e: CoreLogEntry) => void
   /** The `sortLanguage` of the client catalog: the order of the database. */
   sortLanguage: string
+  /** The `timezone` of the client catalog: the days of the project. */
+  timezone: string
   /** The `snapshotHash` of the client catalog: the first hash to compare with. */
   snapshotHash?: string
   /** Host callback: once per object or register, on its transition to stale-client. */
@@ -851,6 +855,11 @@ export function createCore(options: {
    * the `rights` part; without it nothing about rights is read or applied.
    */
   rightsSnapshot?: boolean
+  /**
+   * The kind labels of the reports by their logical names: a report is not an
+   * object of the store, and only {@link CoreSession.can} knows it.
+   */
+  reportLabels?: ReadonlyMap<ObjectName, string>
   /**
    * The signal transport of the runtime's subject
    * (`docs/architecture/realtime.md` «Порт каналу (T0)»); with `rightsSnapshot`
@@ -3495,16 +3504,19 @@ export function createCore(options: {
       return "ok"
     },
     can(action, object, canOptions = {}, planned) {
-      const { entry } = objectOf(object)
+      const report = options.reportLabels?.get(object)
       // Виняток R (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня») — той самий реєстр, що й бар'єр; лише
       // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
-      const judged = judgeCan(
-        rights?.snapshot,
-        action,
-        entry,
-        canOptions,
-        inRootWindow
-      )
+      const judged =
+        report === undefined
+          ? judgeCan(
+              rights?.snapshot,
+              action,
+              objectOf(object).entry,
+              canOptions,
+              inRootWindow
+            )
+          : judgeReport(rights?.snapshot, action, report)
       if (judged !== "snapshot")
         return judged === "server"
           ? { answer: "unknown", cause: "server" }
@@ -3554,6 +3566,7 @@ export function createCore(options: {
   }
 
   const overlay = createOverlay({
+    timezone: options.timezone,
     session,
     source,
     index,

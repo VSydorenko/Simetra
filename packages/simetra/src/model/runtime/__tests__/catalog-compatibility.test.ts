@@ -1027,6 +1027,7 @@ const ATTRIBUTE_CHANGES: {
   requiredOnPost: { requiredOnPost: true },
   requiredForItem: { requiredForItem: true },
   notNullForItem: { notNullForItem: true },
+  autotime: { autotime: true },
   pgType: { pgType: "character varying(20)" },
   castType: { castType: "character varying" },
   search: { search: "renamed_search" },

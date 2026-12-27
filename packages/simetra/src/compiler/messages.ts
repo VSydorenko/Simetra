@@ -133,7 +133,7 @@ function interfaceTargetOf(role: string | number | undefined): string {
     case "presentation.relatedObject":
       return "a catalog or a document (a related list shows only a kind with presentation)"
     case "subsystem.object":
-      return "a catalog or a document (a subsystem shows only a kind with presentation)"
+      return "a catalog, a document or a report (a subsystem shows only what a person can open)"
     default:
       return "an object with storage (a table)"
   }
@@ -147,7 +147,7 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
     case "presentation.relatedObject":
       return "довідник або документ (пов'язаний список показує лише вид із поданням)"
     case "subsystem.object":
-      return "довідник або документ (підсистема показує лише вид із поданням)"
+      return "довідник, документ або звіт (підсистема показує лише те, що людина може відкрити)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }
@@ -3280,9 +3280,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.required-missing": {
     en: (p) =>
-      `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}" (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
+      p.autotime === "yes"
+        ? `The form of ${p.kind} "${p.object}" has no field for the attribute "${p.attribute}": every form of a document carries its date, because the server fills only a date a command leaves out, and a person could not give or change the day`
+        : `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}" (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
     uk: (p) =>
-      `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}" (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
+      p.autotime === "yes"
+        ? `У формі ${p.kind} "${p.object}" немає поля реквізиту "${p.attribute}": кожна форма документа несе його дату, бо сервер заповнює лише дату, якої команда не дала, а людина не змогла б ні задати, ні змінити день`
+        : `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}" (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
     hint: {
       en: (p) =>
         `Add { "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,

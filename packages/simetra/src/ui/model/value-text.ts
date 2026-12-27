@@ -120,12 +120,15 @@ export function zonedTimeOf(
   }
 }
 
-/** A local time without its zero tail: seconds and their fraction only when not zero. */
+/**
+ * A local time as it is shown: without the fraction of a second and without
+ * zero seconds. The value behind the text keeps every digit.
+ */
 export function shortClock(local: string): string {
-  const [clock = "", fraction = ""] = local.split(".")
-  const digits = fraction.replace(/0+$/, "")
-  if (digits !== "") return `${clock}.${digits}`
-  return clock.replace(/(T\d{2}:\d{2}):00$/, "$1")
+  // Відкидання, не округлення: інакше показ пішов би в наступну секунду чи добу.
+  return local
+    .replace(/(T\d{2}:\d{2}:\d{2})\.\d+$/, "$1")
+    .replace(/(T\d{2}:\d{2}):00$/, "$1")
 }
 
 /** The text of a calendar date `YYYY-MM-DD`; any other text stays as it is. */
@@ -235,10 +238,9 @@ export function valueText(
         return dateText(String(value), format)
       case "dateTime": {
         const zoned = zonedTimeOf(value, options.timezone)
-        if (zoned === undefined) return String(value)
-        // Частки секунди людині нічого не кажуть; повний момент тримає поле.
-        const [local = ""] = zoned.local.split(".")
-        const [date = "", clock = ""] = shortClock(local).split("T")
+        // День без часу — теж значення: момент йому ще поставить сервер.
+        if (zoned === undefined) return dateText(String(value), format)
+        const [date = "", clock = ""] = shortClock(zoned.local).split("T")
         return `${dateText(date, format)} ${clock}`
       }
       case "enum": {

@@ -28,6 +28,8 @@ import { Route as GoodsReceiptsNewRouteImport } from './routes/goods-receipts/ne
 import { Route as ProductsIndexRouteImport } from './routes/products/index'
 import { Route as ProductsIdRouteImport } from './routes/products/$id'
 import { Route as ProductsNewRouteImport } from './routes/products/new'
+import { Route as ReportsSalesRouteImport } from './routes/reports/sales'
+import { Route as ReportsStockRouteImport } from './routes/reports/stock'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiFilesObjectRouteImport } from './routes/api/files/$object'
 import { Route as SimetraSignalsChannelTokensRouteImport } from './routes/simetra/signals/channel-tokens'
@@ -130,6 +132,16 @@ const ProductsNewRoute = ProductsNewRouteImport.update({
   path: '/products/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ReportsSalesRoute = ReportsSalesRouteImport.update({
+  id: '/reports/sales',
+  path: '/reports/sales',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReportsStockRoute = ReportsStockRouteImport.update({
+  id: '/reports/stock',
+  path: '/reports/stock',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -177,6 +189,8 @@ export interface FileRoutesByFullPath {
   '/goods-receipts/new': typeof GoodsReceiptsNewRoute
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
+  '/reports/sales': typeof ReportsSalesRoute
+  '/reports/stock': typeof ReportsStockRoute
   '/clients/': typeof ClientsIndexRoute
   '/contracts/': typeof ContractsIndexRoute
   '/countries/': typeof CountriesIndexRoute
@@ -204,6 +218,8 @@ export interface FileRoutesByTo {
   '/goods-receipts/new': typeof GoodsReceiptsNewRoute
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
+  '/reports/sales': typeof ReportsSalesRoute
+  '/reports/stock': typeof ReportsStockRoute
   '/clients': typeof ClientsIndexRoute
   '/contracts': typeof ContractsIndexRoute
   '/countries': typeof CountriesIndexRoute
@@ -232,6 +248,8 @@ export interface FileRoutesById {
   '/goods-receipts/new': typeof GoodsReceiptsNewRoute
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
+  '/reports/sales': typeof ReportsSalesRoute
+  '/reports/stock': typeof ReportsStockRoute
   '/clients/': typeof ClientsIndexRoute
   '/contracts/': typeof ContractsIndexRoute
   '/countries/': typeof CountriesIndexRoute
@@ -261,6 +279,8 @@ export interface FileRouteTypes {
     | '/goods-receipts/new'
     | '/products/$id'
     | '/products/new'
+    | '/reports/sales'
+    | '/reports/stock'
     | '/clients/'
     | '/contracts/'
     | '/countries/'
@@ -288,6 +308,8 @@ export interface FileRouteTypes {
     | '/goods-receipts/new'
     | '/products/$id'
     | '/products/new'
+    | '/reports/sales'
+    | '/reports/stock'
     | '/clients'
     | '/contracts'
     | '/countries'
@@ -315,6 +337,8 @@ export interface FileRouteTypes {
     | '/goods-receipts/new'
     | '/products/$id'
     | '/products/new'
+    | '/reports/sales'
+    | '/reports/stock'
     | '/clients/'
     | '/contracts/'
     | '/countries/'
@@ -343,6 +367,8 @@ export interface RootRouteChildren {
   GoodsReceiptsNewRoute: typeof GoodsReceiptsNewRoute
   ProductsIdRoute: typeof ProductsIdRoute
   ProductsNewRoute: typeof ProductsNewRoute
+  ReportsSalesRoute: typeof ReportsSalesRoute
+  ReportsStockRoute: typeof ReportsStockRoute
   ClientsIndexRoute: typeof ClientsIndexRoute
   ContractsIndexRoute: typeof ContractsIndexRoute
   CountriesIndexRoute: typeof CountriesIndexRoute
@@ -491,6 +517,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProductsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/reports/sales': {
+      id: '/reports/sales'
+      path: '/reports/sales'
+      fullPath: '/reports/sales'
+      preLoaderRoute: typeof ReportsSalesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reports/stock': {
+      id: '/reports/stock'
+      path: '/reports/stock'
+      fullPath: '/reports/stock'
+      preLoaderRoute: typeof ReportsStockRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -562,6 +602,8 @@ const rootRouteChildren: RootRouteChildren = {
   GoodsReceiptsNewRoute: GoodsReceiptsNewRoute,
   ProductsIdRoute: ProductsIdRoute,
   ProductsNewRoute: ProductsNewRoute,
+  ReportsSalesRoute: ReportsSalesRoute,
+  ReportsStockRoute: ReportsStockRoute,
   ClientsIndexRoute: ClientsIndexRoute,
   ContractsIndexRoute: ContractsIndexRoute,
   CountriesIndexRoute: CountriesIndexRoute,
