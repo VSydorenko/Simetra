@@ -9,7 +9,6 @@ import {
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
-  type RefObject,
 } from "react"
 import { useTexts } from "../messages"
 import { useSheetWindow } from "../list/sheet-window"
@@ -85,7 +84,9 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   const { message } = useTexts()
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set())
   const [active, setActive] = useState<Place | undefined>()
-  const area = useRef<HTMLDivElement | null>(null)
+  // Станом, а не лише посиланням: ефекти таблиць ідуть раніше, ніж React ставить
+  // посилання на область над ними, і без нового кадру прокрутки не чули б.
+  const [area, setArea] = useState<HTMLDivElement | null>(null)
   const shown = useMemo(
     () => parts.map((part) => shownRows(part, closed)),
     [parts, closed]
@@ -116,9 +117,9 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   const wanted = useRef<Place | undefined>(undefined)
   const scrollers = useRef(new Map<string, (index: number) => void>())
   const cellAt = (place: Place) =>
-    [
-      ...(area.current?.querySelectorAll<HTMLElement>("[data-place]") ?? []),
-    ].find((cell) => cell.dataset.place === placeKey(place))
+    [...(area?.querySelectorAll<HTMLElement>("[data-place]") ?? [])].find(
+      (cell) => cell.dataset.place === placeKey(place)
+    )
   useLayoutEffect(() => {
     if (wanted.current === undefined) return
     const cell = cellAt(wanted.current)
@@ -150,7 +151,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement
     const inCell = target.closest("[data-place]") !== null
-    if (!inCell && target !== area.current) return
+    if (!inCell && target !== area) return
     if (first < 0 || event.ctrlKey || event.metaKey || event.altKey) return
     const { at, index, column } = current()
     const part = parts[at]!
@@ -208,7 +209,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   }
 
   // Рядок із фокусом поїхав за вікно або зник: клавіші діють далі з області.
-  const onFocus = useReturnFocus(() => () => [area.current])
+  const onFocus = useReturnFocus(() => () => [area])
 
   const isBlank = parts.every(({ isEmpty }) => isEmpty)
   return createElement(
@@ -233,7 +234,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     createElement(
       "div",
       {
-        ref: area,
+        ref: setArea,
         className: "simetra-sheet__area",
         role: "group",
         "aria-label": props.label,
@@ -315,7 +316,7 @@ interface PartTableProps {
   label: string
   rows: readonly SheetRow[]
   names: number
-  area: RefObject<HTMLDivElement | null>
+  area: HTMLDivElement | null
   closed: ReadonlySet<string>
   tabStop: string | undefined
   onScroller(scroll: ((index: number) => void) | undefined): void

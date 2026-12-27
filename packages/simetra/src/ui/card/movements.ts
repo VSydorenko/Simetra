@@ -101,7 +101,6 @@ function RegisterMovements(props: {
     createElement("h2", { className: "simetra-card__movements-title" }, name),
     createElement(ResultTable, {
       label: name,
-      groupColumns: [],
       narrow: narrowRow(register, columns),
       columns: columns.map((column): ResultColumn => ({
         id: column.name,

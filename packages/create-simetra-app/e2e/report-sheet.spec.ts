@@ -1,0 +1,183 @@
+// Аркуш звіту (`docs/architecture/page-hosts.md` «Аркуш звіту»): те, чого без
+// справжньої розкладки не видно, — ширина колонок під час гортання, липкі шапка
+// й назва, контраст палітр.
+import type { Page } from "@playwright/test"
+import { test, expect } from "./fixtures"
+import { pageScript } from "./page-script"
+import { compileCss, PLATFORM } from "./theme-tailwind-css"
+
+const PAGE = `
+import { createElement } from "react"
+import { createRoot } from "react-dom/client"
+import { NavigationProvider, ReportSheet } from "simetra/ui"
+
+const text = (value, style) => ({ type: "text", text: value, ...(style && { style }) })
+const STYLES = [undefined, "red", "green", "highlight"]
+const part = (key, clients, columns) => {
+  const rows = []
+  const row = (id, level, groups, wide) => rows.push({
+    key: id, level, isLeaf: level === 3, startsBlock: false, groups,
+    cells: Array.from({ length: columns }, (_, c) =>
+      text((wide ? "1234567890" : "") + (rows.length * 7 + c) + ".00", STYLES[(rows.length + c) % 4])),
+  })
+  for (let c = 0; c < clients; c++) {
+    row("c" + c, 1, [text("Client " + c)])
+    for (let p = 0; p < 4; p++) {
+      row("c" + c + "p" + p, 2, [text("Client " + c), text("Product " + p)])
+      // Найдовше значення стоїть посеред звіту: його рядка довго немає в DOM.
+      for (let d = 0; d < 4; d++)
+        row("c" + c + "p" + p + "d" + d, 3, [text("Client " + c), text("Product " + p),
+          { type: "missing", reason: d === 0 ? "unavailable" : "undefined" }], c === clients >> 1)
+    }
+  }
+  row("total", 0, [])
+  return {
+    key, caption: undefined, depth: 3, isEmpty: false, rows,
+    corner: [["Client", "Product", "Document"]],
+    head: [Array.from({ length: columns }, (_, i) => ({
+      key: "h" + i, text: "Measure " + i, colSpan: 1, rowSpan: 1, isLeaf: true }))],
+    columns: Array.from({ length: columns }, (_, i) => ({ id: "c" + i })),
+  }
+}
+const adapter = {
+  openCard() {}, list: () => undefined, newCard: () => undefined, useExitGuard() {},
+  leave: (proceed) => proceed(), useLeaving: () => false,
+}
+createRoot(document.getElementById("sheet")).render(
+  createElement(NavigationProvider, { adapter },
+    createElement(ReportSheet, {
+      label: "Sales", period: "December", state: "ready", onForm() {},
+      parts: [part("0", 100, 3), part("1", 2, 12)],
+      view: { palette: "blue", layout: "steps", total: "bottom" },
+    })
+  )
+)
+`
+
+let script: Promise<string> | undefined
+
+async function open(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 720 })
+  await page.setContent(
+    `<!doctype html><style>${await compileCss(PLATFORM)}</style>` +
+      `<div id="sheet" style="display: flex; height: 600px"></div>`
+  )
+  await page.addScriptTag({ content: await (script ??= pageScript(PAGE)) })
+  const area = page.locator("[data-scroll=sheet]")
+  await expect(area.locator("[data-row-key]").first()).toBeVisible()
+  return area
+}
+
+test("the widths hold, the header and the names stay, no gap opens while the sheet scrolls", async ({
+  page,
+}) => {
+  const area = await open(page, 700)
+  const look = () =>
+    area.evaluate((node) => {
+      const box = node.getBoundingClientRect()
+      const tables = [...node.querySelectorAll("table")]
+      const mid = box.top + box.height / 2
+      const under = document.elementFromPoint(box.left + 200, mid)
+      const own = under?.closest("table")
+      const head = own?.tHead?.getBoundingClientRect()
+      const name = under
+        ?.closest("tr")
+        ?.querySelector(".simetra-sheet__name")
+        ?.getBoundingClientRect()
+      return {
+        widths: tables.map((table) => table.offsetWidth),
+        onRow: under?.closest("[data-row-key]") != null,
+        headTop: head && Math.round(head.top - box.top),
+        name: name && Math.round(name.left - box.left),
+      }
+    })
+  const { widths } = await look()
+  for (const part of [0.1, 0.35, 0.5, 0.75]) {
+    await area.evaluate((node, to) => {
+      node.scrollTop = to * node.scrollHeight
+    }, part)
+    // Подія прокрутки приходить наступним кадром.
+    await expect
+      .poll(look, { message: `at ${part}` })
+      .toMatchObject({ widths, onRow: true, headTop: 0 })
+  }
+  // Друга частина: власна шапка, а назва стоїть, коли числа їдуть убік.
+  await area.evaluate((node) => {
+    node.scrollTop = node.scrollHeight
+    node.scrollLeft = node.scrollWidth
+  })
+  expect(await area.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0)
+  await expect
+    .poll(look)
+    .toMatchObject({ widths, onRow: true, headTop: 0, name: 0 })
+})
+
+test("the arrow keys keep the current cell out of the header and the names", async ({
+  page,
+}) => {
+  const area = await open(page, 700)
+  await area.locator('[data-place][tabindex="0"]').focus()
+  const seen = () =>
+    page.evaluate(() => {
+      const cell = document.activeElement!
+      const box = cell.getBoundingClientRect()
+      const at = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2
+      )
+      return cell.hasAttribute("data-place") && cell.contains(at)
+    })
+  for (const [key, times] of [
+    ["ArrowDown", 40],
+    ["End", 1],
+    ["ArrowUp", 38],
+  ] as const)
+    for (let i = 0; i < times; i++) {
+      await page.keyboard.press(key)
+      expect(await seen(), `${key} ${i + 1}`).toBe(true)
+    }
+})
+
+test("every text of every palette reads in both themes", async ({ page }) => {
+  await open(page, 900)
+  const worst = await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    const ink = canvas.getContext("2d", { willReadFrequently: true })!
+    // Колір малюємо: `oklab` і прозорість сторінка числами не віддає.
+    const light = (...layers: string[]) => {
+      for (const layer of layers) {
+        ink.fillStyle = layer
+        ink.fillRect(0, 0, 1, 1)
+      }
+      const [r, g, b] = [...ink.getImageData(0, 0, 1, 1).data].map((value) => {
+        const part = value / 255
+        return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+    }
+    const sheet = document.querySelector<HTMLElement>(".simetra-sheet")!
+    const found: Record<string, number> = {}
+    for (const theme of ["light", "dark"])
+      for (const palette of ["mixed", "blue", "green", "warm", "none"]) {
+        document.documentElement.dataset.theme = theme
+        sheet.dataset.palette = palette
+        const ratios = [
+          ...sheet.querySelectorAll<HTMLElement>("thead th, [data-place]"),
+        ].flatMap((cell) =>
+          [cell, ...cell.querySelectorAll("span")].map((text) => {
+            const under = getComputedStyle(cell).backgroundColor
+            const [a, b] = [
+              light(under),
+              light(under, getComputedStyle(text).color),
+            ].sort((x, y) => y - x)
+            return (a! + 0.05) / (b! + 0.05)
+          })
+        )
+        found[`${theme} ${palette}`] = Math.min(...ratios)
+      }
+    return found
+  })
+  expect(Object.keys(worst)).toHaveLength(10)
+  for (const [name, ratio] of Object.entries(worst))
+    expect(ratio, name).toBeGreaterThanOrEqual(4.5)
+})

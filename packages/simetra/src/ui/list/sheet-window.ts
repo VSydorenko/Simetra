@@ -32,7 +32,7 @@ export interface SheetWindow {
  * tables before it end.
  */
 export function useSheetWindow(
-  area: RefObject<HTMLElement | null>,
+  area: HTMLElement | null,
   rows: readonly { readonly key: string }[]
 ): SheetWindow {
   const head = useRef<HTMLTableSectionElement | null>(null)
@@ -45,7 +45,7 @@ export function useSheetWindow(
   const keyAt = useCallback((i: number) => rows[i]!.key, [rows, height])
   const virtualizer = useVirtualizer({
     count: rows.length,
-    getScrollElement: () => area.current,
+    getScrollElement: () => area,
     estimateSize: () => height,
     getItemKey: keyAt,
     overscan: OVERSCAN,
@@ -56,7 +56,7 @@ export function useSheetWindow(
   })
   // На кожен кадр: таблиця вище могла згорнутись.
   useLayoutEffect(() => {
-    const node = area.current
+    const node = area
     const from = body.current
     if (node === null || from === null) return
     setMargin(
@@ -66,6 +66,15 @@ export function useSheetWindow(
           node.scrollTop
       )
     )
+    // Скільки місця закривають липкі шапка й назви: клітинка з фокусом під них
+    // не стає. Стилем, бо докручує її браузер.
+    const top = head.current
+    const table = from.parentElement
+    if (top !== null && table !== null) {
+      const name = top.querySelector<HTMLElement>("[data-pinned]")
+      table.style.setProperty("--sheet-head", `${top.offsetHeight}px`)
+      table.style.setProperty("--sheet-pinned", `${name?.offsetWidth ?? 0}px`)
+    }
     const row = from.querySelector("[data-row-key]")
     const real = row === null ? undefined : slotHeight(row)
     if (real !== undefined) setHeight(real)
@@ -79,7 +88,7 @@ export function useSheetWindow(
     before: first * height,
     after: Math.max(0, rows.length - first - items.length) * height,
     scrollTo(index) {
-      const node = area.current
+      const node = area
       if (node === null) return
       const top = margin + index * height
       // Липка шапка закриває верх області.

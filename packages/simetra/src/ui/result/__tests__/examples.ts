@@ -1,7 +1,7 @@
 import type { ResultCell, ResultTableProps } from "../types"
 
 /*
- * Дані обох хостів: дерево звіту (спека звітів §5.5) і пласка сторінка регістра.
+ * Дві сторінки регістра: з посиланнями в кожному рядку й з рухами.
  */
 
 export const text = (value: string): ResultCell => ({
@@ -14,65 +14,35 @@ export const ref = (label: string, key: string): ResultCell => ({
   target: { object: "Catalog.Goods", key },
 })
 
-const main = ref("Main store", "w-1")
-const closed: ResultCell = { type: "hiddenRef", id: "w-2" }
-/** Корінь скоупу поза метаданими: відкрити нема чого. */
-const root: ResultCell = { type: "ref", label: "s-3", target: null }
-const numbers = [text("12.00"), text("8.33"), text("340.10")]
-
-export const report: ResultTableProps = {
+/** Рядки з посиланнями: відкрите, закрите й без цілі. */
+export const stores: ResultTableProps = {
   label: "Sales by store",
-  groupColumns: [
-    { id: "f-store", title: "Store", align: "start" },
-    { id: "f-item", title: "Item", align: "start" },
-    { id: "f-batch", title: "Batch", align: "start" },
-  ],
   columns: [
-    { id: "m-sold", title: "Sold", align: "end" },
-    { id: "m-returned", title: "Returned, %", align: "end" },
-    { id: "m-cost", title: "Cost", align: "end" },
+    { id: "store", title: "Store", align: "start" },
+    { id: "item", title: "Item", align: "start" },
+    { id: "sold", title: "Sold", align: "end" },
   ],
   rows: [
     {
-      key: "total",
-      groups: [],
-      cells: [
-        text("17.00"),
-        text("5.88"),
-        { type: "missing", reason: "notApplicable" },
-      ],
-    },
-    { key: "w-1", groups: [main], cells: numbers },
-    { key: "w-1/g-1", groups: [main, ref("Nail", "g-1")], cells: numbers },
-    {
-      key: "w-1/g-1/b-1",
-      groups: [main, ref("Nail", "g-1"), text("B-1")],
-      cells: numbers,
-    },
-    {
-      key: "w-1/g-2",
-      groups: [main, ref("Screw", "g-2")],
-      cells: [
-        text("0"),
-        { type: "missing", reason: "undefined" },
-        { type: "missing", reason: "none" },
-      ],
+      key: "w-1",
+      cells: [ref("Main store", "w-1"), ref("Nail", "g-1"), text("12.00")],
     },
     {
       key: "w-2",
-      groups: [closed],
       cells: [
+        { type: "hiddenRef", id: "w-2" },
+        { type: "empty" },
         text("5.00"),
-        text("0.00"),
-        { type: "missing", reason: "unavailable" },
       ],
     },
     {
-      key: "w-2/-",
-      groups: [closed, { type: "empty" }],
-      cells: [text("5.00"), text("0.00"), { type: "unknown" }],
+      key: "s-3",
+      cells: [
+        { type: "ref", label: "s-3", target: null },
+        ref("Screw", "g-2"),
+        { type: "unknown" },
+      ],
     },
-    { key: "s-3", groups: [root], cells: numbers },
   ],
   state: { type: "ready" },
   height: 480,
@@ -80,7 +50,6 @@ export const report: ResultTableProps = {
 
 export const register: ResultTableProps = {
   label: "Movements",
-  groupColumns: [],
   columns: [
     { id: "period", title: "Period", align: "start" },
     { id: "item", title: "Item", align: "start" },
@@ -89,7 +58,6 @@ export const register: ResultTableProps = {
   rows: [
     {
       key: '["r-1",1]',
-      groups: [],
       cells: [
         text("2026-12-31 23:30"),
         ref("Nail", "g-1"),
@@ -98,7 +66,6 @@ export const register: ResultTableProps = {
     },
     {
       key: '["r-2",1]',
-      groups: [],
       cells: [text("2026-12-31 10:00"), { type: "empty" }, text("0")],
     },
   ],

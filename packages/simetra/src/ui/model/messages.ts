@@ -247,8 +247,6 @@ export const en = {
     "The period starts after it ends, so it was not taken. Correct one of the dates.",
   "result.total": "Total",
   "result.empty": "Nothing found",
-  "result.previous":
-    "This is the previous result. Refresh it to see the new one.",
   "result.expand": "Expand",
   "result.collapse": "Collapse",
   "result.back": "Back",
@@ -620,7 +618,6 @@ export const uk: Record<MessageKey, string> = {
     "Початок періоду пізніший за кінець, тож період не прийнято. Виправте одну з дат.",
   "result.total": "Разом",
   "result.empty": "Нічого не знайдено",
-  "result.previous": "Це попередній результат. Оновіть, щоб побачити новий.",
   "result.expand": "Розгорнути",
   "result.collapse": "Згорнути",
   "result.back": "Назад",

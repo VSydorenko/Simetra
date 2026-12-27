@@ -77,7 +77,7 @@ it.each([
     )
     expect(row).toEqual({
       key: "r",
-      groups: [],
+     
       cells: [
         { type: "text", text: named },
         { type: "text", text: "25.12.2026 11:00" },
