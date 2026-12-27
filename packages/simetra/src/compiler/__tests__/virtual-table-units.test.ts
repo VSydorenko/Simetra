@@ -166,32 +166,57 @@ describe("virtual tables generator: units", () => {
       "balance",
       () => scoped,
       STOCK_ID,
-      ["stock_balance", "stock_balance_and_turnovers"],
+      [
+        "stock_balance",
+        "stock_balance_and_turnovers",
+        "stock_turnovers_by_period",
+      ],
     ],
-    ["turnover", () => scoped, SALES_ID, ["sales_turnovers"]],
+    [
+      "turnover",
+      () => scoped,
+      SALES_ID,
+      ["sales_turnovers", "sales_turnovers_by_period"],
+    ],
     [
       "balance with the other key types",
       () => scoped,
       LEDGER_ID,
-      ["ledger_balance", "ledger_balance_and_turnovers"],
+      [
+        "ledger_balance",
+        "ledger_balance_and_turnovers",
+        "ledger_turnovers_by_period",
+      ],
     ],
     [
       "balance without dimensions",
       () => scoped,
       CASH_ID,
-      ["cash_balance", "cash_balance_and_turnovers"],
+      [
+        "cash_balance",
+        "cash_balance_and_turnovers",
+        "cash_turnovers_by_period",
+      ],
     ],
     [
       "balance over an external root",
       () => scoped,
       WALLET_ID,
-      ["wallet_balance", "wallet_balance_and_turnovers"],
+      [
+        "wallet_balance",
+        "wallet_balance_and_turnovers",
+        "wallet_turnovers_by_period",
+      ],
     ],
     [
       "unscoped balance without dimensions",
       () => unscoped,
       CASH_ID,
-      ["cash_balance", "cash_balance_and_turnovers"],
+      [
+        "cash_balance",
+        "cash_balance_and_turnovers",
+        "cash_turnovers_by_period",
+      ],
     ],
   ])(
     "%s: a function per accumulation virtual table of the contract",
@@ -265,6 +290,7 @@ describe("virtual tables generator: units", () => {
       ["stock", "stock_turnovers_month", "stock_totals"],
     ],
     ["sales_turnovers", ["sales", "sales_turnovers_month"]],
+    ["sales_turnovers_by_period", ["sales", "sales_turnovers_month"]],
   ])("%s requires the register tables", (name, tables) => {
     const unit = functions(scoped).find((u) => u.name === name)!
     expect(unit.requires).toEqual(
@@ -334,8 +360,8 @@ describe("virtual tables generator: the body does not rely on search_path", () =
   })
 
   // регістри «Віртуальні таблиці»: умову на код ключа планувальник переносить у
-  // гілку `UNION ALL` лише над голою колонкою; ключ результату — `key`
-  // контракту.
+  // гілку `UNION ALL` лише над голою колонкою; ключ регістра в результаті —
+  // `key` контракту без колонок періоду, які таблиця рахує сама.
   it.each(both())(
     "%s: every arm projects the key as bare table columns",
     (_, model) => {
@@ -359,9 +385,13 @@ describe("virtual tables generator: the body does not rely on search_path", () =
           }
           walk(from.SelectStmt as N)
           expect(arms.length, unit!.identity).toBeGreaterThan(1)
+          const key = table.key.filter(
+            (name) =>
+              table.columns.find((c) => c.name === name)!.part === undefined
+          )
           for (const arm of arms) {
             const targets = (arm.targetList as { ResTarget: { val: N } }[])
-              .slice(0, table.key.length)
+              .slice(0, key.length)
               .map((t) =>
                 (
                   (t.ResTarget.val.ColumnRef as N).fields as {
@@ -371,7 +401,7 @@ describe("virtual tables generator: the body does not rely on search_path", () =
                   .map((f) => f.String.sval)
                   .at(-1)
               )
-            expect(targets, unit!.identity).toEqual(table.key)
+            expect(targets, unit!.identity).toEqual(key)
           }
         }
     }

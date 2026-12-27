@@ -221,8 +221,9 @@ describe("warehouse sample", () => {
           const group =
             value === undefined
               ? "total"
-              : "id" in value
-                ? value.id
+              : // Недоступний клієнт теж несе `id`: назву роль має бачити
+                "id" in value
+                ? `${value.type} ${value.id}`
                 : value.type
           return [group, cells[0]]
         })
@@ -231,7 +232,7 @@ describe("warehouse sample", () => {
     expect(await sales()).toEqual(
       [
         ["total", { value: "5.000" }],
-        [client, { value: "3.000" }],
+        [`ref ${client}`, { value: "3.000" }],
         ["empty", { value: "2.000" }],
       ].sort()
     )
@@ -249,7 +250,7 @@ describe("warehouse sample", () => {
     expect(await sales()).toEqual(
       [
         ["total", { value: "3.000" }],
-        [client, { value: "3.000" }],
+        [`ref ${client}`, { value: "3.000" }],
       ].sort()
     )
   }, 60_000)

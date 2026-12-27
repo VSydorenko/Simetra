@@ -5281,12 +5281,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "register.measure-name-clash": {
     en: (p) =>
-      `Measure "${p.measure}" of resource "${p.name}" has the name of another field of the register`,
+      `"${p.name}" gives a virtual table of the register two fields named "${p.measure}"`,
     uk: (p) =>
-      `Міра "${p.measure}" ресурсу "${p.name}" має ім'я іншого поля регістра`,
+      `Через "${p.name}" віртуальна таблиця регістра має два поля з іменем "${p.measure}"`,
     hint: {
-      en: "The balanceAndTurnovers virtual table names a measure <resource><Measure> (quantityOpening, quantity_opening in snake_case projects); a field with that name would be shadowed in the result. Rename the field or the resource.",
-      uk: "Віртуальна таблиця balanceAndTurnovers називає міру <ресурс><Міра> (quantityOpening, а в проєкті зі snake_case — quantity_opening); поле з таким іменем затінилося б у результаті. Перейменуйте поле чи ресурс.",
+      en: "The balanceAndTurnovers virtual table names a measure <resource><Measure> (quantityOpening, quantity_opening in snake_case projects); the turnoversByPeriod table has a column recorderMoment (recorder_moment in the database). A field with such a name would be shadowed in the result. Rename the field or the resource; if physicalName is recorder_moment, change physicalName.",
+      uk: "Віртуальна таблиця balanceAndTurnovers називає міру <ресурс><Міра> (quantityOpening, а в проєкті зі snake_case — quantity_opening); таблиця turnoversByPeriod має колонку recorderMoment (у базі — recorder_moment). Поле з таким іменем затінилося б у результаті. Перейменуйте поле чи ресурс; якщо physicalName — recorder_moment, змініть physicalName.",
     },
   },
   "posting.register-kind": {

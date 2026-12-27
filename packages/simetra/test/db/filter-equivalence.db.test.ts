@@ -31,6 +31,7 @@ import {
 } from "../../src/model/runtime/__tests__/filter-fixture"
 import { executeRead, prepareRead } from "../../src/server/read"
 import { testDatabaseName, testDatabaseUrl, withRollback } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 import { budgetFor, propertyRun } from "../property-run"
 
 /*
@@ -339,9 +340,7 @@ async function inDatabaseOf(
     }, url.href)
   } finally {
     try {
-      await admin.query(
-        `DROP DATABASE IF EXISTS ${admin.escapeIdentifier(name)} WITH (FORCE)`
-      )
+      await dropTestDatabase(admin, name)
     } finally {
       await admin.end()
     }

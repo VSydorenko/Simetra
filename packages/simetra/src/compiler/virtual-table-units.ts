@@ -4,17 +4,21 @@ import {
   qualifiedDayStartFrom,
   qualifiedPeriodFrom,
   quoteIdent,
+  TURNOVER_PERIODICITIES,
   type AttributeCase,
   type PhysicalSnapshot,
   type PhysicalTable,
+  type TurnoverPeriodicity,
   type VirtualTableKind,
 } from "simetra/model"
 import { tableReaders } from "./access-units"
 import {
   qualified,
   type AccessContract,
+  type PeriodPart,
   type QualifiedName,
   type RegisterContract,
+  type VirtualTableColumn,
   type VirtualTableContract,
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
@@ -38,9 +42,10 @@ const negate = (value: string) => `(${op("-")} (${value}))`
 const minus = (a: string, b: string) => `${a} ${op("-")} ${b}`
 const sum = (value: string) => `pg_catalog.sum(${value})`
 
-/** Псевдоніми: рядок `totals`, оборотів, гілок `UNION ALL`. */
+/** Псевдоніми: рядок `totals`, оборотів, гілок `UNION ALL`, момент гілки. */
 const STORED = "x"
 const ARMS = "u"
+const MOMENT = "m"
 const keyAlias = (i: number) => `k${i + 1}`
 const valueAlias = (i: number) => `v${i + 1}`
 
@@ -54,10 +59,14 @@ type Slot = "balance" | "receipt" | "expense" | "net"
 /**
  * Гілка `UNION ALL`: ключ — голі колонки таблиці (умову на код ключа
  * планувальник переносить у гілку лише над колонкою), внески — за
- * слотом на ресурс; слот, якого гілка не дає, — нуль.
+ * слотом на ресурс; слот, якого гілка не дає, — нуль. `month` — місяць рядків
+ * гілки за ключем `turnovers_month`; `parts` — колонки періоду, відсутня —
+ * `NULL`.
  */
 interface Arm {
   key: string[]
+  month?: string
+  parts?: Partial<Record<PeriodPart, string>>
   from: string
   where: string[]
   values: Partial<Record<Slot, (resource: number) => string>>
@@ -303,6 +312,7 @@ function armsOf(sources: Sources) {
       return [
         {
           key: storedKey,
+          month,
           from: stored(sources.turnovers.table),
           where: [
             `(${from} IS NULL OR ${month} ${op(">")} ${monthOf(from)})`,
@@ -316,6 +326,7 @@ function armsOf(sources: Sources) {
         },
         {
           key: movementKey,
+          month: projection.month,
           from: movements,
           where: [
             projection.active,
@@ -328,6 +339,7 @@ function armsOf(sources: Sources) {
         },
         {
           key: movementKey,
+          month: projection.month,
           from: movements,
           where: [
             projection.active,
@@ -340,7 +352,81 @@ function armsOf(sources: Sources) {
         },
       ]
     },
+
+    /**
+     * Рухи `[from, to]` за днем у поясі проєкту: `recorder` — ще й за парою
+     * реєстратора, з моментом руху. Обороти дня в похідних таблицях немає, тож
+     * уся відповідь — з рухів. Відкрита межа — нескінченність через `CASE`: над
+     * `IS NULL OR` загальний план не взяв би індексу рухів, а `COALESCE`
+     * Postgres вважає здатним витекти (`contain_leaked_vars`), тож під RLS
+     * умова лишилась би фільтром над усією історією тенанта.
+     */
+    days(from: string, to: string, recorder: boolean): Arm {
+      const bound = (at: string, open: string) =>
+        `CASE WHEN ${at} IS NULL THEN '${open}'::pg_catalog.timestamptz ELSE ${at} END`
+      return {
+        key: movementKey,
+        parts: {
+          period: qualifiedPeriodFrom(
+            projection.period,
+            "'day'",
+            sqlLiteral(sources.timezone)
+          ),
+          ...(recorder
+            ? {
+                recorderType: projection.recorderType,
+                recorderId: projection.recorderId,
+                recorderMoment: projection.period,
+              }
+            : {}),
+        },
+        from: movements,
+        where: [
+          projection.active,
+          `${projection.period} ${op(">=")} ${bound(from, "-infinity")}`,
+          `${projection.period} ${op("<=")} ${bound(to, "infinity")}`,
+        ],
+        values: movementTurnovers,
+      }
+    },
   }
+}
+
+/** Періодичності, рядки яких складаються з цілих місяців. */
+const MONTHLY = [
+  "month",
+  "quarter",
+  "year",
+] as const satisfies readonly TurnoverPeriodicity[]
+
+/**
+ * Умова-ввімкнення гілки `turnoversByPeriod`: свої періодичності — `true`, інші
+ * відомі — `false`, тож гілка не виконується; невідома чи `NULL` — відмова: текст
+ * не приводиться до `boolean`, і Postgres показує його в помилці. Мовчазна
+ * порожнеча видала б описку за відсутність рухів. Умова — у кожній гілці:
+ * відбір за реєстратором викидає інші гілки разом з їхньою умовою. Текст
+ * містить параметр, бо сталий вираз планувальник згорнув би в помилку і для
+ * дозволеного значення; `quote_nullable` — бо `||` з `NULL` дав би `NULL`.
+ */
+function enabledFor(
+  parameter: string,
+  own: readonly TurnoverPeriodicity[]
+): string {
+  const among = (values: readonly string[]) =>
+    `${parameter} ${op("=")} ANY (ARRAY[${values.map(sqlLiteral).join(", ")}])`
+  const known = TURNOVER_PERIODICITIES.join(", ")
+  const refusal = [
+    `${sqlLiteral("read.periodicity-unknown: turnovers by period have no periodicity ")}::pg_catalog.text`,
+    `pg_catalog.quote_nullable(${parameter})`,
+    sqlLiteral(
+      `. A row covers one period, so the periodicity is one of ${known}; pass one of them as p_periodicity.`
+    ),
+  ].join(` ${op("||")} `)
+  return (
+    `CASE WHEN ${among(own)} THEN true ` +
+    `WHEN ${among(TURNOVER_PERIODICITIES)} THEN false ` +
+    `ELSE (${refusal})::pg_catalog.bool END`
+  )
 }
 
 /** Слоти, з яких складаються міри колонок результату. */
@@ -358,16 +444,47 @@ const MEASURE_SLOTS: Record<
 }
 
 /**
+ * `NULL` колонки періоду, якої гілка не дає, — типу й колляції колонки, щоб
+ * гілки `UNION ALL` збігалися явно, а не за правилом виведення Postgres.
+ * Колляцію результату викликачеві це не дає: її повертає `virtualTableSource`.
+ */
+function absentPart(column: VirtualTableColumn, part: PeriodPart): string {
+  switch (part) {
+    case "recorderType": {
+      const { collation } = column
+      const suffix =
+        collation === undefined
+          ? ""
+          : ` COLLATE ${q(collation.schema ?? "pg_catalog")}.${q(collation.name)}`
+      return `NULL::pg_catalog.text${suffix}`
+    }
+    case "recorderId":
+      return "NULL::pg_catalog.uuid"
+    case "recorderMoment":
+      return "NULL::pg_catalog.timestamptz"
+    case "period":
+      throw new Error("internal: a branch without a period")
+  }
+}
+
+/**
  * Тіло функції: один `UNION ALL` гілок, групування за ключем, рядок зникає,
- * лише коли нульові всі слоти (тоді нульові й усі міри).
+ * лише коли нульові всі слоти (тоді нульові й усі міри). Чим є колонка —
+ * ключем, моментом чи мірою, — каже контракт.
  */
 function renderBody(
   table: VirtualTableContract,
-  key: readonly string[],
   sources: Sources,
   arms: readonly Arm[]
 ): string {
-  const measured = table.columns.slice(key.length).map((column) => {
+  const partOf = (arm: Arm, column: VirtualTableColumn, part: PeriodPart) =>
+    arm.parts?.[part] ?? absentPart(column, part)
+  const keyColumns = table.columns.slice(0, table.key.length)
+  const moments = table.columns.filter((c) => c.part === "recorderMoment")
+  const measures = table.columns.filter(
+    (c) => !keyColumns.includes(c) && !moments.includes(c)
+  )
+  const measured = measures.map((column) => {
     if (column.source === undefined)
       throw new Error(`internal: unmeasured column ${column.name}`)
     const index = sources.resources.findIndex(
@@ -400,7 +517,14 @@ function renderBody(
     widened(sources, `0::${sources.resources[index]!.type}`, index)
   const renderArm = (arm: Arm) => {
     const list = [
-      ...arm.key.map((value, i) => `${value} AS ${keyAlias(i)}`),
+      ...keyColumns.map((column, i) => {
+        const value =
+          column.part === undefined
+            ? must(arm.key[i], `key ${column.name}`)
+            : partOf(arm, column, column.part)
+        return `${value} AS ${keyAlias(i)}`
+      }),
+      ...moments.map((c) => `${partOf(arm, c, "recorderMoment")} AS ${MOMENT}`),
       ...slots.map(
         (s, i) =>
           `${arm.values[s.slot]?.(s.index) ?? zeroOf(s.index)} AS ${valueAlias(i)}`
@@ -424,9 +548,10 @@ function renderBody(
       total(index, first)
     )
   }
-  const keys = key.map((_, i) => `${ARMS}.${keyAlias(i)}`)
+  const keys = keyColumns.map((_, i) => `${ARMS}.${keyAlias(i)}`)
   const select = [
     ...keys,
+    ...moments.map((c) => `pg_catalog.min(${ARMS}.${MOMENT}) AS ${q(c.name)}`),
     ...measured.map(
       (m) => `(${measure(m)})::${m.column.type} AS ${q(m.column.name)}`
     ),
@@ -497,6 +622,31 @@ function armsFor(
       ]
     case "turnovers":
       return arms.turnovers($("p_from"), $("p_to"))
+    case "turnoversByPeriod": {
+      const [from, to] = [$("p_from"), $("p_to")]
+      const periodicity = $("p_periodicity")
+      const enabled = (arm: Arm, own: readonly TurnoverPeriodicity[]): Arm => ({
+        ...arm,
+        where: [enabledFor(periodicity, own), ...arm.where],
+      })
+      return [
+        // Початок періоду — над місяцем рядка, а не над моментом руху: місяць
+        // гілки вже є ключем `turnovers_month` у поясі проєкту.
+        ...arms.turnovers(from, to).map((arm) =>
+          enabled(
+            {
+              ...arm,
+              parts: {
+                period: `pg_catalog.date_trunc(${periodicity}, ${must(arm.month, "month")}::pg_catalog.timestamp)::pg_catalog.date`,
+              },
+            },
+            MONTHLY
+          )
+        ),
+        enabled(arms.days(from, to, false), ["day"]),
+        enabled(arms.days(from, to, true), ["recorder"]),
+      ]
+    }
   }
 }
 
@@ -580,13 +730,17 @@ function bodyOf(
     }
   }
   const sources = sourcesOf(register, physical, attributeCase)
-  // Ключ результату — той самий, що в проєкції: оболонка проведення рендерить умову коду
-  // за `key` контракту, а гілки проєктують ключ проєкції.
+  // Ключ регістра в результаті — той самий, що в проєкції: оболонка проведення
+  // рендерить умову коду за `key` контракту, а гілки проєктують ключ проєкції.
+  // Решта ключа — колонки періоду.
   const key = sources.projection.key.map((k) => k.column)
-  if (table.key.length !== key.length || table.key.some((c, i) => c !== key[i]))
+  const own = table.columns
+    .slice(0, table.key.length)
+    .filter((c) => c.part === undefined)
+  if (own.length !== key.length || own.some((c, i) => c.name !== key[i]))
     throw new Error(`internal: key of ${table.function.name}`)
   return {
-    body: renderBody(table, key, sources, armsFor(kind, table, sources)),
+    body: renderBody(table, sources, armsFor(kind, table, sources)),
     reads: [
       register.movements,
       sources.turnovers.table,

@@ -23,6 +23,7 @@ import {
   testSuperuserUrl,
   withRollback,
 } from "./connection"
+import { dropTestDatabase } from "./drop-database"
 
 /**
  * Перепис `EXECUTE` (спека `2026-12-25-sql-origin-design.md` §5.1). DB-рівень:
@@ -251,9 +252,7 @@ describe("sources of the right", () => {
     } finally {
       await reader.end()
       await other.end()
-      await admin.query(
-        `DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`
-      )
+      await dropTestDatabase(admin, database)
       await admin.query(`DROP ROLE IF EXISTS ${applier}`)
       await admin.end()
     }

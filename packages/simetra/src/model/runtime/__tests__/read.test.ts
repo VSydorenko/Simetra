@@ -251,6 +251,15 @@ describe("register read forms", () => {
       page({ virtualTable: "turnovers", from: null, to: null }),
     ],
     [
+      "turnoversByPeriod by document",
+      page({
+        virtualTable: "turnoversByPeriod",
+        from: null,
+        to: "2026-02-01T00:00:00Z",
+        periodicity: "recorder",
+      }),
+    ],
+    [
       "turnovers count",
       {
         register,
@@ -363,6 +372,22 @@ describe("register read forms", () => {
       failure(page({ ...range, from: "2026-01-01", to: null }))?.path
     ).toEqual(["source", "from"])
   })
+
+  it.each([undefined, null, "week", "Month"])(
+    "refuses periodicity %s by its code",
+    (periodicity) => {
+      const refused = failure(
+        page({
+          virtualTable: "turnoversByPeriod",
+          from: null,
+          to: null,
+          periodicity,
+        })
+      )
+      expect(refused?.path).toEqual(["source", "periodicity"])
+      expect(refused?.message).toMatch(/^read\.periodicity-unknown: /)
+    }
+  )
 
   it("refuses parameters of another virtual table", () => {
     expect(
