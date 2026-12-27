@@ -2,6 +2,7 @@ import {
   compareRows,
   fieldOrderable,
   filterCollator,
+  reportCellAttribute,
   type CommandError,
   type FieldDescriptor,
   type FilterCollator,
@@ -16,7 +17,6 @@ import {
 import { ident, tableOf, type ReadStatementRunner } from "./read"
 import type { ReportAccess, ReportMoments } from "./report-access"
 import {
-  cellAttribute,
   isReferenceColumn,
   reportNumbers,
   type NumbersRow,
@@ -167,7 +167,9 @@ function fieldSteps(
   const nameField = (main: RuntimeAttribute | undefined): FieldDescriptor =>
     main === undefined
       ? { type: "Key" }
-      : describe(main.identifier === true ? cellAttribute(main.name) : main)
+      : describe(
+          main.identifier === true ? reportCellAttribute(main.name) : main
+        )
   const byName = new Map(
     [...targets].map(([name, { object }]) => [
       name,
@@ -214,7 +216,7 @@ function siblings(
     if (!resolved.measures.some(({ id }) => id === by)) return []
     return [
       step(
-        describe(cellAttribute(by)),
+        describe(reportCellAttribute(by)),
         direction,
         collator,
         ({ measures }) => {
@@ -313,7 +315,7 @@ export async function reportResult(
       value: named(value, targets),
     })),
   }))
-  const { report, source, settings } = resolved
+  const { report, source, settings, shown } = resolved
   return {
     applied: {
       report: report.id,
@@ -326,16 +328,22 @@ export async function reportResult(
           : [{ source: source.id, ids: [...access.scopes] }],
       formedAt: access.now,
     },
-    columns: settings.measures.map((id) => ({ id, measure: id, path: [] })),
-    rows: inOrder(
-      resolved,
-      rows,
-      targets,
-      filterCollator(catalog.sortLanguage)
-    ).map(({ key, measures }) => ({
-      level: key.length,
-      key,
-      cells: settings.measures.map((id) => measures.get(id)!),
-    })),
+    // Частина й блок одні: решту відхиляє `prepareReport`.
+    parts: [
+      {
+        columns: shown.map((id) => ({ id, block: 0, measure: id, path: [] })),
+        rows: inOrder(
+          resolved,
+          rows,
+          targets,
+          filterCollator(catalog.sortLanguage)
+        ).map(({ key, measures }) => ({
+          block: 0,
+          level: key.length,
+          key,
+          cells: shown.map((id) => measures.get(id)!),
+        })),
+      },
+    ],
   }
 }

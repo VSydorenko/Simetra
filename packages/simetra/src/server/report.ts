@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  LIMIT_REASONS,
   compileFilter,
   conditionLeaves,
   fieldInfoOfColumns,
@@ -8,7 +9,10 @@ import {
   isDate,
   measureClosure,
   reportRef,
+  reportStandardFieldOf,
+  reportVariantSettings,
   reportSettingsSchema,
+  unsupportedReportSettings,
   withinAggregateLimit,
   type CommandError,
   type FieldInfo,
@@ -46,6 +50,8 @@ export interface ResolvedReport {
   table: RuntimeRegister["virtualTables"][number]
   /** The full settings, by `id`, whatever form the request had. */
   settings: ReportSettings
+  /** Measures the part shows, in order: its own or the shared ones. */
+  shown: string[]
   /** Grouped fields in order, each with the attribute of the source. */
   groups: { field: string; attribute: string }[]
   /**
@@ -92,19 +98,11 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   return invalid(path.length === 0 ? undefined : path.map(String).join("."))
 }
 
-/** Варіант оголошення — ті самі налаштування без `id`, імені й назв. */
 function variantSettings(report: RuntimeReport, id: string): unknown {
   const variant = report.variants.find((v) => v.id === id)
-  if (variant === undefined) return invalid("variant")
-  const { period, rows, measures, filters, order } = variant
-  return {
-    variant: id,
-    period,
-    rows,
-    measures,
-    ...(filters === undefined ? {} : { filters }),
-    ...(order === undefined ? {} : { order }),
-  }
+  return variant === undefined
+    ? invalid("variant")
+    : reportVariantSettings(variant)
 }
 
 /** Лист судить той самий суддя T0, що й умови оголошення; тоді `id` — в ім'я. */
@@ -149,6 +147,16 @@ function resolve(
   if (!report.variants.some((v) => v.id === settings.variant)) {
     invalid("settings.variant")
   }
+  const [unsupported] = unsupportedReportSettings(
+    settings,
+    reportStandardFieldOf
+  )
+  if (unsupported !== undefined) {
+    invalid(
+      ["settings", ...unsupported.path].join("."),
+      LIMIT_REASONS.reportUnsupported
+    )
+  }
   // Рік 0000 — дата для ISO, а для Postgres помилка: без звірки він відмовив
   // би внутрішньою помилкою вже в транзакції.
   const { period } = settings
@@ -176,24 +184,28 @@ function resolve(
   const attributeOf = (field: string, path?: string): string =>
     attributes.get(field) ?? invalid(path)
 
-  const groups = settings.rows.flatMap((block, b) =>
-    block.groups.map(({ field }, g) => ({
-      field,
-      attribute: attributeOf(field, `settings.rows.${b}.groups.${g}.field`),
-    }))
-  )
+  // Частина одна, блок рядків один: решту відхилено вище.
+  const part = settings.parts[0]!
+  const groups = part.rows[0]!.groups.map(({ field }, g) => ({
+    field,
+    attribute: attributeOf(field, `settings.parts.0.rows.0.groups.${g}.field`),
+  }))
 
   const measures = new Map(report.measures.map((m) => [m.id, m]))
-  settings.measures.forEach((id, i) => {
-    if (!measures.has(id)) invalid(`settings.measures.${i}`)
-  })
+  const known = (list: readonly string[], at: string) =>
+    list.forEach((id, i) => {
+      if (!measures.has(id)) invalid(`${at}.${i}`)
+    })
+  known(settings.measures, "settings.measures")
+  known(part.measures ?? [], "settings.parts.0.measures")
+  const shown = part.measures ?? settings.measures
   const ordered = (settings.order ?? []).flatMap(({ by }, i) => {
     if (measures.has(by)) return [by]
     attributeOf(by, `settings.order.${i}.by`)
     return []
   })
 
-  const named = [...settings.measures, ...ordered]
+  const named = [...shown, ...ordered]
   const components = (id: string) => componentsOf(measures.get(id)!)
   const within = withinAggregateLimit(named, components, (id) => {
     const measure = measures.get(id)!
@@ -201,7 +213,13 @@ function resolve(
       ? undefined
       : [measure.source, measure.resource, measure.value]
   })
-  if (!within) invalid("settings.measures")
+  if (!within) {
+    invalid(
+      part.measures === undefined
+        ? "settings.measures"
+        : "settings.parts.0.measures"
+    )
+  }
   const needed = measureClosure(named, components)
 
   const columns = fieldInfoOfColumns(table.columns)
@@ -220,6 +238,7 @@ function resolve(
     register,
     table,
     settings,
+    shown,
     groups,
     measures: report.measures.filter((m) => needed.has(m.id)),
     ...(where === undefined ? {} : { where }),

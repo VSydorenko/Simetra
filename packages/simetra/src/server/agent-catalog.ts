@@ -27,7 +27,7 @@ export interface AgentToolCatalogOptions {
 
 /**
  * The agent tool catalog: the tool layer (`tools`, `call`) over the core
- * (`describe`, `read`, `execute`, data in JSON form).
+ * (`describe`, `read`, `report`, `execute`, data in JSON form).
  */
 export interface AgentToolCatalog extends AgentCore {
   readonly tools: readonly AgentTool[]

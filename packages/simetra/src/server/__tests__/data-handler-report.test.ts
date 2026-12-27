@@ -39,16 +39,23 @@ const HTTP: RequestOrigin = {
   origin: "https://app.example",
   expectedOrigin: "https://app.example",
 }
-const VALUE = { columns: [], rows: [] }
+const VALUE = { parts: [{ columns: [], rows: [] }] }
 
 const declared = () => catalog.reports![0]!
 const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
   variant: declared().variants[0]!.id,
   period: { from: null, to: null },
-  rows: [{ groups: [{ field: declared().fields[0]!.id }] }],
+  parts: [{ rows: [{ groups: [{ field: declared().fields[0]!.id }] }] }],
   measures: [declared().measures[0]!.id],
   ...change,
 })
+/** Форма до `parts`. */
+const OLD_FORM = {
+  variant: uuid(97),
+  period: { named: "today" },
+  rows: [{ groups: [] }],
+  measures: [uuid(96)],
+}
 const request = (change: object = {}) => ({
   type: "report",
   report: declared().id,
@@ -96,6 +103,21 @@ describe("refusals before the runtime", () => {
       { code: "command.invalid" },
     ],
     [
+      "settings of an old form with another hash",
+      () => request({ readHash: "f".repeat(64), settings: OLD_FORM }),
+      { code: "command.stale-client" },
+    ],
+    [
+      "settings of an old form with the same hash",
+      () => request({ settings: OLD_FORM }),
+      { code: "command.invalid", path: "settings.parts" },
+    ],
+    [
+      "an old form with a hash that is not a string",
+      () => request({ readHash: 1, settings: OLD_FORM }),
+      { code: "command.invalid" },
+    ],
+    [
       "a request without the hash",
       () => request({ readHash: undefined }),
       { code: "command.invalid", path: "readHash" },
@@ -128,6 +150,13 @@ describe("refusals before the runtime", () => {
     expect(
       await send(request(), { ...HTTP, secFetchSite: "cross-site" })
     ).toMatchObject({ error: origin })
+    // Походження старше за звірку старої форми.
+    expect(
+      await send(request({ readHash: "old", settings: OLD_FORM }), {
+        ...HTTP,
+        secFetchSite: "cross-site",
+      })
+    ).toMatchObject({ error: origin })
     expect(await send(request(), HTTP, "user-2")).toMatchObject({
       error: {
         code: "command.unauthenticated",
@@ -143,8 +172,8 @@ describe("settings of a person are judged like a declared variant", () => {
   it.each<[string, () => Partial<ReportSettings>, string]>([
     [
       "a group",
-      () => ({ rows: [{ groups: [{ field: OUTSIDE }] }] }),
-      "settings.rows.0.groups.0.field",
+      () => ({ parts: [{ rows: [{ groups: [{ field: OUTSIDE }] }] }] }),
+      "settings.parts.0.rows.0.groups.0.field",
     ],
     ["a measure", () => ({ measures: [OUTSIDE] }), "settings.measures.0"],
     [
@@ -188,7 +217,7 @@ describe("a refusal of the runtime on the wire", () => {
       () => ({
         code: "command.invalid",
         reason: LIMIT_REASONS.tooManyGroups,
-        path: "settings.rows",
+        path: "settings.parts.0.rows",
         pathKind: "structural",
         object: reportRef(declared()),
       }),

@@ -1153,6 +1153,16 @@ function resolveElementReferences(
         if (id !== undefined) resolve({ kind: "ScopeKind", id })
         continue
       }
+      if (among.standard?.includes(name) === true) {
+        const { id } = target
+        if (id !== undefined) {
+          resolve({
+            kind: "Element",
+            id: standardElementId(id, { logicalName: name }),
+          })
+        }
+        continue
+      }
       const declaredIn = elementCollections(target).find((collection) =>
         elementsAt(target.data as Element, collection).some(
           ({ element }) => element.name === name
@@ -1161,6 +1171,7 @@ function resolveElementReferences(
       const known = [
         ...elements.keys(),
         ...(carrier === undefined ? [] : [carrier]),
+        ...(among.standard ?? []),
       ]
       diagnostics.push(
         diagnostic(among.unknown, object.file, pointer, {

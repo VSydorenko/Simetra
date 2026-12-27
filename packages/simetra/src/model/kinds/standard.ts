@@ -150,6 +150,10 @@ export type ReferenceRole =
   | "report.variantMeasure"
   /** Поле чи показник звіту в `order` варіанта. */
   | "report.order"
+  /** Поле звіту серед швидких налаштувань варіанта (`screen`). */
+  | "report.screen"
+  /** Поле чи показник звіту в правилі оформлення варіанта (`format`). */
+  | "report.format"
   | "attribute.allowedType"
   /** `defaultValue` одиночного `Ref` на перерахування — ім'я значення. */
   | "attribute.enumDefault"
@@ -353,6 +357,8 @@ export interface FoundElementReference {
     collections: readonly string[]
     /** Дозволено й носій скоупу власника; його логічне ім'я — ім'я виду скоупу. */
     scopeCarrier?: true
+    /** Стандартні елементи власника за іменем: їхні `id` похідні, у файлі їх немає. */
+    standard?: readonly string[]
     /** Код діагностики невідомого імені. */
     unknown: "report.name-unknown" | "report.field-unknown"
   }
