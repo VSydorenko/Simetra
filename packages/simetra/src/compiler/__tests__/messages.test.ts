@@ -49,6 +49,31 @@ describe("messages catalog", () => {
     }
   })
 
+  // `${…}` у звичайному рядку людина побачила б дослівно, замість значення.
+  // Гілки, яких ці параметри не вмикають, тримає лінт
+  // (`no-template-curly-in-string`)
+  it("no text shows an unfilled placeholder", () => {
+    const shown = ALL_RULES.flatMap((code) => {
+      const { en, uk, hint } = MESSAGES[code]
+      return [en, uk, hint?.en, hint?.uk].flatMap((text) => {
+        const composed = typeof text === "function" ? text(PARAMS) : text
+        return composed?.includes("${") === true ? [code] : []
+      })
+    })
+    expect(shown).toEqual([])
+  })
+
+  it.each(["en", "uk"] as const)(
+    "plan.folder-item-parent with folders gives the query of the rows (%s)",
+    (locale) => {
+      const hint = MESSAGES["plan.folder-item-parent"].hint![locale]
+      if (typeof hint === "string") throw new Error("the hint has no params")
+      expect(hint({ folder: "is_folder", show: "SELECT 1" })).toContain(
+        "SELECT 1"
+      )
+    }
+  )
+
   // Базі з libc чи правилами ICU не допоможе жодне значення поля: порада
   // змінити його повернула б ту саму відмову
   it.each(["plan.database-locale", "roles.database-locale"] as const)(

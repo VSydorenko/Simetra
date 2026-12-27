@@ -91,6 +91,12 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // Параметр у звичайних лапках людина побачила б дослівно (`${p.table}`), а
+    // тест каталогу вмикає не кожну гілку тексту
+    files: ["src/compiler/messages.ts"],
+    rules: { "no-template-curly-in-string": "error" },
+  },
   ...tierZoneConfigs,
   ...standardColumnConfigs,
   ...identityConfigs,

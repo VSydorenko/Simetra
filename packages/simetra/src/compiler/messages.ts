@@ -7569,11 +7569,11 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       en: (p) =>
         p.folder === undefined
           ? `No plan was written and no row was changed. The database has no folders yet. In this order: 1) save the current tree if you need it, then clear all parents: UPDATE ${p.table} SET ${p.column} = NULL; 2) plan and apply the change to "FoldersAndItems"; 3) create the folders; 4) move the items into them.`
-          : "No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) in each of these rows choose a folder as the parent, or clear the parent; all the rows: ${p.show}; 3) update the platform, plan and apply.",
+          : `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) in each of these rows choose a folder as the parent, or clear the parent; all the rows: ${p.show}; 3) update the platform, plan and apply.`,
       uk: (p) =>
         p.folder === undefined
           ? `План не записано, жодного рядка не змінено. Груп у базі ще немає. По порядку: 1) збережіть теперішнє дерево, якщо воно потрібне, і приберіть усіх батьків: UPDATE ${p.table} SET ${p.column} = NULL; 2) сплануйте й застосуйте перехід на "FoldersAndItems"; 3) створіть групи; 4) перенесіть у них елементи.`
-          : "План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) у кожному з цих рядків виберіть батьком групу або приберіть батька; усі рядки: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.",
+          : `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) у кожному з цих рядків виберіть батьком групу або приберіть батька; усі рядки: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
     },
   },
   "plan.folder-lines": {
