@@ -770,14 +770,13 @@ export function existingForm(
     const rowNow = () => valueShow(factsOf(reader.getSnapshot(), undefined)).row
     return {
       shown: rowNow() !== undefined,
-      linesKnown: () => {
+      linesReady: () => {
         const snapshot = reader.getSnapshot()
-        return sections.every(
-          ({ name }) =>
-            entryOf(draft.sections, name) !== undefined ||
-            entryOf(unread?.sent ?? {}, name) !== undefined ||
-            linesComplete(name, snapshot)
-        )
+        return sections.every(({ name }) => {
+          // `ahead` мине лише зі скасуванням, тож чекати його — не кликати.
+          const blocked = linesBlock(name, snapshot)
+          return blocked !== "saving" && blocked !== "unread"
+        })
       },
       draft: () => draft,
       header: () => ({ ...rowNow()?.values, ...draftValues(draft) }),
@@ -1240,6 +1239,7 @@ export function existingForm(
           transition(() => {
             apply({ type: "refused" })
             settleUnknown()
+            runner?.drain(hostNow())
           })
         return
       }
@@ -1357,11 +1357,16 @@ export function createFormController(ports: {
   /**
    * The `change` of the form code of the object. `undefined` as its answer —
    * the code is still loading: the completed edits wait for
-   * {@link FormController.handlerReady}, and a save does not. Leave the port
+   * {@link FormController.handlerReady}, as they wait for the lines while those
+   * are not read or an own write is in flight; a save does not wait. Leave the port
    * out for an object without form code.
    */
   handler?(): ObjectForm["change"] | undefined
-  /** The form code threw or returned a promise; called after the transition. */
+  /**
+   * The form code threw or returned a promise; called after the transition. It
+   * must not throw: its error would replace the result of the call that ran the
+   * form code, such as a save that has left.
+   */
   onHandlerError?(error: unknown): void
 }): FormController
 /** A controller of a new record, see {@link NewRecordPorts}. */

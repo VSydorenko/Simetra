@@ -26,8 +26,12 @@ type HandlerLine = ReturnType<HandlerDraft["lines"]>[number]
 export interface HandlerHost {
   /** `false` — no value may be read now: nothing is completed, nobody is called. */
   readonly shown: boolean
-  /** Every line of every section is known: a handler would sum a part otherwise. */
-  linesKnown(): boolean
+  /**
+   * `false` — the lines are not read whole, or are locked until an own write
+   * and the read after it are done: a handler would sum a part of them, or its
+   * line writes would be lost.
+   */
+  linesReady(): boolean
   draft(): Draft
   /** The working header values; a field without a key is not read. */
   header(): Readonly<Record<string, unknown>>
@@ -80,7 +84,7 @@ type Place =
 
 interface OpenEdit {
   readonly place: Place
-  /** Значення на початку; `undefined` — його не знали. */
+  /** Значення на початку; `undefined` — невідоме, тож інше за будь-яке. */
   readonly start: unknown
 }
 
@@ -201,6 +205,14 @@ export function handlerRunner(ports: {
         ) === true
   }
 
+  /*
+   * Залежні значення вже пораховано без правки цього місця чи над іншою базою:
+   * повернене старе значення не доводить, що рахувати нічого.
+   */
+  function forgetStart(id: string, { place }: OpenEdit) {
+    open.set(id, { place, start: undefined })
+  }
+
   function enqueue(host: HandlerHost, edit: Edit) {
     // Власних реквізитів, про які знає код застосунку, група не має.
     if (folder !== undefined && host.header()[folder.name] === true) return
@@ -242,10 +254,11 @@ export function handlerRunner(ports: {
     host: HandlerHost,
     place: Place,
     attribute: CatalogEntryAttribute,
+    now: unknown,
     value: unknown
   ): FormAnswer {
     if (isLater(place)) return "stale-row"
-    if (same(attribute, valueAt(host, place), value)) return "ok"
+    if (same(attribute, now, value)) return "ok"
     const encoded = encodeItemValue(
       attribute,
       value,
@@ -279,9 +292,9 @@ export function handlerRunner(ports: {
           "Read and write it before change returns. (ui.form-handler-draft-closed)"
       )
     }
-    // Рядки за ключем до наступного запису: перегляд усієї ТЧ на кожне
-    // значення зробив би перерахунок великого документа квадратичним.
-    const cache = new Map<string, ReadonlyMap<string, DraftLine>>()
+    // Рядки за ключем на весь виклик; запис оновлює лише свій: збирати їх
+    // заново на кожне значення великого документа задорого.
+    const cache = new Map<string, Map<string, DraftLine>>()
     const linesOf = (section: string) => {
       const found =
         cache.get(section) ??
@@ -316,13 +329,23 @@ export function handlerRunner(ports: {
             if (standard.includes(name)) return "fixed"
             throw unknownName(`attribute of "${section.name}" named`, name)
           }
-          cache.delete(section.name)
-          return write(
+          const lines = linesOf(section.name)
+          const line = lines.get(id)
+          const before = host.draft()
+          const answer = write(
             host,
             { section: section.name, rowId: id, attribute: name },
             attribute,
+            line && cellValue(host, section.name, line, attribute),
             value
           )
+          if (host.draft() !== before) {
+            const written = host
+              .lines(section.name)
+              .find(({ key }) => key === id)
+            if (written !== undefined) lines.set(id, written)
+          }
+          return answer
         },
       }
     }
@@ -339,7 +362,13 @@ export function handlerRunner(ports: {
         check()
         const attribute = header.get(name)
         if (attribute !== undefined)
-          return write(host, { field: name }, attribute, value)
+          return write(
+            host,
+            { field: name },
+            attribute,
+            fieldValue(host, attribute),
+            value
+          )
         if (standard.includes(name)) return "fixed"
         throw unknownName("field", name)
       },
@@ -379,11 +408,12 @@ export function handlerRunner(ports: {
     } finally {
       alive = false
       running = false
+      for (const [id, edit] of [...open]) forgetStart(id, edit)
     }
   }
 
   function drain(host: HandlerHost) {
-    if (running || queue.length === 0 || !host.shown || !host.linesKnown())
+    if (running || queue.length === 0 || !host.shown || !host.linesReady())
       return
     const change = handler()
     if (change === undefined) return
@@ -470,9 +500,10 @@ export function handlerRunner(ports: {
     },
     drain,
     rebase(host) {
-      for (const [id, { place }] of [...open])
-        if (!held(host, place) || valueAt(host, place) !== undefined)
-          open.delete(id)
+      for (const [id, edit] of [...open])
+        if (held(host, edit.place) && valueAt(host, edit.place) === undefined)
+          forgetStart(id, edit)
+        else open.delete(id)
       queue = []
       if (hasEdits(host.draft())) enqueue(host, { type: "rebase" })
       drain(host)

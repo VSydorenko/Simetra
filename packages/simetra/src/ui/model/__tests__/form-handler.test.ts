@@ -430,6 +430,83 @@ describe("відмова кодека під час набору", () => {
   })
 })
 
+/** Залежне число: сума з відомої знижки; решта подій нічого не пише. */
+const amountOfDiscount: Body = ({ change, draft }) => {
+  if (change.type === "field" && change.field !== "discount") return
+  const discount = draft.get("discount")
+  if (discount !== undefined) draft.set("amount", discount)
+}
+/** Зміна клієнта забирає договір, а договір вертає свою суму. */
+const contractOfClient: Body = ({ change, draft }) => {
+  if (change.type !== "field") return
+  if (change.field === "client") draft.set("contract", null)
+  if (change.field === "contract") draft.set("amount", "5")
+}
+
+describe("старе значення повернуто після виклику обробника", () => {
+  it("перенесення посунуло базу під недописаним", async () => {
+    const o = opened(amountOfDiscount)
+    o.enter(field("title", "a"), true)
+    o.form.save()
+    o.enter(field("discount", "абв", REFUSED))
+    await o.writer.attempts[0]!.refuse("conflict", CONFLICT)
+    o.reader.show(card(2, { values: { discount: "50", amount: "50" } }))
+    expect(o.form.getState().transfer!()).toBe(true)
+    expect(o.values().amount).toBe("50")
+    o.enter(field("discount", "6"), true)
+    expect(o.values().amount).toBe("6")
+  })
+
+  it("обробник бачив недописану кількість", () => {
+    const o = opened((args) => {
+      const known = args.draft
+        .lines("lines")
+        .every((one) => one.get("qty") !== undefined)
+      if (known) amounts(args)
+    })
+    o.enter(cell("qty", "абв", A, REFUSED))
+    o.enter(cell("amount", "777"), true)
+    expect(o.column("amount")).toEqual(["777", "10.00"])
+    o.enter(cell("qty", "1"), true)
+    expect(o.column("amount")).toEqual(["10.00", "10.00"])
+    expect(o.values().amount).toBe("20.00")
+  })
+
+  it("обробник клієнта не зміг очистити недописаного договору", () => {
+    const o = opened(contractOfClient)
+    o.enter(field("contract", "?", REFUSED))
+    o.enter(field("client", "c2"), true)
+    expect(o.values().contract).toBe("?")
+    o.enter(field("contract", "k1"), true)
+    expect(o.calls.at(-1)).toEqual({ type: "field", field: "contract" })
+    expect(o.values().amount).toBe("5")
+  })
+
+  it("код прийшов посеред набору договору", () => {
+    const o = opened(contractOfClient, { loaded: false })
+    o.enter(field("client", "c2"), true)
+    o.enter(field("contract", "k"))
+    o.load()
+    expect(o.values().contract).toBe("k")
+    o.enter(field("contract", "k1"), true)
+    expect(o.calls.at(-1)).toEqual({ type: "field", field: "contract" })
+  })
+
+  it("перенесення без завантаженого коду: повернуте значення теж у черзі", async () => {
+    const o = opened(undefined, { loaded: false })
+    o.enter(field("title", "a"), true)
+    await conflicted(o)
+    o.enter(field("discount", "абв", REFUSED))
+    o.form.getState().transfer!()
+    o.enter(field("discount", "6"), true)
+    o.load()
+    expect(o.calls).toEqual([
+      { type: "rebase" },
+      { type: "field", field: "discount" },
+    ])
+  })
+})
+
 describe("записи обробника", () => {
   it("дві правки поспіль: сума з обох, сусідній рядок чистий, одне сповіщення", () => {
     const o = opened(amounts)
@@ -530,18 +607,18 @@ describe("записи обробника", () => {
     expect(o.form.getState().edited).toEqual(new Set(["title", "contract"]))
   })
 
-  it("рядки, яких зараз не можна правити, закриті й обробникові", async () => {
+  it("рядки, яких зараз не можна правити, закриті й обробникові", () => {
     const answers: FormAnswer[] = []
     const o = opened(({ draft }) => {
-      const one = draft.lines("lines")[0]!
-      answers.push(one.set("qty", one.get("qty") === "7" ? "8" : "7"))
+      answers.push(draft.lines("lines")[0]!.set("qty", "7"))
     })
-    o.enter(field("title", "a"), true)
-    expect(answers).toEqual(["ok"])
-    o.form.save()
-    o.enter(field("client", "c2"), true)
-    expect(answers).toEqual(["ok", "saving"])
-    expect(o.column("qty")).toEqual(["7", "1"])
+    o.enter(field("title", "a"))
+    // Чернетка стоїть над старшою версією за показані рядки.
+    o.reader.show(card(2))
+    expect(o.lines().blocked).toBe("ahead")
+    o.commit()
+    expect(answers).toEqual(["ahead"])
+    expect(o.column("qty")).toEqual(["1", "1"])
   })
 
   it("рівне наявному правки не робить; не взяв кодек — відмова біля поля", () => {
@@ -853,16 +930,59 @@ describe("рядків ТЧ ще не прочитано", () => {
     expect(o.writer.attempts[0]!.values).toEqual({ title: "a" })
   })
 
-  it("щойно послані рядки — відомі: правка після запису не чекає перечитування", async () => {
-    const o = opened(amounts)
-    o.enter(cell("qty", "2"), true)
+  /** Знижка шапки веде суми рядків. */
+  const byDiscount: Body = ({ draft }) => {
+    for (const one of draft.lines("lines"))
+      one.set("amount", draft.get("discount") as string)
+  }
+  const amountsOf = (amount: string) => [
+    line(A, 1, { amount }),
+    line(B, 2, { amount }),
+  ]
+
+  it("правка під час запису чекає перечитаних рядків, і наступне збереження несе їх", async () => {
+    const o = opened(byDiscount)
+    o.enter(field("discount", "6.50"), true)
     o.form.save()
-    await o.writer.attempts[0]!.succeed(2)
-    o.calls.length = 0
-    o.reader.show(card(2, { lines: [], complete: false }))
-    o.enter(field("title", "a"), true)
+    o.enter(field("discount", "7"), true)
     expect(o.calls).toHaveLength(1)
-    expect(o.values().amount).toBe("30.00")
+    await o.writer.attempts[0]!.succeed(2)
+    // Послані рядки ще показано, але правити їх не можна.
+    expect(o.lines().blocked).toBe("saving")
+    expect(o.calls).toHaveLength(1)
+    o.heard.length = 0
+    o.reader.show(card(2, { lines: amountsOf("6.50") }))
+    expect(o.calls).toHaveLength(2)
+    expect(o.heard).toHaveLength(1)
+    expect(o.column("amount")).toEqual(["7", "7"])
+    expect(o.form.save()).toBe(true)
+    expect(o.writer.attempts[1]).toMatchObject({
+      values: { discount: "7" },
+      lines: { lines: [{ amount: "7" }, { amount: "7" }] },
+    })
+  })
+
+  it("рядки перечитано раніше за відповідь: черга йде разом з успіхом", async () => {
+    const o = opened(byDiscount)
+    o.enter(field("discount", "6.50"), true)
+    o.form.save()
+    o.enter(field("discount", "7"), true)
+    o.reader.show(card(2, { lines: amountsOf("6.50") }))
+    expect(o.calls).toHaveLength(1)
+    await o.writer.attempts[0]!.succeed(2)
+    expect(o.column("amount")).toEqual(["7", "7"])
+  })
+
+  it("запису відмовлено: правка, що чекала його, обробника дістає", async () => {
+    const o = opened(byDiscount)
+    o.enter(field("title", "a"), true)
+    o.form.save()
+    o.enter(field("discount", "7"), true)
+    await o.writer.attempts[0]!.refuse("failed", {
+      code: "command.busy",
+      fate: "not_applied",
+    })
+    expect(o.column("amount")).toEqual(["7", "7"])
   })
 })
 
@@ -930,7 +1050,7 @@ describe("«Перенести мої зміни»", () => {
     expect(o.calls).toEqual([{ type: "rebase" }])
   })
 
-  it("місце з відмовою кодека лишається відкритим зі своїм початком", async () => {
+  it("місце з відмовою кодека лишається відкритим, а його початок уже невідомий", async () => {
     const answers: FormAnswer[] = []
     const o = opened(({ change, draft }) => {
       if (change.type === "rebase") answers.push(draft.set("amount", "1"))
@@ -943,7 +1063,7 @@ describe("«Перенести мої зміни»", () => {
     expect(o.values().amount).toBe("абв")
     o.calls.length = 0
     o.enter(field("amount", "20"), true)
-    expect(o.calls).toEqual([])
+    expect(o.calls).toEqual([{ type: "field", field: "amount" }])
   })
 
   it("усі правки лишились на сервері: обробника не кличуть", async () => {
