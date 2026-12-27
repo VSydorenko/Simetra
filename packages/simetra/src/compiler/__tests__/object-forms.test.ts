@@ -88,6 +88,26 @@ describe("object-forms.ts", () => {
     ).toEqual(["Catalog.Party", "Document.Invoice"])
   })
 
+  it("leaves out an object the client catalog does not list", async () => {
+    // Без ролей прав каталог не має об'єктів, тож і імпорту бути не може:
+    // `simetraApp` відмовив би зайвому.
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        "documents/Invoice/Invoice.meta.json": document("Invoice", {
+          presentation,
+        }),
+        "documents/Invoice/Invoice.form.ts": FORM,
+      })
+    )
+    expectClean(result)
+    const model = result.model!
+    expect(
+      buildClientCatalog(buildRuntimeCatalog(model), model).objects
+    ).toEqual([])
+    expect(entriesOf(emitObjectForms(model))).toEqual([])
+  })
+
   it("is an empty object without forms", async () => {
     const model = await modelOf({
       "catalogs/Unit/Unit.meta.json": catalog("Unit"),
