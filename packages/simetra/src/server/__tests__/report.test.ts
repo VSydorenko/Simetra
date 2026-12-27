@@ -84,7 +84,7 @@ function wideCatalog(): RuntimeCatalog {
 const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
   variant: variantId(),
   period: { named: "today" },
-  rows: [{ groups: [{ field: field("company") }] }],
+  parts: [{ rows: [{ groups: [{ field: field("company") }] }] }],
   measures: [measure("opening")],
   ...change,
 })
@@ -125,7 +125,7 @@ describe("prepareReport: the resolved form", () => {
     return {
       variant: variant.id,
       period: variant.period,
-      rows: variant.rows,
+      parts: variant.parts,
       measures: variant.measures,
       filters: variant.filters as ReportSettings["filters"],
       order: variant.order,
@@ -147,7 +147,7 @@ describe("prepareReport: the resolved form", () => {
     const result = resolved(
       run(
         settings({
-          rows: groups(field("company"), field("item")),
+          parts: [{ rows: groups(field("company"), field("item")) }],
           measures: [measure("growth")],
           filters: [
             { where: { not: eq(field("company")) } },
@@ -253,7 +253,7 @@ describe("prepareReport: refusals before the database", () => {
   it("settings with a throwing getter", () => {
     const hostile = {
       ...settings(),
-      get rows(): never {
+      get parts(): never {
         throw new Error("boom")
       },
     }
@@ -265,13 +265,13 @@ describe("prepareReport: refusals before the database", () => {
     ["variant", () => ({ variant: UNKNOWN }), "settings.variant"],
     [
       "group",
-      () => ({ rows: groups(UNKNOWN) }),
-      "settings.rows.0.groups.0.field",
+      () => ({ parts: [{ rows: groups(UNKNOWN) }] }),
+      "settings.parts.0.rows.0.groups.0.field",
     ],
     [
       "measure id as a group",
-      () => ({ rows: groups(measure("opening")) }),
-      "settings.rows.0.groups.0.field",
+      () => ({ parts: [{ rows: groups(measure("opening")) }] }),
+      "settings.parts.0.rows.0.groups.0.field",
     ],
     ["measure", () => ({ measures: [UNKNOWN] }), "settings.measures.0"],
     [
@@ -332,16 +332,17 @@ describe("prepareReport: refusals before the database", () => {
       UNKNOWN
     const item = field("item")
     for (const [change, path] of [
-      [{ rows: groups(item) }, "settings.rows.0.groups.0.field"],
+      [
+        { parts: [{ rows: groups(item) }] },
+        "settings.parts.0.rows.0.groups.0.field",
+      ],
       [
         { filters: [{ where: eq(item) }] },
         "settings.filters.0.where.attribute",
       ],
       [{ order: [{ by: item, direction: "asc" }] }, "settings.order.0.by"],
     ] as const) {
-      expect(run(settings(change as Partial<ReportSettings>), catalog)).toEqual(
-        refusal(path)
-      )
+      expect(run({ ...settings(), ...change }, catalog)).toEqual(refusal(path))
     }
   })
 
@@ -382,8 +383,8 @@ describe("prepareReport: refusals before the database", () => {
     ],
     [
       "a repeated group",
-      () => ({ rows: groups(field("item"), field("item")) }),
-      "settings.rows.0.groups.1.field",
+      () => ({ parts: [{ rows: groups(field("item"), field("item")) }] }),
+      "settings.parts.0.rows.0.groups.1.field",
     ],
     [
       "a repeated order member",
@@ -396,9 +397,90 @@ describe("prepareReport: refusals before the database", () => {
       "settings.order.1.by",
     ],
     ["no measures", () => ({ measures: [] }), "settings.measures"],
-    ["no block of rows", () => ({ rows: [] }), "settings.rows"],
+    [
+      "no block of rows",
+      () => ({ parts: [{ rows: [] }] }),
+      "settings.parts.0.rows",
+    ],
   ])("refuses %s", (_, change, path) => {
     expect(run(settings(change()))).toEqual(refusal(path))
+  })
+})
+
+describe("prepareReport: what the engine does not form yet", () => {
+  const standard = (name: string, report = reportOf(compiled).id) =>
+    `${report}#${name}`
+  const recorder = () => ({ field: standard("recorder") })
+  const period = () => ({ field: standard("period"), step: "month" as const })
+  const list = (group: object = { field: field("company") }) =>
+    ({ rows: [{ groups: [group] }] }) as ReportSettings["parts"][number]
+  const block = { groups: [] }
+
+  it.each<[string, () => Partial<ReportSettings>, string]>([
+    ["a second part", () => ({ parts: [list(), list()] }), "parts.1"],
+    [
+      "columns",
+      () => ({ parts: [{ rows: [block], cols: list().rows }] }),
+      "parts.0.cols",
+    ],
+    [
+      "a second block of rows",
+      () => ({ parts: [{ rows: [block, block] }] }),
+      "parts.0.rows.1",
+    ],
+    [
+      "a group by the document",
+      () => ({ parts: [list(recorder())] }),
+      "parts.0.rows.0.groups.0.field",
+    ],
+    [
+      "a group by the period",
+      () => ({ parts: [list(period())] }),
+      "parts.0.rows.0.groups.0.field",
+    ],
+    [
+      "a filter by the document",
+      () => ({
+        filters: [
+          { where: { not: { attribute: standard("recorder"), op: "isNull" } } },
+        ],
+      }),
+      "filters.0.where.not.attribute",
+    ],
+    [
+      "a filter by the document of another report",
+      () => ({
+        filters: [
+          { where: { attribute: standard("recorder", UNKNOWN), op: "isNull" } },
+        ],
+      }),
+      "filters.0.where.attribute",
+    ],
+    [
+      "an order by the period",
+      () => ({ order: [{ by: standard("period"), direction: "asc" }] }),
+      "order.0.by",
+    ],
+  ])("%s", (_, change, path) => {
+    expect(run(settings(change()))).toEqual(
+      refusal(`settings.${path}`, "report-unsupported")
+    )
+  })
+})
+
+describe("prepareReport: own measures of the part", () => {
+  const part = (measures: string[]) => ({
+    parts: [{ rows: groups(field("company")), measures }],
+  })
+  it("replace the shared ones, and are judged like them", () => {
+    const { shown, measures } = resolved(
+      run(settings(part([measure("closing")])))
+    )
+    expect(shown).toEqual([measure("closing")])
+    expect(measures.map(({ id }) => id)).toEqual([measure("closing")])
+    expect(run(settings(part([UNKNOWN])))).toEqual(
+      refusal("settings.parts.0.measures.0")
+    )
   })
 })
 
@@ -423,9 +505,9 @@ describe("prepareReport: limits", () => {
   >([
     [
       "4 groups",
-      () => ({ rows: groups(...range(4, extraField)) }),
-      () => ({ rows: groups(...range(5, extraField)) }),
-      "settings.rows",
+      () => ({ parts: [{ rows: groups(...range(4, extraField)) }] }),
+      () => ({ parts: [{ rows: groups(...range(5, extraField)) }] }),
+      "settings.parts.0.rows.0.groups",
     ],
     [
       "16 measures",

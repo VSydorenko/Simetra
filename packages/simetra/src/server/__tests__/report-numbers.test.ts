@@ -10,6 +10,7 @@ import {
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   diagnosticEventSchema,
+  type ReportResult,
   type ReportSettings,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -63,7 +64,7 @@ const ITEM = uuid(2)
 const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
   variant: reportOf().variants[0]!.id,
   period: { from: "2026-03-01", to: null },
-  rows: [{ groups: [{ field: field("item") }] }],
+  parts: [{ rows: [{ groups: [{ field: field("item") }] }] }],
   measures: [measure("opening"), measure("closing"), measure("growth")],
   ...change,
 })
@@ -151,13 +152,31 @@ describe("reportNumbers", () => {
 
   it("a report without groups sums its measures on one level", async () => {
     const { sent } = await numbers([], {
-      rows: [{ groups: [] }],
+      parts: [{ rows: [{ groups: [] }] }],
       measures: [measure("opening")],
     })
     expect(sent[0]!.text.match(/sum\(t\.[^)]*\)/g)).toEqual([
       'sum(t."qty_opening")',
     ])
     expect(sent[0]!.text).not.toContain("level")
+  })
+
+  // Розшифровка кладе поле клітинки у відбір, і число мусить лишитись.
+  it.each<[string, object, boolean]>([
+    ["eq", { op: "eq", value: ITEM }, true],
+    ["isNull", { op: "isNull" }, true],
+    ["ne", { op: "ne", value: ITEM }, false],
+  ])("a field held by %s counts for onlyBy", async (_, leaf, held) => {
+    const where = { attribute: field("item"), ...leaf }
+    const { result } = await numbers(
+      [row(undefined, {}, { opening: "1", closing: "2", growth: "3" })],
+      { parts: [{ rows: [{ groups: [] }] }], filters: [{ where }] as never }
+    )
+    const none = { missing: "notApplicable" }
+    expect((result as ReportResult).parts[0]!.rows[0]!.cells).toEqual([
+      { value: "1" },
+      ...(held ? [{ value: "2" }, { value: "3" }] : [none, none]),
+    ])
   })
 
   it("a cell is the text of the database, undefined or notApplicable; an unknown shape is an anomaly", async () => {
@@ -168,7 +187,8 @@ describe("reportNumbers", () => {
       row("1", { item_id: null }, values),
     ])
     const { result: root } = await numbers([])
-    expect(root).toEqual({ ...result, rows: [] })
+    const [part] = (result as ReportResult).parts
+    expect(root).toEqual({ ...result, parts: [{ ...part, rows: [] }] })
     expect(root).toMatchObject({
       applied: {
         report: reportOf().id,
@@ -182,8 +202,9 @@ describe("reportNumbers", () => {
     const key = (value: object) => [{ field: field("item"), value }]
     const ref = { kind: "Catalog", name: "Item" }
     const full = [{ value: "1.50" }, { value: "0" }, { missing: "undefined" }]
-    expect((result as { rows: unknown }).rows).toEqual([
+    expect(part!.rows).toEqual([
       {
+        block: 0,
         level: 0,
         key: [],
         // `closing` має `onlyBy` поля item; `growth` успадковує.
@@ -194,11 +215,12 @@ describe("reportNumbers", () => {
         ],
       },
       {
+        block: 0,
         level: 1,
         key: key({ type: "ref", ref, id: ITEM, presentation: null }),
         cells: full,
       },
-      { level: 1, key: key({ type: "empty" }), cells: full },
+      { block: 0, level: 1, key: key({ type: "empty" }), cells: full },
     ])
     await expect(
       numbers([row("0", { item_id: ITEM }, { ...values, growth: "NaN" })])
@@ -239,15 +261,20 @@ describe("reportNumbers", () => {
           row("1", columns, { opening: "1" }),
         ],
         {
-          rows: [
-            { groups: [{ field: fields.find((f) => f.name === name)!.id }] },
+          parts: [
+            {
+              rows: [
+                {
+                  groups: [{ field: fields.find((f) => f.name === name)!.id }],
+                },
+              ],
+            },
           ],
           measures: [measure("opening")],
         },
         of
       )
-      return (result as { rows: { key: { value: unknown }[] }[] }).rows[1]!
-        .key[0]!.value
+      return (result as ReportResult).parts[0]!.rows[1]!.key[0]!.value
     }
     expect(await keyOf("placeRating", { place_rating: 7 })).toEqual({
       type: "value",
@@ -323,8 +350,8 @@ describe("runtime.report", () => {
 
   it("one snapshot transaction under the request role: the judgment, the moments, the numbers", async () => {
     const { runtime, db } = await open(answering({ rows: [total()] }))
-    const { rows } = await runtime.report(session, request())
-    expect(rows).toHaveLength(1)
+    const { parts } = await runtime.report(session, request())
+    expect(parts[0]!.rows).toHaveLength(1)
     expect(db.calls.slice(0, 3)).toEqual([
       { connect: true },
       READ_BEGIN,

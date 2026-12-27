@@ -1,5 +1,8 @@
 import {
+  formulaMeasures,
   keyColumnAttribute,
+  reportRef,
+  reportVariantSettings,
   standardElementId,
   type LocalizedString,
   type MetadataRef,
@@ -7,7 +10,9 @@ import {
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
+  type ReportSettings,
   type RuntimeRegister,
+  type RuntimeReport,
   type SearchMode,
 } from "simetra/model"
 import { operationsOf, verbsOf, type AgentVerb } from "./verbs"
@@ -135,6 +140,48 @@ export interface AgentRegisterSummary {
   register: MetadataRef
 }
 
+/** What a field, a measure and a variant of a report share. */
+interface AgentReportElement {
+  /** The value the `report` tool takes. */
+  id: string
+  name: string
+  title?: LocalizedString
+  description?: LocalizedString
+}
+
+/** A field to group and to filter by, with the form of its values. */
+export type AgentReportField = AgentReportElement &
+  Omit<AgentColumnDescription, "name">
+
+export interface AgentReportMeasure extends AgentReportElement {
+  /** The resource it sums and which value of it: `opening`, `receipt`, … */
+  resource?: string
+  value?: string
+  /** `id` of the fields a row must be grouped by, or a filter must hold to one value; otherwise `notApplicable`. */
+  onlyBy?: string[]
+  /** `id` of the measures a computed measure is made of. */
+  computedFrom?: string[]
+}
+
+export interface AgentReportDescription {
+  report: MetadataRef
+  title?: LocalizedString
+  description?: LocalizedString
+  /** The registers the numbers come from. */
+  registers: MetadataRef[]
+  fields: AgentReportField[]
+  measures: AgentReportMeasure[]
+  /** `settings` is the value of `settings` of the `report` tool. */
+  variants: (AgentReportElement & { settings: ReportSettings })[]
+}
+
+/** A list entry: a report without its fields. */
+export interface AgentReportSummary {
+  report: MetadataRef
+  title?: LocalizedString
+  description?: LocalizedString
+}
+
 const refOf = (o: { kind: RuntimeObject["kind"]; name: string }) => ({
   kind: o.kind,
   name: o.name,
@@ -170,7 +217,7 @@ function columnOf(
   }
 }
 
-const labelsOf = (a: RuntimeAttribute) => ({
+const labelsOf = (a: Pick<RuntimeAttribute, "title" | "description">) => ({
   ...(a.title === undefined ? {} : { title: a.title }),
   ...(a.description === undefined ? {} : { description: a.description }),
 })
@@ -306,3 +353,76 @@ export function describeRegister(
 export const summarizeRegister = (
   r: RuntimeRegister
 ): AgentRegisterSummary => ({ register: refOf(r) })
+
+export const summarizeReport = (r: RuntimeReport): AgentReportSummary => ({
+  report: reportRef(r),
+  ...labelsOf(r),
+})
+
+export function describeReport(
+  catalog: RuntimeCatalog,
+  r: RuntimeReport
+): AgentReportDescription {
+  const registers = r.sources.map(({ register }) =>
+    catalog.registers!.find((x) => x.id === register)!
+  )
+  // Форма значення — від колонки джерела; носій скоупу посилається на корінь
+  // виду, і агент шукає його `id` читанням того об'єкта.
+  const columnForm = (field: RuntimeReport["fields"][number]) => {
+    const [from] = field.from
+    const at = r.sources.findIndex(({ id }) => id === from?.source)
+    const source = r.sources[at]
+    const column = registers[at]?.virtualTables
+      .find(({ kind }) => kind === source?.virtualTable)
+      ?.columns.find(({ name }) => name === from?.attribute)
+    if (column === undefined) return undefined
+    const root =
+      column.column === source?.scopeColumn
+        ? catalog.objects.find(
+            (o) =>
+              o.scopeKindId === registers[at]!.scopeKind &&
+              o.rights?.root !== undefined
+          )
+        : undefined
+    return {
+      ...columnOf(catalog, column),
+      ...(root === undefined ? {} : { ref: refOf(root) }),
+    }
+  }
+  const element = (e: AgentReportElement): AgentReportElement => ({
+    id: e.id,
+    name: e.name,
+    ...labelsOf(e),
+  })
+  return {
+    ...summarizeReport(r),
+    registers: registers.map(refOf),
+    // Поле без колонки в джерелі запит відхиляє, тож його й не названо.
+    fields: r.fields.flatMap((field) => {
+      const form = columnForm(field)
+      return form === undefined ? [] : [{ ...form, ...element(field) }]
+    }),
+    measures: r.measures.map((measure) => {
+      if ("formula" in measure)
+        return {
+          ...element(measure),
+          // Ім'я у формулі може стояти двічі.
+          computedFrom: [...new Set(formulaMeasures(measure.formula))],
+        }
+      const at = r.sources.findIndex(({ id }) => id === measure.source)
+      const resource = registers[at]?.fields.find(
+        ({ id }) => id === measure.resource
+      )
+      return {
+        ...element(measure),
+        ...(resource === undefined ? {} : { resource: resource.name }),
+        value: measure.value,
+        ...(measure.onlyBy === undefined ? {} : { onlyBy: measure.onlyBy }),
+      }
+    }),
+    variants: r.variants.map((variant) => ({
+      ...element(variant),
+      settings: reportVariantSettings(variant),
+    })),
+  }
+}

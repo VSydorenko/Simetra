@@ -1,4 +1,5 @@
 import { parseExpression, walkExpr } from "../posting"
+import { REPORT_STANDARD_FIELDS } from "../runtime/report"
 import {
   REPORT_FORMULA_FORMS,
   reportSchema,
@@ -21,6 +22,12 @@ const among = (...collections: string[]) => ({
 })
 const SOURCES = among("sources")
 const FIELDS = among("fields")
+/** У варіанті поле — оголошене чи стандартне. */
+const USED_FIELDS = { ...FIELDS, standard: REPORT_STANDARD_FIELDS }
+const MEMBERS = {
+  ...among("fields", "measures"),
+  standard: REPORT_STANDARD_FIELDS,
+}
 const MEASURES = among("measures")
 
 function formulas(obj: unknown): FoundFormula[] {
@@ -108,14 +115,22 @@ function elementReferences(obj: unknown): FoundElementReference[] {
   }
   report.variants.forEach((variant, index) => {
     const at = `/variants/${index}`
-    variant.rows.forEach((block, b) => {
-      block.groups.forEach((group, g) => {
-        add(
-          `${at}/rows/${b}/groups/${g}/field`,
-          group.field,
-          "report.group",
-          FIELDS
-        )
+    variant.parts.forEach((part, p) => {
+      const inPart = `${at}/parts/${p}`
+      for (const side of ["rows", "cols"] as const) {
+        part[side]?.forEach((block, b) => {
+          block.groups.forEach((group, g) => {
+            add(
+              `${inPart}/${side}/${b}/groups/${g}/field`,
+              group.field,
+              "report.group",
+              USED_FIELDS
+            )
+          })
+        })
+      }
+      part.measures?.forEach((name, i) => {
+        add(`${inPart}/measures/${i}`, name, "report.variantMeasure", MEASURES)
       })
     })
     variant.measures.forEach((name, i) => {
@@ -126,15 +141,26 @@ function elementReferences(obj: unknown): FoundElementReference[] {
         where,
         `${at}/filters/${i}/where`
       )) {
-        add(`${pointer}/attribute`, leaf.attribute, "report.filter", FIELDS)
+        add(
+          `${pointer}/attribute`,
+          leaf.attribute,
+          "report.filter",
+          USED_FIELDS
+        )
       }
     })
     variant.order?.forEach(({ by }, i) => {
+      add(`${at}/order/${i}/by`, by, "report.order", MEMBERS)
+    })
+    variant.screen?.forEach((name, i) => {
+      add(`${at}/screen/${i}`, name, "report.screen", USED_FIELDS)
+    })
+    variant.format?.forEach(({ when }, i) => {
       add(
-        `${at}/order/${i}/by`,
-        by,
-        "report.order",
-        among("fields", "measures")
+        `${at}/format/${i}/when/attribute`,
+        when.attribute,
+        "report.format",
+        MEMBERS
       )
     })
   })
