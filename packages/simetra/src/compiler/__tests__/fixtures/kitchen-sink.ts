@@ -1333,13 +1333,16 @@ export function kitchenSink(): Map<string, string> {
         scale: 2,
       },
     ],
+    quickSettings: "strip",
     variants: [
       {
         id: id(),
         name: "main",
         ...caption("main"),
         period: { named: "thisMonth" },
-        rows: [{ groups: [{ field: "company" }, { field: "item" }] }],
+        parts: [
+          { rows: [{ groups: [{ field: "company" }, { field: "item" }] }] },
+        ],
         measures: ["opening", "closing", "growth"],
         // Відбір кожної форми на верхньому рівні: ратчет читає шлях даних, а
         // вкладений вузол дав би інший шлях.
@@ -1363,12 +1366,17 @@ export function kitchenSink(): Map<string, string> {
           { where: { not: { attribute: "company", op: "isNull" } } },
         ],
         order: [{ by: "closing", direction: "desc" }],
+        screen: ["company"],
+        view: { palette: "green", layout: "columns", total: "top" },
+        format: [
+          { when: { attribute: "growth", op: "lt", value: "0" }, style: "red" },
+        ],
       },
       {
         id: id(),
         name: "range",
         period: { from: "2026-01-01", to: null },
-        rows: [{ groups: [] }],
+        parts: [{ rows: [{ groups: [] }], measures: ["opening"] }],
         measures: ["opening"],
       },
     ],

@@ -63,6 +63,7 @@ import {
   testDatabaseName,
   testSuperuserUrl,
 } from "../../simetra/test/db/connection"
+import { dropTestDatabase } from "../../simetra/test/db/drop-database"
 import {
   LOGIN_SECRETS_FILE,
   devSecret,
@@ -141,9 +142,7 @@ async function dropDatabase(database: string): Promise<void> {
   if (!runObjectPatterns(runTag()).databases.test(database))
     throw new Error(`Refusing to drop the database "${database}": not tagged`)
   await withClient(withDatabase(testSuperuserUrl(), "postgres"), (client) =>
-    client
-      .query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`)
-      .then(() => undefined)
+    dropTestDatabase(client, database)
   )
 }
 

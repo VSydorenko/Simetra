@@ -2,6 +2,9 @@ import {
   FILTER_OPERATORS,
   GROUP_BY_MAX,
   ORDER_BY_MAX,
+  REPORT_BLOCKS_MAX,
+  REPORT_PARTS_MAX,
+  REPORT_PERIOD_STEPS,
   REPORT_SCALE_MAX,
   SUM_MAX,
   OPERATOR_REASONS,
@@ -1216,18 +1219,44 @@ function kindTableVerbatimHint(p: Record<string, unknown>): {
   }
 }
 
+/** Чого рушій звіту ще не бере, за `feature` (`report.unsupported`). */
+const UNSUPPORTED: Readonly<
+  Record<"en" | "uk", Readonly<Record<string, string>>>
+> = {
+  en: {
+    parts: "a second part",
+    cols: "columns",
+    blocks: "a second block of rows",
+    period: 'the field "period"',
+    recorder: 'the field "recorder"',
+  },
+  uk: {
+    parts: "другої частини",
+    cols: "колонок",
+    blocks: "другого блоку рядків",
+    period: 'поля "period"',
+    recorder: 'поля "recorder"',
+  },
+}
+
 /** Що перевищило межу звіту, за ключем місця (`report.limits`). */
 const LIMITED_MEMBERS: Readonly<
   Record<"en" | "uk", Readonly<Record<string, string>>>
 > = {
   en: {
-    rows: "groups",
+    parts: "parts",
+    rows: "blocks of rows",
+    cols: "blocks of columns",
+    groups: "groups",
     measures: "measures",
     order: "order members",
     aggregates: "different aggregates",
   },
   uk: {
-    rows: "груп",
+    parts: "частин",
+    rows: "блоків рядків",
+    cols: "блоків колонок",
+    groups: "груп",
     measures: "показників",
     order: "членів order",
     aggregates: "різних агрегатів",
@@ -1629,14 +1658,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.name-reserved": {
+    // `standard` дає лише ім'я стандартного поля, `words` — слово формул.
     en: (p) =>
-      `A measure cannot be named "${p.name}": it is a word of formulas`,
-    uk: (p) => `Показник не може зватися "${p.name}": це слово формул`,
+      p.standard === undefined
+        ? `A measure cannot be named "${p.name}": it is a word of formulas`
+        : `"${p.name}" is a standard field of every report`,
+    uk: (p) =>
+      p.standard === undefined
+        ? `Показник не може зватися "${p.name}": це слово формул`
+        : `"${p.name}" — стандартне поле кожного звіту`,
     hint: {
       en: (p) =>
-        `A formula reads ${p.words} as its own words, without regard to case: rename the measure.`,
+        p.standard === undefined
+          ? `A formula reads ${p.words} as its own words, without regard to case: rename the measure.`
+          : `The register gives ${p.standard}, a report does not declare them: rename this element, or remove it and use the standard field.`,
       uk: (p) =>
-        `Формула читає ${p.words} як власні слова, без огляду на регістр: перейменуйте показник.`,
+        p.standard === undefined
+          ? `Формула читає ${p.words} як власні слова, без огляду на регістр: перейменуйте показник.`
+          : `Поля ${p.standard} дає регістр, звіт їх не оголошує: перейменуйте цей елемент або приберіть його й беріть стандартне поле.`,
     },
   },
   "report.formula-syntax": {
@@ -1703,12 +1742,38 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Залиште в sources один запис; для іншого регістру оголосіть другий звіт.",
     },
   },
-  "report.rows-count": {
-    en: () => "A variant must have exactly one block of rows",
-    uk: () => "Варіант має мати рівно один блок рядків",
+  "report.part-empty": {
+    en: (p) => `"${p.field ?? "parts"}" of a variant is empty`,
+    uk: (p) => `"${p.field ?? "parts"}" варіанта порожній`,
     hint: {
-      en: 'Write rows as [{ "groups": [{ "field": "..." }] }]; an empty groups list gives the total only.',
-      uk: 'Пишіть rows як [{ "groups": [{ "field": "..." }] }]; порожній groups дає лише підсумок.',
+      en: 'A variant has at least one part, a part at least one block of rows: write parts as [{ "rows": [{ "groups": [{ "field": "..." }] }] }]. An empty groups list in rows gives the total only; a block of cols has at least one group, and a part without columns has no cols.',
+      uk: 'Варіант має щонайменше одну частину, а частина — щонайменше один блок рядків: пишіть parts як [{ "rows": [{ "groups": [{ "field": "..." }] }] }]. Порожній groups у rows дає лише підсумок; блок cols має щонайменше одну групу, а частина без колонок не має cols.',
+    },
+  },
+  "report.period-step": {
+    en: () => 'Only a group by "period" has a step, and it must have one',
+    uk: () => 'Крок має лише група за "period", і він обов\'язковий',
+    hint: {
+      en: `Write { "field": "period", "step": "month" }; a step is one of ${REPORT_PERIOD_STEPS.join(", ")}. Remove "step" from a group by any other field.`,
+      uk: `Пишіть { "field": "period", "step": "month" }; крок — один із ${REPORT_PERIOD_STEPS.join(", ")}. З групи за іншим полем приберіть "step".`,
+    },
+  },
+  "report.filter-period": {
+    en: () => 'Filters and the quick settings do not name "period"',
+    uk: () => 'Відбори й швидкі налаштування не називають "period"',
+    hint: {
+      en: 'A report has one period, and it is always on the screen: narrow "period" of the variant instead.',
+      uk: 'Період у звіту один, і він завжди на екрані: звузьте "period" варіанта.',
+    },
+  },
+  "report.unsupported": {
+    en: (p) =>
+      `A report does not form ${UNSUPPORTED.en[String(p.feature)] ?? "this"} yet`,
+    uk: (p) =>
+      `Звіт ще не формує ${UNSUPPORTED.uk[String(p.feature)] ?? "цього"}`,
+    hint: {
+      en: "A report now forms one part with one block of rows over its own fields: remove this member; declare a second variant or report for another breakdown.",
+      uk: "Зараз звіт формує одну частину з одним блоком рядків за власними полями: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
     },
   },
   "report.variant-empty": {
@@ -1736,32 +1801,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "report.limits": {
     en: (p) =>
-      `A variant has too many ${LIMITED_MEMBERS.en[String(p.field)] ?? "members"}`,
+      `A variant has too many ${LIMITED_MEMBERS.en[String(p.field)] ?? "members"}${p.blocks === undefined ? "" : ` in ${p.blocks}`}`,
     uk: (p) =>
-      `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}`,
+      `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}${p.blocks === undefined ? "" : ` у ${p.blocks}`}`,
     hint: {
-      en: `A variant takes at most ${GROUP_BY_MAX} groups, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
-      uk: `Варіант приймає щонайбільше груп: ${GROUP_BY_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+      en: `A variant takes at most ${REPORT_PARTS_MAX} parts; a part ${REPORT_BLOCKS_MAX} blocks of rows and ${REPORT_BLOCKS_MAX} of columns, ${GROUP_BY_MAX} groups in a block of rows together with a block of columns, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
+      uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — блоків рядків і блоків колонок: по ${REPORT_BLOCKS_MAX}, груп у блоці рядків разом із блоком колонок: ${GROUP_BY_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
     },
   },
   "report.duplicate": {
     en: (p) =>
       p.first === undefined
-        ? `"${p.name ?? "?"}" is repeated in the variant`
+        ? `"${p.name ?? "?"}" is repeated in ${p.blocks ?? "the variant"}`
         : `Field "${p.name}" takes the same from as field "${p.first}"`,
     uk: (p) =>
       p.first === undefined
-        ? `"${p.name ?? "?"}" повторюється у варіанті`
+        ? `"${p.name ?? "?"}" повторюється у ${p.blocks ?? "варіанті"}`
         : `Поле "${p.name}" бере той самий from, що й поле "${p.first}"`,
     hint: {
       en: (p) =>
-        p.first === undefined
-          ? "Measures, group fields and order members are each listed once: remove the repeated entry."
-          : `Each field of a report has its own from: keep one field, "${p.first}", remove "${p.name}" and name "${p.first}" wherever it was used.`,
+        p.parent === "screen"
+          ? "A field of screen starts from one filter: join the two conditions with and in one filter, or remove the field from screen."
+          : p.first === undefined
+            ? "Measures, fields of screen, order members and the groups of a block of rows together with a block of columns are each listed once: remove the repeated entry."
+            : `Each field of a report has its own from: keep one field, "${p.first}", remove "${p.name}" and name "${p.first}" wherever it was used.`,
       uk: (p) =>
-        p.first === undefined
-          ? "Показники, поля груп і члени order називають по одному разу: приберіть повторний запис."
-          : `Кожне поле звіту має власний from: лишіть одне поле, "${p.first}", приберіть "${p.name}" і називайте "${p.first}" всюди, де було воно.`,
+        p.parent === "screen"
+          ? "Поле зі screen починає з одного відбору: зведіть дві умови через and в один відбір або приберіть поле зі screen."
+          : p.first === undefined
+            ? "Показники, поля screen, члени order і групи блоку рядків разом із блоком колонок називають по одному разу: приберіть повторний запис."
+            : `Кожне поле звіту має власний from: лишіть одне поле, "${p.first}", приберіть "${p.name}" і називайте "${p.first}" всюди, де було воно.`,
     },
   },
   "form.nesting": {

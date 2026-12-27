@@ -1,5 +1,6 @@
 import tseslint from "typescript-eslint"
 import { defineConfig } from "eslint/config"
+import { dropDatabaseConfigs } from "../simetra/eslint.drop-database.js"
 import { frameworkBoundaryConfigs } from "../simetra/eslint.tier-zones.js"
 
 // Межа фреймворку: TanStack Start — лише в `template/` і `e2e/`, які мають
@@ -15,4 +16,5 @@ export default defineConfig([
     },
   },
   ...frameworkBoundaryConfigs,
+  ...dropDatabaseConfigs,
 ])
