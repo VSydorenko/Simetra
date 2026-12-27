@@ -85,10 +85,14 @@ const BY_PRODUCT = variant(102, "By product", [PRODUCT], {
 })
 const ENTRY = { ...REPORT, variants: [BY_CLIENT, BY_PRODUCT] }
 
-const answer = (settings: ReportSettings, result: ReportResultPart) =>
+const answer = (
+  settings: ReportSettings,
+  result: ReportResultPart,
+  scopes: { source: string; ids: string[] }[] = []
+) =>
   ok({
     applied: {
-      ...{ report: ENTRY.id, readHash: ENTRY.readHash, settings, scopes: [] },
+      ...{ report: ENTRY.id, readHash: ENTRY.readHash, settings, scopes },
       // Грудень у Києві: дні в поясі сервера були б іншими.
       period: {
         from: "2026-11-30T22:00:00.000000Z",
@@ -222,6 +226,17 @@ describe("the way to the numbers", () => {
     expect(o.rows()).toBe(7)
   })
 
+  // Корінь виду скоупу тримає чужа таблиця: назв немає, а звуження є.
+  it("says that the numbers cover only the scopes of the person", async () => {
+    const o = open()
+    await o.form()
+    const scopes = [{ source: id(2), ids: [id(901), id(902)] }]
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient(), scopes))
+    expect(o.region.querySelector("dl")!.textContent).toContain(
+      `${en["report.scope"]}${en["report.scopePart"]} (2)`
+    )
+  })
+
   it("a changed period keeps the old numbers under the band and waits for «Form»", async () => {
     const o = await formed()
     fireEvent.change(o.date("From"), { target: { value: "2026-12-10" } })
@@ -280,6 +295,18 @@ describe("the variants", () => {
     await flush()
     expect(sent).toHaveLength(1)
     expect(o.date("From").value).toBe("2026-12-10")
+  })
+
+  // В обох варіантів той самий період, тож сам пікер набраного не скинув би.
+  it("a choice drops an unfinished date, and «Form» works again", async () => {
+    const o = open()
+    fireEvent.change(o.date("From"), { target: { value: "2026-12-" } })
+    fireEvent.click(o.variant("By product"))
+    await flush()
+    expect(o.date("From").value).toBe("2026-12-01")
+    await sent[0]!.answer(answer(sent[0]!.settings, byProduct()))
+    await o.form()
+    expect(sent).toHaveLength(2)
   })
 
   it("the strip has the variant in a list over the sheet", () => {

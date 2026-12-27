@@ -10,8 +10,10 @@ import type {
   FilterOperator,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
+import { useCatalogIndex } from "../catalog"
 import { ValueList } from "../fields/value-list"
 import { useTexts } from "../messages"
+import { pairAsRef } from "./record-names"
 
 const WORDS = {
   eq: "filter.eq",
@@ -42,6 +44,7 @@ export function FilterText(props: {
 }): ReactElement {
   const { message } = useTexts()
   const { fieldOf } = props
+  const catalog = useCatalogIndex()
   const textOf = (node: Filter, inner: boolean): ReactNode => {
     if ("not" in node)
       return createElement(
@@ -76,6 +79,9 @@ export function FilterText(props: {
     const { attribute: field, op, value } = node
     const { title, attribute } = fieldOf(field)
     const values = op === "isNull" ? [] : Array.isArray(value) ? value : [value]
+    // Пару приймає лише рівність, тож значення одне.
+    const pair =
+      attribute?.pair === undefined ? undefined : pairAsRef(catalog, value)
     return createElement(
       Fragment,
       null,
@@ -83,7 +89,11 @@ export function FilterText(props: {
       values.length === 0 ? null : " ",
       attribute === undefined
         ? values.map(String).join(", ")
-        : createElement(ValueList, { attribute, values, rowScope: null })
+        : createElement(ValueList, {
+            attribute: pair?.attribute ?? attribute,
+            values: pair === undefined ? values : [pair.value],
+            rowScope: null,
+          })
     )
   }
   return createElement(Fragment, null, textOf(props.filter, false))

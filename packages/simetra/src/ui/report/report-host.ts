@@ -5,6 +5,7 @@ import {
   useId,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactElement,
 } from "react"
@@ -15,7 +16,6 @@ import {
   reportName,
   reportRef,
   reportVariantSettings,
-  scopeFieldOf,
   type CatalogEntryReport,
   type CommandError,
   type Filter,
@@ -37,7 +37,7 @@ import { RefusalText } from "../refusal"
 import { PeriodPicker, usePeriodText } from "../result/period-picker"
 import { FilterText } from "./filter-text"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
-import { ScopeNames } from "./scope-names"
+import { carrierAsRef, ScopeNames, scopeRoot } from "./record-names"
 import { fieldAttribute, sheetPart, type SheetContext } from "./sheet-part"
 
 export interface ReportHostProps {
@@ -70,10 +70,14 @@ export function ReportHost(props: ReportHostProps): ReactElement {
   const name = title(`catalog.${reportName(entry)}`, entry.title, entry.name)
   // Набрана, а ще не віддана дата: звіт пішов би зі старим періодом.
   const ready = useRef(true)
+  const [choices, setChoices] = useState(0)
   const form = () => {
     if (ready.current) report.form()
   }
   const choose = (variant: Variant) => {
+    // Дата, набрана для попереднього варіанта, у полі не лишається: з рівним
+    // періодом пікер сам її не скинув би.
+    setChoices((times) => times + 1)
     report.setSettings(reportVariantSettings(variant))
     report.form()
   }
@@ -150,6 +154,7 @@ export function ReportHost(props: ReportHostProps): ReactElement {
           onChoose: chooseId,
         }),
         createElement(PeriodPicker, {
+          key: choices,
           label: message("report.period"),
           value: settings.period,
           resolved: periodDates(
@@ -402,19 +407,19 @@ function useAbout(
   )
   const fieldOf = (id: string) => {
     const field = report.fields.find((one) => one.id === id)
-    return field === undefined
-      ? { title: id, attribute: undefined }
-      : {
-          title: context.title(field),
-          attribute: fieldAttribute(context, field),
-        }
+    if (field === undefined) return { title: id, attribute: undefined }
+    const attribute = fieldAttribute(context, field)
+    const source = report.sources.find(
+      (one) => one.id === field.from[0]!.source
+    )
+    const register = catalog.registerById.get(source?.register ?? "")
+    return {
+      title: context.title(field),
+      attribute:
+        attribute && carrierAsRef(attribute, catalog, register?.scopeKind),
+    }
   }
-  const root = [...catalog.byRef.values()].find(
-    (one) =>
-      report.scopeKind !== undefined &&
-      one.scopeKindId === report.scopeKind &&
-      scopeFieldOf(one) === one.keyName
-  )
+  const root = scopeRoot(catalog, report.scopeKind)
   const scopes = [...new Set(applied.scopes.flatMap(({ ids }) => ids))]
   return [
     {
@@ -437,18 +442,27 @@ function useAbout(
             }),
           },
         ]),
-    ...(scopes.length === 0 || root === undefined
+    // Звужене правами число читалось би як повне, тож рядок стоїть і без назв.
+    ...(scopes.length === 0
       ? []
       : [
-          {
-            id: "scope",
-            label: title(
-              `catalog.${root.kind}.${root.name}`,
-              root.title,
-              root.name
-            ),
-            value: createElement(ScopeNames, { root: root.id, ids: scopes }),
-          },
+          root === undefined
+            ? {
+                id: "scope",
+                label: message("report.scope"),
+                value: `${message("report.scopePart")} (${scopes.length})`,
+              }
+            : {
+                id: "scope",
+                label: title(
+                  `catalog.${root.kind}.${root.name}`,
+                  root.title,
+                  root.name
+                ),
+                value: createElement(ScopeNames, {
+                  ...{ root: root.id, ids: scopes },
+                }),
+              },
         ]),
   ]
 }
