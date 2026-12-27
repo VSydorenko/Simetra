@@ -175,6 +175,24 @@ describe("the date of a document through the command runtime", () => {
     expect(await dateOf(kept!)).toBe(at("2025-03-08", "12:31:00"))
   })
 
+  it("an update with a day is judged by the moment it stood over: a stale one is a conflict, the stored one gives a new moment", async () => {
+    const DAY = "2025-03-14"
+    const id = randomUUID()
+    const [stored] = await run([create(id, `${DAY}T08:15:00.123456Z`)])
+    const version = stored!.writtenVersion!
+    const over = (date: string): Operation => ({
+      ...update(id, version, { date: DAY }),
+      expectedValues: { date },
+    })
+    // Різниця в одну мікросекунду: базу звіряє сервер, а не її день
+    expect(
+      await commandRefusal(run([over(`${DAY}T08:15:00.123457Z`)]))
+    ).toMatchObject({ code: "command.conflict", reason: "fields" })
+    const [moved] = await run([over(await dateOf(stored!))])
+    // Єдиний документ дня: 12:00 за Києвом узимку
+    expect(await dateOf(moved!)).toBe(at(DAY, "10:00:00"))
+  })
+
   it("a hook reads the date the caller gave and may set a day; `onWrite` sees the moment", async () => {
     const seen: unknown[] = []
     const modules: Modules = {
