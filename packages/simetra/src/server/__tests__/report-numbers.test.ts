@@ -17,7 +17,7 @@ import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
 import type { ReadStatement } from "../read"
 import { prepareReport } from "../report"
-import { reportNumbers } from "../report-numbers"
+import { reportResult } from "../report-result"
 import type { CommandRuntimeOptions } from "../runtime"
 import { fullSink } from "./diagnostics-support"
 import { failureOf } from "./fake-database"
@@ -67,6 +67,7 @@ const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
   measures: [measure("opening"), measure("closing"), measure("growth")],
   ...change,
 })
+const NOW = "2026-03-02T00:00:00.000000Z"
 const MOMENTS = { from: "2026-02-28T22:00:00.000000Z", to: null }
 
 /** Рядок відповіді: колонки ключа, показники за іменем, рівень. */
@@ -89,7 +90,9 @@ describe("reportNumbers", () => {
   const numbers = async (
     rows: Record<string, unknown>[],
     change?: Partial<ReportSettings>,
-    of = catalog
+    of = catalog,
+    // Назви за `id`; без них кожна ціль видима й назви не має.
+    names?: Record<string, string>
   ) => {
     const resolved = prepareReport(of, "user", {
       report: reportOf().id,
@@ -97,14 +100,22 @@ describe("reportNumbers", () => {
     })
     if ("error" in resolved) throw new Error(JSON.stringify(resolved.error))
     const sent: ReadStatement[] = []
-    const result = await reportNumbers(
+    const result = await reportResult(
       of,
       resolved,
-      { now: "", scopes: [ORG] },
+      { now: NOW, scopes: [ORG] },
       MOMENTS,
       (statement) => {
-        sent.push(statement)
-        return Promise.resolve(rows)
+        if (statement.text.includes("count(*)")) {
+          sent.push(statement)
+          return Promise.resolve(rows)
+        }
+        const asked = statement.params[0]!.slice(1, -1).split(",")
+        return Promise.resolve(
+          asked
+            .filter((id) => names === undefined || Object.hasOwn(names, id))
+            .map((id) => ({ id, name: names?.[id] ?? null }))
+        )
       }
     )
     return { sent, result }
@@ -158,16 +169,20 @@ describe("reportNumbers", () => {
     ])
     const { result: root } = await numbers([])
     expect(root).toEqual({ ...result, rows: [] })
+    expect(root).toMatchObject({
+      applied: {
+        report: reportOf().id,
+        readHash: reportOf().readHash,
+        settings: settings(),
+        period: MOMENTS,
+        scopes: [{ source: reportOf().sources[0]!.id, ids: [ORG] }],
+        formedAt: NOW,
+      },
+    })
     const key = (value: object) => [{ field: field("item"), value }]
     const ref = { kind: "Catalog", name: "Item" }
     const full = [{ value: "1.50" }, { value: "0" }, { missing: "undefined" }]
     expect((result as { rows: unknown }).rows).toEqual([
-      {
-        level: 1,
-        key: key({ type: "ref", ref, id: ITEM, presentation: null }),
-        cells: full,
-      },
-      { level: 1, key: key({ type: "empty" }), cells: full },
       {
         level: 0,
         key: [],
@@ -178,6 +193,12 @@ describe("reportNumbers", () => {
           { missing: "notApplicable" },
         ],
       },
+      {
+        level: 1,
+        key: key({ type: "ref", ref, id: ITEM, presentation: null }),
+        cells: full,
+      },
+      { level: 1, key: key({ type: "empty" }), cells: full },
     ])
     await expect(
       numbers([row("0", { item_id: ITEM }, { ...values, growth: "NaN" })])
@@ -213,7 +234,10 @@ describe("reportNumbers", () => {
     const keyOf = async (name: string, columns: object, of = wide) => {
       const fields = reportOf(wide).fields
       const { result } = await numbers(
-        [row("0", columns, { opening: "1" })],
+        [
+          row("0", columns, { opening: "1" }),
+          row("1", columns, { opening: "1" }),
+        ],
         {
           rows: [
             { groups: [{ field: fields.find((f) => f.name === name)!.id }] },
@@ -222,7 +246,7 @@ describe("reportNumbers", () => {
         },
         of
       )
-      return (result as { rows: { key: { value: unknown }[] }[] }).rows[0]!
+      return (result as { rows: { key: { value: unknown }[] }[] }).rows[1]!
         .key[0]!.value
     }
     expect(await keyOf("placeRating", { place_rating: 7 })).toEqual({
@@ -272,7 +296,6 @@ describe("reportNumbers", () => {
 
 describe("runtime.report", () => {
   const request = () => ({ report: reportOf().id, settings: settings() })
-  const NOW = "2026-03-02T00:00:00.000000Z"
   const isJudgment = (text: string) => text.includes("transaction_timestamp()")
   const isMoments = (text: string) => text.includes('AS "from"')
   const isNumbers = (text: string) => text.includes("GROUPING SETS")

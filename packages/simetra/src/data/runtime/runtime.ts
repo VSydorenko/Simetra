@@ -330,7 +330,12 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     )
   }
   const catalog = parsed.data
-  const index = catalogIndex(catalog.objects, catalog.registers)
+  const index = catalogIndex(
+    catalog.objects,
+    catalog.registers,
+    undefined,
+    catalog.reports
+  )
   const { transport, subject, onSessionChanged } = options
   // Усі перевірки — до першої фабрики адаптера: відмова створення не лишає
   // по собі адаптерів із побічними діями.

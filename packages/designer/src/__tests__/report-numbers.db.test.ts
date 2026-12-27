@@ -1,8 +1,17 @@
-import { randomUUID } from "node:crypto"
+import { randomInt, randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import type { Filter, ReportSettings, SessionClaims } from "simetra/model"
-import { fromPgPool, type CommandRuntime } from "simetra/server"
+import {
+  reportResultSchema,
+  type Filter,
+  type ReportSettings,
+  type SessionClaims,
+} from "simetra/model"
+import {
+  createDataHandler,
+  fromPgPool,
+  type CommandRuntime,
+} from "simetra/server"
 import { ORG_KIND_ID } from "../../../simetra/test/support"
 import {
   inMaintenance,
@@ -10,6 +19,8 @@ import {
 } from "../../../simetra/test/db/rights-seed"
 import { insertRow, newOrganization } from "./read-groups.support"
 import {
+  NAMES_ROLE_ID,
+  OWN_DOCUMENTS_ROLE_ID,
   READER_ROLE_ID,
   REGION_READER_ROLE_ID,
   REPORT_ID,
@@ -63,12 +74,14 @@ interface Query {
   groups?: string[]
   measures: string[]
   where?: Filter
+  order?: ReportSettings["order"]
 }
 const form = (
   session: SessionClaims,
-  { period = OPEN, groups = [], measures, where }: Query
+  { period = OPEN, groups = [], measures, where, order }: Query,
+  from: CommandRuntime = rt
 ) =>
-  rt.report(session, {
+  from.report(session, {
     report: REPORT_ID,
     settings: {
       variant: report().variants[0]!.id,
@@ -76,6 +89,7 @@ const form = (
       rows: [{ groups: groups.map((name) => ({ field: field(name) })) }],
       measures: measures.map(measure),
       ...(where === undefined ? {} : { filters: [{ where }] }),
+      ...(order === undefined ? {} : { order }),
     },
   })
 
@@ -266,10 +280,10 @@ describe("the numbers of every level", () => {
         {
           field: field("tenant"),
           value: {
-            type: "ref",
+            // Організації цей читач не читає.
+            type: "hiddenRef",
             ref: { kind: "Catalog", name: "Organization" },
             id: org,
-            presentation: null,
           },
         },
       ],
@@ -516,18 +530,268 @@ describe("derived measures and scales", () => {
   })
 })
 
+describe("names of references and the order of rows", () => {
+  const at = "2025-02-01T10:00:00Z"
+  const keysOf = ({ rows }: Awaited<ReturnType<typeof form>>) =>
+    rows.map(({ key }) => key.at(-1)?.value)
+  const named = (kind: string, name: string) => (id: string, text: string) => ({
+    type: "ref",
+    ref: { kind, name },
+    id,
+    presentation: text,
+  })
+  const member = async (org: string, roles: string[]) =>
+    (await seedMember(env.owner, [org], [USER_ROLE_ID, ...roles])).user
+
+  // Мутації: `hiddenRef` як `empty`; ключ без назви відкинуто; RLS довідника
+  // вимкнено.
+  it("9: a row the reader may not see is hiddenRef, its number and the totals stay", async () => {
+    const { org, session: narrow } = await tenant()
+    const full = sessionOf(await member(org, [READER_ROLE_ID, NAMES_ROLE_ID]))
+    // Код унікальний на весь довідник, тож хвіст — випадковий.
+    const tail = randomInt(1_000_000)
+    const [nine, ten] = [9_000_000 + tail, 10_000_000 + tail]
+    const good9 = await insertRow(env.owner, "good", { code: nine })
+    const good10 = await insertRow(env.owner, "good", { code: ten })
+    const region = await insertRow(env.owner, "region", {
+      org_id: org,
+      description: "Північ",
+    })
+    await move(env.owner, org, [
+      { period: at, region, good: good10, amount: "1" },
+      { period: at, region, good: good9, amount: "20" },
+      { period: at, amount: "300" },
+    ])
+    const [good, regionRef, tenantRef] = [
+      named("Catalog", "Good"),
+      named("Catalog", "Region"),
+      named("Catalog", "Organization"),
+    ]
+    const by = (group: string) => ({ groups: [group], measures: ["closing"] })
+    const goods = await form(full, by("good"))
+    // Числовий код — текстом, а стоїть як число: за текстом 10… було б першим.
+    expect(keysOf(goods)).toEqual([
+      undefined,
+      good(good9, String(nine)),
+      good(good10, String(ten)),
+      { type: "empty" },
+    ])
+    expect(keysOf(await form(full, by("region")))).toEqual([
+      undefined,
+      regionRef(region, "Північ"),
+      { type: "empty" },
+    ])
+    const [, own] = keysOf(await form(full, by("tenant")))
+    const { rows: tenants } = await env.owner.query<{ description: string }>(
+      "SELECT description FROM public.organization WHERE id = $1",
+      [org]
+    )
+    expect(own).toEqual({
+      ...tenantRef(org, ""),
+      presentation: tenants[0]!.description,
+    })
+
+    const hidden = await form(narrow, by("good"))
+    const byId = (key: string | undefined) =>
+      hidden.rows.find(({ key: [part] }) =>
+        key === undefined
+          ? part === undefined
+          : part !== undefined && "id" in part.value && part.value.id === key
+      )!
+    for (const [id, amount] of [
+      [good9, "20.00"],
+      [good10, "1.00"],
+    ] as const) {
+      expect(byId(id).key[0]!.value).toEqual({
+        type: "hiddenRef",
+        ref: { kind: "Catalog", name: "Good" },
+        id,
+      })
+      expect(byId(id).cells).toEqual([{ value: amount }])
+    }
+    expect(byId(undefined).cells).toEqual([{ value: "321.00" }])
+    expect(hidden.rows.at(-1)!.key[0]!.value).toEqual({ type: "empty" })
+  })
+
+  // Мутація: сховане стоїть там само, де видиме (`placeOf`).
+  it("a hidden row stands after the visible ones by its id, whatever its name", async () => {
+    const { org } = await tenant()
+    const user = await member(org, [READER_ROLE_ID, OWN_DOCUMENTS_ROLE_ID])
+    const document = (id: string, number: number, owner?: string) =>
+      insertRow(env.owner, "settlement", {
+        id,
+        org_id: org,
+        date: at,
+        number,
+        ...(owner === undefined ? {} : { owner_id: owner }),
+      })
+    // Номери схованих ідуть проти їхніх `id` і оточують видимі.
+    const [low, high] = [randomUUID(), randomUUID()].sort() as [string, string]
+    const [nine, ten] = [randomUUID(), randomUUID()]
+    await committed(env.owner, async () => {
+      await document(low, 20)
+      await document(high, 1)
+      await document(ten, 10, user)
+      await document(nine, 9, user)
+    })
+    await move(
+      env.owner,
+      org,
+      [high, ten, low, nine].map((id) => ({
+        period: at,
+        document: id,
+        amount: "1",
+      }))
+    )
+    const query = { groups: ["document"], measures: ["closing"] }
+    const visible = named("Document", "Settlement")
+    const hidden = (id: string) => ({
+      type: "hiddenRef",
+      ref: { kind: "Document", name: "Settlement" },
+      id,
+    })
+    expect(keysOf(await form(sessionOf(user), query))).toEqual([
+      undefined,
+      visible(nine, "9"),
+      visible(ten, "10"),
+      hidden(low),
+      hidden(high),
+    ])
+    // За спаданням перевертаються лише видимі.
+    expect(
+      keysOf(
+        await form(sessionOf(user), {
+          ...query,
+          order: [{ by: field("document"), direction: "desc" }],
+        })
+      )
+    ).toEqual([
+      undefined,
+      visible(ten, "10"),
+      visible(nine, "9"),
+      hidden(low),
+      hidden(high),
+    ])
+    // Стан: усі назви є, і за ними порядок інший.
+    const all = sessionOf(await member(org, [READER_ROLE_ID, NAMES_ROLE_ID]))
+    expect(keysOf(await form(all, query)).slice(1)).toEqual([
+      visible(high, "1"),
+      visible(nine, "9"),
+      visible(ten, "10"),
+      visible(low, "20"),
+    ])
+  })
+
+  // Мутація: транзакція звіту — `READ COMMITTED`.
+  it("11: a name changed between the numbers and the names is the old one", async () => {
+    const { org } = await tenant()
+    const session = sessionOf(
+      await member(org, [READER_ROLE_ID, NAMES_ROLE_ID])
+    )
+    const region = await insertRow(env.owner, "region", {
+      org_id: org,
+      description: "Стара",
+    })
+    await move(env.owner, org, [{ period: at, region, amount: "1" }])
+    const inner = fromPgPool(env.direct)
+    let renamed = 0
+    const between = await runtime(env, {
+      connect: async () => {
+        const client = await inner.connect()
+        return {
+          release: (destroy) => client.release(destroy),
+          query: async (text, params) => {
+            if (text.includes('FROM "public"."region" t')) {
+              renamed++
+              await env.owner.query(
+                "UPDATE public.region SET description = 'Нова' WHERE id = $1",
+                [region]
+              )
+            }
+            return client.query(text, params)
+          },
+        }
+      },
+    })
+    const query = { groups: ["region"], measures: ["closing"] }
+    const nameOf = async (from: CommandRuntime) =>
+      keysOf(await form(session, query, from))[1]
+    const name = named("Catalog", "Region")
+    expect(await nameOf(between)).toEqual(name(region, "Стара"))
+    expect(renamed).toBe(1)
+    expect(await nameOf(rt)).toEqual(name(region, "Нова"))
+  })
+
+  it("applied: the settings, the moments of the period, the covered scopes and the time", async () => {
+    const { org, session } = await tenant()
+    const query: Query = {
+      period: { from: "2025-03-10", to: "2025-03-30" },
+      groups: ["batch"],
+      measures: ["closing"],
+    }
+    const before = Date.now()
+    const { applied } = await form(session, query)
+    expect(applied).toMatchObject({
+      report: REPORT_ID,
+      readHash: report().readHash,
+      settings: { period: query.period, measures: [measure("closing")] },
+      period: {
+        from: "2025-03-09T22:00:00.000000Z",
+        to: "2025-03-30T20:59:59.999999Z",
+      },
+      scopes: [{ source: report().sources[0]!.id, ids: [org] }],
+    })
+    expect(Math.abs(Date.parse(applied.formedAt) - before)).toBeLessThan(60_000)
+  })
+})
+
 describe("the bound of rows", () => {
   // Мутація: просити рівно межу.
   it("10: exactly 10 000 rows with the total are a result, one more is refused and names the report", async () => {
     const { org, session } = await tenant()
     await moveBatches(env.owner, org, 0, 9_999)
     const query = { groups: ["batch"], measures: ["closing"] }
-    const { rows } = await form(session, query)
+    // Дротом, як екран: відповідь ціла, а відмова — з причиною.
+    const answer = async () => {
+      const { variants, readHash } = report()
+      const settings: ReportSettings = {
+        variant: variants[0]!.id,
+        period: OPEN,
+        rows: [{ groups: [{ field: field("batch") }] }],
+        measures: [measure("closing")],
+      }
+      return createDataHandler(rt)(
+        session,
+        {
+          subject: session.sub,
+          request: { type: "report", report: REPORT_ID, readHash, settings },
+        },
+        {
+          secFetchSite: "same-origin",
+          origin: "https://app.example",
+          expectedOrigin: "https://app.example",
+        }
+      )
+    }
+    const { rows, applied } = await form(session, query)
     expect(rows).toHaveLength(10_000)
+    const response = await answer()
+    if (!response.ok) throw new Error(JSON.stringify(response.error))
+    const value = reportResultSchema.parse(response.value)
+    expect(value.rows).toEqual(rows)
+    expect(value.applied.readHash).toBe(applied.readHash)
     expect(rows.filter((row) => row.level === 0)).toEqual([
       { level: 0, key: [], cells: [{ value: "9999.00" }] },
     ])
     await moveBatches(env.owner, org, 10_000, 1)
+    expect(await answer()).toMatchObject({
+      ok: false,
+      error: {
+        code: "command.invalid",
+        reason: "too-many-groups",
+        object: REPORT_ID,
+      },
+    })
     expect(await commandRefusal(form(session, query))).toEqual({
       code: "command.invalid",
       reason: "too-many-groups",

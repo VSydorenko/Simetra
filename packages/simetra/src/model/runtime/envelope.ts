@@ -32,6 +32,7 @@ import {
   runOperationResultSchema,
 } from "./result"
 import { rightsValueSchema, rightsVersionSchema } from "./rights-snapshot"
+import { reportSettingsSchema } from "./report"
 import { INTEGER_TEXT, isPlainObject } from "./values"
 
 /**
@@ -606,6 +607,22 @@ function onePerBatch(items: unknown[], ctx: z.RefinementCtx) {
   })
 }
 
+/**
+ * A request to form a report: `report` is its `id`, `readHash` the hash of its
+ * catalog entry the settings were made with. The settings are always full, also
+ * for an untouched declared variant. It is not a part of a `read`: a long
+ * report must not hold back the rights and the lists. The value of the response
+ * is `reportResultSchema`.
+ */
+export const wireReportRequestSchema = z.strictObject({
+  type: z.literal("report"),
+  report: wireObjectSchema,
+  readHash: kernelHashSchema,
+  settings: reportSettingsSchema,
+})
+
+export type WireReportRequest = z.infer<typeof wireReportRequestSchema>
+
 /** A request to the data transport: the session subject and one request. */
 // Частини конверт бере будь-якими: кожну перевіряє `wireReadPartSchema` в
 // обробнику, тож хибна чи невідома частина відмовляє лише собі, а новіший
@@ -621,6 +638,7 @@ export const dataRequestSchema = z.strictObject({
         LIMIT_REASONS.batchTooLarge
       ).superRefine(onePerBatch),
     }),
+    wireReportRequestSchema,
     runRequestSchema,
   ]),
 })
