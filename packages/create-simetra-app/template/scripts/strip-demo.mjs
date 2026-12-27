@@ -23,6 +23,9 @@ const DEMO_PATHS = [
   "metadata/documents/GoodsReceipt",
   "metadata/documents/GoodsIssue",
   "metadata/accumulation-registers/Stock",
+  "metadata/accumulation-registers/Sales",
+  "metadata/reports/Sales",
+  "metadata/reports/Stock",
   "metadata/subsystems/Main",
   "metadata/subsystems/Sales",
   "metadata/subsystems/Warehouse",
@@ -37,6 +40,7 @@ const DEMO_PATHS = [
   "src/routes/products",
   "src/routes/goods-receipts",
   "src/routes/goods-issues",
+  "src/routes/reports",
   "src/server/stock-shortage.ts",
   "scripts/seed.mjs",
 ]

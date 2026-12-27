@@ -25,6 +25,20 @@
           "product": "row.product",
           "quantity": "row.quantity"
         }
+      },
+      {
+        "register": {
+          "kind": "AccumulationRegister",
+          "name": "Sales"
+        },
+        "source": {
+          "tabularSection": "lines"
+        },
+        "fields": {
+          "client": "doc.client",
+          "product": "row.product",
+          "quantity": "row.quantity"
+        }
       }
     ]
   },
@@ -32,6 +46,10 @@
     {
       "kind": "AccumulationRegister",
       "name": "Stock"
+    },
+    {
+      "kind": "AccumulationRegister",
+      "name": "Sales"
     }
   ],
   "attributes": [

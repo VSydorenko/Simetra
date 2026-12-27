@@ -69,10 +69,32 @@
           {
             "kind": "AccumulationRegister",
             "name": "Stock"
+          },
+          {
+            "kind": "AccumulationRegister",
+            "name": "Sales"
           }
         ],
         "actions": [
           "read"
+        ],
+        "extent": "any"
+      }
+    },
+    {
+      "grant": {
+        "objects": [
+          {
+            "kind": "Report",
+            "name": "Sales"
+          },
+          {
+            "kind": "Report",
+            "name": "Stock"
+          }
+        ],
+        "actions": [
+          "use"
         ],
         "extent": "any"
       }

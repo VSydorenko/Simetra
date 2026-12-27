@@ -28,6 +28,13 @@
         "kind": "Document",
         "name": "GoodsIssue"
       }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Report",
+        "name": "Stock"
+      }
     }
   ]
 }

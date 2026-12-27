@@ -421,6 +421,24 @@ export declare namespace Enumerations {
 }
 
 export declare namespace AccumulationRegisters {
+  /** Sales */
+  export interface Sales {
+    /** Period */
+    period: string
+    /** Recorder */
+    recorder: { type: "Document.GoodsIssue"; id: string }
+    /** Line number */
+    lineNumber: number
+    /** Active */
+    active: boolean
+    /** Client */
+    client: string | null
+    /** Product */
+    product: string
+    /** Quantity */
+    quantity: string
+  }
+
   /** Stock */
   export interface Stock {
     /** Period */

@@ -1,0 +1,65 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/accumulation-registers.schema.json",
+  "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833",
+  "kind": "AccumulationRegister",
+  "name": "Sales",
+  "physicalName": "sales",
+  "kindLabel": "sales",
+  "scope": "none",
+  "title": {
+    "uk": "Продажі",
+    "en": "Sales"
+  },
+  "registerType": "Turnover",
+  "recorderTypes": [
+    {
+      "kind": "Document",
+      "name": "GoodsIssue"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "26e2859e-2f1a-46d2-bf59-ace257d9a46f",
+      "name": "client",
+      "physicalName": "client_id",
+      "title": {
+        "uk": "Клієнт",
+        "en": "Client"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Client"
+      }
+    },
+    {
+      "id": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e",
+      "name": "product",
+      "physicalName": "product_id",
+      "title": {
+        "uk": "Товар",
+        "en": "Product"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Product"
+      },
+      "required": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
+      "name": "quantity",
+      "physicalName": "quantity",
+      "title": {
+        "uk": "Кількість",
+        "en": "Quantity"
+      },
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 3
+    }
+  ]
+}

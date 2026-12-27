@@ -1,0 +1,109 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/reports.schema.json",
+  "id": "0260ee87-a42b-4ede-bf1d-7f3998ffd261",
+  "kind": "Report",
+  "name": "Stock",
+  "kindLabel": "stock_report",
+  "scope": "none",
+  "title": {
+    "uk": "Залишки товарів",
+    "en": "Stock"
+  },
+  "sources": [
+    {
+      "id": "0c079537-1e13-459e-8d29-996f11353ee7",
+      "name": "stock",
+      "object": {
+        "kind": "AccumulationRegister",
+        "name": "Stock"
+      }
+    }
+  ],
+  "fields": [
+    {
+      "id": "58b14cbb-5073-4ea2-aacc-937deed62fd2",
+      "name": "product",
+      "title": {
+        "uk": "Товар",
+        "en": "Product"
+      },
+      "from": {
+        "stock": "product"
+      }
+    }
+  ],
+  "measures": [
+    {
+      "id": "407bccee-2b55-48a7-99fe-39a9796effa3",
+      "name": "opening",
+      "title": {
+        "uk": "На початок",
+        "en": "Opening"
+      },
+      "source": "stock",
+      "resource": "quantity",
+      "value": "opening"
+    },
+    {
+      "id": "8506bb7a-d01e-4bab-9bd3-669946f04b21",
+      "name": "receipt",
+      "title": {
+        "uk": "Прихід",
+        "en": "Receipt"
+      },
+      "source": "stock",
+      "resource": "quantity",
+      "value": "receipt"
+    },
+    {
+      "id": "439f3f91-d7ae-444c-b86a-cd984469751c",
+      "name": "expense",
+      "title": {
+        "uk": "Витрата",
+        "en": "Expense"
+      },
+      "source": "stock",
+      "resource": "quantity",
+      "value": "expense"
+    },
+    {
+      "id": "1150b214-c419-4608-a8b5-05148f6320f5",
+      "name": "closing",
+      "title": {
+        "uk": "На кінець",
+        "en": "Closing"
+      },
+      "source": "stock",
+      "resource": "quantity",
+      "value": "closing"
+    }
+  ],
+  "variants": [
+    {
+      "id": "8f037fb3-131c-42ad-9930-b9c4920aee18",
+      "name": "main",
+      "title": {
+        "uk": "Основний",
+        "en": "Main"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "rows": [
+        {
+          "groups": [
+            {
+              "field": "product"
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "opening",
+        "receipt",
+        "expense",
+        "closing"
+      ]
+    }
+  ]
+}
