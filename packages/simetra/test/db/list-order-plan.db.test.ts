@@ -330,14 +330,20 @@ describe("list order plans under RLS", () => {
     const filled = [orgs[0], orgs[1]]
     await client.query(
       `INSERT INTO public.region (id, org_id)
-       SELECT gen_random_uuid(), o FROM unnest($1::uuid[]) AS o CROSS JOIN generate_series(1, $2)`,
+       SELECT md5(o::text || '/region/' || g)::uuid, o
+       FROM unnest($1::uuid[]) AS o CROSS JOIN generate_series(1, $2) AS g`,
       [filled, REGIONS_PER_SCOPE]
     )
     // Значення розкидані за номером рядка, а не за порядком вставки: фізична
     // кореляція колонки зробила б індексне читання дешевшим, ніж воно є.
+    // Ключі сталі, з номера рядка: випадковий ключ курсора зрідка більший за всі
+    // ключі таблиці, і тоді планувальник бере гілку `id > курсор` з первинного
+    // ключа (оцінка — один рядок, край він читає з індексу). План дешевший, але
+    // скоупу в тій гілці немає, тож правило червоніло б раз на багато прогонів
+    // (#1277).
     await client.query(
       `INSERT INTO public.${TABLE} (id, org_id, description, a, s, n, u, b, r_id)
-       SELECT gen_random_uuid(), o.id, md5(o.id::text || g), g % 1000, g % 5,
+       SELECT md5(o.id::text || '/' || g)::uuid, o.id, md5(o.id::text || g), g % 1000, g % 5,
               CASE WHEN g % 10 < 3 THEN NULL ELSE (g * 7) % 1000 END,
               g, (g * 13) % 100, r.id
        FROM unnest($1::uuid[]) AS o(id)
@@ -611,12 +617,14 @@ describe("list order plans under RLS", () => {
   it.each(PLANS)(
     "order $c.name, $page page: reads its index under RLS",
     async ({ c, page }) => {
-      const { scans, sorts, returned } = await pageOf(reader, c, page)
+      const { plan, scans, sorts, returned } = await pageOf(reader, c, page)
       console.info(
         `list-order-plan ${c.name} / ${page}: returned ${returned}, sorts ${JSON.stringify(sorts)}, ${JSON.stringify(describe_(scans))}`
       )
       expect(returned, "the page has rows").toBeGreaterThan(0)
-      expect(violations(c, scans, sorts, page)).toEqual([])
+      expect(violations(c, scans, sorts, page), JSON.stringify(plan)).toEqual(
+        []
+      )
     }
   )
 
@@ -626,14 +634,16 @@ describe("list order plans under RLS", () => {
   it.each(PLANS)(
     "conditional read, order $c.name, $page page: reads its index under RLS",
     async ({ c, page }) => {
-      const { scans, sorts, returned } = await pageOf(reader, c, page, {
+      const { plan, scans, sorts, returned } = await pageOf(reader, c, page, {
         known: true,
       })
       console.info(
         `list-order-plan known ${c.name} / ${page}: returned ${returned}, sorts ${JSON.stringify(sorts)}, ${JSON.stringify(describe_(scans))}`
       )
       expect(returned, "the page has rows").toBeGreaterThan(0)
-      expect(violations(c, scans, sorts, page)).toEqual([])
+      expect(violations(c, scans, sorts, page), JSON.stringify(plan)).toEqual(
+        []
+      )
     }
   )
 
