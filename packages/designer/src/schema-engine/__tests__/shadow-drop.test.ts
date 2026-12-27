@@ -116,7 +116,13 @@ describe("the attempts to drop a shadow", () => {
   })
 
   it("the rounds are bounded and the last refusal is reported, not thrown", async () => {
-    const run = await cleanupAgainst(Array<string>(20).fill("55006"))
+    const run = await cleanupAgainst([
+      "42501",
+      "55006",
+      "42501",
+      "55006",
+      "42501",
+    ])
     expect(run.failure).toEqual({ shadow: run.name, sqlstate: "55006" })
     expect(run.forced).toHaveLength(4)
   })

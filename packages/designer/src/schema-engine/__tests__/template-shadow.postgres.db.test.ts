@@ -126,7 +126,7 @@ describe("provisionTemplateShadow", () => {
   })
 
   // Збій однієї гілки `Promise.all` над тінню лишає з'єднання власника, яке
-  // ще виконує оператор: сервер чекає 5 с, далі його зупиняє `FORCE`
+  // ще виконує оператор: його зупиняє `FORCE`
   it("drops the shadow while the owner's own backend is still busy in it", async () => {
     const shadow = await provisionTemplateShadow(ownerUrl(), set.template)
     const busy = new pg.Client({ connectionString: shadow.url })
