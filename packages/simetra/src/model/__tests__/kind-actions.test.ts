@@ -320,7 +320,7 @@ describe("TWO_WAY_ACTIONS", () => {
         {
           name: "main",
           period: { named: "today" },
-          rows: [{ groups: [] }],
+          parts: [{ rows: [{ groups: [] }] }],
           measures: ["qty"],
         },
       ],

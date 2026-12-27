@@ -71,17 +71,12 @@ async function catalogs(found: Map<string, string>) {
   return { server, client: buildClientCatalog(server, result.model!) }
 }
 
-/** Вигляд, якого запит не несе. */
-const LOOK: Change = {
+const NO_LOOK: Change = {
   report: (r) => {
-    r.quickSettings = "strip"
-    Object.assign(r.variants[0]!, {
-      screen: ["company"],
-      view: { layout: "columns" },
-      format: [
-        { when: { attribute: "growth", op: "lt", value: "0" }, style: "red" },
-      ],
-    })
+    delete r.quickSettings
+    for (const variant of r.variants) {
+      for (const key of ["screen", "view", "format"]) delete variant[key]
+    }
   },
 }
 
@@ -193,26 +188,30 @@ describe("reports section of the runtime catalog", () => {
     })
   })
 
-  it("fills the look of a variant, and carries the one it declares over ids", async () => {
-    const plain = { palette: "blue", layout: "steps", total: "bottom" }
-    expect(report.quickSettings).toBe("panel")
-    expect(report.variants[1]).toMatchObject({
-      screen: [],
-      view: plain,
-      format: [],
+  it("carries the look of a variant over ids, and fills one that is not declared", async () => {
+    const [main, range] = report.variants
+    expect(report.quickSettings).toBe("strip")
+    expect(main).toMatchObject({
+      screen: [field("company")],
+      view: { palette: "green", layout: "columns", total: "top" },
+      format: [
+        {
+          when: { attribute: measure("growth"), op: "lt", value: "0" },
+          style: "red",
+        },
+      ],
     })
-    const { server, client } = await catalogs(files(LOOK))
-    const when = { op: "lt", value: "0" }
-    for (const { reports } of [server, client]) {
-      expect(reports![0]).toMatchObject({ quickSettings: "strip" })
-      expect(reports![0]!.variants[0]).toMatchObject({
-        screen: [field("company")],
-        view: { ...plain, layout: "columns" },
-        format: [
-          { when: { ...when, attribute: measure("growth") }, style: "red" },
-        ],
-      })
-    }
+    const plain = { palette: "blue", layout: "steps", total: "bottom" }
+    const none = { screen: [], view: plain, format: [] }
+    expect(range).toMatchObject(none)
+    expect(client.reports![0]).toMatchObject({
+      quickSettings: "strip",
+      variants: [
+        { screen: main!.screen, view: main!.view, format: main!.format },
+        none,
+      ],
+    })
+    expect((await reportOf(NO_LOOK)).quickSettings).toBe("panel")
   })
 
   it("leaves the flag off a register that is not read publicly", async () => {
@@ -411,7 +410,7 @@ describe("readHash of a report", () => {
         },
       },
     ],
-    ["the look and the quick settings", LOOK],
+    ["the look and the quick settings", NO_LOOK],
     [
       "a variant",
       {

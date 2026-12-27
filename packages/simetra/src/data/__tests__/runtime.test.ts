@@ -2054,6 +2054,7 @@ it("a refused report reaches the screen with the name of the report", async () =
           id: report,
           name: "Sales",
           kindLabel: "sales",
+          quickSettings: "panel",
           readHash: "a".repeat(64),
           sources: [],
           fields: [],

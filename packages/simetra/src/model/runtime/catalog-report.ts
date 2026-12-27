@@ -2,7 +2,6 @@ import { z } from "zod"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
-import type { RuntimeAttribute } from "./catalog"
 import {
   FILTER_OPERATORS,
   VIRTUAL_TABLE_KINDS,
@@ -108,26 +107,24 @@ const filterScalarSchema = z.union([
 
 // Відбори каталогу — своя закрита схема: каталог бачить браузер, тож значення
 // тут не `unknown`, а межі дерева вже перевірила компіляція.
+const conditionSchema = z.strictObject({
+  attribute: REPORT_NAMING_BY_ID.field,
+  op: z.enum(FILTER_OPERATORS),
+  value: z.union([filterScalarSchema, z.array(filterScalarSchema)]).optional(),
+})
 const filtersSchema = z.array(
-  z.strictObject({
-    where: conditionTreeSchema(
-      z.strictObject({
-        attribute: REPORT_NAMING_BY_ID.field,
-        op: z.enum(FILTER_OPERATORS),
-        value: z
-          .union([filterScalarSchema, z.array(filterScalarSchema)])
-          .optional(),
-      })
-    ),
-  })
+  z.strictObject({ where: conditionTreeSchema(conditionSchema) })
 )
 
 const body = reportBodyShape(REPORT_NAMING_BY_ID)
+const look = reportLookShape(REPORT_NAMING_BY_ID)
 
 // Вигляд каталог несе повний: типових значень екран не вигадує.
 const variantShape = {
   ...elementShape,
-  ...reportLookShape(REPORT_NAMING_BY_ID),
+  screen: look.screen,
+  view: look.view,
+  format: z.array(look.format.element.extend({ when: conditionSchema })),
   period: body.period,
   parts: body.parts,
   measures: body.measures,
@@ -213,21 +210,6 @@ export type CatalogEntryReport = z.infer<typeof catalogEntryReportSchema>
 export const reportRef = ({ name }: { name: string }): MetadataRef => ({
   kind: "Report",
   name,
-})
-
-/**
- * The attribute a cell of a measure is read, ordered and compared as: decimal
- * text without bounds, or `null`.
- */
-export const reportCellAttribute = (id: string): RuntimeAttribute => ({
-  name: id,
-  column: id,
-  type: "Numeric",
-  pgType: "numeric",
-  castType: "numeric",
-  required: false,
-  insert: false,
-  update: false,
 })
 
 /** The full settings of a declared variant: without its name, titles and look. */

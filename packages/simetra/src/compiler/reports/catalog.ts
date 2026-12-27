@@ -55,6 +55,10 @@ type ResolvedCondition = NonNullable<
   RuntimeReport["variants"][number]["filters"]
 >[number]["where"]
 
+// Форму значення вже прийняла перевірка умов звіту.
+type FormatValue =
+  RuntimeReport["variants"][number]["format"][number]["when"]["value"]
+
 function conditionOf(
   tree: Condition,
   path: (string | number)[],
@@ -168,7 +172,7 @@ function variantOf(
           "report.format"
         ),
         op: when.op,
-        ...present("value", when.value),
+        ...present("value", when.value as FormatValue),
       },
       style,
     })),

@@ -7,6 +7,7 @@ export * from "./session"
 export * from "./read"
 export * from "./period-selection"
 export * from "./report"
+export { reportCellAttribute } from "./report-cell"
 export * from "./filter-operators"
 export * from "./filter-evaluator"
 export { sameFieldValue } from "./same-field-value"
@@ -17,7 +18,6 @@ export * from "./catalog"
 export {
   catalogEntryReportSchema,
   formulaMeasures,
-  reportCellAttribute,
   reportRef,
   reportVariantSettings,
   runtimeReportSchema,

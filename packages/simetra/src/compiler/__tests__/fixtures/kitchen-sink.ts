@@ -1333,6 +1333,7 @@ export function kitchenSink(): Map<string, string> {
         scale: 2,
       },
     ],
+    quickSettings: "strip",
     variants: [
       {
         id: id(),
@@ -1365,12 +1366,17 @@ export function kitchenSink(): Map<string, string> {
           { where: { not: { attribute: "company", op: "isNull" } } },
         ],
         order: [{ by: "closing", direction: "desc" }],
+        screen: ["company"],
+        view: { palette: "green", layout: "columns", total: "top" },
+        format: [
+          { when: { attribute: "growth", op: "lt", value: "0" }, style: "red" },
+        ],
       },
       {
         id: id(),
         name: "range",
         period: { from: "2026-01-01", to: null },
-        parts: [{ rows: [{ groups: [] }] }],
+        parts: [{ rows: [{ groups: [] }], measures: ["opening"] }],
         measures: ["opening"],
       },
     ],
