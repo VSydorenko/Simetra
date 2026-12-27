@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { mutationStatus } from "../mutation-status"
 import type { Mutation } from "../types"
 import { S, TASK, key, settle } from "./core-support"
-import { K, harness, mounted, rowOf } from "./overlay-harness"
+import { K, harness, holdReads, mounted, rowOf } from "./overlay-harness"
 
 /*
  * Текст застосунку й нестача у відмові — теж значення (спека життєвого циклу
@@ -89,6 +89,46 @@ describe("the text of a refusal goes with the values", () => {
     expect(rowOf(t.card).state).toBe("removed")
     expect(errorOf(m)).toEqual(BARE)
     expect(JSON.stringify(rowOf(t.card))).not.toContain(TEXT)
+  })
+
+  it("a row whose access is being checked gives none; confirmed, it gives the refusal back", async () => {
+    const t = await open()
+    const m = await t.refused()
+    holdReads(t.h.fake)
+    t.h.core.commit((w) => w.hide(TASK, [K]), t.h.core.token())
+    await settle()
+    expect(rowOf(t.card).state).toBe("hidden")
+    expect(JSON.stringify(rowOf(t.card))).not.toContain(TEXT)
+    expect(errorOf(m)).toEqual(BARE)
+    t.h.fake.hold = undefined
+    t.h.fake.deliverAll()
+    t.card.refresh()
+    await settle()
+    expect(rowOf(t.card).state).not.toBe("hidden")
+    expect(errorOf(m)).toEqual(TOLD)
+  })
+
+  it.each(["command.rejected", "command.busy"] as const)(
+    "%s with an unknown fate over a hidden row: the status has none",
+    async (code) => {
+      const t = await open({ ...TOLD, code, fate: "unknown" })
+      const m = t.edit()
+      await t.answer()
+      holdReads(t.h.fake)
+      t.h.core.commit((w) => w.hide(TASK, [K]), t.h.core.token())
+      await settle()
+      expect(statusOf(m).state).toBe("unknown")
+      expect(errorOf(m)).toEqual({ ...BARE, code, fate: "unknown" })
+    }
+  )
+
+  it("the refusal comes over a hidden row: settled has none", async () => {
+    const t = await open()
+    const m = t.edit()
+    holdReads(t.h.fake)
+    t.h.core.commit((w) => w.hide(TASK, [K]), t.h.core.token())
+    await t.answer()
+    expect(await m.settled).toEqual({ ok: false, error: BARE })
   })
 
   it("the answer comes after the purge: neither the status nor settled has it", async () => {

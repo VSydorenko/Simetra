@@ -414,16 +414,16 @@ describe("mutationStatus and onMutationStatus without React", () => {
     await first.settled
   })
 
-  it("dismiss of an unknown is the same action in every row variant: hide keeps the status object", async () => {
+  it("dismiss of an unknown acts in every row variant, also one kept from before the hide", async () => {
     const { h, m } = await refusedIn(UNAVAILABLE)
-    const unknown = mutationStatus(m)
-    expect(unknown.state).toBe("unknown")
-    const heard = vi.fn<(s: MutationStatus) => void>()
-    const stop = onMutationStatus(m, heard)
+    const shown = mutationStatus(m)
+    if (shown.state !== "unknown") throw new Error(shown.state)
     hide(h)
-    expect(mutationStatus(m)).toBe(unknown)
-    expect(heard).not.toHaveBeenCalled()
-    stop()
+    const hidden = mutationStatus(m)
+    expect(hidden).toMatchObject({ state: "unknown", error: shown.error })
+    expect(hidden).toHaveProperty("dismiss", expect.any(Function))
+    expect(shown.dismiss()).toBe(true)
+    expect(mutationStatus(m).state).toBe("settled")
   })
 
   it("unsubscribed: the listener hears nothing more", async () => {

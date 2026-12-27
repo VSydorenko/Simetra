@@ -11,7 +11,7 @@ import { mapDatabaseError } from "../errors"
 import { fullSink } from "./diagnostics-support"
 import { catalog } from "./fixtures"
 import { handlerRecorder } from "./handler-recorder"
-import { create, session, setup, type Override } from "./harness"
+import { create, session, setup } from "./harness"
 
 /**
  * `message` у `ctx.reject` (спека життєвого циклу §5.4): текст доходить до
@@ -26,14 +26,9 @@ const CLIENT = { kind: "Catalog", name: "Client" } as const
 const clientId = catalog.objects.find((o) => o.name === "Client")!.id
 const clientHash = catalog.objects.find((o) => o.name === "Client")!.kernelHash
 
-const core: Override = (text) =>
-  text.includes("client_save")
-    ? { rows: [{ r: JSON.stringify({ id: ID, version: 1, code: "A" }) }] }
-    : undefined
-
 const world = async (modules: Record<string, ObjectModule<object>>) => {
   const sink = fullSink()
-  const { runtime } = await setup(core, {
+  const { runtime } = await setup(undefined, {
     objectModules: modules,
     diagnostics: sink,
   })
@@ -180,6 +175,30 @@ describe("a refusal of a phase started by ctx.run", () => {
       message,
       fate: "not_applied",
     })
+  })
+})
+
+// Друга операція пакета — не вкладена фаза, хоч її номер і більший за нуль.
+it("a refusal of the second operation of a batch keeps its path", async () => {
+  const { runtime } = await world({
+    "Catalog.Client": {
+      beforeWrite: ({ ctx, draft }) =>
+        ctx.id === ID ? draft : ctx.reject("client-closed", { path: "code" }),
+    },
+  })
+  const second = "22222222-2222-4222-8222-222222222222"
+  expect(
+    await errorOf(
+      runtime.run(session, [
+        { ...create, id: ID },
+        { ...create, id: second },
+      ])
+    )
+  ).toMatchObject({
+    reason: "client-closed",
+    path: "code",
+    pathKind: "attribute",
+    object: CLIENT,
   })
 })
 

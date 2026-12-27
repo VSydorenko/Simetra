@@ -589,10 +589,10 @@ export type ActionTable = {
 }
 
 /**
- * The facts of the store row that change the actions of a journal state:
- * `removed` for `queued` and `pending` (`cancel`),
- * values shown for `failed` and `conflict` (`retry`, `overwrite`), none for
- * `unknown` (`dismiss` in every variant).
+ * The facts of the store row that change what a journal state gives:
+ * `removed` for `queued` and `pending` (`cancel`), values shown for the
+ * states with a refusal: its actions (`retry`, `overwrite`) and whether its
+ * error is whole ({@link bareRefusal}).
  */
 function actionsKey(
   state: JournalEntry["state"],
@@ -605,9 +605,8 @@ function actionsKey(
       return removed ? "removed" : "kept"
     case "failed":
     case "conflict":
-      return removed || hidden ? "no-values" : "values"
     case "unknown":
-      return "any"
+      return removed || hidden ? "no-values" : "values"
   }
 }
 
@@ -1315,6 +1314,12 @@ export function createOverlay(deps: {
     }
   }
 
+  /** Whether the row of the entry gives its values: no slot hides nothing. */
+  const showsValues = ({ object, key }: JournalEntry): boolean => {
+    const e = objectOf(object).rows.get(key)
+    return e?.removed === undefined && e?.stale.hidden === undefined
+  }
+
   /**
    * Leaves of the result of an attempt only what an erased refusal keeps
    * ({@link bareRefusal}): its status outside the journal reads the result,
@@ -1469,7 +1474,10 @@ export function createOverlay(deps: {
             : outcome.error
         entry.state = outcome.state
         entry.error = error
-        attempt.resolve({ ok: false, error })
+        attempt.resolve({
+          ok: false,
+          error: showsValues(entry) ? error : bareRefusal(error),
+        })
         changed(entry)
         supersede(entry.object, entry.key)
         break
@@ -2458,6 +2466,10 @@ export function createOverlay(deps: {
     let view = entry.views.get(flags)
     if (view !== undefined) return view
     const id = attempt.id
+    // Рядок без значень не віддає й тексту: доступ до нього ще перевіряється.
+    // Повну відмову запис тримає: підтверджений рядок показує її знову.
+    const errorOf = () =>
+      removed || hidden ? bareRefusal(entry.error!) : entry.error!
     switch (state) {
       case "queued":
       case "pending":
@@ -2473,7 +2485,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
         break
@@ -2481,7 +2493,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
         break
@@ -2489,7 +2501,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
     }
