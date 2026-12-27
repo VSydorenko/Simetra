@@ -513,6 +513,25 @@ it("the standard fields are the columns a register has", () => {
   expect(columns).toEqual(expect.arrayContaining([...REPORT_STANDARD_FIELDS]))
 })
 
+// Форму запиту судять до сесії й прав: понад межу робота не сміє рости з
+// перетинами, бо пам'ять сервера скінчилась би раніше за відмову.
+it("lists over the limits are refused without the work of their crossings", () => {
+  const block = { groups: [{ field: id(3) }] }
+  const many = <T>(n: number, item: T): T[] => Array(n).fill(item) as T[]
+  const wide = { rows: many(300, block), cols: many(300, block) }
+  const long = { rows: [{ groups: many(300, block.groups[0]) }], cols: [block] }
+  const refused = (parts: object[]) =>
+    refusals(reportSettingsSchema, { ...settings(), parts })
+  expect(refused([wide])).toEqual([
+    "parts.0.rows report.limits",
+    "parts.0.cols report.limits",
+  ])
+  expect(refused([long])).toEqual(["parts.0.rows.0.groups report.limits"])
+  expect(refused(many(300, { rows: [block], cols: [block] }))).toEqual([
+    "parts report.limits",
+  ])
+})
+
 describe("reportHeldFields", () => {
   const eq = { attribute: "a", op: "eq", value: "1" }
   const one = { attribute: "b", op: "in", value: ["1"] }

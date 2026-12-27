@@ -206,7 +206,8 @@ const groupKey = ({ field, step }: Group) => JSON.stringify([field, step])
 
 /**
  * Групи частини. Блоки — сусіди: у групування разом ідуть лише блок рядків і
- * блок колонок, тож межа й повтор судяться на кожному їх перетині.
+ * блок колонок, тож межа й повтор судяться на кожному їх перетині. Викликач
+ * уже обмежив кількість блоків.
  */
 function refineGroups(
   part: { rows: { groups: Group[] }[]; cols?: { groups: Group[] }[] },
@@ -228,6 +229,14 @@ function refineGroups(
     })
   const sides = (["rows", "cols"] as const).map((side) =>
     (part[side] ?? []).map(({ groups }, b) => {
+      if (groups.length > GROUP_BY_MAX) {
+        refuse(
+          [side, b, "groups"],
+          "report.limits",
+          `a block takes at most ${GROUP_BY_MAX} groups`
+        )
+        return undefined
+      }
       groups.forEach(({ field, step }, g) => {
         const period = standardOf(field) === "period"
         if (period === (step !== undefined)) return
@@ -250,19 +259,13 @@ function refineGroups(
           { name }
         )
       })
-      if (keys.length > GROUP_BY_MAX) {
-        refuse(
-          [side, b, "groups"],
-          "report.limits",
-          `a block takes at most ${GROUP_BY_MAX} groups`
-        )
-      }
       return { groups, keys }
     })
   )
   const [rows, cols] = sides as [(typeof sides)[number], (typeof sides)[number]]
   rows.forEach((row, r) => {
     cols.forEach((col, c) => {
+      if (row === undefined || col === undefined) return
       const blocks = `rows[${r}] × cols[${c}]`
       col.keys.forEach((key, g) => {
         if (!row.keys.includes(key)) return
@@ -274,11 +277,7 @@ function refineGroups(
           { name, blocks }
         )
       })
-      if (
-        row.keys.length <= GROUP_BY_MAX &&
-        col.keys.length <= GROUP_BY_MAX &&
-        row.keys.length + col.keys.length > GROUP_BY_MAX
-      ) {
+      if (row.keys.length + col.keys.length > GROUP_BY_MAX) {
         refuse(
           ["cols", c, "groups"],
           "report.limits",
@@ -357,7 +356,12 @@ export function reportBodyShape(naming: ReportNaming) {
     .superRefine((list, ctx) => {
       refineSome(list.length, "the list of parts", ctx)
       refineLimit(list.length, REPORT_PARTS_MAX, "parts", ctx)
+      // Понад межу перетинів не рахуємо: їх N², і великий запит вичерпав би
+      // пам'ять сервера ще до суду прав. Відмову за межею вже дано.
+      if (list.length > REPORT_PARTS_MAX) return
       list.forEach((part, p) => {
+        const { rows, cols = [] } = part
+        if (Math.max(rows.length, cols.length) > REPORT_BLOCKS_MAX) return
         refineGroups(part, [p], naming.standardOf, ctx)
       })
     })
