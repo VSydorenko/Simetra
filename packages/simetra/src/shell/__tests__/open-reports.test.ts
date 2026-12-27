@@ -151,7 +151,8 @@ describe("an open report", () => {
 describe("what stays as it was", () => {
   it("a card opened after a report is written again", async () => {
     const o = await start(`/tasks/${key(1)}`)
-    await o.go("/hours")
+    // Адреса одразу з ключем: через саму `/hours` пам'ять відвідин скинулась би.
+    await o.go("/hours?view=kept")
     await close(o, key(1))
     await o.go(`/tasks/${key(1)}`)
     await o.go("/")
