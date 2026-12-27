@@ -325,7 +325,7 @@ const sortedRegions = (rows: readonly Record<string, unknown>[]) =>
 const unique = (values: readonly string[]) => [...new Set(values)].sort()
 
 /**
- * Кожне джерело залишкового `TaskHours`: рухи й обидві його віртуальні таблиці
+ * Кожне джерело залишкового `TaskHours`: рухи й кожна його віртуальна таблиця
  * без меж (`turnovers` дає лише оборотний регістр).
  */
 const sources = (): [string, unknown][] => [
@@ -334,6 +334,15 @@ const sources = (): [string, unknown][] => [
   [
     "balanceAndTurnovers",
     { virtualTable: "balanceAndTurnovers", from: null, to: null },
+  ],
+  [
+    "turnoversByPeriod",
+    {
+      virtualTable: "turnoversByPeriod",
+      from: null,
+      to: null,
+      periodicity: "month",
+    },
   ],
 ]
 type Page = Extract<ServerReadQuery, { register: unknown; limit: number }>
@@ -425,7 +434,7 @@ describe("register read under the user's RLS", () => {
       as("narrow"),
       sources().map(([, source]) => page(source, inRegions(all)))
     )
-    expect(items).toHaveLength(3)
+    expect(items).toHaveLength(sources().length)
     for (const [i, item] of items.entries()) {
       expect(item.ok, sources()[i]![0]).toBe(true)
       const { rows } = item.value as { rows: Record<string, unknown>[] }
@@ -443,7 +452,7 @@ describe("register read under the user's RLS", () => {
       env.users.org!,
       sources().map(([, source]) => page(source, inRegions(all)))
     )) as { rows: Record<string, unknown>[] }[]
-    expect(seen).toHaveLength(3)
+    expect(seen).toHaveLength(sources().length)
     for (const { rows } of seen)
       expect(unique(sortedRegions(rows))).toEqual(shown)
   })
@@ -537,7 +546,15 @@ describe("register read under the user's RLS", () => {
       "movements",
       { virtualTable: "balance" },
       { virtualTable: "balanceAndTurnovers" },
+      { virtualTable: "turnoversByPeriod" },
     ])
+    // Обов'язкові лише межі періоду (`null` — відкрита) й періодичність; за
+    // місяцем реєстратор у ключі порожній.
+    const required: Record<string, string | null> = {
+      from: null,
+      to: null,
+      periodicity: "month",
+    }
     for (const { source, parameters, key } of described) {
       const read = async (where: object) =>
         (
@@ -548,11 +565,10 @@ describe("register read under the user's RLS", () => {
                 ? source
                 : {
                     ...source,
-                    // Обов'язкові лише межі періоду; `null` — відкрита.
                     ...Object.fromEntries(
                       parameters
-                        .filter((p) => p === "from" || p === "to")
-                        .map((p) => [p, null])
+                        .filter((p) => p in required)
+                        .map((p) => [p, required[p]])
                     ),
                   },
             where,
@@ -609,6 +625,96 @@ describe("register read: sources", () => {
     ])
     expect(read.rows.map((r) => r.lineNumber)).toEqual([2, 1])
     expect(read.rows.map((row) => row.region)).toEqual([r.shown[1], r.shown[0]])
+  })
+
+  // Мутація: `period` описано полем рухів (`timestamptz`) — декодер відмовляє.
+  it("turnoversByPeriod groups and sorts by the period, a date, and by the recorder", async () => {
+    const r = await regions(1, 0)
+    const [region] = r.shown as [string]
+    const first = await posted("2027-01-10T10:00:00+00:00", [
+      [region, "1"],
+      [region, "2"],
+    ])
+    const second = await posted("2027-01-20T10:00:00+00:00", [[region, "4"]])
+    const third = await posted("2027-03-05T10:00:00+00:00", [[region, "8"]])
+    const recorder = (id: string) => ({ type: "Document.TaskReport", id })
+    const source = (periodicity: string) => ({
+      virtualTable: "turnoversByPeriod",
+      from: "2027-01-01T00:00:00Z",
+      to: "2027-12-31T00:00:00Z",
+      periodicity,
+    })
+    const read = async (query: object) =>
+      (
+        (await rt.read(as("full"), {
+          register: HOURS,
+          where: inRegions(r.shown),
+          ...query,
+        } as Page)) as { rows: Record<string, unknown>[] }
+      ).rows
+    const cell = (row: Record<string, unknown>) => [
+      row.period,
+      row.recorder,
+      row.recorderMoment,
+      Number(row.hoursReceipt),
+      Number(row.hoursExpense),
+    ]
+    const at = (iso: string) => expect.stringContaining(iso)
+    expect(
+      (
+        await read({
+          source: source("recorder"),
+          orderBy: [{ attribute: "period", direction: "desc" }],
+          limit: 200,
+        })
+      ).map(cell)
+    ).toEqual([
+      ["2027-03-05", recorder(third), at("2027-03-05"), 8, 0],
+      ["2027-01-20", recorder(second), at("2027-01-20"), 4, 0],
+      ["2027-01-10", recorder(first), at("2027-01-10"), 3, 0],
+    ])
+    expect(
+      (await read({ source: source("quarter"), limit: 200 })).map(cell)
+    ).toEqual([["2027-01-01", null, null, 15, 0]])
+    // Відбір за датою періоду й порядок за ключем: без `orderBy` — за періодом.
+    expect(
+      (
+        await read({
+          source: source("month"),
+          where: {
+            and: [
+              inRegions(r.shown),
+              { attribute: "period", op: "lte", value: "2027-03-01" },
+            ],
+          },
+          limit: 200,
+        })
+      ).map(cell)
+    ).toEqual([
+      ["2027-01-01", null, null, 7, 0],
+      ["2027-03-01", null, null, 8, 0],
+    ])
+    const { groups } = (await rt.read(as("full"), {
+      register: HOURS,
+      source: source("recorder"),
+      where: inRegions(r.shown),
+      groupBy: [{ attribute: "period" }, { attribute: "recorder" }],
+      sum: ["hoursReceipt"],
+    } as never)) as unknown as {
+      groups: {
+        key: Record<string, unknown>
+        sum: Record<string, unknown>
+      }[]
+    }
+    expect(
+      groups
+        .map((g) => [g.key.period, g.key.recorder, Number(g.sum.hoursReceipt)])
+        .sort()
+    ).toEqual([
+      ["2027-01-10", recorder(first), 3],
+      ["2027-01-20", recorder(second), 4],
+      ["2027-03-05", recorder(third), 8],
+    ])
   })
 
   // Мутація: `p_inclusive` не передається (зв'язаний `NULL` замість значення).

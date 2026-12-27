@@ -392,6 +392,31 @@ Sum the turnovers of a period by one dimension:
 }
 ```
 
+Turnovers by period: `periodicity` is `day`, `month`, `quarter`, `year` or
+`recorder` (anything else is refused with `read.periodicity-unknown`).
+`period` is the first day of the period in the project time zone; a period
+without movements has no row. `recorder` gives a row per key, day and
+document (`recorderMoment` orders documents within a day); a document with movements
+on two days has two rows, and `groupBy` the recorder to get one. A turnover
+register has one measure per resource, under the resource name; a balance
+register has receipt and expense:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "AccumulationRegister", "name": "Sales" },
+    "source": {
+      "virtualTable": "turnoversByPeriod",
+      "from": "2026-01-01T00:00:00Z",
+      "to": null,
+      "periodicity": "month"
+    },
+    "orderBy": [{ "attribute": "period", "direction": "asc" }],
+    "limit": 200
+  }
+}
+```
+
 Seed rows in one transaction. The input schema of `data-command` lists every
 operation and says when `expectedVersion` may be omitted: a new document is
 created and posted by one batch, `create` with an `id` of your own, then

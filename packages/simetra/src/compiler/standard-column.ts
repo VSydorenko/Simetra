@@ -1,6 +1,7 @@
 import {
   KIND_REGISTRY,
   periodColumn,
+  recorderColumns,
   standardLogicalName,
   transitionWrittenColumns,
   type Attribute,
@@ -118,6 +119,21 @@ export function recordColumnsOf(
     key: [...carrier, ...dimensions, ...period],
     fields: [...resources, ...attributes],
   }
+}
+
+/** Поліморфна пара реєстратора таблиці рухів: мітка виду — текст, ключ — uuid. */
+export function recorderPairOf(
+  movements: { name: string; columns: readonly PhysicalColumn[] },
+  attributeCase: AttributeCase
+): { type: PhysicalColumn; id: PhysicalColumn } {
+  const [recorder] = recorderColumns()
+  const name = standardLogicalName(recorder!, attributeCase)
+  const pair = movements.columns.filter((c) => c.origin.standard === name)
+  const type = pair.find((c) => c.type === "text")
+  const id = pair.find((c) => c.type === "uuid")
+  if (type === undefined || id === undefined)
+    throw new Error(`internal: no recorder pair on ${movements.name}`)
+  return { type, id }
 }
 
 /** Колонка стандартна (виведена з реєстру), а не реквізит чи службова. */
