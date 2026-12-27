@@ -46,7 +46,7 @@ SQL, view or totals in application code for it.
 
 - `sources`: exactly one, an `AccumulationRegister` (`report.source-count`,
   `report.source-kind`).
-- The names of sources, fields and measures are one namespace; a repeated name
+- The names of sources, fields, measures and variants are one namespace; a repeated name
   is `identity.name-duplicate`.
 - `title` and `description` go on the report, its fields, measures and
   variants, not on a source. A field without a title takes the title of its
@@ -57,7 +57,7 @@ SQL, view or totals in application code for it.
 
 - A field takes a dimension of the register, or its scope: name the scope kind
   (`"from": { "stock": "org" }`). An attribute of the target
-  (`"product.category"`) is not available: `report.path-length`. Two fields
+  (`["product", "category"]`) is not available: `report.path-length`. Two fields
   with the same `from` are `report.duplicate`.
 - An aggregate names `source`, `resource` and `value`. A register of balances
   has `opening`, `receipt`, `expense` and `closing`; a register of turnovers
@@ -69,12 +69,13 @@ SQL, view or totals in application code for it.
 ## Formulas
 
 - Names of measures of this report, computed ones too (`result / income * 100`),
-  numbers, `+ - * /`, parentheses and unary minus. Anything
-  else is `report.formula-operation`.
+  numbers, `+ - * /`, parentheses and unary minus. A
+  comparison, a text or `null` is `report.formula-operation`, a sign outside the
+  grammar `report.formula-syntax`, an unknown name `report.name-unknown`.
 - `*` needs a number on one side: price times quantity is wrong on a total.
 - The formula is computed on every level from the totals of that level, so a
-  percentage of a total is right. A zero divisor gives `undefined`, not an
-  error.
+  percentage of a total is right. A divisor that turns out to be zero
+  gives `undefined`, not an error; a literal zero is refused.
 - `scale` (at most 30) is the number of decimal places. It is required with a
   division, or when a component has no declared scale (`report.formula-scale`).
   Rounding happens once, at the end.
@@ -88,7 +89,8 @@ SQL, view or totals in application code for it.
 - `period`: `named` (`today`, `yesterday`, `thisMonth`, `previousMonth`,
   `thisQuarter`, `previousQuarter`, `thisYear`, `previousYear`), or `from` and
   `to` — dates in the time zone of the project, both included, `null` is an open
-  bound. Year `0000` is refused.
+  bound. A request with
+  year `0000` is refused.
 - `rows`: exactly one block; `"groups": []` gives the grand total only.
 - `filters`: `[{ "where": <condition> }]`, the condition tree of a read where
   `attribute` is a field of the report; several are joined by "and". A field
@@ -97,8 +99,9 @@ SQL, view or totals in application code for it.
 - `order`: by a field or a measure, shown or not. A field that is not grouped
   has no effect. The default is by the fields, ascending.
 - A measure, a grouped field and an `order` member do not repeat
-  (`report.duplicate`). At most 4 groups, 4 order members, 16 measures; the
-  components of formulas count too (`report.limits`).
+  (`report.duplicate`). At most 4 groups, 4 order members, 16 measures and,
+  separately, 16 different aggregates with the components of formulas
+  (`report.limits`).
 
 ## Scope and rights
 
@@ -149,10 +152,12 @@ started from (required):
   children. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
   do not add or round it.
 - A key is a list of `{ "field": "<field id>", "value": … }`. The value is one of:
-  `{ "type": "value", "value": "10" }` (an enumeration gives the name of its
+  `{ "type": "value", "value": "10" }` (a boolean is `true` or `false`; an enumeration gives the name of its
   value, the same for every reader); `{ "type": "empty" }`;
   `{ "type": "ref", "ref": { "kind", "name" }, "id", "presentation" }`;
-  `{ "type": "hiddenRef", "ref", "id" }` — a row the reader may not see. Its name
+  `{ "type": "hiddenRef", "ref", "id" }`. `presentation` is `null` when the target
+  has no name, `ref` is `null` when the scope root is a table outside the
+  metadata. `hiddenRef` is a row the reader may not see. Its name
   is not given; its numbers and the totals are right, and every hidden row stays
   a row of its own.
 - `missing` instead of a value: `undefined` — division by zero;
@@ -170,6 +175,7 @@ started from (required):
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
 | `command.invalid`, `too-many-groups` | over 10 000 rows with the totals: shorten the period, filter, remove a group |
 | `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
+| `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
 | `command.timeout` | the time of a read ran out: the same fix |
 
 A result is whole or refused, never cut.

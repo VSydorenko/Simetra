@@ -177,7 +177,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
 
 /**
  * Whether a tool of the catalog writes (`write`, `remove`): its errors carry
- * `fate`; a `describe` or `read` error, or an unknown tool, has none.
+ * `fate`; the error of a read-only or an unknown tool has none.
  */
 export function isWriteTool(name: string): boolean {
   return (

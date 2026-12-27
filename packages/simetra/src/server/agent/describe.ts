@@ -406,7 +406,8 @@ export function describeReport(
       if ("formula" in measure)
         return {
           ...element(measure),
-          computedFrom: formulaMeasures(measure.formula),
+          // Ім'я у формулі може стояти двічі.
+          computedFrom: [...new Set(formulaMeasures(measure.formula))],
         }
       const at = r.sources.findIndex(({ id }) => id === measure.source)
       const resource = registers[at]?.fields.find(

@@ -291,7 +291,7 @@ export interface AgentToolError {
   /**
    * The fate of a write (`write` and `remove`): `applied` — the write stands;
    * `not_applied` — nothing was written; `unknown` — it may or may not stand.
-   * A `describe` or `read` error has none.
+   * The error of a read-only tool has none.
    */
   fate?: WriteFate
   /** Logical path of the offending input (`catalog.invalid-input`). */
@@ -328,7 +328,7 @@ export function agentError(
 /**
  * The error result of a runtime failure; its `CommandError` arrives in its
  * JSON form (`toJson`: bigint as a decimal string). `fate` — the fate of a
- * write or remove; a `describe` or `read` failure has none.
+ * write or remove; the failure of a read-only tool has none.
  */
 export function failureError(
   failure: CommandFailure,

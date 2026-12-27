@@ -115,8 +115,8 @@ it("describes by logical names and ids, without columns and labels of the databa
     value: "closing",
     onlyBy: [field.id],
   })
-  expect(new Set(measure("growth").computedFrom)).toEqual(
-    new Set([measure("closing").id, measure("opening").id])
+  expect([...measure("growth").computedFrom!].sort()).toEqual(
+    [measure("closing").id, measure("opening").id].sort()
   )
   const text = JSON.stringify(described)
   for (const inner of ["item_id", "qty_closing", "readHash", "kindLabel"])
