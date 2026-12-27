@@ -444,9 +444,9 @@ const MEASURE_SLOTS: Record<
 }
 
 /**
- * `NULL` колонки періоду, якої гілка не дає, — типу й колляції колонки: гілки
- * `UNION ALL` з різною колляцією дали б колонку без неї, і відбір за міткою
- * не дійшов би до ключа рухів.
+ * `NULL` колонки періоду, якої гілка не дає, — типу й колляції колонки, щоб
+ * гілки `UNION ALL` збігалися явно, а не за правилом виведення Postgres.
+ * Колляцію результату викликачеві це не дає: її повертає `virtualTableSource`.
  */
 function absentPart(column: VirtualTableColumn, part: PeriodPart): string {
   switch (part) {

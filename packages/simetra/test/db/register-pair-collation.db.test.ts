@@ -225,8 +225,9 @@ describe("a virtual table over a pair dimension, read by a reader", () => {
     }
   )
 
-  // Мітка реєстратора в `UNION ALL` стоїть поруч із `NULL` інших гілок: без
-  // колляції на ньому колонка губить свою, і відбір читає весь регістр.
+  // Мітка реєстратора в `UNION ALL` стоїть поруч із `NULL` інших гілок.
+  // Мутація: сервер не повертає колляцію мітки (`resultColumns`) — відбір читає
+  // весь регістр.
   it.each([
     ["task_hours", HOURS],
     [TURNOVER_TABLE, TURNOVER],
