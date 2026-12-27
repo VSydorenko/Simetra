@@ -144,6 +144,21 @@ export function findStyleFreeColumn<C extends StandardCarrier>(
   return findStandardColumn(table, def, "camelCase")
 }
 
+/**
+ * Колонка дати, за якою вид нумерує й проводить (`numberingDateColumn` реєстру):
+ * `undefined` — вид дати не має.
+ */
+export function numberingDateColumnOf<C extends StandardCarrier>(
+  object: { kind: string; data: unknown },
+  table: { columns: readonly C[] }
+): C | undefined {
+  const def = KIND_REGISTRY[object.kind as keyof typeof KIND_REGISTRY]
+  const date = def
+    .standardColumns(object.data, undefined)
+    .find((d) => d.logicalName === def.numberingDateColumn)
+  return date === undefined ? undefined : findStyleFreeColumn(table, date)
+}
+
 /** Те саме, що `findStyleFreeColumn`, але відсутня колонка — внутрішня помилка. */
 export function styleFreeColumn<C extends StandardCarrier>(
   table: { name: string; columns: readonly C[] },
