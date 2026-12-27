@@ -1880,6 +1880,8 @@
     place-items: center;
     width: calc(var(--spacing) * 6);
     height: calc(var(--spacing) * 6);
+    /* Зона натиску ширша за позначку: край стоїть під іншими полями */
+    margin-inline-start: calc(var(--spacing) * -1);
   }
 
   .simetra-report__mark > input:focus-visible {
