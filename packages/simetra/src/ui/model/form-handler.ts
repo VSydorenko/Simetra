@@ -1,0 +1,503 @@
+import {
+  encodeItemValue,
+  sameFieldValue,
+  standardAttribute,
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogEntrySection,
+} from "simetra/model"
+import { entryOf, hasEdits, type Draft, type DraftLine } from "./draft"
+import type { FormAnswer, FormChange, FormLineChange } from "./form-controller"
+import type { ObjectForm } from "./object-form"
+
+/*
+ * Виконавець обробника форми: коли правку завершено, у якому порядку кличуть
+ * код застосунку і що він може записати. Чернетки не має: її дає контролер,
+ * новий запис чи наявний рядок, тож правила одні для обох.
+ */
+
+type Handler = ObjectForm["change"]
+type HandlerArgs = Parameters<Handler>[0]
+type Edit = HandlerArgs["change"]
+type HandlerDraft = HandlerArgs["draft"]
+type HandlerLine = ReturnType<HandlerDraft["lines"]>[number]
+
+/** What the runner needs of the controller that calls it; valid for one call. */
+export interface HandlerHost {
+  /** `false` — no value may be read now: nothing is completed, nobody is called. */
+  readonly shown: boolean
+  /** Every line of every section is known: a handler would sum a part otherwise. */
+  linesKnown(): boolean
+  draft(): Draft
+  /** The working header values; a field without a key is not read. */
+  header(): Readonly<Record<string, unknown>>
+  /** The working lines in the shown order. */
+  lines(section: string): readonly DraftLine[]
+  /** Writes by the same rules as an input of a person. */
+  write(change: FormChange): FormAnswer
+  /** Remembers what {@link write} may change; the result puts it back. */
+  checkpoint(): () => void
+}
+
+/**
+ * The open edits, the queue and the failure of one form. The object outlives
+ * the controller that calls it: a new record goes on as an existing row.
+ */
+export interface HandlerRunner {
+  /** The last call of the handler failed. */
+  readonly failed: boolean
+  /** Takes the changes one by one through `enter`; a change of another place completes the previous one. */
+  change(
+    host: HandlerHost,
+    changes: readonly FormChange[],
+    commit: boolean,
+    enter: (change: FormChange) => FormAnswer
+  ): readonly FormAnswer[]
+  /** Completes what is open and runs the queue. */
+  complete(host: HandlerHost): void
+  /** Runs the queue, once the code and the lines are there. */
+  drain(host: HandlerHost): void
+  /** The draft stands over a new base: one call instead of everything before it. */
+  rebase(host: HandlerHost): void
+  /** The moment an attempt leaves, for {@link written}. */
+  mark(): number
+  /** The attempt succeeded: the server has counted what was completed before it. */
+  written(mark: number): void
+  /** The draft is gone. */
+  clear(): void
+  /** Tells about the failures; call it after the transition. */
+  report(): void
+}
+
+/** Місце, яке людина правила: поле шапки або клітинка. */
+type Place =
+  | { readonly field: string }
+  | {
+      readonly section: string
+      readonly rowId: string
+      readonly attribute: string
+    }
+
+interface OpenEdit {
+  readonly place: Place
+  /** Значення на початку; `undefined` — його не знали. */
+  readonly start: unknown
+}
+
+interface QueuedEdit {
+  readonly at: number
+  readonly edit: Edit
+}
+
+const idOf = (place: Place): string =>
+  "field" in place
+    ? JSON.stringify([place.field])
+    : JSON.stringify([place.section, place.rowId, place.attribute])
+
+const placeOf = (change: FormChange): Place | undefined =>
+  change.section === undefined
+    ? { field: change.field }
+    : change.type === "cell"
+      ? {
+          section: change.section,
+          rowId: change.rowId,
+          attribute: change.attribute,
+        }
+      : undefined
+
+const editOf = (place: Place): Edit =>
+  "field" in place
+    ? { type: "field", field: place.field }
+    : { type: "cell", ...place }
+
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  ((typeof value === "object" && value !== null) ||
+    typeof value === "function") &&
+  "then" in value &&
+  typeof value.then === "function"
+
+export function handlerRunner(ports: {
+  readonly entry: CatalogEntry
+  /** `undefined` — the code is still loading. */
+  readonly handler: () => Handler | undefined
+  readonly onError?: ((error: unknown) => void) | undefined
+}): HandlerRunner {
+  const { entry, handler, onError } = ports
+  const object = `${entry.kind}.${entry.name}`
+  const folder = standardAttribute(entry, "isFolder")
+  const header = byName(entry.attributes)
+  const sections = new Map(
+    entry.tabularSections.map((section) => [
+      section.name,
+      { section, attributes: byName(section.attributes) },
+    ])
+  )
+
+  const open = new Map<string, OpenEdit>()
+  let queue: readonly QueuedEdit[] = []
+  let last = 0
+  let failed = false
+  let running = false
+  let failures: unknown[] = []
+
+  const attributeOf = (place: Place): CatalogEntryAttribute | undefined =>
+    "field" in place
+      ? header.get(place.field)
+      : sections.get(place.section)?.attributes.get(place.attribute)
+
+  /** Значення, яке прийняв кодек; решта — `undefined`, бо число з неї не взяти. */
+  const known = (
+    attribute: CatalogEntryAttribute,
+    value: unknown,
+    refused: boolean
+  ): unknown =>
+    refused ||
+    "error" in encodeItemValue(attribute, value, attribute.name, "attribute")
+      ? undefined
+      : value
+
+  const fieldValue = (host: HandlerHost, attribute: CatalogEntryAttribute) =>
+    known(
+      attribute,
+      entryOf(host.header(), attribute.name),
+      entryOf(host.draft().fields, attribute.name)?.error !== undefined
+    )
+  const cellValue = (
+    host: HandlerHost,
+    section: string,
+    { key, values }: DraftLine,
+    attribute: CatalogEntryAttribute
+  ) => {
+    const { name } = attribute
+    const errors = entryOf(host.draft().sections, section)?.errors ?? {}
+    return known(
+      attribute,
+      // Невідоме каталогу — власне поле без значення, порожнє нового рядка —
+      // відсутнє.
+      Object.hasOwn(values, name) ? values[name] : null,
+      entryOf(entryOf(errors, key) ?? {}, name) !== undefined
+    )
+  }
+  function valueAt(host: HandlerHost, place: Place): unknown {
+    const attribute = attributeOf(place)
+    if (attribute === undefined) return undefined
+    if ("field" in place) return fieldValue(host, attribute)
+    const line = host
+      .lines(place.section)
+      .find(({ key }) => key === place.rowId)
+    return line && cellValue(host, place.section, line, attribute)
+  }
+  // `undefined` — не порожнє, а невідоме: рівним його не назвати.
+  const same = (attribute: CatalogEntryAttribute, a: unknown, b: unknown) =>
+    a !== undefined && b !== undefined && sameFieldValue(attribute, a, b)
+
+  /** Чи тримає чернетка правку цього місця. */
+  const held = (host: HandlerHost, place: Place): boolean => {
+    const draft = host.draft()
+    return "field" in place
+      ? Object.hasOwn(draft.fields, place.field)
+      : entryOf(draft.sections, place.section)?.lines.some(
+          ({ key }) => key === place.rowId
+        ) === true
+  }
+
+  function enqueue(host: HandlerHost, edit: Edit) {
+    // Власних реквізитів, про які знає код застосунку, група не має.
+    if (folder !== undefined && host.header()[folder.name] === true) return
+    queue = [...queue, { at: ++last, edit }]
+  }
+
+  /** Завершує відкрите, крім місця, у якому людина зараз пише. */
+  function finish(host: HandlerHost, except?: string) {
+    if (!host.shown) return
+    for (const [id, { place, start }] of [...open]) {
+      if (id === except) continue
+      const value = valueAt(host, place)
+      // Не взяв кодек — правку не завершено: набране ще тримає людина, а
+      // початок потрібен, коли вона введе прийнятне.
+      if (value === undefined && held(host, place)) continue
+      open.delete(id)
+      if (held(host, place) && !same(attributeOf(place)!, start, value))
+        enqueue(host, editOf(place))
+    }
+  }
+
+  /** Людина ввела це після події, яку зараз обробляють. */
+  const isLater = (place: Place): boolean => {
+    const id = idOf(place)
+    return (
+      open.has(id) ||
+      queue.some(({ edit }) =>
+        edit.type === "field" || edit.type === "cell"
+          ? idOf(edit) === id
+          : edit.type === "add" &&
+            "rowId" in place &&
+            edit.section === place.section &&
+            edit.rowId === place.rowId
+      )
+    )
+  }
+
+  function write(
+    host: HandlerHost,
+    place: Place,
+    attribute: CatalogEntryAttribute,
+    value: unknown
+  ): FormAnswer {
+    if (isLater(place)) return "stale-row"
+    if (same(attribute, valueAt(host, place), value)) return "ok"
+    const encoded = encodeItemValue(
+      attribute,
+      value,
+      attribute.name,
+      "attribute"
+    )
+    const entered = {
+      value,
+      ...("error" in encoded ? { error: encoded.error } : {}),
+    }
+    return host.write(
+      "field" in place
+        ? { ...place, ...entered }
+        : { type: "cell", ...place, ...entered }
+    )
+  }
+
+  const unknownName = (what: string, name: string) =>
+    new TypeError(
+      `FormDraft: "${object}" has no ${what} "${name}". ` +
+        "The form code names only what the metadata of its object declares. " +
+        "Take the name from the generated entity type given to defineObjectForm. (ui.form-handler-unknown-name)"
+    )
+
+  function draftOf(host: HandlerHost, alive: () => boolean): HandlerDraft {
+    const check = () => {
+      if (alive()) return
+      throw new TypeError(
+        `FormDraft: the draft of "${object}" was used after change returned. ` +
+          "The draft lives only during the call, so one edit and its dependent values are one change of the form. " +
+          "Read and write it before change returns. (ui.form-handler-draft-closed)"
+      )
+    }
+    // Рядки за ключем до наступного запису: перегляд усієї ТЧ на кожне
+    // значення зробив би перерахунок великого документа квадратичним.
+    const cache = new Map<string, ReadonlyMap<string, DraftLine>>()
+    const linesOf = (section: string) => {
+      const found =
+        cache.get(section) ??
+        new Map(host.lines(section).map((line) => [line.key, line]))
+      cache.set(section, found)
+      return found
+    }
+    const lineOf = (
+      { section, attributes }: SectionNames,
+      id: string
+    ): HandlerLine => {
+      const standard = [
+        section.keyName,
+        section.parentName,
+        section.lineNumberName,
+      ]
+      return {
+        id,
+        get(name) {
+          check()
+          const line = linesOf(section.name).get(id)
+          const attribute = attributes.get(name)
+          if (attribute !== undefined)
+            return line && cellValue(host, section.name, line, attribute)
+          if (standard.includes(name)) return entryOf(line?.values ?? {}, name)
+          throw unknownName(`attribute of "${section.name}" named`, name)
+        },
+        set(name, value) {
+          check()
+          const attribute = attributes.get(name)
+          if (attribute === undefined) {
+            if (standard.includes(name)) return "fixed"
+            throw unknownName(`attribute of "${section.name}" named`, name)
+          }
+          cache.delete(section.name)
+          return write(
+            host,
+            { section: section.name, rowId: id, attribute: name },
+            attribute,
+            value
+          )
+        },
+      }
+    }
+    const standard = [entry.keyName, entry.versionName]
+    return {
+      get(name) {
+        check()
+        const attribute = header.get(name)
+        if (attribute !== undefined) return fieldValue(host, attribute)
+        if (standard.includes(name)) return entryOf(host.header(), name)
+        throw unknownName("field", name)
+      },
+      set(name, value) {
+        check()
+        const attribute = header.get(name)
+        if (attribute !== undefined)
+          return write(host, { field: name }, attribute, value)
+        if (standard.includes(name)) return "fixed"
+        throw unknownName("field", name)
+      },
+      lines(name) {
+        check()
+        const found = sections.get(name)
+        if (found === undefined) throw unknownName("tabular section", name)
+        return [...linesOf(name).keys()].map((id) => lineOf(found, id))
+      },
+    }
+  }
+
+  function call(change: Handler, edit: Edit, host: HandlerHost) {
+    const restore = host.checkpoint()
+    let alive = true
+    running = true
+    try {
+      const result: unknown = change({
+        change: edit,
+        draft: draftOf(host, () => alive),
+      })
+      if (isThenable(result)) {
+        // Його відмову вже нікому чекати: про збій каже помилка нижче.
+        void Promise.resolve(result).then(undefined, () => {})
+        throw new TypeError(
+          `The form code of "${object}" returned a promise from change. ` +
+            "change is synchronous: the form takes its writes and the edit as one change. " +
+            "Remove async and await from change, and compute values that need the server in beforeWrite. (ui.form-handler-async)"
+        )
+      }
+      failed = false
+    } catch (error) {
+      // Половина залежних значень гірша за жодного: вони не узгоджені між собою.
+      restore()
+      failed = true
+      failures.push(error)
+    } finally {
+      alive = false
+      running = false
+    }
+  }
+
+  function drain(host: HandlerHost) {
+    if (running || queue.length === 0 || !host.shown || !host.linesKnown())
+      return
+    const change = handler()
+    if (change === undefined) return
+    for (let next = queue[0]; next !== undefined; next = queue[0]) {
+      queue = queue.slice(1)
+      call(change, next.edit, host)
+    }
+  }
+
+  /** Зміна складу чи порядку рядків; `undefined` — нічого не змінилось. */
+  function lineEvent(
+    { type, section }: FormLineChange,
+    before: readonly DraftLine[],
+    after: readonly DraftLine[]
+  ): Edit | undefined {
+    if (
+      before.length === after.length &&
+      before.every(({ key }, i) => key === after[i]!.key)
+    )
+      return undefined
+    if (type === "add") return { type, section, rowId: after.at(-1)!.key }
+    if (type === "order") return { type, section }
+    const left = new Set(after.map(({ key }) => key))
+    const rowId = before.find(({ key }) => !left.has(key))!.key
+    return { type: "remove", section, rowId }
+  }
+
+  function forgetLine(section: string, rowId: string) {
+    const isOf = (at: object) =>
+      "rowId" in at &&
+      "section" in at &&
+      at.section === section &&
+      at.rowId === rowId
+    for (const [id, { place }] of [...open]) if (isOf(place)) open.delete(id)
+    queue = queue.filter(({ edit }) => !isOf(edit))
+  }
+
+  return {
+    get failed() {
+      return failed
+    },
+    change(host, changes, commit, enter) {
+      const answers = changes.map((change) => {
+        const place = placeOf(change)
+        if (place === undefined) {
+          const { section } = change as FormLineChange
+          finish(host)
+          drain(host)
+          const before = host.lines(section)
+          const answer = enter(change)
+          const edit = lineEvent(
+            change as FormLineChange,
+            before,
+            host.lines(section)
+          )
+          if (edit === undefined) return answer
+          if (edit.type === "remove") forgetLine(section, edit.rowId)
+          enqueue(host, edit)
+          drain(host)
+          return answer
+        }
+        const id = idOf(place)
+        finish(host, id)
+        drain(host)
+        const start = valueAt(host, place)
+        const answer = enter(change)
+        if (
+          answer === "ok" &&
+          !open.has(id) &&
+          attributeOf(place) !== undefined
+        )
+          open.set(id, { place, start })
+        return answer
+      })
+      if (commit) {
+        finish(host)
+        drain(host)
+      }
+      return answers
+    },
+    complete(host) {
+      finish(host)
+      drain(host)
+    },
+    drain,
+    rebase(host) {
+      for (const [id, { place }] of [...open])
+        if (!held(host, place) || valueAt(host, place) !== undefined)
+          open.delete(id)
+      queue = []
+      if (hasEdits(host.draft())) enqueue(host, { type: "rebase" })
+      drain(host)
+    },
+    mark: () => last,
+    written(mark) {
+      queue = queue.filter(({ at }) => at > mark)
+    },
+    clear() {
+      open.clear()
+      queue = []
+      failed = false
+    },
+    report() {
+      const told = failures
+      failures = []
+      for (const error of told) onError?.(error)
+    },
+  }
+}
+
+interface SectionNames {
+  readonly section: CatalogEntrySection
+  readonly attributes: ReadonlyMap<string, CatalogEntryAttribute>
+}
+
+const byName = (attributes: readonly CatalogEntryAttribute[]) =>
+  new Map(attributes.map((attribute) => [attribute.name, attribute]))

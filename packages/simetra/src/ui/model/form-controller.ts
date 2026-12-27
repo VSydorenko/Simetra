@@ -35,6 +35,11 @@ import {
   type LineEdit,
 } from "./draft"
 import { atRisk, type ExitRisk } from "./exit"
+import {
+  handlerRunner,
+  type HandlerHost,
+  type HandlerRunner,
+} from "./form-handler"
 import { checkSections, lineEdit, sentLines } from "./line-changes"
 import {
   compareLines,
@@ -45,6 +50,7 @@ import {
   type LinesComparison,
 } from "./lines"
 import { newRecord, type NewRecordPorts } from "./new-record"
+import type { ObjectForm } from "./object-form"
 import {
   recordFacts,
   type MarkingColumns,
@@ -312,8 +318,26 @@ export interface FormState extends Pick<
    * version of this state, so a newer server row gives `conflict` on save, not
    * an overwrite. A state that showed no row takes no new field: nobody saw the
    * value the edit replaces.
+   *
+   * An object with form code (`defineObjectForm`) runs it when an edit is
+   * completed, in the same transition. Pass `commit: true` when the input is
+   * final at once: a choice, a checkbox, a reference. For typing leave it out
+   * and call {@link FormController.commit} when the person leaves the field or
+   * presses Enter. Forgotten, the edit stays open and its dependent values stay
+   * old until the next change in another place, a change of the set of lines,
+   * or a save.
    */
-  change(changes: readonly FormChange[]): readonly FormAnswer[]
+  change(
+    changes: readonly FormChange[],
+    commit?: boolean
+  ): readonly FormAnswer[]
+  /**
+   * The last call of the form code failed: none of its writes stayed, the edits
+   * of the person did. Say that the dependent values may be old; saving is not
+   * blocked. Until the next successful call, a cancel or a dropped draft.
+   */
+  // Необов'язкове, доки форма нового запису обробника не має.
+  readonly handlerFailed?: boolean
   /**
    * «Cancel» and «Discard all my changes»: drops every edit and takes the refusal
    * out of the journal.
@@ -414,6 +438,17 @@ export interface FormController {
    * edits stay until the write succeeds.
    */
   save(): boolean
+  /**
+   * Completes the edit the person has open: call it when they leave a field or
+   * press Enter. The form code of the object runs when the value differs from
+   * the one the edit began with; a value the codec refused stays open. Without
+   * form code it does nothing. A forgotten call loses no input, see
+   * {@link FormState.change}.
+   */
+  // Обидва необов'язкові, доки форма нового запису обробника не має.
+  commit?(): void
+  /** The form code has loaded: runs it for the edits completed meanwhile. */
+  handlerReady?(): void
   /** What leaving the form would lose at the moment of the call. */
   atRisk(): ExitRisk
 }
@@ -427,7 +462,8 @@ export interface ExistingForm extends FormController {
   /** Takes input of a state that showed the row of version `seen`. */
   enter(
     seen: DraftBase | undefined,
-    changes: readonly FormChange[]
+    changes: readonly FormChange[],
+    commit?: boolean
   ): readonly FormAnswer[]
 }
 
@@ -521,6 +557,8 @@ export function existingForm(
     readonly entry: CatalogEntry
     readonly reader: FormReader & Partial<Pick<CardReader, "reread">>
     readonly writer: FormWriter
+    /** The runner of the form code; a new record passes on its own one. */
+    readonly runner?: HandlerRunner | undefined
   },
   seed: FormSeed = {
     draft: freshDraft(0),
@@ -529,7 +567,7 @@ export function existingForm(
     unread: undefined,
   }
 ): ExistingForm {
-  const { entry, reader, writer } = ports
+  const { entry, reader, writer, runner } = ports
   const { fixed } = seed
   const sections = entry.tabularSections
   let { draft, clash, unread } = seed
@@ -567,12 +605,14 @@ export function existingForm(
         readonly choices: typeof choices
         readonly snapshot: Snapshot
         readonly status: MutationStatus | undefined
+        readonly handlerFailed: boolean
         readonly state: FormState
       }
     | undefined
   function getState(): FormState {
     const snapshot = reader.getSnapshot()
     const status = statusNow()
+    const handlerFailed = runner?.failed ?? false
     if (
       last === undefined ||
       last.draft !== draft ||
@@ -581,7 +621,9 @@ export function existingForm(
       last.unread !== unread ||
       last.choices !== choices ||
       last.snapshot !== snapshot ||
-      last.status !== status
+      last.status !== status ||
+      // Після відкату чернетка та сама: без цього збою не видно.
+      last.handlerFailed !== handlerFailed
     )
       last = {
         draft,
@@ -591,6 +633,7 @@ export function existingForm(
         choices,
         snapshot,
         status,
+        handlerFailed,
         state: stateOf(snapshot, status),
       }
     return last.state
@@ -607,6 +650,7 @@ export function existingForm(
     } finally {
       depth--
       emit()
+      if (depth === 0) runner?.report()
     }
   }
   function emit() {
@@ -624,6 +668,7 @@ export function existingForm(
     clash = false
     leftOut = []
     choices = undefined
+    runner?.clear()
     hold(undefined)
   }
 
@@ -650,6 +695,7 @@ export function existingForm(
     if (state !== "purged") return
     if (unread !== undefined && Object.keys(unread.sent).length > 0)
       unread = { ...unread, sent: {} }
+    runner?.clear()
     if (own !== undefined || hasEdits(draft) || leftOut.length > 0) drop()
   }
 
@@ -693,6 +739,78 @@ export function existingForm(
     )
       unread = undefined
   }
+  /** Черга обробника могла чекати саме цих рядків. */
+  function runWaiting() {
+    // Усередині переходу її виконає він сам, над уже повною чернеткою.
+    if (runner !== undefined && depth === 0)
+      transition(() => runner.drain(hostNow()))
+  }
+
+  /** The shown lines: entered, just sent, or of the server. */
+  const linesOf = (
+    section: CatalogEntrySection,
+    snapshot: Snapshot
+  ): readonly DraftLine[] => {
+    const { name } = section
+    const sent = linesComplete(name, snapshot)
+      ? undefined
+      : entryOf(unread?.sent ?? {}, name)
+    return (
+      entryOf(draft.sections, name)?.lines ??
+      sent ??
+      linesInOrder(section, entryOf(snapshot.tabularSections, name)?.lines)
+    )
+  }
+
+  /** The draft as the form code sees it; its writes stand over the row of `seen`. */
+  function hostOf(
+    seen: DraftBase | undefined,
+    unseenAnswer: WritableAnswer = "stale-row"
+  ): HandlerHost {
+    const rowNow = () => valueShow(factsOf(reader.getSnapshot(), undefined)).row
+    return {
+      shown: rowNow() !== undefined,
+      linesKnown: () => {
+        const snapshot = reader.getSnapshot()
+        return sections.every(
+          ({ name }) =>
+            entryOf(draft.sections, name) !== undefined ||
+            entryOf(unread?.sent ?? {}, name) !== undefined ||
+            linesComplete(name, snapshot)
+        )
+      },
+      draft: () => draft,
+      header: () => ({ ...rowNow()?.values, ...draftValues(draft) }),
+      lines: (name) =>
+        linesOf(
+          sections.find((section) => section.name === name)!,
+          reader.getSnapshot()
+        ),
+      write: (change) => {
+        if (change.section !== undefined)
+          return (
+            linesBlock(change.section, reader.getSnapshot()) ??
+            enterLine(seen, change, unseenAnswer)
+          )
+        // Поле, яке пише лише створення, людині закриває екран, а коду — ніхто:
+        // запис відмовив би цілій чернетці.
+        const attribute = entry.attributes.find((a) => a.name === change.field)
+        return attribute?.update === false
+          ? "fixed"
+          : enterField(seen, change, unseenAnswer)
+      },
+      checkpoint: () => {
+        const before = { draft, choices }
+        return () => ({ draft, choices } = before)
+      },
+    }
+  }
+  /** Поза станом форми: значення читають із показаного зараз рядка. */
+  const hostNow = () => {
+    const { version, versionEpoch } = reader.getSnapshot()
+    return hostOf(draftBase(version, versionEpoch))
+  }
+
   /*
    * Масив, побудований не з рядків показаної версії, видалив би те, чого людина
    * не бачила. ТЧ, яку чернетка вже тримає, судить `conflict` збереження.
@@ -723,13 +841,12 @@ export function existingForm(
     const server = entryOf(snapshot.tabularSections, name)
     const stored = linesInOrder(section, server?.lines)
     const complete = linesComplete(name, snapshot)
-    const sent = complete ? undefined : entryOf(unread?.sent ?? {}, name)
     const differences =
       held === undefined || view.state !== "conflict" || !complete
         ? undefined
         : compareLines(section, valuesOf(held.lines), valuesOf(stored))
     return {
-      lines: held?.lines ?? sent ?? stored,
+      lines: linesOf(section, snapshot),
       edited: held !== undefined,
       blocked: linesBlock(name, snapshot),
       lineErrors: held?.errors ?? {},
@@ -880,6 +997,7 @@ export function existingForm(
             })
             choices = undefined
             hold(undefined)
+            runner?.rebase(hostOf(seen))
             return true
           }
         : undefined
@@ -913,8 +1031,9 @@ export function existingForm(
       canSave: view.canSave,
       storeAhead: view.storeAhead,
       serverRead: view.serverRead,
-      change: (changes: readonly FormChange[]) =>
-        enter(seen, changes, unseen(snapshot.writable)),
+      change: (changes: readonly FormChange[], commit?: boolean) =>
+        enter(seen, changes, commit, unseen(snapshot.writable)),
+      handlerFailed: runner?.failed ?? false,
       cancel: view.canCancel ? consent(cancel) : undefined,
       transfer: transfer && consent(transfer),
       dismiss: dismiss && consent(dismiss),
@@ -951,7 +1070,11 @@ export function existingForm(
       postBlocked: posts && !posted && marked ? "deletion-marked" : undefined,
       post:
         posts && !posted && !marked && (free || view.canSave)
-          ? consent(() => send("post", seen))
+          ? consent(() => {
+              runner?.complete(hostOf(seen))
+              // Запис обробника міг не пройти кодек: судить уже новий стан.
+              return getState().post !== undefined && send("post", seen)
+            })
           : undefined,
       unpost:
         posts && posted && free
@@ -973,6 +1096,7 @@ export function existingForm(
   function enter(
     seen: DraftBase | undefined,
     changes: readonly FormChange[],
+    commit = false,
     unseenAnswer: WritableAnswer = "stale-row"
   ): readonly FormAnswer[] {
     checkSections(entry, changes)
@@ -986,35 +1110,45 @@ export function existingForm(
         if (blocked === "saving" || (blocked && show === "shown"))
           return changes.map(() => blocked)
       }
-      return changes.map((one) => {
-        if (one.section !== undefined) return enterLine(seen, one, unseenAnswer)
-        const { field, value, error } = one
-        const now = reader.getSnapshot()
-        const held = Object.hasOwn(draft.fields, field)
-        const { state: show } = valueShow(factsOf(now, undefined))
-        // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
-        // може відповісти `ok`, хоча приймати правку нікуди.
-        if (show !== "shown") return unseen(now.fieldWritable(field))
-        if (fixed.has(field)) return "fixed"
-        if (!held) {
-          const answer = now.fieldWritable(field)
-          if (answer !== "ok") return answer
-          // Стан не показував рядка: значення, яке правка замінює, людина
-          // не бачила, і бази в такої правки немає.
-          if (seen === undefined) return unseenAnswer
-          keepSeen(seen, now)
-        }
-        apply({
-          type: "edit",
-          field,
-          value,
-          ...(error === undefined ? {} : { error }),
-          // Базу розбіжності дає лише згода людини, а не чергова правка.
-          base: clash ? undefined : seen,
-        })
-        return "ok"
-      })
+      const enterOne = (one: FormChange) =>
+        one.section === undefined
+          ? enterField(seen, one, unseenAnswer)
+          : enterLine(seen, one, unseenAnswer)
+      return runner === undefined
+        ? changes.map(enterOne)
+        : runner.change(hostOf(seen, unseenAnswer), changes, commit, enterOne)
     })
+  }
+
+  function enterField(
+    seen: DraftBase | undefined,
+    { field, value, error }: FormFieldChange,
+    unseenAnswer: WritableAnswer
+  ): FormAnswer {
+    const now = reader.getSnapshot()
+    const held = Object.hasOwn(draft.fields, field)
+    const { state: show } = valueShow(factsOf(now, undefined))
+    // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
+    // може відповісти `ok`, хоча приймати правку нікуди.
+    if (show !== "shown") return unseen(now.fieldWritable(field))
+    if (fixed.has(field)) return "fixed"
+    if (!held) {
+      const answer = now.fieldWritable(field)
+      if (answer !== "ok") return answer
+      // Стан не показував рядка: значення, яке правка замінює, людина
+      // не бачила, і бази в такої правки немає.
+      if (seen === undefined) return unseenAnswer
+      keepSeen(seen, now)
+    }
+    apply({
+      type: "edit",
+      field,
+      value,
+      ...(error === undefined ? {} : { error }),
+      // Базу розбіжності дає лише згода людини, а не чергова правка.
+      base: clash ? undefined : seen,
+    })
+    return "ok"
   }
 
   function enterLine(
@@ -1095,6 +1229,7 @@ export function existingForm(
     const { version: expectedVersion, ...epoch } = base
     apply({ type: "sent" })
     const { generation, sent } = draft
+    const completed = runner?.mark() ?? 0
     const mutation = run(action, content, { expectedVersion, ...epoch })
     const attempt = { mutation, action, carries: content !== undefined }
     hold(attempt)
@@ -1129,7 +1264,9 @@ export function existingForm(
               : {},
           over: base,
         }
+        if (draft.generation === generation) runner?.written(completed)
         lookAtLines()
+        runner?.drain(hostNow())
       })
     })
     return true
@@ -1164,10 +1301,12 @@ export function existingForm(
           dropPurged()
           lookAtLines()
           settleUnknown()
+          runWaiting()
           emit()
         })
         dropPurged()
         lookAtLines()
+        runWaiting()
         settleUnknown()
         watch()
         heard = getState()
@@ -1181,8 +1320,16 @@ export function existingForm(
       }
     },
     save() {
-      if (!getState().canSave) return false
-      return transition(() => send("save"))
+      return transition(() => {
+        runner?.complete(hostNow())
+        return getState().canSave && send("save")
+      })
+    },
+    commit() {
+      if (runner !== undefined) transition(() => runner.complete(hostNow()))
+    },
+    handlerReady() {
+      if (runner !== undefined) transition(() => runner.drain(hostNow()))
     },
     atRisk() {
       const status = statusNow()
@@ -1207,6 +1354,15 @@ export function createFormController(ports: {
   readonly entry: CatalogEntry
   readonly reader: FormReader
   readonly writer: FormWriter
+  /**
+   * The `change` of the form code of the object. `undefined` as its answer —
+   * the code is still loading: the completed edits wait for
+   * {@link FormController.handlerReady}, and a save does not. Leave the port
+   * out for an object without form code.
+   */
+  handler?(): ObjectForm["change"] | undefined
+  /** The form code threw or returned a promise; called after the transition. */
+  onHandlerError?(error: unknown): void
 }): FormController
 /** A controller of a new record, see {@link NewRecordPorts}. */
 export function createFormController(ports: NewRecordPorts): FormController
@@ -1218,8 +1374,20 @@ export function createFormController(
         readonly entry: CatalogEntry
         readonly reader: FormReader
         readonly writer: FormWriter
+        handler?(): ObjectForm["change"] | undefined
+        onHandlerError?(error: unknown): void
       }
     | NewRecordPorts
 ): FormController {
-  return "target" in ports ? newRecord(ports) : existingForm(ports)
+  if ("target" in ports) return newRecord(ports)
+  const { entry, reader, writer } = ports
+  const runner =
+    ports.handler === undefined
+      ? undefined
+      : handlerRunner({
+          entry,
+          handler: () => ports.handler?.(),
+          onError: (error) => ports.onHandlerError?.(error),
+        })
+  return existingForm({ entry, reader, writer, runner })
 }
