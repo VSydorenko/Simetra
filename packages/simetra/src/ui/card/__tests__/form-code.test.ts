@@ -267,7 +267,7 @@ describe("код ще не завантажено", () => {
     await open(load)
     expect(notice()?.dataset.formCode).toBe("load")
     expect(notice()?.textContent).toContain(
-      "The code of this form did not load. The dependent values may not be recomputed. Check them."
+      "The code of this form did not load. The dependent values may not have been recomputed. Check them."
     )
     type(cell(1, "qty"), "3")
     goTo(field("note"))

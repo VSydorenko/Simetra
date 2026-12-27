@@ -324,14 +324,19 @@ const useForeignBrowser = (zone: string): boolean =>
  * The editor of a `DateTime`: the local time of the project.
  * It names the zone when the browser lives in another one, and the offset when
  * the shown local time happens twice. With `autotime` a day without a time is a
- * value too: the server gives it the time, and the field says so.
+ * value too: the server gives it the time, and the field says so. `autoday` —
+ * an empty field also gets the day from the server.
  */
 export function DateTimeField({
   value,
   autotime = false,
+  autoday = false,
   "aria-describedby": describedBy,
   ...input
-}: DateInputProps & { autotime?: boolean }): ReactElement {
+}: DateInputProps & {
+  autotime?: boolean
+  autoday?: boolean
+}): ReactElement {
   const { message } = useTexts()
   const zone = useTimeZone()
   const foreign = useForeignBrowser(zone)
@@ -389,7 +394,9 @@ export function DateTimeField({
       note:
         autotime && typeof value === "string" && isDate(value)
           ? message("value.timeAutomatic")
-          : undefined,
+          : autoday && (value === null || value === undefined)
+            ? message("value.dateAutomatic")
+            : undefined,
       value,
       text,
       read,

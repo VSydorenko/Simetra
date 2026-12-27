@@ -60,7 +60,7 @@ export const en = {
   "form.codeNotLoaded": "The code of this form did not load.",
   "form.codeFailed": "The code of this form failed.",
   "form.valuesMayBeOld":
-    "The dependent values may not be recomputed. Check them.",
+    "The dependent values may not have been recomputed. Check them.",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
   "state.documentNewer":
@@ -233,6 +233,7 @@ export const en = {
   "value.dayHint": "YYYY-MM-DD",
   "value.clockHint": "hh:mm",
   "value.timeAutomatic": "The time will be set automatically",
+  "value.dateAutomatic": "The date and time will be set automatically",
   "calendar.open": "Open the calendar",
   "calendar.key": "Alt+Down arrow opens the calendar.",
   "calendar.label": "Calendar",
@@ -603,6 +604,7 @@ export const uk: Record<MessageKey, string> = {
   "value.dayHint": "ДД.ММ.РРРР",
   "value.clockHint": "гг:хх",
   "value.timeAutomatic": "Час поставиться автоматично",
+  "value.dateAutomatic": "Дата й час поставляться автоматично",
   "calendar.open": "Відкрити календар",
   "calendar.key": "Alt+стрілка вниз відкриває календар.",
   "calendar.label": "Календар",

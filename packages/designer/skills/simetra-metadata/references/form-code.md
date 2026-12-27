@@ -238,6 +238,8 @@ folder of a catalog, or when the value is back to what it was.
 - While the code is loading, or the lines of the record are not read, completed
   edits wait and run in order afterwards; fields stay open. A save does not wait
   for them and does not drop them: a value that changes later is an unsaved edit.
+- The first save of a new record opens its card anew: the warning and the
+  waiting edits end there.
 
 ## Clear a field that no longer fits
 

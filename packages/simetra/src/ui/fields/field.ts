@@ -474,6 +474,7 @@ export function HostFieldEditor({
         ...common,
         value,
         autotime,
+        autoday: autotime && record !== undefined && record.key === undefined,
         onChange: given,
         onCommit,
       })
