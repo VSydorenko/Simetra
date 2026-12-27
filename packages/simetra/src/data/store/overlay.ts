@@ -31,6 +31,7 @@ import {
   isRowKey,
   type PerformableAction,
 } from "./command-package"
+import { bareRefusal } from "./bare-refusal"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, isVersionEpoch, markedSince } from "./epoch"
 import {
@@ -1138,9 +1139,11 @@ export function createOverlay(deps: {
             }
           : {
               ok: false,
+              // Мутації в журналі вже немає, тож стирання її не знайде.
               error:
-                attempt.refusal ??
-                erasedError(ident(entry.action), ident(entry.object)),
+                attempt.refusal === undefined
+                  ? erasedError(ident(entry.action), ident(entry.object))
+                  : bareRefusal(attempt.refusal),
             },
     })
     if (current !== undefined) release(entry, attempt)
@@ -1313,12 +1316,30 @@ export function createOverlay(deps: {
   }
 
   /**
+   * Leaves of the result of an attempt only what an erased refusal keeps
+   * ({@link bareRefusal}): its status outside the journal reads the result,
+   * and no later erasure finds an attempt that left or was replaced. What
+   * `settled` already gave is its holder's.
+   */
+  function stripResult(attempt: Attempt) {
+    const { result } = attempt
+    if (result === undefined || result.ok || result.error instanceof DataError)
+      return
+    attempt.result = Object.freeze({
+      ok: false,
+      error: bareRefusal(result.error),
+    })
+    attempt.outside.cache = undefined
+  }
+
+  /**
    * Inside a `commit`: the one exit of an entry from its key queue (one
    * notification with the row). The judge of the own write, the release of
    * the key are the caller's: they differ by the place of the exit, not by
    * its kind.
    */
   function leave(entry: JournalEntry, kind: ExitKind) {
+    stripResult(entry.attempt)
     const queue = queueOf(entry.object, entry.key)
     const at = queue?.entries.indexOf(entry) ?? -1
     // Запис виходить один раз: повторний вихід не міняє ні виду, ні лічильника.
@@ -1440,13 +1461,19 @@ export function createOverlay(deps: {
         // `release`, — тож суд має куди стати.
         if (outcome.confirmed !== undefined) confirmed(entry, outcome.confirmed)
         break
-      case "refused":
+      case "refused": {
+        // Значення стерто, доки відповідь летіла: текст відмови — теж їхній.
+        const error =
+          entry.content === undefined
+            ? bareRefusal(outcome.error)
+            : outcome.error
         entry.state = outcome.state
-        entry.error = outcome.error
-        attempt.resolve({ ok: false, error: outcome.error })
+        entry.error = error
+        attempt.resolve({ ok: false, error })
         changed(entry)
         supersede(entry.object, entry.key)
         break
+      }
       case "erased":
       case "closed": {
         // Стерта не має значень, тож ні `retry`, ні «Перезаписати»; за
@@ -1603,6 +1630,8 @@ export function createOverlay(deps: {
     for (const entry of [...queue.entries]) {
       if (entry.content === undefined) continue
       entry.content = undefined
+      if (entry.error !== undefined) entry.error = bareRefusal(entry.error)
+      stripResult(entry.attempt)
       // Стертої бази не дістає ніхто: права на ці значення вже немає.
       entry.cells = new Map()
       if (entry.state === "queued")
@@ -2595,6 +2624,7 @@ export function createOverlay(deps: {
     commit(() => {
       // Повтор — нова мутація: стан відмови осідає термінальним.
       recordAction(attempt.outside)
+      stripResult(attempt)
       if (admitted.answer !== "queue") {
         begin(entry, next)
         return
@@ -2970,6 +3000,7 @@ export function createOverlay(deps: {
           state: "dropped",
           error: errorOf(entry.attempt),
         })
+        stripResult(entry.attempt)
         entry.content = undefined
       }
       for (const attempt of [...unsettled]) {

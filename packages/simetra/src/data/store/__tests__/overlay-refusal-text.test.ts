@@ -1,0 +1,174 @@
+import type { CommandError } from "simetra/model"
+import { describe, expect, it } from "vitest"
+import { mutationStatus } from "../mutation-status"
+import type { Mutation } from "../types"
+import { S, TASK, key, settle } from "./core-support"
+import { K, harness, mounted, rowOf } from "./overlay-harness"
+
+/*
+ * Текст застосунку й нестача у відмові — теж значення (спека життєвого циклу
+ * §5.4): вони зникають разом зі значеннями мутації. Кожне місце, де журнал
+ * тримає відмову, має свій випадок: пропущене лишило б чужі дані на екрані
+ * людини, що втратила доступ до рядка.
+ */
+
+const TEXT = "Борг клієнта 125 000"
+const BARE = {
+  code: "command.rejected",
+  reason: "client-debt",
+  fate: "not_applied",
+  operation: "update",
+} as const
+const TOLD: CommandError = {
+  ...BARE,
+  path: "title",
+  pathKind: "attribute",
+  message: { uk: TEXT },
+  shortage: {
+    register: { kind: "AccumulationRegister", name: "Stock" },
+    resource: "quantity",
+    key: { product: TEXT },
+  },
+}
+/** Та сама відмова з кодом, який можна повторити. */
+const BUSY = { ...TOLD, code: "command.busy" } as const
+
+async function open(error: CommandError = TOLD) {
+  const h = harness()
+  const { card, version } = await mounted(h)
+  h.port.hold = true
+  h.port.refuse = error
+  const edit = (values = { title: "b" }) =>
+    h.core.update(TASK, K, values, { expectedVersion: version })
+  const answer = async () => {
+    h.port.release()
+    await settle()
+  }
+  return {
+    h,
+    card,
+    edit,
+    answer,
+    purge: () =>
+      h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token()),
+    async refused() {
+      const m = edit()
+      await answer()
+      // Без цього випадок доводив би, що тексту не було й до стирання.
+      expect(errorOf(m)).toEqual(error)
+      return m
+    },
+  }
+}
+
+const statusOf = (m: Mutation) => mutationStatus(m)
+const errorOf = (m: Mutation): unknown => {
+  const status = statusOf(m)
+  if ("error" in status) return status.error
+  return "result" in status && !status.result.ok
+    ? status.result.error
+    : undefined
+}
+
+describe("the text of a refusal goes with the values", () => {
+  it("a purge while the refusal is on the screen", async () => {
+    const t = await open()
+    const m = await t.refused()
+    t.purge()
+    expect(errorOf(m)).toEqual(BARE)
+    expect(statusOf(m).state).toBe("failed")
+  })
+
+  it("the row became unavailable: its view too", async () => {
+    const t = await open()
+    const m = await t.refused()
+    expect(JSON.stringify(rowOf(t.card))).toContain(TEXT)
+    t.h.fake.setVisibleScopes([])
+    t.card.refresh()
+    await settle()
+    expect(rowOf(t.card).state).toBe("removed")
+    expect(errorOf(m)).toEqual(BARE)
+    expect(JSON.stringify(rowOf(t.card))).not.toContain(TEXT)
+  })
+
+  it("the answer comes after the purge: neither the status nor settled has it", async () => {
+    const t = await open()
+    const m = t.edit()
+    t.purge()
+    await t.answer()
+    expect(errorOf(m)).toEqual(BARE)
+    expect(await m.settled).toEqual({ ok: false, error: BARE })
+  })
+
+  it("a refused create, by the purge of its scope", async () => {
+    const t = await open()
+    const m = t.h.core.create(TASK, { title: "n" }, {
+      key: key(9),
+      scope: S,
+    } as never)
+    await t.answer()
+    expect(errorOf(m)).toEqual(TOLD)
+    t.h.core.commit((w) => w.purge(TASK, { scope: S }), t.h.core.token())
+    expect(errorOf(m)).toEqual(BARE)
+  })
+})
+
+// Поза журналом стирання мутації вже не знайде.
+describe("a mutation outside the journal keeps no text", () => {
+  it("cancelled after the refusal", async () => {
+    const t = await open()
+    const m = await t.refused()
+    const status = statusOf(m)
+    expect("cancel" in status && status.cancel?.()).toBe(true)
+    expect(statusOf(m).state).toBe("settled")
+    expect(errorOf(m)).toEqual(BARE)
+  })
+
+  it("cancelled in flight: the late refusal reaches settled without it", async () => {
+    const t = await open()
+    const m = t.edit()
+    t.h.fake.setVisibleScopes([])
+    t.card.refresh()
+    await settle()
+    const status = statusOf(m)
+    expect("cancel" in status && status.cancel?.()).toBe(true)
+    await t.answer()
+    expect(await m.settled).toEqual({ ok: false, error: BARE })
+  })
+
+  it("dismissed with an unknown fate", async () => {
+    const t = await open({ ...TOLD, fate: "unknown" })
+    const m = t.edit()
+    await t.answer()
+    const status = statusOf(m)
+    expect("dismiss" in status && status.dismiss?.()).toBe(true)
+    expect(errorOf(m)).toEqual({ ...BARE, fate: "unknown" })
+  })
+
+  it("replaced by a newer mutation", async () => {
+    const t = await open()
+    const m = await t.refused()
+    t.edit({ title: "c" })
+    expect(statusOf(m).state).toBe("settled")
+    expect(errorOf(m)).toEqual(BARE)
+  })
+
+  it("its attempt replaced by a retry", async () => {
+    const t = await open(BUSY)
+    const m = await t.refused()
+    const status = statusOf(m)
+    expect("retry" in status && status.retry?.()).toBeTruthy()
+    expect(statusOf(m).state).toBe("settled")
+    expect(errorOf(m)).toEqual({ ...BARE, code: "command.busy" })
+  })
+
+  it("the core closed over it", async () => {
+    const t = await open()
+    const m = await t.refused()
+    t.h.core.close("disposed")
+    const status = statusOf(m)
+    if ("dismiss" in status) status.dismiss?.()
+    expect(statusOf(m).state).toBe("settled")
+    expect(errorOf(m)).toEqual(BARE)
+  })
+})

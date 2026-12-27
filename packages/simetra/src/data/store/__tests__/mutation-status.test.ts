@@ -335,7 +335,7 @@ describe("dropped: the mutation left the journal without a user action", () => {
       })
       dropped.dismiss!()
       expect(status(m).state).toBe("settled")
-      expect(status(m).result).toBe(result)
+      expect(status(m).result).toEqual(result)
     }
   )
 
