@@ -276,6 +276,31 @@ describe("warehouse sample", () => {
       ).toEqual([{ comment: "kept" }])
     }, 60_000)
 
+    // Пропущений ключ рядка ядро лишає збереженим, `null` — очищує. Id рядка
+    // великими літерами — той самий рядок
+    it.each([
+      ["only a quantity", { quantity: "4" }, "42.00", "42.00"],
+      ["only a price", { price: "2" }, "6.00", "6.00"],
+      ["no factor", {}, "31.50", "31.50"],
+      ["a cleared price", { price: null }, null, "0.00"],
+    ])(
+      "follow the stored line when an update sends %s",
+      async (_name, sent, amount, total) => {
+        const saved = line(await product(), { quantity: "3", price: "10.50" })
+        const id = await issue([saved])
+        await change(id, {
+          tabularSections: {
+            lines: [{ ref: saved.ref.toUpperCase(), ...sent }],
+          },
+        })
+        expect(await amountsOf(id)).toEqual({
+          document: total,
+          lines: [amount],
+        })
+      },
+      60_000
+    )
+
     // Обов'язкове документа судить проведення: чернетку без ціни зберегти можна
     it("without a price the posting is refused and names the price", async () => {
       const id = await issue([line(await product(), { quantity: "3" })])
