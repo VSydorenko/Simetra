@@ -171,13 +171,6 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     const posted = page.locator('[data-hint="posted"]')
     const shortage = page.locator("[data-shortage]")
 
-    // Порожня дата називає себе біля поля, а не загальним текстом
-    await open("goods-receipts/new")
-    await press("Save")
-    await expect(page.locator('[data-field-slot="date"]')).toContainText(
-      "Fill in this field."
-    )
-
     // Товару ще немає: картка каже, чого й де бракує, рухів немає
     await open(`goods-issues/${issue}`)
     await press("Post")
@@ -188,6 +181,14 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
 
     // З правками проводиться те, що видно
     await open(`goods-receipts/${receipt}`)
+    // Стерта дата збереженого називає себе біля поля, а не загальним текстом
+    const date = page.getByRole("textbox", { name: "date" })
+    const saved = await date.inputValue()
+    await date.fill("")
+    await expect(page.locator('[data-field-slot="date"]')).toContainText(
+      "Fill in this field."
+    )
+    await date.fill(saved)
     await page.getByRole("textbox", { name: "Comment" }).fill("first")
     await press("Save and post")
     await expect(posted).toContainText("Posted")
