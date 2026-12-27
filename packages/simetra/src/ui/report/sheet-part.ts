@@ -78,7 +78,7 @@ export interface SheetContext {
   }): string
 }
 
-const NUMBER = { type: "Numeric", array: false } as const
+const NUMBER = { type: "Numeric" } as const
 
 /** Реквізит регістра, з якого поле чи показник бере тип. */
 function attributeOf(

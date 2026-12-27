@@ -102,8 +102,10 @@ export const SALES: readonly Sale[] = [
   ["Vector", "Bolt", "North", 1240],
 ]
 
-const PLACE = { [CLIENT]: 0, [PRODUCT]: 1, [STORE]: 2 } as const
-type Field = keyof typeof PLACE
+type Field = string
+const PLACE: Readonly<Record<Field, 0 | 1 | 2>> = {
+  ...{ [CLIENT]: 0, [PRODUCT]: 1, [STORE]: 2 },
+}
 const KIND: Partial<Record<string, string>> = {
   [CLIENT]: "Client",
   [PRODUCT]: "Product",
@@ -144,14 +146,14 @@ function tree(fields: readonly Field[], sales: readonly Sale[]): Node[] {
   const under = (node: Node, level: number): Node[] => {
     const of = fields[level]
     if (of === undefined) return [node]
-    const names = [...new Set(node.sales.map((sale) => sale[PLACE[of]]))]
+    const names = [...new Set(node.sales.map((sale) => sale[PLACE[of]!]))]
     return [
       node,
       ...names.flatMap((name) =>
         under(
           {
             key: [...node.key, keyPart(of, String(name))],
-            sales: node.sales.filter((sale) => sale[PLACE[of]] === name),
+            sales: node.sales.filter((sale) => sale[PLACE[of]!] === name),
           },
           level + 1
         )

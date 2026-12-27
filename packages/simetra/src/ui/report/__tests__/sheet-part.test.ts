@@ -160,7 +160,9 @@ describe("a cell", () => {
       target: { object: "Catalog.Client" },
     })
     const value = {
-      ...{ type: "ref", id: "x", presentation: null },
+      type: "ref",
+      id: "x",
+      presentation: null,
       ref: { kind: "Catalog", name: "Gone" },
     } as const
     const rows = made.result.rows.map((row) =>
