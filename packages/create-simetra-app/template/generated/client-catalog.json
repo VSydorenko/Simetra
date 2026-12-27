@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "3b6c987c68c612428f77d6c1c0dcb36a6bcf508a5bb52eb564901dba5fdd54f5",
+  "snapshotHash": "8117e42b7f2e13c52c717ddcc82e3a2005036b52eb375ad5d09e86ec9587a653",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -2778,6 +2778,21 @@
           "maxLength": 200,
           "insert": true,
           "update": true
+        },
+        {
+          "id": "ebead7ed-4b63-4893-948a-2ec9604c2f3b",
+          "name": "amount",
+          "title": {
+            "uk": "Сума",
+            "en": "Amount"
+          },
+          "column": "amount",
+          "type": "Numeric",
+          "required": false,
+          "precision": 15,
+          "scale": 2,
+          "insert": true,
+          "update": true
         }
       ],
       "tabularSections": [
@@ -2833,6 +2848,40 @@
               "total": true,
               "precision": 15,
               "scale": 3,
+              "insert": true,
+              "update": true
+            },
+            {
+              "id": "f2e43706-c537-41fd-9b34-5d89c7ae53ee",
+              "name": "price",
+              "title": {
+                "uk": "Ціна",
+                "en": "Price"
+              },
+              "column": "price",
+              "type": "Numeric",
+              "required": false,
+              "requiredOnPost": true,
+              "nonNegative": true,
+              "precision": 15,
+              "scale": 2,
+              "insert": true,
+              "update": true
+            },
+            {
+              "id": "ef93b45b-e470-434b-b0fc-cfa94b09f2e3",
+              "name": "amount",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount",
+              "type": "Numeric",
+              "required": false,
+              "requiredOnPost": true,
+              "total": true,
+              "precision": 15,
+              "scale": 2,
               "insert": true,
               "update": true
             }
@@ -3995,6 +4044,11 @@
               "movable": true
             },
             {
+              "type": "field",
+              "attribute": "ebead7ed-4b63-4893-948a-2ec9604c2f3b",
+              "movable": true
+            },
+            {
               "type": "table",
               "section": "a50d4719-5941-42b9-889a-e877b54b5c40",
               "children": [],
@@ -4044,13 +4098,15 @@
             "right": "unpost"
           }
         ],
+        "changeHandler": true,
         "elements": {
           "attributes": [
             "f53156a9-403c-45a9-96c8-2abc32eea583#number",
             "f53156a9-403c-45a9-96c8-2abc32eea583#date",
             "b16868cf-26dd-40b7-a118-2c63ddd9f4e4",
             "0ac27dff-207c-469b-bcd0-4488721bac54",
-            "ef0ae042-8785-450b-90af-d69cff8b320f"
+            "ef0ae042-8785-450b-90af-d69cff8b320f",
+            "ebead7ed-4b63-4893-948a-2ec9604c2f3b"
           ],
           "relatedLists": []
         }

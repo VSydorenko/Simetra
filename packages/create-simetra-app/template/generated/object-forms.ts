@@ -3,4 +3,6 @@
 import type { ObjectForms } from "simetra/ui/model"
 
 /** The form code of the objects that declare `presentation.changeHandler`. */
-export const objectForms = {} satisfies ObjectForms
+export const objectForms = {
+  "Document.GoodsIssue": () => import("#metadata/documents/GoodsIssue/GoodsIssue.form.ts"),
+} satisfies ObjectForms

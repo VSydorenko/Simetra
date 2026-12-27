@@ -53,7 +53,15 @@ async function posted(
       id,
       values: { date: "2026-12-25T09:00:00Z" },
       tabularSections: {
-        lines: [{ ref: randomUUID(), product: item, quantity }],
+        lines: [
+          {
+            ref: randomUUID(),
+            product: item,
+            quantity,
+            // Ціна — лише у видатковій
+            ...(object === ISSUE ? { price: "10" } : {}),
+          },
+        ],
       },
     },
     { action: "post", object, id },
@@ -179,4 +187,108 @@ describe("warehouse sample", () => {
     ).rejects.toMatchObject(shortageOf(item))
     expect(await movementsOf(item)).toHaveLength(2)
   }, 60_000)
+
+  describe("amounts of an issue", () => {
+    const amountsOf = async (id: string) => ({
+      document: (
+        await query("SELECT amount::text FROM app.goods_issue WHERE id = $1", [
+          id,
+        ])
+      )[0]?.amount,
+      lines: (
+        await query(
+          "SELECT amount::text FROM app.goods_issue_lines WHERE parent_id = $1 ORDER BY line_number",
+          [id]
+        )
+      ).map((line) => line.amount),
+    })
+    const line = (item: string, values: Record<string, string>) => ({
+      ...values,
+      ref: randomUUID(),
+      product: item,
+    })
+    const issue = (
+      lines: Record<string, string>[],
+      amount = "999",
+      id = randomUUID()
+    ) =>
+      keeper
+        .run({
+          action: "create",
+          object: ISSUE,
+          id,
+          values: { date: "2026-12-25T09:00:00Z", amount },
+          tabularSections: { lines },
+        })
+        .then(() => id)
+    const versionOf = async (id: string): Promise<number> =>
+      (
+        await query("SELECT version::int FROM app.goods_issue WHERE id = $1", [
+          id,
+        ])
+      )[0]!.version
+    const change = async (id: string, input: Record<string, unknown>) => {
+      await keeper.run({
+        action: "update",
+        object: ISSUE,
+        id,
+        expectedVersion: await versionOf(id),
+        ...input,
+      } as Parameters<typeof keeper.run>[0])
+    }
+
+    it("are counted by the server, whatever the client sends", async () => {
+      const item = await product()
+      const first = line(item, { quantity: "0.333", price: "1.50" })
+      const second = line(item, { quantity: "3", price: "10.50" })
+      const id = await issue([
+        { ...first, amount: "999" },
+        { ...second, amount: "999" },
+      ])
+      expect(await amountsOf(id)).toEqual({
+        document: "32.00",
+        lines: ["0.50", "31.50"],
+      })
+      await change(id, {
+        values: { amount: "1" },
+        tabularSections: {
+          lines: [{ ...second, quantity: "4", amount: "1" }],
+        },
+        deleteIds: { lines: [first.ref] },
+      })
+      expect(await amountsOf(id)).toEqual({
+        document: "42.00",
+        lines: ["42.00"],
+      })
+    }, 60_000)
+
+    it("stay as saved when only the header is written", async () => {
+      const item = await product()
+      const id = await issue([line(item, { quantity: "3", price: "10.50" })])
+      await change(id, { values: { amount: "1", comment: "kept" } })
+      await change(id, { values: { amount: "2" } })
+      expect(await amountsOf(id)).toEqual({
+        document: "31.50",
+        lines: ["31.50"],
+      })
+      expect(
+        await query("SELECT comment FROM app.goods_issue WHERE id = $1", [id])
+      ).toEqual([{ comment: "kept" }])
+    }, 60_000)
+
+    // Обов'язкове документа судить проведення: чернетку без ціни зберегти можна
+    it("without a price the posting is refused and names the price", async () => {
+      const id = await issue([line(await product(), { quantity: "3" })])
+      await expect(
+        keeper.run({
+          action: "post",
+          object: ISSUE,
+          id,
+          expectedVersion: await versionOf(id),
+        })
+      ).rejects.toMatchObject({
+        error: { attributes: ["lines.price"], path: "lines.0.price" },
+      })
+    }, 60_000)
+  })
 })

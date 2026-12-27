@@ -38,14 +38,18 @@ async function lineAction(page: Page, line: number, name: string) {
   await expect(page.getByRole("menu")).toHaveCount(0)
 }
 
-/** Дата й рядки в картці нової накладної. */
+/** Ціна, яку вимагає рядок видаткової; прибуткова ціни не має. */
+const priceIn = (name: string) => (name === "GoodsIssue" ? { price: "10" } : {})
+
+/** Дата й рядки в картці нової накладної; `price` — лише у видатковій. */
 async function enter(
   page: Page,
   lines: readonly (readonly [
     product: string,
     quantity: string,
     typed?: string,
-  ])[]
+  ])[],
+  price?: string
 ) {
   await page.getByRole("textbox", { name: "date" }).fill("2026-12-25 09:00")
   for (const [i, [product, quantity, typed = product]] of lines.entries()) {
@@ -61,6 +65,8 @@ async function enter(
     await page
       .getByRole("textbox", { name: `Quantity ${i + 1}` })
       .fill(quantity)
+    if (price !== undefined)
+      await page.getByRole("textbox", { name: `Price ${i + 1}` }).fill(price)
   }
 }
 
@@ -144,7 +150,9 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
       id,
       values: { date: "2026-12-25T09:00:00Z" },
       tabularSections: {
-        lines: [{ ref: randomUUID(), product, quantity: "5" }],
+        lines: [
+          { ref: randomUUID(), product, quantity: "5", ...priceIn(name) },
+        ],
       },
     })
   const stock = async () =>
@@ -314,7 +322,7 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     await expect(header).toHaveAttribute("aria-sort", "ascending")
     const address = page.url()
     await page.locator('[data-action="create"]').click()
-    await enter(page, [["Nut", "8"]])
+    await enter(page, [["Nut", "8"]], "10")
     const post = page.getByRole("button", { name: "Save and post" })
     await post.click()
     await expect(page.locator("[data-shortage]")).toContainText("Nut")
@@ -368,6 +376,7 @@ async function given(
           ref: randomUUID(),
           product: products[product]!,
           quantity,
+          ...priceIn(name),
         })),
       },
     }) as const

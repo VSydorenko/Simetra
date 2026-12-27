@@ -76,6 +76,18 @@
       },
       "type": "String",
       "length": 200
+    },
+    {
+      "id": "ebead7ed-4b63-4893-948a-2ec9604c2f3b",
+      "name": "amount",
+      "physicalName": "amount",
+      "title": {
+        "uk": "Сума",
+        "en": "Amount"
+      },
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 2
     }
   ],
   "tabularSections": [
@@ -117,6 +129,35 @@
           "required": true,
           "positive": true,
           "total": true
+        },
+        {
+          "id": "f2e43706-c537-41fd-9b34-5d89c7ae53ee",
+          "name": "price",
+          "physicalName": "price",
+          "title": {
+            "uk": "Ціна",
+            "en": "Price"
+          },
+          "type": "Numeric",
+          "precision": 15,
+          "scale": 2,
+          "required": true,
+          "nonNegative": true
+        },
+        {
+          "id": "ef93b45b-e470-434b-b0fc-cfa94b09f2e3",
+          "name": "amount",
+          "physicalName": "amount",
+          "title": {
+            "uk": "Сума",
+            "en": "Amount"
+          },
+          "type": "Numeric",
+          "precision": 15,
+          "scale": 2,
+          "required": true,
+          "filledByCode": true,
+          "total": true
         }
       ]
     }
@@ -126,6 +167,7 @@
     "singularTitle": {
       "uk": "Видаткова накладна",
       "en": "Goods issue"
-    }
+    },
+    "changeHandler": true
   }
 }

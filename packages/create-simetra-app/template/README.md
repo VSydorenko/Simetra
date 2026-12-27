@@ -154,13 +154,22 @@ that client's contracts.
 3. Press "Save and post". The card then says "Posted"; "Undo posting" takes the
    movements back. "Save" keeps the document without posting it.
 4. Create and post a goods issue the same way. Ask for more than there is: the
-   card names the product, the resource and the register that fall short.
+   card names the product, the resource and the register that fall short. A
+   line of an issue also has a price, which posting requires. Leave the amounts
+   empty: the server counts them when the document is saved.
 
 Posting writes the movements that `posting.movements` of the document declares.
 The modules next to the documents (`GoodsReceipt.module.ts`, `GoodsIssue.module.ts`)
 then read the balance and refuse with
 `command.rejected`, `reason` `stock-shortage` and the product in `shortage`, when
 an issue takes more than there is or an undone receipt is already issued.
+
+The amounts of a goods issue have one formula, `goods-issue-amounts.ts` next to
+the document, used in two places. `beforeWrite` in `GoodsIssue.module.ts` counts
+the amounts on every write of the lines and ignores the ones it was sent.
+`GoodsIssue.form.ts`, declared by `presentation.changeHandler`, is the form code
+that counts them from the entered values. The formula goes to the browser, so
+keep server imports out of both files.
 
 ## Refuse a write from a `beforeWrite` hook
 
