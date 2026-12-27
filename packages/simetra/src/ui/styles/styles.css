@@ -1846,9 +1846,10 @@
     border-top: 1px solid var(--color-line);
   }
 
+  /* Відступ знизу вже дає порожній рядок відмови періоду */
   .simetra-report__quick {
     flex: none;
-    padding: 0 var(--spacing-page-x) calc(var(--spacing) * 3);
+    padding: 0 var(--spacing-page-x);
   }
 
   .simetra-report__variants {
@@ -1944,6 +1945,17 @@
       border: solid var(--color-line);
       border-width: 1px 0 0 1px;
       overflow: auto;
+    }
+
+    /* Дати — завжди під назвою: поруч короткі вміщались би, а довгі ні */
+    .simetra-report[data-quick="panel"] .simetra-period {
+      flex-flow: column nowrap;
+      align-items: stretch;
+      gap: var(--spacing);
+    }
+
+    .simetra-report[data-quick="panel"] .simetra-period .simetra-select {
+      width: 100%;
     }
 
     .simetra-report[data-quick="panel"] .simetra-report__variants {
