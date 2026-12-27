@@ -3,25 +3,37 @@ import {
   LIMIT_REASONS,
   compileFilter,
   conditionLeaves,
-  fieldInfoOfColumns,
   filterCollator,
+  finestPeriodStep,
   formulaMeasures,
   isDate,
   measureClosure,
+  refusedReportSettings,
+  reportDocumentFilter,
+  reportFieldColumns,
+  reportNeedsBalance,
+  reportRecorderAvailable,
   reportRef,
+  reportStandardColumns,
   reportStandardFieldOf,
+  reportStandardPlaces,
   reportVariantSettings,
   reportSettingsSchema,
+  standardElementId,
   unsupportedReportSettings,
   withinAggregateLimit,
   type CommandError,
   type FieldInfo,
   type Filter,
   type FilterCondition,
+  type ReportMeasureFacts,
+  type ReportPeriodStep,
   type ReportSettings,
+  type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeRegister,
   type RuntimeReport,
+  type TurnoverPeriodicity,
 } from "simetra/model"
 import { z } from "zod"
 import { decidingIssue } from "./read"
@@ -52,8 +64,34 @@ export interface ResolvedReport {
   settings: ReportSettings
   /** Measures the part shows, in order: its own or the shared ones. */
   shown: string[]
-  /** Grouped fields in order, each with the attribute of the source. */
-  groups: { field: string; attribute: string }[]
+  /**
+   * Groups in order, each with the attribute of the source. The key of a group
+   * is the field with its step (`reportGroupKey`): one field may stand twice.
+   */
+  groups: { field: string; attribute: string; step?: ReportPeriodStep }[]
+  /** Columns of the fields by `id`, `period` and an available `recorder` too. */
+  columns: ReadonlyMap<string, RuntimeAttribute>
+  /**
+   * How the report is cut in time; absent when neither a group names `period`
+   * or `recorder` nor a filter names `recorder`.
+   */
+  time?: {
+    /** `turnoversByPeriod` of the register. */
+    table: RuntimeRegister["virtualTables"][number]
+    periodicity: TurnoverPeriodicity
+    /** The finest step of the groups by `period`. */
+    step?: ReportPeriodStep
+  }
+  /** Whether `measures` need a balance: `opening` or `closing`. */
+  balance: boolean
+  /** The one document the filters hold the report to. */
+  document?: {
+    /** Kind label: the value of the type column of the pair. */
+    label: string
+    id: string
+    /** `where` without the conditions on the document. */
+    rest?: Filter
+  }
   /**
    * Everything the answer is computed from: the shown measures, the measures
    * of `order` and their components, in the declared order.
@@ -105,21 +143,29 @@ function variantSettings(report: RuntimeReport, id: string): unknown {
     : reportVariantSettings(variant)
 }
 
-/** Лист судить той самий суддя T0, що й умови оголошення; тоді `id` — в ім'я. */
-function filterOf(
-  settings: ReportSettings,
-  fields: FieldInfo,
-  attributeOf: (field: string) => string,
-  sortLanguage: string
+/** Відбори, з'єднані «і», над іменами реквізитів замість `id` полів. */
+function whereOf(
+  trees: readonly Filter[],
+  attributeOf: (field: string) => string
 ): Filter | undefined {
-  const collator = filterCollator(sortLanguage)
   const rename = (node: Filter): Filter => {
     if ("and" in node) return { and: node.and.map(rename) }
     if ("or" in node) return { or: node.or.map(rename) }
     if ("not" in node) return { not: rename(node.not) }
     return { ...node, attribute: attributeOf(node.attribute) }
   }
-  const trees = (settings.filters ?? []).map(({ where }, i) => {
+  const renamed = trees.map(rename)
+  return renamed.length <= 1 ? renamed[0] : { and: renamed }
+}
+
+/** Лист судить той самий суддя T0, що й умови оголошення. */
+function judgeFilters(
+  settings: ReportSettings,
+  fields: FieldInfo,
+  sortLanguage: string
+): void {
+  const collator = filterCollator(sortLanguage)
+  settings.filters?.forEach(({ where }, i) => {
     for (const { leaf, pointer } of conditionLeaves<FilterCondition>(
       where as Filter,
       `settings/filters/${i}/where`
@@ -133,9 +179,7 @@ function filterOf(
         invalid([...pointer.split("/"), ...rest].join("."), error.error.reason)
       }
     }
-    return rename(where as Filter)
   })
-  return trees.length <= 1 ? trees[0] : { and: trees }
 }
 
 function resolve(
@@ -146,6 +190,16 @@ function resolve(
   const settings = parsed(reportSettingsSchema, input, ["settings"])
   if (!report.variants.some((v) => v.id === settings.variant)) {
     invalid("settings.variant")
+  }
+  // Поле іншого звіту — не поле цього, хоч як воно зветься; до суду
+  // можливостей, бо те саме поле свого звіту рушій може й формувати.
+  for (const { path, ref, standard } of reportStandardPlaces(
+    settings,
+    reportStandardFieldOf
+  )) {
+    if (ref !== standardElementId(report.id, { logicalName: standard })) {
+      invalid(["settings", ...path].join("."))
+    }
   }
   const [unsupported] = unsupportedReportSettings(
     settings,
@@ -174,21 +228,16 @@ function resolve(
   )!
 
   // Поле без колонки в цьому джерелі для нього не існує.
-  const attributes = new Map(
-    report.fields.flatMap((field) =>
-      field.from
-        .filter((from) => from.source === source.id)
-        .map((from) => [field.id, from.attribute] as const)
-    )
-  )
+  const columns = reportFieldColumns(report, register)
   const attributeOf = (field: string, path?: string): string =>
-    attributes.get(field) ?? invalid(path)
+    columns.get(field)?.name ?? invalid(path)
 
   // Частина одна, блок рядків один: решту відхилено вище.
   const part = settings.parts[0]!
-  const groups = part.rows[0]!.groups.map(({ field }, g) => ({
+  const groups = part.rows[0]!.groups.map(({ field, step }, g) => ({
     field,
     attribute: attributeOf(field, `settings.parts.0.rows.0.groups.${g}.field`),
+    ...(step === undefined ? {} : { step }),
   }))
 
   const measures = new Map(report.measures.map((m) => [m.id, m]))
@@ -222,16 +271,57 @@ function resolve(
   }
   const needed = measureClosure(named, components)
 
-  const columns = fieldInfoOfColumns(table.columns)
   const fields: FieldInfo = new Map(
-    [...attributes].map(([id, name]) => [id, columns.get(name)!])
+    [...columns].map(([id, attribute]) => [
+      id,
+      { type: attribute.type, attribute },
+    ])
   )
-  const where = filterOf(
+  judgeFilters(settings, fields, catalog.sortLanguage)
+
+  const recorderId = standardElementId(report.id, { logicalName: "recorder" })
+  const { recorder } = reportStandardColumns(register)
+  const available = reportRecorderAvailable(recorder, ({ kind, name }) =>
+    catalog.objects.some((o) => o.kind === kind && o.name === name)
+  )
+  const facts: ReportMeasureFacts = {
+    componentsOf: (id) => (measures.has(id) ? components(id) : []),
+    valueOf: (id) => {
+      const measure = measures.get(id)
+      return measure === undefined || "formula" in measure
+        ? undefined
+        : measure.value
+    },
+  }
+  const [refused] = refusedReportSettings(
     settings,
-    fields,
-    (field) => attributes.get(field)!,
-    catalog.sortLanguage
+    reportStandardFieldOf,
+    available,
+    facts
   )
+  if (refused !== undefined) {
+    invalid(["settings", ...refused.path].join("."), refused.refusal)
+  }
+  if (!available) columns.delete(recorderId)
+
+  const nameOf = (field: string) => columns.get(field)!.name
+  const where = whereOf(
+    (settings.filters ?? []).map((filter) => filter.where as Filter),
+    nameOf
+  )
+  const { document, rest } = reportDocumentFilter(
+    settings.filters,
+    reportStandardFieldOf
+  )
+  const restWhere = whereOf(rest, nameOf)
+  const byRecorder =
+    groups.some(({ field }) => field === recorderId) ||
+    reportStandardPlaces(
+      { parts: [], filters: settings.filters },
+      reportStandardFieldOf
+    ).length > 0
+  const step = finestPeriodStep(groups)
+  const periodicity = byRecorder ? "recorder" : step
   return {
     report,
     source,
@@ -240,6 +330,30 @@ function resolve(
     settings,
     shown,
     groups,
+    columns,
+    ...(periodicity === undefined
+      ? {}
+      : {
+          time: {
+            table: register.virtualTables.find(
+              (t) => t.kind === "turnoversByPeriod"
+            )!,
+            periodicity,
+            ...(step === undefined ? {} : { step }),
+          },
+        }),
+    balance: reportNeedsBalance(named, facts),
+    ...(document === undefined
+      ? {}
+      : {
+          document: {
+            label: recorder.pair!.targets.find(
+              ({ object }) => `${object.kind}.${object.name}` === document.type
+            )!.label,
+            id: document.id,
+            ...(restWhere === undefined ? {} : { rest: restWhere }),
+          },
+        }),
     measures: report.measures.filter((m) => needed.has(m.id)),
     ...(where === undefined ? {} : { where }),
   }
