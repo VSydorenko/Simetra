@@ -1942,8 +1942,12 @@ export function createCore(options: {
       // рухається, лише коли запис справді зник чи змінився. Звільнення одного
       // з кількох власників значень не міняє, і без цієї умови друге
       // утримання бачило б хибну зміну шапки (рядок 20).
-      if (before !== undefined && o.rows.get(key) !== before)
+      if (before !== undefined && o.rows.get(key) !== before) {
+        // Слот пішов разом з ознакою, що доступ ще перевіряється: далі її
+        // тримає журнал.
+        overlay.slotDropped(o.name, key, before.stale.hidden !== undefined)
         rowViews.touch(o.name, key)
+      }
     },
     putSection(
       scope,
