@@ -49,6 +49,7 @@ describe("a test drops a database only through dropTestDatabase", () => {
       'run("drop database c with (force)")\n',
       1,
     ],
+    ["FORCE without WITH", 'run("DROP DATABASE c (FORCE)")\n', 1],
     ["a drop without FORCE", 'run("DROP DATABASE c")\n', 0],
     [
       "a command shown to a person",

@@ -13,7 +13,7 @@
 const MESSAGE =
   "test-database/own-drop: this test drops a database WITH (FORCE) by itself. Rule: only dropTestDatabase drops a test database, because FORCE refuses with 42501 while autovacuum works in it, and the database stays on the shared stack. Fix: call dropTestDatabase(client, name) from packages/simetra/test/db/drop-database.ts."
 
-const DROP = /^(?:\s*\n\s*)?drop\s+database\b[\s\S]*\bwith\s*\(\s*force\s*\)/i
+const DROP = /^(?:\s*\n\s*)?drop\s+database\b[\s\S]*\(\s*force\s*\)/i
 
 /** `toEqual`, `toContain` та інші звірки: рядок тут — очікування, не запит. */
 const isExpected = (node) => {
