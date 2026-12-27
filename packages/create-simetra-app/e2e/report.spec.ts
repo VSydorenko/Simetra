@@ -131,7 +131,7 @@ for (const width of [1280, 390])
       await form(page)
       await expect.poll(() => lines(page)).toEqual(SALES)
       await expect(page.locator(".simetra-sheet__about")).toContainText(
-        "01.03.2025 – 31.03.2025"
+        /Період01\.03\.2025 – 31\.03\.2025Сформовано\d\d\.\d\d\.\d{4}/
       )
       // Гортається аркуш, а сторінка — ні
       expect(
@@ -181,26 +181,18 @@ for (const width of [1280, 390])
         page.getByRole("button", { name: `${does}: Покупець ${String(n)}` })
       await group(11, "Згорнути").click()
       const row = page.locator("tr[data-row-key]", { hasText: "Покупець 18" })
-      await row.scrollIntoViewIfNeeded()
+      // Посередині: під рядком видно його товари, також на низькому аркуші
+      await row.evaluate((node) => node.scrollIntoView({ block: "center" }))
       const area = page.locator("[data-scroll=sheet]")
-      await area.evaluate((node) => (node.scrollTop += 60))
       const top = () => area.evaluate((node) => node.scrollTop)
       const before = await top()
       expect(before).toBeGreaterThan(0)
       const y = async () => (await row.boundingBox())!.y
       const at = await y()
-      const product = page
-        .locator("[data-place]:visible")
+      await row
+        .locator("xpath=following-sibling::tr[1]")
         .getByRole("button", { name: "Болт", exact: true })
-      // Товар поруч із тим самим рядком, без нової прокрутки
-      const inside = async () => {
-        for (const one of await product.all()) {
-          const box = await one.boundingBox()
-          if (box !== null && box.y > at) return one
-        }
-        throw new Error("no product below the row")
-      }
-      await (await inside()).click()
+        .click()
       await expect(page).toHaveURL(/\/products\//)
       await page.goBack()
       await expect.poll(top).toBe(before)

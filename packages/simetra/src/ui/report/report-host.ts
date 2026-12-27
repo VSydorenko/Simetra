@@ -41,6 +41,7 @@ import { PeriodPicker, usePeriodText } from "../result/period-picker"
 import { FilterText } from "./filter-text"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
 import { carrierAsRef, ScopeNames, scopeRoot } from "./record-names"
+import { FormedAt } from "./formed-at"
 import { fieldAttribute, sheetPart, type SheetContext } from "./sheet-part"
 import type { SheetPlace } from "./types"
 
@@ -432,7 +433,7 @@ function Numbers(props: {
   )
 }
 
-/** З чим сформовано числа: період, відбори, охоплені скоупи. */
+/** З чим сформовано числа: період, момент, відбори, охоплені скоупи. */
 function useAbout(
   applied: ReportApplied | undefined,
   context: Pick<SheetContext, "report" | "catalog" | "title">
@@ -474,6 +475,11 @@ function useAbout(
         from: day(applied.period.from),
         to: day(applied.period.to),
       }),
+    },
+    {
+      id: "formed",
+      label: message("report.formedAt"),
+      value: createElement(FormedAt, { moment: applied.formedAt }),
     },
     ...(trees.length === 0
       ? []

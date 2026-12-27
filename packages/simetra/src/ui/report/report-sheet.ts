@@ -322,7 +322,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         props.about.map(({ id, label, value }) =>
           createElement(
             "div",
-            { key: id },
+            { key: id, "data-about": id },
             createElement("dt", null, label),
             createElement("dd", null, value)
           )
