@@ -172,7 +172,7 @@ function fractionOf(
 }
 
 /** Показник у відповіді бази: десятковий текст або `null`, за своїм `id`. */
-const cellAttribute = (id: string): RuntimeAttribute => ({
+export const cellAttribute = (id: string): RuntimeAttribute => ({
   name: id,
   column: id,
   type: "Numeric",

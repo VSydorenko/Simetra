@@ -18,6 +18,7 @@ import { uuid } from "../../compiler/__tests__/helpers"
 import { createDataHandler } from "../data-handler"
 import type { RequestOrigin } from "../origin"
 import type { CommandRuntime } from "../runtime"
+import { commandFailureToWire } from "../wire-failure"
 import { handlerRecorder, viewKeeping } from "./handler-recorder"
 import { session, setup } from "./harness"
 
@@ -206,6 +207,17 @@ describe("a refusal of the runtime on the wire", () => {
       catalog.reports
     )
     expect(errorFromWire(client, response.error)).toStrictEqual(error())
+  })
+
+  it("a host route names the report by the same id", () => {
+    const refusal = new CommandFailure({
+      code: "command.forbidden",
+      object: reportRef(declared()),
+    })
+    expect(commandFailureToWire(catalog, refusal)).toStrictEqual({
+      code: "command.forbidden",
+      object: declared().id,
+    })
   })
 
   it("a closed source names the register", async () => {

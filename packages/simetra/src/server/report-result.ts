@@ -9,12 +9,14 @@ import {
   type ReportKeyPart,
   type ReportKeyValue,
   type ReportResult,
+  type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
 } from "simetra/model"
 import { ident, tableOf, type ReadStatementRunner } from "./read"
 import type { ReportAccess, ReportMoments } from "./report-access"
 import {
+  cellAttribute,
   isReferenceColumn,
   reportNumbers,
   type NumbersRow,
@@ -91,6 +93,11 @@ function named(value: ReportKeyValue, targets: Targets): ReportKeyValue {
     : { type: "ref", ref, id, presentation }
 }
 
+const describe = (attribute: RuntimeAttribute): FieldDescriptor => ({
+  type: attribute.type,
+  attribute,
+})
+
 type Comparator = (a: NumbersRow, b: NumbersRow) => number
 type Direction = OrderBy[number]["direction"]
 
@@ -144,7 +151,7 @@ function fieldSteps(
   if (!isReferenceColumn(resolved, column)) {
     // UUID без цілі порядку для людини не має: він лише сталий.
     const descriptor: FieldDescriptor = fieldOrderable(column)
-      ? { type: column.type, attribute: column }
+      ? describe(column)
       : { type: "Key" }
     return [step(descriptor, direction, collator, (r) => r.raw.get(field))]
   }
@@ -155,22 +162,19 @@ function fieldSteps(
       ? targetName(value.ref)
       : undefined
   }
-  // Числовий код і номер — текст, а впорядковується як число.
+  // Числовий код і номер — текст, а впорядковується як число: тим самим
+  // описом, що й клітинка показника.
+  const nameField = (main: RuntimeAttribute | undefined): FieldDescriptor =>
+    main === undefined
+      ? { type: "Key" }
+      : describe(main.identifier === true ? cellAttribute(main.name) : main)
   const byName = new Map(
     [...targets].map(([name, { object }]) => [
       name,
-      step(
-        {
-          type:
-            mainAttributeOf(object)?.identifier === true ? "Numeric" : "String",
-        },
-        direction,
-        collator,
-        (row) => {
-          const value = valueOf(row)
-          return value.type === "ref" ? value.presentation : null
-        }
-      ),
+      step(nameField(mainAttributeOf(object)), direction, collator, (row) => {
+        const value = valueOf(row)
+        return value.type === "ref" ? value.presentation : null
+      }),
     ])
   )
   return [
@@ -178,7 +182,9 @@ function fieldSteps(
     step({ type: "Key" }, direction, collator, (row) =>
       valueOf(row).type === "empty" ? null : ""
     ),
-    step({ type: "Integer" }, "asc", collator, (row) => placeOf(valueOf(row))),
+    step({ type: "Key" }, "asc", collator, (row) =>
+      String(placeOf(valueOf(row)))
+    ),
     step({ type: "Key" }, "asc", collator, (row) => {
       const target = targetOf(row)
       return target === undefined ? null : targets.get(target)!.object.kindLabel
@@ -208,7 +214,7 @@ function siblings(
     if (!resolved.measures.some(({ id }) => id === by)) return []
     return [
       step(
-        { type: "Numeric" },
+        describe(cellAttribute(by)),
         direction,
         collator,
         ({ measures }) => {
@@ -241,8 +247,10 @@ const pathOf = (resolved: ResolvedReport, key: readonly ReportKeyPart[]) =>
       if (value.type !== "value")
         return "id" in value ? [value.ref, value.id] : 0
       const { attribute } = resolved.groups.find((g) => g.field === field)!
-      const { type } = resolved.table.columns.find((c) => c.name === attribute)!
-      return type === "Numeric" && String(value.value).includes(".")
+      const { castType } = resolved.table.columns.find(
+        (c) => c.name === attribute
+      )!
+      return castType === "numeric" && String(value.value).includes(".")
         ? String(value.value).replace(/\.?0+$/, "")
         : value.value
     })
