@@ -837,6 +837,24 @@ export const catalogEntrySchema = z.strictObject({
    * місця правила.
    */
   saveMode: saveModeSchema,
+  /**
+   * The object declares the `filling` event. `whenChanged` — the attributes
+   * whose change asks for filling, `section` for one of a tabular section;
+   * absent — filling is asked only for a new object.
+   */
+  filling: z
+    .strictObject({
+      whenChanged: z
+        .array(
+          z.strictObject({
+            section: z.string().optional(),
+            attribute: z.string(),
+          })
+        )
+        .min(1)
+        .optional(),
+    })
+    .optional(),
   attributes: z.array(catalogEntryAttributeSchema),
   tabularSections: z.array(catalogEntrySectionSchema),
 })

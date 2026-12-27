@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { publicReadSchema } from "./public-read"
+import { objectEventsSchema } from "./object-events"
 import { accessSchema, customActionsSchema } from "./rights"
 import { registerAttributesSchema, registerFieldSchema } from "./attribute"
 import { physicalNameSchema } from "./identity"
@@ -40,6 +41,7 @@ export const informationRegisterSchema = z.strictObject({
 
   publicRead: publicReadSchema,
   customActions: customActionsSchema,
+  events: objectEventsSchema,
   access: accessSchema.optional(),
 
   standardAttributeOverrides: standardAttributeOverridesSchema,

@@ -44,6 +44,13 @@ export {
   type SaveMode,
 } from "./save-mode"
 export {
+  OBJECT_EVENTS,
+  objectEventSchema,
+  objectEventsSchema,
+  type ObjectEvent,
+  type ObjectEventName,
+} from "./object-events"
+export {
   DEFAULT_SEARCH_MODE,
   SEARCH_MODES,
   searchSchema,

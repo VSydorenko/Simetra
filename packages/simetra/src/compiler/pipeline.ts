@@ -109,6 +109,7 @@ import {
   movementWrapperName,
 } from "./movement-functions"
 import { buildAuthorUnits } from "./author-units"
+import { checkObjectEvents } from "./event-declarations"
 import { catalogCommandContracts } from "./catalog-command/contracts"
 import { buildMarkTargetsUnits } from "./catalog-command/mark-targets"
 import { buildCatalogCommandUnits } from "./catalog-command/units"
@@ -491,6 +492,12 @@ export async function runStages(
       sql.units,
       numberings,
       stage1.functionsFiles
+    ),
+    ...checkObjectEvents(
+      stage1.objects,
+      stage1.moduleFiles,
+      physical.tables,
+      stage1.project.naming.attributeCase
     ),
     ...checkDeclaredExpressions(
       stage1.objects,

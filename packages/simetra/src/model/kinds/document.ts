@@ -26,6 +26,7 @@ import {
   type StandardColumnDef,
   choiceReferences,
   customActionReferences,
+  objectEventReferences,
   numeratorReferences,
   accessDimensionReferences,
   accessReferences,
@@ -111,6 +112,7 @@ export const documentKind: KindDefinition = {
   referenceable: true,
   compositeIndexes: true,
   saveMode: "explicit",
+  events: ["filling"],
   presentation: true,
   defaultIcon: "file-text",
   identifiedElements: presentationIdentifiedElements,
@@ -145,6 +147,7 @@ export const documentKind: KindDefinition = {
   tabularSectionColumns: () => tabularRowColumns(false),
   elementReferences: (obj) => [
     ...presentationElementReferences(obj),
+    ...objectEventReferences(obj as Document),
     ...customActionReferences(obj as Document),
     ...choiceReferences(obj as Document),
     ...ownershipReferences(obj as Document, standardColumns(obj, undefined)),
