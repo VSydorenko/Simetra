@@ -74,10 +74,11 @@ interface Query {
   groups?: string[]
   measures: string[]
   where?: Filter
+  order?: ReportSettings["order"]
 }
 const form = (
   session: SessionClaims,
-  { period = OPEN, groups = [], measures, where }: Query,
+  { period = OPEN, groups = [], measures, where, order }: Query,
   from: CommandRuntime = rt
 ) =>
   from.report(session, {
@@ -88,6 +89,7 @@ const form = (
       rows: [{ groups: groups.map((name) => ({ field: field(name) })) }],
       measures: measures.map(measure),
       ...(where === undefined ? {} : { filters: [{ where }] }),
+      ...(order === undefined ? {} : { order }),
     },
   })
 
@@ -611,7 +613,7 @@ describe("names of references and the order of rows", () => {
     expect(hidden.rows.at(-1)!.key[0]!.value).toEqual({ type: "empty" })
   })
 
-  // Мутація: місце схованого рядка — за його справжнім номером.
+  // Мутація: сховане стоїть там само, де видиме (`placeOf`).
   it("a hidden row stands after the visible ones by its id, whatever its name", async () => {
     const { org } = await tenant()
     const user = await member(org, [READER_ROLE_ID, OWN_DOCUMENTS_ROLE_ID])
@@ -652,6 +654,21 @@ describe("names of references and the order of rows", () => {
       undefined,
       visible(nine, "9"),
       visible(ten, "10"),
+      hidden(low),
+      hidden(high),
+    ])
+    // За спаданням перевертаються лише видимі.
+    expect(
+      keysOf(
+        await form(sessionOf(user), {
+          ...query,
+          order: [{ by: field("document"), direction: "desc" }],
+        })
+      )
+    ).toEqual([
+      undefined,
+      visible(ten, "10"),
+      visible(nine, "9"),
       hidden(low),
       hidden(high),
     ])
