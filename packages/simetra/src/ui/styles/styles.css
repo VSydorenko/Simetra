@@ -2395,6 +2395,11 @@
     margin-block: calc(var(--spacing) * 2);
   }
 
+  .simetra-card__form-code {
+    padding: 0 var(--spacing-page-x) calc(var(--spacing) * 4);
+  }
+
+  .simetra-card[data-pressing] .simetra-card__form-code:not([data-settled]),
   .simetra-card[data-pressing] .simetra-field__error:not([data-settled]) {
     position: absolute;
   }

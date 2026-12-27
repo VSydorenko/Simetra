@@ -57,6 +57,10 @@ export const en = {
   "card.tabRefused": "needs a correction",
   "card.tabUnread": "the lines are not shown",
   "card.tabUndecided": "needs your decision",
+  "form.codeNotLoaded": "The code of this form did not load.",
+  "form.codeFailed": "The code of this form failed.",
+  "form.serverCounts":
+    "The server will compute the dependent values when you save.",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
   "state.documentNewer":
@@ -424,6 +428,9 @@ export const uk: Record<MessageKey, string> = {
   "card.tabRefused": "потребує виправлення",
   "card.tabUnread": "рядків не показано",
   "card.tabUndecided": "чекає вашого рішення",
+  "form.codeNotLoaded": "Код форми не завантажився.",
+  "form.codeFailed": "Код форми не спрацював.",
+  "form.serverCounts": "Залежні значення порахує сервер під час збереження.",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
   "state.documentNewer":
