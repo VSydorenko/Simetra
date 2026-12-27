@@ -14,6 +14,7 @@ import {
   type RuntimeCatalog,
   type RuntimeReport,
 } from "simetra/model"
+import { reportSection } from "../reports/catalog"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
@@ -444,6 +445,19 @@ describe("readHash of a report", () => {
     )
     expect(one).not.toBe(both)
     expect(one).not.toBe(report.readHash)
+  })
+
+  // Колонку періоду задає платформа, тож метадані її форми не змінять.
+  it("changes with the shape of the period", async () => {
+    const { model } = await compile(files())
+    const hash = (period: string) =>
+      reportSection(model!, server.registers!, {
+        shapeOf: ({ name }) => (name === "period" ? period : name),
+        publicReadOf: () => undefined,
+        inCatalog: () => true,
+      }).reports![0]!.readHash
+    expect(hash("date")).toBe(hash("date"))
+    expect(hash("date")).not.toBe(hash("moment"))
   })
 
   it("changes with the type of a column a field takes", async () => {
