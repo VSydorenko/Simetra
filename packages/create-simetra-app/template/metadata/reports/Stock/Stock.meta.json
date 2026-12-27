@@ -81,10 +81,10 @@
   "variants": [
     {
       "id": "8f037fb3-131c-42ad-9930-b9c4920aee18",
-      "name": "main",
+      "name": "movement",
       "title": {
-        "uk": "Основний",
-        "en": "Main"
+        "uk": "Рух за період",
+        "en": "Movement"
       },
       "period": {
         "named": "thisMonth"
@@ -106,6 +106,33 @@
         "opening",
         "receipt",
         "expense",
+        "closing"
+      ]
+    },
+    {
+      "id": "ecf3656c-7610-4881-a0f6-80bbda1caa47",
+      "name": "balance",
+      "title": {
+        "uk": "Лише залишок",
+        "en": "Balance only"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "parts": [
+        {
+          "rows": [
+            {
+              "groups": [
+                {
+                  "field": "product"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "measures": [
         "closing"
       ]
     }

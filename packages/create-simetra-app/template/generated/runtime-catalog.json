@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "fe042e801a890c8f07e80aedd3f98a55cbb8b022b506fa9dd23c15b46dbca3d2",
+  "snapshotHash": "56fbe5c959a288adf48c02f6e8bce7122da5d64f35fc87c7675779751680cf6b",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -797,10 +797,10 @@
       "variants": [
         {
           "id": "8f037fb3-131c-42ad-9930-b9c4920aee18",
-          "name": "main",
+          "name": "movement",
           "title": {
-            "uk": "Основний",
-            "en": "Main"
+            "uk": "Рух за період",
+            "en": "Movement"
           },
           "period": {
             "named": "thisMonth"
@@ -822,6 +822,40 @@
             "407bccee-2b55-48a7-99fe-39a9796effa3",
             "8506bb7a-d01e-4bab-9bd3-669946f04b21",
             "439f3f91-d7ae-444c-b86a-cd984469751c",
+            "1150b214-c419-4608-a8b5-05148f6320f5"
+          ],
+          "screen": [],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
+        },
+        {
+          "id": "ecf3656c-7610-4881-a0f6-80bbda1caa47",
+          "name": "balance",
+          "title": {
+            "uk": "Лише залишок",
+            "en": "Balance only"
+          },
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
             "1150b214-c419-4608-a8b5-05148f6320f5"
           ],
           "screen": [],
@@ -901,10 +935,10 @@
       "variants": [
         {
           "id": "942ced23-d639-449e-995f-92e15e046e71",
-          "name": "main",
+          "name": "byClient",
           "title": {
-            "uk": "Основний",
-            "en": "Main"
+            "uk": "За клієнтами й товарами",
+            "en": "By client and product"
           },
           "period": {
             "named": "thisMonth"
@@ -917,6 +951,40 @@
                     {
                       "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
                     },
+                    {
+                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ],
+          "screen": [],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
+        },
+        {
+          "id": "d8302227-c8c7-4fe5-af65-5d3e962f7221",
+          "name": "byProduct",
+          "title": {
+            "uk": "За товарами",
+            "en": "By product"
+          },
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
                     {
                       "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
                     }

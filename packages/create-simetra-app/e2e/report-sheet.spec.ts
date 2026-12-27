@@ -48,7 +48,7 @@ const root = createRoot(document.getElementById("sheet"))
 window.show = (state) => root.render(
   createElement(NavigationProvider, { adapter },
     createElement(ReportSheet, {
-      label: "Sales", period: "December", state, onForm() {},
+      label: "Sales", about: [{ id: "period", label: "Period", value: "December" }], state, onForm() {},
       parts: [part("0", 100, 3), part("1", 2, 12)],
       view: { palette: "blue", layout: "steps", total: "bottom" },
     })

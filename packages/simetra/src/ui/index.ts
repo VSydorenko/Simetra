@@ -15,6 +15,7 @@ export type {
   ResultTarget,
 } from "./result/types"
 export { PeriodPicker, type PeriodPickerProps } from "./result/period-picker"
+export { ReportHost, type ReportHostProps } from "./report/report-host"
 export { ReportSheet, type ReportSheetProps } from "./report/report-sheet"
 export type {
   SheetCell,

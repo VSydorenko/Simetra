@@ -59,10 +59,10 @@
   "variants": [
     {
       "id": "942ced23-d639-449e-995f-92e15e046e71",
-      "name": "main",
+      "name": "byClient",
       "title": {
-        "uk": "Основний",
-        "en": "Main"
+        "uk": "За клієнтами й товарами",
+        "en": "By client and product"
       },
       "period": {
         "named": "thisMonth"
@@ -75,6 +75,33 @@
                 {
                   "field": "client"
                 },
+                {
+                  "field": "product"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "quantity"
+      ]
+    },
+    {
+      "id": "d8302227-c8c7-4fe5-af65-5d3e962f7221",
+      "name": "byProduct",
+      "title": {
+        "uk": "За товарами",
+        "en": "By product"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "parts": [
+        {
+          "rows": [
+            {
+              "groups": [
                 {
                   "field": "product"
                 }

@@ -7,11 +7,13 @@ import {
 } from "react"
 import {
   catalogIndex,
+  filterCollator,
   reportName,
   type CatalogEntry,
   type CatalogEntryReport,
   type CatalogIndex,
   type ClientCatalog,
+  type FilterCollator,
 } from "simetra/model"
 import type { CalendarSource } from "./calendar-source"
 import { useTexts } from "./messages"
@@ -22,10 +24,11 @@ const CatalogContext = createContext<CatalogIndex | null>(null)
 
 // Звіти — окремо від індексу: він тримає лише те, чим відмова називає звіт, а
 // екрану потрібне все оголошення.
-const ReportsContext = createContext<ReadonlyMap<
-  string,
-  CatalogEntryReport
-> | null>(null)
+const ReportsContext = createContext<{
+  readonly byName: ReadonlyMap<string, CatalogEntryReport>
+  /** Порядок тексту в умовах: мова проєкту, як у сервера. */
+  readonly collator: FilterCollator
+} | null>(null)
 
 // Пояс проєкту — окремим значенням: показ дати не потребує переліку об'єктів.
 const TimeZoneContext = createContext<string | null>(null)
@@ -64,7 +67,12 @@ export function CatalogProvider(props: {
     [props.catalog]
   )
   const reports = useMemo(
-    () => new Map(props.catalog.reports?.map((one) => [reportName(one), one])),
+    () => ({
+      byName: new Map(
+        props.catalog.reports?.map((one) => [reportName(one), one])
+      ),
+      collator: filterCollator(props.catalog.sortLanguage),
+    }),
     [props.catalog]
   )
   return createElement(
@@ -153,10 +161,13 @@ export function useCatalogEntry(object: string): CatalogEntry {
 }
 
 /** Оголошення звіту `"Report.<name>"`; не публічний API. */
-export function useCatalogReport(report: string): CatalogEntryReport {
+export function useCatalogReport(report: string): {
+  entry: CatalogEntryReport
+  collator: FilterCollator
+} {
   const reports = useContext(ReportsContext)
-  const entry = reports?.get(report)
-  if (entry === undefined) {
+  const entry = reports?.byName.get(report)
+  if (reports === null || entry === undefined) {
     throw new TypeError(
       `ReportHost: the client catalog has no report "${report}"${reports === null ? ", because no CatalogProvider stands above it" : ""}. ` +
         'ReportHost takes the logical name "Report.<name>" of a report of the metadata. ' +
@@ -164,5 +175,5 @@ export function useCatalogReport(report: string): CatalogEntryReport {
         "(ui.report-unknown)"
     )
   }
-  return entry
+  return { entry, collator: reports.collator }
 }

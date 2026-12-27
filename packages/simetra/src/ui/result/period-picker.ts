@@ -61,6 +61,19 @@ const isReversed = ({ from, to }: PeriodDates) =>
   // Дати одного запису: порядок тексту — порядок днів.
   from !== null && to !== null && from > to
 
+/** Дати періоду текстом; відкрита межа — «…». Не публічний API. */
+export function usePeriodText(): (dates: PeriodDates) => string {
+  const options = useTextOptions()
+  const dayText = (date: string | null) => {
+    const day = valueText({ type: "Date" }, date, {
+      ...options,
+      timezone: "UTC",
+    })
+    return day.type === "text" ? day.text : "…"
+  }
+  return ({ from, to }) => `${dayText(from)} – ${dayText(to)}`
+}
+
 /**
  * The choice of a period: a name, or two dates with both days included; an empty
  * date is an open bound. It gives dates and names, never moments: what day a
@@ -70,14 +83,7 @@ const isReversed = ({ from, to }: PeriodDates) =>
 export function PeriodPicker(props: PeriodPickerProps): ReactElement {
   const { value, resolved, disabled } = props
   const { message } = useTexts()
-  const options = useTextOptions()
-  const dayText = (date: string | null) => {
-    const day = valueText({ type: "Date" }, date, {
-      ...options,
-      timezone: "UTC",
-    })
-    return day.type === "text" ? day.text : "…"
-  }
+  const datesText = usePeriodText()
   const id = useId()
   const [given, setGiven] = useState(keyOf(value))
   /** Людина вибрала «Дати», а першої дати ще не дала. */
@@ -214,7 +220,7 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
         : createElement(
             "span",
             { className: "simetra-period__resolved" },
-            `${dayText(resolved.from)} – ${dayText(resolved.to)}`
+            datesText(resolved)
           ),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(

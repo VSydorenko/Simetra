@@ -11,6 +11,7 @@ import {
   CardHost,
   ListHost,
   NewCardHost,
+  ReportHost,
   cardQuery,
   listQuery,
   preloadListColumns,
@@ -262,13 +263,16 @@ export function entityNewRoute(entity: EntityDescriptor) {
 }
 
 /**
- * The route options of a report: the `staticData` by which the menu and the bar
- * find the route. It has no loader: only the user forms a report, so the server
+ * The route options of a report: the `ReportHost` component and the `staticData`
+ * by which the menu and the bar find the route. It has no loader: only the user forms a report, so the server
  * render holds no numbers, and the address holds no settings. Use it as
  * `createFileRoute("/reports/sales")(reportRoute(Sales))`.
  */
 export function reportRoute(report: ReportDescriptor) {
   return {
+    component: function ReportPage(): ReactElement {
+      return createElement(ReportHost, { report: report.ref, page: true })
+    },
     ssr: true as const,
     staticData: { simetraReport: report.id, simetraObject: report.ref },
   }

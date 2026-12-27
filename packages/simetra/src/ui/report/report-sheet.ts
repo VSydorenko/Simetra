@@ -28,10 +28,12 @@ import type { SheetCell, SheetPart, SheetRow, SheetView } from "./types"
 export interface ReportSheetProps {
   /** The accessible name: the title of the report. */
   readonly label: string
-  /** The period the numbers were formed with, as text. */
-  readonly period: string
-  /** The filters the numbers were formed with, as text. */
-  readonly filter?: string | undefined
+  /** What the numbers were formed with: the period, the filters. */
+  readonly about: readonly {
+    readonly id: string
+    readonly label: string
+    readonly value: ReactNode
+  }[]
   readonly parts: readonly SheetPart[]
   readonly view: SheetView
   /**
@@ -281,10 +283,14 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       createElement(
         "dl",
         { className: "simetra-sheet__about" },
-        about(message("report.period"), props.period),
-        props.filter === undefined
-          ? null
-          : about(message("report.filter"), props.filter)
+        props.about.map(({ id, label, value }) =>
+          createElement(
+            "div",
+            { key: id },
+            createElement("dt", null, label),
+            createElement("dd", null, value)
+          )
+        )
       ),
       isBlank
         ? createElement(
@@ -328,14 +334,6 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     )
   )
 }
-
-const about = (name: string, text: string) =>
-  createElement(
-    "div",
-    null,
-    createElement("dt", null, name),
-    createElement("dd", null, text)
-  )
 
 const placeKey = ({ part, row, column }: Place) => `${part} ${column} ${row}`
 

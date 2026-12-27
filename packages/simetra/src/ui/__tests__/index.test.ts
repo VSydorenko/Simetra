@@ -80,6 +80,8 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "ProceedExit",
     "RecordTitle",
     "RefusalText",
+    "ReportHost",
+    "ReportHostProps",
     "ReportSheet",
     "ReportSheetProps",
     "ResultCell",

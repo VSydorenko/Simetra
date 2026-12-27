@@ -1,0 +1,473 @@
+import { Check } from "lucide-react"
+import {
+  createElement,
+  Fragment,
+  useId,
+  useMemo,
+  useRef,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react"
+import { useReport, type UseReportResult } from "simetra/data/react"
+import {
+  momentToZonedTime,
+  periodDates,
+  reportName,
+  reportRef,
+  reportVariantSettings,
+  scopeFieldOf,
+  type CatalogEntryAttribute,
+  type CatalogEntryReport,
+  type CommandError,
+  type Filter,
+  type MetadataRef,
+  type ReportApplied,
+} from "simetra/model"
+import type { MessageKey } from "simetra/ui/model"
+import {
+  PageTitle,
+  useCatalogIndex,
+  useCatalogReport,
+  useTimeZone,
+} from "../catalog"
+import { RefView } from "../fields"
+import { useTextOptions, useTexts } from "../messages"
+import { Button } from "../primitives/button"
+import { Notice } from "../primitives/notice"
+import { Select } from "../primitives/select"
+import { RefusalText } from "../refusal"
+import { PeriodPicker, usePeriodText } from "../result/period-picker"
+import { FilterText } from "./filter-text"
+import { ReportSheet, type ReportSheetProps } from "./report-sheet"
+import { fieldAttribute, sheetPart, type SheetContext } from "./sheet-part"
+
+export interface ReportHostProps {
+  /** The logical name of the report, `"Report.<name>"`. */
+  report: string
+  /** The host is the page: it names the browser tab too (`PageTitle`). */
+  page?: boolean
+}
+
+// Доки той самий звіт відкривають раз, його екземпляр один.
+const INSTANCE = "main"
+
+type Variant = CatalogEntryReport["variants"][number]
+
+/**
+ * The screen of a report: the variants of the developer, the period and the
+ * sheet with the numbers. Only a press of «Form» and a choice of a variant form
+ * the report; a changed period leaves the numbers under a band that says so.
+ * Needs `CatalogProvider`, `DataRuntimeProvider`, `NavigationProvider`, and a
+ * column of a known height around it: the sheet scrolls inside.
+ */
+export function ReportHost(props: ReportHostProps): ReactElement {
+  const { entry } = useCatalogReport(props.report)
+  const { message, title } = useTexts()
+  const timezone = useTimeZone()
+  const report = useReport(entry, INSTANCE)
+  const { settings, status } = report
+  const headingId = useId()
+  const variantLabel = useId()
+  const name = title(`catalog.${reportName(entry)}`, entry.title, entry.name)
+  // Набрана, а ще не віддана дата: звіт пішов би зі старим періодом.
+  const ready = useRef(true)
+  const form = () => {
+    if (ready.current) report.form()
+  }
+  const choose = (variant: Variant) => {
+    report.setSettings(reportVariantSettings(variant))
+    report.form()
+  }
+  const variantTitle = (variant: Variant) =>
+    title(
+      `catalog.${reportName(entry)}.${variant.name}`,
+      variant.title,
+      variant.name
+    )
+  const variants = entry.variants.map((variant) => ({
+    variant,
+    value: variant.id,
+    label: variantTitle(variant),
+  }))
+  const chooseId = (id: string | null) => {
+    const found = entry.variants.find((one) => one.id === id)
+    if (found !== undefined) choose(found)
+  }
+
+  return createElement(
+    "section",
+    {
+      className: "simetra-report",
+      "data-region": "report",
+      "data-status": status,
+      "data-quick": entry.quickSettings,
+      "aria-labelledby": headingId,
+    },
+    props.page ? createElement(PageTitle, null, name) : null,
+    createElement(
+      "header",
+      { className: "simetra-report__top" },
+      createElement(
+        "h1",
+        { id: headingId, className: "simetra-report__title" },
+        name
+      ),
+      createElement(
+        "div",
+        { className: "simetra-report__variant" },
+        createElement(
+          "span",
+          { id: variantLabel, className: "simetra-hidden-text" },
+          message("report.variant")
+        ),
+        createElement(Select, {
+          "aria-labelledby": variantLabel,
+          options: variants,
+          value: settings.variant,
+          onChange: chooseId,
+        })
+      ),
+      createElement(
+        Button,
+        {
+          variant: "primary",
+          "data-action": "form",
+          onClick: form,
+        },
+        message("report.form")
+      )
+    ),
+    createElement(
+      "div",
+      { className: "simetra-report__main" },
+      createElement(
+        "div",
+        { className: "simetra-report__quick", "data-region": "quick-settings" },
+        createElement(VariantList, {
+          variants,
+          current: settings.variant,
+          onChoose: chooseId,
+        }),
+        createElement(PeriodPicker, {
+          label: message("report.period"),
+          value: settings.period,
+          resolved: periodDates(
+            settings.period,
+            timezone,
+            new Date().toISOString()
+          ),
+          onChange: (period) => report.setSettings({ ...settings, period }),
+          onReady: (is) => {
+            ready.current = is
+          },
+        })
+      ),
+      createElement(
+        "div",
+        { className: "simetra-report__out" },
+        createElement(Refusal, { report, entry, name }),
+        createElement(Numbers, { report, entry, name, onForm: form })
+      )
+    )
+  )
+}
+
+/** Перелік варіантів у панелі: поточний позначено. */
+function VariantList(props: {
+  variants: readonly { readonly value: string; readonly label: string }[]
+  current: string
+  onChoose(id: string): void
+}): ReactElement {
+  const { variants, current, onChoose } = props
+  const { message } = useTexts()
+  const labelId = useId()
+  const list = useRef<HTMLDivElement>(null)
+  // Стрілки ведуть фокус, а вибирає натиск: вибір варіанта формує звіт.
+  const onKeyDown = (event: KeyboardEvent) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+    if (step === undefined) return
+    event.preventDefault()
+    const buttons = [...(list.current?.querySelectorAll("button") ?? [])]
+    const at = buttons.findIndex((one) => one === document.activeElement)
+    buttons[at + step]?.focus()
+  }
+  return createElement(
+    "div",
+    {
+      ref: list,
+      role: "group",
+      "aria-labelledby": labelId,
+      className: "simetra-report__variants",
+      onKeyDown,
+    },
+    createElement(
+      "h2",
+      { id: labelId, className: "simetra-report__label" },
+      message("report.variant")
+    ),
+    variants.map(({ value, label }) =>
+      createElement(
+        "button",
+        {
+          key: value,
+          type: "button",
+          className: "simetra-report__choice",
+          "aria-pressed": value === current,
+          "data-variant-id": value,
+          onClick: () => onChoose(value),
+        },
+        createElement("span", null, label),
+        value === current
+          ? createElement(Check, { size: "1em", "aria-hidden": true })
+          : null
+      )
+    )
+  )
+}
+
+const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
+  "command.timeout": "report.timeout",
+  "command.forbidden": "report.forbidden",
+}
+const TOO_MUCH = new Set<unknown>(["too-many-groups", "response-too-large"])
+
+const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
+  code === "command.invalid" && TOO_MUCH.has(reason)
+    ? "report.tooMuch"
+    : REFUSALS[code]
+
+/** Чому звіт не сформовано й що зробити. */
+function Refusal(props: {
+  report: UseReportResult
+  entry: CatalogEntryReport
+  name: string
+}): ReactElement {
+  const { report, entry, name } = props
+  const { error, result } = report
+  const { message, title } = useTexts()
+  const catalog = useCatalogIndex()
+  /** Звіт чи регістр, на який бракує права. */
+  const denied = (object: MetadataRef | undefined): string => {
+    if (object === undefined || object.kind === reportRef(entry).kind)
+      return name
+    const path = `${object.kind}.${object.name}`
+    const register = catalog.registerByRef.get(path)
+    return title(`catalog.${path}`, register?.title, object.name)
+  }
+  const key = error && refusalKey(error)
+  return createElement(
+    "div",
+    { className: "simetra-report__refusal", role: "alert" },
+    error === undefined
+      ? null
+      : createElement(
+          Notice,
+          {
+            tone: "danger",
+            code: error.code,
+            actions:
+              error.code === "command.stale-client"
+                ? createElement(
+                    Button,
+                    { onClick: () => window.location.reload() },
+                    message("action.reloadPage")
+                  )
+                : null,
+          },
+          createElement(
+            "span",
+            { "data-error": error.code },
+            key === undefined
+              ? createElement(RefusalText, { error })
+              : message(key),
+            key === "report.forbidden" ? ` «${denied(error.object)}».` : null,
+            result === undefined ? null : ` ${message("report.previousKept")}`
+          )
+        )
+  )
+}
+
+const SHEET_STATE = {
+  idle: "ready",
+  ready: "ready",
+  running: "running",
+  "settings-changed": "previous",
+  failed: "ready",
+  cleared: "ready",
+} as const satisfies Record<
+  UseReportResult["status"],
+  ReportSheetProps["state"]
+>
+
+/** Аркуш із числами або слова, чому чисел немає. */
+function Numbers(props: {
+  report: UseReportResult
+  entry: CatalogEntryReport
+  name: string
+  onForm(): void
+}): ReactElement | null {
+  const { report, entry, name, onForm } = props
+  const { status, result } = report
+  const { message, title } = useTexts()
+  const options = useTextOptions()
+  const timezone = useTimeZone()
+  const catalog = useCatalogIndex()
+  const { collator } = useCatalogReport(reportName(entry))
+  // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
+  // інакше під старими числами стояла б чужа шапка.
+  const applied = result?.applied
+  const variant = entry.variants.find(
+    ({ id }) => id === applied?.settings.variant
+  )
+  const context = useMemo(
+    (): Omit<SheetContext, "format" | "view"> => ({
+      ...{ report: entry, catalog, collator },
+      options: { ...options, timezone },
+      title: (one) =>
+        title(`catalog.${reportName(entry)}.${one.name}`, one.title, one.name),
+    }),
+    [entry, catalog, collator, options, timezone, title]
+  )
+  // Рядків може бути десять тисяч, а період міняють по дню: рахуємо раз на
+  // результат. Прибраний результат міняє залежність, і чисел тут не лишається.
+  const parts = useMemo(
+    () =>
+      result === undefined || variant === undefined
+        ? undefined
+        : result.parts.map((part, i) => {
+            const { settings } = result.applied
+            const own = settings.parts[i]!
+            return sheetPart(
+              String(i),
+              { ...own, measures: own.measures ?? settings.measures },
+              part,
+              { ...context, format: variant.format, view: variant.view }
+            )
+          }),
+    [result, variant, context]
+  )
+  const about = useAbout(applied, context)
+
+  if (parts !== undefined && variant !== undefined)
+    return createElement(ReportSheet, {
+      label: name,
+      ...{ about, parts, view: variant.view, onForm },
+      state: SHEET_STATE[status],
+    })
+  // Причину відмови сказано над цим місцем.
+  if (status === "failed") return null
+  const words = (heading: MessageKey, hint?: MessageKey) =>
+    createElement(
+      "div",
+      { className: "simetra-report__state", role: "status" },
+      createElement("h2", null, message(heading)),
+      hint === undefined ? null : createElement("p", null, message(hint))
+    )
+  if (status === "running") return words("report.forming")
+  return status === "cleared"
+    ? words("report.cleared", "report.clearedHint")
+    : words("report.idle", "report.idleHint")
+}
+
+/** Скільки скоупів називає рядок; решту каже число. */
+const SCOPES = 3
+
+function ScopeNames(props: {
+  root: string
+  ids: readonly string[]
+}): ReactElement {
+  const { root, ids } = props
+  const { message } = useTexts()
+  const attribute: CatalogEntryAttribute = {
+    ...{ name: "scope", column: "scope", type: "Ref" },
+    ...{ required: false, insert: false, update: false },
+    ref: { object: root, constraint: "scope" },
+  }
+  const rest = ids.length - SCOPES
+  return createElement(
+    Fragment,
+    null,
+    ids
+      .slice(0, SCOPES)
+      .map((id, i) =>
+        createElement(
+          Fragment,
+          { key: id },
+          i === 0 ? null : ", ",
+          createElement(RefView, { attribute, value: id, rowScope: null })
+        )
+      ),
+    rest > 0 ? `, ${message("filter.more")} ${rest}` : null
+  )
+}
+
+/** З чим сформовано числа: період, відбори, охоплені скоупи. */
+function useAbout(
+  applied: ReportApplied | undefined,
+  context: Pick<SheetContext, "report" | "catalog" | "title">
+): ReportSheetProps["about"] {
+  const { message, title } = useTexts()
+  const timezone = useTimeZone()
+  const datesText = usePeriodText()
+  if (applied === undefined) return []
+  const { report, catalog } = context
+  // Межі — моменти, обидві включно; людина вибирала дні проєкту.
+  const day = (moment: string | null) =>
+    moment === null
+      ? null
+      : momentToZonedTime(moment, timezone).local.slice(0, 10)
+  const trees = (applied.settings.filters ?? []).map(
+    ({ where }) => where as Filter
+  )
+  const fieldOf = (id: string) => {
+    const field = report.fields.find((one) => one.id === id)
+    return field === undefined
+      ? { title: id, attribute: undefined }
+      : {
+          title: context.title(field),
+          attribute: fieldAttribute(context, field),
+        }
+  }
+  const root = [...catalog.byRef.values()].find(
+    (one) =>
+      report.scopeKind !== undefined &&
+      one.scopeKindId === report.scopeKind &&
+      scopeFieldOf(one) === one.keyName
+  )
+  const scopes = [...new Set(applied.scopes.flatMap(({ ids }) => ids))]
+  return [
+    {
+      id: "period",
+      label: message("report.period"),
+      value: datesText({
+        from: day(applied.period.from),
+        to: day(applied.period.to),
+      }),
+    },
+    ...(trees.length === 0
+      ? []
+      : [
+          {
+            id: "filter",
+            label: message("report.filter"),
+            value: createElement(FilterText, {
+              filter: trees.length === 1 ? trees[0]! : { and: trees },
+              fieldOf,
+            }),
+          },
+        ]),
+    ...(scopes.length === 0 || root === undefined
+      ? []
+      : [
+          {
+            id: "scope",
+            label: title(
+              `catalog.${root.kind}.${root.name}`,
+              root.title,
+              root.name
+            ),
+            value: createElement(ScopeNames, { root: root.id, ids: scopes }),
+          },
+        ]),
+  ]
+}

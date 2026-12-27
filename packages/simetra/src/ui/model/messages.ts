@@ -258,6 +258,26 @@ export const en = {
   "report.changed":
     "The settings have changed, these are the previous numbers.",
   "report.form": "Form",
+  "report.variant": "Report variant",
+  "report.idle": "The report is not formed yet",
+  "report.idleHint": "Check the period, then press “Form”.",
+  "report.cleared": "The numbers are removed",
+  "report.clearedHint":
+    "Your access rights changed. Form the report again: it will show what you may see now.",
+  "report.tooMuch":
+    "There is too much data for one report. Narrow the period or the filters.",
+  "report.timeout":
+    "The report takes too long to form. Narrow the period or the filters.",
+  "report.forbidden": "You have no right to form this report. No access to",
+  "report.previousKept": "The previous numbers are below.",
+  "report.not": "not",
+  "report.and": "and",
+  "report.or": "or",
+  "report.ne": "does not equal",
+  "report.lt": "is less than",
+  "report.lte": "is at most",
+  "report.gt": "is greater than",
+  "report.gte": "is at least",
   "report.forming": "Forming the report",
   "report.empty": "No movements",
   "report.emptyHint":
@@ -628,6 +648,25 @@ export const uk: Record<MessageKey, string> = {
   "report.filter": "Відбір",
   "report.changed": "Налаштування змінено, тут попередні числа.",
   "report.form": "Сформувати",
+  "report.variant": "Варіант звіту",
+  "report.idle": "Звіт ще не сформовано",
+  "report.idleHint": "Перевірте період, тоді натисніть «Сформувати».",
+  "report.cleared": "Числа прибрано",
+  "report.clearedHint":
+    "Ваші права доступу змінились. Сформуйте звіт знову: він покаже те, що вам видно тепер.",
+  "report.tooMuch":
+    "Забагато даних для одного звіту. Звузьте період або відбори.",
+  "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
+  "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
+  "report.previousKept": "Нижче попередні числа.",
+  "report.not": "не",
+  "report.and": "і",
+  "report.or": "або",
+  "report.ne": "не дорівнює",
+  "report.lt": "менше за",
+  "report.lte": "не більше за",
+  "report.gt": "більше за",
+  "report.gte": "не менше за",
   "report.forming": "Звіт формується",
   "report.empty": "Рухів немає",
   "report.emptyHint":

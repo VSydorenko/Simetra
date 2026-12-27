@@ -56,7 +56,7 @@ function mount(over: Partial<ReportSheetProps> = {}) {
   }
   const onForm = vi.fn()
   const props: ReportSheetProps = {
-    ...{ label: "Sales", period: "December", parts: [LIST], view: STEPS },
+    ...{ label: "Sales", about: [], parts: [LIST], view: STEPS },
     ...{ state: "ready", onForm },
     ...over,
   }
@@ -314,7 +314,13 @@ describe("the states", () => {
   })
 
   it("names the period and the filter, and forms from the band of old numbers", () => {
-    const o = mount({ state: "previous", filter: "Client is Master" })
+    const o = mount({
+      state: "previous",
+      about: [
+        { id: "period", label: "Period", value: "December" },
+        { id: "filter", label: "Filter", value: "Client is Master" },
+      ],
+    })
     expect(o.c.querySelector("dl")!.textContent).toBe(
       "PeriodDecemberFilterClient is Master"
     )

@@ -60,12 +60,21 @@ const NUMBER = { type: "Numeric" } as const
 
 /** Реквізит регістра, з якого поле чи показник бере тип. */
 function attributeOf(
-  { report, catalog }: SheetContext,
+  { report, catalog }: Pick<SheetContext, "report" | "catalog">,
   source: string,
   is: (column: CatalogEntryAttribute) => boolean
 ): CatalogEntryAttribute | undefined {
   const register = report.sources.find(({ id }) => id === source)?.register
   return catalog.registerById.get(register ?? "")?.movements?.columns.find(is)
+}
+
+/** The type of a declared field: the attribute of the first source it is in. */
+export function fieldAttribute(
+  of: Pick<SheetContext, "report" | "catalog">,
+  { from }: CatalogEntryReport["fields"][number]
+): CatalogEntryAttribute | undefined {
+  const { source, attribute } = from[0]!
+  return attributeOf(of, source, ({ name }) => name === attribute)
 }
 
 const same = (a: Path, b: Path) => JSON.stringify(a) === JSON.stringify(b)
@@ -172,14 +181,7 @@ export function sheetPart(
   const total = resolveText("result.total", options)
   const isTable = (settings.cols?.length ?? 0) > 0
   const attributes = new Map(
-    report.fields.map(({ id, from }) => [
-      id,
-      attributeOf(
-        context,
-        from[0]!.source,
-        ({ name }) => name === from[0]!.attribute
-      ),
-    ])
+    report.fields.map((field) => [field.id, fieldAttribute(context, field)])
   )
   const fieldTitle = ({ field }: { readonly field: string }) => {
     const found = report.fields.find(({ id }) => id === field)
