@@ -169,16 +169,12 @@ describe("a promotion into a catalog with folders", () => {
         `insert into app.members (id, name, sort) values
            ('${GROUP}', 'group', 'g'), ('${ITEM}', 'item', 'i')`
       )
-      const {
-        isGroup: _group,
-        parentRef: _parent,
-        ...columns
-      } = mapping.columns
+      const { id, name, inactive } = mapping.columns
       const r = await call(
         "promote",
         promoteInput.parse({
           ...mapping,
-          columns: { ...columns, sort: { to: "retire" } },
+          columns: { id, name, inactive, sort: { to: "retire" } },
           fill: [
             ...mapping.fill,
             {
