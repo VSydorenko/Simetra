@@ -31,14 +31,20 @@ function mounted(
   source: CalendarSource | undefined,
   type: "Date" | "DateTime" = "Date",
   saved: string | null = null,
-  onKeyDown?: (event: { key: string }) => void
+  onKeyDown?: (event: { key: string }) => void,
+  over: Partial<Parameters<typeof catalogEntryAttribute>[0]> = {}
 ) {
   seen.length = 0
   const given: [unknown, CommandError?][] = []
   function Host() {
     const [value, setValue] = useState<unknown>(saved)
     return createElement(FieldEditor, {
-      attribute: catalogEntryAttribute({ name: "at", column: "at", type }),
+      attribute: catalogEntryAttribute({
+        name: "at",
+        column: "at",
+        type,
+        ...over,
+      }),
       value,
       onChange: (...answer: [unknown, CommandError?]) => {
         given.push(answer)
@@ -212,20 +218,85 @@ describe("вибір дня в полі з часом", () => {
     expect(o.given.at(-1)).toEqual(["2026-12-25T12:30:07.120456Z"])
   })
 
-  it("час, набраний без дня, не губиться й чекає дня", async () => {
+  const press = (element: HTMLElement) =>
+    act(async () => void fireEvent.click(element))
+  const AUTOTIME = { autotime: true, required: false } as const
+
+  it.each([
+    ["DateTime", {}],
+    ["дата з autotime", AUTOTIME],
+  ])(
+    "%s: час без дня тримає поле, вікно бачить його знову, день доповнює",
+    async (_, over) => {
+      const o = mounted(
+        () => Promise.resolve(loaded),
+        "DateTime",
+        null,
+        undefined,
+        over
+      )
+      await o.press()
+      await enter("0915")
+      expect(o.given.at(-1)![1]).toMatchObject({ reason: "date-unfinished" })
+      await press(done())
+      await o.press()
+      expect(o.input.value).toBe("0915")
+      expect(clock()!.value).toBe("0915")
+      await o.pick()
+      expect(o.given.at(-1)).toEqual(["2027-01-05T07:15:00Z"])
+      // День без часу не пішов жодного разу: час людина вже набрала.
+      expect(o.given.map(([value]) => value)).not.toContain("2027-01-05")
+    }
+  )
+
+  it("час без дня змінюють у вікні, відкритому знову", async () => {
     const o = mounted(() => Promise.resolve(loaded), "DateTime")
     await o.press()
     await enter("9:15")
-    expect(o.given).toEqual([])
+    await press(done())
+    await o.press()
+    expect(clock()!.value).toBe("9:15")
+    await enter("10:20")
+    await press(done())
+    expect(o.input.value).toBe("10:20")
+    await o.press()
+    expect(clock()!.value).toBe("10:20")
+  })
+
+  it("час поруч із днем, якого немає, не губиться", async () => {
+    const o = mounted(
+      () => Promise.resolve(loaded),
+      "DateTime",
+      null,
+      undefined,
+      AUTOTIME
+    )
+    o.type("31.02.2026")
+    await o.press()
+    await enter("10:20")
+    await press(done())
+    expect(o.input.value).toBe("31.02.2026 10:20")
+    expect(o.given.at(-1)![1]).toMatchObject({ reason: "date-nonexistent" })
+    await o.press()
+    expect(clock()!.value).toBe("10:20")
     await o.pick()
-    expect(o.given).toEqual([["2027-01-05T07:15:00Z"]])
-    cleanup()
-    const alone = mounted(() => Promise.resolve(loaded), "DateTime")
-    await alone.press()
-    await enter("9:15")
-    await act(async () => void fireEvent.click(done()))
-    expect(alone.input.value).toBe("9:15")
-    expect(alone.given.at(-1)![1]).toMatchObject({ reason: "date-unfinished" })
+    expect(o.given.at(-1)).toEqual(["2027-01-05T08:20:00Z"])
+  })
+
+  it("кожна цифра часу без дня лишається у вікні; не час — не береться", async () => {
+    const o = mounted(() => Promise.resolve(loaded), "DateTime")
+    await o.press()
+    for (const typed of ["0", "09", "09:", "09:1", "09:15"]) {
+      await enter(typed)
+      expect(clock()!.value).toBe(typed)
+      expect(o.input.value).toBe(typed)
+    }
+    for (const no of ["09:15 ч", "9 15"]) {
+      await enter(no)
+      expect(clock()!.value).toBe("09:15")
+    }
+    await enter("")
+    expect(o.given.at(-1)).toEqual([null])
   })
 
   it("клавіші поля часу не доходять до предків, крім сполучень; Enter і Esc закривають лише вікно", async () => {

@@ -147,13 +147,8 @@ export function DateInput({
         : now
     )
   }
-  const pick = (day: string, clock?: string) => {
-    // Набраний у вікні час, коли в полі ще не було дня.
-    const next = !withTime
-      ? text(day)
-      : clock
-        ? `${dateInputText(day, options)} ${clock}`
-        : withDay(shown, day, options)
+  const pick = (day: string) => {
+    const next = withTime ? withDay(shown, day, options) : text(day)
     // Часу за людину не ставимо: лишається його дописати.
     const isShort =
       withTime === true &&
@@ -212,11 +207,7 @@ export function DateInput({
                     const next = withClock(shown, clock, options)
                     if (next !== undefined) give(next)
                   },
-                  onClose: (clock) => {
-                    // Час без дня не губиться: поле скаже, чого бракує.
-                    if (shown === "" && clock !== "") give(clock)
-                    settle()
-                  },
+                  onClose: settle,
                 },
           onPick: pick,
           children: control,

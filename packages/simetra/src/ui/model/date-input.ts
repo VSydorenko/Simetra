@@ -110,6 +110,17 @@ export function dateInputText(
   return clock === undefined ? date : `${date} ${clock}`
 }
 
+// Один відрізок цифр чи з двокрапкою — час без дня: повна дата довша.
+const CLOCK_ALONE = /^(?:\d{1,6}|\d{1,2}:[\d:.,]*)$/
+
+/** Набране як день, час і зайве; відсутнє — порожнє. */
+function dayAndClock(text: string): [string, string, ...string[]] {
+  const [date = "", clock, ...rest] = partsOf(text) as string[]
+  return clock === undefined && CLOCK_ALONE.test(date)
+    ? ["", date]
+    : [date, clock ?? "", ...rest]
+}
+
 /** The day `YYYY-MM-DD` a typed text starts with, for a calendar; `undefined` — none. */
 export function dayOfInput(
   text: string,
@@ -128,31 +139,36 @@ export function withDay(
   day: string,
   options: Pick<TextOptions, "locale">
 ): string {
-  const [, clock = "", ...rest] = partsOf(text)
+  const [, clock, ...rest] = dayAndClock(text)
   const date = dateInputText(day, options)
   return [date, clock.replace(SOLID_CLOCK, withColons), ...rest]
     .join(" ")
     .trimEnd()
 }
 
-/** The clock a typed text holds; empty — none. */
+/** The clock a typed text holds, also one without a day; empty — none. */
 export function clockOfInput(text: string): string {
-  const [date = "", clock] = partsOf(text)
-  // Набраний без дня час лишається часом.
-  return clock ?? (date.includes(":") ? date : "")
+  return dayAndClock(text)[1]
 }
 
 /**
- * The typed text with another clock: the day stays. `undefined` — the text has
- * no day yet to put it beside.
+ * The typed text with another clock: what stands for the day stays as it was
+ * typed, a readable day in the form of the language. `undefined` — the text
+ * would not give this clock back, so it is no clock.
  */
 export function withClock(
   text: string,
   clock: string,
   options: Pick<TextOptions, "locale">
 ): string | undefined {
-  const day = dayOfInput(text, options)
-  return day === undefined
-    ? undefined
-    : `${dateInputText(day, options)} ${clock}`.trimEnd()
+  const [date, , ...rest] = dayAndClock(text)
+  const day = dayOfInput(date, options)
+  const next = [
+    day === undefined ? date : dateInputText(day, options),
+    clock,
+    ...rest,
+  ]
+    .filter((part) => part !== "")
+    .join(" ")
+  return clock === "" || clockOfInput(next) === clock ? next : undefined
 }

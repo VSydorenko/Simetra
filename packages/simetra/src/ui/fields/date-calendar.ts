@@ -32,15 +32,14 @@ export interface DateCalendarProps {
    */
   time?:
     | {
-        /** The clock of the typed text. */
+        /** The clock of the typed text: the input of the popup shows it. */
         readonly value: string
         onChange(this: void, clock: string): void
-        /** The popup closes; `clock` — what stands in it. */
-        onClose(this: void, clock: string): void
+        /** The popup closes. */
+        onClose(this: void): void
       }
     | undefined
-  /** `clock` — what stands in the time input; only with `time`. */
-  onPick(this: void, day: string, clock?: string): void
+  onPick(this: void, day: string): void
   /** The input itself: the button stands in it. */
   children: ReactNode
 }
@@ -61,7 +60,6 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
   const [state, setState] = useState<"closed" | "loading" | "failed" | "open">(
     "closed"
   )
-  const [clock, setClock] = useState("")
   /** Останній натиск, який ще чекає свого календаря. */
   const wanted = useRef<object>(undefined)
   const cancel = () => {
@@ -72,13 +70,12 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
   const button = useRef<HTMLButtonElement>(null)
   const close = () => {
     setState("closed")
-    time?.onClose(clock)
+    time?.onClose()
   }
   const open = () => {
     if (state === "loading" || disabled) return
     // Другий натиск кнопки закриває те, що відкрив перший.
     if (state === "open") return close()
-    setClock(time?.value ?? "")
     if (module !== undefined) return setState("open")
     const press = {}
     wanted.current = press
@@ -187,8 +184,7 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
               previous: message("calendar.previous"),
               next: message("calendar.next"),
               onPick: (day) => {
-                if (time !== undefined) return onPick(day, clock)
-                setState("closed")
+                if (time === undefined) setState("closed")
                 onPick(day)
               },
             }),
@@ -212,11 +208,9 @@ export function DateCalendar(props: DateCalendarProps): ReactElement {
                     autoComplete: "off",
                     "aria-label": message("calendar.time"),
                     placeholder: message("value.clockHint"),
-                    value: clock,
-                    onChange: ({ target }) => {
-                      setClock(target.value)
-                      time.onChange(target.value)
-                    },
+                    // Власної копії немає: час тримає поле.
+                    value: time.value,
+                    onChange: ({ target }) => time.onChange(target.value),
                     onKeyDown: (event) => {
                       if (event.key !== "Enter") return
                       event.preventDefault()
