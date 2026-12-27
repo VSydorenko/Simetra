@@ -1512,16 +1512,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Подію оголошують не більше разу: хук у модулі один. Лишіть один запис і об'єднайте списки whenChanged.",
     },
   },
-  "events.not-supported": {
-    en: (p) => `${p.kind} "${p.object}" has no event "${p.event}"`,
-    uk: (p) => `У ${p.kind} "${p.object}" немає події "${p.event}"`,
-    hint: {
-      en: (p) =>
-        `Only these kinds have object events: ${p.supported}. Remove the entry from events.`,
-      uk: (p) =>
-        `Події об'єкта мають лише види: ${p.supported}. Приберіть запис з events.`,
-    },
-  },
   "events.when-changed": {
     en: (p) =>
       `whenChanged of ${p.kind} "${p.object}" names "${p.path}", which a person does not change`,

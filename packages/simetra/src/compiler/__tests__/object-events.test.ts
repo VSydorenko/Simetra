@@ -7,6 +7,7 @@ import {
   type ElementTarget,
 } from "simetra/compiler"
 import {
+  KIND_REGISTRY,
   judgeCatalogCompatibility,
   type ClientCatalog,
   type RuntimeCatalog,
@@ -41,7 +42,6 @@ const DOC_MODULE = "documents/Order/Order.module.ts"
 const PARTY = "catalogs/Party/Party.meta.json"
 const PARTY_MODULE = "catalogs/Party/Party.module.ts"
 const RATE = "information-registers/Rate/Rate.meta.json"
-const RATE_MODULE = "information-registers/Rate/Rate.module.ts"
 
 const filling = (whenChanged?: string[]) => ({
   event: "filling",
@@ -95,7 +95,7 @@ describe("events diagnostics", () => {
     ])
   })
 
-  it("вид без подій — events.not-supported", async () => {
+  it("вид без хуків не приймає ключа events", async () => {
     expect(
       await errorsOf({
         [RATE]: {
@@ -108,9 +108,17 @@ describe("events diagnostics", () => {
           resources: [attribute("value", { type: "Integer" })],
           events: [filling()],
         },
-        [RATE_MODULE]: "",
       })
-    ).toEqual([`events.not-supported ${RATE} /events/0/event`])
+    ).toEqual([`file.unknown-key ${RATE} /events`])
+  })
+
+  it("поле events є в схемі лише видів з фактом реєстру", () => {
+    for (const [kind, def] of Object.entries(KIND_REGISTRY)) {
+      const { shape } = def.schema as unknown as {
+        shape: Record<string, unknown>
+      }
+      expect("events" in shape, kind).toBe(def.events !== undefined)
+    }
   })
 
   it("реквізит шапки, date, number і реквізит ТЧ — чисто", async () => {

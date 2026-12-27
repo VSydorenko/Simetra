@@ -17,8 +17,7 @@ import type { FilesStageResult, ParsedObject } from "./stages/files"
 import { mainTableIn } from "./stages/model"
 
 /**
- * Оголошення `events` (спека життєвого циклу §5.5): подію дозволяє вид,
- * оголошують її раз, поруч лежить модуль, а `whenChanged` називає лише те, що
+ * Оголошення `events` (спека життєвого циклу §5.5): подію оголошують раз, поруч лежить модуль, а `whenChanged` називає лише те, що
  * людина пише в картці.
  */
 export function checkObjectEvents(
@@ -31,7 +30,6 @@ export function checkObjectEvents(
   return objects.flatMap((object) => {
     const events = (object.data as { events?: ObjectEvent[] }).events ?? []
     if (events.length === 0) return []
-    const kind = KIND_REGISTRY[object.kind]
     const params = { kind: object.kind, object: object.name }
     const found: Diagnostic[] = []
     if (!modules.has(object.file)) {
@@ -46,19 +44,6 @@ export function checkObjectEvents(
     let writable: ReadonlySet<string> | undefined
     events.forEach(({ event, whenChanged }, index) => {
       const pointer = `/events/${index}`
-      if (kind.events?.includes(event) !== true) {
-        found.push(
-          diagnostic("events.not-supported", object.file, `${pointer}/event`, {
-            ...params,
-            event,
-            supported: Object.values(KIND_REGISTRY)
-              .filter((def) => (def.events?.length ?? 0) > 0)
-              .map((def) => def.kind)
-              .join(", "),
-          })
-        )
-        return
-      }
       if (seen.has(event)) {
         found.push(
           diagnostic("events.duplicate", object.file, `${pointer}/event`, {

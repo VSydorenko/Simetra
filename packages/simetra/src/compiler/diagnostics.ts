@@ -297,7 +297,6 @@ export const COMPILER_RULES = [
   "saveMode.reopen-autosave",
   "events.module-missing",
   "events.duplicate",
-  "events.not-supported",
   "events.when-changed",
   "events.when-changed-autosave",
   "catalog.owner-kind",
