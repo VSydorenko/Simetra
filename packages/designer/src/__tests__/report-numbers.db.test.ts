@@ -284,6 +284,7 @@ describe("the numbers of every level", () => {
       where: { attribute: field("region"), op: "eq", value: r2 },
     })
     expect(rows.find((row) => row.level === 1)).toEqual({
+      block: 0,
       level: 1,
       key: [
         {
@@ -820,7 +821,7 @@ describe("the bound of rows", () => {
     expect(value.parts[0]!.rows).toEqual(rows)
     expect(value.applied.readHash).toBe(applied.readHash)
     expect(rows.filter((row) => row.level === 0)).toEqual([
-      { level: 0, key: [], cells: [{ value: "9999.00" }] },
+      { block: 0, level: 0, key: [], cells: [{ value: "9999.00" }] },
     ])
     await moveBatches(env.owner, org, 10_000, 1)
     expect(await answer()).toMatchObject({

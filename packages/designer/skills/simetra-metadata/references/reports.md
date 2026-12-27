@@ -1,7 +1,7 @@
 # Reports: `Report`
 
 Contents: when to declare one; the file; fields and measures; formulas;
-variants; scope and rights; the request and the answer; refusals.
+variants; the look of a variant; scope and rights; the request and the answer; refusals.
 
 A report declares how to total an accumulation register: fields to group and
 filter by, measures, and ready settings. The platform counts the numbers under
@@ -36,7 +36,7 @@ SQL, view or totals in application code for it.
       "name": "main",
       "title": { "en": "By warehouse" },
       "period": { "named": "thisMonth" },
-      "rows": [{ "groups": [{ "field": "warehouse" }, { "field": "product" }] }],
+      "parts": [{ "rows": [{ "groups": [{ "field": "warehouse" }, { "field": "product" }] }] }],
       "measures": ["opening", "closing", "growth"],
       "order": [{ "by": "closing", "direction": "desc" }]
     }
@@ -64,7 +64,8 @@ SQL, view or totals in application code for it.
   has `turnover` (`report.measure-value`).
 - `onlyBy` names the fields without which the measure has no sense: kilograms
   of one product and pieces of another do not add up. A total without such a
-  field answers `notApplicable`. A computed measure inherits it.
+  field answers `notApplicable`, unless the filters hold the field to one value
+  (`eq`, `isNull` or `in` with one value, joined by "and"). A computed measure inherits it.
 
 ## Formulas
 
@@ -91,17 +92,52 @@ SQL, view or totals in application code for it.
   `to` — dates in the time zone of the project, both included, `null` is an open
   bound. A request with
   year `0000` is refused.
-- `rows`: exactly one block; `"groups": []` gives the grand total only.
+- `parts`: the tables of the report, one under another. A part has blocks of
+  rows: `[{ "rows": [{ "groups": [{ "field": "warehouse" }] }] }]`;
+  `"groups": []` gives the grand total only. Its own `measures` replace those of
+  the variant.
+- **Not formed yet**, refused as `report.unsupported`: a second part, a second
+  block of rows, columns (`cols`), and the standard fields `period` and
+  `recorder`. Every report has these two without declaring them, so no field or
+  measure may take their names (`report.name-reserved`). A group by `period`
+  has a `step`: `day`, `month`, `quarter` or `year` (`report.period-step`).
 - `filters`: `[{ "where": <condition> }]`, the condition tree of a read where
   `attribute` is a field of the report; several are joined by "and". A field
   that is not grouped still filters. An unknown operator is
-  `condition.operator-unknown`.
+  `condition.operator-unknown`. A filter does not name `period`: narrow the
+  `period` of the variant (`report.filter-period`).
 - `order`: by a field or a measure, shown or not. A field that is not grouped
   has no effect. The default is by the fields, ascending.
 - A measure, a grouped field and an `order` member do not repeat
-  (`report.duplicate`). At most 4 groups, 4 order members, 16 measures and,
+  (`report.duplicate`). At most 4 parts, 4 blocks of rows and 4 of columns in a
+  part, 4 groups in a block of rows together with a block of columns, 4 order members, 16 measures and,
   separately, 16 different aggregates with the components of formulas
   (`report.limits`).
+
+## The look of a variant
+
+Only the screen reads it: it does not change numbers, and requests and agents do
+not get it.
+
+```json
+{
+  "screen": ["warehouse"],
+  "view": { "palette": "green", "layout": "columns", "total": "top" },
+  "format": [{ "when": { "attribute": "growth", "op": "lt", "value": "0" }, "style": "red" }]
+}
+```
+
+- `screen`: fields whose filters stand among the quick settings, in this order;
+  the period is always there. A field starts from the filter of the variant with
+  one condition on it, otherwise empty; two such filters are `report.duplicate`.
+- `view`: `palette` of the levels — `blue` (default), `mixed`, `green`, `warm`,
+  `none`; `layout` of the groups of rows — `steps` (default) in one column, or
+  `columns`; `total` — `bottom` (default) or `top`.
+- `format`: one condition on a measure or a field, and a `style`: `red` and
+  `green` colour the cell, `highlight` the row. A value of a measure is decimal
+  text. The last rule that holds wins.
+- `quickSettings` of the report, beside `variants`: `panel` (default) at the side,
+  or `strip` above the sheet.
 
 ## Scope and rights
 
@@ -118,12 +154,15 @@ SQL, view or totals in application code for it.
 - `use` gives no data. The same person also needs `read` of the register; rows
   are cut by its rights, and names of the targets by the rights of the targets.
   `grantAll` and `fullAccess` include `use`; `everyUser` cannot have it.
+- The level of the role decides too: only roles of its scope kind open a scoped
+  report, a global role does not, not even with `fullAccess`. An explicit grant
+  there is `rights.grant-level`; `fullAccess` gives no warning.
 - A scoped report covers the tenants where the person has both `use` and
   `read`; a filter by another tenant is refused.
 
 ## The request and the answer
 
-`settings` is a variant without its name and titles, where every reference is
+`settings` is a variant without its name, titles and look, where every reference is
 the `id` of a field or a measure, and `variant` is the `id` of the variant it
 started from (required):
 
@@ -131,7 +170,7 @@ started from (required):
 {
   "variant": "<variant id>",
   "period": { "from": "2026-01-01", "to": null },
-  "rows": [{ "groups": [{ "field": "<field id>" }] }],
+  "parts": [{ "rows": [{ "groups": [{ "field": "<field id>" }] }] }],
   "measures": ["<measure id>"],
   "filters": [{ "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }],
   "order": [{ "by": "<measure id>", "direction": "desc" }]
@@ -148,7 +187,8 @@ started from (required):
   `{ "report": { "kind": "Report", "name": "StockFlow" } }`: it lists the ids and
   the ready `settings` of every variant. Then the tool `report` with
   `{ "report": { "kind": "Report", "name": "StockFlow" }, "settings": { … } }`.
-- `rows` is a tree laid flat: the grand total first, a parent before its
+- `parts` go as in the settings, each with `columns` and `rows`; `block` is the
+  number of the block in the part. `rows` is a tree laid flat: the grand total first, a parent before its
   children. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
   do not add or round it.
 - A key is a list of `{ "field": "<field id>", "value": … }`. The value is one of:
@@ -161,7 +201,8 @@ started from (required):
   is not given; its numbers and the totals are right, and every hidden row stays
   a row of its own.
 - `missing` instead of a value: `undefined` — division by zero;
-  `notApplicable` — a level outside `onlyBy`. Zero is always a real number.
+  `notApplicable` — a level outside `onlyBy`: group by its fields, or filter
+  each of them to one value. Zero is always a real number.
 - `applied` holds the settings, the resolved period, the covered tenants and the
   time the numbers were formed. `scopes: []` means the source was not narrowed
   by tenant, not that there were none.
@@ -173,6 +214,7 @@ started from (required):
 | `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
 | `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
+| `command.invalid`, `report-unsupported` | the report does not form what `path` names yet: remove it |
 | `command.invalid`, `too-many-groups` | over 10 000 rows with the totals: shorten the period, filter, remove a group |
 | `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
 | `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
