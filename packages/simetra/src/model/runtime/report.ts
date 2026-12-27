@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { parseStandardElementId } from "../schemas/element-id"
 import { metadataRefSchema } from "../schemas/metadata-ref"
+import { LIMIT_REASONS } from "./errors"
 import { periodSelectionSchema } from "./period-selection"
 import {
   FILTER_DEPTH_MAX,
@@ -31,7 +32,10 @@ export const REPORT_PARTS_MAX = 4
 export const REPORT_BLOCKS_MAX = 4
 
 /** What a group by `period` may be cut into. */
+// Від найдрібнішого: порядок читає `finestPeriodStep`.
 export const REPORT_PERIOD_STEPS = ["day", "month", "quarter", "year"] as const
+
+export type ReportPeriodStep = (typeof REPORT_PERIOD_STEPS)[number]
 
 /**
  * Fields every report has without declaring them: the register gives them, not
@@ -87,15 +91,20 @@ function refineLimit(
   }
 }
 
+interface FoundLeaf {
+  path: Path
+  leaf: Record<string, unknown>
+}
+
 /**
- * Місця сирого дерева умови, на які `bad` називає член листа; `tree` уже в
- * межах глибини й вузлів, а форму його ще не перевірено.
+ * Листи сирого дерева умови, на які `bad` називає член, зі шляхом до нього;
+ * `tree` уже в межах глибини й вузлів, а форму його ще не перевірено.
  */
 function badLeaves(
   tree: unknown,
   at: Path,
   bad: (leaf: Record<string, unknown>) => string | undefined
-): Path[] {
+): FoundLeaf[] {
   if (typeof tree !== "object" || tree === null) return []
   const node = tree as Record<string, unknown>
   const nested = (["and", "or"] as const).flatMap((key) => {
@@ -106,7 +115,7 @@ function badLeaves(
   })
   if ("not" in node) nested.push(...badLeaves(node.not, [...at, "not"], bad))
   const member = bad(node)
-  if (member !== undefined) nested.push([...at, member])
+  if (member !== undefined) nested.push({ path: [...at, member], leaf: node })
   return nested
 }
 
@@ -201,8 +210,9 @@ interface Group {
   step?: string
 }
 
-/** Ключ групи: «рік → місяць» — різні групи одного поля. */
-const groupKey = ({ field, step }: Group) => JSON.stringify([field, step])
+/** The key of a group: "year, then month" are different groups of one field. */
+export const reportGroupKey = ({ field, step }: Group): string =>
+  JSON.stringify([field, step])
 
 /**
  * Групи частини. Блоки — сусіди: у групування разом ідуть лише блок рядків і
@@ -248,7 +258,7 @@ function refineGroups(
             : "only a group by period has a step"
         )
       })
-      const keys = groups.map(groupKey)
+      const keys = groups.map(reportGroupKey)
       keys.forEach((key, g) => {
         if (keys.indexOf(key) === g) return
         const name = groups[g]!.field
@@ -389,7 +399,11 @@ export function reportBodyShape(naming: ReportNaming) {
         // Суворий union листа на невідомому операторі дає «Invalid input» на
         // корені `where`; відмова тут називає сам лист.
         trees.forEach((tree, i) => {
-          for (const path of badLeaves(tree, [i, "where"], unknownOperator)) {
+          for (const { path } of badLeaves(
+            tree,
+            [i, "where"],
+            unknownOperator
+          )) {
             ctx.addIssue({
               code: "custom",
               path,
@@ -398,7 +412,7 @@ export function reportBodyShape(naming: ReportNaming) {
             })
           }
           // Період звіту один: відбір за ним для залишку був би відсівом рухів.
-          for (const path of badLeaves(tree, [i, "where"], (leaf) =>
+          for (const { path } of badLeaves(tree, [i, "where"], (leaf) =>
             typeof leaf.attribute === "string" &&
             naming.standardOf(leaf.attribute) === "period"
               ? "attribute"
@@ -512,11 +526,53 @@ interface ReportBody {
   parts: {
     rows: { groups: Group[] }[]
     cols?: { groups: Group[] }[] | undefined
+    measures?: string[] | undefined
   }[]
   filters?: { where: unknown }[] | undefined
   order?: { by: string }[] | undefined
   screen?: string[] | undefined
   format?: { when: { attribute: string } }[] | undefined
+}
+
+/** A place of the settings that names a standard field. */
+export interface ReportStandardPlace {
+  path: Path
+  /** How the settings name the field: by name in a file, by `id` elsewhere. */
+  ref: string
+  standard: ReportStandardField
+}
+
+/** Every place of valid settings that names `period` or `recorder`. */
+export function reportStandardPlaces(
+  body: ReportBody,
+  standardOf: ReportNaming["standardOf"]
+): ReportStandardPlace[] {
+  const found: ReportStandardPlace[] = []
+  const field = (ref: string, path: Path) => {
+    const standard = standardOf(ref)
+    if (standard !== undefined) found.push({ path, ref, standard })
+  }
+  body.parts.forEach((part, p) => {
+    for (const side of ["rows", "cols"] as const) {
+      part[side]?.forEach(({ groups }, b) =>
+        groups.forEach((group, g) =>
+          field(group.field, ["parts", p, side, b, "groups", g, "field"])
+        )
+      )
+    }
+  })
+  body.filters?.forEach(({ where }, i) => {
+    const named = badLeaves(where, ["filters", i, "where"], (leaf) =>
+      typeof leaf.attribute === "string" ? "attribute" : undefined
+    )
+    for (const { path, leaf } of named) field(leaf.attribute as string, path)
+  })
+  body.order?.forEach(({ by }, i) => field(by, ["order", i, "by"]))
+  body.screen?.forEach((ref, i) => field(ref, ["screen", i]))
+  body.format?.forEach(({ when }, i) =>
+    field(when.attribute, ["format", i, "when", "attribute"])
+  )
+  return found
 }
 
 /**
@@ -531,37 +587,157 @@ export function unsupportedReportSettings(
   const found: { path: Path; feature: ReportUnsupported }[] = []
   const add = (feature: ReportUnsupported, path: Path) =>
     found.push({ feature, path })
-  const field = (ref: string, path: Path) => {
-    const standard = standardOf(ref)
-    if (standard !== undefined) add(standard, path)
-  }
   if (body.parts.length > 1) add("parts", ["parts", 1])
   body.parts.forEach(({ rows, cols }, p) => {
     if (cols !== undefined) add("cols", ["parts", p, "cols"])
     if (rows.length > 1) add("blocks", ["parts", p, "rows", 1])
-    rows.forEach(({ groups }, r) =>
-      groups.forEach((group, g) =>
-        field(group.field, ["parts", p, "rows", r, "groups", g, "field"])
-      )
-    )
   })
-  body.filters?.forEach(({ where }, i) => {
-    for (const path of badLeaves(where, ["filters", i, "where"], (leaf) =>
-      typeof leaf.attribute === "string" &&
-      standardOf(leaf.attribute) !== undefined
-        ? "attribute"
-        : undefined
-    )) {
-      add("recorder", path)
-    }
-  })
-  body.order?.forEach(({ by }, i) => field(by, ["order", i, "by"]))
-  body.screen?.forEach((ref, i) => field(ref, ["screen", i]))
-  body.format?.forEach(({ when }, i) =>
-    field(when.attribute, ["format", i, "when", "attribute"])
-  )
+  for (const { standard, path } of reportStandardPlaces(body, standardOf)) {
+    add(standard, path)
+  }
   return found
 }
+
+/** What the measures of a report are computed from, in the same naming. */
+export interface ReportMeasureFacts {
+  /** Measures the formula names; none for an aggregate and for a field. */
+  componentsOf: (ref: string) => readonly string[]
+  /** `value` of an aggregate; `undefined` for anything else. */
+  valueOf: (ref: string) => string | undefined
+}
+
+/**
+ * Whether any of the measures, or a component of one, is a balance: `opening`
+ * or `closing`.
+ */
+export function reportNeedsBalance(
+  refs: readonly string[],
+  { componentsOf, valueOf }: ReportMeasureFacts
+): boolean {
+  return [...measureClosure(refs, componentsOf)].some((ref) => {
+    const value = valueOf(ref)
+    return value === "opening" || value === "closing"
+  })
+}
+
+/** A document as a filter names it: `type` is `<kind>.<name>`. */
+export interface ReportDocument {
+  type: string
+  id: string
+}
+
+/** What the filters of a report say about its document. */
+export interface ReportDocumentFilter {
+  /** The one document that every condition on `recorder` holds; its `id` in lower case. */
+  document?: ReportDocument
+  /** The filters without the conditions on `document`; without it — all of them. */
+  rest: Filter[]
+  /** Paths of the conditions on `recorder` that do not hold one document. */
+  loose: Path[]
+}
+
+// Хибне значення не документ і не відмова: його судить тип поля.
+function documentOf(value: unknown): ReportDocument | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const { type, id } = value as Record<string, unknown>
+  return typeof type === "string" && typeof id === "string"
+    ? { type, id: id.toLowerCase() }
+    : undefined
+}
+
+/**
+ * Splits the filters into the one document they hold and the rest. Only `eq`
+ * joined by "and" holds a document, several of the same one among them.
+ */
+export function reportDocumentFilter(
+  filters: readonly { where: unknown }[] | undefined,
+  standardOf: ReportNaming["standardOf"]
+): ReportDocumentFilter {
+  const loose: Path[] = []
+  let document: ReportDocument | undefined
+  const isRecorder = (leaf: Record<string, unknown>) =>
+    typeof leaf.attribute === "string" &&
+    standardOf(leaf.attribute) === "recorder"
+      ? "attribute"
+      : undefined
+  /** Вузол без умов на документ; порожнього `and` форма дерева не має. */
+  const without = (node: Filter, at: Path): Filter | undefined => {
+    if ("and" in node) {
+      const and = node.and.flatMap(
+        (child, i) => without(child, [...at, "and", i]) ?? []
+      )
+      return and.length === 0 ? undefined : { and }
+    }
+    if ("or" in node || "not" in node) {
+      loose.push(...badLeaves(node, at, isRecorder).map(({ path }) => path))
+      return node
+    }
+    if (standardOf(node.attribute) !== "recorder") return node
+    const own = node.op === "eq" ? documentOf(node.value) : undefined
+    if (node.op === "eq" && own === undefined) return node
+    if (
+      own === undefined ||
+      (document !== undefined &&
+        (document.type !== own.type || document.id !== own.id))
+    ) {
+      loose.push([...at, "attribute"])
+      return node
+    }
+    document = own
+    return undefined
+  }
+  const trees = (filters ?? []).map(({ where }) => where as Filter)
+  const rest = trees.flatMap(
+    (tree, i) => without(tree, ["filters", i, "where"]) ?? []
+  )
+  return document === undefined || loose.length > 0
+    ? { rest: trees, loose }
+    : { document, rest, loose }
+}
+
+/** Why the settings of a valid form cannot name `recorder` so. */
+export type ReportRecorderRefusal =
+  | typeof LIMIT_REASONS.reportRecorderUnavailable
+  | typeof LIMIT_REASONS.reportRecorderBalance
+
+/**
+ * Members of valid settings that ask of `recorder` what the report cannot
+ * answer, each with its path. The compiler and the request refuse by this one
+ * list.
+ */
+export function refusedReportSettings(
+  body: ReportBody & { measures: string[] },
+  standardOf: ReportNaming["standardOf"],
+  recorderAvailable: boolean,
+  measures: ReportMeasureFacts
+): { path: Path; refusal: ReportRecorderRefusal }[] {
+  if (!recorderAvailable) {
+    return reportStandardPlaces(body, standardOf)
+      .filter(({ standard }) => standard === "recorder")
+      .map(({ path }) => ({
+        path,
+        refusal: LIMIT_REASONS.reportRecorderUnavailable,
+      }))
+  }
+  const ordered = (body.order ?? []).map(({ by }) => by)
+  const balance = body.parts.some((part) =>
+    reportNeedsBalance(
+      [...(part.measures ?? body.measures), ...ordered],
+      measures
+    )
+  )
+  if (!balance) return []
+  return reportDocumentFilter(body.filters, standardOf).loose.map((path) => ({
+    path,
+    refusal: LIMIT_REASONS.reportRecorderBalance,
+  }))
+}
+
+/** The finest step of the groups by `period`; `undefined` — none of them. */
+export const finestPeriodStep = (
+  groups: readonly { step?: ReportPeriodStep | undefined }[]
+): ReportPeriodStep | undefined =>
+  REPORT_PERIOD_STEPS.find((step) => groups.some((g) => g.step === step))
 
 /**
  * Fields that the filters hold to one value: `eq`, `isNull` and `in` with one

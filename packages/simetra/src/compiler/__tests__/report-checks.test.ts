@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   compile,
   deleteElement,
@@ -6,10 +6,30 @@ import {
   type ElementTarget,
 } from "simetra/compiler"
 import { SUM_MAX } from "simetra/model"
-import { reportFieldKey } from "../reports/checks"
+import { reportDiagnostics, reportFieldKey } from "../reports/checks"
 import { buildRuntimeCatalog, registerDescriptions } from "../runtime-catalog"
+import { kitchenSink } from "./fixtures/kitchen-sink"
 import { REPORT_FILE, stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
+
+// `period` і `recorder` рушій ще не бере, і `report.unsupported` закрив би
+// собою решту їхніх перевірок: тут його рядки знімаються вибірково.
+const engine = vi.hoisted(() => ({ time: false }))
+vi.mock("simetra/model", async (original) => {
+  const model = await original<typeof import("simetra/model")>()
+  return {
+    ...model,
+    unsupportedReportSettings: (
+      ...args: Parameters<typeof model.unsupportedReportSettings>
+    ) =>
+      model
+        .unsupportedReportSettings(...args)
+        .filter(
+          ({ feature }) =>
+            !engine.time || (feature !== "period" && feature !== "recorder")
+        ),
+  }
+})
 
 // Перевірки оголошення звіту (спека звітів §5.1–§5.3): по випадку на код, з
 // місцем. Невідомі імена — `report-references.test.ts`, межі самої форми —
@@ -603,6 +623,89 @@ describe("the scale of a derived measure", () => {
     expect(await scale(30)).toEqual([])
     expect(await scale(31)).toEqual([
       ["report.formula-scale", "up", "scale", undefined],
+    ])
+  })
+})
+
+describe("the period and the document of a variant", () => {
+  beforeEach(() => {
+    engine.time = true
+  })
+  afterEach(() => {
+    engine.time = false
+  })
+  const document = { type: "Document.Receipt", id: uuid(1) }
+  const is = (value: unknown = document) => ({
+    attribute: "recorder",
+    op: "eq",
+    value,
+  })
+  const groups = [{ field: "period", step: "month" }, recorder]
+
+  it("passes with a balance and one document", async () => {
+    const parts = [{ rows: [{ groups }] }]
+    expect(await refusals(inVariant({ parts }))).toEqual([])
+    expect(
+      await refusals(inVariant({ parts, filters: [{ where: is() }] }))
+    ).toEqual([])
+  })
+
+  it.each<[string, object, object[]]>([
+    [
+      "a balance with a filter that holds no document",
+      { filters: [{ where: { or: [is(), is()] } }] },
+      [
+        at("report.recorder-balance", `${WHERE}/or/0/attribute`),
+        at("report.recorder-balance", `${WHERE}/or/1/attribute`),
+      ],
+    ],
+    [
+      "a formula over a balance",
+      { measures: ["growth"], order: [], filters: [{ where: { not: is() } }] },
+      [at("report.recorder-balance", `${WHERE}/not/attribute`)],
+    ],
+    [
+      "a value that is not a document",
+      { filters: [{ where: is("x") }] },
+      [at("interface.condition-value", `${WHERE}/value`)],
+    ],
+    [
+      "a rule of look with a wrong date",
+      {
+        format: [
+          { when: { attribute: "period", op: "lt", value: 1 }, style: "red" },
+        ],
+      },
+      [at("interface.condition-value", "/variants/0/format/0/when/value")],
+    ],
+  ])("%s", async (_, patch, expected) => {
+    expect(await refusals(inVariant(patch))).toEqual(expected)
+  })
+
+  it("a document outside the catalog is refused where it is named", async () => {
+    const found = kitchenSink()
+    const report = JSON.parse(found.get(REPORT_FILE)!) as {
+      variants: { parts: object[] }[]
+    }
+    report.variants[0]!.parts = [{ rows: [{ groups: [recorder] }] }]
+    found.set(REPORT_FILE, JSON.stringify(report))
+    const { model, diagnostics } = await compile(found)
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const sale = model!.objects.find((o) => o.name === "Sale")!.id
+    const without = {
+      ...model!,
+      catalogCommands: model!.catalogCommands.filter(
+        (c) => c.objectId !== sale
+      ),
+    }
+    expect(without.catalogCommands).not.toHaveLength(0)
+    expect(reportDiagnostics(without, "uk")).toEqual([
+      expect.objectContaining(
+        at(
+          "report.recorder-unavailable",
+          "/variants/0/parts/0/rows/0/groups/0/field"
+        )
+      ),
     ])
   })
 })

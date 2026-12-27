@@ -1,7 +1,9 @@
 import { z } from "zod"
+import { standardElementId } from "../schemas/element-id"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
+import type { CatalogEntryAttribute } from "./catalog"
 import {
   FILTER_OPERATORS,
   VIRTUAL_TABLE_KINDS,
@@ -10,9 +12,11 @@ import {
 import {
   REPORT_NAMING_BY_ID,
   REPORT_QUICK_SETTINGS,
+  REPORT_STANDARD_FIELDS,
   reportBodyShape,
   reportLookShape,
   type ReportSettings,
+  type ReportStandardField,
 } from "./report"
 
 // Розділ `reports` каталогу (спека звітів §5.4): розв'язане оголошення, де
@@ -195,6 +199,20 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
         description,
         /** Column of the function of the virtual table. */
         column: z.string(),
+        /**
+         * Columns that give the value when the report is cut by `period` or
+         * `recorder`. A turnover has its own column of `turnoversByPeriod`; a
+         * balance is `opening` of `balanceAndTurnovers` plus `receipt` minus
+         * `expense` of `turnoversByPeriod`.
+         */
+        time: z.union([
+          z.strictObject({ turnover: z.string() }),
+          z.strictObject({
+            opening: z.string(),
+            receipt: z.string(),
+            expense: z.string(),
+          }),
+        ]),
       }),
       z.strictObject({ ...derivedShape, description }),
     ])
@@ -211,6 +229,72 @@ export const reportRef = ({ name }: { name: string }): MetadataRef => ({
   kind: "Report",
   name,
 })
+
+interface RegisterColumns<A> {
+  id: string
+  virtualTables: readonly { kind: string; columns: readonly A[] }[]
+}
+
+const periodColumnsOf = <A>({ virtualTables }: RegisterColumns<A>) =>
+  virtualTables.find(({ kind }) => kind === "turnoversByPeriod")!.columns
+
+/**
+ * The columns of the standard fields of a report over the register: `period`
+ * and `recorder` of its `turnoversByPeriod`.
+ */
+export function reportStandardColumns<A extends CatalogEntryAttribute>(
+  register: RegisterColumns<A>
+): Record<ReportStandardField, A> {
+  // За `id`: ім'я колонки міняє стиль імен проєкту.
+  const column = (logicalName: ReportStandardField) => {
+    const id = standardElementId(register.id, { logicalName })
+    return periodColumnsOf(register).find((c) => c.id === id)!
+  }
+  return { period: column("period"), recorder: column("recorder") }
+}
+
+/**
+ * The columns that the fields of a report take, by the `id` of the field, with
+ * `period` and `recorder` among them. All of them are columns of
+ * `turnoversByPeriod` of the source register, which has every key column of
+ * the register.
+ */
+// Каталог загальний: серверний і клієнтський мають тут ту саму форму.
+export function reportFieldColumns<A extends CatalogEntryAttribute>(
+  report: Pick<CatalogEntryReport, "id" | "sources" | "fields">,
+  register: RegisterColumns<A>
+): Map<string, A> {
+  // Джерело одне до Р4б.
+  const source = report.sources[0]!.id
+  const columns = periodColumnsOf(register)
+  const found = new Map<string, A>()
+  for (const field of report.fields) {
+    const from = field.from.find((f) => f.source === source)
+    const column = columns.find(({ name }) => name === from?.attribute)
+    if (column !== undefined) found.set(field.id, column)
+  }
+  const standard = reportStandardColumns(register)
+  for (const logicalName of REPORT_STANDARD_FIELDS) {
+    found.set(
+      standardElementId(report.id, { logicalName }),
+      standard[logicalName]
+    )
+  }
+  return found
+}
+
+/**
+ * Whether a report may name `recorder`: every document kind that writes the
+ * register is an entry of the catalog. The name and the reference of a
+ * document outside it cannot be given.
+ */
+export function reportRecorderAvailable(
+  column: Pick<CatalogEntryAttribute, "pair">,
+  inCatalog: (ref: MetadataRef) => boolean
+): boolean {
+  const targets = column.pair?.targets ?? []
+  return targets.length > 0 && targets.every(({ object }) => inCatalog(object))
+}
 
 /** The full settings of a declared variant: without its name, titles and look. */
 export function reportVariantSettings({

@@ -66,6 +66,17 @@ export const LIMIT_REASONS = {
   tooManyGroups: "too-many-groups",
   /** Report settings of a valid form that the engine does not form yet. */
   reportUnsupported: "report-unsupported",
+  /**
+   * Report settings name `recorder`, and a document kind that writes the
+   * register is not in the runtime catalog. Remove `recorder`.
+   */
+  reportRecorderUnavailable: "report-recorder-unavailable",
+  /**
+   * An opening or closing balance together with a filter by `recorder` that is
+   * not `eq` of one document joined by "and" only. A balance is taken at the
+   * moment of one document: filter by one, or remove the balance.
+   */
+  reportRecorderBalance: "report-recorder-balance",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

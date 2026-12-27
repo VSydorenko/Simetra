@@ -8,7 +8,10 @@ import {
   filterCollator,
   measureClosure,
   parseExpression,
+  refusedReportSettings,
   reportCellAttribute,
+  reportStandardColumns,
+  reportRecorderAvailable,
   reportStandardFieldNamed,
   unsupportedReportSettings,
   walkExpr,
@@ -16,15 +19,18 @@ import {
   type Expr,
   type FieldDescriptor,
   type FilterCollator,
+  type MetadataRef,
   type ReferenceRole,
   type Report,
+  type ReportRecorderRefusal,
   type RuntimeRegister,
 } from "simetra/model"
 import { referencesByFile, type FileReferences } from "../canonical"
 import type { CompiledModel, CompiledScopeKind, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { conditionProblems } from "../interface/condition-checks"
-import { registerDescriptions } from "../runtime-catalog"
+import { inCatalogOf, registerDescriptions } from "../runtime-catalog"
+import { hasRightsFunctions } from "../rights/functions"
 import { reportTableOf } from "./catalog"
 
 // Перевірки оголошення звіту (спека звітів §5.1, §5.2). Межі форми бачить
@@ -175,6 +181,47 @@ function unsupportedDiagnostics(file: string, report: Report): Diagnostic[] {
         )
     )
   )
+}
+
+const RECORDER_CODES: Record<ReportRecorderRefusal, Diagnostic["code"]> = {
+  "report-recorder-unavailable": "report.recorder-unavailable",
+  "report-recorder-balance": "report.recorder-balance",
+}
+
+/**
+ * Документ там, де звіт його не дасть: та сама відмова й той самий порядок, що
+ * в запиті, — спершу те, чого рушій ще не формує.
+ */
+function recorderDiagnostics(
+  file: string,
+  report: Report,
+  components: ReadonlyMap<string, readonly string[]>,
+  available: boolean
+): Diagnostic[] {
+  const byName = new Map(report.measures.map((m) => [m.name, m]))
+  const names = new Map(report.measures.map((m) => [m.id!, m.name]))
+  return report.variants.flatMap((variant, v) => {
+    if (unsupportedReportSettings(variant, reportStandardFieldNamed).length > 0)
+      return []
+    return refusedReportSettings(variant, reportStandardFieldNamed, available, {
+      componentsOf: (name) =>
+        (components.get(byName.get(name)?.id ?? "") ?? []).map((id) =>
+          names.get(id)!
+        ),
+      valueOf: (name) => {
+        const measure = byName.get(name)
+        return measure === undefined || "formula" in measure
+          ? undefined
+          : measure.value
+      },
+    }).map(({ path, refusal }) =>
+      diagnostic(
+        RECORDER_CODES[refusal],
+        file,
+        toPointer(["variants", v, ...path])
+      )
+    )
+  })
 }
 
 function measureDiagnostics(
@@ -380,9 +427,18 @@ function fieldDiagnostics(
   })
   // Без опису кожного поля лист нема чим судити: відмова на полі вже є.
   if (described.size !== report.fields.length) return found
+  // Стандартні поля — тими самими колонками, що й у запиті.
+  const columns = reportStandardColumns(register)
+  const standard = REPORT_STANDARD_FIELDS.map(
+    (name): [string, FieldDescriptor] => [
+      name,
+      { type: columns[name].type, attribute: columns[name] },
+    ]
+  )
   // Клітинка показника — десяткове число, з чого б він не рахувався.
   const members = new Map([
     ...described,
+    ...standard,
     ...report.measures.map(({ name }): [string, FieldDescriptor] => [
       name,
       { type: "Numeric", attribute: reportCellAttribute(name) },
@@ -399,8 +455,6 @@ function fieldDiagnostics(
       })),
     ]
     for (const { leaf, pointer } of leaves) {
-      // Стандартне поле опису ще не має: його відхиляє `report.unsupported`.
-      if (reportStandardFieldNamed(leaf.attribute) !== undefined) continue
       found.push(...conditionProblems(object, members, collator, leaf, pointer))
     }
   })
@@ -412,7 +466,8 @@ function reportOf(
   object: SourceObject,
   references: FileReferences,
   registers: ReadonlyMap<string, RuntimeRegister>,
-  collator: FilterCollator
+  collator: FilterCollator,
+  inCatalog: (ref: MetadataRef) => boolean
 ): Diagnostic[] {
   const report = object.data as Report
   const { file } = object
@@ -467,7 +522,13 @@ function reportOf(
   if (register === undefined) {
     throw new Error(`internal: no description of register ${source.name}`)
   }
+  // Без функцій прав каталог порожній, і звіту в ньому немає: казати там, що
+  // бракує саме документа, було б неправдою.
+  const available =
+    !hasRightsFunctions(model.contracts) ||
+    reportRecorderAvailable(reportStandardColumns(register).recorder, inCatalog)
   found.push(
+    ...recorderDiagnostics(file, report, components, available),
     ...componentScaleDiagnostics(file, report, targets, components, register),
     ...fieldDiagnostics(
       object,
@@ -495,13 +556,15 @@ export function reportDiagnostics(
   const registers = new Map(registerDescriptions(model).map((r) => [r.id, r]))
   const references = referencesByFile(model)
   const collator = filterCollator(sortLanguage)
+  const inCatalog = inCatalogOf(model)
   return reports.flatMap((object) =>
     reportOf(
       model,
       object,
       references.get(object.file) ?? new Map(),
       registers,
-      collator
+      collator,
+      inCatalog
     )
   )
 }
