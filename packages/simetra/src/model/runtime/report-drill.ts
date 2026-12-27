@@ -1,0 +1,178 @@
+import { isDate } from "../schemas/value-type"
+import type { CatalogEntryAttribute } from "./catalog"
+import { encodeFilterValue } from "./filter-evaluator"
+import {
+  periodDates,
+  periodStepDates,
+  type PeriodDates,
+} from "./period-selection"
+import { filterWithinLimits, type Filter } from "./read"
+import {
+  reportSettingsSchema,
+  reportStandardFieldOf,
+  type ReportApplied,
+  type ReportKeyPart,
+  type ReportPeriodStep,
+  type ReportSettings,
+} from "./report"
+
+/*
+ * Розшифровка клітинки звіту: той самий звіт, звужений до ланцюга клітинки й
+ * згрупований за іншим полем. Одна функція для екрана й доказу «підсумок
+ * розшифровки дорівнює клітинці»: друга копія правила розійшлася б із числом.
+ */
+
+const REFUSALS = {
+  "report.drill-field":
+    "A field of the cell or of the new group is not a field of this report. Fields are those of the report, `period`, and `recorder` where it is available. Take the columns of the catalog that has the `readHash` of the result.",
+  "report.drill-value":
+    "A value of the cell cannot become a filter. A key value has the type of the column of its field, and a period is never empty. Pass the `key` of a row and the `path` of a column of the result as they came.",
+  "report.drill-period":
+    "The periods of the cell have no common day inside the period of the report. The key of a cell lies within it. Pass the key and the applied settings of one result.",
+  "report.drill-limits":
+    "The filters of the report with those of the cell exceed the limits of a filter tree. The cell adds a condition for each group of its key. Remove a filter of the report, or drill down from a cell with fewer groups.",
+  "report.drill-group":
+    "The new group does not make valid settings. Only a group by `period` has a `step`, and it is required there. Fix `step` of the group.",
+} as const
+
+/** Why a cell cannot be drilled down; `message` is for a developer. */
+export interface ReportDrillRefusal {
+  code: keyof typeof REFUSALS
+  message: string
+  /** The field at fault, by `id`. */
+  field?: string
+}
+
+/** What a cell of a report is drilled down with. */
+export interface ReportDrill {
+  /** `applied` of the result the cell stands in. */
+  applied: ReportApplied
+  /** `timezone` of the catalog. */
+  timezone: string
+  /**
+   * `reportFieldColumns` of the catalog; without `recorder` where
+   * `reportRecorderAvailable` says no, or the request refuses it.
+   */
+  columns: ReadonlyMap<string, CatalogEntryAttribute>
+  /** `key` of the row and `path` of the column of the cell, together. */
+  key: readonly ReportKeyPart[]
+  /** What to break the cell down by; `step` only of `period`. */
+  group: { field: string; step?: ReportPeriodStep }
+}
+
+const refuse = (
+  code: ReportDrillRefusal["code"],
+  field?: string
+): { refused: ReportDrillRefusal } => ({
+  refused: {
+    code,
+    message: `${REFUSALS[code]} [${code}]`,
+    ...(field === undefined ? {} : { field }),
+  },
+})
+
+/** Умова «поле = значення ключа»; `undefined` — у відбір не складається. */
+function conditionOf(
+  { field, value }: ReportKeyPart,
+  column: CatalogEntryAttribute
+): Filter | undefined {
+  if (value.type === "empty") return { attribute: field, op: "isNull" }
+  const operands = (): unknown[] => {
+    if (value.type !== "value") {
+      if (column.pair === undefined) return [value.id]
+      return value.ref === null
+        ? []
+        : [{ type: `${value.ref.kind}.${value.ref.name}`, id: value.id }]
+    }
+    // Ціле ключ несе текстом, а відбір за ним бере лише число; яку форму
+    // приймає колонка, каже її кодек, а не ще одна таблиця типів. Порожній
+    // текст — не 0.
+    return /^-?\d+$/.test(String(value.value))
+      ? [value.value, Number(value.value)]
+      : [value.value]
+  }
+  for (const operand of operands()) {
+    const encoded = encodeFilterValue(column, operand, "value", "structural")
+    if (!("error" in encoded)) {
+      return { attribute: field, op: "eq", value: operand }
+    }
+  }
+  return undefined
+}
+
+/** Спільні дні двох періодів; `null` — відкрита межа. */
+const common = (a: PeriodDates, b: PeriodDates): PeriodDates => ({
+  from:
+    a.from === null || (b.from !== null && b.from > a.from) ? b.from : a.from,
+  to: a.to === null || (b.to !== null && b.to < a.to) ? b.to : a.to,
+})
+
+/**
+ * The settings that break one cell of a report down by another field: the
+ * filters of the report and those of the cell, the period of the cell, and the
+ * measures of the part. The total of the formed report is the cell. A cell that
+ * cannot be written as settings is refused with a value, never widened.
+ */
+export function reportDrillSettings({
+  applied,
+  timezone,
+  columns,
+  key,
+  group,
+}: ReportDrill):
+  { settings: ReportSettings } | { refused: ReportDrillRefusal } {
+  const { variant, period, parts, measures, filters, order } = applied.settings
+  if (!columns.has(group.field))
+    return refuse("report.drill-field", group.field)
+  const own: { where: Filter }[] = []
+  let dates: PeriodDates | undefined
+  for (const part of key) {
+    const { field, step, value } = part
+    const column = columns.get(field)
+    if (column === undefined) return refuse("report.drill-field", field)
+    if (reportStandardFieldOf(field) !== "period") {
+      const where = conditionOf(part, column)
+      if (where === undefined) return refuse("report.drill-value", field)
+      own.push({ where })
+      continue
+    }
+    if (
+      step === undefined ||
+      value.type !== "value" ||
+      typeof value.value !== "string" ||
+      !isDate(value.value)
+    ) {
+      return refuse("report.drill-value", field)
+    }
+    // Назву періоду розкриває момент результату, а не «зараз»: після півночі
+    // «сьогодні» було б уже іншим днем.
+    dates = common(
+      dates ?? periodDates(period, timezone, applied.formedAt),
+      periodStepDates(value.value, step)
+    )
+    if (dates.from !== null && dates.to !== null && dates.from > dates.to) {
+      return refuse("report.drill-period", field)
+    }
+  }
+  const joined = [...(filters ?? []), ...own]
+  if (
+    joined.length > 1 &&
+    !filterWithinLimits({ and: joined.map(({ where }) => where) })
+  ) {
+    return refuse("report.drill-limits")
+  }
+  // Порядок рядків періоду й документа — часовий: у ньому наростає залишок.
+  const ordered =
+    reportStandardFieldOf(group.field) === undefined ? order : undefined
+  const settings = reportSettingsSchema.safeParse({
+    variant,
+    period: dates ?? period,
+    parts: [{ rows: [{ groups: [group] }] }],
+    measures: parts[0]!.measures ?? measures,
+    ...(joined.length === 0 ? {} : { filters: joined }),
+    ...(ordered === undefined ? {} : { order: ordered }),
+  })
+  return settings.success
+    ? { settings: settings.data }
+    : refuse("report.drill-group", group.field)
+}

@@ -4,6 +4,7 @@
  * розходяться хіба що в «зараз».
  */
 import { z } from "zod"
+import type { ReportPeriodStep } from "./report"
 import { momentToZonedTime } from "./zoned-time"
 
 /** Periods that have a name; their dates follow from the current moment. */
@@ -44,6 +45,23 @@ function calendarDate(year: number, month: number, day: number): string {
   const date = new Date(0)
   date.setUTCFullYear(year, month, day)
   return date.toISOString().slice(0, 10)
+}
+
+/**
+ * The dates one step of a report covers, both included.
+ *
+ * @param start The first day of the step, `YYYY-MM-DD`: the value of a group
+ *   by `period`.
+ */
+export function periodStepDates(
+  start: string,
+  step: ReportPeriodStep
+): { from: string; to: string } {
+  if (step === "day") return { from: start, to: start }
+  const [year, month] = start.split("-").map(Number) as [number, number]
+  const months = { month: 1, quarter: 3, year: 12 }[step]
+  // Нульовий день місяця — останній день попереднього.
+  return { from: start, to: calendarDate(year, month - 1 + months, 0) }
 }
 
 /**
