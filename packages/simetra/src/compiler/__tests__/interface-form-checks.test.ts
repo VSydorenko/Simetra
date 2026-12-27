@@ -538,6 +538,91 @@ describe("required attributes of a declared form", () => {
     }
   )
 
+  // Рядок людина вводить колонками: реквізит ТЧ судиться тим самим правилом.
+  const rows = (extra: Json = {}) => ({
+    id: uuid(60),
+    name: "lines",
+    physicalName: "form_lines",
+    attributes: [
+      attribute("qty", {
+        id: uuid(61),
+        type: "Integer",
+        required: true,
+        ...extra,
+      }),
+      attribute("memo", { id: uuid(62) }),
+      attribute("preset", {
+        id: uuid(63),
+        required: true,
+        defaultValue: true,
+      }),
+    ],
+  })
+  const table = (...columns: string[]) => ({
+    type: "table",
+    section: "lines",
+    children: columns.map((name) => ({ type: "column", attribute: name })),
+  })
+  /** Шапка чиста: під судом лише `table` форми об'єкта `file`. */
+  const withRows = (
+    file: string,
+    elements: unknown[],
+    extra: Json = {}
+  ): Map<string, string> => {
+    const base = domain(
+      (path) =>
+        path === file
+          ? [field(file === NOTE ? "date" : "title"), ...elements]
+          : path === CARD
+            ? [field("title")]
+            : undefined,
+      {},
+      file === NOTE ? { tabularSections: [rows(extra)] } : {}
+    )
+    if (file === CARD) {
+      const data = JSON.parse(base.get(CARD)!) as Json
+      base.set(
+        CARD,
+        JSON.stringify({ ...data, tabularSections: [rows(extra)] })
+      )
+    }
+    return base
+  }
+
+  describe.each([
+    ["a catalog", CARD, "create"],
+    ["a document", NOTE, "posting"],
+  ])("columns of a table of %s", (_owner, file, requiredOn) => {
+    it("demands a column for a required attribute of the section", async () => {
+      const result = await compileRights(withRows(file, [table("memo")]))
+      expect(found(result)).toEqual([`form.required-missing ${file} ${AT}/1`])
+      expect(errors(result)[0]!.params).toMatchObject({
+        section: "lines",
+        attribute: "qty",
+        requiredOn,
+      })
+      expect(errors(result)[0]!.params).not.toHaveProperty("builtIn")
+    })
+
+    it.each<[string, unknown[], Json]>([
+      ["the advised column", [table("memo", "qty")], {}],
+      ["filledByCode", [table("memo")], { filledByCode: true }],
+      ["a table without columns", [table()], {}],
+      ["a form without the table", [], {}],
+    ])("accepts %s", async (_case, elements, extra) => {
+      expect(
+        found(await compileRights(withRows(file, elements, extra)))
+      ).toEqual([])
+    })
+  })
+
+  it("points at a table inside a group", async () => {
+    const group = { type: "group", id: uuid(64), children: [table("memo")] }
+    expect(found(await compileRights(withRows(CARD, [group])))).toEqual([
+      `form.required-missing ${CARD} ${AT}/1/children/0`,
+    ])
+  })
+
   // Типову форму будує компілятор: судиться лише оголошена (тут — Card).
   it("judges only a declared form (here Card alone)", async () => {
     const result = await compileRights(domain(() => undefined))

@@ -134,20 +134,29 @@ export function choiceConditions(
 }
 
 /**
+ * `filledByCode` (спека UI-1 §5.1) мають реквізити шапки й табличної частини:
+ * поле чи колонку форма вимагає для обох. Типові значення не записуються в
+ * розібраний реквізит, щоб не зсунути знімки наявних об'єктів. Регістр і
+ * прийнята таблиця ключа не мають — строга схема його відкидає.
+ */
+const filledByCodeShape = {
+  filledByCode: z.boolean().optional().meta({
+    description:
+      "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
+  }),
+}
+
+/**
  * Ознаки подання реквізиту шапки (спека UI-1 §5.1): лише у видів з фактом
- * `presentation`. Реквізит ТЧ і регістра їх не має — строга схема відкидає
- * ключ. Типові значення (`true`, `false`) не записуються в розібраний
- * реквізит, щоб не зсунути знімки наявних об'єктів.
+ * `presentation`. `offerToUser` реквізит ТЧ не має: каталог елементів форми
+ * пропонує лише реквізити шапки.
  */
 export const presentationFlagsShape = {
   offerToUser: z.boolean().optional().meta({
     description:
       "Whether the attribute is offered in the element catalog of the form (default true); false also removes the related list of a reference attribute.",
   }),
-  filledByCode: z.boolean().optional().meta({
-    description:
-      "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form.",
-  }),
+  ...filledByCodeShape,
 }
 
 /**
@@ -285,6 +294,7 @@ export const attributeSchema = plainAttribute.superRefine(refineAttribute)
 export const sectionAttributeSchema = z
   .strictObject({
     ...attributeShape,
+    ...filledByCodeShape,
     total: z.literal(true).optional().meta({
       description:
         "Shows the sum of the column under the lines of the tabular section; scalar Integer, SmallInt, BigInt or Numeric.",

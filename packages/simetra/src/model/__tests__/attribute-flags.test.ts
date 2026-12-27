@@ -67,22 +67,18 @@ describe("presentation flags of an attribute", () => {
     ).toBe(false)
   })
 
-  it("are rejected on an attribute of a tabular section", () => {
-    for (const flag of Object.keys(flags)) {
-      expect(
-        tabularSectionSchema.safeParse({
-          name: "lines",
-          attributes: [attr({ [flag]: flags[flag as keyof typeof flags] })],
-        }).success,
-        flag
-      ).toBe(false)
-    }
-    expect(
+  // Подання пропонує лише реквізити шапки, а заповнювати кодом можна й рядок.
+  it("on an attribute of a tabular section: filledByCode only", () => {
+    const section = (extra: object) =>
       tabularSectionSchema.safeParse({
         name: "lines",
-        attributes: [attr()],
-      }).success
-    ).toBe(true)
+        attributes: [attr(extra)],
+      })
+    expect(section({ filledByCode: true }).data?.attributes[0]).toMatchObject({
+      filledByCode: true,
+    })
+    expect(section({ offerToUser: false }).success).toBe(false)
+    expect("filledByCode" in section({}).data!.attributes[0]!).toBe(false)
   })
 
   it("are rejected on an attribute of a register", () => {

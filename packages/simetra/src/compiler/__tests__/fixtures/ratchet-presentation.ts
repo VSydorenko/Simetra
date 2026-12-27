@@ -37,12 +37,24 @@ function rowSections(owner: string) {
     name: section(depth),
     physicalName: `${owner}_ratchet_rows_${depth}`,
     indexes: [],
-    attributes: CELLS.map((column) => ({
-      id: id(),
-      name: `cell${column}`,
-      physicalName: `cell_${column}`,
-      type: "Integer",
-    })),
+    attributes: [
+      ...CELLS.map((column) => ({
+        id: id(),
+        name: `cell${column}`,
+        physicalName: `cell_${column}`,
+        type: "Integer",
+      })),
+      // `filledByCode` рядка читають лише для обов'язкового реквізиту без
+      // колонки в таблиці.
+      {
+        id: id(),
+        name: "cellFilled",
+        physicalName: "cell_filled",
+        type: "Integer",
+        required: true,
+        filledByCode: true,
+      },
+    ],
   }))
 }
 

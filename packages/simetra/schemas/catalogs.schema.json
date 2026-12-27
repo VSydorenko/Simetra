@@ -902,7 +902,7 @@
             "type": "boolean"
           },
           "filledByCode": {
-            "description": "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form.",
+            "description": "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
             "type": "boolean"
           },
           "uniqueWithin": {
@@ -1329,6 +1329,10 @@
                     "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                     "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
                   }
+                },
+                "filledByCode": {
+                  "description": "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
+                  "type": "boolean"
                 },
                 "total": {
                   "description": "Shows the sum of the column under the lines of the tabular section; scalar Integer, SmallInt, BigInt or Numeric.",

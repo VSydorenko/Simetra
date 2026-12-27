@@ -3169,14 +3169,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.required-missing": {
     en: (p) =>
-      `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}" (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
+      `${p.section === undefined ? `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}"` : `The table of tabular section "${p.section}" in the form of ${p.kind} "${p.object}" has no column for the required attribute "${p.attribute}"`} (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
     uk: (p) =>
-      `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}" (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
+      `${p.section === undefined ? `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}"` : `У таблиці табличної частини "${p.section}" форми ${p.kind} "${p.object}" немає колонки обов'язкового реквізиту "${p.attribute}"`} (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
     hint: {
       en: (p) =>
-        `Add { "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,
+        `Add ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } to the children of the table "${p.section}"`}${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,
       uk: (p) =>
-        `Додайте { "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда чи хук`}.`,
+        `Додайте ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } у children таблиці "${p.section}"`}${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда чи хук`}.`,
     },
   },
   "form.module-missing": {
