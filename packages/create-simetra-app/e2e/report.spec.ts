@@ -254,7 +254,9 @@ for (const width of [1280, 390])
       await page.waitForSelector("html[data-hydrated]")
       await expect(page).toHaveURL(REPORT_URL)
       await choosePeriod(page, "01.01.2025", "31.12.2025")
-      const total = async () => (await lines(page)).at(-1)
+      // Аркуш малює лише видиме, тож свідчить перший рядок, а не «Разом»
+      const first = async () => (await lines(page))[0]
+      const OTHER = "Покупець 10|3,000"
       const mark = page.getByRole("checkbox", { name: "Клієнт" })
       const value = page.getByRole("button", { name: /^Клієнт: / })
       await expect(mark).toBeDisabled()
@@ -285,7 +287,7 @@ for (const width of [1280, 390])
       await expect(mark).not.toBeChecked()
       await expect(value).toHaveText("Клієнт: ТОВ «Гранд-Буд»")
       await form(page)
-      await expect.poll(total).toBe("Разом|48,000")
+      await expect.poll(first).toBe(OTHER)
       await mark.check()
       await form(page)
       await expect.poll(() => lines(page)).toEqual(SALES)
@@ -302,7 +304,7 @@ for (const width of [1280, 390])
         await expect(group.getByRole("button").first()).toHaveText("Змінений")
         await group.getByRole("button", { name: own }).click()
       }
-      await expect.poll(total).toBe("Разом|48,000")
+      await expect.poll(first).toBe(OTHER)
       await expect(value).toHaveText("Клієнт: Не вибрано")
       await expect(page.getByText("Змінений")).toHaveCount(0)
     } finally {
