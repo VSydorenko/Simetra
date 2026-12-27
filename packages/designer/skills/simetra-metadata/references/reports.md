@@ -1,0 +1,152 @@
+# Reports: `Report`
+
+Contents: when to declare one; the file; fields and measures; formulas;
+variants; scope and rights; the request and the answer; refusals.
+
+A report declares how to total an accumulation register: fields to group and
+filter by, measures, and ready settings. The platform counts the numbers under
+the rights of the reader, for a person and for an agent. Do not write your own
+SQL, view or totals in application code for it.
+
+## The file
+
+`reports/<Name>/<Name>.meta.json`. A report has no table: `physicalName` and
+`schema` are refused. `simetra fix` fills in missing ids and the `kindLabel`.
+
+```json
+{
+  "kind": "Report",
+  "name": "StockFlow",
+  "scope": "org",
+  "title": { "en": "Stock flow" },
+  "sources": [
+    { "name": "stock", "object": { "kind": "AccumulationRegister", "name": "Stock" } }
+  ],
+  "fields": [
+    { "name": "warehouse", "from": { "stock": "warehouse" } },
+    { "name": "product", "from": { "stock": "product" } }
+  ],
+  "measures": [
+    { "name": "opening", "title": { "en": "Opening" }, "source": "stock", "resource": "quantity", "value": "opening", "onlyBy": ["product"] },
+    { "name": "closing", "title": { "en": "Closing" }, "source": "stock", "resource": "quantity", "value": "closing", "onlyBy": ["product"] },
+    { "name": "growth", "title": { "en": "Growth, %" }, "formula": "(closing - opening) / opening * 100", "scale": 1 }
+  ],
+  "variants": [
+    {
+      "name": "main",
+      "title": { "en": "By warehouse" },
+      "period": { "named": "thisMonth" },
+      "rows": [{ "groups": [{ "field": "warehouse" }, { "field": "product" }] }],
+      "measures": ["opening", "closing", "growth"],
+      "order": [{ "by": "closing", "direction": "desc" }]
+    }
+  ]
+}
+```
+
+- `sources`: exactly one, an `AccumulationRegister` (`report.source-count`,
+  `report.source-kind`).
+- The names of sources, fields and measures are one namespace; a repeated name
+  is `identity.name-duplicate`.
+- `title` and `description` go on the report, its fields, measures and
+  variants, not on a source. A field without a title takes the title of its
+  dimension; a measure and a variant show their `name`, so give them a title.
+- `rename` rewrites formulas and references of the report.
+
+## Fields and measures
+
+- A field takes a dimension of the register, or its scope: name the scope kind
+  (`"from": { "stock": "org" }`). An attribute of the target
+  (`"product.category"`) is not available: `report.path-length`. Two fields
+  with the same `from` are `report.duplicate`.
+- An aggregate names `source`, `resource` and `value`. A register of balances
+  has `opening`, `receipt`, `expense` and `closing`; a register of turnovers
+  has `turnover` (`report.measure-value`).
+- `onlyBy` names the fields without which the measure has no sense: kilograms
+  of one product and pieces of another do not add up. A total without such a
+  field answers `notApplicable`. A computed measure inherits it.
+
+## Formulas
+
+- Names of measures, numbers, `+ - * /`, parentheses and unary minus. Anything
+  else is `report.formula-operation`.
+- `*` needs a number on one side: price times quantity is wrong on a total.
+- The formula is computed on every level from the totals of that level, so a
+  percentage of a total is right. A zero divisor gives `undefined`, not an
+  error.
+- `scale` (at most 30) is the number of decimal places. It is required with a
+  division, or when a component has no declared scale (`report.formula-scale`).
+  Rounding happens once, at the end.
+- A measure may not be called `sum`, `count`, `doc`, `row`, `true`, `false`,
+  `null`, `and`, `or` or `not` (`report.name-reserved`).
+
+## Variants
+
+- At least one with at least one measure; the first is the default
+  (`report.variant-empty`).
+- `period`: `named` (`today`, `yesterday`, `thisMonth`, `previousMonth`,
+  `thisQuarter`, `previousQuarter`, `thisYear`, `previousYear`), or `from` and
+  `to` — dates in the time zone of the project, both included, `null` is an open
+  bound. Year `0000` is refused.
+- `rows`: exactly one block; `"groups": []` gives the grand total only.
+- `filters`: `[{ "where": <condition> }]`, the condition tree of a read where
+  `attribute` is a field of the report; several are joined by "and". A field
+  that is not grouped still filters. An unknown operator is
+  `condition.operator-unknown`.
+- `order`: by a field or a measure, shown or not. A field that is not grouped
+  has no effect. The default is by the fields, ascending.
+- A measure, a grouped field and an `order` member do not repeat
+  (`report.duplicate`). At most 4 groups, 4 order members, 16 measures; the
+  components of formulas count too (`report.limits`).
+
+## Scope and rights
+
+- `scope` is required in a project with scope kinds. Choose the scope kind when
+  the workers of a tenant open the report, even over unscoped data; `"none"`
+  leaves it to global roles only.
+- The right is the action `use`, extent `any`:
+
+```json
+{ "grant": { "objects": [{ "kind": "Report", "name": "StockFlow" }], "actions": ["use"], "extent": "any" } }
+```
+
+- `use` gives no data. The same person also needs `read` of the register; rows
+  are cut by its rights, and names of the targets by the rights of the targets.
+  `grantAll` and `fullAccess` include `use`; `everyUser` cannot have it.
+- A scoped report covers the tenants where the person has both `use` and
+  `read`; a filter by another tenant is refused.
+
+## The request and the answer
+
+- Server code: `runtime.report(session, { report, variant })` or
+  `{ report, settings }`; every reference is an `id`.
+- The browser sends the data request
+  `{ "type": "report", "report", "readHash", "settings" }`, always with full
+  settings. `readHash` comes from the client catalog; another hash is
+  `command.stale-client`.
+- An agent of the application calls the tool `describe` with `report`, then the
+  tool `report` with the `settings` of a variant, changed as needed.
+- `rows` is a tree laid flat: the grand total first, a parent before its
+  children. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
+  do not add or round it.
+- A key value is `value`, `empty`, `ref` with `presentation`, or `hiddenRef`: a
+  row the reader may not see. Its name is not given, its numbers and the totals
+  are right.
+- `missing` instead of a value: `undefined` — division by zero;
+  `notApplicable` — a level outside `onlyBy`. Zero is always a real number.
+- `applied` holds the settings, the resolved period, the covered tenants and the
+  time the numbers were formed. `scopes: []` means the source was not narrowed
+  by tenant, not that there were none.
+
+## Refusals
+
+| Refusal | Meaning and fix |
+| --- | --- |
+| `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
+| `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
+| `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
+| `command.invalid`, `too-many-groups` | over 10 000 rows with the totals: shorten the period, filter, remove a group |
+| `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
+| `command.timeout` | the time of a read ran out: the same fix |
+
+A result is whole or refused, never cut.
