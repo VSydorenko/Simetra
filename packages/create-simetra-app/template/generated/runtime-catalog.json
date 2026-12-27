@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "3b6c987c68c612428f77d6c1c0dcb36a6bcf508a5bb52eb564901dba5fdd54f5",
+  "snapshotHash": "decd7d7039792a712e4c9975a1526dbc02f5d36c3d44e2d3c63e10409eb050ab",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -408,10 +408,147 @@
           "key": [
             "product_id"
           ]
+        },
+        {
+          "kind": "turnoversByPeriod",
+          "function": {
+            "schema": "app",
+            "name": "stock_turnovers_by_period"
+          },
+          "parameters": [
+            "from",
+            "to",
+            "periodicity"
+          ],
+          "columns": [
+            {
+              "id": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
+              "name": "product",
+              "column": "product_id",
+              "pgType": "uuid",
+              "castType": "uuid",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "stock_product_id_fkey"
+              },
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              }
+            },
+            {
+              "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#period",
+              "name": "period",
+              "column": "period",
+              "pgType": "date",
+              "castType": "date",
+              "type": "Date",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "title": {
+                "uk": "Період",
+                "en": "Period"
+              }
+            },
+            {
+              "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#recorder",
+              "name": "recorder",
+              "column": "recorder_id",
+              "pgType": "uuid",
+              "castType": "uuid",
+              "type": "UUID",
+              "required": false,
+              "insert": false,
+              "update": false,
+              "pair": {
+                "typeColumn": "recorder_type",
+                "targets": [
+                  {
+                    "object": {
+                      "kind": "Document",
+                      "name": "GoodsReceipt"
+                    },
+                    "label": "goods_receipt"
+                  },
+                  {
+                    "object": {
+                      "kind": "Document",
+                      "name": "GoodsIssue"
+                    },
+                    "label": "goods_issue"
+                  }
+                ]
+              },
+              "title": {
+                "uk": "Реєстратор",
+                "en": "Recorder"
+              }
+            },
+            {
+              "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7#recorderMoment",
+              "name": "recorderMoment",
+              "title": {
+                "uk": "Момент реєстратора",
+                "en": "Recorder moment"
+              },
+              "column": "recorder_moment",
+              "pgType": "timestamp with time zone",
+              "castType": "timestamp with time zone",
+              "type": "DateTime",
+              "required": false,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantityReceipt",
+              "column": "quantity_receipt",
+              "pgType": "numeric",
+              "castType": "numeric",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              }
+            },
+            {
+              "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "name": "quantityExpense",
+              "column": "quantity_expense",
+              "pgType": "numeric",
+              "castType": "numeric",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              }
+            }
+          ],
+          "key": [
+            "product_id",
+            "period",
+            "recorder_type",
+            "recorder_id"
+          ]
         }
       ],
       "signal": true,
-      "readHash": "6997278e53fadd10a82bfc3d7d4c0e2e7ef98e8675233acf87f2e733e6cc094b"
+      "readHash": "b27c936bd15eba610daef0f00b4c286d33603dcd4fc1a533267202430ad263ba"
     }
   ],
   "objects": [

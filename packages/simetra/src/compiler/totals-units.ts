@@ -31,7 +31,11 @@ import { executeGrants } from "./sql/execute-grants"
 import type { SqlParser } from "./sql/parse"
 import { generatedUnit, type SqlUnit } from "./sql/units"
 import { sqlLiteral } from "./stages/model"
-import { findStandardColumn, standardColumn } from "./standard-column"
+import {
+  findStandardColumn,
+  recorderPairOf,
+  standardColumn,
+} from "./standard-column"
 import {
   baseType,
   keyCodeFunctionName,
@@ -331,16 +335,8 @@ function shapeOf(
     register.totals === undefined
       ? undefined
       : tableOf(physical, register.totals)
-  const [recorderDef, , activeDef] = recorderColumns()
-  const recorderName = standardLogicalName(recorderDef!, attributeCase)
-  const recorder = movements.columns.filter(
-    (c) => c.origin.standard === recorderName
-  )
-  // Поліморфна пара реєстратора: мітка виду — текст, ключ — uuid.
-  const recorderType = recorder.find((c) => c.type === "text")
-  const recorderId = recorder.find((c) => c.type === "uuid")
-  if (recorderType === undefined || recorderId === undefined)
-    throw new Error(`internal: no recorder pair on ${movements.name}`)
+  const [, , activeDef] = recorderColumns()
+  const recorder = recorderPairOf(movements, attributeCase)
   // Вид руху є лише в регістра залишків: оборотний лише накопичує.
   const movementType = findStandardColumn(
     movements,
@@ -392,8 +388,8 @@ function shapeOf(
       ...(movementType === undefined
         ? {}
         : { movementType: movementType.name }),
-      recorderType: recorderType.name,
-      recorderId: recorderId.name,
+      recorderType: recorder.type.name,
+      recorderId: recorder.id.name,
     },
   }
 }

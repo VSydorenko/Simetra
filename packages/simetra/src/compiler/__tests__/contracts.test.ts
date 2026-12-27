@@ -65,6 +65,23 @@ function clashFunction(name: string): string {
 const at = { name: "p_at", type: "timestamp with time zone" }
 const from = { name: "p_from", type: "timestamp with time zone" }
 const to = { name: "p_to", type: "timestamp with time zone" }
+const periodicity = { name: "p_periodicity", type: "text" }
+/** Колонки періоду `turnoversByPeriod`: стоять між вимірами й мірами. */
+const periodParts = [
+  { name: "period", type: "date", part: "period" },
+  {
+    name: "recorder_type",
+    type: "text",
+    collation: { name: "C" },
+    part: "recorderType",
+  },
+  { name: "recorder_id", type: "uuid", part: "recorderId" },
+  {
+    name: "recorder_moment",
+    type: "timestamp with time zone",
+    part: "recorderMoment",
+  },
+]
 
 describe("publicRead contracts", () => {
   it("access contracts carry publicRead", async () => {
@@ -547,22 +564,66 @@ describe("posting and register contracts", () => {
           {
             name: "qty_opening",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "opening" },
+            source: {
+              resourceId: expect.any(String),
+              measure: "opening",
+              ownName: true,
+            },
           },
           {
             name: "qty_receipt",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "receipt" },
+            source: {
+              resourceId: expect.any(String),
+              measure: "receipt",
+              ownName: true,
+            },
           },
           {
             name: "qty_expense",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "expense" },
+            source: {
+              resourceId: expect.any(String),
+              measure: "expense",
+              ownName: true,
+            },
           },
           {
             name: "qty_closing",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "closing" },
+            source: {
+              resourceId: expect.any(String),
+              measure: "closing",
+              ownName: true,
+            },
+          },
+        ],
+      },
+      {
+        kind: "turnoversByPeriod",
+        function: { schema: "public", name: "stock_turnovers_by_period" },
+        parameters: [from, to, periodicity],
+        key: ["item_id", "period", "recorder_type", "recorder_id"],
+        columns: [
+          { name: "item_id", type: "uuid" },
+          ...periodParts,
+          {
+            name: "qty_receipt",
+            type: "numeric",
+            source: {
+              resourceId: expect.any(String),
+              measure: "receipt",
+              ownName: true,
+            },
+          },
+          {
+            name: "qty_expense",
+            type: "numeric",
+            source: {
+              resourceId: expect.any(String),
+              measure: "expense",
+              ownName: true,
+            },
           },
         ],
       },
@@ -615,7 +676,12 @@ describe("posting and register contracts", () => {
       // Колонка з typmod стоїть у виразі як `(колонка)::базовий тип`.
       .map((a) => a.replace(/^\((.*)\)::.*$/, "$1").replace(/^"|"$/g, ""))
     expect(args.length).toBeGreaterThan(1)
-    for (const t of wallet.virtualTables) expect(t.key).toEqual(args)
+    for (const t of wallet.virtualTables)
+      expect(t.key, t.kind).toEqual(
+        t.kind === "turnoversByPeriod"
+          ? [...args, "period", "recorder_type", "recorder_id"]
+          : args
+      )
   })
 
   it("turnover and information registers", async () => {
@@ -635,6 +701,21 @@ describe("posting and register contracts", () => {
         key: ["item_id"],
         columns: [
           { name: "item_id", type: "uuid" },
+          {
+            name: "qty",
+            type: "numeric",
+            source: { resourceId: expect.any(String), measure: "turnover" },
+          },
+        ],
+      },
+      {
+        kind: "turnoversByPeriod",
+        function: { schema: "public", name: "stock_turnovers_by_period" },
+        parameters: [from, to, periodicity],
+        key: ["item_id", "period", "recorder_type", "recorder_id"],
+        columns: [
+          { name: "item_id", type: "uuid" },
+          ...periodParts,
           {
             name: "qty",
             type: "numeric",
@@ -942,7 +1023,7 @@ describe("posting and register contracts", () => {
       ].flatMap(([name, resourceId]) =>
         ["opening", "receipt", "expense", "closing"].map((measure) => [
           `${name}_${measure}`,
-          { resourceId, measure },
+          { resourceId, measure, ownName: true },
         ])
       )
     )
@@ -987,7 +1068,9 @@ describe("posting and register contracts", () => {
       expect(
         registers.flatMap((r) =>
           r.virtualTables.flatMap((t) =>
-            t.columns.map((c) => [t.kind, c.name, c.type])
+            t.columns
+              .filter((c) => c.part === undefined)
+              .map((c) => [t.kind, c.name, c.type])
           )
         )
       ).toEqual([
@@ -996,7 +1079,10 @@ describe("posting and register contracts", () => {
         ["balanceAndTurnovers", "qty_receipt", measure],
         ["balanceAndTurnovers", "qty_expense", measure],
         ["balanceAndTurnovers", "qty_closing", measure],
+        ["turnoversByPeriod", "qty_receipt", measure],
+        ["turnoversByPeriod", "qty_expense", measure],
         ["turnovers", "qty", measure],
+        ["turnoversByPeriod", "qty", measure],
       ])
     }
   )
@@ -1095,7 +1181,7 @@ describe("posting and register contracts", () => {
 
   it("scope carrier is the first column of every virtual table", async () => {
     // Регістр залишків дає balance і balanceAndTurnovers, оборотний —
-    // turnovers.
+    // turnovers, обидва — turnoversByPeriod.
     const build = async (scoped: boolean) => {
       const entries = withStock({ dimensions: [] })
       const sale = entries[SALE_FILE] as {
@@ -1135,6 +1221,7 @@ describe("posting and register contracts", () => {
       balance: carrier,
       balanceAndTurnovers: carrier,
       turnovers: carrier,
+      turnoversByPeriod: carrier,
     })
     // Носій — колонка, а не параметр: RLS ріже рядки сам.
     for (const table of scoped) {
@@ -1280,9 +1367,9 @@ describe("posting and register contracts", () => {
         })
       )
     ).diagnostics.filter((d) => d.code === "physical.function-duplicate")
-    // Оборотний регістр веде похідні таблиці, тож з функцією віртуальної
-    // таблиці збігаються й обидві функції перерахунку та звірки.
-    expect(found).toHaveLength(3)
+    // Оборотний регістр веде похідні таблиці, тож з функціями обох
+    // віртуальних таблиць збігаються й обидві функції перерахунку та звірки.
+    expect(found).toHaveLength(4)
     expect(found.every((d) => d.message.includes("function of"))).toBe(true)
   })
 })

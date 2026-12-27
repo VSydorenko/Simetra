@@ -25,7 +25,19 @@ export interface Shape {
   resources: Resource[]
   /** Регістр залишків: рух має вид (прихід чи витрата). */
   balance: boolean
+  /** Пояс проєкту фікстури; без поля — Київ. */
+  timezone?: string
 }
+
+/** Періодичності `turnoversByPeriod` — літерали, а не перелік моделі. */
+export const PERIODICITIES = [
+  "day",
+  "month",
+  "quarter",
+  "year",
+  "recorder",
+] as const
+export type Periodicity = (typeof PERIODICITIES)[number]
 
 const STOCK_KEY = ["org_id", "label", "at", "blob", "amount", "tags"]
 const QTY: Resource = { name: "qty", scale: 3 }
@@ -312,6 +324,100 @@ export function turnoversOracle(
   })
 }
 
+/** Міри `<reg>_turnovers_by_period`: у регістра залишків їх дві. */
+const periodMeasures = (shape: Shape) =>
+  shape.balance ? ["receipt", "expense"] : [""]
+
+const measureColumn = (resource: Resource, measure: string) =>
+  measure === "" ? resource.name : `${resource.name}_${measure}`
+
+/**
+ * Дата початку періоду моменту в поясі проєкту — календарем JS, без SQL
+ * сторони, яку перевіряє тест.
+ */
+function periodStart(
+  moment: number,
+  periodicity: Periodicity,
+  timezone = "Europe/Kyiv"
+): string {
+  const part = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .formatToParts(moment)
+      .map((p) => [p.type, p.value])
+  )
+  const month = Number(part.month)
+  const first = {
+    day: month,
+    recorder: month,
+    month,
+    quarter: month - ((month - 1) % 3),
+    year: 1,
+  }[periodicity]
+  const day =
+    periodicity === "day" || periodicity === "recorder" ? part.day : "01"
+  return `${part.year}-${String(first).padStart(2, "0")}-${day}`
+}
+
+/**
+ * Оракул `<reg>_turnovers_by_period`: рухи `[from, to]` за ключем, початком
+ * періоду й, для `recorder`, реєстратором; рядок зникає, лише коли нульові всі
+ * міри всіх ресурсів.
+ */
+export function turnoversByPeriodOracle(
+  shape: Shape,
+  movements: readonly Movement[],
+  from: number | null,
+  to: number | null,
+  periodicity: Periodicity
+): Row[] {
+  const recorded = periodicity === "recorder"
+  return grouped(shape, movements).flatMap(({ key, group }) => {
+    const rows = new Map<string, Movement[]>()
+    for (const m of group) {
+      if (!within(m, from, to)) continue
+      const id = JSON.stringify([
+        periodStart(m.period, periodicity, shape.timezone),
+        ...(recorded ? [m.type, m.id] : []),
+      ])
+      rows.set(id, [...(rows.get(id) ?? []), m])
+    }
+    return [...rows.values()].flatMap((row) => {
+      const measures = shape.resources.flatMap((r, j) =>
+        periodMeasures(shape).map((measure) => ({
+          column: measureColumn(r, measure),
+          scale: r.scale,
+          sum: total(row, (m) =>
+            measure === "" || m.receipt === (measure === "receipt")
+              ? m.amounts[j]!
+              : 0
+          ),
+        }))
+      )
+      if (measures.every((m) => m.sum === 0)) return []
+      const [first] = row as [Movement, ...Movement[]]
+      return [
+        {
+          ...key,
+          period: periodStart(first.period, periodicity, shape.timezone),
+          recorder_type: recorded ? first.type : null,
+          recorder_id: recorded ? first.id : null,
+          recorder_moment: recorded
+            ? String(Math.min(...row.map((m) => m.period)))
+            : null,
+          ...Object.fromEntries(
+            measures.map((m) => [m.column, decimal(m.sum, m.scale)])
+          ),
+        },
+      ]
+    })
+  })
+}
+
 /** Рядки в сталому порядку: порівнюється множина, а не порядок функції. */
 export const sorted = (rows: readonly Row[]): Row[] =>
   [...rows].sort((a, b) => {
@@ -326,7 +432,7 @@ function selectList(shape: Shape, measures: string[]): string {
     ...shape.key.map((k) => `${k}::text AS ${k}`),
     ...shape.resources.flatMap((r) =>
       measures.map((m) => {
-        const column = m === "" ? r.name : `${r.name}_${m}`
+        const column = measureColumn(r, m)
         return `${column}::text AS ${column}`
       })
     ),
@@ -376,6 +482,64 @@ export function balanceAndTurnoversCall(
        FROM public.${shape.table}_balance_and_turnovers($1::timestamptz, $2::timestamptz)`,
     params: [iso(from), iso(to)],
   }
+}
+
+/** Колонки періоду текстом: момент — у мс, тож без поясу сесії. */
+const PERIOD_COLUMNS = `period::text AS period, recorder_type, recorder_id::text AS recorder_id,
+       ((extract(epoch FROM recorder_moment) * 1000)::bigint)::text AS recorder_moment`
+
+/** Виклик `<reg>_turnovers_by_period`. */
+export function turnoversByPeriodCall(
+  shape: Shape,
+  from: number | null,
+  to: number | null,
+  periodicity: string | null
+): Call {
+  return {
+    sql: `SELECT ${PERIOD_COLUMNS}, ${selectList(shape, periodMeasures(shape))}
+       FROM public.${shape.table}_turnovers_by_period($1::timestamptz, $2::timestamptz, $3::text)`,
+    params: [iso(from), iso(to), periodicity],
+  }
+}
+
+export function turnoversByPeriod(
+  client: pg.Client,
+  shape: Shape,
+  from: number | null,
+  to: number | null,
+  periodicity: Periodicity
+): Promise<Row[]> {
+  const { sql, params } = turnoversByPeriodCall(shape, from, to, periodicity)
+  return read(client, sql, params)
+}
+
+/** Рядки кожної періодичності одним запитом: сітка моментів інакше довга. */
+async function everyPeriodicity(
+  client: pg.Client,
+  shape: Shape,
+  from: number | null,
+  to: number | null
+): Promise<Record<Periodicity, Row[]>> {
+  const { rows } = await client.query<Row & { periodicity: Periodicity }>(
+    `SELECT p.periodicity, ${PERIOD_COLUMNS}, ${selectList(shape, periodMeasures(shape))}
+       FROM unnest($3::text[]) p(periodicity),
+            LATERAL public.${shape.table}_turnovers_by_period($1::timestamptz, $2::timestamptz, p.periodicity) t`,
+    [iso(from), iso(to), PERIODICITIES]
+  )
+  const own = (periodicity: Periodicity) =>
+    sorted(
+      rows
+        .filter((row) => row.periodicity === periodicity)
+        .map((row) =>
+          Object.fromEntries(
+            Object.entries(row).filter(([name]) => name !== "periodicity")
+          )
+        )
+    )
+  return Object.fromEntries(PERIODICITIES.map((p) => [p, own(p)])) as Record<
+    Periodicity,
+    Row[]
+  >
 }
 
 /** `<reg>_balance` з усіма чотирма аргументами. */
@@ -429,6 +593,10 @@ export async function expectBalance(
   return actual
 }
 
+/**
+ * Звірка таблиць періоду: спершу обороти за весь відрізок, далі — за кожною
+ * періодичністю, з оракулом і з сумою самих оборотів за ключем.
+ */
 export async function expectPeriod(
   client: pg.Client,
   shape: Shape,
@@ -437,18 +605,54 @@ export async function expectPeriod(
   to: number | null
 ): Promise<Row[]> {
   const label = `(${iso(from)}, ${iso(to)})`
-  if (shape.balance) {
-    const actual = await balanceAndTurnovers(client, shape, from, to)
-    expect(actual, `${shape.table}_balance_and_turnovers${label}`).toEqual(
-      sorted(balanceAndTurnoversOracle(shape, movements, from, to))
+  const whole = shape.balance
+    ? await balanceAndTurnovers(client, shape, from, to)
+    : await turnovers(client, shape, from, to)
+  expect(
+    whole,
+    `${shape.table}_${shape.balance ? "balance_and_turnovers" : "turnovers"}${label}`
+  ).toEqual(
+    sorted(
+      shape.balance
+        ? balanceAndTurnoversOracle(shape, movements, from, to)
+        : turnoversOracle(shape, movements, from, to)
     )
-    return actual
-  }
-  const actual = await turnovers(client, shape, from, to)
-  expect(actual, `${shape.table}_turnovers${label}`).toEqual(
-    sorted(turnoversOracle(shape, movements, from, to))
   )
-  return actual
+  const expected = totalsByKey(shape, whole)
+  const periods = await everyPeriodicity(client, shape, from, to)
+  for (const periodicity of PERIODICITIES) {
+    const name = `${shape.table}_turnovers_by_period${label} ${periodicity}`
+    const rows = periods[periodicity]
+    expect(rows, name).toEqual(
+      sorted(turnoversByPeriodOracle(shape, movements, from, to, periodicity))
+    )
+    expect(totalsByKey(shape, rows), `sum of ${name}`).toEqual(expected)
+  }
+  return whole
+}
+
+/**
+ * Обороти за ключем, складені з рядків функції; нульові відкинуто, бо рядок
+ * таблиці залишків лишається й заради залишку на початок.
+ */
+function totalsByKey(shape: Shape, rows: readonly Row[]) {
+  const sums = new Map<string, Record<string, number>>()
+  for (const row of rows) {
+    const id = JSON.stringify(shape.key.map((k) => row[k]))
+    const sum = sums.get(id) ?? {}
+    for (const r of shape.resources)
+      for (const measure of periodMeasures(shape)) {
+        const column = measureColumn(r, measure)
+        const minor = Math.round(Number(row[column]) * 10 ** r.scale)
+        sum[column] = (sum[column] ?? 0) + minor
+      }
+    sums.set(id, sum)
+  }
+  return Object.fromEntries(
+    [...sums]
+      .filter(([, sum]) => Object.values(sum).some((v) => v !== 0))
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+  )
 }
 
 /** Рух з типовими полями: активний прихід `sale` реєстратора 1. */
