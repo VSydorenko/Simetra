@@ -522,6 +522,13 @@ describe("prepareRead: register sources", () => {
     ).toEqual(invalid("known", "known-form"))
   })
 
+  it("a page takes up to 2 000 rows; one more is refused at limit", () => {
+    const page = (limit: number) =>
+      statementOf({ register: STOCK, source: "movements", limit })
+    expect(page(2_000)).toMatchObject({ params: ["2000"] })
+    expect(page(2_001)).toEqual(invalid("limit"))
+  })
+
   it("a schema refusal of a register form names the register", () => {
     expect(
       statementOf({
