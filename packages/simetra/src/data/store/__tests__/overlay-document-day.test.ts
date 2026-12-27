@@ -180,8 +180,9 @@ describe.each([
       }
       await o.answer()
       expect(await first.settled).toMatchObject({ ok: true })
-      expect(await second.settled).toEqual(conflict)
+      // До `settled`: запис, що пішов, чекав би відповіді вічно.
       expect(o.h.port.runs).toBe(1)
+      expect(await second.settled).toEqual(conflict)
       expect(o.server()).toBe(theirs)
     }
   )
@@ -190,10 +191,10 @@ describe.each([
     const o = await opened(beforeWrite)
     const first = o.edit(DAY, TEN)
     const again = o.edit(DAY, DAY)
-    expect(await again.settled).toMatchObject({ ok: true, rows: [undefined] })
     await o.answer()
     expect(await first.settled).toMatchObject({ ok: true })
     expect(o.h.port.runs).toBe(1)
+    expect(await again.settled).toMatchObject({ ok: true, rows: [undefined] })
   })
 
   it("another day over the day in flight is an edit", async () => {
