@@ -258,15 +258,16 @@ describe("the keyboard", () => {
 })
 
 describe("the states", () => {
-  const EMPTY = made("0", part([[CLIENT]], [], [QUANTITY], []))
+  const EMPTY = made("0", part([[CLIENT, PRODUCT]], [], [QUANTITY], []))
   it("says that nothing was found only when every part is empty", () => {
     const o = mount({ parts: [EMPTY, TABLE] })
     expect(o.c.textContent).not.toContain(en["report.emptyHint"])
     expect(o.table("0").querySelector("tbody")!.textContent).toContain(
       en["report.empty"]
     )
+    // Без «1 2»: згортати в порожній частині нічого.
     expect(o.table("0").querySelector("thead")!.textContent).toBe(
-      "ClientQuantity"
+      "ClientProductQuantity"
     )
     o.show({ parts: [EMPTY] })
     expect(o.c.textContent).toContain(en["report.emptyHint"])

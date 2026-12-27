@@ -337,7 +337,8 @@ function PartTable(props: PartTableProps): ReactElement {
     onScroller(scrollTo)
     return () => onScroller(undefined)
   })
-  const gutter = part.depth > 1
+  // У порожній частині згортати нічого, тож і поля немає.
+  const gutter = part.depth > 1 && !part.isEmpty
   const width = (gutter ? 1 : 0) + names + part.columns.length
   const spacer = (height: number, key: string) =>
     height <= 0

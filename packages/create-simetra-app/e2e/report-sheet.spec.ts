@@ -59,7 +59,7 @@ let script: Promise<string> | undefined
 async function open(page: Page, width: number) {
   await page.setViewportSize({ width, height: 720 })
   await page.setContent(
-    `<!doctype html><style>${await compileCss(PLATFORM)}</style>` +
+    `<!doctype html><meta name="viewport" content="width=device-width"><style>${await compileCss(PLATFORM)}</style>` +
       `<div id="sheet" style="display: flex; height: 600px"></div>`
   )
   await page.addScriptTag({ content: await (script ??= pageScript(PAGE)) })
@@ -180,4 +180,30 @@ test("every text of every palette reads in both themes", async ({ page }) => {
   expect(Object.keys(worst)).toHaveLength(10)
   for (const [name, ratio] of Object.entries(worst))
     expect(ratio, name).toBeGreaterThanOrEqual(4.5)
+})
+
+test.describe("a finger", () => {
+  test.use({ hasTouch: true, isMobile: true })
+  test("a long name takes two lines of a row of the same height", async ({
+    page,
+  }) => {
+    await open(page, 390)
+    const name = page.locator("[data-leaf] [data-pinned] > span").first()
+    const size = () =>
+      name.evaluate((text) => {
+        const row = text.closest("tr")!
+        const line = parseFloat(getComputedStyle(text).lineHeight)
+        return {
+          row: row.offsetHeight,
+          lines: Math.round(text.getBoundingClientRect().height / line),
+          cut: text.scrollHeight > text.clientHeight + 1,
+        }
+      })
+    const put = (text: string) =>
+      name.evaluate((node, value) => void (node.textContent = value), text)
+    await put("Issue No 00044")
+    expect(await size()).toEqual({ row: 40, lines: 2, cut: false })
+    await put("Goods issue number 00044 ".repeat(4))
+    expect(await size()).toEqual({ row: 40, lines: 2, cut: true })
+  })
 })

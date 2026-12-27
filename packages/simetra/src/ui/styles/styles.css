@@ -2061,6 +2061,25 @@
     vertical-align: bottom;
   }
 
+  /*
+   * Рядок для пальця вміщує дві лінії: у довгій назві найважливіше часто в кінці,
+   * як номер документа. Висота рядка від того не міняється.
+   */
+  @media (pointer: coarse) {
+    .simetra-sheet__part [data-place] > .simetra-sheet__text {
+      line-height: var(--leading-sheet);
+    }
+
+    .simetra-sheet__part .simetra-sheet__name > .simetra-sheet__text {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow-wrap: anywhere;
+      text-align: start;
+      white-space: normal;
+    }
+  }
+
   .simetra-sheet__text:not([data-cell="text"], [data-cell="ref"], button) {
     color: var(--color-text-secondary);
     font-weight: var(--font-weight-normal);
