@@ -268,7 +268,7 @@ function objectOf(
   lists: ReadonlyMap<string, readonly CatalogRelatedList[]>,
   address: Address
 ): CatalogInterfaceObject {
-  const { singularTitle, form, contributions, list, openMode } =
+  const { singularTitle, form, contributions, list, openMode, changeHandler } =
     (object.data as { presentation?: Presentation }).presentation ?? {}
   const declared = objectEntity(model, object)!.elements
   const context = { address, pinned: personAttributes(model, object, entry) }
@@ -294,6 +294,7 @@ function objectOf(
     ...present("list", withOrder(list && listOf(list, address), object, entry)),
     commands: objectCommands(object, entry, model.references),
     ...present("openMode", openMode),
+    ...present("changeHandler", changeHandler),
     elements: {
       attributes: formFieldIds(entry).filter(
         (id) => declared.get(id)?.offerToUser !== false

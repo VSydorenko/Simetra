@@ -10,7 +10,7 @@ import type {
   CommandError,
   RightsSnapshot,
 } from "simetra/model"
-import { en, type MessageKey } from "simetra/ui/model"
+import { en, type MessageKey, type ObjectForms } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
   OBJECTS,
@@ -96,6 +96,8 @@ export async function opened(
     useExitGuard?: (guard: ExitGuard) => void
     /** Елементи оголошеної форми завдання. */
     form?: CatalogForm["elements"]
+    /** Код форм об'єктів. */
+    forms?: ObjectForms
   } = {}
 ) {
   const { rights } = options
@@ -160,7 +162,7 @@ export async function opened(
       { locale: "en" },
       createElement(
         CatalogProvider,
-        { catalog: shown },
+        { catalog: shown, forms: options.forms },
         createElement(
           SelectedScopeProvider,
           { value: scope },

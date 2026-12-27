@@ -142,18 +142,16 @@ async function runProject(script: "test" | "test:db"): Promise<ProjectRun> {
 
 /**
  * Файли тестів джерельного шаблону — незалежним глобом, а не за `include`
- * копії: звужений `include` інакше дав би зелений прогін меншого набору.
+ * копії: звужений `include` інакше дав би зелений прогін меншого набору. Тек
+ * глоб не називає: тест, теки якого немає в `include`, теж не загубиться.
  */
 async function sourceTests(db: boolean): Promise<string[]> {
   const files: string[] = []
-  const patterns = db
-    ? ["**/*.db.test.ts"]
-    : ["test/**/*.test.ts", "src/**/*.test.ts"]
-  for await (const file of glob(patterns, {
+  for await (const file of glob("**/*.test.ts", {
     cwd: TEMPLATE,
     exclude: (path) => /(^|\/)node_modules$/.test(path),
   }))
-    if (db || !file.endsWith(".db.test.ts")) files.push(file)
+    if (file.endsWith(".db.test.ts") === db) files.push(file)
   return files.sort()
 }
 

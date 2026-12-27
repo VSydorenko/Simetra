@@ -17,6 +17,7 @@ import {
 } from "simetra/model"
 import type { CalendarSource } from "./calendar-source"
 import { useTexts } from "./messages"
+import type { ObjectForms } from "simetra/ui/model"
 
 // Каталог — артефакт збірки, а не стан сесії: хости читають його з власного
 // контексту, тож колонки є й тоді, коли рантайму даних ще чи вже немає.
@@ -37,6 +38,9 @@ const TimeZoneContext = createContext<string | null>(null)
 // знає.
 const CalendarContext = createContext<CalendarSource | undefined>(undefined)
 
+// Код форм дає застосунок згенерованою реєстрацією: каталог несе лише ознаку.
+const FormsContext = createContext<ObjectForms | undefined>(undefined)
+
 // Назва застосунку — окремо з тієї ж причини.
 const ApplicationContext = createContext<ClientCatalog["application"] | null>(
   null
@@ -54,6 +58,11 @@ export function CatalogProvider(props: {
    * dates and have no calendar button.
    */
   calendar?: CalendarSource | undefined
+  /**
+   * The lazy imports of the object form code: `objectForms` of the generated
+   * `object-forms.ts`. `simetraApp` checks them against the catalog.
+   */
+  forms?: ObjectForms | undefined
   children?: ReactNode
 }) {
   const index = useMemo(
@@ -88,9 +97,13 @@ export function CatalogProvider(props: {
           CalendarContext.Provider,
           { value: props.calendar },
           createElement(
-            ReportsContext.Provider,
-            { value: reports },
-            props.children
+            FormsContext.Provider,
+            { value: props.forms },
+            createElement(
+              ReportsContext.Provider,
+              { value: reports },
+              props.children
+            )
           )
         )
       )
@@ -118,6 +131,11 @@ export function PageTitle(props: { children?: string }) {
     props.children ? `${props.children} — ${name}` : name
   )
 }
+
+/** The loader of the form code of `object` (`"<Kind>.<Name>"`); не публічний API. */
+export const useObjectFormLoader = (
+  object: string
+): ObjectForms[string] | undefined => useContext(FormsContext)?.[object]
 
 /** What loads the calendar of the date fields; не публічний API. */
 export const useCalendarSource = (): CalendarSource | undefined =>

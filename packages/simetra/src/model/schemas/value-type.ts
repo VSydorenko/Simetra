@@ -759,6 +759,36 @@ export function sumDecimals(
 }
 
 /**
+ * The exact product of two decimal numbers as decimal text without an
+ * exponent, rounded to `scale` fraction digits; a half rounds away from zero,
+ * as Postgres `numeric` does. The text always has `scale` fraction digits
+ * (`2 × 3` at scale 2 is `"6.00"`), and zero has no sign. `undefined` — a
+ * factor is not a finite number.
+ *
+ * Use it both in the form code (`<Name>.form.ts`) and in the `beforeWrite`
+ * hook: the amount a person sees then equals the amount the server writes.
+ */
+export function multiplyDecimals(
+  a: number | string,
+  b: number | string,
+  scale: number
+): string | undefined {
+  const left = readDecimal(a)
+  const right = readDecimal(b)
+  if (left === undefined || right === undefined) return undefined
+  const int = left.int * right.int
+  const shift = left.exp + right.exp + scale
+  if (shift >= 0) {
+    return partsText({ int: int * 10n ** BigInt(shift), exp: -scale })
+  }
+  // Ділення `BigInt` відкидає дріб до нуля, тож половину додаємо за модулем.
+  const divisor = 10n ** BigInt(-shift)
+  const size = int < 0n ? -int : int
+  const rounded = (size + divisor / 2n) / divisor
+  return partsText({ int: int < 0n ? -rounded : rounded, exp: -scale })
+}
+
+/**
  * Межі числа й формат рядка (спека промоції §9.3): властивість лише на
  * скалярі свого типу, межі — у множині значень типу й упорядковані, вираз
  * мусить бути придатним для Postgres. Схема пропускає лише те, що компілятор

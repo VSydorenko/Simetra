@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "fcddaffc20ac62b3f044f3d74d2afbb3bfd9ef4fc8ba55fbaf1ff745ca17cb6c",
+  "snapshotHash": "14a3dfe4c68a6cb1d1ec5df8c11fae25b248b5165fa19afa0598462db5378109",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -4495,6 +4495,23 @@
             "uk": "Коментар",
             "en": "Comment"
           }
+        },
+        {
+          "id": "ebead7ed-4b63-4893-948a-2ec9604c2f3b",
+          "name": "amount",
+          "column": "amount",
+          "pgType": "numeric(15,2)",
+          "castType": "numeric",
+          "type": "Numeric",
+          "required": false,
+          "precision": 15,
+          "scale": 2,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Сума",
+            "en": "Amount"
+          }
         }
       ],
       "tabularSections": [
@@ -4556,6 +4573,44 @@
                 "uk": "Кількість",
                 "en": "Quantity"
               }
+            },
+            {
+              "id": "f2e43706-c537-41fd-9b34-5d89c7ae53ee",
+              "name": "price",
+              "column": "price",
+              "pgType": "numeric(15,2)",
+              "castType": "numeric",
+              "type": "Numeric",
+              "required": false,
+              "requiredOnPost": true,
+              "nonNegative": true,
+              "precision": 15,
+              "scale": 2,
+              "insert": true,
+              "update": true,
+              "title": {
+                "uk": "Ціна",
+                "en": "Price"
+              }
+            },
+            {
+              "id": "ef93b45b-e470-434b-b0fc-cfa94b09f2e3",
+              "name": "amount",
+              "column": "amount",
+              "pgType": "numeric(15,2)",
+              "castType": "numeric",
+              "type": "Numeric",
+              "required": false,
+              "requiredOnPost": true,
+              "total": true,
+              "precision": 15,
+              "scale": 2,
+              "insert": true,
+              "update": true,
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              }
             }
           ],
           "constraints": [
@@ -4564,6 +4619,13 @@
               "kind": "primaryKey",
               "columns": [
                 "id"
+              ]
+            },
+            {
+              "name": "goods_issue_lines_price_bounds",
+              "kind": "check",
+              "columns": [
+                "price"
               ]
             },
             {
