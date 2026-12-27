@@ -16,7 +16,11 @@ import {
   MessagesProvider,
   type CalendarSource,
 } from "simetra/ui"
-import { resolveTitle, type Translate } from "simetra/ui/model"
+import {
+  resolveTitle,
+  type ObjectForms,
+  type Translate,
+} from "simetra/ui/model"
 
 /** An object of the catalog as routes take it (P4-D spec §6). */
 export interface EntityDescriptor {
@@ -60,6 +64,45 @@ export interface SimetraAppOptions {
    * fields take typed dates and have no calendar button.
    */
   readonly calendar?: CalendarSource
+  /**
+   * The lazy imports of the object form code: `objectForms` of the generated
+   * `object-forms.ts`. It holds exactly the objects whose catalog entry
+   * declares form code, or `simetraApp` throws.
+   */
+  readonly forms?: ObjectForms
+}
+
+// Обидва боки звіряються під час створення застосунку: без імпорту обробник
+// мовчки не виконувався б, а зайвий імпорт означає реєстрацію іншої компіляції.
+function checkForms(
+  catalog: ClientCatalog,
+  index: CatalogIndex,
+  forms: ObjectForms
+): void {
+  const declared = new Set(
+    catalog.objects
+      .filter((o) => index.presentationById.get(o.id)?.changeHandler)
+      .map((o) => `${o.kind}.${o.name}`)
+  )
+  const fix =
+    "Run `simetra compile` and pass the forms of the same compile as the catalog: " +
+    "simetraApp(catalog, { forms: objectForms }) with objectForms from the generated object-forms.ts."
+  const missing = [...declared].filter((name) => !Object.hasOwn(forms, name))
+  if (missing.length > 0) {
+    throw new TypeError(
+      `simetraApp: forms has no loader for ${missing.join(", ")}, which declares presentation.changeHandler. ` +
+        "Every object with form code needs its import in forms, or the code never runs. " +
+        `${fix} (ui.object-form-missing)`
+    )
+  }
+  const undeclared = Object.keys(forms).filter((name) => !declared.has(name))
+  if (undeclared.length > 0) {
+    throw new TypeError(
+      `simetraApp: forms has ${undeclared.join(", ")}, which the catalog does not declare with presentation.changeHandler. ` +
+        "forms holds exactly the objects with form code. " +
+        `${fix} (ui.object-form-undeclared)`
+    )
+  }
 }
 
 export interface SimetraApp {
@@ -92,13 +135,14 @@ export interface SimetraApp {
  */
 export function simetraApp(
   catalog: ClientCatalog,
-  { translate, calendar }: SimetraAppOptions = {}
+  { translate, calendar, forms }: SimetraAppOptions = {}
 ): SimetraApp {
   const index = catalogIndex(
     catalog.objects,
     catalog.registers,
     catalog.interface
   )
+  checkForms(catalog, index, forms ?? {})
   const locale = catalog.defaultLocale
   const known = (ref: MetadataRef) => {
     const name = `${ref.kind}.${ref.name}`
@@ -132,7 +176,7 @@ export function simetraApp(
     Provider: (props) =>
       createElement(
         CatalogProvider,
-        { catalog, calendar },
+        { catalog, calendar, forms },
         createElement(MessagesProvider, { locale, translate }, props.children)
       ),
   }

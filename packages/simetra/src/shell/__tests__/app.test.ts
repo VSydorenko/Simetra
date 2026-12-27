@@ -3,10 +3,12 @@ import { cleanup, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { CatalogProvider, RefusalText, useCatalogEntry } from "simetra/ui"
-import { en, uk, type Translate } from "simetra/ui/model"
+import { en, uk, type ObjectForms, type Translate } from "simetra/ui/model"
+import type { ClientCatalog } from "simetra/model"
 import { SUBJECT } from "../../data/__tests__/support"
+import { useObjectFormLoader } from "../../ui/catalog"
 import { simetraApp } from "../app"
-import { catalog } from "./support"
+import { catalog, formOf } from "./support"
 
 // Спостерігаємо фабрику рантайму з пропуском до справжньої: тотожність
 // каталогу видно лише в аргументі виклику.
@@ -107,5 +109,67 @@ describe("simetraApp", () => {
     expect(() =>
       simetraApp(catalog).title({ kind: "Catalog", name: "Nope" })
     ).toThrow(TypeError)
+  })
+})
+
+describe("simetraApp: object form code", () => {
+  const task = catalog.objects[0]!
+  const name = `${task.kind}.${task.name}`
+  const declaring = (changeHandler: boolean): ClientCatalog => ({
+    ...catalog,
+    interface: {
+      objects: [
+        {
+          id: task.id,
+          icon: "book",
+          form: formOf(task),
+          commands: [],
+          ...(changeHandler && { changeHandler: true }),
+          elements: { attributes: [], relatedLists: [] },
+        },
+      ],
+      components: [],
+      subsystems: [],
+    },
+  })
+  const load = () => Promise.reject(new Error("not loaded here"))
+  const refusal = (catalog: ClientCatalog, forms?: ObjectForms) => () =>
+    simetraApp(catalog, { forms })
+
+  it.each([
+    ["no forms option", undefined],
+    ["no key of the object", {}],
+  ])("refuses a declared form without a loader: %s", (_, forms) => {
+    const create = refusal(declaring(true), forms)
+    expect(create).toThrow(TypeError)
+    expect(create).toThrow(/Catalog\.Task.*\(ui\.object-form-missing\)$/)
+  })
+
+  it.each([
+    ["an object without the key", declaring(false), name],
+    ["a name outside the catalog", declaring(true), "Catalog.Nope"],
+    ["a catalog without the section", catalog, name],
+  ])("refuses an undeclared loader: %s", (_, own, key) => {
+    const forms = { [name]: load, [key]: load }
+    const create = refusal(own, forms)
+    expect(create).toThrow(TypeError)
+    expect(create).toThrow(/\(ui\.object-form-undeclared\)$/)
+    expect(create).toThrow(key)
+  })
+
+  it("gives the hosts the loader of an object by its name", () => {
+    const seen = (app: ReturnType<typeof simetraApp>) => {
+      const found: unknown[] = []
+      function Probe() {
+        found.push(useObjectFormLoader(name))
+        found.push(useObjectFormLoader("Catalog.Nope"))
+        return null
+      }
+      render(createElement(app.Provider, null, createElement(Probe)))
+      return found
+    }
+    const app = simetraApp(declaring(true), { forms: { [name]: load } })
+    expect(seen(app)).toEqual([load, undefined])
+    expect(seen(simetraApp(catalog))).toEqual([undefined, undefined])
   })
 })
