@@ -3,8 +3,15 @@ import { describe, expect, it } from "vitest"
 import { coreInternals } from "../core"
 import { mutationStatus } from "../mutation-status"
 import type { CoreLimits, Mutation } from "../types"
-import { S, TASK, key, settle } from "./core-support"
-import { K, harness, holdReads, mounted, rowOf } from "./overlay-harness"
+import { S, TASK, key, settle, watch } from "./core-support"
+import {
+  K,
+  cardOf,
+  harness,
+  holdReads,
+  mounted,
+  rowOf,
+} from "./overlay-harness"
 
 /*
  * Текст застосунку й нестача у відмові — теж значення (спека життєвого циклу
@@ -69,6 +76,14 @@ async function open(error: CommandError = TOLD, limits?: Partial<CoreLimits>) {
       return m
     },
   }
+}
+
+/** Картку відкрито знову: читання каже, що рядка немає. */
+async function reopened(h: Awaited<ReturnType<typeof open>>["h"], id = K) {
+  const card = cardOf(h.core, id)
+  watch(card)
+  await settle()
+  expect(card.getSnapshot().rows).toEqual([])
 }
 
 const statusOf = (m: Mutation) => mutationStatus(m)
@@ -145,6 +160,42 @@ describe("the text of a refusal goes with the values", () => {
     t.h.core.commit((w) => w.hide(TASK, [K]), t.h.core.token())
     await t.dropSlot()
     expect(errorOf(m)).toEqual(BARE)
+  })
+
+  // Слот пішов видимим, а доступ зник потім: каже про це лише нове читання.
+  describe("the access is lost after the last view has gone", () => {
+    const lose = async (t: Awaited<ReturnType<typeof open>>) => {
+      await t.dropSlot()
+      t.h.fake.setVisibleScopes([])
+      await reopened(t.h)
+    }
+
+    it("a refusal already told", async () => {
+      const t = await open(TOLD, { releaseDelayMs: 10 })
+      const m = await t.refused()
+      await lose(t)
+      expect(errorOf(m)).toEqual(BARE)
+    })
+
+    it("a refusal yet to come: settled has none too", async () => {
+      const t = await open(TOLD, { releaseDelayMs: 10 })
+      const m = t.edit()
+      await lose(t)
+      await t.answer()
+      expect(errorOf(m)).toEqual(BARE)
+      expect(await m.settled).toEqual({ ok: false, error: BARE })
+    })
+
+    it("a new row not in the base yet keeps its refusal", async () => {
+      const t = await open()
+      const m = t.h.core.create(TASK, { title: "n" }, {
+        key: key(9),
+        scope: S,
+      } as never)
+      await reopened(t.h, key(9))
+      await t.answer()
+      expect(errorOf(m)).toEqual(TOLD)
+    })
   })
 
   it.each(["command.rejected", "command.busy"] as const)(

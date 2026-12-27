@@ -298,6 +298,12 @@ export interface Overlay {
    * come, then keep only {@link bareRefusal}; the values stay for `retry`.
    */
   slotDropped(object: ObjectName, key: Key, hidden: boolean): void
+  /**
+   * Inside a `commit`: a read found no row of a key without a slot. The same as
+   * {@link slotDropped} of a hidden row, except a mutation that creates the row:
+   * until its answer the row is absent by right.
+   */
+  absent(object: ObjectName, key: Key): void
   /** Inside a `commit`: the purge of a pair erased the fields of its key queues. */
   eraseScope(object: ObjectName, scope: string | null): void
   /** Settles every mutation, each key queue whole, and empties the journal. */
@@ -535,9 +541,9 @@ interface JournalEntry {
   state: JournalState
   error: CommandError | undefined
   /**
-   * The slot of the row was last dropped while `hidden`: until a slot stands
-   * again nobody confirmed the access, so a refusal, also a later one, is
-   * {@link bareRefusal}.
+   * The slot of the row was last dropped while `hidden`, or a read found no
+   * row after it: until a slot stands again nobody confirmed the access, so a
+   * refusal, also a later one, is {@link bareRefusal}.
    */
   concealed: boolean
   attempt: Attempt
@@ -1349,13 +1355,22 @@ export function createOverlay(deps: {
   /**
    * Whether a refusal of the entry may be shown whole: its row gives values.
    * Without a slot (a `create`, a write with no view) nothing hides it, unless
-   * the slot went away hidden.
+   * the entry is `concealed`.
    */
   const showsValues = ({ object, key, concealed }: JournalEntry): boolean => {
     const e = objectOf(object).rows.get(key)
     return e === undefined
       ? !concealed
       : e.removed === undefined && e.stale.hidden === undefined
+  }
+
+  /** Until a slot stands again, the refusals of the entry are bare. */
+  const conceal = (entry: JournalEntry): void => {
+    entry.concealed = true
+    if (entry.error === undefined) return
+    entry.error = bareRefusal(entry.error)
+    stripResult(entry.attempt)
+    changed(entry)
   }
 
   /**
@@ -3063,12 +3078,14 @@ export function createOverlay(deps: {
 
     slotDropped(object, key, hidden) {
       for (const entry of queueOf(object, key)?.entries ?? []) {
-        entry.concealed = hidden
-        if (!hidden || entry.error === undefined) continue
-        entry.error = bareRefusal(entry.error)
-        stripResult(entry.attempt)
-        changed(entry)
+        if (hidden) conceal(entry)
+        else entry.concealed = false
       }
+    },
+
+    absent(object, key) {
+      for (const entry of queueOf(object, key)?.entries ?? [])
+        if (!entry.creates) conceal(entry)
     },
 
     eraseScope(object, scope) {
