@@ -134,3 +134,25 @@ export function withDay(
     .join(" ")
     .trimEnd()
 }
+
+/** The clock a typed text holds; empty — none. */
+export function clockOfInput(text: string): string {
+  const [date = "", clock] = partsOf(text)
+  // Набраний без дня час лишається часом.
+  return clock ?? (date.includes(":") ? date : "")
+}
+
+/**
+ * The typed text with another clock: the day stays. `undefined` — the text has
+ * no day yet to put it beside.
+ */
+export function withClock(
+  text: string,
+  clock: string,
+  options: Pick<TextOptions, "locale">
+): string | undefined {
+  const day = dayOfInput(text, options)
+  return day === undefined
+    ? undefined
+    : `${dateInputText(day, options)} ${clock}`.trimEnd()
+}

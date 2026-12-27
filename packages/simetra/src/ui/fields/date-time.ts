@@ -12,10 +12,12 @@ import {
 } from "react"
 import { isDate, momentToZonedTime, zonedTimeToMoment } from "simetra/model"
 import {
+  clockOfInput,
   dateInputText,
   dayOfInput,
   readDateInput,
   shortClock,
+  withClock,
   withDay,
   zonedTimeOf,
 } from "simetra/ui/model"
@@ -136,8 +138,22 @@ export function DateInput({
     if (reason === undefined) onChange(next)
     else onChange(next, reason)
   }
-  const pick = (day: string) => {
-    const next = withTime ? withDay(shown, day, options) : text(day)
+  /** Людина пішла з поля: прочитане стає записом мови, решта лишається. */
+  const settle = () => {
+    setTyping(false)
+    setMemory((now) =>
+      now.own !== undefined && now.own.refused !== true
+        ? { ...now, own: { value: now.own.value } }
+        : now
+    )
+  }
+  const pick = (day: string, clock?: string) => {
+    // Набраний у вікні час, коли в полі ще не було дня.
+    const next = !withTime
+      ? text(day)
+      : clock
+        ? `${dateInputText(day, options)} ${clock}`
+        : withDay(shown, day, options)
     // Часу за людину не ставимо: лишається його дописати.
     const isShort =
       withTime === true &&
@@ -163,12 +179,7 @@ export function DateInput({
       .join(" "),
     value: shown,
     onChange: ({ target }: ChangeEvent<HTMLInputElement>) => give(target.value),
-    onBlur: () => {
-      setTyping(false)
-      // Прочитане стає записом мови, решта лишається набраним.
-      if (memory.own !== undefined && memory.own.refused !== true)
-        setMemory({ ...memory, own: { value: memory.own.value } })
-    },
+    onBlur: settle,
     // Сполучення клавіш зберігає чи веде геть, а `Esc` закриває вікно запису,
     // коли фокус іще в полі.
     onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
@@ -192,6 +203,21 @@ export function DateInput({
           value: dayOfInput(shown, options),
           typed: shown,
           disabled: input.disabled === true,
+          time:
+            withTime === false
+              ? undefined
+              : {
+                  value: clockOfInput(shown),
+                  onChange: (clock) => {
+                    const next = withClock(shown, clock, options)
+                    if (next !== undefined) give(next)
+                  },
+                  onClose: (clock) => {
+                    // Час без дня не губиться: поле скаже, чого бракує.
+                    if (shown === "" && clock !== "") give(clock)
+                    settle()
+                  },
+                },
           onPick: pick,
           children: control,
         }),
