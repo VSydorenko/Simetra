@@ -519,8 +519,7 @@ export function reportLookShape(naming: ReportNaming) {
 }
 
 /** What the engine does not form yet; the feature a refusal names. */
-export type ReportUnsupported =
-  "parts" | "cols" | "blocks" | "period" | "recorder"
+export type ReportUnsupported = "parts" | "cols" | "blocks"
 
 interface ReportBody {
   parts: {
@@ -581,8 +580,7 @@ export function reportStandardPlaces(
  * engine learns loses its line here.
  */
 export function unsupportedReportSettings(
-  body: ReportBody,
-  standardOf: ReportNaming["standardOf"]
+  body: ReportBody
 ): { path: Path; feature: ReportUnsupported }[] {
   const found: { path: Path; feature: ReportUnsupported }[] = []
   const add = (feature: ReportUnsupported, path: Path) =>
@@ -592,9 +590,6 @@ export function unsupportedReportSettings(
     if (cols !== undefined) add("cols", ["parts", p, "cols"])
     if (rows.length > 1) add("blocks", ["parts", p, "rows", 1])
   })
-  for (const { standard, path } of reportStandardPlaces(body, standardOf)) {
-    add(standard, path)
-  }
   return found
 }
 

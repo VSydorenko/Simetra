@@ -1,12 +1,4 @@
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   runtimeCatalogSchema,
@@ -17,25 +9,6 @@ import {
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
 import { prepareReport } from "../report"
-
-// `period` і `recorder` рушій ще не бере, і суд можливостей закрив би собою
-// все, що запит розв'язує для них: тут його рядки знімаються вибірково.
-const engine = vi.hoisted(() => ({ time: false }))
-vi.mock("simetra/model", async (original) => {
-  const model = await original<typeof import("simetra/model")>()
-  return {
-    ...model,
-    unsupportedReportSettings: (
-      ...args: Parameters<typeof model.unsupportedReportSettings>
-    ) =>
-      model
-        .unsupportedReportSettings(...args)
-        .filter(
-          ({ feature }) =>
-            !engine.time || (feature !== "period" && feature !== "recorder")
-        ),
-  }
-})
 
 // Звірка запиту звіту (спека звітів §5.3, кейс 13 — частина до бази).
 // Фікстура — звіт повної фікстури (каталог регістрів буває лише з функціями
@@ -479,12 +452,6 @@ describe("prepareReport: a standard field of another report", () => {
 })
 
 describe("prepareReport: the period and the document", () => {
-  beforeEach(() => {
-    engine.time = true
-  })
-  afterEach(() => {
-    engine.time = false
-  })
   const step = (of: "month" | "year") => ({
     field: standard("period"),
     step: of,
@@ -625,10 +592,7 @@ describe("prepareReport: the period and the document", () => {
 })
 
 describe("prepareReport: what the engine does not form yet", () => {
-  const recorder = () => ({ field: standard("recorder") })
-  const period = () => ({ field: standard("period"), step: "month" as const })
-  const list = (group: object = { field: field("company") }) =>
-    ({ rows: [{ groups: [group] }] }) as ReportSettings["parts"][number]
+  const list = () => ({ rows: groups(field("company")) })
   const block = { groups: [] }
 
   it.each<[string, () => Partial<ReportSettings>, string]>([
@@ -642,30 +606,6 @@ describe("prepareReport: what the engine does not form yet", () => {
       "a second block of rows",
       () => ({ parts: [{ rows: [block, block] }] }),
       "parts.0.rows.1",
-    ],
-    [
-      "a group by the document",
-      () => ({ parts: [list(recorder())] }),
-      "parts.0.rows.0.groups.0.field",
-    ],
-    [
-      "a group by the period",
-      () => ({ parts: [list(period())] }),
-      "parts.0.rows.0.groups.0.field",
-    ],
-    [
-      "a filter by the document",
-      () => ({
-        filters: [
-          { where: { not: { attribute: standard("recorder"), op: "isNull" } } },
-        ],
-      }),
-      "filters.0.where.not.attribute",
-    ],
-    [
-      "an order by the period",
-      () => ({ order: [{ by: standard("period"), direction: "asc" }] }),
-      "order.0.by",
     ],
   ])("%s", (_, change, path) => {
     expect(run(settings(change()))).toEqual(

@@ -191,8 +191,7 @@ function resolve(
   if (!report.variants.some((v) => v.id === settings.variant)) {
     invalid("settings.variant")
   }
-  // Поле іншого звіту — не поле цього, хоч як воно зветься; до суду
-  // можливостей, бо те саме поле свого звіту рушій може й формувати.
+  // Поле іншого звіту — не поле цього, хоч як воно зветься.
   for (const { path, ref, standard } of reportStandardPlaces(
     settings,
     reportStandardFieldOf
@@ -201,10 +200,7 @@ function resolve(
       invalid(["settings", ...path].join("."))
     }
   }
-  const [unsupported] = unsupportedReportSettings(
-    settings,
-    reportStandardFieldOf
-  )
+  const [unsupported] = unsupportedReportSettings(settings)
   if (unsupported !== undefined) {
     invalid(
       ["settings", ...unsupported.path].join("."),

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import {
   compile,
   deleteElement,
@@ -11,25 +11,6 @@ import { buildRuntimeCatalog, registerDescriptions } from "../runtime-catalog"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { REPORT_FILE, stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
-
-// `period` і `recorder` рушій ще не бере, і `report.unsupported` закрив би
-// собою решту їхніх перевірок: тут його рядки знімаються вибірково.
-const engine = vi.hoisted(() => ({ time: false }))
-vi.mock("simetra/model", async (original) => {
-  const model = await original<typeof import("simetra/model")>()
-  return {
-    ...model,
-    unsupportedReportSettings: (
-      ...args: Parameters<typeof model.unsupportedReportSettings>
-    ) =>
-      model
-        .unsupportedReportSettings(...args)
-        .filter(
-          ({ feature }) =>
-            !engine.time || (feature !== "period" && feature !== "recorder")
-        ),
-  }
-})
 
 // Перевірки оголошення звіту (спека звітів §5.1–§5.3): по випадку на код, з
 // місцем. Невідомі імена — `report-references.test.ts`, межі самої форми —
@@ -267,42 +248,6 @@ describe("report checks", () => {
           "a second block of rows",
           { parts: [{ rows: [...rows, ...rows] }] },
           "parts/0/rows/1",
-        ],
-        [
-          "a group by the document",
-          { parts: [{ rows: [{ groups: [recorder] }] }] },
-          "parts/0/rows/0/groups/0/field",
-        ],
-        [
-          "a group by the period",
-          {
-            parts: [{ rows: [{ groups: [{ field: "period", step: "day" }] }] }],
-          },
-          "parts/0/rows/0/groups/0/field",
-        ],
-        [
-          "a filter by the document",
-          { filters: [{ where: { attribute: "recorder", op: "isNull" } }] },
-          "filters/0/where/attribute",
-        ],
-        [
-          "an order by the period",
-          { order: [{ by: "period", direction: "asc" }] },
-          "order/0/by",
-        ],
-        [
-          "the document among the quick settings",
-          { screen: ["recorder"] },
-          "screen/0",
-        ],
-        [
-          "a rule of look over the document",
-          {
-            format: [
-              { when: { attribute: "recorder", op: "isNull" }, style: "red" },
-            ],
-          },
-          "format/0/when/attribute",
         ],
       ] as [string, object, string][]
     ).map(([name, patch, at]): [string, Change, string, string] => [
@@ -628,12 +573,6 @@ describe("the scale of a derived measure", () => {
 })
 
 describe("the period and the document of a variant", () => {
-  beforeEach(() => {
-    engine.time = true
-  })
-  afterEach(() => {
-    engine.time = false
-  })
   const document = { type: "Document.Receipt", id: uuid(1) }
   const is = (value: unknown = document) => ({
     attribute: "recorder",

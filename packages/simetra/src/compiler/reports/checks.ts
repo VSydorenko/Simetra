@@ -171,14 +171,13 @@ function standardNameDiagnostics(file: string, report: Report): Diagnostic[] {
 /** Можливості форми, яких рушій ще не рахує: та сама відмова, що й у запиті. */
 function unsupportedDiagnostics(file: string, report: Report): Diagnostic[] {
   return report.variants.flatMap((variant, v) =>
-    unsupportedReportSettings(variant, reportStandardFieldNamed).map(
-      ({ path, feature }) =>
-        diagnostic(
-          "report.unsupported",
-          file,
-          toPointer(["variants", v, ...path]),
-          { feature }
-        )
+    unsupportedReportSettings(variant).map(({ path, feature }) =>
+      diagnostic(
+        "report.unsupported",
+        file,
+        toPointer(["variants", v, ...path]),
+        { feature }
+      )
     )
   )
 }
@@ -201,8 +200,7 @@ function recorderDiagnostics(
   const byName = new Map(report.measures.map((m) => [m.name, m]))
   const names = new Map(report.measures.map((m) => [m.id!, m.name]))
   return report.variants.flatMap((variant, v) => {
-    if (unsupportedReportSettings(variant, reportStandardFieldNamed).length > 0)
-      return []
+    if (unsupportedReportSettings(variant).length > 0) return []
     return refusedReportSettings(variant, reportStandardFieldNamed, available, {
       componentsOf: (name) =>
         (components.get(byName.get(name)?.id ?? "") ?? []).map((id) =>

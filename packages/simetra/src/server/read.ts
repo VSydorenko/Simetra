@@ -19,6 +19,7 @@ import {
   metadataRefSchema,
   readQuerySchema,
   registerSource,
+  reportGroupKey,
   decodeGroup,
   decodeValues,
   fieldOrderRefusal,
@@ -34,6 +35,7 @@ import {
   type ReadQuery,
   type ReadRows,
   type RegisterReadQuery,
+  type ReportPeriodStep,
   type ServerReadQuery,
   type RuntimeAttribute,
   type RuntimeCatalog,
@@ -54,6 +56,15 @@ import {
   parse,
 } from "./decode"
 import { isRegister, withObject, type ReadTarget } from "./errors"
+import {
+  balanceRows,
+  documentOrder,
+  isPresentKey,
+  openingColumn,
+  periodStart,
+  type LevelsBalance,
+  type LevelsRecorder,
+} from "./read-balance"
 import {
   renderFilter,
   topLevelParentEq,
@@ -556,16 +567,28 @@ function binder() {
   return { params, bind }
 }
 
-type GroupsQuery = Extract<ServerReadQuery, { groupBy: unknown }>
+/** One group of a plan; only the server cuts a date into steps. */
+export interface GroupBy {
+  attribute: string
+  step?: ReportPeriodStep
+}
+
+/**
+ * The name of a group in `levels` and in the key of a row: the attribute, with
+ * its step when it has one, because one date may stand in several groups.
+ */
+export const groupName = ({ attribute, step }: GroupBy): string =>
+  step === undefined ? attribute : reportGroupKey({ field: attribute, step })
 
 /**
  * Values computed over the sums of one row: a SQL expression and the attribute
  * that names it in the answer and gives the type of its text. `sumOf` gives the
- * aggregate of an attribute in `sum`, zero without rows; `bind` takes a value as
- * a parameter.
+ * aggregate of an attribute in `sum`, zero without rows; with `balance` it gives
+ * the balance of the resource whose `opening` column it names. `bind` takes a
+ * value as a parameter.
  */
 export type GroupValues = (
-  sumOf: (attribute: string) => string,
+  sumOf: (attribute: string, balance?: "opening" | "closing") => string,
   bind: ReturnType<typeof binder>["bind"]
 ) => readonly { attribute: RuntimeAttribute; sql: string }[]
 
@@ -579,6 +602,22 @@ export interface GroupLevels {
   levels: readonly (readonly string[])[]
   max: number
   values?: GroupValues
+  /**
+   * The document of a source by document. Grouped by it, a row carries its
+   * `place` in time.
+   */
+  recorder?: LevelsRecorder
+  /** Balances that run over time; only with `values`. */
+  balance?: LevelsBalance
+}
+
+/** Ключ плану: реквізит відповіді, його колонки у `FROM` і пари рядка. */
+interface GroupKey {
+  attribute: RuntimeAttribute
+  columns: string[]
+  pairs: string[]
+  /** Чим ключ стоїть у часі; без цього — звичайний вимір. */
+  time?: "period" | "recorder"
 }
 
 /** Рівень плану: ключі, за якими він згортає, і його число `GROUPING(…)`. */
@@ -662,25 +701,49 @@ function groupLevels(
  * Значення над сумами (`values`) рахує зовнішній `SELECT`: там агрегати вже
  * згорнуто на рівні рядка, тож вираз пише кожен з них один раз, а не сумує
  * рядки знову.
+ *
+ * Час (`recorder`, `balance`) додає одне вікно над тими самими рівнями: у ньому
+ * наростає залишок і за ним стоять документи, тож число й порядок не
+ * розходяться. Рядки залишку, що лише додаються в суму (`balanceRows`),
+ * відпадають після вікна, і межа рахує те, що лишилось.
  */
 function groupsPlan(
-  query: Pick<GroupsQuery, "groupBy" | "sum">,
+  query: { groupBy: readonly GroupBy[]; sum?: readonly string[] | undefined },
   from: string,
   where: string,
   columns: ReadonlyMap<string, FilterColumn>,
   { params, bind }: ReturnType<typeof binder>,
-  { levels: names, max, values }: GroupLevels = {
-    levels: [query.groupBy.map(({ attribute }) => attribute)],
+  { levels: names, max, values, recorder, balance }: GroupLevels = {
+    levels: [query.groupBy.map(groupName)],
     max: READ_GROUPS_MAX,
   }
 ): GroupsPlan | { error: CommandError } {
-  const keys: RuntimeAttribute[] = []
-  for (const [i, { attribute: name }] of query.groupBy.entries()) {
+  const planned: GroupKey[] = []
+  for (const [i, group] of query.groupBy.entries()) {
+    const { attribute: name, step } = group
     const path = `groupBy.${i}.attribute`
     const attribute = aggregated(columns, name, path, attributeGroupable)
     if ("error" in attribute) return attribute
-    keys.push(attribute)
+    if (step === undefined) {
+      planned.push({
+        attribute,
+        columns: columnsOf(attribute).map((column) => `t.${ident(column)}`),
+        pairs: attributePairs([attribute], "t"),
+        ...(name === recorder?.attribute ? { time: "recorder" as const } : {}),
+      })
+      continue
+    }
+    const start = periodStart(`t.${ident(attribute.column)}`, step)
+    const own = groupName(group)
+    planned.push({
+      // Дата двома кроками — два ключі: спільна колонка відповіді їх злила б.
+      attribute: { ...attribute, name: own, column: own },
+      columns: [start],
+      pairs: [`${literal(own)}, ${start}`],
+      time: "period",
+    })
   }
+  const keys = planned.map(({ attribute }) => attribute)
   const sums: RuntimeAttribute[] = []
   for (const [i, name] of (query.sum ?? []).entries()) {
     const attribute = aggregated(columns, name, `sum.${i}`, attributeSummable)
@@ -691,7 +754,7 @@ function groupsPlan(
   const key =
     keys.length === 0
       ? "'{}'"
-      : `${jsonbBuildObject(attributePairs(keys, "t"))}::text`
+      : `${jsonbBuildObject(planned.flatMap(({ pairs }) => pairs))}::text`
   const sumText = (pairs: readonly string[]) =>
     pairs.length === 0 ? "" : `, ${jsonbBuildObject([...pairs])}::text AS sum`
   // Голі агрегати — для зовнішнього `SELECT`. Порожня вибірка має нуль уже тут:
@@ -710,17 +773,17 @@ function groupsPlan(
           )
           .join("")
   const levels = groupLevels(keys, names)
-  const columnList = (attributes: readonly RuntimeAttribute[]) =>
-    attributes
-      .flatMap(columnsOf)
-      .map((column) => `t.${ident(column)}`)
+  const columnList = (of: readonly RuntimeAttribute[]) =>
+    planned
+      .filter(({ attribute }) => of.includes(attribute))
+      .flatMap((k) => k.columns)
       .join(", ")
   let level = ""
   let groupBy = ""
+  // Пара — один біт: обидві її колонки згортаються разом.
+  const grouping = `GROUPING(${planned.map((k) => k.columns[0]).join(", ")})`
   if (levels.length > 1) {
-    // Пара — один біт: обидві її колонки згортаються разом.
-    const bits = keys.map(({ column }) => `t.${ident(column)}`).join(", ")
-    level = `, GROUPING(${bits})::text AS level`
+    level = `, ${grouping}::text AS level`
     groupBy = ` GROUP BY GROUPING SETS (${levels
       .map((l) => `(${columnList(l.keys)})`)
       .join(", ")})`
@@ -728,15 +791,79 @@ function groupsPlan(
     // Без `GROUP BY` порожня вибірка дає один рядок підсумку, а не жодного.
     groupBy = ` GROUP BY ${columnList(keys)}`
   }
-  const limit = bind(String(max + 1))
-  const text = `SELECT ${key} AS key, count(*) AS n${sum}${level} FROM ${from}${where}${groupBy} LIMIT ${limit}`
-  if (values === undefined) {
-    return { statement: { text, params }, groups: { keys, sums, levels, max } }
+  const limit = ` LIMIT ${bind(String(max + 1))}`
+  const document = planned.find(({ time }) => time === "recorder")
+  const place = document === undefined ? "" : ", row_number() OVER w AS place"
+  let running = ""
+  let window = ""
+  let shown = ""
+  if (balance !== undefined || document !== undefined) {
+    const partition = [
+      ...(levels.length > 1 ? [grouping] : []),
+      ...planned.flatMap((k) => (k.time === undefined ? k.columns : [])),
+    ]
+    // Період — перед документом, хоч де він стоїть у групах: документ із
+    // рухами в кількох місяцях наростає в кожному з них.
+    const order = [
+      ...planned.flatMap((k) =>
+        k.time === "period" ? [`${k.columns[0]} NULLS FIRST`] : []
+      ),
+      ...(document === undefined
+        ? []
+        : documentOrder(
+            `pg_catalog.min(t.${ident(recorder!.moment)})`,
+            document.attribute
+          )),
+    ]
+    window = ` WINDOW w AS (${[
+      ...(partition.length === 0
+        ? []
+        : [`PARTITION BY ${partition.join(", ")}`]),
+      ...(order.length === 0 ? [] : [`ORDER BY ${order.join(", ")}`]),
+      "ROWS UNBOUNDED PRECEDING",
+    ].join(" ")})`
   }
-  const computed = values((name) => {
+  const sumColumn = (name: string) => {
     const index = sums.findIndex((attribute) => attribute.name === name)
     if (index === -1) throw new Error("a value reads an attribute outside sum")
-    return `g.s${index}`
+    return { index, column: `t.${ident(sums[index]!.column)}` }
+  }
+  let count = "count(*)"
+  if (balance !== undefined) {
+    if (values === undefined) throw new Error("a balance has no values")
+    running = balance.resources
+      .map(({ receipt, expense }, i) => {
+        const turnover = `${sumColumn(receipt).column} - ${sumColumn(expense).column}`
+        return `, coalesce(pg_catalog.sum(pg_catalog.sum(t.${openingColumn(i)} + ${turnover})) OVER w, 0) AS c${i}`
+      })
+      .join("")
+    const absent = planned
+      .filter(({ time }) => time !== undefined)
+      .map(({ columns: [column] }) => isPresentKey(column!))
+    shown = absent.length === 0 ? "" : `, ${absent.join(" AND ")} AS shown`
+    // Момент мають лише рухи самого документа: нуль у підсумку каже, що їх
+    // у відрізку немає.
+    if (balance.document !== undefined)
+      count = `count(t.${ident(recorder!.moment)})`
+  }
+  const text = `SELECT ${key} AS key, ${count} AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
+  if (values === undefined) {
+    if (place !== "") throw new Error("a place has no values")
+    return {
+      statement: { text: `${text}${limit}`, params },
+      groups: { keys, sums, levels, max },
+    }
+  }
+  const sumOf = (name: string) => `g.s${sumColumn(name).index}`
+  const computed = values((name, value) => {
+    if (value === undefined) return sumOf(name)
+    const resources = balance?.resources ?? []
+    const index = resources.findIndex(({ opening }) => opening === name)
+    if (index === -1) throw new Error("a value reads an unknown balance")
+    const { receipt, expense } = resources[index]!
+    return value === "closing"
+      ? `g.c${index}`
+      : `(g.c${index} - (${sumOf(receipt)} - ${sumOf(expense)}))`
   }, bind)
   const outer = sumText(
     computed.map(
@@ -745,7 +872,12 @@ function groupsPlan(
   )
   return {
     statement: {
-      text: `SELECT g.key, g.n${level === "" ? "" : ", g.level"}${outer} FROM (${text}) g`,
+      // Рядки поза відповіддю в межу не входять, тож вона стоїть після них.
+      text:
+        `SELECT g.key, g.n${level === "" ? "" : ", g.level"}${place === "" ? "" : ", g.place"}${outer} FROM ` +
+        (shown === ""
+          ? `(${text}${limit}) g`
+          : `(${text}) g WHERE g.shown${limit}`),
       params,
     },
     groups: {
@@ -1372,7 +1504,9 @@ function decodeGroups(
   target: ReadTarget,
   { keys, sums, levels, max }: GroupsShape,
   rows: readonly Record<string, unknown>[]
-): { level: GroupLevel; group: ReadGroup }[] | { error: CommandError } {
+):
+  | { level: GroupLevel; group: ReadGroup; place?: number }[]
+  | { error: CommandError } {
   if (rows.length > max) {
     const { error } = invalid(
       "groupBy",
@@ -1402,7 +1536,13 @@ function decodeGroups(
       count: decodeSafeInteger(row.n),
       ...(sums.length === 0 ? {} : { sum: parse(textOf(row.sum, "sum")) }),
     } as WireReadGroup)
-    return { level, group }
+    return {
+      level,
+      group,
+      ...(row.place === undefined
+        ? {}
+        : { place: decodeSafeInteger(row.place) }),
+    }
   })
 }
 
@@ -1424,9 +1564,16 @@ function groupsResult(
  * with `values` of {@link GroupLevels} they stand here instead, by their names.
  */
 export interface LevelGroup {
+  /** Names of its groups ({@link groupName}); the keys of `key` too. */
   level: readonly string[]
   key: ReadGroup["key"]
+  /**
+   * The rows of the source in the group; a balance held to one document counts
+   * the rows of that document only.
+   */
   count: number
+  /** Where the document stands in time among the rows of its level. */
+  place?: number
   sum?: Record<string, string | null>
 }
 
@@ -1442,10 +1589,11 @@ export async function executeLevels(
 ): Promise<LevelGroup[] | { error: CommandError }> {
   const groups = decodeGroups(target, shape, await run(statement, target))
   if ("error" in groups) return groups
-  return groups.map(({ level, group: { key, count, sum } }) => ({
+  return groups.map(({ level, group: { key, count, sum }, place }) => ({
     level: level.keys.map((attribute) => attribute.name),
     key,
     count,
+    ...(place === undefined ? {} : { place }),
     ...(sum === undefined
       ? {}
       : {
@@ -1731,17 +1879,18 @@ function prepareRegisterRead(
 }
 
 /** Groups of a register source with levels: `source` and `where` of a read. */
-export type RegisterLevelsQuery = Extract<
-  RegisterReadQuery,
-  { groupBy: unknown }
+export type RegisterLevelsQuery = Omit<
+  Extract<RegisterReadQuery, { groupBy: unknown }>,
+  "groupBy"
 > &
-  GroupLevels & { narrow?: SourceNarrowing }
+  GroupLevels & { groupBy: readonly GroupBy[]; narrow?: SourceNarrowing }
 
 /**
  * The groups plan of a register source with several levels in one statement:
  * the same selection and the same rules of `groupBy` and `sum` as a read, run
  * by {@link executeLevels}. Only the server calls it: a request has neither
- * levels nor `narrow`.
+ * levels nor `narrow`. With `balance` the opening balances are a second read of
+ * the same register, under the same `where` and `narrow`.
  * Throws on a level outside `groupBy`, a repeated level and a `groupBy`
  * attribute no level has.
  */
@@ -1752,18 +1901,34 @@ export function prepareRegisterLevels(
   const register = registerOf(catalog, query.register)
   if (register === undefined) return invalid("register", "structural")
   const binding = binder()
-  const selection = registerSelection(catalog, register, query, binding.bind)
-  const plan =
-    "error" in selection
-      ? selection
-      : groupsPlan(
-          query,
-          selection.from,
-          selection.where,
-          selection.filterColumns,
-          binding,
-          query
-        )
+  const plan = ((): GroupsPlan | { error: CommandError } => {
+    const selection = registerSelection(catalog, register, query, binding.bind)
+    if ("error" in selection) return selection
+    const { filterColumns } = selection
+    const { balance } = query
+    if (balance === undefined) {
+      const { from, where } = selection
+      return groupsPlan(query, from, where, filterColumns, binding, query)
+    }
+    const opening =
+      balance.source === undefined
+        ? undefined
+        : registerSelection(
+            catalog,
+            register,
+            { ...query, source: balance.source },
+            binding.bind
+          )
+    if (opening !== undefined && "error" in opening) return opening
+    const rows = balanceRows(
+      { ...query, balance },
+      filterColumns,
+      selection,
+      opening,
+      binding.bind
+    )
+    return groupsPlan(query, rows, "", filterColumns, binding, query)
+  })()
   return "error" in plan
     ? { error: withObject(plan.error, register) }
     : { object: register, plan }
