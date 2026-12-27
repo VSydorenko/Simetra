@@ -3,6 +3,7 @@ import type { CardInput } from "simetra/data"
 import { useWriter, type CardReaders } from "simetra/data/react"
 import { encodeAttributeValue, type CatalogEntry } from "simetra/model"
 import { createFormController } from "simetra/ui/model"
+import { useTimeZone } from "../catalog"
 import { folderValues, isFolder } from "../folder"
 import { postingPorts } from "./posting"
 import type { CardForm } from "./use-card-form"
@@ -50,9 +51,15 @@ export function useNewCardForm(input: {
 }): CardForm {
   const { object, entry, scope, initial, query, open } = input
   const writer = useWriter()
+  const timezone = useTimeZone()
   const [form] = useState(() =>
     createFormController({
-      target: { new: true, entry, ...(scope === undefined ? {} : { scope }) },
+      target: {
+        new: true,
+        entry,
+        timezone,
+        ...(scope === undefined ? {} : { scope }),
+      },
       open: (id) => open({ object, id, ...query }),
       writer: {
         ...postingPorts(writer, entry),

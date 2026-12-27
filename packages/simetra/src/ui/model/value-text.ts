@@ -235,7 +235,8 @@ export function valueText(
         return dateText(String(value), format)
       case "dateTime": {
         const zoned = zonedTimeOf(value, options.timezone)
-        if (zoned === undefined) return String(value)
+        // День без часу — теж значення: момент йому ще поставить сервер.
+        if (zoned === undefined) return dateText(String(value), format)
         // Частки секунди людині нічого не кажуть; повний момент тримає поле.
         const [local = ""] = zoned.local.split(".")
         const [date = "", clock = ""] = shortClock(local).split("T")
