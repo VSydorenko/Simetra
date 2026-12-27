@@ -545,8 +545,8 @@ describe("required attributes of a declared form", () => {
     expect(
       errors(result)
         .filter(({ params }) => params!.attribute === "date")
-        .map(({ code, params }) => [code, params!.autotime])
-    ).toEqual([["form.required-missing", "yes"]])
+        .map(({ code, params }) => [code, params!.requiredOn, params!.autotime])
+    ).toEqual([["form.required-missing", "create", "yes"]])
   })
 
   // Типову форму будує компілятор: судиться лише оголошена (тут — Card).
