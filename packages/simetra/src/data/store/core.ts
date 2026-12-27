@@ -1928,6 +1928,8 @@ export function createCore(options: {
       // клієнті не впорядковує серверних знімків (П15), тож відсутній рядок
       // ховає завжди; рядки повертає наступне читання ТЧ.
       const e = o.rows.get(key)
+      // Слот міг піти ще видимим: тоді відсутність знає лише це читання
+      if (e === undefined) overlay.absent(o.name, key)
       if (defects.has("removed-keeps-sections")) return
       if (e === undefined || e.removed !== undefined) {
         o.sections.clearOwner(scope, key)

@@ -81,6 +81,20 @@ const movementsOf = (item: string) =>
     [item]
   )
 
+/** Контрагент з одним договором: без договору накладну йому не провести. */
+async function buyer(): Promise<{ client: string; contract: string }> {
+  const [client, contract] = [randomUUID(), randomUUID()]
+  await query(
+    "INSERT INTO app.client (id, code, description, owner_id) VALUES ($1, $2, 'Buyer', $3)",
+    [client, client.slice(0, 8), keeperId]
+  )
+  await query(
+    "INSERT INTO app.contract (id, code, description, owner_id) VALUES ($1, $2, 'Deal', $3)",
+    [contract, contract.slice(0, 8), client]
+  )
+  return { client, contract }
+}
+
 /** Відмова модуля з товаром і ресурсом, яких не вистачило. */
 const shortageOf = (item: string) => ({
   error: {
@@ -324,16 +338,83 @@ describe("warehouse sample", () => {
     }, 60_000)
   })
 
+  // Чернетку зберігають і так: бракує лише для проведення, і саме воно каже де
+  describe("an issue that is not complete", () => {
+    const saved = async (
+      values: Record<string, unknown>,
+      prices: readonly string[]
+    ) => {
+      const item = await product()
+      await posted(RECEIPT, item, "5")
+      const id = randomUUID()
+      await keeper.run({
+        action: "create",
+        object: ISSUE,
+        id,
+        values: { date: "2026-12-25T09:00:00Z", ...values },
+        tabularSections: {
+          lines: prices.map((price) => ({
+            ref: randomUUID(),
+            product: item,
+            quantity: "1",
+            price,
+          })),
+        },
+      })
+      const post = async () => {
+        const [stored] = await query(
+          "SELECT version::int FROM app.goods_issue WHERE id = $1",
+          [id]
+        )
+        return keeper.run({
+          action: "post",
+          object: ISSUE,
+          id,
+          expectedVersion: stored.version,
+        })
+      }
+      return { item, post }
+    }
+
+    it("is refused at the contract when it has a client, and posted with one", async () => {
+      const { client, contract } = await buyer()
+      const without = await saved({ client }, ["10"])
+      await expect(without.post()).rejects.toMatchObject({
+        error: {
+          code: "command.rejected",
+          reason: "contract-missing",
+          path: "contract",
+          message: {
+            uk: "Вкажіть договір: без нього накладну цьому контрагентові не провести",
+          },
+        },
+      })
+      expect(await movementsOf(without.item)).toHaveLength(1)
+      const complete = await saved({ client, contract }, ["10"])
+      await complete.post()
+      expect(await movementsOf(complete.item)).toHaveLength(2)
+    }, 60_000)
+
+    it("is refused at the price of the line that has none", async () => {
+      const { item, post } = await saved({}, ["10", "0"])
+      await expect(post()).rejects.toMatchObject({
+        error: {
+          code: "command.rejected",
+          reason: "price-missing",
+          path: "lines.1.price",
+          message: { uk: "Вкажіть ціну: без неї товар не продати" },
+        },
+      })
+      expect(await movementsOf(item)).toHaveLength(1)
+    }, 60_000)
+  })
+
   // Права тут теж під перевіркою: звіт формує роль складу, а не адміністратор
   it("counts an issue without a client as a row of its own in the sales report, until it is undone", async () => {
     const item = await product()
-    const client = randomUUID()
-    await query(
-      "INSERT INTO app.client (id, code, description, owner_id) VALUES ($1, $2, 'Buyer', $3)",
-      [client, client.slice(0, 8), keeperId]
-    )
+    const { client, contract } = await buyer()
     await posted(RECEIPT, item, "5")
-    await posted(ISSUE, item, "3", undefined, { client })
+    await posted(ISSUE, item, "3", undefined, { client, contract })
     const without = await posted(ISSUE, item, "2")
 
     const report = runtimeCatalog.reports!.find(({ name }) => name === "Sales")!

@@ -158,6 +158,9 @@ that client's contracts.
    card names the product, the resource and the register that fall short. A
    line of an issue also has a price, which posting requires. The amounts
    fill in when you leave the quantity or the price.
+5. Set a price of 0, or choose a client without a contract, and post: the reason
+   stands at the price or at the contract. `GoodsIssue.module.ts` refuses with its
+   own words, and the draft can still be saved.
 
 Posting writes the movements that `posting.movements` of the document declares.
 The modules next to the documents (`GoodsReceipt.module.ts`, `GoodsIssue.module.ts`)
@@ -174,21 +177,30 @@ keep server imports out of both files.
 
 ## Refuse a write from a `beforeWrite` hook
 
-A hook refuses a write with `ctx.reject(code, { path? })`. The client gets
-`command.rejected` with your `code` as `reason`, the optional logical `path`
-of the attribute (`<section>.<attribute>` for a row of a tabular section) and
-the `object` of the phase:
+A hook refuses a write with `ctx.reject(code, { path?, message? })`. The client
+gets `command.rejected` with your `code` as `reason`, the optional logical
+`path` of the attribute (`<section>.<index>.<attribute>` for a row of a tabular
+section, the index from 0), your `message` and the `object` of the phase:
 
 ```ts
 beforeWrite({ ctx, draft }) {
-  if (draft.amount < 0) ctx.reject("amount-negative", { path: "amount" })
+  if (Number(draft.values?.amount) < 0)
+    ctx.reject("amount-negative", {
+      path: "amount",
+      message: {
+        uk: "Сума не може бути від'ємною",
+        en: "The amount cannot be negative",
+      },
+    })
   return draft
 }
 ```
 
-The error carries no message and no row data: the client maps `reason` to its
-own text. An exception thrown from a hook is not a refusal: the client gets
-`command.internal` and the exception goes to the log.
+The person reads `message` as you wrote it, in their language: at the field or
+the cell `path` names, else above the form. Everyone who gets the refusal reads
+it, so put no data into it that the person may not see. Without `message` the
+card shows a general text. An exception thrown from a hook is not a refusal: the
+client gets `command.internal` and the exception goes to the log.
 
 ## First sign-in of an imported user
 
