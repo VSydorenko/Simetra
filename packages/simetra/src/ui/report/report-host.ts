@@ -1,7 +1,6 @@
 import { Check } from "lucide-react"
 import {
   createElement,
-  Fragment,
   useId,
   useMemo,
   useRef,
@@ -16,7 +15,6 @@ import {
   reportRef,
   reportVariantSettings,
   scopeFieldOf,
-  type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CommandError,
   type Filter,
@@ -30,7 +28,6 @@ import {
   useCatalogReport,
   useTimeZone,
 } from "../catalog"
-import { RefView } from "../fields"
 import { useTextOptions, useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Notice } from "../primitives/notice"
@@ -39,6 +36,7 @@ import { RefusalText } from "../refusal"
 import { PeriodPicker, usePeriodText } from "../result/period-picker"
 import { FilterText } from "./filter-text"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
+import { ScopeNames } from "./scope-names"
 import { fieldAttribute, sheetPart, type SheetContext } from "./sheet-part"
 
 export interface ReportHostProps {
@@ -367,38 +365,6 @@ function Numbers(props: {
   return status === "cleared"
     ? words("report.cleared", "report.clearedHint")
     : words("report.idle", "report.idleHint")
-}
-
-/** Скільки скоупів називає рядок; решту каже число. */
-const SCOPES = 3
-
-function ScopeNames(props: {
-  root: string
-  ids: readonly string[]
-}): ReactElement {
-  const { root, ids } = props
-  const { message } = useTexts()
-  const attribute: CatalogEntryAttribute = {
-    ...{ name: "scope", column: "scope", type: "Ref" },
-    ...{ required: false, insert: false, update: false },
-    ref: { object: root, constraint: "scope" },
-  }
-  const rest = ids.length - SCOPES
-  return createElement(
-    Fragment,
-    null,
-    ids
-      .slice(0, SCOPES)
-      .map((id, i) =>
-        createElement(
-          Fragment,
-          { key: id },
-          i === 0 ? null : ", ",
-          createElement(RefView, { attribute, value: id, rowScope: null })
-        )
-      ),
-    rest > 0 ? `, ${message("filter.more")} ${rest}` : null
-  )
 }
 
 /** З чим сформовано числа: період, відбори, охоплені скоупи. */
