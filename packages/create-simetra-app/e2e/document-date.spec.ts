@@ -98,6 +98,19 @@ async function open(page: Page, app: App, path: string): Promise<void> {
   await page.waitForSelector("html[data-hydrated]")
 }
 
+/** Сторінка й відкрита панель не гортаються вбік. */
+async function expectNoSideScroll(page: Page): Promise<void> {
+  const excess = await page.evaluate(() =>
+    Math.max(
+      ...[
+        document.documentElement,
+        ...document.querySelectorAll('[role="dialog"]'),
+      ].map((node) => node.scrollWidth - node.clientWidth)
+    )
+  )
+  expect(excess).toBe(0)
+}
+
 /** `Alt+↓`, попередній день стрілкою, `Enter`; вікно лишається. */
 async function pickYesterday(page: Page, today: string): Promise<void> {
   await date(page).focus()
@@ -183,7 +196,9 @@ test("a document: the day in the popup, the time typed or left to the database, 
     const narrow = phone.page
     const phoneErrors = errorsOf(narrow)
     await open(narrow, app, "/goods-receipts/new")
+    await expectNoSideScroll(narrow)
     await pickYesterday(narrow, today)
+    await expectNoSideScroll(narrow)
     const popup = (await narrow.locator(".simetra-popover").boundingBox())!
     expect(popup.x).toBeGreaterThanOrEqual(0)
     expect(popup.x + popup.width).toBeLessThanOrEqual(390)
@@ -199,6 +214,10 @@ test("a document: the day in the popup, the time typed or left to the database, 
     await narrow.reload()
     await narrow.waitForSelector("html[data-hydrated]")
     await expect(date(narrow)).toHaveValue(`${written(yesterday)} 09:16`)
+    await expectNoSideScroll(narrow)
+    await open(narrow, app, "/goods-receipts")
+    await expect(narrow.locator(`[data-row-key="${second}"]`)).toBeVisible()
+    await expectNoSideScroll(narrow)
 
     expect([...errors, ...phoneErrors]).toEqual([])
   } finally {
@@ -250,6 +269,9 @@ test("Esc in the time of the popup closes the popup alone, on a page and in a pa
     const panel = page.getByRole("dialog", { name: "Договори" })
     await escape(panel.locator('input[data-field="dueAt"]'))
     await expect(panel).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(panel).toBeVisible()
+    await expectNoSideScroll(page)
   } finally {
     await context.close()
   }

@@ -34,9 +34,12 @@
       transform var(--duration);
   }
 
-  /* Доступне ім'я кнопки, на якій видно лише гліф */
+  /* Лише для диктора. Обрізаний текст ширини не втрачає: без власного розміру
+     довга підказка гортала б вузьку сторінку вбік */
   .simetra-hidden-text {
     position: absolute;
+    width: 1px;
+    height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
@@ -1313,14 +1316,6 @@
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* Лише для диктора */
-  .simetra-hidden-text {
-    position: absolute;
-    overflow: hidden;
-    clip-path: inset(50%);
     white-space: nowrap;
   }
 
