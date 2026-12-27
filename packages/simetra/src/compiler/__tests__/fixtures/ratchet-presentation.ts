@@ -201,6 +201,7 @@ function presentationFor(
       },
     ],
     openMode: "window",
+    changeHandler: true,
   }
 }
 
@@ -217,6 +218,15 @@ export function graftPresentation(stage1: FilesStageResult): void {
     stage1.objects.find((o) => o.kind === kind && o.name === name)!.data as Json
   const sale = find("Document", "Sale")
   const item = find("Catalog", "Item")
+  // `changeHandler` вимагає файл коду форми й явне збереження.
+  item.saveMode = "explicit"
+  for (const { file, data } of stage1.objects) {
+    if (data !== sale && data !== item) continue
+    stage1.formFiles.push({
+      file: file.replace(".meta.json", ".form.ts"),
+      ownerFile: file,
+    })
+  }
   for (const [data, prefix] of [
     [sale, "sale"],
     [item, "item"],

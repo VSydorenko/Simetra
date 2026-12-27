@@ -6,7 +6,7 @@
 §3.4, §5, §6. Тут — як частини з'єднані в коді зараз.
 
 ```
-metadata/*.meta.json, *.sql, *.module.ts
+metadata/*.meta.json, *.sql, *.module.ts, *.form.ts
         │  читання диска — лише в @simetrajs/designer (src/io)
         ▼
 T1 compile(files)  ──►  діагностика (file:line:col, коди правил)

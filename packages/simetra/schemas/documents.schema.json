@@ -2352,6 +2352,11 @@
             ],
             "additionalProperties": false
           }
+        },
+        "changeHandler": {
+          "description": "The form code of the object (<Name>.form.ts beside the metadata file) writes dependent values when a person has finished an edit; requires saveMode explicit.",
+          "type": "boolean",
+          "const": true
         }
       },
       "additionalProperties": false,

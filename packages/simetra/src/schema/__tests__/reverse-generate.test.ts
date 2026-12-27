@@ -1089,6 +1089,18 @@ describe("reverseGenerate", () => {
     )
   })
 
+  it.each(["module", "form"])(
+    "the hand-written .%s.ts file of a table that stays is kept",
+    async (type) => {
+      const base = model({ tables: [table("app", "orders")] })
+      const first = await reverseGenerate(base, options())
+      const path = `custom-tables/Orders/Orders.${type}.ts`
+      const existing = new Map(first.files).set(path, "export {}\n")
+      const second = await reverseGenerate(base, options(existing))
+      expect(second.files.get(path)).toBe("export {}\n")
+    }
+  )
+
   it("existing project file is not rewritten", async () => {
     const text =
       '{"name":"Mine","defaultSchema":"app","naming":{"attributeCase":"snake_case"},"title":{"uk":"Моє"}}'

@@ -890,6 +890,19 @@ describe("promoteObject: catalog from one CustomTable", () => {
     )
   })
 
+  // Прийнята таблиця не має подання, тож її код форми нічим оголосити.
+  it("refuses a form file beside an adopted table and writes nothing", async () => {
+    const files = promotionProject(PARTS)
+    const form = "custom-tables/Counterparty/Counterparty.form.ts"
+    files.set(form, "export default {}")
+    const { result } = await promoted(files)
+    expect(result.ok).toBe(false)
+    expect(result.changes).toEqual([])
+    expect(
+      result.diagnostics.filter((d) => d.code === "form.module-undeclared")
+    ).toHaveLength(1)
+  })
+
   it("compiles the result with the baseline: no assigned-once diagnostics", async () => {
     const files = promotionProject(PARTS)
     const { result, after } = await promoted(files)

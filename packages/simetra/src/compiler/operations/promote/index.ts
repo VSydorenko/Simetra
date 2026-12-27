@@ -19,6 +19,7 @@ import {
   toPointer,
   type Diagnostic,
 } from "../../diagnostics"
+import { OBJECT_CODE_SUFFIXES } from "../../companion-files"
 import { withRanges } from "../../locate"
 import { loadSqlParser, type SqlParser } from "../../sql/parse"
 import { loadPlpgsqlParser } from "../../sql/plpgsql"
@@ -72,7 +73,8 @@ import {
   type UnitPlan,
 } from "./sql"
 
-const MODULE_SUFFIX = ".module.ts"
+const codeSuffixOf = (file: string): string | undefined =>
+  OBJECT_CODE_SUFFIXES.find((suffix) => file.endsWith(suffix))
 
 /**
  * Відмова, якщо частина входу, з якої народжуються нові елементи, несе `id`
@@ -631,13 +633,14 @@ export async function promoteObject(
   if (problems.length > 0) return refused(files, problems)
 
   // 5. Файли прийнятих таблиць знімаються, файл виду й каскад пишуться.
-  // Модуль `.module.ts` — код застосунку, а не опис таблиці: він переїжджає
+  // Модуль і форма — код застосунку, а не опис таблиці: він переїжджає
   // до файлу виду, як при перейменуванні, а не зникає мовчки.
   const after = new Map(files)
   const deleted = new Set<string>()
   for (const file of objectFiles(files, object)) {
-    if (file.endsWith(MODULE_SUFFIX)) {
-      after.set(`${dir}${into.name}${MODULE_SUFFIX}`, files.get(file)!)
+    const suffix = codeSuffixOf(file)
+    if (suffix !== undefined) {
+      after.set(`${dir}${into.name}${suffix}`, files.get(file)!)
     }
     deleted.add(file)
   }
@@ -927,8 +930,8 @@ function renameDebt(
 /**
  * Таблиці ТЧ одиниці (§11): прийняті таблиці, що стають табличними
  * частинами нового об'єкта. Таблиця ТЧ лежить у схемі об'єкта й має його
- * скоуп, а модуль `.module.ts` у ТЧ місця не має — це відмова, а не мовчазне
- * зняття.
+ * скоуп, а код об'єкта (модуль, форма) у ТЧ місця не має — це відмова, а не
+ * мовчазне зняття.
  */
 function unitSections(
   files: ReadonlyMap<string, string>,
@@ -991,11 +994,11 @@ function unitSections(
         `its scope ${scopeOf(sectionObject)} differs from scope ${scopeOf(object)} of the object, and tabular section rows take the object's scope`
       )
     }
-    const module = objectFiles(files, sectionObject).find((file) =>
-      file.endsWith(MODULE_SUFFIX)
+    const code = objectFiles(files, sectionObject).find(
+      (file) => codeSuffixOf(file) !== undefined
     )
-    if (module !== undefined) {
-      unsupported(`its module ${module} has no place in a tabular section`)
+    if (code !== undefined) {
+      unsupported(`its code file ${code} has no place in a tabular section`)
     }
     found.push({
       index,

@@ -30,6 +30,7 @@ export {
   type CompiledScopeKind,
   type SourceObject,
 } from "./compile"
+export { OBJECT_CODE_SUFFIXES } from "./companion-files"
 export { accessPolicyNames } from "./access-units"
 export { adoptedLayer } from "./adopted-layer"
 export { readProjectFile } from "./stages/files"

@@ -48,6 +48,13 @@ describe("simetra compile", TOOL_PIPELINE, () => {
     expect(r.stdout).toContain("0 error(s)")
   })
 
+  it("reads the form file of an object from disk", async () => {
+    const dir = await project()
+    const form = "catalogs/Currency/Currency.form.ts"
+    await writeFile(join(dir, form), "export default {}\n")
+    expect((await readMetadataDir(dir)).get(form)).toBe("export default {}\n")
+  })
+
   it("errors give exit code 1 with file:line:col", async () => {
     const dir = await brokenCopy()
     const r = await compileCli({ _: [dir], locale: "en", format: "text" })

@@ -18,6 +18,7 @@ import {
   platformRecogniser,
   numberingArgsFit,
   numberingKindOf,
+  OBJECT_CODE_SUFFIXES,
   platformTriggers,
   PLATFORM_FAMILY_FATE,
   renderModelIndependentLayer,
@@ -751,15 +752,18 @@ export async function reverseGenerate(
     for (const [path, text] of o.existing) {
       if (!isGeneratedPath(path)) kept.set(path, text)
       else if (
-        path.endsWith(".module.ts") &&
-        generated.has(path.replace(/\.module\.ts$/, META))
+        OBJECT_CODE_SUFFIXES.some(
+          (suffix) =>
+            path.endsWith(suffix) &&
+            generated.has(`${path.slice(0, -suffix.length)}${META}`)
+        )
       )
         kept.set(path, text)
     }
     return kept
   }
-  // Підсумкова тека: файли генератора замінюються повністю; модуль таблиці —
-  // ручний файл, тож лишається, поки лишається його таблиця.
+  // Підсумкова тека: файли генератора замінюються повністю; код таблиці —
+  // ручні файли, тож лишаються, поки лишається їхня таблиця.
   const assemble = (
     generatedFiles: ReadonlyMap<string, string>,
     newId: IdSource

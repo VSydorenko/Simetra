@@ -22,12 +22,12 @@ import {
   type Diagnostic,
 } from "../diagnostics"
 import { hasLoneSurrogate } from "../canonical"
+import { FORM_SUFFIX, MODULE_SUFFIX } from "../companion-files"
 import { extractMovementBlocks, indentedMarkerLines } from "../movement-blocks"
 
 export const PROJECT_FILE = "project.meta.json"
 
 const META_SUFFIX = ".meta.json"
-const MODULE_SUFFIX = ".module.ts"
 const SQL_SUFFIX = ".sql"
 
 /** Блок запиту рухів з `.sql` документа; `file` — сам `.sql`. */
@@ -82,6 +82,11 @@ export interface FilesStageResult {
   }[]
   moduleFiles: { file: string; ownerFile: string }[]
   /**
+   * Файли коду форми. Окремо від `moduleFiles`: об'єкт з модулем інструменти
+   * даних відхиляють, а код форми на команду сервера не впливає.
+   */
+  formFiles: { file: string; ownerFile: string }[]
+  /**
    * Файли `<основа>.functions.json` з наявним сусіднім `.sql`, відсортовані
    * за шляхом. Зламаний файл сюди не потрапляє: причину вже названо.
    */
@@ -100,13 +105,13 @@ export function objectKey(kind: string, name: string): string {
 }
 
 /**
- * Супутній файл і файл, без якого він сирота: для модуля й `.sql` — `.meta.json`
+ * Супутній файл і файл, без якого він сирота: для модуля, форми й `.sql` — `.meta.json`
  * об'єкта, для декларацій функцій — сусідній `.sql` (і в спільному `sql/`).
  */
 type Sidecar = {
   file: string
   ownerFile: string
-  type: "module" | "sql" | "functions"
+  type: "module" | "form" | "sql" | "functions"
 }
 
 /**
@@ -121,6 +126,7 @@ export function readFiles(
     brokenNames: new Set(),
     sqlFiles: [],
     moduleFiles: [],
+    formFiles: [],
     functionsFiles: [],
     sqlDebt: [],
     diagnostics: [],
@@ -193,6 +199,13 @@ export function readFiles(
         ownerFile: `${folder}${base}${META_SUFFIX}`,
         type: "module",
       })
+    } else if (def !== undefined && hasBase(fileName, FORM_SUFFIX)) {
+      const base = baseOf(fileName, FORM_SUFFIX)
+      sidecars.push({
+        file,
+        ownerFile: `${folder}${base}${META_SUFFIX}`,
+        type: "form",
+      })
     } else if (def !== undefined && hasBase(fileName, FUNCTIONS_FILE_SUFFIX)) {
       // Декларації описують функції сусіднього `.sql`; чи той `.sql` має
       // власника — його окреме питання, про яке звітує він сам.
@@ -243,6 +256,11 @@ export function readFiles(
       }
     } else if (sidecar.type === "module") {
       result.moduleFiles.push({
+        file: sidecar.file,
+        ownerFile: sidecar.ownerFile,
+      })
+    } else if (sidecar.type === "form") {
+      result.formFiles.push({
         file: sidecar.file,
         ownerFile: sidecar.ownerFile,
       })

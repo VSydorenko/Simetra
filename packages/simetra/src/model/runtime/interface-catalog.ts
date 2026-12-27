@@ -292,6 +292,8 @@ const interfaceObjectSchema = z.strictObject({
   list: listSchema.optional(),
   commands: z.array(commandSchema),
   openMode: z.enum(OPEN_MODES).optional(),
+  /** The form code writes dependent values when a person has finished an edit. */
+  changeHandler: z.literal(true).optional(),
   /**
    * The element catalog: what a person may add to the form. The components
    * offered to the user carry the mark themselves (`components`).
