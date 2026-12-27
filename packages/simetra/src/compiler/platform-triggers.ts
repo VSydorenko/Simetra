@@ -8,6 +8,7 @@ import {
 import type { QualifiedName } from "./contracts"
 import { folderLinesNames, hierarchyNames } from "./hierarchy-units"
 import { bodyFormatNames } from "./body-format-units"
+import { documentMomentNames } from "./document-moment-units"
 import { languageStateNames } from "./language-state-units"
 import {
   NUMBER_ASSIGN_FUNCTION,
@@ -69,6 +70,7 @@ export type PlatformTriggerFamily =
   | "folderLines"
   | "languageState"
   | "bodyFormat"
+  | "documentMoment"
   | "effects"
   | "rightsGuards"
   | "rightsSignals"
@@ -126,6 +128,7 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
   const folderLines = folderLinesNames(table)
   const language = languageStateNames(table)
   const bodyFormat = bodyFormatNames(table)
+  const moment = documentMomentNames(table)
   const numbering = numberingNames(table)
   const effects = effectsTriggerNames(table)
   const effectsFn = effectsFunctionName(table)
@@ -207,6 +210,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // функцію таблиці
     entry("languageState", "mechanics", language.fn, language.row),
     entry("languageState", "mechanics", language.fn, language.truncate),
+    // Момент документа: рядковий тригер зі своєю функцією таблиці
+    entry("documentMoment", "mechanics", moment.fn, moment.row),
     // Нумерація (`docs/architecture/numbering.md` «Тригери нумерації»): спільні
     // функції, факти контракту — в аргументах тригера
     entry("numbering", "numbering", NUMBER_ASSIGN_FUNCTION, numbering.assign),

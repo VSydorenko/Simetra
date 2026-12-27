@@ -19,7 +19,7 @@ export type AdoptionFate = "platform" | "kindBound"
 /**
  * The fate of every unit generator. `mechanics` mixes units of several
  * trigger families (mechanics, author, hierarchy, language state, body
- * format), so its fate comes from the family record `PLATFORM_FAMILY_FATE`. A closed record:
+ * format, document moment), so its fate comes from the family record `PLATFORM_FAMILY_FATE`. A closed record:
  * a new generator without a fate does not compile. The values are
  * declarative: tests check them against an independent literal of the corpus,
  * and no production code reads them yet (a unit classifier comes with #170).
@@ -109,6 +109,7 @@ export const PLATFORM_FAMILY_FATE: Readonly<
   folderLines: { fate: "kindBound" },
   languageState: { fate: "kindBound" },
   bodyFormat: { fate: "kindBound" },
+  documentMoment: { fate: "kindBound" },
   effects: { fate: "kindBound" },
   rightsGuards: { fate: "kindBound" },
   rightsSignals: { fate: "kindBound" },
