@@ -14,7 +14,7 @@ import { Notice } from "../primitives/notice"
 /** The ports of the form code for a controller; none for an object without it. */
 export function useFormCodePorts(object: string): {
   handler?: () => ObjectForm["change"] | undefined
-  onHandlerError?: () => void
+  onHandlerError?: (error: unknown) => void
 } {
   const loader = useObjectFormLoader(object)
   const log = useFormCodeLog()
@@ -22,7 +22,7 @@ export function useFormCodePorts(object: string): {
     ? {}
     : {
         handler: () => objectFormChange(loader),
-        onHandlerError: () => log({ object, phase: "change" }),
+        onHandlerError: (error) => log({ object, phase: "change", error }),
       }
 }
 
@@ -67,11 +67,7 @@ export function useFormCode(
         if (!mounted) return
         const code = codeOf(error)
         setFailure({ attempt, ...(code === undefined ? {} : { code }) })
-        log({
-          ...{ object, phase: "load" },
-          // Код застосунку журналу не дійде: у ньому може стояти значення.
-          ...(code?.startsWith("ui.") ? { code } : {}),
-        })
+        log({ object, phase: "load", error })
       }
     )
     return () => void (mounted = false)
@@ -86,7 +82,7 @@ export function useFormCode(
 }
 
 /**
- * Says that the dependent values on the screen may be old and who counts them.
+ * Says that the dependent values may be old, so the person checks them.
  * The region stands always: a screen reader announces a change of its content.
  */
 export function FormCodeNotice(props: {
@@ -127,7 +123,7 @@ export function FormCodeNotice(props: {
                       message("action.retry")
                     ),
             },
-            `${message(what)} ${message("form.serverCounts")}`
+            `${message(what)} ${message("form.valuesMayBeOld")}`
           )
         )
   )

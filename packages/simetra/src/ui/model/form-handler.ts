@@ -67,7 +67,7 @@ export interface HandlerHost {
  * the controller that calls it: a new record goes on as an existing row.
  */
 export interface HandlerRunner {
-  /** The last call of the handler failed, and no write has succeeded since. */
+  /** The last call of the handler failed. */
   readonly failed: boolean
   /** Takes the changes one by one through `enter`; a change of another place completes the previous one. */
   change(
@@ -82,15 +82,6 @@ export interface HandlerRunner {
   drain(host: HandlerHost): void
   /** The draft stands over a new base: one call instead of everything before it. */
   rebase(host: HandlerHost): void
-  /** The moment an attempt leaves, for {@link written}. */
-  mark(): number
-  /**
-   * The attempt succeeded. A failure of an edit made before it is settled: the
-   * server has counted. While the code is still loading, what was completed
-   * before the attempt is dropped for the same reason. With the code there it
-   * only waits for the lines and runs over them.
-   */
-  written(mark: number): void
   /** The draft is gone. */
   clear(): void
   /** Tells about the failures; call it after the transition. */
@@ -110,11 +101,6 @@ interface OpenEdit {
   readonly place: Place
   /** Значення на початку; `undefined` — невідоме, тож інше за будь-яке. */
   readonly start: unknown
-}
-
-interface QueuedEdit {
-  readonly at: number
-  readonly edit: Edit
 }
 
 const idOf = (place: Place): string =>
@@ -162,10 +148,8 @@ export function handlerRunner(
   )
 
   const open = new Map<string, OpenEdit>()
-  let queue: readonly QueuedEdit[] = []
-  let last = 0
-  /** Номер події, на якій обробник упав; 0 — не впав. */
-  let failedAt = 0
+  let queue: readonly Edit[] = []
+  let failed = false
   let running = false
   let failures: unknown[] = []
 
@@ -247,7 +231,7 @@ export function handlerRunner(
   function enqueue(host: HandlerHost, edit: Edit) {
     // Власних реквізитів, про які знає код застосунку, група не має.
     if (folder !== undefined && host.header()[folder.name] === true) return
-    queue = [...queue, { at: ++last, edit }]
+    queue = [...queue, edit]
   }
 
   /** Завершує відкрите, крім місця, у якому людина зараз пише. */
@@ -270,7 +254,7 @@ export function handlerRunner(
     const id = idOf(place)
     return (
       open.has(id) ||
-      queue.some(({ edit }) =>
+      queue.some((edit) =>
         edit.type === "field" || edit.type === "cell"
           ? idOf(edit) === id
           : edit.type === "add" &&
@@ -412,7 +396,7 @@ export function handlerRunner(
     }
   }
 
-  function call(change: Handler, { at, edit }: QueuedEdit, host: HandlerHost) {
+  function call(change: Handler, edit: Edit, host: HandlerHost) {
     const restore = host.checkpoint()
     let alive = true
     running = true
@@ -430,11 +414,11 @@ export function handlerRunner(
             "Remove async and await from change, and compute values that need the server in beforeWrite. (ui.form-handler-async)"
         )
       }
-      failedAt = 0
+      failed = false
     } catch (error) {
       // Половина залежних значень гірша за жодного: вони не узгоджені між собою.
       restore()
-      failedAt = at
+      failed = true
       failures.push(error)
     } finally {
       alive = false
@@ -479,12 +463,12 @@ export function handlerRunner(
       at.section === section &&
       at.rowId === rowId
     for (const [id, { place }] of [...open]) if (isOf(place)) open.delete(id)
-    queue = queue.filter(({ edit }) => !isOf(edit))
+    queue = queue.filter((edit) => !isOf(edit))
   }
 
   return {
     get failed() {
-      return failedAt > 0
+      return failed
     },
     change(host, changes, commit, enter) {
       const answers = changes.map((change) => {
@@ -539,19 +523,10 @@ export function handlerRunner(
       if (hasEdits(host.draft())) enqueue(host, { type: "rebase" })
       drain(host)
     },
-    mark: () => last,
-    written(mark) {
-      // Збій пізнішої правки лишається: її запис не ніс.
-      if (failedAt <= mark) failedAt = 0
-      // Код є, а рядків ще не перечитано: без виклику залежне значення лишилось
-      // би старим у вже збереженому записі, і людина цього не побачила б.
-      if (handler() !== undefined) return
-      queue = queue.filter(({ at }) => at > mark)
-    },
     clear() {
       open.clear()
       queue = []
-      failedAt = 0
+      failed = false
     },
     report() {
       const told = failures

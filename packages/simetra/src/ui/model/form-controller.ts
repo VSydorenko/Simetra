@@ -334,8 +334,8 @@ export interface FormState extends Pick<
   /**
    * The last call of the form code failed: none of its writes stayed, the edits
    * of the person did. Say that the dependent values may be old; saving is not
-   * blocked. Until the next successful call, a successful save of that edit, a
-   * cancel or a dropped draft.
+   * blocked and does not take the warning away. Until the next successful call,
+   * a cancel or a dropped draft.
    */
   readonly handlerFailed: boolean
   /**
@@ -1227,7 +1227,6 @@ export function existingForm(
     const { version: expectedVersion, ...epoch } = base
     apply({ type: "sent" })
     const { generation, sent } = draft
-    const completed = runner?.mark() ?? 0
     const mutation = run(action, content, { expectedVersion, ...epoch })
     const attempt = { mutation, action, carries: content !== undefined }
     hold(attempt)
@@ -1263,7 +1262,6 @@ export function existingForm(
               : {},
           over: base,
         }
-        if (draft.generation === generation) runner?.written(completed)
         lookAtLines()
         runner?.drain(hostNow())
       })

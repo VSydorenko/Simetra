@@ -267,7 +267,7 @@ describe("код ще не завантажено", () => {
     await open(load)
     expect(notice()?.dataset.formCode).toBe("load")
     expect(notice()?.textContent).toContain(
-      "The code of this form did not load. The server will compute the dependent values when you save."
+      "The code of this form did not load. The dependent values may not be recomputed. Check them."
     )
     type(cell(1, "qty"), "3")
     goTo(field("note"))
@@ -281,13 +281,13 @@ describe("код ще не завантажено", () => {
     expect(shown()).toEqual({ amounts: ["10", "30"], total: "40" })
   })
 
-  it("збій збереження не спиняє: на сервер іде введене; журнал тексту й чужого коду не несе", async () => {
-    const o = await open(() =>
-      Promise.reject(Object.assign(new Error("offline"), { code: "secret" }))
-    )
+  it("збій збереження не спиняє: на сервер іде введене; журнал несе сам виняток", async () => {
+    const error = new Error("offline")
+    const o = await open(() => Promise.reject(error))
     expect(o.log).toEqual([
-      { kind: "form-handler-failed", object: TASK, phase: "load" },
+      { kind: "form-handler-failed", object: TASK, phase: "load", error },
     ])
+    expect(o.log[0]).toHaveProperty("error", error)
     type(cell(1, "qty"), "3")
     await press(en["action.save"])
     expect(o.server()).toEqual({ total: 30, amounts: [10, 20], qty: [1, 3] })
@@ -297,7 +297,7 @@ describe("код ще не завантажено", () => {
     ["порожній default", { default: {} }],
     ["без default", {}],
   ])(
-    "модуль без `change` (%s) — збій зі своїм кодом, його несе й журнал",
+    "модуль без `change` (%s) — збій зі своїм кодом, помилку несе й журнал",
     async (_, module) => {
       const write = vi.fn(() => Promise.resolve())
       vi.stubGlobal("navigator", {
@@ -310,7 +310,9 @@ describe("код ще не завантажено", () => {
         expect(log).toEqual([
           {
             ...{ kind: "form-handler-failed", object: TASK, phase: "load" },
-            code: "ui.object-form-no-change",
+            error: expect.objectContaining({
+              code: "ui.object-form-no-change",
+            }) as Error,
           },
         ])
         expect(notice()?.dataset.formCode).toBe("load")
@@ -335,24 +337,24 @@ describe("код форми кинув", () => {
     }
   }
 
-  it("смуга до успішного запису чи виклику, правка лишається, «Зберегти» пише", async () => {
+  it("смуга до наступного успіху, правка лишається, «Зберегти» пише", async () => {
     const code = failing()
     const o = await open(code.load, "uk")
     type(cell(1, "qty"), "3")
     goTo(field("note"))
     expect(shown()).toEqual({ amounts: ["10", "20"], total: "30" })
     expect(notice()?.textContent).toBe(
-      "Код форми не спрацював. Залежні значення порахує сервер під час збереження."
+      "Код форми не спрацював. Залежні значення могли не перерахуватись. Перевірте їх."
     )
     expect(o.log).toEqual([
-      { kind: "form-handler-failed", object: TASK, phase: "change" },
+      {
+        ...{ kind: "form-handler-failed", object: TASK, phase: "change" },
+        error: new Error("broken"),
+      },
     ])
     await press(uk["action.save"])
     expect(o.server()).toEqual({ total: 30, amounts: [10, 20], qty: [1, 3] })
-    // Сервер уже порахував: «порахує під час збереження» більше не правда.
-    expect(notice()).toBeNull()
-    type(cell(1, "qty"), "5")
-    goTo(field("note"))
+    // Чи порахував залежне сервер, платформа не знає
     expect(notice()).not.toBeNull()
     code.mend()
     type(cell(1, "qty"), "4")

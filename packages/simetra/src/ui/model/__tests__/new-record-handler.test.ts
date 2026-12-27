@@ -46,7 +46,6 @@ const ENTRY = catalogEntry({
   ],
   tabularSections: [lines],
 })
-const PLAIN = { ...ENTRY, tabularSections: [] }
 
 /** Сума зміненого рядка й підсумок. */
 const count = ({ change, draft }: Args) => {
@@ -62,7 +61,7 @@ const count = ({ change, draft }: Args) => {
 
 function opened(
   body: (args: Args) => unknown = () => undefined,
-  { entry = ENTRY, loaded = true } = {}
+  { loaded = true } = {}
 ) {
   const calls: Args["change"][] = []
   const log: string[] = []
@@ -74,7 +73,7 @@ function opened(
   const posted: FormContent[] = []
   const port: { create?: (content: FormContent) => Mutation } = {}
   const o = openedOver(
-    entry,
+    ENTRY,
     { date: DAY },
     {
       handler: () => code,
@@ -311,15 +310,24 @@ describe("перехід у форму наявного рядка", () => {
     }
   )
 
-  it("код прийшов після запису: послане вже пораховано, пізніше — ні", async () => {
-    const o = opened(undefined, { loaded: false })
+  it("код прийшов після запису: послане й пізніше пораховано за порядком, залежне — незбережена зміна", async () => {
+    const o = opened(
+      ({ change, draft }) => {
+        if (change.type === "field" && change.field === "client")
+          draft.set("title", null)
+      },
+      { loaded: false }
+    )
     o.enter(field("title", "a"), true)
-    o.form.save()
     o.enter(field("client", "c1"), true)
+    o.form.save()
+    o.enter(field("total", 1), true)
     await last(o).succeed(1)
-    await o.read("read", row(o, { client: null }))
+    await o.read("read", row(o, { total: null }))
     o.load()
-    expect(o.calls).toEqual([byField("client")])
+    expect(o.calls).toEqual(["title", "client", "total"].map(byField))
+    expect(o.form.save()).toBe(true)
+    expect(last(o).values).toEqual({ title: null, total: 1 })
   })
 
   it("збій коду форми на переході сказано раз, після сповіщення", async () => {
@@ -362,18 +370,16 @@ describe("спроба без успіху", () => {
     expect(o.form.getState().stage).toBe("new")
   })
 
-  it("відповідь загублено, а рядок — той самий: послане вже пораховано", async () => {
+  it("відповідь загублено, а рядок — той самий: черга чекає коду й зайвої правки не робить", async () => {
     const o = opened(undefined, { loaded: false })
     o.enter(field("title", "a"), true)
     o.form.save()
     await last(o).refuse("unknown", LOST)
     await o.read("read", row(o))
-    expect(o.form.getState()).toMatchObject({
-      stage: "existing",
-      unsent: false,
-    })
+    expect(o.form.getState().stage).toBe("existing")
     o.load()
-    expect(o.calls).toEqual([])
+    expect(o.calls).toEqual([byField("title")])
+    expect(o.form.getState().unsent).toBe(false)
   })
 
   it("рядок схований: відкрите й черга чекають, доки не видно, що його немає", async () => {
@@ -419,32 +425,16 @@ describe("спроба без успіху", () => {
   })
 })
 
-describe("успішний запис скидає збій, який він уже порахував", () => {
-  const failing = ({ change }: Args) => {
-    if (change.type === "field" && change.field !== "number")
-      throw new Error("boom")
-  }
-
-  it("правка до запису — так", async () => {
-    const o = opened(failing)
-    o.enter(field("title", "a"), true)
-    expect(o.form.getState().handlerFailed).toBe(true)
-    o.form.save()
-    expect(o.form.getState().handlerFailed).toBe(true)
-    await last(o).succeed(1)
-    expect(o.form.getState().handlerFailed).toBe(false)
-    await o.read("read", row(o))
-    expect(o.form.getState()).toMatchObject({
-      ...{ stage: "existing", handlerFailed: false },
-    })
+it("успішний запис збою не знімає: він переходить у форму рядка", async () => {
+  const o = opened(() => {
+    throw new Error("boom")
   })
-
-  it("правка під час запису — ні: її він не ніс", async () => {
-    const o = opened(failing, { entry: PLAIN })
-    o.form.save()
-    o.enter(field("title", "a"), true)
-    expect(o.form.getState().handlerFailed).toBe(true)
-    await last(o).succeed(1)
-    expect(o.form.getState().handlerFailed).toBe(true)
+  o.enter(field("title", "a"), true)
+  o.form.save()
+  await last(o).succeed(1)
+  expect(o.form.getState().handlerFailed).toBe(true)
+  await o.read("read", row(o))
+  expect(o.form.getState()).toMatchObject({
+    ...{ stage: "existing", unsent: false, handlerFailed: true },
   })
 })

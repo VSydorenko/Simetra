@@ -460,8 +460,6 @@ export function newRecord(ports: NewRecordPorts): FormController {
     // Рядків ще не прочитано: ні «рівні», ні «різні» сказати не можна.
     if (seed === undefined) return
     const start = seed
-    // Рядок має все введене: це той самий успіх, лише без відповіді.
-    if (!phase.created && !hasEdits(start.draft)) runner?.written(runner.mark())
     transition(() => {
       // Далі послані рядки, доки їх не прочитано, тримає форма рядка.
       under = NOTHING
@@ -587,7 +585,6 @@ export function newRecord(ports: NewRecordPorts): FormController {
     else hold(undefined)
     apply({ type: "sent" })
     const { generation, sent } = draft
-    const completed = runner?.mark() ?? 0
     // Порожню дату з `autotime` сервер заповнює, лише коли її в записі немає:
     // явний `null` він відхиляє.
     const values: Values = Object.fromEntries(
@@ -629,7 +626,6 @@ export function newRecord(ports: NewRecordPorts): FormController {
         if (result.ok) {
           // Спроба скінчилась: виходу вона вже не затримує.
           hold(undefined)
-          runner?.written(completed)
           created = draftBase(
             result.writtenVersions.at(-1),
             result.versionEpoch
@@ -642,10 +638,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
         const fate = "fate" in error ? error.fate : undefined
         closed()
         if (own !== mutation) return
-        if (fate === "applied") {
-          runner?.written(completed)
+        if (fate === "applied")
           return wrote(undefined, { generation, sent, values, lines })
-        }
         if (status.state === "unknown") {
           unsure = true
           if (key === undefined)

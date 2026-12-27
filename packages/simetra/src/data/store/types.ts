@@ -865,13 +865,13 @@ export type CoreLogEntry =
 
 /**
  * The form code of an object did not load (`load`), or it threw or returned a
- * promise (`change`). It names no field, no value and no text of the error.
+ * promise (`change`).
  */
 export interface FormCodeFailure {
   readonly object: ObjectName
   readonly phase: "load" | "change"
-  /** The stable code of the error, such as `ui.object-form-no-change`. */
-  readonly code?: string
+  /** What the code of the application or its import threw: the author reads it. */
+  readonly error: unknown
 }
 
 /**

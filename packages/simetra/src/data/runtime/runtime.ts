@@ -756,11 +756,8 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     send,
     core,
     writer: createWriter(core, index),
-    logFormCode: ({ object, phase, code }) =>
-      log({
-        ...{ kind: "form-handler-failed", object, phase },
-        ...(code === undefined ? {} : { code }),
-      }),
+    logFormCode: ({ object, phase, error }) =>
+      log({ kind: "form-handler-failed", object, phase, error }),
     can: canOf,
   })
   return runtime

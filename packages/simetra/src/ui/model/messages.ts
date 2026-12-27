@@ -59,8 +59,8 @@ export const en = {
   "card.tabUndecided": "needs your decision",
   "form.codeNotLoaded": "The code of this form did not load.",
   "form.codeFailed": "The code of this form failed.",
-  "form.serverCounts":
-    "The server will compute the dependent values when you save.",
+  "form.valuesMayBeOld":
+    "The dependent values may not be recomputed. Check them.",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
   "state.documentNewer":
@@ -433,7 +433,8 @@ export const uk: Record<MessageKey, string> = {
   "card.tabUndecided": "чекає вашого рішення",
   "form.codeNotLoaded": "Код форми не завантажився.",
   "form.codeFailed": "Код форми не спрацював.",
-  "form.serverCounts": "Залежні значення порахує сервер під час збереження.",
+  "form.valuesMayBeOld":
+    "Залежні значення могли не перерахуватись. Перевірте їх.",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
   "state.documentNewer":

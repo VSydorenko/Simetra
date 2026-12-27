@@ -745,14 +745,21 @@ describe("збій обробника", () => {
     expect(o.form.getState().handlerFailed).toBe(false)
   })
 
-  it("успішне збереження знімає збій: сервер уже порахував", async () => {
+  it("успішне збереження збою не знімає, наступний успішний виклик — знімає", async () => {
+    let failing = true
     const o = opened(() => {
-      throw new Error("boom")
+      if (failing) throw new Error("boom")
     })
     o.enter(field("title", "a"), true)
     o.form.save()
     expect(o.form.getState().handlerFailed).toBe(true)
     await o.writer.attempts[0]!.succeed(2)
+    o.reader.show(card(2, { values: { title: "a" } }))
+    expect(o.form.getState()).toMatchObject({
+      ...{ handlerFailed: true, unsent: false },
+    })
+    failing = false
+    o.enter(field("title", "b"), true)
     expect(o.form.getState().handlerFailed).toBe(false)
   })
 
@@ -882,7 +889,7 @@ describe("код форми ще вантажиться", () => {
     expect(o.calls).toEqual([{ type: "remove", section: "lines", rowId: A }])
   })
 
-  it("«Зберегти» черги не чекає, а успіх її спорожнює — крім завершеного під час запису", async () => {
+  it("«Зберегти» черги не чекає, а успіх її не спорожнює", async () => {
     const o = opened(undefined, { loaded: false })
     o.enter(field("title", "a"), true)
     expect(o.form.save()).toBe(true)
@@ -891,8 +898,30 @@ describe("код форми ще вантажиться", () => {
     await o.writer.attempts[0]!.succeed(2)
     o.reader.show(card(2, { values: { title: "a" } }))
     o.load()
-    expect(o.calls).toEqual([{ type: "field", field: "client" }])
+    expect(o.calls).toEqual([
+      { type: "field", field: "title" },
+      { type: "field", field: "client" },
+    ])
   })
+
+  it.each([
+    ["договір стертий незбереженою зміною", "k1", null, true],
+    ["залежне вже правильне — правок немає", null, null, false],
+  ])(
+    "клієнта збережено до коду, код прийшов: %s",
+    async (_, contract, shown, canSave) => {
+      const o = opened(contractOfClient, { loaded: false })
+      o.enter(field("client", "c2"), true)
+      o.form.save()
+      await o.writer.attempts[0]!.succeed(2)
+      o.reader.show(card(2, { values: { client: "c2", contract } as never }))
+      expect(o.form.getState().unsent).toBe(false)
+      o.load()
+      expect(o.calls).toEqual([{ type: "field", field: "client" }])
+      expect(o.values()).toMatchObject({ client: "c2", contract: shown })
+      expect(o.form.getState()).toMatchObject({ canSave, unsent: canSave })
+    }
+  )
 
   it("відмова збереження черги не чіпає", async () => {
     const o = opened(undefined, { loaded: false })

@@ -203,7 +203,7 @@ describe("useFormCodeLog", () => {
     expect(view.last()).toBe(first)
     act(() => holder.replace(undefined, "signed-out"))
     expect(view.last()).not.toBe(first)
-    view.last()({ object: TASK, phase: "load" })
+    view.last()({ object: TASK, phase: "load", error: new Error("x") })
   })
 })
 
