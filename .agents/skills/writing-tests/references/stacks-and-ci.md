@@ -71,8 +71,10 @@ ADR-0124. This file holds the operating details.
   only when its tree differs from the tree the PR run proved. A block that
   changes SQL, rights or the schema engine therefore runs its narrow DB tests
   locally before hand-off.
-- CI (`.github/workflows/ci.yml`) runs the same four gates plus
-  `pnpm metadata:check`, a `db` matrix on the postgres stack (each shard starts
+- CI (`.github/workflows/ci.yml`) runs the same four gates (the unit
+  tests as a `test` matrix: `simetra` split by `vitest --shard`, every other
+  package in one part through `--filter='!simetra'`, so a new package joins by
+  itself) plus `pnpm metadata:check`, a `db` matrix on the postgres stack (each shard starts
   its own stack: base-state pgTAP through the Vitest runner with `simetra`, then
   `@simetrajs/designer` split by `vitest --shard`), and a
   `packaging` job (`pnpm build:packages && pnpm test:packaging`; it needs a
