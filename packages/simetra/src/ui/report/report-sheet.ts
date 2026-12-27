@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { useTexts } from "../messages"
+import { useSheetScroll } from "../list/sheet-place"
 import { useSheetWindow } from "../list/sheet-window"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
@@ -105,26 +106,16 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     () => parts.map((part) => shownRows(part, closed)),
     [parts, closed]
   )
-  // Місце вертається, щойно рядки дадуть аркушу висоту; людина, що встигла
-  // прокрутити сама, важить більше.
-  const back = useRef(props.place)
-  useLayoutEffect(() => {
-    const { current } = back
-    if (area === null || current === undefined) return
-    area.scrollTop = current.top
-    area.scrollLeft = current.left
-    if (Math.abs(area.scrollTop - current.top) <= 1) back.current = undefined
-  })
+  // Останнє сказане: згорнута група не скидає прокрутки, а прокрутка — груп.
+  const place = useRef<SheetPlace>(props.place ?? { closed, top: 0, left: 0 })
   const { onPlace } = props
-  const tellPlace = () => {
-    if (area !== null && back.current === undefined)
-      onPlace?.({ closed, top: area.scrollTop, left: area.scrollLeft })
+  const tell = (part: Partial<SheetPlace>) => {
+    place.current = { ...place.current, ...part }
+    onPlace?.(place.current)
   }
-  const isFirst = useRef(true)
+  useSheetScroll(area, props.place, tell)
   useLayoutEffect(() => {
-    // Перший кадр нічого не міняє: місце ще вертається.
-    if (!isFirst.current) tellPlace()
-    isFirst.current = false
+    if (place.current.closed !== closed) tell({ closed })
   }, [closed])
   const nameColumns = (part: SheetPart) =>
     view.layout === "columns" ? Math.max(part.depth, 1) : 1
@@ -296,9 +287,6 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         tabIndex: 0,
         onKeyDown,
         onFocus,
-        onScroll: tellPlace,
-        onWheel: () => void (back.current = undefined),
-        onPointerDown: () => void (back.current = undefined),
       },
       state !== "previous"
         ? null

@@ -111,14 +111,14 @@ describe("the lists of records", () => {
       ...{ variant: id, period: { from: "2026-12-01", to: null } },
       ...{ parts: [{ rows: [{ groups: [] }] }], measures: [id] },
     }
-    const report = { object: "Report.Sales", key: "v1", used: 1, settings }
+    const bare = { object: "Report.Sales", key: "v1", used: 1 }
+    const report = { ...bare, settings }
     const store = createDeviceStore(window, A)
     store.write("openPages", () => [
       report,
       { ...report, key: "v2", settings: { variant: "gone" } as never },
       { ...report, key: "v3", settings: null as never },
     ])
-    const { settings: _, ...bare } = report
     expect(createDeviceStore(window, A).read("openPages")).toEqual([
       report,
       { ...bare, key: "v2" },

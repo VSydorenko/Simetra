@@ -180,7 +180,7 @@ for (const width of [1280, 390])
       const group = (n: number, does: "Згорнути" | "Розгорнути") =>
         page.getByRole("button", { name: `${does}: Покупець ${String(n)}` })
       await group(11, "Згорнути").click()
-      const row = page.locator("tr[data-row-key]", { hasText: "Покупець 18" })
+      const row = page.locator("tr[data-row-key]", { hasText: "Покупець 15" })
       // Посередині: під рядком видно його товари, також на низькому аркуші
       await row.evaluate((node) => node.scrollIntoView({ block: "center" }))
       const area = page.locator("[data-scroll=sheet]")
