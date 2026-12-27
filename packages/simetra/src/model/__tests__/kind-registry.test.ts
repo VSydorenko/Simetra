@@ -500,7 +500,7 @@ describe("standard columns", () => {
       totals: true,
       turnoversMonth: { split: true },
       additiveResources: true,
-      virtualTables: ["balance", "balanceAndTurnovers"],
+      virtualTables: ["balance", "balanceAndTurnovers", "turnoversByPeriod"],
     })
     expect(keys(parse({ registerType: "Turnover" })).totals).toBe(false)
     expect(keys(parse({ registerType: "Turnover" })).turnoversMonth).toEqual({
@@ -508,6 +508,7 @@ describe("standard columns", () => {
     })
     expect(keys(parse({ registerType: "Turnover" })).virtualTables).toEqual([
       "turnovers",
+      "turnoversByPeriod",
     ])
 
     const info = (writeMode: string, periodicity = "NonPeriodic") =>

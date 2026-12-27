@@ -60,8 +60,8 @@ export const accumulationRegisterKind: KindDefinition = {
     additiveResources: true,
     virtualTables:
       (obj as AccumulationRegister).registerType === "Balance"
-        ? ["balance", "balanceAndTurnovers"]
-        : ["turnovers"],
+        ? ["balance", "balanceAndTurnovers", "turnoversByPeriod"]
+        : ["turnovers", "turnoversByPeriod"],
   }),
   elementReferences: (obj) => [
     ...customActionReferences(obj as AccumulationRegister),
