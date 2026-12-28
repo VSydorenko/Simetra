@@ -62,9 +62,9 @@ export const en = {
   "form.codeNotLoaded": "The code of this form did not load.",
   "form.codeFailed": "The code of this form failed.",
   "form.fillFailed":
-    "The dependent values were not filled in. Retry, or check them yourself.",
+    "The dependent values were not filled in. Check them yourself.",
   "form.openingFailed":
-    "The new record was not filled in, so nothing can be entered yet. Retry.",
+    "The new record was not filled in, so nothing can be entered yet.",
   "form.valuesMayBeOld":
     "The dependent values may not have been recomputed. Check them.",
   "state.problemRows": "Rows with a problem",
@@ -516,10 +516,8 @@ export const uk: Record<MessageKey, string> = {
   "card.tabUndecided": "чекає вашого рішення",
   "form.codeNotLoaded": "Код форми не завантажився.",
   "form.codeFailed": "Код форми не спрацював.",
-  "form.fillFailed":
-    "Залежні значення не заповнено. Повторіть або перевірте їх самі.",
-  "form.openingFailed":
-    "Новий запис не заповнено, тож вводити ще не можна. Повторіть.",
+  "form.fillFailed": "Залежні значення не заповнено. Перевірте їх самі.",
+  "form.openingFailed": "Новий запис не заповнено, тож вводити ще не можна.",
   "form.valuesMayBeOld":
     "Залежні значення могли не перерахуватись. Перевірте їх.",
   "state.problemRows": "Рядки з проблемою",
