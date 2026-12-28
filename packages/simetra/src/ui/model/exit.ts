@@ -1,5 +1,5 @@
 import type { MutationStatus, RowMutation } from "simetra/data"
-import { mutationState, type DraftFacts, type DraftView } from "./draft"
+import { mutationState, type DraftFacts, type DraftView } from "./draft-view"
 
 /**
  * What leaving a record would lose: `nothing`; `saving` — a write in flight

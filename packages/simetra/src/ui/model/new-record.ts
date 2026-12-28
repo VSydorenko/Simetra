@@ -20,14 +20,12 @@ import {
   entryOf,
   freshDraft,
   hasEdits,
-  mutationState,
-  problemsOf,
   reduceDraft,
-  type CardDraftState,
   type DraftBase,
   type DraftEvent,
   type LinesBySection,
 } from "./draft"
+import { mutationState, problemsOf, type CardDraftState } from "./draft-view"
 import { atRisk } from "./exit"
 import {
   draftLines,

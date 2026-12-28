@@ -6,7 +6,8 @@ import {
 } from "simetra/ui/model"
 import { describe, expect, it } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
-import { problemsOf, type DraftLine, type LineEdit } from "../draft"
+import type { DraftLine, LineEdit } from "../draft"
+import { problemsOf } from "../draft-view"
 import { draftSteps } from "./draft-steps"
 import {
   HIDDEN,

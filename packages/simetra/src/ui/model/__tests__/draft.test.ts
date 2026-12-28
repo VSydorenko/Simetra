@@ -4,14 +4,8 @@ import { describe, expect, it } from "vitest"
 import type { CommandError } from "simetra/model"
 import { DataError, what } from "../../../data/errors"
 import type { ShownRow } from "../basis"
-import {
-  draftBase,
-  draftValues,
-  problemsOf,
-  type DraftFacts,
-  type DraftLine,
-  type LineEdit,
-} from "../draft"
+import { draftBase, draftValues, type DraftLine, type LineEdit } from "../draft"
+import { problemsOf, type DraftFacts } from "../draft-view"
 import { createFormController } from "simetra/ui/model"
 import { draftSteps, type DraftSteps } from "./draft-steps"
 import {

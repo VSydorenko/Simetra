@@ -18,23 +18,25 @@ import { valueShow } from "./basis"
 import {
   draftBase,
   draftValues,
-  draftView,
   entryOf,
   freshDraft,
   hasEdits,
-  mutationState,
   reduceDraft,
   type CardWriteError,
   type Draft,
   type DraftBase,
   type DraftEvent,
-  type DraftFacts,
   type DraftLine,
   type DraftSection,
-  type DraftView,
   type LineEdit,
   type LinesBySection,
 } from "./draft"
+import {
+  draftView,
+  mutationState,
+  type DraftFacts,
+  type DraftView,
+} from "./draft-view"
 import { atRisk, type ExitRisk } from "./exit"
 import {
   fillRunner,
