@@ -2028,7 +2028,13 @@
 
   .simetra-report[data-part] > .simetra-report__top {
     justify-content: flex-end;
-    padding-top: calc(var(--spacing) * 3);
+    /* Відступ згори вже дала вкладка картки чи сусід над звітом */
+    padding-top: 0;
+  }
+
+  .simetra-report[data-part] > .simetra-report__top > .simetra-report__title {
+    font-size: var(--text-base);
+    letter-spacing: normal;
   }
 
   .simetra-report[data-part] > .simetra-report__main,
@@ -2089,6 +2095,7 @@
       row-gap: var(--spacing);
     }
 
+    .simetra-report[data-quick="panel"] .simetra-report__held,
     .simetra-report[data-quick="panel"]
       .simetra-report__filter
       > .simetra-button {

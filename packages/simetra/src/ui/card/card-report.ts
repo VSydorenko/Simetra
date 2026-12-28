@@ -55,19 +55,20 @@ export function CardReport(props: {
       {
         screen,
         ...{ quick: "strip", part: true },
-        ...(alone ? {} : { "aria-labelledby": headingId }),
+        "aria-labelledby": headingId,
       },
       createElement(ReportBar, {
         screen,
-        heading: alone
-          ? null
-          : createElement(
-              "h2",
-              { id: headingId, className: "simetra-report__title" },
-              node.title === undefined
-                ? screen.name
-                : title(`catalog.${object}.${node.id}`, node.title, "")
-            ),
+        heading: createElement(
+          "h2",
+          {
+            id: headingId,
+            className: alone ? "simetra-hidden-text" : "simetra-report__title",
+          },
+          node.title === undefined
+            ? screen.name
+            : title(`catalog.${object}.${node.id}`, node.title, "")
+        ),
       }),
       createElement(
         ReportBody,
