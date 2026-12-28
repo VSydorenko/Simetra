@@ -299,8 +299,8 @@ if (names.length > 0)
 
 ## Known limits
 
-- The line number in a refusal is the order the server saw. A `beforeWrite` that
-  reorders the lines makes it another line than the user's
-  (https://github.com/VSydorenko/Simetra/issues/1256).
+- The line number in the `path` of `ctx.reject` and of any refusal other than the
+  one of `fillCheck` and of the required attributes is the order the server saw. A
+  `beforeWrite` that reorders the lines makes it another line than the user's.
 - Entered lines cannot be transferred over the server ones yet
   (https://github.com/VSydorenko/Simetra/issues/1386).
