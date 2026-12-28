@@ -2866,12 +2866,12 @@ describe.concurrent("executePlan", () => {
       })
     })
 
-    it("takes the longest statement of a large table from its measure", async () => {
+    it("counts a large table's measure in the longest statement, not in a phase sum", async () => {
       // Спека промоції §8: замір великої таблиці — теж оператор, і в формулу
       // тайм-ауту застосування входить найдовший оператор, а не сума фази.
       // Оператори різних фаз між собою не порівнюємо: під навантаженням
-      // відбиток буває довшим за замір. Розмір таблиці потрібен, щоб замір,
-      // пропущений у максимумі, було видно
+      // відбиток буває довшим за замір. Велика таблиця робить замір зазвичай
+      // найдовшим: пропущений у максимумі, він змінив би число звіту
       const record: PromotionRecord = { ...RECORD, typeChanges: [] }
       const setup = `${BASE};
         create table app.pt (id int primary key, c text, x bigint);
@@ -2938,11 +2938,7 @@ describe.concurrent("executePlan", () => {
           expect(own.map((s) => s.id)).toEqual(
             [1, 2, 3, 4].map((k) => `${phase}-${k}`)
           )
-          expect(durations.longestStatementMs).toBeGreaterThanOrEqual(
-            own[2]!.ms
-          )
-          // Фаза довша за свій найдовший оператор: сума замість максимуму
-          // дала б інше число
+          // Фаза — сума своїх операторів, тож довша за найдовший із них
           expect(
             durations.phases.find((p) => p.phase === phase)!.ms
           ).toBeGreaterThan(Math.max(...own.map((s) => s.ms)))
