@@ -183,6 +183,11 @@ describe("the price of a line written without the form", () => {
     expect(batches).toEqual([])
   })
 
+  it("an erased product leaves no price behind", async () => {
+    const { rows } = await write([{ ref: "a", product: null }], stored)
+    expect(rows[0]).toMatchObject({ price: null, amount: null })
+  })
+
   it("a line added by an update is new", async () => {
     const added = { ref: "b", product: "p2", quantity: "1" }
     const { rows } = await write([{ ref: "a" }, added], stored)

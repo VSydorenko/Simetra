@@ -137,7 +137,7 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
       if (Object.hasOwn(line, "price")) return false
       // Збережена ціна належить збереженому товару
       const before = stored.lines.get(idOf(line.ref))
-      const product = line.product ?? before?.product
+      const { product } = { ...before, ...line }
       return before === undefined || idOf(product) !== idOf(before.product)
     })
     const lines = priced.map((line) => {

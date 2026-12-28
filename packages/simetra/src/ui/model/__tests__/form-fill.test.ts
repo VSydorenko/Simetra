@@ -646,6 +646,50 @@ describe("введене пізніше за причину лишається �
       }
     )
 
+    it("дві клітинки різних рядків одна одній не причина: «Зберегти» відходить", async () => {
+      const o = opened({
+        entry: entryOf({
+          filling: { whenChanged: [{ section: "lines", attribute: "qty" }] },
+        }),
+      })
+      o.enter(cell("qty", 5), true)
+      o.enter(cell("qty", 7, B), true)
+      o.form.save()
+      // Хук завжди вертає своє: округлює до пачки
+      const packs = {
+        status: "filled",
+        tabularSections: {
+          lines: [
+            { ref: A, qty: 12 },
+            { ref: B, qty: 12 },
+          ],
+        },
+      } as const
+      await o.answer(packs, 0)
+      await o.answer(packs, 1)
+      expect(o.asks).toHaveLength(2)
+      expect(o.column("qty")).toEqual([5, 7])
+      expect(o.writer.attempts).toHaveLength(1)
+    })
+
+    it.each([
+      ["із кодом форми", () => undefined],
+      ["без коду форми", undefined],
+    ])(
+      "%s: повторний запит про нього не робить давнішим того, що введено після",
+      async (_, body) => {
+        const o = opened({ entry: both, ...(body && { body }) })
+        o.enter(field("client", "c2"), true)
+        o.enter(field("title", "mine"), true)
+        o.enter(field("total", 5), true)
+        await o.answer(own, 0)
+        await o.answer(own, 1)
+        expect(from(o)).toEqual([["title", "mine"]])
+        await o.answer({ status: "filled", values: { total: 99 } })
+        expect(o.state().values.total).toBe(5)
+      }
+    )
+
     it("«Зберегти» чекає і другої відповіді", async () => {
       const o = opened({ entry: both })
       o.enter(field("client", "c2"), true)

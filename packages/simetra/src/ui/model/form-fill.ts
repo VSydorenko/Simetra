@@ -157,6 +157,17 @@ export const sameInput = (
     ? sameFieldValue(attribute, a, b)
     : a === b)
 
+const valueAt = (
+  host: FormHost,
+  { section, rowId, attribute }: FillChange
+): unknown =>
+  entryOf(
+    section === undefined
+      ? host.header()
+      : (host.lines(section).find(({ key }) => key === rowId)?.values ?? {}),
+    attribute
+  ) ?? null
+
 const refusedLines = (draft: Draft, section: string) =>
   entryOf(draft.sections, section)?.errors ?? {}
 
@@ -464,7 +475,7 @@ export function fillRunner(
     if (cause === undefined) return
     const abort = new AbortController()
     const mine = { draft: host.draft(), abort }
-    const sent = cause.type === "change" ? cause.changed.map(idOf) : []
+    const sent = cause.type === "change" ? cause.changed : []
     attempt = mine
     failure = undefined
     const { key } = host
@@ -502,29 +513,24 @@ export function fillRunner(
   }
 
   /**
-   * Людина ввела це пізніше за причину відповіді. Причина клітинки — зміна у
-   * своєму рядку чи в шапці, поля шапки — будь-де; саме місце собі не причина.
+   * Чи може зміна бути причиною для місця: клітинці — зміна у своєму рядку чи в
+   * шапці, полю шапки — будь-яка; саме місце собі не причина.
    */
+  const isCause = (change: FillChange, place: FillChange) =>
+    asks(change) &&
+    idOf(change) !== idOf(place) &&
+    (place.section === undefined ||
+      change.section === undefined ||
+      change.rowId === place.rowId)
+
+  /** Людина ввела це пізніше за причину відповіді. */
   function isLater(place: FillChange): boolean {
     const order = [...changed.values()]
     const at = order.findIndex(({ change }) => idOf(change) === idOf(place))
     return (
       order[at]?.typed === true &&
-      !order
-        .slice(at + 1)
-        .some(
-          ({ change: { section, rowId, attribute } }) =>
-            asks({ section, attribute }) &&
-            (place.section === undefined ||
-              section === undefined ||
-              rowId === place.rowId)
-        )
+      !order.slice(at + 1).some(({ change }) => isCause(change, place))
     )
-  }
-
-  function account(id: string, answered: boolean) {
-    const one = changed.get(id)
-    if (one !== undefined) changed.set(id, { ...one, answered })
   }
 
   /**
@@ -535,20 +541,32 @@ export function fillRunner(
   function keepLater(
     host: FormHost,
     kept: ReadonlySet<string>,
-    sent: readonly string[]
+    sent: readonly FillChange[]
   ) {
-    const causes = sent.filter((id) => asks(changed.get(id)!.change))
     const places = [...changed].filter(([id]) => kept.has(id))
-    host.filled(places.map(([, { change }]) => change))
-    for (const [id, { change }] of places) {
-      if (!asks(change)) continue
-      const again = causes.some((cause) => cause !== id)
-      account(id, !again)
-      wanted ||= again
+    for (const [id, one] of places) {
+      const { change } = one
+      if (!asks(change) || !sent.some((cause) => isCause(cause, change)))
+        continue
+      // Відповідь застосовано, тож точка відліку місця — те, що в ньому стоїть.
+      const previous = valueAt(host, change)
+      seen.set(id, previous)
+      changed.set(id, {
+        ...one,
+        change: { ...change, previous },
+        answered: false,
+      })
     }
+    host.filled(places.map(([, { change }]) => change))
+    // Просить і те, що записав обробник; чи є про що, судить перелік.
+    if (places.length > 0) wanted = true
   }
 
-  function settled(asked: Draft, sent: readonly string[], answer: FillOutcome) {
+  function settled(
+    asked: Draft,
+    sent: readonly FillChange[],
+    answer: FillOutcome
+  ) {
     attempt = undefined
     const host = owner!.host()
     // Чернетка незмінна: інший об'єкт — інші ревізія, покоління чи база.
@@ -571,7 +589,10 @@ export function fillRunner(
     } else if (!apply(entry, host, answer, keeps))
       return refuse({ code: "command.conflict" }, asked)
     // Місце з відмовою кодека в запиті не було: воно ще чекає свого.
-    for (const id of sent) account(id, true)
+    for (const change of sent) {
+      const id = idOf(change)
+      changed.set(id, { ...changed.get(id)!, answered: true })
+    }
     seen = new Map([...seen].filter(([id]) => !changed.get(id)?.answered))
     keepLater(host, kept, sent)
     // Залишене просить ще одного запиту: «Зберегти» чекає і його.

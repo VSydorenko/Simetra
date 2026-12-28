@@ -304,11 +304,15 @@ export function handlerRunner(
     open.set(id, { place, start: undefined })
   }
 
-  function enqueue(host: HandlerHost, edit: Edit) {
+  /** `kept` — відповідь `fill` лишила це людині: у переліку воно на своєму місці. */
+  function enqueue(host: HandlerHost, edit: Edit, kept = false) {
     // Власних реквізитів, про які знає код застосунку, група не має.
     if (folder !== undefined && host.header()[folder.name] === true) return
     if (ports.handler === undefined) return
-    queue = [...queue, { edit, revision: host.draft().revision, saved: false }]
+    queue = [
+      ...queue,
+      { edit, revision: host.draft().revision, saved: false, kept },
+    ]
   }
 
   /** Завершує відкрите, крім місця, у якому людина зараз пише. */
@@ -518,12 +522,17 @@ export function handlerRunner(
     if (change === undefined) return
     for (let next = queue[0]; next !== undefined; next = queue[0]) {
       queue = queue.slice(1)
-      const { edit, saved } = next
+      const { edit, saved, kept } = next
       silent = saved || edit.type === "rebase"
       try {
         // Код міг спізнитись, а відповідь сервера — вже лягти: те, що він
         // запише поверх неї, сервер мусить побачити.
-        if (!silent && edit.type !== "remove" && edit.type !== "order") {
+        if (
+          !silent &&
+          !kept &&
+          edit.type !== "remove" &&
+          edit.type !== "order"
+        ) {
           if (edit.type === "add") markLine(host, edit.section, edit.rowId)
           else if (edit.type === "field" || edit.type === "cell")
             mark(host, edit, valueAt(host, edit), true)
@@ -647,7 +656,8 @@ export function handlerRunner(
             section === undefined
               ? { field: attribute }
               : { section, rowId: rowId!, attribute }
-          )
+          ),
+          true
         )
       drain(host)
     },
@@ -671,6 +681,7 @@ interface Waiting {
   readonly revision: number
   /** Її вже записано. */
   readonly saved: boolean
+  readonly kept: boolean
 }
 
 interface SectionNames {
