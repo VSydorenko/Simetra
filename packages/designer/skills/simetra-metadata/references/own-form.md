@@ -11,6 +11,7 @@ data writer beside it.
 - [Open the form](#open-the-form)
 - [Change the lines](#change-the-lines)
 - [Show the lines](#show-the-lines)
+- [Show a refusal](#show-a-refusal)
 - [Values the server fills in](#values-the-server-fills-in)
 - [After a lost answer](#after-a-lost-answer)
 - [Known limits](#known-limits)
@@ -144,7 +145,7 @@ without an `error` is refused as `command.invalid` at the cell.
 | `edited` | the entered lines are not saved yet: leaving the form would lose them |
 | `blocked` | why no line can be edited now; disable the inputs and show `lines.<reason>` |
 | `lineErrors` | the refusals of your parser: `lineErrors[key]?.[attribute]`, beside the cell |
-| `error` | the refusal of the server, above the section; `refusalPlaces(error, entry)` gives its line and attribute |
+| `error` | the refusal of the server about the section, above it; with reasons only the one about the whole section ([Show a refusal](#show-a-refusal)) |
 | `server` | in `conflict`: the server lines beside the entered ones |
 
 `readOnly` of a `field` or a `column` in the declared form is for the view: your
@@ -152,9 +153,6 @@ form shows the value without an input. `formLayout` from `simetra/ui/model` name
 them in `readOnly` beside `names` and `columns`; the controller does not refuse
 an input there. A value the form code wrote and the field does not take stays in
 `fieldErrors` or `lineErrors` and holds the save: show it beside the value.
-
-The refusal of a section or of a field is the same object as `state.error`: show
-`state.error` on its own only when neither a section nor `state.fieldErrors` has it.
 
 | `blocked` | Meaning |
 | --- | --- |
@@ -177,19 +175,43 @@ Ask `isUnknownValue(line.values, name)` from `simetra/data` before you show an
 empty cell. `true` means that the server sent a value this version of the
 application does not know, such as a new enumeration label: show `value.unknown`.
 
+## Show a refusal
+
 Resolve every text with `resolveText(key, { locale })` and a title with
-`resolveTitle`. A refusal may give many reasons at once: the empty attributes and what
-`fillCheck` found. Go over `refusalReasons(error)` and show each one, otherwise the user
-learns only the first. For one `reason`:
+`resolveTitle`.
 
-- its place is `refusalPlaces(reason, entry)`: a field, or a section with a line and a
-  field; none means the whole record;
-- its text is `applicationReason(reason, { locale })`, the words of the application from
-  `ctx.reject` or `fillCheck`, ready to show; without them resolve
-  `consequenceText(reason, entry).key`.
+A write refused with `command.rejected` (the empty attributes, what
+`ctx.reject` or `fillCheck` found) gives `state.reasons`, also when there is one
+reason. Show each of them, not `state.error`:
 
-All are from `simetra/ui/model`. A React form may render `RefusalText` from
-`simetra/ui` with `error: reason` and `object: entry` for the text of one reason.
+- `reason.place` is `{ field }` or `{ section, rowId?, field? }`; `rowId` is the
+  `key` of a line. No `rowId` — the whole section (`field` is then the column the
+  refusal named). No `place` — the whole record. A line may be gone from your
+  screen: show such a reason in your common list, as every reason whose place the
+  user does not see or cannot edit.
+- `reason.refusal` is the refusal with this reason alone; `reason.index` is a
+  stable key for it.
+- A reason disappears when the value of its place changes after the refusal came,
+  and a removed line takes its reasons along. A reason without a place stays
+  until the next write. Reasons do not block a save or a post.
+- `state.reasonsTotal` is how many came, `state.reasons.length` how many are
+  left; `state.reasonsCut` — there were more than a refusal carries, so say that
+  not all are shown.
+
+A reason about a cell is only in `state.reasons`: neither `FormSection.error` nor
+`lineErrors` has it. `fieldErrors` and `FormSection.error` hold only the first
+open reason of a field or of a whole section, so do not show them again beside
+`reasons`. Other refusals have no reasons: show `FormSection.error`,
+`fieldErrors` or `state.error`, each once. The refusal of a section or of a field
+is then the same object as `state.error`, and `refusalPlaces(state.error, entry)`
+gives its place.
+
+The text of `reason.refusal` is `applicationReason(refusal, { locale })`, the
+words of the application from `ctx.reject` or `fillCheck`, ready to show; without
+them resolve `consequenceText(refusal, entry).key`. All are from
+`simetra/ui/model`. A React form may render `RefusalText` from `simetra/ui` with
+`error: reason.refusal` and `object: entry`. Given a whole refusal, for example
+outside your form, it says the first reason and how many more there are.
 
 A `command.conflict` whose `state.error.object` is another object or a register is
 not a conflict of this record: a hook of the save or of the posting wrote data
