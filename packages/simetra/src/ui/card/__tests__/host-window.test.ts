@@ -28,6 +28,7 @@ function adapterOf(own: Partial<NavigationAdapter>): NavigationAdapter {
     openCard: vi.fn(),
     list: () => undefined,
     newCard: () => undefined,
+    openReport: () => undefined,
     useExitGuard: vi.fn(),
     leave: (proceed) => proceed(),
     useLeaving: () => false,

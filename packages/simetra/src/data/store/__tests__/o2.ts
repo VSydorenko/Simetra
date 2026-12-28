@@ -937,6 +937,25 @@ export function createO2(): O2 {
         })
         continue
       }
+      // Хвиля приєднання чекає службового польоту (`realtime.md` «Свіжість після
+      // розриву»): служба, що стартувала після обіцянки, могла летіти в мить
+      // строку. Тоді новий строк — найближчий таймер після осідання, не пізніше.
+      if (
+        promise.kind === "due" &&
+        now >= promise.due &&
+        state.due !== undefined &&
+        state.due > promise.due &&
+        state.due <= now + 1 &&
+        state.requirements.some((r) => r.kind === "channel-rejoin") &&
+        events.slice(promise.since).some((e) => e.target.kind === "service")
+      ) {
+        obligations.set(key, {
+          ...promise,
+          since: events.length,
+          due: state.due,
+        })
+        continue
+      }
       // Виняток відлічує межу від строку лише тоді, коли строк уже настав.
       const heldByException =
         state.due === undefined &&

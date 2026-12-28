@@ -53,6 +53,13 @@ beforeAll(async () => {
       ],
     }
   )
+  // Документ серед власників: зветься номером і має дату.
+  columns
+    .find((c) => c.column === FIELDS.owner)!
+    .pair!.targets.push({
+      object: { kind: "Document", name: "Sale" },
+      label: "sale",
+    })
   report.fields = Object.entries(FIELDS).map(([name, column], i) => ({
     ...report.fields[0]!,
     id: uuid(700_000 + i),
@@ -86,7 +93,10 @@ async function formed(
   groups: Field[],
   rows: Row[],
   order: Order = [],
-  names: Record<string, Record<string, string | null>> = {},
+  names: Record<
+    string,
+    Record<string, string | null | { name: string; date: string | null }>
+  > = {},
   shown = "closing"
 ) {
   const settings: ReportSettings = {
@@ -118,7 +128,13 @@ async function formed(
         return Promise.resolve(
           Object.entries(names[target] ?? {})
             .filter(([id]) => asked.includes(id))
-            .map(([id, name]) => ({ id, name }))
+            .map(([id, one]) =>
+              one === null || typeof one === "string"
+                ? { id, name: one }
+                : statement.text.includes(" AS date ")
+                  ? { id, ...one }
+                  : { id, name: one.name }
+            )
         )
       }
       const wanted = all.filter((id) => statement.text.includes(`'${id}'`))
@@ -224,6 +240,41 @@ it("targets of different kinds stand by the label of the kind", async () => {
       names
     )
   ).toEqual(["", "9", "1", "2"])
+})
+
+it("a document called by its number has its date; a hidden one and one called otherwise have none", async () => {
+  const row = (id: string): Row => [
+    { place_owner_type: "sale", place_owner_id: id },
+  ]
+  const date = "2026-12-05T09:00:00+00:00"
+  const names = {
+    sale: { [I1]: { name: "7", date }, [I3]: { name: "8", date: null } },
+  }
+  const ownersOf = async () => {
+    const rows = [row(I1), row(I2), row(I3), [{}] as Row]
+    const { result, sent } = await formed(["owner"], rows, [], names)
+    expect(sent).toHaveLength(2)
+    return result.parts[0]!.rows.slice(1).map(({ key }) => key[0]!.value)
+  }
+  const ref = { kind: "Document", name: "Sale" }
+  const bare = [
+    { type: "ref", ref, id: I1, presentation: "7" },
+    { type: "ref", ref, id: I3, presentation: "8" },
+    { type: "hiddenRef", ref, id: I2 },
+  ]
+  expect(await ownersOf()).toEqual([{ ...bare[0], date }, bare[1], bare[2]])
+
+  const sale = catalog.objects.find(
+    (o) => o.kind === "Document" && o.name === "Sale"
+  )!
+  const { presentation } = sale
+  const other = sale.attributes.find((a) => a.name === "date")!
+  try {
+    sale.presentation = { ...presentation!, attribute: other.name }
+    expect(await ownersOf()).toEqual(bare)
+  } finally {
+    sale.presentation = presentation
+  }
 })
 
 it("an enumeration comes by its logical name, in the order of the metadata", async () => {

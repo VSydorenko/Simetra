@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { compile, type CompileResult } from "simetra/compiler"
+import {
+  buildClientCatalog,
+  buildRuntimeCatalog,
+  compile,
+  type CompileResult,
+} from "simetra/compiler"
 import {
   PROJECT_FILE,
   REGION_FILE,
@@ -10,6 +15,8 @@ import {
   writeRoles,
   type Layer,
 } from "./fixtures/rights"
+import { postingK3Layer } from "./fixtures/posting-k3"
+import { interfaceDiagnostics } from "../interface/checks"
 import { metaFiles, project, uuid } from "./helpers"
 
 // Діагностики команд, пунктів підсистем та імен коду (спека UI-1 §5.2): домен
@@ -358,5 +365,59 @@ describe("nesting of subsystems", () => {
     ],
   ])("%s", async (_, graph, expected) => {
     expect(await nesting(graph)).toEqual(expected)
+  })
+})
+
+describe("register items of a subsystem", () => {
+  const names = {
+    hours: { kind: "AccumulationRegister", name: "TaskHours" },
+    region: { kind: "InformationRegister", name: "MemberRegion" },
+    note: { kind: "InformationRegister", name: "ReportNote" },
+  }
+  const withMenu = (items: unknown[]) =>
+    compileRights(
+      policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer(), {
+        [MENU]: { id: uuid(9910), kind: "Subsystem", name: "Menu", items },
+      })
+    )
+  const object = (ref: Json) => ({ type: "object", object: ref })
+
+  it("goes to the client catalog by the id of the register", async () => {
+    const result = await withMenu([
+      object(names.hours),
+      object(names.region),
+      object(names.note),
+    ])
+    expect(errors(result)).toEqual([])
+    const model = result.model!
+    const client = buildClientCatalog(buildRuntimeCatalog(model), model)
+    const idOf = ({ name }: { name: string }) =>
+      client.registers!.find((r) => r.name === name)!.id
+    expect(
+      client.interface!.subsystems.find((s) => s.name === "Menu")!.items
+    ).toEqual([
+      { type: "object", object: idOf(names.hours) },
+      { type: "object", object: idOf(names.region) },
+      { type: "object", object: idOf(names.note) },
+    ])
+  })
+
+  it("refuses a register whose documents the client catalog leaves out", async () => {
+    const { model } = await withMenu([object(names.hours)])
+    const bare = { ...model!, catalogCommands: [] }
+    expect(
+      interfaceDiagnostics(bare, buildRuntimeCatalog(bare))
+        .filter((d) => d.file === MENU)
+        .map((d) => [d.code, d.params])
+    ).toEqual([["interface.subsystem-register-unread", names.hours]])
+  })
+
+  it("a register has no commands", async () => {
+    const result = await withMenu([
+      { type: "command", object: names.hours, command: uuid(9999) },
+    ])
+    expect(errors(result).map((d) => [d.code, d.pointer])).toEqual([
+      ["interface.subsystem-command-unknown", "/items/0/command"],
+    ])
   })
 })

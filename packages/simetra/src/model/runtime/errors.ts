@@ -129,6 +129,14 @@ export const REOPEN_WITHOUT_POST = "reopen-without-post"
 export const RECORD_KEY_TAKEN = "register.record-key-taken"
 
 /**
+ * The `reason` of `command.invalid` when the `source` of a register read names
+ * a parameter that this virtual table of this register does not take: a slice
+ * is bounded by a document only in a register with periodicity `Recorder`.
+ * Without the refusal the read would answer without the bound.
+ */
+export const SOURCE_PARAMETER_UNKNOWN = "register.source-parameter"
+
+/**
  * The `reason` of `command.invalid` when `ctx.run` sends an `update` of a
  * document whose `posting` event is still running, directly or through another
  * document. The update would post the document again from inside its own

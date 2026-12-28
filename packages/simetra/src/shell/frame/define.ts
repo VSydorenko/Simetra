@@ -3,6 +3,7 @@ import {
   catalogIndex,
   reportName,
   type CatalogEntry,
+  type CatalogEntryRegister,
   type CatalogEntryReport,
   type CatalogSubsystem,
   type ClientCatalog,
@@ -32,6 +33,12 @@ export interface FrameObject {
   readonly icon: LucideIcon
 }
 
+/** A register of a section. */
+export interface FrameRegister {
+  readonly type: "register"
+  readonly entry: CatalogEntryRegister
+}
+
 /** A report of a section. */
 export interface FrameReport {
   readonly type: "report"
@@ -42,7 +49,9 @@ export interface FrameReport {
 export interface FrameSubsystem {
   readonly type: "subsystem"
   readonly subsystem: CatalogSubsystem
-  readonly items: readonly (FrameObject | FrameReport | FrameSubsystem)[]
+  readonly items: readonly (
+    FrameObject | FrameRegister | FrameReport | FrameSubsystem
+  )[]
 }
 
 /** The menu of the application, made by {@link defineFrame} for the hooks and the parts. */
@@ -51,6 +60,8 @@ export interface Frame {
   readonly sections: readonly FrameSubsystem[]
   /** The objects of the catalog by the logical name, also those outside the menu. */
   readonly objects: ReadonlyMap<string, CatalogEntry>
+  /** The registers of the catalog by the logical name, also those outside the menu. */
+  readonly registers: ReadonlyMap<string, CatalogEntryRegister>
   /** The reports of the catalog by the logical name, also those outside the menu. */
   readonly reports: ReadonlyMap<string, CatalogEntryReport>
   /** The icons of the objects by the logical name. */
@@ -70,7 +81,7 @@ export function defineFrame<Names extends FrameNames>(
 ): Frame {
   const subsystems = catalog.interface?.subsystems ?? []
   const icons = iconsOf(catalog, options.icons)
-  const { byId, byRef } = catalogIndex(
+  const { byId, byRef, registerById, registerByRef } = catalogIndex(
     catalog.objects,
     catalog.registers,
     catalog.interface
@@ -84,6 +95,9 @@ export function defineFrame<Names extends FrameNames>(
       if (item.type === "object") {
         const report = catalog.reports?.find(({ id }) => id === item.object)
         if (report !== undefined) return [{ type: "report", report }]
+        const register = registerById.get(item.object)
+        if (register !== undefined)
+          return [{ type: "register", entry: register }]
         const entry = byId.get(item.object)
         const icon = icons.get(item.object)
         return entry === undefined || icon === undefined
@@ -99,6 +113,7 @@ export function defineFrame<Names extends FrameNames>(
     application: catalog.application,
     sections: sectionsOf(subsystems, options.menu).map(nested),
     objects: byRef,
+    registers: registerByRef,
     reports: new Map(
       catalog.reports?.map((report) => [reportName(report), report])
     ),

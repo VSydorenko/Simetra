@@ -1,4 +1,4 @@
-import { useMatch, useRouter } from "@tanstack/react-router"
+import { useMatch, useRouter, useRouterState } from "@tanstack/react-router"
 import {
   createElement,
   useCallback,
@@ -9,9 +9,11 @@ import {
   type ReactElement,
 } from "react"
 import { useCan, useDataRuntime, type ReportChoice } from "simetra/data/react"
-import { ReportHost, useDeviceSetting } from "simetra/ui"
+import { reportSettingsSchema } from "simetra/model"
+import { ReportHost, useDeviceSetting, useNavigation } from "simetra/ui"
 import { isSame, lastOf, opened, withChoice } from "./frame/record-lists"
 import { useVisit } from "./frame/visit"
+import { newView, type ReportStartState } from "./navigation"
 
 /*
  * Сторінка звіту: який екземпляр показано, каже адреса (`?view=<ключ>`), а його
@@ -21,21 +23,44 @@ import { useVisit } from "./frame/visit"
 
 const never = () => () => {}
 
-/**
- * Новий ключ екземпляра. Не `crypto.randomUUID`: поза HTTPS, як-от за адресою в
- * мережі, його немає, а перегляд звіту від цього падати не має.
- */
-const newView = () =>
-  [...crypto.getRandomValues(new Uint8Array(16))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("")
-
 /** Ключ екземпляра з адреси; чужий вхід, як і вся вона. */
 export function viewOf(search: unknown): string | undefined {
   const { view } = (search ?? {}) as { view?: unknown }
   return typeof view === "string" && view !== "" && view.length <= 200
     ? view
     : undefined
+}
+
+interface Start {
+  readonly choice: ReportChoice
+  readonly form: boolean
+  readonly derived: boolean
+}
+
+/**
+ * З чим відкрито сторінку, зі стану переходу. Його могла лишити інша людина цієї
+ * вкладки чи інша версія застосунку; чи звіт ще має назване, судить екран.
+ */
+function startOf(state: object, subject: string): Start | undefined {
+  const start = (state as { simetraReportStart?: unknown }).simetraReportStart
+  if (typeof start !== "object" || start === null) return undefined
+  const { choice, form, derived, ...rest } = start as Record<string, unknown>
+  if (rest.subject !== subject) return undefined
+  const { settings, off } = (choice ?? {}) as Record<string, unknown>
+  const own = reportSettingsSchema.safeParse(settings)
+  if (!own.success) return undefined
+  // Вимкнені відбори судить та сама схема: форма в них однакова.
+  const aside = reportSettingsSchema.safeParse({ ...own.data, filters: off })
+  return {
+    choice: {
+      settings: own.data,
+      ...(aside.success && aside.data.filters !== undefined
+        ? { off: aside.data.filters }
+        : {}),
+    },
+    form: form === true,
+    derived: derived === true,
+  }
 }
 
 export function ReportPage({ report }: { report: string }): ReactElement {
@@ -57,11 +82,11 @@ export function ReportPage({ report }: { report: string }): ReactElement {
     [report, view]
   )
   const goTo = useCallback(
-    (key: string, replace: boolean) =>
+    (key: string) =>
       void router.navigate({
         to: ".",
         search: { view: key },
-        replace,
+        replace: true,
       } as never),
     [router]
   )
@@ -70,8 +95,23 @@ export function ReportPage({ report }: { report: string }): ReactElement {
   const latest = lastOf(pages, report)?.key
   useEffect(() => {
     if (isKnown && subject !== undefined && view === undefined)
-      goTo(latest ?? newView(), true)
+      goTo(latest ?? newView())
   }, [isKnown, subject, view, latest, goTo])
+
+  const saved = here && pages.find((one) => isSame(one, here))
+  const { state, search } = useRouterState({ select: (now) => now.location })
+  // Адреса міняється раніше за сторінку: чуже `start` стерла б ще попередня.
+  const hasStart = "simetraReportStart" in state && viewOf(search) === view
+  // Прийняте тримає сторінка: зі стану його стерто, а формування ще чекає прав.
+  // Людина може змінитись і під відкритою сторінкою, тож воно лишається її.
+  const taken = useRef<{ of: string; start: Start }>(undefined)
+  const own = `${subject} ${view}`
+  if (hasStart && subject !== undefined && view !== undefined && !saved) {
+    const start = startOf(state, subject)
+    if (start !== undefined && taken.current?.of !== own)
+      taken.current = { of: own, start }
+  }
+  const start = taken.current?.of === own ? taken.current.start : undefined
 
   // Звіт, якого людина формувати не може, сліду не лишає.
   const answer = useCan("use", report)
@@ -83,8 +123,16 @@ export function ReportPage({ report }: { report: string }): ReactElement {
       ? `${subject} ${here.key}`
       : undefined,
     allowed,
-    () => setPages((now) => opened(now, here!, chosen.current))
+    () => setPages((now) => opened(now, here!, chosen.current, start?.derived))
   )
+  useEffect(() => {
+    if (!hasStart || subject === undefined) return
+    const rest = { ...router.latestLocation.state } as ReportStartState
+    delete rest.simetraReportStart
+    void router.navigate({
+      ...{ to: ".", search: true, replace: true, state: rest },
+    } as never)
+  }, [hasStart, subject, router])
   const keep = useCallback(
     (choice: ReportChoice) => {
       chosen.current = choice
@@ -92,20 +140,25 @@ export function ReportPage({ report }: { report: string }): ReactElement {
     },
     [here, setPages]
   )
-  const openAgain = (choice: ReportChoice) => {
-    const key = newView()
-    setPages((now) => opened(now, { object: report, key }, choice))
-    goTo(key, false)
-  }
+  const { openReport } = useNavigation()
+  const openAgain = (choice: ReportChoice) =>
+    openReport(report)?.({
+      ...{ subject: subject!, choice },
+      derived: saved?.derived,
+    })
 
-  const saved = here && pages.find((one) => isSame(one, here))
+  // Чиї налаштування в стані, ще не відомо: екземпляр узяв би перший варіант.
+  const isReady = isKnown && !(hasStart && subject === undefined)
   return createElement(ReportHost, {
     // Інший екземпляр — інший екран: набране в попередньому сюди не переходить.
     key: view ?? "",
     ...{ report, page: true },
-    instance: isKnown && view !== undefined ? view : null,
-    initial: saved?.settings && { settings: saved.settings, off: saved.off },
+    instance: isReady && view !== undefined ? view : null,
+    initial:
+      start?.choice ??
+      (saved?.settings && { settings: saved.settings, off: saved.off }),
+    auto: start?.form ?? false,
     onChoice: keep,
-    ...(allowed ? { onOpenAgain: openAgain } : {}),
+    ...(allowed && subject !== undefined ? { onOpenAgain: openAgain } : {}),
   })
 }

@@ -567,6 +567,24 @@ describe("stage 4: movement constructor semantics", () => {
     expect(independent.diagnostics).toEqual([])
   })
 
+  it("periodicity Recorder needs documents: an independent register is refused", async () => {
+    const file = "information-registers/Prices/Prices.meta.json"
+    const { diagnostics } = await build({}, ({ files }) => {
+      files[file] = {
+        id: "00000000-0000-4000-8000-000000000905",
+        kind: "InformationRegister",
+        name: "Prices",
+        physicalName: "prices",
+        kindLabel: "prices",
+        periodicity: "Recorder",
+        dimensions: [attribute("item", ref("Item"))],
+      }
+    })
+    expect(diagnostics.map((d) => [d.code, d.file, d.pointer])).toEqual([
+      ["register.recorder-periodicity", file, "/periodicity"],
+    ])
+  })
+
   it("register not declared in registerMovements", async () => {
     const result = await build({}, ({ sale }) => {
       sale.registerMovements = []

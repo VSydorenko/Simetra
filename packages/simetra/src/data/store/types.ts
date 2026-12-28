@@ -145,7 +145,8 @@ export type MutationResult =
        * too); the id the writer generated for `create`, even when the row is
        * rejected or absent; for a `create` of a scope kind root, the id of
        * the one `create` change of the root object in the answer —
-       * `undefined` when there is not exactly one.
+       * `undefined` when there is not exactly one, and for `writeRecords`: a
+       * record of a register has no id.
        */
       readonly key: Key | undefined
       /**
@@ -155,7 +156,7 @@ export type MutationResult =
        * tombstone or a mark newer than the attempt, a re-read that failed,
        * or a store slot of the row that is `hidden` or `removed` at the
        * moment of the settle (the same rule as `RowView`). After a re-read only
-       * the last element may carry a row.
+       * the last element may carry a row. `writeRecords` carries none.
        */
       readonly rows: readonly (ServerRow | undefined)[]
     } & WrittenVersions)
@@ -879,11 +880,12 @@ export type CoreLogEntry =
 
 /**
  * The form code of an object did not load (`load`), or it threw or returned a
- * promise (`change`).
+ * promise (`change`). `report-items` — the items an application adds to the menu
+ * of a report threw; `object` is the report.
  */
 export interface FormCodeFailure {
   readonly object: ObjectName
-  readonly phase: "load" | "change"
+  readonly phase: "load" | "change" | "report-items"
   /** What the code of the application or its import threw: the author reads it. */
   readonly error: unknown
 }
@@ -1076,6 +1078,43 @@ export type PerformTarget =
 
 /** The lines a command writes: a section name to its whole array of lines. */
 export type SectionLines = Readonly<Record<string, readonly Values[]>>
+
+/**
+ * One operation of `DataWriter.writeRecords`, by logical names. `filter` is a
+ * part of the record key by equality (a scoped register always needs its scope
+ * attribute); `records` name the rest of the key and the fields, never an
+ * attribute of `filter` again. A dimension named in neither is empty; the
+ * server refuses an empty required one.
+ *
+ * `replace` changes or inserts `records` and deletes every other record under
+ * `filter`; `merge` leaves the others; `keepExisting` only inserts the missing
+ * ones, and its `ok` does not tell whether a record was inserted. A field left
+ * out keeps its value in an existing record and takes the default of the column
+ * in a new one; `null` clears it.
+ *
+ * The server cuts the period to the periodicity of the register in the time
+ * zone of the project: take the period of an existing record from its shown
+ * row, and look for a new record by the cut period.
+ *
+ * `expected` holds the records the author saw **when the edit began**, each the
+ * `values` of a shown row as they are — never the row shown at the moment of
+ * the save, which may already carry a foreign change. For `merge` these are the
+ * records with the keys of `records`, for `replace` every record under
+ * `filter`; `[]` states that there were none. The writer takes out what the
+ * server does not need: the attributes of `filter`, and of a changed record the
+ * fields the write does not name. A record with another value of an attribute of
+ * `filter` is a record of another key: the call throws.
+ */
+export type RegisterWriteOperation = {
+  readonly filter: Values
+  readonly records: readonly Values[]
+} & (
+  | {
+      readonly mode: "merge" | "replace"
+      readonly expected: readonly Values[]
+    }
+  | { readonly mode: "keepExisting"; readonly expected?: undefined }
+)
 
 /**
  * The payload of `DataWriter.perform`. `values` or `mark` the action does not

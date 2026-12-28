@@ -780,6 +780,22 @@ or extra handler.
 | `"awaiting-snapshot"` | the rights snapshot will decide and a `rights` read is in flight or scheduled: no snapshot yet, or the scope is inside a root exception window | show the action disabled with the reason "checking rights"; it settles on its own |
 | `"server-decides"` | the snapshot cannot decide: the answer depends on the row (`own`, a dimension, a container), on a boundary the snapshot does not describe (any action on the users catalog, a scope kind whose set function is verbatim), a scoped object is asked without `scope`, the entry has no rights contract, there is no runtime, the runtime is closed, the catalog has no rights snapshot, or the retry budget of the snapshot read is spent | show the action, active: the database is the barrier, a refusal arrives as `command.forbidden` |
 
+A register (`"InformationRegister.<Name>"`, `"AccumulationRegister.<Name>"`)
+is asked about `"read"` and `"write"` by other rules than the table gives for
+objects:
+
+- `"denied"`: no grant row of that action can open a record of it (in the
+  `scope` of the question, when the register is scoped and a scope is given).
+  `publicRead` counts for `"read"` only. A register that `writeRecords` refuses
+  is always `"denied"` for `"write"`.
+- `"awaiting-snapshot"`: as above.
+- `"server-decides"`: otherwise, never `"allowed"`: a grant for another
+  dimension value looks the same, and the database refuses it.
+
+`"write"` is the right of the modes `merge` and `replace`; a grant of `"append"`
+alone is `"denied"` here. Any other action of a register, `"append"` too, is
+always `"server-decides"`.
+
 `awaiting-snapshot` lasts only while a `rights` read can still answer: a read
 that succeeds gives `allowed` or `denied` from the snapshot, a spent retry
 budget gives `server-decides`. With no subscriber and no read in flight there

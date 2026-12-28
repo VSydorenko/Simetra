@@ -520,14 +520,22 @@ describe("standard columns", () => {
           periodicity,
         })
       )
-    // Зріз — лише незалежного періодичного: без періоду зрізати нічого, а
-    // підлеглий регістр сам не читається.
+    // Зріз — кожного періодичного: без періоду зрізати нічого.
     expect(
       ["Day", "Month", "Quarter", "Year"].map(
         (p) => info("Independent", p).virtualTables
       )
     ).toEqual([["sliceLast"], ["sliceLast"], ["sliceLast"], ["sliceLast"]])
-    expect(info("RecorderSubordinate", "Day").virtualTables).toEqual([])
+    expect(info("RecorderSubordinate", "Day").virtualTables).toEqual([
+      "sliceLast",
+    ])
+    // Документ у ключі — лише в підлеглого: незалежний реєстратора не має.
+    expect(info("RecorderSubordinate", "Recorder").recordKeyRecorder).toBe(true)
+    for (const other of [
+      info("RecorderSubordinate", "Second"),
+      info("Independent", "Recorder"),
+    ])
+      expect(other).not.toHaveProperty("recordKeyRecorder")
     expect(info("Independent")).toEqual({
       movementsPrimaryKey: "none",
       source: "records",
@@ -539,6 +547,7 @@ describe("standard columns", () => {
     })
     expect(info("RecorderSubordinate")).toEqual({
       movementsPrimaryKey: "recorder",
+      source: "movements",
       recordKeyUnique: true,
       movementIndexes: false,
       totals: false,

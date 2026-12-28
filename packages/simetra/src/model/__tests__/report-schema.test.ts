@@ -492,11 +492,13 @@ describe("reportResultSchema", () => {
 })
 
 // Стара вкладка дізнається про нову форму лише з `readHash`, а форму в ньому
-// каже стала. Форма змінилась несумісно — підніміть сталу й додайте рядок;
-// сумісно (новий необов'язковий ключ) — замініть відбиток.
+// каже стала. Форма змінилась несумісно — підніміть сталу й додайте рядок.
+// Новий необов'язковий ключ сумісний лише в налаштуваннях: там досить замінити
+// відбиток. У результаті — ні: вкладка розбирає відповідь суворою схемою.
 it("a change of the form of settings or result asks for the version", () => {
   const FORMS: Record<number, string> = {
     1: "39ee80737a902c8b3216db42542860c77d92e38383c9245b943e015041b69d61",
+    2: "d830b57d25dc35d8d6452f077a1b75bd659560c5011655d42d514e607635839c",
   }
   const form = [reportSettingsSchema, reportResultSchema].map((schema) =>
     z.toJSONSchema(schema, { io: "input", unrepresentable: "any" })

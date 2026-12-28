@@ -333,7 +333,8 @@ export function reportVariantSettings({
   }
 }
 
-const filterFields = (node: Filter): string[] =>
+/** The fields of the conditions of a filter, each as many times as it stands there. */
+export const filterFields = (node: Filter): string[] =>
   "and" in node
     ? node.and.flatMap(filterFields)
     : "or" in node

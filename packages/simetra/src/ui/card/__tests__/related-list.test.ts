@@ -204,6 +204,7 @@ async function opened(
     newCard: () => () => {},
     useExitGuard: () => {},
     leave: (proceed: () => void) => proceed(),
+    openReport: () => undefined,
     useLeaving: () => false,
   }
   render(

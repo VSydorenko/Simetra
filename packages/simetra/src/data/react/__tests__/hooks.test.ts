@@ -239,6 +239,9 @@ describe("useWriter", () => {
       await view.last().markDeletion(TASK, key(1), true, { expectedVersion: 1 })
         .settled
     ).toEqual(refused)
+    expect(
+      await view.last().writeRecords("InformationRegister.Rates", []).settled
+    ).toEqual(refused)
     // `perform` без каталогу: закрита мутація на ціль, масив для вибору.
     const closed = refused
     const row = { key: key(1), expectedVersion: 1 }

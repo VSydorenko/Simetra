@@ -32,6 +32,7 @@ function closedWriter(reason: CloseReason): DataWriter {
       markDeletion: () => closedMutation(reason),
       // Без каталогу перевірок немає: одна закрита мутація на ціль.
       perform: closedPerform(reason),
+      writeRecords: () => closedMutation(reason),
       defaults: () => ({}),
       fill: () =>
         Promise.resolve({ status: "refused", error: closedError(reason) }),
