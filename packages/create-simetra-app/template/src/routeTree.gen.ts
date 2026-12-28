@@ -8,433 +8,433 @@
 // You should NOT make any changes in this file as it will be overwritten.
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
-import { Route as rootRouteImport } from "./routes/__root"
-import { Route as IndexRouteImport } from "./routes/index"
-import { Route as AcceptInvitationRouteImport } from "./routes/accept-invitation"
-import { Route as LoginRouteImport } from "./routes/login"
-import { Route as ClientsIndexRouteImport } from "./routes/clients/index"
-import { Route as ClientsIdRouteImport } from "./routes/clients/$id"
-import { Route as ClientsNewRouteImport } from "./routes/clients/new"
-import { Route as ContractsIndexRouteImport } from "./routes/contracts/index"
-import { Route as ContractsIdRouteImport } from "./routes/contracts/$id"
-import { Route as ContractsNewRouteImport } from "./routes/contracts/new"
-import { Route as CountriesIndexRouteImport } from "./routes/countries/index"
-import { Route as GoodsIssuesIndexRouteImport } from "./routes/goods-issues/index"
-import { Route as GoodsIssuesIdRouteImport } from "./routes/goods-issues/$id"
-import { Route as GoodsIssuesNewRouteImport } from "./routes/goods-issues/new"
-import { Route as GoodsReceiptsIndexRouteImport } from "./routes/goods-receipts/index"
-import { Route as GoodsReceiptsIdRouteImport } from "./routes/goods-receipts/$id"
-import { Route as GoodsReceiptsNewRouteImport } from "./routes/goods-receipts/new"
-import { Route as PaymentsIndexRouteImport } from "./routes/payments/index"
-import { Route as PaymentsIdRouteImport } from "./routes/payments/$id"
-import { Route as PaymentsNewRouteImport } from "./routes/payments/new"
-import { Route as ProductsIndexRouteImport } from "./routes/products/index"
-import { Route as ProductsIdRouteImport } from "./routes/products/$id"
-import { Route as ProductsNewRouteImport } from "./routes/products/new"
-import { Route as RegistersProductPricesRouteImport } from "./routes/registers/product-prices"
-import { Route as RegistersSalesRouteImport } from "./routes/registers/sales"
-import { Route as RegistersSettlementsRouteImport } from "./routes/registers/settlements"
-import { Route as RegistersStockRouteImport } from "./routes/registers/stock"
-import { Route as ReportsSalesRouteImport } from "./routes/reports/sales"
-import { Route as ReportsStockRouteImport } from "./routes/reports/stock"
-import { Route as ApiAuthSplatRouteImport } from "./routes/api/auth/$"
-import { Route as ApiFilesObjectRouteImport } from "./routes/api/files/$object"
-import { Route as SimetraSignalsChannelTokensRouteImport } from "./routes/simetra/signals/channel-tokens"
-import { Route as SimetraSignalsConnectionTokenRouteImport } from "./routes/simetra/signals/connection-token"
-import { Route as SimetraSignalsJwksRouteImport } from "./routes/simetra/signals/jwks"
-import { Route as ApiFilesObjectIdRouteImport } from "./routes/api/files/$object.$id"
+import { Route as rootRouteImport } from './routes/__root'
+import { Route as IndexRouteImport } from './routes/index'
+import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation'
+import { Route as LoginRouteImport } from './routes/login'
+import { Route as ClientsIndexRouteImport } from './routes/clients/index'
+import { Route as ClientsIdRouteImport } from './routes/clients/$id'
+import { Route as ClientsNewRouteImport } from './routes/clients/new'
+import { Route as ContractsIndexRouteImport } from './routes/contracts/index'
+import { Route as ContractsIdRouteImport } from './routes/contracts/$id'
+import { Route as ContractsNewRouteImport } from './routes/contracts/new'
+import { Route as CountriesIndexRouteImport } from './routes/countries/index'
+import { Route as GoodsIssuesIndexRouteImport } from './routes/goods-issues/index'
+import { Route as GoodsIssuesIdRouteImport } from './routes/goods-issues/$id'
+import { Route as GoodsIssuesNewRouteImport } from './routes/goods-issues/new'
+import { Route as GoodsReceiptsIndexRouteImport } from './routes/goods-receipts/index'
+import { Route as GoodsReceiptsIdRouteImport } from './routes/goods-receipts/$id'
+import { Route as GoodsReceiptsNewRouteImport } from './routes/goods-receipts/new'
+import { Route as PaymentsIndexRouteImport } from './routes/payments/index'
+import { Route as PaymentsIdRouteImport } from './routes/payments/$id'
+import { Route as PaymentsNewRouteImport } from './routes/payments/new'
+import { Route as ProductsIndexRouteImport } from './routes/products/index'
+import { Route as ProductsIdRouteImport } from './routes/products/$id'
+import { Route as ProductsNewRouteImport } from './routes/products/new'
+import { Route as RegistersProductPricesRouteImport } from './routes/registers/product-prices'
+import { Route as RegistersSalesRouteImport } from './routes/registers/sales'
+import { Route as RegistersSettlementsRouteImport } from './routes/registers/settlements'
+import { Route as RegistersStockRouteImport } from './routes/registers/stock'
+import { Route as ReportsSalesRouteImport } from './routes/reports/sales'
+import { Route as ReportsStockRouteImport } from './routes/reports/stock'
+import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiFilesObjectRouteImport } from './routes/api/files/$object'
+import { Route as SimetraSignalsChannelTokensRouteImport } from './routes/simetra/signals/channel-tokens'
+import { Route as SimetraSignalsConnectionTokenRouteImport } from './routes/simetra/signals/connection-token'
+import { Route as SimetraSignalsJwksRouteImport } from './routes/simetra/signals/jwks'
+import { Route as ApiFilesObjectIdRouteImport } from './routes/api/files/$object.$id'
 
 const IndexRoute = IndexRouteImport.update({
-  id: "/",
-  path: "/",
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AcceptInvitationRoute = AcceptInvitationRouteImport.update({
-  id: "/accept-invitation",
-  path: "/accept-invitation",
+  id: '/accept-invitation',
+  path: '/accept-invitation',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
-  id: "/login",
-  path: "/login",
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ClientsIndexRoute = ClientsIndexRouteImport.update({
-  id: "/clients/",
-  path: "/clients/",
+  id: '/clients/',
+  path: '/clients/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ClientsIdRoute = ClientsIdRouteImport.update({
-  id: "/clients/$id",
-  path: "/clients/$id",
+  id: '/clients/$id',
+  path: '/clients/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ClientsNewRoute = ClientsNewRouteImport.update({
-  id: "/clients/new",
-  path: "/clients/new",
+  id: '/clients/new',
+  path: '/clients/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ContractsIndexRoute = ContractsIndexRouteImport.update({
-  id: "/contracts/",
-  path: "/contracts/",
+  id: '/contracts/',
+  path: '/contracts/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ContractsIdRoute = ContractsIdRouteImport.update({
-  id: "/contracts/$id",
-  path: "/contracts/$id",
+  id: '/contracts/$id',
+  path: '/contracts/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ContractsNewRoute = ContractsNewRouteImport.update({
-  id: "/contracts/new",
-  path: "/contracts/new",
+  id: '/contracts/new',
+  path: '/contracts/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CountriesIndexRoute = CountriesIndexRouteImport.update({
-  id: "/countries/",
-  path: "/countries/",
+  id: '/countries/',
+  path: '/countries/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GoodsIssuesIndexRoute = GoodsIssuesIndexRouteImport.update({
-  id: "/goods-issues/",
-  path: "/goods-issues/",
+  id: '/goods-issues/',
+  path: '/goods-issues/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GoodsIssuesIdRoute = GoodsIssuesIdRouteImport.update({
-  id: "/goods-issues/$id",
-  path: "/goods-issues/$id",
+  id: '/goods-issues/$id',
+  path: '/goods-issues/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GoodsIssuesNewRoute = GoodsIssuesNewRouteImport.update({
-  id: "/goods-issues/new",
-  path: "/goods-issues/new",
+  id: '/goods-issues/new',
+  path: '/goods-issues/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GoodsReceiptsIndexRoute = GoodsReceiptsIndexRouteImport.update({
-  id: "/goods-receipts/",
-  path: "/goods-receipts/",
+  id: '/goods-receipts/',
+  path: '/goods-receipts/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GoodsReceiptsIdRoute = GoodsReceiptsIdRouteImport.update({
-  id: "/goods-receipts/$id",
-  path: "/goods-receipts/$id",
+  id: '/goods-receipts/$id',
+  path: '/goods-receipts/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GoodsReceiptsNewRoute = GoodsReceiptsNewRouteImport.update({
-  id: "/goods-receipts/new",
-  path: "/goods-receipts/new",
+  id: '/goods-receipts/new',
+  path: '/goods-receipts/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PaymentsIndexRoute = PaymentsIndexRouteImport.update({
-  id: "/payments/",
-  path: "/payments/",
+  id: '/payments/',
+  path: '/payments/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PaymentsIdRoute = PaymentsIdRouteImport.update({
-  id: "/payments/$id",
-  path: "/payments/$id",
+  id: '/payments/$id',
+  path: '/payments/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PaymentsNewRoute = PaymentsNewRouteImport.update({
-  id: "/payments/new",
-  path: "/payments/new",
+  id: '/payments/new',
+  path: '/payments/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProductsIndexRoute = ProductsIndexRouteImport.update({
-  id: "/products/",
-  path: "/products/",
+  id: '/products/',
+  path: '/products/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProductsIdRoute = ProductsIdRouteImport.update({
-  id: "/products/$id",
-  path: "/products/$id",
+  id: '/products/$id',
+  path: '/products/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProductsNewRoute = ProductsNewRouteImport.update({
-  id: "/products/new",
-  path: "/products/new",
+  id: '/products/new',
+  path: '/products/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RegistersProductPricesRoute = RegistersProductPricesRouteImport.update({
-  id: "/registers/product-prices",
-  path: "/registers/product-prices",
+  id: '/registers/product-prices',
+  path: '/registers/product-prices',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RegistersSalesRoute = RegistersSalesRouteImport.update({
-  id: "/registers/sales",
-  path: "/registers/sales",
+  id: '/registers/sales',
+  path: '/registers/sales',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RegistersSettlementsRoute = RegistersSettlementsRouteImport.update({
-  id: "/registers/settlements",
-  path: "/registers/settlements",
+  id: '/registers/settlements',
+  path: '/registers/settlements',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RegistersStockRoute = RegistersStockRouteImport.update({
-  id: "/registers/stock",
-  path: "/registers/stock",
+  id: '/registers/stock',
+  path: '/registers/stock',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ReportsSalesRoute = ReportsSalesRouteImport.update({
-  id: "/reports/sales",
-  path: "/reports/sales",
+  id: '/reports/sales',
+  path: '/reports/sales',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ReportsStockRoute = ReportsStockRouteImport.update({
-  id: "/reports/stock",
-  path: "/reports/stock",
+  id: '/reports/stock',
+  path: '/reports/stock',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
-  id: "/api/auth/$",
-  path: "/api/auth/$",
+  id: '/api/auth/$',
+  path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiFilesObjectRoute = ApiFilesObjectRouteImport.update({
-  id: "/api/files/$object",
-  path: "/api/files/$object",
+  id: '/api/files/$object',
+  path: '/api/files/$object',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SimetraSignalsChannelTokensRoute =
   SimetraSignalsChannelTokensRouteImport.update({
-    id: "/simetra/signals/channel-tokens",
-    path: "/simetra/signals/channel-tokens",
+    id: '/simetra/signals/channel-tokens',
+    path: '/simetra/signals/channel-tokens',
     getParentRoute: () => rootRouteImport,
   } as any)
 const SimetraSignalsConnectionTokenRoute =
   SimetraSignalsConnectionTokenRouteImport.update({
-    id: "/simetra/signals/connection-token",
-    path: "/simetra/signals/connection-token",
+    id: '/simetra/signals/connection-token',
+    path: '/simetra/signals/connection-token',
     getParentRoute: () => rootRouteImport,
   } as any)
 const SimetraSignalsJwksRoute = SimetraSignalsJwksRouteImport.update({
-  id: "/simetra/signals/jwks",
-  path: "/simetra/signals/jwks",
+  id: '/simetra/signals/jwks',
+  path: '/simetra/signals/jwks',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiFilesObjectIdRoute = ApiFilesObjectIdRouteImport.update({
-  id: "/$id",
-  path: "/$id",
+  id: '/$id',
+  path: '/$id',
   getParentRoute: () => ApiFilesObjectRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
-  "/": typeof IndexRoute
-  "/accept-invitation": typeof AcceptInvitationRoute
-  "/login": typeof LoginRoute
-  "/clients/$id": typeof ClientsIdRoute
-  "/clients/new": typeof ClientsNewRoute
-  "/contracts/$id": typeof ContractsIdRoute
-  "/contracts/new": typeof ContractsNewRoute
-  "/goods-issues/$id": typeof GoodsIssuesIdRoute
-  "/goods-issues/new": typeof GoodsIssuesNewRoute
-  "/goods-receipts/$id": typeof GoodsReceiptsIdRoute
-  "/goods-receipts/new": typeof GoodsReceiptsNewRoute
-  "/payments/$id": typeof PaymentsIdRoute
-  "/payments/new": typeof PaymentsNewRoute
-  "/products/$id": typeof ProductsIdRoute
-  "/products/new": typeof ProductsNewRoute
-  "/registers/product-prices": typeof RegistersProductPricesRoute
-  "/registers/sales": typeof RegistersSalesRoute
-  "/registers/settlements": typeof RegistersSettlementsRoute
-  "/registers/stock": typeof RegistersStockRoute
-  "/reports/sales": typeof ReportsSalesRoute
-  "/reports/stock": typeof ReportsStockRoute
-  "/clients/": typeof ClientsIndexRoute
-  "/contracts/": typeof ContractsIndexRoute
-  "/countries/": typeof CountriesIndexRoute
-  "/goods-issues/": typeof GoodsIssuesIndexRoute
-  "/goods-receipts/": typeof GoodsReceiptsIndexRoute
-  "/payments/": typeof PaymentsIndexRoute
-  "/products/": typeof ProductsIndexRoute
-  "/api/auth/$": typeof ApiAuthSplatRoute
-  "/api/files/$object": typeof ApiFilesObjectRouteWithChildren
-  "/simetra/signals/channel-tokens": typeof SimetraSignalsChannelTokensRoute
-  "/simetra/signals/connection-token": typeof SimetraSignalsConnectionTokenRoute
-  "/simetra/signals/jwks": typeof SimetraSignalsJwksRoute
-  "/api/files/$object/$id": typeof ApiFilesObjectIdRoute
+  '/': typeof IndexRoute
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/login': typeof LoginRoute
+  '/clients/$id': typeof ClientsIdRoute
+  '/clients/new': typeof ClientsNewRoute
+  '/contracts/$id': typeof ContractsIdRoute
+  '/contracts/new': typeof ContractsNewRoute
+  '/goods-issues/$id': typeof GoodsIssuesIdRoute
+  '/goods-issues/new': typeof GoodsIssuesNewRoute
+  '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
+  '/goods-receipts/new': typeof GoodsReceiptsNewRoute
+  '/payments/$id': typeof PaymentsIdRoute
+  '/payments/new': typeof PaymentsNewRoute
+  '/products/$id': typeof ProductsIdRoute
+  '/products/new': typeof ProductsNewRoute
+  '/registers/product-prices': typeof RegistersProductPricesRoute
+  '/registers/sales': typeof RegistersSalesRoute
+  '/registers/settlements': typeof RegistersSettlementsRoute
+  '/registers/stock': typeof RegistersStockRoute
+  '/reports/sales': typeof ReportsSalesRoute
+  '/reports/stock': typeof ReportsStockRoute
+  '/clients/': typeof ClientsIndexRoute
+  '/contracts/': typeof ContractsIndexRoute
+  '/countries/': typeof CountriesIndexRoute
+  '/goods-issues/': typeof GoodsIssuesIndexRoute
+  '/goods-receipts/': typeof GoodsReceiptsIndexRoute
+  '/payments/': typeof PaymentsIndexRoute
+  '/products/': typeof ProductsIndexRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
+  '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
+  '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
+  '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  '/api/files/$object/$id': typeof ApiFilesObjectIdRoute
 }
 export interface FileRoutesByTo {
-  "/": typeof IndexRoute
-  "/accept-invitation": typeof AcceptInvitationRoute
-  "/login": typeof LoginRoute
-  "/clients/$id": typeof ClientsIdRoute
-  "/clients/new": typeof ClientsNewRoute
-  "/contracts/$id": typeof ContractsIdRoute
-  "/contracts/new": typeof ContractsNewRoute
-  "/goods-issues/$id": typeof GoodsIssuesIdRoute
-  "/goods-issues/new": typeof GoodsIssuesNewRoute
-  "/goods-receipts/$id": typeof GoodsReceiptsIdRoute
-  "/goods-receipts/new": typeof GoodsReceiptsNewRoute
-  "/payments/$id": typeof PaymentsIdRoute
-  "/payments/new": typeof PaymentsNewRoute
-  "/products/$id": typeof ProductsIdRoute
-  "/products/new": typeof ProductsNewRoute
-  "/registers/product-prices": typeof RegistersProductPricesRoute
-  "/registers/sales": typeof RegistersSalesRoute
-  "/registers/settlements": typeof RegistersSettlementsRoute
-  "/registers/stock": typeof RegistersStockRoute
-  "/reports/sales": typeof ReportsSalesRoute
-  "/reports/stock": typeof ReportsStockRoute
-  "/clients": typeof ClientsIndexRoute
-  "/contracts": typeof ContractsIndexRoute
-  "/countries": typeof CountriesIndexRoute
-  "/goods-issues": typeof GoodsIssuesIndexRoute
-  "/goods-receipts": typeof GoodsReceiptsIndexRoute
-  "/payments": typeof PaymentsIndexRoute
-  "/products": typeof ProductsIndexRoute
-  "/api/auth/$": typeof ApiAuthSplatRoute
-  "/api/files/$object": typeof ApiFilesObjectRouteWithChildren
-  "/simetra/signals/channel-tokens": typeof SimetraSignalsChannelTokensRoute
-  "/simetra/signals/connection-token": typeof SimetraSignalsConnectionTokenRoute
-  "/simetra/signals/jwks": typeof SimetraSignalsJwksRoute
-  "/api/files/$object/$id": typeof ApiFilesObjectIdRoute
+  '/': typeof IndexRoute
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/login': typeof LoginRoute
+  '/clients/$id': typeof ClientsIdRoute
+  '/clients/new': typeof ClientsNewRoute
+  '/contracts/$id': typeof ContractsIdRoute
+  '/contracts/new': typeof ContractsNewRoute
+  '/goods-issues/$id': typeof GoodsIssuesIdRoute
+  '/goods-issues/new': typeof GoodsIssuesNewRoute
+  '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
+  '/goods-receipts/new': typeof GoodsReceiptsNewRoute
+  '/payments/$id': typeof PaymentsIdRoute
+  '/payments/new': typeof PaymentsNewRoute
+  '/products/$id': typeof ProductsIdRoute
+  '/products/new': typeof ProductsNewRoute
+  '/registers/product-prices': typeof RegistersProductPricesRoute
+  '/registers/sales': typeof RegistersSalesRoute
+  '/registers/settlements': typeof RegistersSettlementsRoute
+  '/registers/stock': typeof RegistersStockRoute
+  '/reports/sales': typeof ReportsSalesRoute
+  '/reports/stock': typeof ReportsStockRoute
+  '/clients': typeof ClientsIndexRoute
+  '/contracts': typeof ContractsIndexRoute
+  '/countries': typeof CountriesIndexRoute
+  '/goods-issues': typeof GoodsIssuesIndexRoute
+  '/goods-receipts': typeof GoodsReceiptsIndexRoute
+  '/payments': typeof PaymentsIndexRoute
+  '/products': typeof ProductsIndexRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
+  '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
+  '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
+  '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  '/api/files/$object/$id': typeof ApiFilesObjectIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  "/": typeof IndexRoute
-  "/accept-invitation": typeof AcceptInvitationRoute
-  "/login": typeof LoginRoute
-  "/clients/$id": typeof ClientsIdRoute
-  "/clients/new": typeof ClientsNewRoute
-  "/contracts/$id": typeof ContractsIdRoute
-  "/contracts/new": typeof ContractsNewRoute
-  "/goods-issues/$id": typeof GoodsIssuesIdRoute
-  "/goods-issues/new": typeof GoodsIssuesNewRoute
-  "/goods-receipts/$id": typeof GoodsReceiptsIdRoute
-  "/goods-receipts/new": typeof GoodsReceiptsNewRoute
-  "/payments/$id": typeof PaymentsIdRoute
-  "/payments/new": typeof PaymentsNewRoute
-  "/products/$id": typeof ProductsIdRoute
-  "/products/new": typeof ProductsNewRoute
-  "/registers/product-prices": typeof RegistersProductPricesRoute
-  "/registers/sales": typeof RegistersSalesRoute
-  "/registers/settlements": typeof RegistersSettlementsRoute
-  "/registers/stock": typeof RegistersStockRoute
-  "/reports/sales": typeof ReportsSalesRoute
-  "/reports/stock": typeof ReportsStockRoute
-  "/clients/": typeof ClientsIndexRoute
-  "/contracts/": typeof ContractsIndexRoute
-  "/countries/": typeof CountriesIndexRoute
-  "/goods-issues/": typeof GoodsIssuesIndexRoute
-  "/goods-receipts/": typeof GoodsReceiptsIndexRoute
-  "/payments/": typeof PaymentsIndexRoute
-  "/products/": typeof ProductsIndexRoute
-  "/api/auth/$": typeof ApiAuthSplatRoute
-  "/api/files/$object": typeof ApiFilesObjectRouteWithChildren
-  "/simetra/signals/channel-tokens": typeof SimetraSignalsChannelTokensRoute
-  "/simetra/signals/connection-token": typeof SimetraSignalsConnectionTokenRoute
-  "/simetra/signals/jwks": typeof SimetraSignalsJwksRoute
-  "/api/files/$object/$id": typeof ApiFilesObjectIdRoute
+  '/': typeof IndexRoute
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/login': typeof LoginRoute
+  '/clients/$id': typeof ClientsIdRoute
+  '/clients/new': typeof ClientsNewRoute
+  '/contracts/$id': typeof ContractsIdRoute
+  '/contracts/new': typeof ContractsNewRoute
+  '/goods-issues/$id': typeof GoodsIssuesIdRoute
+  '/goods-issues/new': typeof GoodsIssuesNewRoute
+  '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
+  '/goods-receipts/new': typeof GoodsReceiptsNewRoute
+  '/payments/$id': typeof PaymentsIdRoute
+  '/payments/new': typeof PaymentsNewRoute
+  '/products/$id': typeof ProductsIdRoute
+  '/products/new': typeof ProductsNewRoute
+  '/registers/product-prices': typeof RegistersProductPricesRoute
+  '/registers/sales': typeof RegistersSalesRoute
+  '/registers/settlements': typeof RegistersSettlementsRoute
+  '/registers/stock': typeof RegistersStockRoute
+  '/reports/sales': typeof ReportsSalesRoute
+  '/reports/stock': typeof ReportsStockRoute
+  '/clients/': typeof ClientsIndexRoute
+  '/contracts/': typeof ContractsIndexRoute
+  '/countries/': typeof CountriesIndexRoute
+  '/goods-issues/': typeof GoodsIssuesIndexRoute
+  '/goods-receipts/': typeof GoodsReceiptsIndexRoute
+  '/payments/': typeof PaymentsIndexRoute
+  '/products/': typeof ProductsIndexRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
+  '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
+  '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
+  '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  '/api/files/$object/$id': typeof ApiFilesObjectIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    | "/"
-    | "/accept-invitation"
-    | "/login"
-    | "/clients/$id"
-    | "/clients/new"
-    | "/contracts/$id"
-    | "/contracts/new"
-    | "/goods-issues/$id"
-    | "/goods-issues/new"
-    | "/goods-receipts/$id"
-    | "/goods-receipts/new"
-    | "/payments/$id"
-    | "/payments/new"
-    | "/products/$id"
-    | "/products/new"
-    | "/registers/product-prices"
-    | "/registers/sales"
-    | "/registers/settlements"
-    | "/registers/stock"
-    | "/reports/sales"
-    | "/reports/stock"
-    | "/clients/"
-    | "/contracts/"
-    | "/countries/"
-    | "/goods-issues/"
-    | "/goods-receipts/"
-    | "/payments/"
-    | "/products/"
-    | "/api/auth/$"
-    | "/api/files/$object"
-    | "/simetra/signals/channel-tokens"
-    | "/simetra/signals/connection-token"
-    | "/simetra/signals/jwks"
-    | "/api/files/$object/$id"
+    | '/'
+    | '/accept-invitation'
+    | '/login'
+    | '/clients/$id'
+    | '/clients/new'
+    | '/contracts/$id'
+    | '/contracts/new'
+    | '/goods-issues/$id'
+    | '/goods-issues/new'
+    | '/goods-receipts/$id'
+    | '/goods-receipts/new'
+    | '/payments/$id'
+    | '/payments/new'
+    | '/products/$id'
+    | '/products/new'
+    | '/registers/product-prices'
+    | '/registers/sales'
+    | '/registers/settlements'
+    | '/registers/stock'
+    | '/reports/sales'
+    | '/reports/stock'
+    | '/clients/'
+    | '/contracts/'
+    | '/countries/'
+    | '/goods-issues/'
+    | '/goods-receipts/'
+    | '/payments/'
+    | '/products/'
+    | '/api/auth/$'
+    | '/api/files/$object'
+    | '/simetra/signals/channel-tokens'
+    | '/simetra/signals/connection-token'
+    | '/simetra/signals/jwks'
+    | '/api/files/$object/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | "/"
-    | "/accept-invitation"
-    | "/login"
-    | "/clients/$id"
-    | "/clients/new"
-    | "/contracts/$id"
-    | "/contracts/new"
-    | "/goods-issues/$id"
-    | "/goods-issues/new"
-    | "/goods-receipts/$id"
-    | "/goods-receipts/new"
-    | "/payments/$id"
-    | "/payments/new"
-    | "/products/$id"
-    | "/products/new"
-    | "/registers/product-prices"
-    | "/registers/sales"
-    | "/registers/settlements"
-    | "/registers/stock"
-    | "/reports/sales"
-    | "/reports/stock"
-    | "/clients"
-    | "/contracts"
-    | "/countries"
-    | "/goods-issues"
-    | "/goods-receipts"
-    | "/payments"
-    | "/products"
-    | "/api/auth/$"
-    | "/api/files/$object"
-    | "/simetra/signals/channel-tokens"
-    | "/simetra/signals/connection-token"
-    | "/simetra/signals/jwks"
-    | "/api/files/$object/$id"
+    | '/'
+    | '/accept-invitation'
+    | '/login'
+    | '/clients/$id'
+    | '/clients/new'
+    | '/contracts/$id'
+    | '/contracts/new'
+    | '/goods-issues/$id'
+    | '/goods-issues/new'
+    | '/goods-receipts/$id'
+    | '/goods-receipts/new'
+    | '/payments/$id'
+    | '/payments/new'
+    | '/products/$id'
+    | '/products/new'
+    | '/registers/product-prices'
+    | '/registers/sales'
+    | '/registers/settlements'
+    | '/registers/stock'
+    | '/reports/sales'
+    | '/reports/stock'
+    | '/clients'
+    | '/contracts'
+    | '/countries'
+    | '/goods-issues'
+    | '/goods-receipts'
+    | '/payments'
+    | '/products'
+    | '/api/auth/$'
+    | '/api/files/$object'
+    | '/simetra/signals/channel-tokens'
+    | '/simetra/signals/connection-token'
+    | '/simetra/signals/jwks'
+    | '/api/files/$object/$id'
   id:
-    | "__root__"
-    | "/"
-    | "/accept-invitation"
-    | "/login"
-    | "/clients/$id"
-    | "/clients/new"
-    | "/contracts/$id"
-    | "/contracts/new"
-    | "/goods-issues/$id"
-    | "/goods-issues/new"
-    | "/goods-receipts/$id"
-    | "/goods-receipts/new"
-    | "/payments/$id"
-    | "/payments/new"
-    | "/products/$id"
-    | "/products/new"
-    | "/registers/product-prices"
-    | "/registers/sales"
-    | "/registers/settlements"
-    | "/registers/stock"
-    | "/reports/sales"
-    | "/reports/stock"
-    | "/clients/"
-    | "/contracts/"
-    | "/countries/"
-    | "/goods-issues/"
-    | "/goods-receipts/"
-    | "/payments/"
-    | "/products/"
-    | "/api/auth/$"
-    | "/api/files/$object"
-    | "/simetra/signals/channel-tokens"
-    | "/simetra/signals/connection-token"
-    | "/simetra/signals/jwks"
-    | "/api/files/$object/$id"
+    | '__root__'
+    | '/'
+    | '/accept-invitation'
+    | '/login'
+    | '/clients/$id'
+    | '/clients/new'
+    | '/contracts/$id'
+    | '/contracts/new'
+    | '/goods-issues/$id'
+    | '/goods-issues/new'
+    | '/goods-receipts/$id'
+    | '/goods-receipts/new'
+    | '/payments/$id'
+    | '/payments/new'
+    | '/products/$id'
+    | '/products/new'
+    | '/registers/product-prices'
+    | '/registers/sales'
+    | '/registers/settlements'
+    | '/registers/stock'
+    | '/reports/sales'
+    | '/reports/stock'
+    | '/clients/'
+    | '/contracts/'
+    | '/countries/'
+    | '/goods-issues/'
+    | '/goods-receipts/'
+    | '/payments/'
+    | '/products/'
+    | '/api/auth/$'
+    | '/api/files/$object'
+    | '/simetra/signals/channel-tokens'
+    | '/simetra/signals/connection-token'
+    | '/simetra/signals/jwks'
+    | '/api/files/$object/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -473,243 +473,243 @@ export interface RootRouteChildren {
   SimetraSignalsJwksRoute: typeof SimetraSignalsJwksRoute
 }
 
-declare module "@tanstack/react-router" {
+declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    "/": {
-      id: "/"
-      path: "/"
-      fullPath: "/"
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/accept-invitation": {
-      id: "/accept-invitation"
-      path: "/accept-invitation"
-      fullPath: "/accept-invitation"
+    '/accept-invitation': {
+      id: '/accept-invitation'
+      path: '/accept-invitation'
+      fullPath: '/accept-invitation'
       preLoaderRoute: typeof AcceptInvitationRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/login": {
-      id: "/login"
-      path: "/login"
-      fullPath: "/login"
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/clients/": {
-      id: "/clients/"
-      path: "/clients"
-      fullPath: "/clients/"
+    '/clients/': {
+      id: '/clients/'
+      path: '/clients'
+      fullPath: '/clients/'
       preLoaderRoute: typeof ClientsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/clients/$id": {
-      id: "/clients/$id"
-      path: "/clients/$id"
-      fullPath: "/clients/$id"
+    '/clients/$id': {
+      id: '/clients/$id'
+      path: '/clients/$id'
+      fullPath: '/clients/$id'
       preLoaderRoute: typeof ClientsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/clients/new": {
-      id: "/clients/new"
-      path: "/clients/new"
-      fullPath: "/clients/new"
+    '/clients/new': {
+      id: '/clients/new'
+      path: '/clients/new'
+      fullPath: '/clients/new'
       preLoaderRoute: typeof ClientsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/contracts/": {
-      id: "/contracts/"
-      path: "/contracts"
-      fullPath: "/contracts/"
+    '/contracts/': {
+      id: '/contracts/'
+      path: '/contracts'
+      fullPath: '/contracts/'
       preLoaderRoute: typeof ContractsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/contracts/$id": {
-      id: "/contracts/$id"
-      path: "/contracts/$id"
-      fullPath: "/contracts/$id"
+    '/contracts/$id': {
+      id: '/contracts/$id'
+      path: '/contracts/$id'
+      fullPath: '/contracts/$id'
       preLoaderRoute: typeof ContractsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/contracts/new": {
-      id: "/contracts/new"
-      path: "/contracts/new"
-      fullPath: "/contracts/new"
+    '/contracts/new': {
+      id: '/contracts/new'
+      path: '/contracts/new'
+      fullPath: '/contracts/new'
       preLoaderRoute: typeof ContractsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/countries/": {
-      id: "/countries/"
-      path: "/countries"
-      fullPath: "/countries/"
+    '/countries/': {
+      id: '/countries/'
+      path: '/countries'
+      fullPath: '/countries/'
       preLoaderRoute: typeof CountriesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/goods-issues/": {
-      id: "/goods-issues/"
-      path: "/goods-issues"
-      fullPath: "/goods-issues/"
+    '/goods-issues/': {
+      id: '/goods-issues/'
+      path: '/goods-issues'
+      fullPath: '/goods-issues/'
       preLoaderRoute: typeof GoodsIssuesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/goods-issues/$id": {
-      id: "/goods-issues/$id"
-      path: "/goods-issues/$id"
-      fullPath: "/goods-issues/$id"
+    '/goods-issues/$id': {
+      id: '/goods-issues/$id'
+      path: '/goods-issues/$id'
+      fullPath: '/goods-issues/$id'
       preLoaderRoute: typeof GoodsIssuesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/goods-issues/new": {
-      id: "/goods-issues/new"
-      path: "/goods-issues/new"
-      fullPath: "/goods-issues/new"
+    '/goods-issues/new': {
+      id: '/goods-issues/new'
+      path: '/goods-issues/new'
+      fullPath: '/goods-issues/new'
       preLoaderRoute: typeof GoodsIssuesNewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/goods-receipts/": {
-      id: "/goods-receipts/"
-      path: "/goods-receipts"
-      fullPath: "/goods-receipts/"
+    '/goods-receipts/': {
+      id: '/goods-receipts/'
+      path: '/goods-receipts'
+      fullPath: '/goods-receipts/'
       preLoaderRoute: typeof GoodsReceiptsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/goods-receipts/$id": {
-      id: "/goods-receipts/$id"
-      path: "/goods-receipts/$id"
-      fullPath: "/goods-receipts/$id"
+    '/goods-receipts/$id': {
+      id: '/goods-receipts/$id'
+      path: '/goods-receipts/$id'
+      fullPath: '/goods-receipts/$id'
       preLoaderRoute: typeof GoodsReceiptsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/goods-receipts/new": {
-      id: "/goods-receipts/new"
-      path: "/goods-receipts/new"
-      fullPath: "/goods-receipts/new"
+    '/goods-receipts/new': {
+      id: '/goods-receipts/new'
+      path: '/goods-receipts/new'
+      fullPath: '/goods-receipts/new'
       preLoaderRoute: typeof GoodsReceiptsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/payments/": {
-      id: "/payments/"
-      path: "/payments"
-      fullPath: "/payments/"
+    '/payments/': {
+      id: '/payments/'
+      path: '/payments'
+      fullPath: '/payments/'
       preLoaderRoute: typeof PaymentsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/payments/$id": {
-      id: "/payments/$id"
-      path: "/payments/$id"
-      fullPath: "/payments/$id"
+    '/payments/$id': {
+      id: '/payments/$id'
+      path: '/payments/$id'
+      fullPath: '/payments/$id'
       preLoaderRoute: typeof PaymentsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/payments/new": {
-      id: "/payments/new"
-      path: "/payments/new"
-      fullPath: "/payments/new"
+    '/payments/new': {
+      id: '/payments/new'
+      path: '/payments/new'
+      fullPath: '/payments/new'
       preLoaderRoute: typeof PaymentsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/products/": {
-      id: "/products/"
-      path: "/products"
-      fullPath: "/products/"
+    '/products/': {
+      id: '/products/'
+      path: '/products'
+      fullPath: '/products/'
       preLoaderRoute: typeof ProductsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/products/$id": {
-      id: "/products/$id"
-      path: "/products/$id"
-      fullPath: "/products/$id"
+    '/products/$id': {
+      id: '/products/$id'
+      path: '/products/$id'
+      fullPath: '/products/$id'
       preLoaderRoute: typeof ProductsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/products/new": {
-      id: "/products/new"
-      path: "/products/new"
-      fullPath: "/products/new"
+    '/products/new': {
+      id: '/products/new'
+      path: '/products/new'
+      fullPath: '/products/new'
       preLoaderRoute: typeof ProductsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/registers/product-prices": {
-      id: "/registers/product-prices"
-      path: "/registers/product-prices"
-      fullPath: "/registers/product-prices"
+    '/registers/product-prices': {
+      id: '/registers/product-prices'
+      path: '/registers/product-prices'
+      fullPath: '/registers/product-prices'
       preLoaderRoute: typeof RegistersProductPricesRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/registers/sales": {
-      id: "/registers/sales"
-      path: "/registers/sales"
-      fullPath: "/registers/sales"
+    '/registers/sales': {
+      id: '/registers/sales'
+      path: '/registers/sales'
+      fullPath: '/registers/sales'
       preLoaderRoute: typeof RegistersSalesRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/registers/settlements": {
-      id: "/registers/settlements"
-      path: "/registers/settlements"
-      fullPath: "/registers/settlements"
+    '/registers/settlements': {
+      id: '/registers/settlements'
+      path: '/registers/settlements'
+      fullPath: '/registers/settlements'
       preLoaderRoute: typeof RegistersSettlementsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/registers/stock": {
-      id: "/registers/stock"
-      path: "/registers/stock"
-      fullPath: "/registers/stock"
+    '/registers/stock': {
+      id: '/registers/stock'
+      path: '/registers/stock'
+      fullPath: '/registers/stock'
       preLoaderRoute: typeof RegistersStockRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/reports/sales": {
-      id: "/reports/sales"
-      path: "/reports/sales"
-      fullPath: "/reports/sales"
+    '/reports/sales': {
+      id: '/reports/sales'
+      path: '/reports/sales'
+      fullPath: '/reports/sales'
       preLoaderRoute: typeof ReportsSalesRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/reports/stock": {
-      id: "/reports/stock"
-      path: "/reports/stock"
-      fullPath: "/reports/stock"
+    '/reports/stock': {
+      id: '/reports/stock'
+      path: '/reports/stock'
+      fullPath: '/reports/stock'
       preLoaderRoute: typeof ReportsStockRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/api/auth/$": {
-      id: "/api/auth/$"
-      path: "/api/auth/$"
-      fullPath: "/api/auth/$"
+    '/api/auth/$': {
+      id: '/api/auth/$'
+      path: '/api/auth/$'
+      fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/api/files/$object": {
-      id: "/api/files/$object"
-      path: "/api/files/$object"
-      fullPath: "/api/files/$object"
+    '/api/files/$object': {
+      id: '/api/files/$object'
+      path: '/api/files/$object'
+      fullPath: '/api/files/$object'
       preLoaderRoute: typeof ApiFilesObjectRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/simetra/signals/channel-tokens": {
-      id: "/simetra/signals/channel-tokens"
-      path: "/simetra/signals/channel-tokens"
-      fullPath: "/simetra/signals/channel-tokens"
+    '/simetra/signals/channel-tokens': {
+      id: '/simetra/signals/channel-tokens'
+      path: '/simetra/signals/channel-tokens'
+      fullPath: '/simetra/signals/channel-tokens'
       preLoaderRoute: typeof SimetraSignalsChannelTokensRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/simetra/signals/connection-token": {
-      id: "/simetra/signals/connection-token"
-      path: "/simetra/signals/connection-token"
-      fullPath: "/simetra/signals/connection-token"
+    '/simetra/signals/connection-token': {
+      id: '/simetra/signals/connection-token'
+      path: '/simetra/signals/connection-token'
+      fullPath: '/simetra/signals/connection-token'
       preLoaderRoute: typeof SimetraSignalsConnectionTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/simetra/signals/jwks": {
-      id: "/simetra/signals/jwks"
-      path: "/simetra/signals/jwks"
-      fullPath: "/simetra/signals/jwks"
+    '/simetra/signals/jwks': {
+      id: '/simetra/signals/jwks'
+      path: '/simetra/signals/jwks'
+      fullPath: '/simetra/signals/jwks'
       preLoaderRoute: typeof SimetraSignalsJwksRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/api/files/$object/$id": {
-      id: "/api/files/$object/$id"
-      path: "/$id"
-      fullPath: "/api/files/$object/$id"
+    '/api/files/$object/$id': {
+      id: '/api/files/$object/$id'
+      path: '/$id'
+      fullPath: '/api/files/$object/$id'
       preLoaderRoute: typeof ApiFilesObjectIdRouteImport
       parentRoute: typeof ApiFilesObjectRoute
     }
@@ -725,7 +725,7 @@ const ApiFilesObjectRouteChildren: ApiFilesObjectRouteChildren = {
 }
 
 const ApiFilesObjectRouteWithChildren = ApiFilesObjectRoute._addFileChildren(
-  ApiFilesObjectRouteChildren
+  ApiFilesObjectRouteChildren,
 )
 
 const rootRouteChildren: RootRouteChildren = {
@@ -767,9 +767,9 @@ export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
 
-import type { getRouter } from "./router.tsx"
-import type { createStart } from "@tanstack/react-start"
-declare module "@tanstack/react-start" {
+import type { getRouter } from './router.tsx'
+import type { createStart } from '@tanstack/react-start'
+declare module '@tanstack/react-start' {
   interface Register {
     ssr: true
     router: Awaited<ReturnType<typeof getRouter>>

@@ -7,7 +7,6 @@ import { isFolder } from "../folder"
 import { useCreateOffers, type CreateOffer } from "../list/create-button"
 import { useTexts } from "../messages"
 import { useNavigation, type NewCardSource } from "../navigation"
-import { Button } from "../primitives/button"
 import { useRecordTitles } from "../record-title"
 import { useSingularTitles } from "./record-heading"
 
@@ -112,9 +111,10 @@ export function SourceLine({
     " ",
     title.state === "named"
       ? createElement(
-          Button,
+          "button",
           {
-            variant: "ghost",
+            type: "button",
+            className: "simetra-card__source",
             "data-action": "source",
             onClick: () => navigation.openCard(object, key),
           },

@@ -136,6 +136,9 @@ for (const width of [1280, 390])
       await page.reload()
       await ready(page)
       await expect(amount(page)).toHaveValue("50.00")
+      await expect(page.getByRole("combobox", { name: "Client" })).toHaveValue(
+        `Buyer ${o.tag}`
+      )
       await shot("form")
 
       await page
