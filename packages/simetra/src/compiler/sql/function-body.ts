@@ -4,7 +4,12 @@ import {
   type Project,
   type SqlFunctionDeclaration,
 } from "simetra/model"
-import { diagnostic, type Diagnostic } from "../diagnostics"
+import type { DerivedFunction } from "../contracts"
+import {
+  diagnostic,
+  type Diagnostic,
+  type DiagnosticParams,
+} from "../diagnostics"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import { RIGHTS_FUNCTIONS } from "../rights/functions"
 import type { DeclaredFunction } from "./declarations"
@@ -38,7 +43,7 @@ import {
   type ReferencedName,
 } from "./dependencies"
 import type { SqlParser } from "./parse"
-import { isCatalogType } from "./identity"
+import { isCatalogType, qualifiedName } from "./identity"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { PolicyFunctions } from "./policy-functions"
 import { splitAssignment } from "./rewrite/plpgsql-body"
@@ -841,30 +846,45 @@ function withoutFirstGuard(
 }
 
 /**
- * Виклик згенерованої функції схеми застосунку, що пише (`writing` —
- * `схема.ім'я`; `docs/architecture/application-sql.md`
- * «Виклики функцій платформи»): оболонка проведення, перерахунок підсумків,
- * обгортка рухів і тригерні функції пишуть таблиці виду чи належать їм, тож SQL
- * застосунку кличе зі згенерованих лише ті, що читають. Імена згенерованих
+ * Виклик згенерованої функції схеми застосунку, закритої для SQL застосунку
+ * (`closed`; `docs/architecture/application-sql.md` «Виклики функцій
+ * платформи»): оболонка проведення, перерахунок підсумків, обгортка рухів і
+ * тригерні функції пишуть таблиці виду чи належать їм, тож SQL застосунку кличе
+ * зі згенерованих лише ті, що читають. Двійник віртуальної таблиці читає, але
+ * не числа, тож відмова називає функцію зі згортанням (`grouped`). Імена згенерованих
  * відомі лише зі знімка, тож це стадія 5. Некваліфікований виклик — fail-closed
  * за голим ім'ям: шлях пошуку, за яким Postgres його розв'яже, статично не
  * відомий.
  */
 export function checkGeneratedCalls(
   units: readonly VerbatimUnit[],
-  writing: ReadonlySet<string>,
+  closed: readonly Pick<DerivedFunction, "schema" | "name" | "grouped">[],
   parse: SqlParser,
   plpgsql: PlpgsqlParser
 ): Diagnostic[] {
-  const byName = new Map(
-    [...writing].map((qualified) => [qualified.split(".").at(-1)!, qualified])
+  // Ключ — без лапок: так імена виклику віддає розбір.
+  const byQualified = new Map(
+    closed.map((fn) => [`${fn.schema}.${fn.name}`, fn])
   )
-  return forbiddenCalls(units, parse, plpgsql, (call) =>
-    call.schema === undefined
-      ? byName.get(call.name)
-      : writing.has(`${call.schema}.${call.name}`)
-        ? `${call.schema}.${call.name}`
-        : undefined
+  const byName = new Map(
+    closed.map((fn) => [fn.name, `${fn.schema}.${fn.name}`])
+  )
+  return forbiddenCalls(
+    units,
+    parse,
+    plpgsql,
+    (call) => {
+      if (call.schema === undefined) return byName.get(call.name)
+      const name = `${call.schema}.${call.name}`
+      return byQualified.has(name) ? name : undefined
+    },
+    undefined,
+    (name): DiagnosticParams => {
+      const grouped = byQualified.get(name)?.grouped
+      return grouped === undefined
+        ? {}
+        : { grouped: qualifiedName(grouped.schema, grouped.name) }
+    }
   )
 }
 
@@ -875,7 +895,8 @@ function forbiddenCalls(
   plpgsql: PlpgsqlParser,
   forbidden: (call: ReferencedName) => string | undefined,
   callsFor: (unit: VerbatimUnit) => readonly ReferencedName[] = (unit) =>
-    callsOf(unit, parse, plpgsql)
+    callsOf(unit, parse, plpgsql),
+  advice: (name: string) => DiagnosticParams = () => ({})
 ): Diagnostic[] {
   return units.flatMap((unit) => {
     if (INERT_CLASSES.has(unit.class)) return []
@@ -890,6 +911,7 @@ function forbiddenCalls(
         unit: unit.identity,
         function: name,
         line: unit.line,
+        ...advice(name),
       })
     )
   })

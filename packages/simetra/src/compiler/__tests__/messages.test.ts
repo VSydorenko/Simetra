@@ -1677,6 +1677,25 @@ describe("messages catalog", () => {
     }
   })
 
+  it("sql.platform-function-call of an ungrouped twin advises the grouped function, not that it writes", () => {
+    for (const locale of ["en", "uk"] as const) {
+      const hint = (params: DiagnosticParams) =>
+        localize(
+          diagnostic("sql.platform-function-call", "a.sql", "", {
+            unit: "function:public.f()",
+            function: "public.stock_balance_rows",
+            line: 1,
+            ...params,
+          }),
+          locale
+        ).hint!
+      const advised = hint({ grouped: "public.stock_balance" })
+      expect(advised).toMatch(/public\.stock_balance(?!_rows)/)
+      expect(hint({})).toMatch(/write|пишуть/)
+      expect(advised).not.toMatch(/write|пишуть/)
+    }
+  })
+
   it("sql.definer-reads-rls gives every form its own text and hint", () => {
     // Повнота за типом: нова форма без запису тут — помилка `tsc`.
     const forms = Object.keys({

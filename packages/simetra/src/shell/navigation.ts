@@ -6,6 +6,7 @@ import type {
   ExitBy,
   ExitGuard,
   NavigationAdapter,
+  NewCardSource,
   OpenReportStart,
   ProceedExit,
   RegisterRecord,
@@ -25,7 +26,7 @@ function go(
     to: string
     params?: Record<string, string>
     search?: NewRecordSearch | { view: string }
-    state?: ListBehind | ReportStartState
+    state?: (ListBehind & NewSourceState) | ReportStartState
     replace?: boolean
   }
 ): void {
@@ -183,6 +184,32 @@ export function recordOver(state: object, object: string): string | undefined {
     ? key
     : undefined
 }
+
+interface NewSourceState {
+  simetraNewSource?: NewCardSource
+}
+
+/**
+ * Джерело нового запису зі стану переходу: в адресі ключів чужих записів немає.
+ * Стан судиться як чужий вхід: його могла лишити інша людина цієї вкладки. Чи є
+ * об'єкт джерелом, судить форма за каталогом. F5 стан лишає, і форма заповнюється
+ * знову: людина нічого не губить.
+ */
+export function newSourceOf(
+  state: object,
+  subject: string | undefined
+): NewCardSource | undefined {
+  const { simetraNewSource: source } = state as { simetraNewSource?: unknown }
+  if (typeof source !== "object" || source === null) return undefined
+  const { subject: of, object, key, scope } = source as Record<string, unknown>
+  if (subject === undefined || of !== subject) return undefined
+  if (typeof object !== "string" || !isKey(key)) return undefined
+  if (scope !== undefined && !isKey(scope)) return undefined
+  return { subject, object, key, ...(scope === undefined ? {} : { scope }) }
+}
+
+const isKey = (value: unknown): value is string =>
+  typeof value === "string" && value !== ""
 
 /** Адреса сторінки, над якою відкрито запис; її лише порівнюють. */
 export const openedFrom = (state: object): unknown =>
@@ -359,7 +386,7 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
           if (router.latestLocation === from && still()) go(router, to)
         })
     },
-    newCard(object, { folder, parent } = {}) {
+    newCard(object, { folder, parent, source } = {}) {
       const route = findRoute(router, "simetraNew", object)
       if (route === undefined) return undefined
       if (findRoute(router, "simetraCard", object) === undefined)
@@ -376,7 +403,10 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
             ...(folder === true ? { folder } : {}),
             ...(parent === undefined ? {} : { parent }),
           },
-          state: listBehind(router, object),
+          state: {
+            ...listBehind(router, object),
+            ...(source === undefined ? {} : { simetraNewSource: source }),
+          },
         })
     },
     openReport(report) {

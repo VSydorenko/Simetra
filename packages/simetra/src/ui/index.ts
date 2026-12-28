@@ -86,6 +86,7 @@ export {
   useObjectScope,
   type SelectedScope,
 } from "./selected-scope"
+export { useBasedOnOffers, type BasedOnOffer } from "./card/based-on"
 export { useSingularTitles } from "./card/record-heading"
 export { useCardTitle } from "./card/card-title"
 export { useRecordTitles, type RecordTitle } from "./record-title"
@@ -108,6 +109,7 @@ export {
   type ExitBy,
   type ExitGuard,
   type NavigationAdapter,
+  type NewCardSource,
   type OpenReportStart,
   type ProceedExit,
 } from "./navigation"

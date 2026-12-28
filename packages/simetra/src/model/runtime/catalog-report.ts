@@ -170,6 +170,22 @@ export const catalogEntryReportSchema = z.strictObject({
 const description = localizedStringSchema.optional()
 
 /**
+ * The columns of one resource that the numbers of a report are computed from.
+ * A register of balances: `balance` of the virtual table `balance`, `receipt`
+ * and `expense` of `turnoversByPeriod`; a register of turnovers: `turnover` of
+ * `turnovers` and `turnoversByPeriod` alike.
+ */
+const reportResourceSchema = z.union([
+  z.strictObject({
+    resource: z.guid(),
+    balance: z.string(),
+    receipt: z.string(),
+    expense: z.string(),
+  }),
+  z.strictObject({ resource: z.guid(), turnover: z.string() }),
+])
+
+/**
  * A report of the server catalog: the shared part plus what only the engine
  * needs — SQL columns, the virtual table of a source and whether its register
  * is read publicly — and the descriptions.
@@ -184,6 +200,8 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
       scopeColumn: z.string().optional(),
       /** Public read of the register opens the source to any signed-in user. */
       publicRead: z.literal(true).optional(),
+      /** Every resource of the register, also one that no measure takes. */
+      resources: z.array(reportResourceSchema),
     })
   ),
   fields: z.array(
@@ -200,20 +218,6 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
         description,
         /** Column of the function of the virtual table. */
         column: z.string(),
-        /**
-         * Columns that give the value when the report is cut by `period` or
-         * `recorder`. A turnover has its own column of `turnoversByPeriod`; a
-         * balance is `opening` of `balanceAndTurnovers` plus `receipt` minus
-         * `expense` of `turnoversByPeriod`.
-         */
-        time: z.union([
-          z.strictObject({ turnover: z.string() }),
-          z.strictObject({
-            opening: z.string(),
-            receipt: z.string(),
-            expense: z.string(),
-          }),
-        ]),
       }),
       z.strictObject({ ...derivedShape, description }),
     ])

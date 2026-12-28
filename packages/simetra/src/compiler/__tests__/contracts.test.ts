@@ -537,6 +537,7 @@ describe("posting and register contracts", () => {
       {
         kind: "balance",
         function: { schema: "public", name: "stock_balance" },
+        rows: { schema: "public", name: "stock_balance_rows" },
         parameters: [
           at,
           { name: "p_recorder_type", type: "text" },
@@ -602,6 +603,7 @@ describe("posting and register contracts", () => {
       {
         kind: "turnoversByPeriod",
         function: { schema: "public", name: "stock_turnovers_by_period" },
+        rows: { schema: "public", name: "stock_turnovers_by_period_rows" },
         parameters: [from, to, periodicity],
         key: ["item_id", "period", "recorder_type", "recorder_id"],
         columns: [
@@ -697,6 +699,7 @@ describe("posting and register contracts", () => {
       {
         kind: "turnovers",
         function: { schema: "public", name: "stock_turnovers" },
+        rows: { schema: "public", name: "stock_turnovers_rows" },
         parameters: [from, to],
         key: ["item_id"],
         columns: [
@@ -711,6 +714,7 @@ describe("posting and register contracts", () => {
       {
         kind: "turnoversByPeriod",
         function: { schema: "public", name: "stock_turnovers_by_period" },
+        rows: { schema: "public", name: "stock_turnovers_by_period_rows" },
         parameters: [from, to, periodicity],
         key: ["item_id", "period", "recorder_type", "recorder_id"],
         columns: [
@@ -1139,11 +1143,13 @@ describe("posting and register contracts", () => {
       posting!.unpostMovements.name,
       posting!.movements[0]!.balanceCheck!.name,
       ...register!.virtualTables.map((t) => t.function.name),
+      ...register!.virtualTables.flatMap((t) => t.rows?.name ?? []),
       register!.totalsMaintenance!.recalculate.name,
       register!.totalsMaintenance!.verify.name,
     ]
     expect(names).toContain("sale_unpost")
     expect(names).toContain("sale_stock_balance_check")
+    expect(names).toContain("stock_balance_rows")
     for (const name of names) {
       const entries = withStock({})
       entries[CLASH_SQL] = clashFunction(name)
@@ -1368,8 +1374,9 @@ describe("posting and register contracts", () => {
       )
     ).diagnostics.filter((d) => d.code === "physical.function-duplicate")
     // Оборотний регістр веде похідні таблиці, тож з функціями обох
-    // віртуальних таблиць збігаються й обидві функції перерахунку та звірки.
-    expect(found).toHaveLength(4)
+    // віртуальних таблиць і їхніми двійниками збігаються й обидві функції
+    // перерахунку та звірки.
+    expect(found).toHaveLength(6)
     expect(found.every((d) => d.message.includes("function of"))).toBe(true)
   })
 })

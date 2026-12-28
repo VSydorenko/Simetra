@@ -52,6 +52,8 @@ export const en = {
     "This record is unavailable: it was deleted or you have no access to it",
   "card.main": "Main",
   "card.more": "More actions",
+  "card.saveFirst": "Save the changes first",
+  "card.basedOn": "Based on:",
   "card.number": "No.",
   "card.noNumber": "Without a number",
   "card.dated": "dated",
@@ -65,6 +67,9 @@ export const en = {
     "The dependent values were not filled in. Check them yourself.",
   "form.openingFailed":
     "The new record was not filled in, so nothing can be entered yet.",
+  "form.sourceUnavailable":
+    "The record you create from is unavailable. Create the new record without filling it in.",
+  "form.withoutSource": "Create without filling in",
   "form.valuesMayBeOld":
     "The dependent values may not have been recomputed. Check them.",
   "state.problemRows": "Rows with a problem",
@@ -538,6 +543,8 @@ export const uk: Record<MessageKey, string> = {
     "Запис недоступний: його видалено або до нього немає доступу",
   "card.main": "Основне",
   "card.more": "Інші дії",
+  "card.saveFirst": "Спершу збережіть зміни",
+  "card.basedOn": "На підставі:",
   "card.number": "№",
   "card.noNumber": "Без номера",
   "card.dated": "від",
@@ -549,6 +556,9 @@ export const uk: Record<MessageKey, string> = {
   "form.codeFailed": "Код форми не спрацював.",
   "form.fillFailed": "Залежні значення не заповнено. Перевірте їх самі.",
   "form.openingFailed": "Новий запис не заповнено, тож вводити ще не можна.",
+  "form.sourceUnavailable":
+    "Запис, з якого створюєте, недоступний. Новий запис можна створити без заповнення.",
+  "form.withoutSource": "Створити без заповнення",
   "form.valuesMayBeOld":
     "Залежні значення могли не перерахуватись. Перевірте їх.",
   "state.problemRows": "Рядки з проблемою",

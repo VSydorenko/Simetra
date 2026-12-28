@@ -486,6 +486,7 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 | скоуп у `values` інший, ніж `target.scope` | `command.invalid` |
 | ТЧ для нового кореня скоупу | `command.invalid` |
 | ключ рядка ТЧ повторено | `command.invalid`, `path` `<ТЧ>.<номер>.<ключ>` |
+| джерело поза `basedOn` цілі або з причиною `change` | `command.invalid`, `path` `source` |
 | понад `FILL_CHANGED_MAX` місць у `changed` | `payload-too-large` |
 | реквізит, якого операція не пише; невідоме каталогові джерело | на дроті — `command.stale-client`; у `runtime.fill` — `command.invalid` з `path` |
 | хост без модулів, а `filling` оголошено | `filling-without-modules` |

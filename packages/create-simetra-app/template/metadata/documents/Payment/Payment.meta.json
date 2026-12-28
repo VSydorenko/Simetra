@@ -1,0 +1,142 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/documents.schema.json",
+  "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9",
+  "kind": "Document",
+  "name": "Payment",
+  "physicalName": "payment",
+  "kindLabel": "payment",
+  "scope": "none",
+  "title": {
+    "uk": "Оплати",
+    "en": "Payments"
+  },
+  "basedOn": [
+    {
+      "kind": "Document",
+      "name": "GoodsIssue"
+    }
+  ],
+  "posting": {
+    "movements": [
+      {
+        "register": {
+          "kind": "AccumulationRegister",
+          "name": "Settlements"
+        },
+        "source": "document",
+        "movementType": "Expense",
+        "fields": {
+          "client": "doc.client",
+          "contract": "doc.contract",
+          "amount": "doc.amount"
+        }
+      }
+    ]
+  },
+  "registerMovements": [
+    {
+      "kind": "AccumulationRegister",
+      "name": "Settlements"
+    }
+  ],
+  "events": [
+    {
+      "event": "filling"
+    }
+  ],
+  "attributes": [
+    {
+      "id": "7cb6a0d2-e89c-44d4-ac33-4df45fcd5fc6",
+      "name": "client",
+      "physicalName": "client_id",
+      "title": {
+        "uk": "Контрагент",
+        "en": "Client"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Client"
+      },
+      "required": true
+    },
+    {
+      "id": "b953070a-b7bc-4f46-98a7-1548773c8411",
+      "name": "contract",
+      "physicalName": "contract_id",
+      "title": {
+        "uk": "Договір",
+        "en": "Contract"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Contract"
+      },
+      "required": true,
+      "choice": {
+        "owner": "client"
+      }
+    },
+    {
+      "id": "b3ddeaab-6bf1-4428-b6b2-8f4db2ebf452",
+      "name": "amount",
+      "physicalName": "amount",
+      "title": {
+        "uk": "Сума",
+        "en": "Amount"
+      },
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 2,
+      "required": true,
+      "positive": true
+    },
+    {
+      "id": "4596057f-4edd-4324-819e-2cffd48a923a",
+      "name": "comment",
+      "physicalName": "comment",
+      "title": {
+        "uk": "Коментар",
+        "en": "Comment"
+      },
+      "type": "String",
+      "length": 200
+    }
+  ],
+  "presentation": {
+    "icon": "banknote",
+    "singularTitle": {
+      "uk": "Оплата",
+      "en": "Payment"
+    },
+    "form": {
+      "elements": [
+        {
+          "type": "field",
+          "attribute": "number"
+        },
+        {
+          "type": "field",
+          "attribute": "date"
+        },
+        {
+          "type": "field",
+          "attribute": "client"
+        },
+        {
+          "type": "field",
+          "attribute": "contract"
+        },
+        {
+          "type": "field",
+          "attribute": "amount"
+        },
+        {
+          "type": "field",
+          "attribute": "comment"
+        }
+      ]
+    }
+  }
+}

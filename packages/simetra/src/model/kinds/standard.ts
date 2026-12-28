@@ -162,6 +162,8 @@ export type ReferenceRole =
   | "choice.attribute"
   /** Свій реквізит у `choice` реквізиту — значення пари. */
   | "choice.from"
+  /** Джерело нового об'єкта в `basedOn`. */
+  | "object.basedOn"
   /** Реквізит чи ТЧ у `events[].whenChanged`. */
   | "events.whenChanged"
   | "constant.ref"
@@ -1303,6 +1305,12 @@ export function tabularParentColumn(): StandardColumnDef {
 }
 
 // --- Пошук посилань -------------------------------------------------------
+
+/** Джерела `basedOn`: значенням реквізиту вони не стають. */
+export const basedOnReferences = (obj: {
+  basedOn?: readonly MetadataRef[] | undefined
+}): FoundReference[] =>
+  refListReferences(obj.basedOn ?? [], "/basedOn", "object.basedOn", false)
 
 /**
  * Імена `whenChanged`: реквізит шапки чи пара `<ТЧ>.<реквізит>`. Обидві
