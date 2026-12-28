@@ -1072,9 +1072,15 @@ describe("hook failures", () => {
       code: "command.rejected",
       reason: "busy",
       operation: "create",
+      object: RIGHTS,
     })
     expect(later).toEqual([
-      { code: "command.rejected", reason: "busy", operation: "create" },
+      {
+        code: "command.rejected",
+        reason: "busy",
+        operation: "create",
+        object: RIGHTS,
+      },
     ])
     expect(db.calls).toEqual(CLOSED)
     expect(action).not.toHaveBeenCalled()
@@ -1104,6 +1110,7 @@ describe("hook failures", () => {
       code: "command.rejected",
       reason: "busy",
       operation: "create",
+      object: RIGHTS,
     })
     // Фаза з перехопленою відмовою не йде далі: `beforeWrite` op2 не викликано.
     expect(before).toEqual([ID])
@@ -1133,6 +1140,7 @@ describe("hook failures", () => {
       code: "command.rejected",
       reason: "busy",
       operation: "create",
+      object: RIGHTS,
     })
     expect(log).not.toHaveBeenCalled()
   })
@@ -1146,7 +1154,7 @@ describe("hook failures", () => {
         "Catalog.RightsRole": { beforeWrite: ({ ctx }) => ctx.reject("busy") },
       },
       rightsCore,
-      { code: "command.rejected", reason: "busy" },
+      { code: "command.rejected", reason: "busy", object: RIGHTS },
     ],
     [
       "the kernel",
@@ -1261,14 +1269,13 @@ describe("hook failures", () => {
           onWrite: ({ ctx }) => ctx.reject("nope", { path: "code" }),
         },
       })
-      // `ctx.reject` — об'єкт фази хука, а не операції команди.
+      // Об'єкт фази хука, а не операції команди, і без шляху: форма зовнішньої
+      // команди поставила б його біля свого поля.
       expect(await failureOf(runtime.run(session, create))).toEqual({
         fate: "not_applied",
         code: "command.rejected",
         reason: "nope",
         operation: "create",
-        path: "code",
-        pathKind: "attribute",
         object: RIGHTS,
       })
       expect(db.calls).toEqual([

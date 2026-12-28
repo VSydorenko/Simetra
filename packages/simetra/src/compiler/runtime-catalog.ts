@@ -72,6 +72,7 @@ import {
 import { present } from "./present"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
+import { registerKeyContracts } from "./register-keys"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
 import {
   PRINCIPAL_KEY_PUT_FUNCTION,
@@ -164,6 +165,15 @@ export function registerDescriptions(
   return registersOf(model, factsOf(model), () => true).registers ?? []
 }
 
+/** Чи є об'єкт записом каталогу рантайму: запис дає контракт ядра команд. */
+export function inCatalogOf(
+  model: CompiledModel
+): (ref: MetadataRef) => boolean {
+  const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
+  const listed = new Set(model.catalogCommands.map((c) => c.objectId))
+  return (ref) => listed.has(byRef.get(refKey(ref))?.id ?? "")
+}
+
 function factsOf(model: CompiledModel): Facts {
   const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
   const byId = new Map(model.objects.map((o) => [o.id, o]))
@@ -222,11 +232,9 @@ function factsOf(model: CompiledModel): Facts {
  */
 export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
   const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
-  const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
   const facts = factsOf(model)
-  const registers = registersOf(model, facts, (ref) =>
-    contracts.has(byRef.get(refKey(ref))?.id ?? "")
-  )
+  const inCatalog = inCatalogOf(model)
+  const registers = registersOf(model, facts, inCatalog)
   return {
     format: 1,
     platformVersion: PLATFORM_VERSION,
@@ -250,6 +258,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       shapeOf: readShapeOf,
       publicReadOf: (objectId, table) =>
         publicReadOf(model, objectId, table).publicRead,
+      inCatalog,
     }),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
@@ -367,6 +376,7 @@ function registersOf(
     const data = object.data as Record<string, unknown> & {
       kindLabel?: string
       registerType?: RuntimeRegister["registerType"]
+      periodicity?: RuntimeRegister["periodicity"]
     }
     // Ролі — за полем метаданих, у якому лежить елемент.
     const roles = new Map<string, RuntimeRegister["fields"][number]["role"]>()
@@ -538,6 +548,7 @@ function registersOf(
       ...(data.registerType === undefined
         ? {}
         : { registerType: data.registerType }),
+      ...present("periodicity", data.periodicity),
       ...(access.scope === undefined
         ? {}
         : { scopeKind: access.scope.scopeKindId }),
@@ -848,6 +859,7 @@ function runtimeObject(
       object.data as { saveMode?: SaveMode }
     ),
     ...fillingOf(object),
+    ...recordKeysOf(object.id, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {
@@ -1217,6 +1229,68 @@ function operationsOf(
         }
       : {}),
   }
+}
+
+/**
+ * Ключі запису підлеглих регістрів, у які документ пише рухи: запису в
+ * `registers` такий регістр не має, а відмова зайнятого ключа мусить його назвати.
+ */
+function recordKeysOf(
+  documentId: string,
+  model: CompiledModel
+): Pick<RuntimeObject, "recordKeys"> {
+  const written = new Set(
+    model.contracts.posting
+      .find((p) => p.documentId === documentId)
+      ?.movements.map((m) => m.registerId)
+  )
+  const recordKeys = registerKeyContracts(model).flatMap(
+    ({ registerId, subordinate, table: at, key }) => {
+      // Ключ без полів назвати нічим: такий регістр тримає один запис
+      if (!subordinate || !key?.columns.length || !written.has(registerId))
+        return []
+      const register = must(
+        model.objects.find((o) => o.id === registerId),
+        registerId
+      )
+      const table = must(
+        model.physical.tables.find(
+          (t): t is ObjectTable =>
+            isObjectTable(t) && t.schema === at.schema && t.name === at.name
+        ),
+        at.name
+      )
+      const entity = must(objectEntity(model, register), register.name)
+      const fields = entityFields(model, table, {
+        standard: entity.standard,
+        elements: entity.elements,
+      })
+      return [
+        {
+          register: {
+            id: registerId,
+            kind: register.kind,
+            name: register.name,
+            ...present("title", labelsOf(register.data).title),
+          },
+          table: { schema: at.schema, name: at.name },
+          constraint: key.constraint,
+          // У порядку ключа: виміри, далі період. Пара — одне поле: ключ
+          // називає обидві її колонки.
+          fields: key.columns
+            .flatMap((c) => fields.filter((f) => f.columns[0] === c))
+            .map((f) => ({
+              name: f.name,
+              ...present(
+                "title",
+                f.standard?.title ?? labelsOf(f.element).title
+              ),
+            })),
+        },
+      ]
+    }
+  )
+  return recordKeys.length === 0 ? {} : { recordKeys }
 }
 
 /**

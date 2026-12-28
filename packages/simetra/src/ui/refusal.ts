@@ -1,12 +1,14 @@
 import { createElement, useState } from "react"
-import { consequenceText } from "simetra/ui/model"
+import { applicationReason, consequenceText } from "simetra/ui/model"
 import { inputRefusalText } from "./fields/input-refusal"
-import { useTexts } from "./messages"
+import { useTextOptions, useTexts } from "./messages"
 import { Button } from "./primitives/button"
 
 /**
  * The text of an error for a person, in the language of `MessagesProvider`
- * (`en` without it), never its code. Needs no session and no data runtime.
+ * (`en` without it), never its code. The reason an application gave in
+ * `ctx.reject` stands as it is, instead of the text of the code and of
+ * `translate`, in whatever language there is. Needs no session and no data runtime.
  * The properties are the public contract, not the markup.
  */
 export function RefusalText(props: {
@@ -16,6 +18,8 @@ export function RefusalText(props: {
   const { key, params } = consequenceText(props.error)
   // Відмову вводу дає саме поле: порад команди вона не потребує.
   const { message } = useTexts()
+  const reason = applicationReason(props.error, useTextOptions())
+  if (reason !== undefined) return reason
   const own = inputRefusalText(props.error)
   if (own === undefined) return message(key, params)
   // Межу числа каже саме поле.

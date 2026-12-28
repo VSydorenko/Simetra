@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react"
+import { ChevronDown, Lock } from "lucide-react"
 import {
   createElement,
   Fragment,
@@ -6,39 +6,37 @@ import {
   useMemo,
   type ReactElement,
 } from "react"
-import type { ReportChoice } from "simetra/data/react"
-import type { CatalogEntryReport } from "simetra/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import { ConditionForm, useEditableKinds } from "../list/condition-form"
 import { ConditionText } from "../list/condition-text"
+import { conditionKinds, type ListCondition } from "../list/list-address"
 import { useTexts } from "../messages"
 import { Popover } from "../primitives/popover"
 import { filterAttribute } from "./record-names"
 import {
+  conditionOf,
   enteredFilter,
   screenRows,
   withRow,
   type ScreenField,
   type ScreenRow,
 } from "./screen-filters"
+import type { ReportScreen } from "./use-report-screen"
 
 /**
  * The filters the developer brought to the screen: a mark that switches one off
  * without losing its value, the field and the value, which opens the form of a
  * condition. Nothing here forms the report.
  */
-export function QuickFilters(props: {
-  entry: CatalogEntryReport
-  variant: CatalogEntryReport["variants"][number]
-  choice: ReportChoice
-  titleOf(field: CatalogEntryReport["fields"][number]): string
-  onChoice(choice: ReportChoice): void
-}): ReactElement {
-  const { entry, variant, choice, titleOf, onChoice } = props
+export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
+  const { entry, variant, choice, fixed, titleOf, report } = props.screen
   const catalog = useCatalogIndex()
   const timezone = useTimeZone()
-  const kindsOf = useEditableKinds()
-  const fields = variant.screen.flatMap((id): ScreenField[] => {
+  const editableKinds = useEditableKinds()
+  const fieldOf = (
+    id: string,
+    kindsOf: (column: ScreenField["column"]) => ScreenField["kinds"]
+  ): ScreenField[] => {
     const field = entry.fields.find((one) => one.id === id)
     const attribute =
       field && filterAttribute({ report: entry, catalog }, field)
@@ -47,28 +45,79 @@ export function QuickFilters(props: {
     const column = { name: id, attribute: { ...attribute, name: id } }
     const kinds = kindsOf(column)
     return kinds.length === 0 ? [] : [{ column, kinds }]
-  })
-  const { settings, off } = choice
-  const rows = screenRows(fields, variant, { settings, off }, timezone)
-  const change = ({ column }: ScreenRow, next: Parameters<typeof withRow>[5]) =>
-    onChoice(
-      withRow(rows, variant, { settings, off }, timezone, column.name, next)
+  }
+  const held = entry.fields.flatMap(({ id }) =>
+    // Закріплене лише показують: вибрати його в формі не мусить бути можна.
+    fieldOf(id, ({ attribute }) => conditionKinds(attribute)).flatMap((field) =>
+      fixed.flatMap((filter) => {
+        const condition = conditionOf(field, filter, timezone)
+        return condition === undefined
+          ? []
+          : [{ column: field.column, condition }]
+      })
     )
-  if (rows.length === 0) return createElement(Fragment)
+  )
+  // Закріплене місцем поле другого рядка не має: два «Клієнти» читались би як
+  // вибір.
+  const fields = variant.screen
+    .filter((id) => !held.some(({ column }) => column.name === id))
+    .flatMap((id) => fieldOf(id, editableKinds))
+  const rows = screenRows(fields, variant, choice, timezone)
+  const change = ({ column }: ScreenRow, next: Parameters<typeof withRow>[5]) =>
+    report.choose(withRow(rows, variant, choice, timezone, column.name, next))
+  const titleBy = (id: string) =>
+    titleOf(entry.fields.find((one) => one.id === id)!)
+  if (rows.length === 0 && held.length === 0) return createElement(Fragment)
   return createElement(
     "div",
     { className: "simetra-report__filters" },
+    held.map(({ column, condition }) =>
+      createElement(FixedRow, {
+        key: `fixed ${column.name}`,
+        ...{ column, condition, title: titleBy(column.name) },
+      })
+    ),
     rows.map((row) =>
       createElement(FilterRow, {
         key: row.column.name,
         row,
-        title: titleOf(entry.fields.find(({ id }) => id === row.column.name)!),
+        title: titleBy(row.column.name),
         onSwitch: (isOn) => change(row, { filter: row.chosen!.filter, isOn }),
         onCondition: (condition) => {
           const filter = enteredFilter(row, variant, condition, timezone)
           if (filter !== undefined) change(row, { filter, isOn: true })
         },
       })
+    )
+  )
+}
+
+/** Відбір місця, у якому стоїть звіт: видно, а зняти не можна. */
+function FixedRow(props: {
+  column: ScreenField["column"]
+  condition: ListCondition
+  title: string
+}): ReactElement {
+  const { column, condition, title } = props
+  const { message } = useTexts()
+  return createElement(
+    "div",
+    { className: "simetra-report__filter", "data-fixed": column.name },
+    createElement(
+      "span",
+      { className: "simetra-report__mark" },
+      createElement(Lock, { size: "1em", "aria-hidden": true })
+    ),
+    createElement("span", { className: "simetra-report__field" }, title),
+    createElement(
+      "span",
+      { className: "simetra-report__held" },
+      createElement(
+        "span",
+        { className: "simetra-report__value" },
+        createElement(ConditionText, { column, condition, rowScope: null })
+      ),
+      createElement("small", null, message("report.fixed"))
     )
   )
 }
@@ -105,7 +154,11 @@ function FilterRow(props: {
         onChange: () => onSwitch(!isOn),
       })
     ),
-    createElement("label", { htmlFor: id }, title),
+    createElement(
+      "label",
+      { htmlFor: id, className: "simetra-report__field" },
+      title
+    ),
     createElement(Popover, {
       trigger: [
         createElement(

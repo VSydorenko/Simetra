@@ -7,18 +7,20 @@ import {
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
   type CatalogEntrySection,
+  type CatalogRecordKey,
 } from "./catalog"
 import { reportRef, type CatalogEntryReport } from "./catalog-report"
 import type {
   WireChange,
   WireCommandError,
+  WireWriteError,
   WireOperation,
   WireReadPart,
   WireReadQuery,
   WireReadResult,
   WireServerReadQuery,
 } from "./envelope"
-import type { CommandError, ErrorPathKind, WriteFate } from "./errors"
+import type { CommandError, ErrorPathKind } from "./errors"
 import type {
   CatalogInterfaceObject,
   InterfaceCatalog,
@@ -121,6 +123,12 @@ export interface CatalogIndex {
    */
   readonly reportById: ReadonlyMap<string, CatalogReport>
   readonly reportByName: ReadonlyMap<string, CatalogReport>
+  /**
+   * Registers a document writes by posting that have no entry of their own:
+   * only a refusal names one, so they are not targets either.
+   */
+  readonly recordKeyById: ReadonlyMap<string, CatalogRecordKey>
+  readonly recordKeyByName: ReadonlyMap<string, CatalogRecordKey>
   /** How the objects are shown, by the object id; empty without the section. */
   readonly presentationById: ReadonlyMap<string, CatalogInterfaceObject>
 }
@@ -205,9 +213,13 @@ export function catalogIndex(
     ref: Object.freeze(reportRef(report)),
     readHash: report.readHash,
   }))
+  // Той самий регістр у кількох документах — той самий запис.
+  const recordKeys = objects.flatMap((o) => o.recordKeys ?? [])
   return {
     targetById,
     targetByName,
+    recordKeyById: new Map(recordKeys.map((k) => [k.register.id, k])),
+    recordKeyByName: new Map(recordKeys.map((k) => [refKey(k.register), k])),
     reportById: new Map(reportEntries.map((r) => [r.id, r])),
     reportByName: new Map(reportEntries.map((r) => [refKey(r.ref), r])),
     byId: new Map(objects.map((o) => [o.id, o])),
@@ -666,10 +678,12 @@ export function operationFromWire(
 
 /**
  * An error in wire form as the mappers see it: the read form plus the `fate`
- * of a write, which they keep untouched (`wireWriteErrorSchema` requires it,
- * `wireCommandErrorSchema` refuses it).
+ * and the
+ * `message` of a write, which they keep untouched (`wireCommandErrorSchema`
+ * refuses both).
  */
-export type WireMappedError = WireCommandError & { fate?: WriteFate }
+export type WireMappedError = WireCommandError &
+  Partial<Pick<WireWriteError, "fate" | "message">>
 
 /**
  * Maps a command error to its wire form: `object` becomes its UUID, `path`
@@ -698,7 +712,8 @@ export function errorToWire(
     entry?.id ??
     (object === undefined
       ? undefined
-      : index.reportByName.get(refKey(object))?.id)
+      : (index.reportByName.get(refKey(object))?.id ??
+        index.recordKeyByName.get(refKey(object))?.register.id))
   return {
     ...rest,
     ...(id === undefined ? {} : { object: id }),
@@ -711,6 +726,11 @@ export function errorToWire(
       : { shortage: shortageToWire(index, shortage) }),
   }
 }
+
+const recordKeyRef = (
+  key: CatalogRecordKey | undefined
+): MetadataRef | undefined =>
+  key && { kind: key.register.kind, name: key.register.name }
 
 /** The inverse of {@link errorToWire}. */
 export function errorFromWire(
@@ -725,7 +745,10 @@ export function errorFromWire(
     shortage === undefined ? undefined : shortageFromWire(index, shortage)
   const ref =
     entry?.ref ??
-    (object === undefined ? undefined : index.reportById.get(object)?.ref)
+    (object === undefined
+      ? undefined
+      : (index.reportById.get(object)?.ref ??
+        recordKeyRef(index.recordKeyById.get(object))))
   const common = {
     ...rest,
     ...(logical === undefined ? {} : { shortage: logical }),

@@ -287,7 +287,8 @@ describe("the instances of a report", () => {
     const settings = store.report(REPORT, "a").getSnapshot().settings
     const mine = { ...settings, period: YEAR }
     const started = (name: string, settings: ReportSettings) =>
-      store.report(REPORT, name, { settings }).getSnapshot().settings
+      store.report(REPORT, name, { initial: { settings } }).getSnapshot()
+        .settings
     expect(started("mine", mine)).toEqual(mine)
     const gone = id(99)
     const where = { attribute: gone, op: "isNull" } as const
@@ -328,10 +329,74 @@ describe("the filters switched off", () => {
     expect(
       store
         .report({ ...REPORT, fields: [client] }, "b", {
-          ...{ settings: mine, off: [empty(id(99)), ...off] },
+          initial: { settings: mine, off: [empty(id(99)), ...off] },
         })
         .getSnapshot()
     ).toMatchObject({ settings: mine, off })
+  })
+})
+
+describe("the fixed filters of a place", () => {
+  const fixed = [
+    { where: { attribute: id(6), op: "in" as const, value: ["mine"] } },
+  ]
+
+  it("go with every request and are in what the numbers were formed with, never in the choice", async () => {
+    const { store, sent } = await overCore()
+    const handle = store.report(REPORT, "card", { fixed })
+    handle.subscribe(() => {})
+    const { settings } = handle.getSnapshot()
+    const other = [{ where: { attribute: id(6), op: "isNull" as const } }]
+    for (const [n, filters] of [undefined, other].entries()) {
+      handle.choose({
+        settings: { ...settings, ...(filters && { filters }) },
+      })
+      handle.form()
+      await settle()
+      expect(sent[n]!.settings.filters).toEqual([...fixed, ...(filters ?? [])])
+      await sent[n]!.answer("1")
+      const now = handle.getSnapshot()
+      expect(now.status).toBe("ready")
+      expect(now.settings.filters).toEqual(filters)
+      expect(now.result!.applied.settings.filters).toContainEqual(fixed[0])
+    }
+  })
+
+  // Назву екземпляра сторінка бере з адреси, а адресу можна скласти навмисно.
+  it("another place with the same name is another report", async () => {
+    const { store, sent } = await overCore()
+    const page = store.report(REPORT, "card")
+    const card = store.report(REPORT, "card", { fixed })
+    expect(card).not.toBe(page)
+    expect(store.report(REPORT, "card", { fixed: [...fixed] })).toBe(card)
+    store.close(REPORT.id, "card")
+    card.subscribe(() => {})
+    card.form()
+    await settle()
+    expect(sent.at(-1)!.settings.filters).toEqual(fixed)
+  })
+})
+
+describe("a report that may form itself", () => {
+  it("is new until the first forming ends, with numbers or without; a cancelled one does not count", async () => {
+    const { handle, sent, close } = await overCore()
+    const isNew = () => handle.getSnapshot().isNew
+    expect(isNew()).toBe(true)
+    handle.form()
+    await settle()
+    close()
+    expect(handle.getSnapshot().status).toBe("idle")
+    expect(isNew()).toBe(true)
+    handle.subscribe(() => {})
+    handle.form()
+    await settle()
+    await sent.at(-1)!.fail({ code: "command.timeout" })
+    // Зміна знімає відмову, але сам себе звіт після неї не формує.
+    handle.choose({
+      settings: { ...handle.getSnapshot().settings, period: YEAR },
+    })
+    expect(handle.getSnapshot().status).toBe("idle")
+    expect(isNew()).toBe(false)
   })
 })
 

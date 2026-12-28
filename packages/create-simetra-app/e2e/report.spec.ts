@@ -36,6 +36,11 @@ async function seedSales(app: App) {
     description: "ТОВ «Гранд-Буд»",
     owner: app.users.b.id,
   })
+  // Видаткову з контрагентом проводять лише з договором
+  const deal = async (owner: string) => ({
+    client: owner,
+    contract: await make("Contract", { description: "Договір", owner }),
+  })
   const post = async (
     name: string,
     values: Record<string, unknown>,
@@ -67,13 +72,15 @@ async function seedSales(app: App) {
       description: `Покупець ${String(i + 10)}`,
       owner: app.users.b.id,
     })
-    await post("GoodsIssue", { date: "2025-05-05T09:00:00Z", client: buyer }, [
+    const sold = { date: "2025-05-05T09:00:00Z", ...(await deal(buyer)) }
+    await post("GoodsIssue", sold, [
       [bolt, "2"],
       [nut, "1"],
     ])
   }
   // Перша година березня в Києві — ще лютий за Гринвічем
-  await post("GoodsIssue", { date: "2025-02-28T22:30:00Z", client }, [
+  const winter = { date: "2025-02-28T22:30:00Z", ...(await deal(client)) }
+  await post("GoodsIssue", winter, [
     [bolt, "7"],
     [nut, "5"],
   ])
@@ -84,10 +91,10 @@ test.beforeAll(async ({ app }) => {
   await seedSales(app)
 })
 
-/** Рядки аркуша: клітинки через «|». */
+/** Рядки аркуша: клітинки через «|». За вікном картки стоять ще рядки списку. */
 const lines = (page: Page) =>
   page
-    .locator("[data-row-key]")
+    .locator("[data-scroll=sheet] [data-row-key]")
     .evaluateAll((rows) =>
       rows.map((row) =>
         [...row.querySelectorAll("[data-place]")]
@@ -309,6 +316,82 @@ for (const width of [1280, 390])
       await expect.poll(first).toBe(OTHER)
       await expect(value).toHaveText("Клієнт: Не вибрано")
       await expect(page.getByText("Змінений")).toHaveCount(0)
+    } finally {
+      await context.close()
+    }
+  })
+
+for (const width of [1280, 390])
+  test(`the report on the cards of two clients and of a product (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 800 })
+      const area = page.locator("[data-scroll=sheet]")
+      const about = page.locator(".simetra-sheet__about")
+      const open = async (list: string, name: string, tab: string) => {
+        await page.goto(`${app.origin}/${list}`)
+        await page.waitForSelector("html[data-hydrated]")
+        // У довгому списку намальовано лише видимі рядки
+        await page.getByRole("textbox", { name: "Пошук" }).fill(name)
+        await page.getByText(name, { exact: true }).first().click()
+        await page.getByRole("tab", { name: tab, exact: true }).click()
+        await expect(about).toBeVisible()
+      }
+      await open("clients", "ТОВ «Гранд-Буд»", "Продажі")
+      // Сформовано сам, за цей місяць: рухів клієнта в ньому немає
+      await expect(page.getByText("Рухів немає")).toBeVisible()
+      await expect(page.locator("[data-fixed]")).toHaveText(
+        "КлієнтТОВ «Гранд-Буд»з картки"
+      )
+      await expect(about).toContainText("ВідбірКлієнт дорівнює ТОВ «Гранд-Буд»")
+      await choosePeriod(page, "01.01.2025", "31.12.2025")
+      await form(page)
+      const own = ["Болт|7,000", "Гайка|5,000", "Разом|12,000"]
+      await expect.poll(() => lines(page)).toEqual(own)
+
+      // Інший варіант: той самий клієнт, а не всі
+      await page.getByRole("combobox", { name: "Варіант звіту" }).click()
+      await page
+        .getByRole("option", { name: "За клієнтами", exact: true })
+        .click()
+      await choosePeriod(page, "01.01.2025", "31.12.2025")
+      await form(page)
+      await expect
+        .poll(() => lines(page))
+        .toEqual(["ТОВ «Гранд-Буд»|12,000", "Разом|12,000"])
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth
+        )
+      ).toBe(0)
+
+      await open("clients", "Покупець 10", "Продажі")
+      await choosePeriod(page, "01.01.2025", "31.12.2025")
+      await form(page)
+      await expect
+        .poll(() => lines(page))
+        .toEqual(["Болт|2,000", "Гайка|1,000", "Разом|3,000"])
+
+      await open("products", "Болт", "Продажі")
+      await choosePeriod(page, "01.01.2025", "31.12.2025")
+      await form(page)
+      await expect
+        .poll(async () => (await lines(page))[0])
+        .toContain("Покупець")
+      // Аркуш, довший за межу, гортається сам, а сторінку є за що гортати
+      await page.setViewportSize({ width, height: 480 })
+      const box = await area.evaluate((node) => [
+        node.clientHeight,
+        node.scrollHeight,
+        innerHeight,
+      ])
+      expect(box[0]).toBeLessThan(box[1]!)
+      expect(box[0]).toBeLessThan(box[2]! * 0.7)
     } finally {
       await context.close()
     }

@@ -269,6 +269,12 @@ export type ReferenceRole =
   | "presentation.relatedAttribute"
   /** Об'єкт пов'язаного списку. */
   | "presentation.relatedObject"
+  /** Звіт в елементі `report` форми. */
+  | "presentation.report"
+  /** Поле звіту, яке елемент `report` закріплює записом форми. */
+  | "presentation.reportField"
+  /** Варіант, з яким відкривається звіт елемента `report`. */
+  | "presentation.reportVariant"
   /** Компонент інтерфейсу в елементі `component` форми. */
   | "presentation.component"
   /** Об'єкт елемента підсистеми (`object` і `command`). */

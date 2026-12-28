@@ -26,6 +26,30 @@ describe("resolveText", () => {
     )
   })
 
+  it.each([
+    [
+      "en",
+      "2,000 records are shown, which is the limit. Narrow the filter.",
+      "2,000",
+    ],
+    [
+      "uk",
+      "Показано 2\u00a0000 записів — це межа, звузьте відбір",
+      "2\u00a0000",
+    ],
+  ])(
+    "текст платформи (%s) дістає params на місце {назви}",
+    (locale, text, count) => {
+      expect(resolveText("result.atLimit", { locale }, { count })).toBe(text)
+    }
+  )
+
+  it("без параметра місце лишається, а не стає порожнім", () => {
+    expect(
+      resolveText("result.atLimit", { locale: "en" }, { constructor: "x" })
+    ).toContain("{count}")
+  })
+
   it.each(["de", "constructor"])("мова %s без каталогу — en", (locale) => {
     expect(resolveText("action.save", { locale })).toBe(en["action.save"])
   })

@@ -759,3 +759,205 @@ test("a phone: a line folds into a summary, and what is half-typed stays open", 
     await context.close()
   }
 })
+
+for (const width of [1280, 390])
+  test(`an incomplete issue says what is missing where it is missing, ${width} px wide`, async ({
+    app,
+    browser,
+  }, testInfo) => {
+    const { runtime, claims } = app.runtimeAdmin
+    const tag = randomUUID().slice(0, 8)
+    const create = async (name: string, values: Record<string, unknown>) => {
+      const id = randomUUID()
+      await runtime.run(claims, {
+        action: "create",
+        object: { kind: "Catalog", name },
+        id,
+        values,
+      })
+      return id
+    }
+    const client = await create("Client", { description: `Buyer ${tag}` })
+    const deal = `Deal ${tag}`
+    await create("Contract", { description: deal, owner: client })
+    const product = await create("Product", { description: `Rivet ${tag}` })
+    const issue = randomUUID()
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Document", name: "GoodsIssue" },
+      id: issue,
+      values: { date: "2026-12-25T09:00:00Z", client },
+      tabularSections: {
+        lines: ["10", "0"].map((price) => ({
+          ref: randomUUID(),
+          product,
+          quantity: "1",
+          price,
+        })),
+      },
+    })
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    try {
+      const page = await context.newPage()
+      await page.setViewportSize({ width, height: 844 })
+      const isNarrow = width < 620
+      await openCard(page, app, `goods-issues/${issue}`)
+      const picture = (name: string) =>
+        page.screenshot({
+          path: testInfo.outputPath(`${name}-${width}.png`),
+          fullPage: true,
+        })
+
+      // Договір — біля поля шапки
+      await press(page, "Post")
+      const atContract = page.locator(
+        '[data-field-slot="contract"] .simetra-field__error'
+      )
+      await expect(atContract).toHaveText(
+        "Choose a contract: an issue to this client is not posted without one"
+      )
+      await picture("contract")
+      await page.getByRole("combobox", { name: "Contract" }).fill(deal)
+      await page.getByRole("option", { name: deal, exact: true }).click()
+
+      // Ціна — у клітинці другого рядка, а перший лишається чистий
+      const cells = page.locator(
+        'tr[data-line-key] td:has(input[data-field="price"])'
+      )
+      const wide = isNarrow
+        ? undefined
+        : (await cells.nth(1).boundingBox())!.width
+      await press(page, "Save and post")
+      const words = "Enter a price: goods are not sold without one"
+      const price = page.getByRole("textbox", { name: "Price 2", exact: true })
+      if (isNarrow && !(await price.isVisible()))
+        await summaryOf(page, 2).click()
+      await expect(cells.nth(1)).toContainText(words)
+      await expect(price).toHaveAccessibleDescription(new RegExp(words))
+      await expect(cells.nth(0)).not.toContainText(words)
+      await picture("price")
+      // Довгі слова переносяться: ні колонка, ні сторінка ширшою не стає
+      if (wide !== undefined)
+        expect((await cells.nth(1).boundingBox())!.width).toBeCloseTo(wide, 0)
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth
+        )
+      ).toBe(0)
+
+      // Залишок не належить жодному полю: слова застосунку над формою
+      await price.fill("5")
+      await press(page, "Save and post")
+      await expect(page.locator("[data-shortage]")).toContainText(
+        `Rivet ${tag}`
+      )
+      await expect(
+        page.getByText("There will not be enough goods in stock.")
+      ).toBeVisible()
+      await picture("stock")
+      expect(
+        await app.query("SELECT posted FROM app.goods_issue WHERE id = $1", [
+          issue,
+        ])
+      ).toEqual([{ posted: false }])
+    } finally {
+      await context.close()
+      for (const [table, key, id] of [
+        ["goods_issue_lines", "parent_id", issue],
+        ["goods_issue", "id", issue],
+        ["contract", "owner_id", client],
+        ["client", "id", client],
+        ["product", "id", product],
+      ])
+        await app.query(`DELETE FROM app.${table} WHERE ${key} = $1`, [id])
+    }
+  })
+
+// Ріст результату в браузері: 250 рухів — 200, «Показати ще» — решта.
+test("the movements of a long document are read further by a button, 1280 and 390 px", async ({
+  app,
+  browser,
+}, testInfo) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const product = randomUUID()
+  const receipt = randomUUID()
+  const receiptOf = {
+    object: { kind: "Document", name: "GoodsReceipt" },
+    id: receipt,
+  } as const
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Catalog", name: "Product" },
+    id: product,
+    values: { description: "Washer" },
+  })
+  // Проведення пише рух на кожен рядок: 250 рядків — 250 рухів.
+  await runtime.run(claims, [
+    {
+      action: "create",
+      ...receiptOf,
+      values: { date: "2026-12-25T09:00:00Z" },
+      tabularSections: {
+        lines: Array.from({ length: 250 }, () => ({
+          ref: randomUUID(),
+          product,
+          quantity: "1",
+        })),
+      },
+    },
+    { action: "post", ...receiptOf },
+  ])
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      // Нова вкладка сторінки — новий клієнт: вигляд знову з першого кроку.
+      await openCard(page, app, `goods-receipts/${receipt}`)
+      await page.getByRole("tab", { name: "Movements" }).click()
+      const stock = page.locator('[data-movements$=".Stock"]')
+      // Рядки віртуалізовано: їх число каже сітка, разом із шапкою.
+      const grid = stock.getByRole("grid")
+      const more = stock.getByRole("button", { name: "Show more" })
+      await expect(grid).toHaveAttribute("aria-rowcount", "201")
+      await more.click()
+      await expect(grid).toHaveAttribute("aria-rowcount", "251")
+      await expect(more).toHaveCount(0)
+      await page.screenshot({
+        path: testInfo.outputPath(`movements-${width}.png`),
+        fullPage: true,
+      })
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth
+        )
+      ).toBe(0)
+    }
+  } finally {
+    await context.close()
+    const [saved] = await app.query(
+      "SELECT version::int AS version FROM app.goods_receipt WHERE id = $1",
+      [receipt]
+    )
+    await runtime.run(claims, {
+      action: "unpost",
+      ...receiptOf,
+      expectedVersion: Number(saved!.version),
+    })
+    for (const [table, key, id] of [
+      ["goods_receipt_lines", "parent_id", receipt],
+      ["goods_receipt", "id", receipt],
+      ["product", "id", product],
+    ])
+      await app.query(`DELETE FROM app.${table} WHERE ${key} = $1`, [id])
+    expect(
+      await app.query("SELECT 1 FROM app.stock WHERE product_id = $1", [
+        product,
+      ])
+    ).toEqual([])
+  }
+})

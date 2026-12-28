@@ -188,6 +188,7 @@ describe("BATCH_MAX", () => {
 })
 
 describe("readQuerySchema", () => {
+  const register = { kind: "AccumulationRegister", name: "Stock" }
   const where = { attribute: "code", op: "eq", value: "A" }
   const order = (n: number) =>
     Array.from({ length: n }, (_, i) => ({
@@ -317,6 +318,21 @@ describe("readQuerySchema", () => {
         limit: 200,
       },
       undefined,
+    ],
+    [
+      "a section page with a limit over 200",
+      { object, tabularSection: "Lines", limit: 201 },
+      "limit",
+    ],
+    [
+      "a register page of 2 000 rows",
+      { register, source: "movements", limit: 2_000 },
+      undefined,
+    ],
+    [
+      "a register page over 2 000 rows",
+      { register, source: "movements", limit: 2_001 },
+      "limit",
     ],
     [
       "a section page without limit",

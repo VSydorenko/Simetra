@@ -4,6 +4,7 @@ import { elementIdSchema } from "../schemas/element-id"
 import { enumToneSchema } from "../schemas/enumeration"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataKindSchema } from "../schemas/metadata-kind"
+import { registerPeriodicitySchema } from "../schemas/information-register"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { saveModeSchema } from "../schemas/save-mode"
 import { SEARCH_MODES } from "../schemas/search"
@@ -467,6 +468,11 @@ export const catalogEntryRegisterSchema = z.strictObject({
   title: localizedStringSchema.optional(),
   /** Лише в виду, що його має (регістр накопичення: залишки чи оберти). */
   registerType: z.enum(["Balance", "Turnover"]).optional(),
+  /**
+   * Лише в регістра відомостей: з чим записано `period` — день чи секунду.
+   * Функції запису обрізають його самі, тож це факт для форми.
+   */
+  periodicity: registerPeriodicitySchema.optional(),
   scopeKind: z.guid().optional(),
   fields: z.array(
     catalogEntryAttributeSchema.extend({ role: registerFieldRoleSchema })
@@ -741,6 +747,28 @@ export function operationFactsOf(
   return facts
 }
 
+/**
+ * The record key of a register the document writes by posting, when the
+ * register has no entry in `registers`: it names the register and the fields of
+ * the key in the refusal `register.record-key-taken`. Not a source to read.
+ */
+export const catalogRecordKeySchema = z.strictObject({
+  register: z.strictObject({
+    id: z.guid(),
+    ...metadataRefSchema.shape,
+    title: localizedStringSchema.optional(),
+  }),
+  fields: z
+    .array(
+      z.strictObject({
+        name: z.string(),
+        title: localizedStringSchema.optional(),
+      })
+    )
+    .min(1),
+})
+export type CatalogRecordKey = z.infer<typeof catalogRecordKeySchema>
+
 /** A catalog object of the shared catalog part. */
 export const catalogEntrySchema = z.strictObject({
   id: z.guid(),
@@ -855,6 +883,7 @@ export const catalogEntrySchema = z.strictObject({
         .optional(),
     })
     .optional(),
+  recordKeys: z.array(catalogRecordKeySchema).optional(),
   attributes: z.array(catalogEntryAttributeSchema),
   tabularSections: z.array(catalogEntrySectionSchema),
 })
@@ -892,6 +921,15 @@ export const runtimeObjectSchema = catalogEntrySchema
      */
     documentBody: z.strictObject({ attribute: z.string() }).optional(),
     description: localizedStringSchema.optional(),
+    /** Таблиця й `UNIQUE` ключа — лише серверу: за ними T3 упізнає `23505`. */
+    recordKeys: z
+      .array(
+        catalogRecordKeySchema.extend({
+          table: qualifiedNameSchema,
+          constraint: z.string(),
+        })
+      )
+      .optional(),
     attributes: z.array(runtimeAttributeSchema),
     tabularSections: z.array(runtimeSectionSchema),
     operations: runtimeOperationsSchema.optional(),

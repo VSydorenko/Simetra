@@ -76,6 +76,7 @@ const HOLDER_RATES = {
   name: "HolderRates",
 } as const
 const HOUSE_RATE = { kind: "InformationRegister", name: "HouseRate" } as const
+const PRICE_BOOK = { kind: "InformationRegister", name: "PriceBook" } as const
 
 const RECORDS_READER_ID = uuid(9985)
 const GLOBAL_BANNER_READER_ID = uuid(9986)
@@ -122,7 +123,8 @@ const recordsLayer = (): Layer => ({
         grant(
           objects(
             ["InformationRegister", "RegionNotes"],
-            ["InformationRegister", "OrgBanner"]
+            ["InformationRegister", "OrgBanner"],
+            ["InformationRegister", "PriceBook"]
           ),
           ["read"],
           "any"
@@ -258,6 +260,58 @@ const slicesLayer = (): Layer => {
   }
 }
 
+/**
+ * Періодичний регістр для порядку сторінки: вимір-пара, число й перерахування,
+ * які бувають порожні. Мітки перерахування стоять проти порядку значень, тож
+ * порядок за міткою дав би іншу сторінку. `note` називає запис.
+ */
+const priceBookLayer = (): Layer => ({
+  "enumerations/PriceGrade/PriceGrade.meta.json": {
+    id: uuid(99140),
+    kind: "Enumeration",
+    name: "PriceGrade",
+    physicalName: "price_grade",
+    values: [
+      { id: uuid(99141), name: "Low", physicalName: "z_low" },
+      { id: uuid(99142), name: "Middle", physicalName: "m_middle" },
+      { id: uuid(99143), name: "High", physicalName: "a_high" },
+    ],
+  },
+  "information-registers/PriceBook/PriceBook.meta.json": {
+    id: uuid(99144),
+    kind: "InformationRegister",
+    name: "PriceBook",
+    physicalName: "price_book",
+    kindLabel: "price_book",
+    scope: "org",
+    periodicity: "Day",
+    dimensions: [
+      {
+        id: uuid(99145),
+        name: "holder",
+        physicalName: "holder",
+        type: "Ref",
+        allowedTypes: objects(["Catalog", "OrgMember"], ["Catalog", "Org2"]),
+      },
+    ],
+    resources: [
+      {
+        id: uuid(99146),
+        name: "amount",
+        physicalName: "amount",
+        type: "Numeric",
+        precision: 10,
+        scale: 2,
+      },
+      refAttribute(99147, "grade", "grade", {
+        kind: "Enumeration",
+        name: "PriceGrade",
+      }),
+      { id: uuid(99148), name: "note", physicalName: "note", type: "Text" },
+    ],
+  },
+})
+
 // Сталі id: порядок сторінки — літерал, а не сортування в тесті.
 const SHOWN = uuid(101)
 const HIDDEN = uuid(102)
@@ -324,6 +378,33 @@ const HOUSE_NOTES: [day: number, amount: number][] = [
   [2, 2],
 ]
 
+type Price = [
+  note: string,
+  holder: string | null,
+  day: number,
+  amount: number | null,
+  grade: string | null,
+]
+// Порядок вставки не збігається з жодним порядком сторінки; у кожної колонки
+// порядку є рівні й порожні значення, а 9 і 10 текстом стали б навпаки.
+const TENANT_PRICES: Price[] = [
+  ["a", "org_member", 2, 10, "a_high"],
+  ["b", null, 3, null, "z_low"],
+  ["c", "org2", 1, 9, null],
+  ["d", "org_member", 1, 9, "m_middle"],
+  ["e", "org2", 3, 10, "z_low"],
+  ["f", null, 1, 5, "m_middle"],
+  ["g", "org_member", 3, null, null],
+  ["h", "org2", 2, 5, "a_high"],
+  ["i", null, 2, 100, "z_low"],
+]
+const FOREIGN_PRICES: Price[] = [
+  ["foreign", "org2", 1, 7, "m_middle"],
+  ["foreign late", null, 9, 1000, "a_high"],
+]
+/** Рядок на мільйон байтів: у бюджет відповіді 4 МіБ вміщуються чотири. */
+const WIDE_NOTE_BYTES = 1_000_000
+
 /**
  * Записи власником: команди запису регістра платформа ще не має. Мутація
  * кейсів видимості — вимкнути тут RLS на `region_notes`, гранти лишити.
@@ -362,6 +443,28 @@ async function seedRecords(
     "INSERT INTO public.open_hours (day, hours) VALUES ('tue', '10-18'), ('mon', '9-17')"
   )
   await seedRates(owner, orgs)
+  await seedPrices(owner, orgs)
+}
+
+async function seedPrices(
+  owner: pg.Client,
+  orgs: { org: string; other: string; paged: string }
+): Promise<void> {
+  for (const [org, prices] of [
+    [orgs.org, TENANT_PRICES],
+    [orgs.other, FOREIGN_PRICES],
+  ] as const)
+    for (const [note, holder, at, amount, grade] of prices)
+      await owner.query(
+        "INSERT INTO public.price_book (org_id, holder_type, holder_id, period, amount, grade, note) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        [org, holder, holder && TWIN, day(at), amount, grade, note]
+      )
+  await owner.query(
+    `INSERT INTO public.price_book (org_id, period, amount, note)
+     SELECT $1, $2::timestamptz + n * interval '1 day', n, repeat('x', $3)
+       FROM generate_series(1, 6) n`,
+    [orgs.paged, day(1), WIDE_NOTE_BYTES]
+  )
 }
 
 /**
@@ -407,7 +510,8 @@ const target = heldTarget(
       singletonRegisters(),
       recordsLayer(),
       guestLayer(),
-      slicesLayer()
+      slicesLayer(),
+      priceBookLayer()
     ),
   async (owner) => {
     const full = await seedRuntimeActor(owner, [
@@ -629,6 +733,161 @@ describe("records with an empty dimension", () => {
         [null, null, 6],
       ])
     )
+  })
+})
+
+// --- порядок сторінки ----------------------------------------------------------
+
+describe("the order of a page", () => {
+  type Order = NonNullable<
+    Extract<ServerReadQuery, { register: unknown; limit: number }>["orderBy"]
+  >
+  const KEY = "holder_type, holder_id, period"
+  // Місця значень перерахування — літерали тесту, а не вираз сервера.
+  const PLACE =
+    "CASE grade WHEN 'z_low' THEN 1 WHEN 'm_middle' THEN 2 WHEN 'a_high' THEN 3 END"
+  const ORDERS: [string, Order | undefined, string][] = [
+    ["the key with a pair", undefined, KEY],
+    [
+      "the period",
+      [{ attribute: "period", direction: "desc" }],
+      `period DESC, ${KEY}`,
+    ],
+    [
+      "a resource",
+      [{ attribute: "amount", direction: "asc" }],
+      `amount, ${KEY}`,
+    ],
+    [
+      "a resource, empty first",
+      [{ attribute: "amount", direction: "desc", nulls: "first" }],
+      `amount DESC NULLS FIRST, ${KEY}`,
+    ],
+    [
+      "an enumeration",
+      [{ attribute: "grade", direction: "asc" }],
+      `${PLACE}, ${KEY}`,
+    ],
+    [
+      "an enumeration, empty last",
+      [
+        { attribute: "grade", direction: "desc", nulls: "last" },
+        { attribute: "amount", direction: "asc" },
+      ],
+      `${PLACE} DESC NULLS LAST, amount, ${KEY}`,
+    ],
+  ]
+  const SOURCES = [
+    ["records", "records", "public.price_book"],
+    [
+      "sliceLast",
+      { virtualTable: "sliceLast" },
+      `(SELECT DISTINCT ON (holder_type, holder_id) * FROM public.price_book
+         WHERE org_id = $1 ORDER BY holder_type, holder_id, period DESC)`,
+    ],
+  ] as const
+
+  // DB, бо місце порожнього, рівні значення й колляцію мітки пари вирішує
+  // Postgres. Мутації: `OFFSET` зовні замість усередині; порядок лише зовні.
+  it.each(
+    SOURCES.flatMap(([name, source, table]) =>
+      ORDERS.map(
+        ([order, orderBy, sql]) =>
+          [`${name} by ${order}`, source, orderBy, table, sql] as const
+      )
+    )
+  )(
+    "%s: a page and a page at an offset hold the rows of a direct ORDER BY",
+    async (_name, source, orderBy, table, sql) => {
+      const { rows } = await env.owner.query<{ note: string }>(
+        `SELECT note FROM ${table} p WHERE org_id = $1 ORDER BY ${sql}`,
+        [env.users.org]
+      )
+      const expected = rows.map((r) => r.note)
+      expect(expected).toHaveLength(source === "records" ? 9 : 3)
+      const notes = async (limit: number, offset?: number) =>
+        (
+          (await rt.read(as("full"), {
+            register: PRICE_BOOK,
+            source,
+            ...(orderBy === undefined ? {} : { orderBy }),
+            ...(offset === undefined ? {} : { offset }),
+            limit,
+          })) as { rows: Record<string, unknown>[] }
+        ).rows.map((r) => r.note)
+      expect(await notes(200)).toEqual(expected)
+      expect(await notes(4)).toEqual(expected.slice(0, 4))
+      expect(await notes(4, 1)).toEqual(expected.slice(1, 5))
+    }
+  )
+
+  // Приховані записи більші за видимі: межа, взята до RLS, лишила б сторінку
+  // порожньою.
+  it("records hidden by RLS neither come nor take a place of the page", async () => {
+    const amounts = async (actor: Actor) =>
+      (
+        (await rt.read(as(actor), {
+          register: REGION_RATES,
+          source: "records",
+          orderBy: [{ attribute: "amount", direction: "desc" }],
+          limit: 2,
+        })) as { rows: Record<string, unknown>[] }
+      ).rows.map((r) => r.amount)
+    expect(await amounts("full")).toEqual(["300.00", "200.00"])
+    expect(await amounts("narrow")).toEqual(["4.00", "3.00"])
+  })
+
+  // Право на колонку каталогу регістр не звужує; таблиця може мати колонку поза
+  // каталогом, якої читач не бачить. Мутація: `t.*` у підзапиті.
+  it("a column outside the catalog without the right to read it does not refuse the page", async () => {
+    const reader = PROVIDER_API_ROLES.user
+    try {
+      await env.owner.query(
+        `ALTER TABLE public.open_hours ADD COLUMN secret text DEFAULT 'hidden';
+         REVOKE SELECT ON public.open_hours FROM "${reader}";
+         GRANT SELECT (day, hours) ON public.open_hours TO "${reader}"`
+      )
+      const { rows } = await env.owner.query(
+        "SELECT has_column_privilege($1, 'public.open_hours', 'secret', 'SELECT') AS secret, has_column_privilege($1, 'public.open_hours', 'day', 'SELECT') AS day",
+        [reader]
+      )
+      expect(rows).toEqual([{ secret: false, day: true }])
+      expect(
+        await rt.read(as("everywhere"), {
+          register: OPEN_HOURS,
+          source: "records",
+          limit: 10,
+        })
+      ).toEqual({
+        rows: [
+          { day: "mon", hours: "9-17" },
+          { day: "tue", hours: "10-18" },
+        ],
+      })
+    } finally {
+      await env.owner.query(
+        `ALTER TABLE public.open_hours DROP COLUMN IF EXISTS secret;
+         GRANT SELECT ON public.open_hours TO "${reader}"`
+      )
+    }
+  })
+
+  it("the response budget cuts the page to the first rows of its order", async () => {
+    const [item] = await wireRead(env, rt, as("pager"), [
+      {
+        register: PRICE_BOOK,
+        source: "records",
+        orderBy: [{ attribute: "amount", direction: "desc" }],
+        limit: 200,
+      },
+    ])
+    expect(item!.ok).toBe(true)
+    const { rows, more } = item!.value as {
+      rows: Record<string, unknown>[]
+      more?: true
+    }
+    expect(rows.map((r) => r.amount)).toEqual(["6.00", "5.00", "4.00", "3.00"])
+    expect(more).toBe(true)
   })
 })
 

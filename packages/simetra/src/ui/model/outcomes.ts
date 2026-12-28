@@ -1,6 +1,11 @@
 import type { DataErrorCode, DataStateCode } from "simetra/data"
-import type { CommandErrorCode, WriteFate } from "simetra/model"
+import type {
+  CommandErrorCode,
+  LocalizedString,
+  WriteFate,
+} from "simetra/model"
 import type { MessageKey } from "./messages"
+import { localizedText, type TextOptions } from "./text"
 
 type OutcomeKey = Extract<MessageKey, `outcome.${string}`>
 
@@ -165,6 +170,24 @@ export function consequenceText(error: {
     key,
     params: { code, ...(reason === undefined ? {} : { reason }) },
   }
+}
+
+/**
+ * The reason of a refusal in the words of the application (`message` of
+ * `ctx.reject`), in the interface language, else in the one there is;
+ * `undefined` — it gave none, or the fate of the write is not `not_applied`
+ * and matters more.
+ */
+export function applicationReason(
+  error: { readonly code: string; readonly fate?: WriteFate },
+  options: Pick<TextOptions, "locale">
+): string | undefined {
+  if (error.code !== "command.rejected" || error.fate !== "not_applied")
+    return undefined
+  const reason =
+    "message" in error ? (error.message as LocalizedString) : undefined
+  // Єдина мова причини краща за загальний текст мовою людини.
+  return localizedText(reason, options) ?? reason?.uk
 }
 
 /**

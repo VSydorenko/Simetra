@@ -99,6 +99,11 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("search", o.search),
   saveMode: o.saveMode,
   ...present("filling", o.filling),
+  // Без таблиці й обмеження: вони лише для T3.
+  ...present(
+    "recordKeys",
+    o.recordKeys?.map(({ register, fields }) => ({ register, fields }))
+  ),
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
 })
@@ -116,6 +121,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   kindLabel: r.kindLabel,
   ...present("title", r.title),
   ...present("registerType", r.registerType),
+  ...present("periodicity", r.periodicity),
   ...present("scopeKind", r.scopeKind),
   fields: r.fields.map((f) => ({ ...attributeOf(f), role: f.role })),
   ...present("records", r.records && registerTableOf(r.records)),

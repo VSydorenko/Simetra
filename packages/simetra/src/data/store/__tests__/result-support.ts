@@ -66,7 +66,7 @@ export function harness(options: Parameters<typeof setup>[0] = {}) {
 
 export const movements = (over: Partial<ResultSpec> = {}): ResultSpec => ({
   kind: "result",
-  ...{ object: STOCK, source: "movements", limit: 10 },
+  ...{ object: STOCK, source: "movements" },
   ...over,
 })
 

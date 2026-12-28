@@ -1,3 +1,4 @@
+import type { RegisterCheck } from "./register-keys"
 import type { AlterTableCmd, Node } from "libpg-query"
 import {
   accessPolicyNames,
@@ -116,6 +117,12 @@ export interface PlanStep {
    * наявних рядків не судить. Імена — імена кроку.
    */
   folders?: FolderGuard[]
+  /**
+   * Обмеження ключа запису регістра відомостей, яке ставить крок: порушення, що
+   * з'явилися після плану чи яких план порахувати не міг, раннер рахує перед
+   * кроком.
+   */
+  registers?: RegisterCheck[]
 }
 
 /** Перевірка правила групи й місце, де її виконує раннер. */

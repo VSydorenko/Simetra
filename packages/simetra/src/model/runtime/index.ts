@@ -3,11 +3,13 @@ export * from "./operation"
 export * from "./result"
 export * from "./errors"
 export * from "./limits"
+export * from "./reject-message"
 export * from "./session"
 export * from "./read"
 export * from "./period-selection"
 export * from "./report"
 export { reportCellAttribute } from "./report-cell"
+export * from "./report-drill"
 export * from "./filter-operators"
 export * from "./filter-evaluator"
 export { sameFieldValue } from "./same-field-value"
@@ -18,6 +20,10 @@ export * from "./catalog"
 export {
   catalogEntryReportSchema,
   formulaMeasures,
+  reportFieldColumns,
+  reportRecorderAvailable,
+  reportRecorderInCatalog,
+  reportStandardColumns,
   reportName,
   reportRef,
   reportSettingsFit,

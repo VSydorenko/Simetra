@@ -136,8 +136,15 @@ describe("the rows of the screen", () => {
   const FIELDS = [field(REF), field(REF, G)]
   const UNKNOWN = leaf("ne", B)
   const variant = {
+    ...{ parts: [], measures: [] },
     filters: [leaf("in", [A], G), UNKNOWN, leaf("eq", A)],
-  } as CatalogEntryReport["variants"][number]
+  } as unknown as CatalogEntryReport["variants"][number]
+  /** Ті самі відбори: навпаки й з ключами в іншому порядку. */
+  const BACKWARDS = JSON.stringify(
+    [...variant.filters!].reverse().map(({ where }) => ({
+      where: Object.fromEntries(Object.entries(where).reverse()),
+    }))
+  )
   const settings = {
     ...{ variant: id(3), period: { from: null, to: null } },
     ...{ parts: [], measures: [], filters: variant.filters, order: [] },
@@ -213,5 +220,20 @@ describe("the rows of the screen", () => {
       isOn: false,
       chosen: { condition: { in: [A, B] } },
     })
+  })
+
+  it.each<[string, Partial<ReportSettings>, boolean]>([
+    ["the groups", { parts: [{ rows: [{ groups: [{ field: F }] }] }] }, true],
+    ["the measures", { measures: [A] }, true],
+    ["the order", { order: [{ by: F, direction: "asc" }] }, true],
+    ["the filters", { filters: [] }, true],
+    ["the period", { period: { named: "thisYear" } }, false],
+    [
+      "the order of the filters and of the keys",
+      { filters: JSON.parse(BACKWARDS) as ReportSettings["filters"] },
+      false,
+    ],
+  ])("«Changed» by %s", (_, over, changed) => {
+    expect(isChanged(variant, { ...settings, ...over })).toBe(changed)
   })
 })

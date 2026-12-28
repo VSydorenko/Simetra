@@ -1755,6 +1755,99 @@
                     "properties": {
                       "type": {
                         "type": "string",
+                        "const": "report"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "title": {
+                        "description": "Title of the tab; by default the title of the report.",
+                        "type": "object",
+                        "properties": {
+                          "uk": {
+                            "description": "Ukrainian text.",
+                            "type": "string"
+                          },
+                          "en": {
+                            "description": "English text.",
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "report": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "Catalog",
+                              "Document",
+                              "Enumeration",
+                              "InformationRegister",
+                              "AccumulationRegister",
+                              "Constant",
+                              "CustomTable",
+                              "PgEnum",
+                              "EventSubscription",
+                              "RightsSet",
+                              "Role",
+                              "Numerator",
+                              "InterfaceComponent",
+                              "Subsystem",
+                              "Report"
+                            ],
+                            "description": "Kind of the referenced metadata object."
+                          },
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Za-z0-9]*$",
+                            "description": "Logical name of the referenced object."
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false,
+                        "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+                      },
+                      "field": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Field of the report that references the object of this form: the report shows only the numbers of the record of the card."
+                      },
+                      "variant": {
+                        "description": "Variant the report opens with; by default its first variant.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "report",
+                      "field"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
                         "const": "slot"
                       },
                       "id": {
@@ -2318,6 +2411,99 @@
                     "properties": {
                       "type": {
                         "type": "string",
+                        "const": "report"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "title": {
+                        "description": "Title of the tab; by default the title of the report.",
+                        "type": "object",
+                        "properties": {
+                          "uk": {
+                            "description": "Ukrainian text.",
+                            "type": "string"
+                          },
+                          "en": {
+                            "description": "English text.",
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "report": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "Catalog",
+                              "Document",
+                              "Enumeration",
+                              "InformationRegister",
+                              "AccumulationRegister",
+                              "Constant",
+                              "CustomTable",
+                              "PgEnum",
+                              "EventSubscription",
+                              "RightsSet",
+                              "Role",
+                              "Numerator",
+                              "InterfaceComponent",
+                              "Subsystem",
+                              "Report"
+                            ],
+                            "description": "Kind of the referenced metadata object."
+                          },
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Za-z0-9]*$",
+                            "description": "Logical name of the referenced object."
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false,
+                        "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+                      },
+                      "field": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Field of the report that references the object of this form: the report shows only the numbers of the record of the card."
+                      },
+                      "variant": {
+                        "description": "Variant the report opens with; by default its first variant.",
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "report",
+                      "field"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
                         "const": "component"
                       },
                       "id": {
@@ -2663,6 +2849,99 @@
                   "type",
                   "object",
                   "attribute"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "report"
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                  },
+                  "title": {
+                    "description": "Title of the tab; by default the title of the report.",
+                    "type": "object",
+                    "properties": {
+                      "uk": {
+                        "description": "Ukrainian text.",
+                        "type": "string"
+                      },
+                      "en": {
+                        "description": "English text.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "report": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "Catalog",
+                          "Document",
+                          "Enumeration",
+                          "InformationRegister",
+                          "AccumulationRegister",
+                          "Constant",
+                          "CustomTable",
+                          "PgEnum",
+                          "EventSubscription",
+                          "RightsSet",
+                          "Role",
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem",
+                          "Report"
+                        ],
+                        "description": "Kind of the referenced metadata object."
+                      },
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Za-z0-9]*$",
+                        "description": "Logical name of the referenced object."
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+                  },
+                  "field": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Field of the report that references the object of this form: the report shows only the numbers of the record of the card."
+                  },
+                  "variant": {
+                    "description": "Variant the report opens with; by default its first variant.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                  },
+                  "visibleWhen": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "movable": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "report",
+                  "field"
                 ],
                 "additionalProperties": false
               },
@@ -3161,6 +3440,99 @@
                             "type",
                             "object",
                             "attribute"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "report"
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                              "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                            },
+                            "title": {
+                              "description": "Title of the tab; by default the title of the report.",
+                              "type": "object",
+                              "properties": {
+                                "uk": {
+                                  "description": "Ukrainian text.",
+                                  "type": "string"
+                                },
+                                "en": {
+                                  "description": "English text.",
+                                  "type": "string"
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "report": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "Catalog",
+                                    "Document",
+                                    "Enumeration",
+                                    "InformationRegister",
+                                    "AccumulationRegister",
+                                    "Constant",
+                                    "CustomTable",
+                                    "PgEnum",
+                                    "EventSubscription",
+                                    "RightsSet",
+                                    "Role",
+                                    "Numerator",
+                                    "InterfaceComponent",
+                                    "Subsystem",
+                                    "Report"
+                                  ],
+                                  "description": "Kind of the referenced metadata object."
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z][A-Za-z0-9]*$",
+                                  "description": "Logical name of the referenced object."
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "name"
+                              ],
+                              "additionalProperties": false,
+                              "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+                            },
+                            "field": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                              "description": "Field of the report that references the object of this form: the report shows only the numbers of the record of the card."
+                            },
+                            "variant": {
+                              "description": "Variant the report opens with; by default its first variant.",
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                            },
+                            "visibleWhen": {
+                              "$ref": "#/$defs/__schema1"
+                            },
+                            "pinned": {
+                              "type": "boolean"
+                            },
+                            "movable": {
+                              "default": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "report",
+                            "field"
                           ],
                           "additionalProperties": false
                         },

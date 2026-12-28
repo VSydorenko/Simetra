@@ -23,6 +23,7 @@ export { useCloseReport, useReport, type UseReportResult } from "./use-report"
 export type {
   ReportChoice,
   ReportSnapshot,
+  ReportStart,
   ReportStatus,
 } from "../store/report-store"
 export type { ResultRow } from "../store/result-view"

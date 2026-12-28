@@ -84,6 +84,10 @@ export const en = {
   "posting.notReopened":
     "Nothing was saved, because the posting could not be undone.",
   "posting.shortage": "Not enough left",
+  "posting.recordKeyTaken":
+    "The register already has a record with the same fields",
+  "posting.recordKeyTakenFix":
+    "Change these values, remove the repetition in the lines of the document, or cancel the posting of the document that wrote that record.",
   "movements.title": "Movements",
   "movements.receipt": "Receipt",
   "movements.expense": "Expense",
@@ -259,8 +263,10 @@ export const en = {
   "result.collapse": "Collapse",
   "result.back": "Back",
   "result.next": "Next",
+  "result.more": "Show more",
+  "result.shown": "Rows shown",
   "result.atLimit":
-    "There are more rows, but the pages end here. Narrow the filter to see the rest.",
+    "{count} records are shown, which is the limit. Narrow the filter.",
   "report.period": "Period",
   "report.filter": "Filter",
   "report.changed":
@@ -268,6 +274,7 @@ export const en = {
   "report.form": "Form",
   "report.variant": "Report variant",
   "report.changedVariant": "Changed",
+  "report.fixed": "from the card",
   "report.idle": "The report is not formed yet",
   "report.idleHint": "Check the period, then press “Form”.",
   "report.cleared": "The numbers are removed",
@@ -496,6 +503,9 @@ export const uk: Record<MessageKey, string> = {
   "posting.notReopened":
     "Не збережено нічого, бо проведення не вдалося скасувати.",
   "posting.shortage": "Бракує залишку",
+  "posting.recordKeyTaken": "У регістрі вже є запис із тими самими полями",
+  "posting.recordKeyTakenFix":
+    "Змініть ці значення чи приберіть повтор у рядках документа, або скасуйте проведення документа, що зробив той запис.",
   "movements.title": "Рухи",
   "movements.receipt": "Прихід",
   "movements.expense": "Витрата",
@@ -667,14 +677,16 @@ export const uk: Record<MessageKey, string> = {
   "result.collapse": "Згорнути",
   "result.back": "Назад",
   "result.next": "Далі",
-  "result.atLimit":
-    "Рядки ще є, але сторінки тут закінчуються. Звузьте відбір, щоб побачити решту.",
+  "result.more": "Показати ще",
+  "result.shown": "Показано рядків",
+  "result.atLimit": "Показано {count} записів — це межа, звузьте відбір",
   "report.period": "Період",
   "report.filter": "Відбір",
   "report.changed": "Налаштування змінено, тут попередні числа.",
   "report.form": "Сформувати",
   "report.variant": "Варіант звіту",
   "report.changedVariant": "Змінений",
+  "report.fixed": "з картки",
   "report.idle": "Звіт ще не сформовано",
   "report.idleHint": "Перевірте період, тоді натисніть «Сформувати».",
   "report.cleared": "Числа прибрано",

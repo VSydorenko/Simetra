@@ -2,12 +2,14 @@ import { createElement, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
 import type { CanAnswer } from "simetra/data/react"
 import {
+  RECORD_KEY_TAKEN,
   postAction,
   shortageKeyAttributes,
   standardAttribute,
   type CatalogEntry,
 } from "simetra/model"
 import {
+  applicationReason,
   consequenceText,
   refusalPlaces,
   resolveText,
@@ -152,6 +154,14 @@ export function refusalLead(
   return error.operation === "unpost" ? "posting.notReopened" : undefined
 }
 
+/** Текст відмови — платформний, а не застосунку: речення може стати замість нього. */
+const isPlatformText = (
+  said: ReturnType<typeof consequenceText>,
+  options: ReturnType<typeof useTextOptions>
+): boolean =>
+  resolveText(said.key, options, said.params) ===
+  resolveText(said.key, { locale: options.locale })
+
 /**
  * What is missing, then where: every dimension of the shortage, the register
  * and the resource by their titles, in one sentence. The refusal carries no
@@ -200,10 +210,51 @@ export function useShortage(
   return {
     detail,
     // Доля `unknown` чи `applied` важливіша за нестачу: її текст лишається.
+    // Причина словами застосунку теж лишається: вона каже, що робити.
     alone:
+      applicationReason(error, options) === undefined &&
       said.key === "outcome.rejected" &&
-      resolveText(said.key, options, said.params) ===
-        resolveText(said.key, { locale: options.locale }),
+      isPlatformText(said, options),
+  }
+}
+
+/**
+ * Which record stands in the way of the posting: the register and the fields of
+ * its key by their titles, without values and without the document that holds the
+ * key — the user may have no right to see it. `undefined` — another refusal, or
+ * a register this client does not know.
+ */
+export function useRecordKeyTaken(
+  error: FormState["error"]
+): { detail: ReactElement; alone: boolean } | undefined {
+  const { message, title } = useTexts()
+  const options = useTextOptions()
+  const { recordKeyByName } = useCatalogIndex()
+  if (
+    error === undefined ||
+    !("reason" in error) ||
+    error.reason !== RECORD_KEY_TAKEN ||
+    !("object" in error) ||
+    error.object === undefined
+  )
+    return undefined
+  const { kind, name } = error.object
+  const key = recordKeyByName.get(`${kind}.${name}`)
+  if (key === undefined) return undefined
+  const path = `catalog.${kind}.${name}`
+  const said = consequenceText(error)
+  return {
+    detail: createElement(
+      "span",
+      { "data-record-key": `${kind}.${name}` },
+      message("posting.recordKeyTaken"),
+      `: ${key.fields
+        .map((f) => title(`${path}.${f.name}`, f.title, f.name))
+        .join(", ")} (${title(path, key.register.title, name)}). `,
+      message("posting.recordKeyTakenFix")
+    ),
+    // Доля `unknown` важливіша за причину: її текст лишається.
+    alone: said.key === "outcome.constraint" && isPlatformText(said, options),
   }
 }
 

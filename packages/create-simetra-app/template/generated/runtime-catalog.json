@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "d9171fefc75b0b3b152a7586618b71e0816396253b125ac551ae84fed7a45603",
+  "snapshotHash": "d27e50b36e6dafffdbcded8e477fad0942f43b81b63f02ea341999690e315b25",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -1026,7 +1026,12 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "opening",
-          "column": "quantity_opening"
+          "column": "quantity_opening",
+          "time": {
+            "opening": "quantity_opening",
+            "receipt": "quantity_receipt",
+            "expense": "quantity_expense"
+          }
         },
         {
           "id": "8506bb7a-d01e-4bab-9bd3-669946f04b21",
@@ -1038,7 +1043,10 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "receipt",
-          "column": "quantity_receipt"
+          "column": "quantity_receipt",
+          "time": {
+            "turnover": "quantity_receipt"
+          }
         },
         {
           "id": "439f3f91-d7ae-444c-b86a-cd984469751c",
@@ -1050,7 +1058,10 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "expense",
-          "column": "quantity_expense"
+          "column": "quantity_expense",
+          "time": {
+            "turnover": "quantity_expense"
+          }
         },
         {
           "id": "1150b214-c419-4608-a8b5-05148f6320f5",
@@ -1062,7 +1073,12 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "closing",
-          "column": "quantity_closing"
+          "column": "quantity_closing",
+          "time": {
+            "opening": "quantity_opening",
+            "receipt": "quantity_receipt",
+            "expense": "quantity_expense"
+          }
         }
       ],
       "variants": [
@@ -1142,7 +1158,7 @@
           "format": []
         }
       ],
-      "readHash": "134e838621a5b7624ca8248a8a381863baacdeff0f345f27dea765e821bdbd0a"
+      "readHash": "09ed9b8999a3d66d53c4ee168cee779c2512c4224dc3c897d6288782628b8937"
     },
     {
       "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
@@ -1204,7 +1220,10 @@
           "source": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
           "resource": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
           "value": "turnover",
-          "column": "quantity"
+          "column": "quantity",
+          "time": {
+            "turnover": "quantity"
+          }
         }
       ],
       "variants": [
@@ -1284,9 +1303,46 @@
             "total": "bottom"
           },
           "format": []
+        },
+        {
+          "id": "9df1d9b9-cce4-4f44-b17d-774fd1d6205e",
+          "name": "byBuyer",
+          "title": {
+            "uk": "За клієнтами",
+            "en": "By client"
+          },
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
         }
       ],
-      "readHash": "b9e3694d366c16bbcedd06cd01b25ea6d128c006cf939b5e2e751f71cdea382f"
+      "readHash": "bccdc10aa1ad7353a74777720e4d30af93edbb414efe88f78a97f872797b9020"
     }
   ],
   "objects": [
