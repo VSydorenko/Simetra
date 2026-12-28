@@ -36,3 +36,39 @@ pnpm exec simetra init --check --agents claude,codex
 - After `pnpm up @simetrajs/designer` the links show the new skill content by
   themselves. A new skill or a moved binary is reported by `init --check`;
   run `init` again.
+
+## Metadata check in CI
+
+A pre-commit hook can be missing on a machine, so CI repeats the check, against
+the main branch:
+
+```sh
+simetra compile --all --base origin/main
+```
+
+- The base is the common ancestor of the named commit and `HEAD` (one of them when
+  branches were merged crosswise), so a branch does not answer for later changes
+  of `main`. A forbidden change is refused however many commits ago it was made.
+- Run it on every pull request, and on every push to the main branch with the
+  commit before the push: that is the only check of a direct push and of two
+  branches merged one after another.
+- CI needs the history: a shallow clone, an unknown commit or an empty value is
+  `compile.base-unavailable` with exit code 2, never a silent pass.
+- A metadata directory that is not in the base commit counts as new, with a
+  warning. Move the directory in a commit of its own, without other changes.
+
+GitHub Actions, on `pull_request` and on `push` to the main branch, with
+`"metadata:check": "simetra compile --all"` in `package.json`:
+
+```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0 # the common ancestor needs the history
+# … install Node, pnpm and the dependencies …
+- run: pnpm metadata:check --base "$BASE"
+  env:
+    BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+```
+
+For the first push of a branch `github.event.before` is all zeros: there is no base
+yet, so run the check without `--base` then.

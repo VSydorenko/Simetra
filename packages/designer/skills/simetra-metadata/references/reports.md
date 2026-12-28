@@ -89,8 +89,8 @@ SQL, view or totals in application code for it.
 A saved variant of a person names fields and measures by `id`, so the content
 under an `id` never changes: another number would show under the old title.
 `simetra compile` compares the file with the last commit and refuses with
-`report.content-changed`. Compile before you commit: after that nothing
-compares the change.
+`report.content-changed`. A change that is already committed is seen only with
+`simetra compile --base origin/main`, so CI runs that.
 
 - Fixed: `object` of a source; every value in `from` of a field; `source`,
   `resource` and `value` of an aggregate; the formula of a computed measure.
