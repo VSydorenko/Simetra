@@ -252,6 +252,11 @@ export interface CallSpec {
   request?: CallRequest
   /** Лічильники результату; кидок чи недійсне значення відкидають їх, виклик не змінюється. */
   countsOf?: (value: unknown) => Counts | undefined
+  /**
+   * Про що виклик, коли він удався: об'єкт і стала причина виклику. Відмова
+   * називає свої `object` і `reason`, вони головніші.
+   */
+  subjectOf?: () => { object?: MetadataRef; reason?: string } | undefined
   /** Id об'єкта каталогу за посиланням помилки: подія несе id, не ім'я. */
   objectIdOf?: (ref: MetadataRef) => string | undefined
 }
@@ -826,6 +831,11 @@ function completionOf(
   const optional = (fields: () => Partial<DiagnosticEvent>): void =>
     addOptional(event, fields)
   if (state !== "none") optional(() => ({ attempt }))
+  optional(() => {
+    const ref = spec.subjectOf?.()?.object
+    return ref === undefined ? {} : { object: spec.objectIdOf?.(ref) }
+  })
+  if (end.ok) optional(() => ({ reason: spec.subjectOf?.()?.reason }))
   if (failure !== undefined) {
     optional(() => ({ code: failure.error.code }))
     optional(() => ({ reason: failure.error.reason }))

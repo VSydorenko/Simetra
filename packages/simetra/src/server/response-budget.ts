@@ -476,10 +476,11 @@ export type WireRunResult =
 const SECTIONS = "tabularSections"
 
 /**
- * Whether a report fits the response budget: whole or refused, because a cut
- * result would be read as full totals.
+ * Whether a value fits the response budget whole. For a value that is never
+ * cut: part of a report would be read as full totals, and part of the changes
+ * of `filling` would leave a price without its amount.
  */
-export const reportFits = (value: unknown, serverHash: string): boolean =>
+export const fitsWhole = (value: unknown, serverHash: string): boolean =>
   responseBytes(value, serverHash) <= RESPONSE_BUDGET_BYTES
 
 /**
