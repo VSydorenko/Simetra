@@ -8,6 +8,7 @@ import {
   catalogIndex,
   reportName,
   type CatalogEntry,
+  type CatalogEntryRegister,
   type CatalogIndex,
   type ClientCatalog,
   type MetadataRef,
@@ -37,6 +38,37 @@ export interface ReportDescriptor {
   readonly ref: string
   /** The report UUID. */
   readonly id: string
+}
+
+/** A register of the catalog as {@link registerRoute} takes it. */
+export interface RegisterDescriptor {
+  /** Logical name `"<kind>.<name>"`. */
+  readonly ref: string
+  /** The register UUID. */
+  readonly id: string
+}
+
+const registers = new WeakMap<
+  RegisterDescriptor,
+  { entry: CatalogEntryRegister; catalog: CatalogIndex; timezone: string }
+>()
+
+/** The register behind a descriptor made by `simetraApp(...).register`. */
+export function registerOf(register: RegisterDescriptor): {
+  entry: CatalogEntryRegister
+  catalog: CatalogIndex
+  timezone: string
+} {
+  const found = registers.get(register)
+  if (found === undefined) {
+    throw new TypeError(
+      "registerRoute: this is not a descriptor of a register. " +
+        "A route takes the descriptor made by the application over its client catalog. " +
+        'Pass app.register({ kind: "AccumulationRegister", name: "Stock" }). ' +
+        "(shell.register-descriptor)"
+    )
+  }
+  return found
 }
 
 // Запис каталогу не входить у публічну форму дескриптора `{ ref, id }`
@@ -138,6 +170,11 @@ export interface SimetraApp {
   object(ref: MetadataRef): EntityDescriptor
   /** The descriptor of a report by its name; a `TypeError` outside the catalog. */
   report(name: string): ReportDescriptor
+  /**
+   * The descriptor of a register; a `TypeError` for one outside the client
+   * catalog, such as an information register that documents write.
+   */
+  register(ref: MetadataRef): RegisterDescriptor
   /** Creates the data runtime of a session over this app's catalog. */
   createRuntime(options: Omit<DataRuntimeOptions, "catalog">): DataRuntime
   /**
@@ -202,6 +239,23 @@ export function simetraApp(
         )
       }
       return { ref: reportName(report), id: report.id }
+    },
+    register(ref) {
+      const name = `${ref.kind}.${ref.name}`
+      const entry = index.registerByRef.get(name)
+      if (entry === undefined) {
+        throw new TypeError(
+          `simetraApp: the client catalog has no register "${name}". ` +
+            "register() takes a register whose records or movements the client reads: an accumulation register, or an information register that no document writes. " +
+            "Name an existing register, or declare this one and regenerate the client catalog. " +
+            "(shell.register-unknown)"
+        )
+      }
+      const descriptor: RegisterDescriptor = { ref: name, id: entry.id }
+      registers.set(descriptor, {
+        ...{ entry, catalog: index, timezone: catalog.timezone },
+      })
+      return descriptor
     },
     createRuntime: (options) => createDataRuntime({ ...options, catalog }),
     Provider: (props) =>

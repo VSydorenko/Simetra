@@ -560,3 +560,30 @@ describe("the right to use a report", () => {
     expect((await ask(readRow(S, USE)))[1]).toEqual(server)
   })
 })
+
+describe("the right to read a register", () => {
+  const server = { answer: "unknown", cause: "server" }
+  const loaded = async (...rows: Parameters<typeof rightsOf>) => {
+    const h = harness()
+    grant(h.fake, rightsOf(...rows))
+    const before = h.core.can("read", STOCK, { scope: S })
+    h.core.requestRights()
+    await settle()
+    return { core: h.core, before }
+  }
+
+  it("waits for the snapshot, then follows its rows in the asked scope", async () => {
+    const { core, before } = await loaded(stockRow())
+    expect(before).toMatchObject({ answer: "unknown", cause: "snapshot" })
+    expect(core.can("read", STOCK, { scope: S })).toEqual(server)
+    expect(core.can("read", STOCK, { scope: T })).toEqual({ answer: false })
+    expect(core.can("read", STOCK)).toEqual(server)
+  })
+
+  // Запис регістра знімок не судить (#1128): відмову дає база.
+  it("another action is the server's decision, without a row too", async () => {
+    const { core } = await loaded()
+    expect(core.can("read", STOCK, { scope: S })).toEqual({ answer: false })
+    expect(core.can("write", STOCK, { scope: S })).toEqual(server)
+  })
+})

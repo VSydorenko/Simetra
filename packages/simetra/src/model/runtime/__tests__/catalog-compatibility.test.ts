@@ -1071,6 +1071,7 @@ const REGISTER_CHANGES: {
   scopeKind: { scopeKind: OTHER_ID },
   readHash: { readHash: "1".repeat(64) },
   signal: { signal: false },
+  publicRead: { publicRead: "anon" },
   rights: { rights: catalogRights() },
   operations: {
     operations: {

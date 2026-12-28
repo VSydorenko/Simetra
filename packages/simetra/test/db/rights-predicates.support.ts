@@ -65,6 +65,7 @@ const HOURS_REGION_READER_ID = uuid(9713)
 const SHARED_STOCK_READER_ID = uuid(9714)
 const STOCKTAKE_ID = uuid(9730)
 const SHARED_STOCK_ID = uuid(9731)
+const OPEN_RATES_ID = uuid(9741)
 
 const HOURS_REF = { kind: "AccumulationRegister", name: "TaskHours" }
 const SHARED_STOCK_REF = { kind: "AccumulationRegister", name: "SharedStock" }
@@ -126,13 +127,30 @@ const subordinateLayer = (): Layer =>
  * Регістри каналу поверх `TaskHours` домену: нескоуплений `SharedStock` з
  * реєстратором `Stocktake` і глобальною роллю читання, роль читання
  * `TaskHours` лише з обсягом виміру та `RegionNotes` — незалежний регістр
- * відомостей, право на який теж лише за виміром. Без каналу —
- * `subordinateLayer`.
+ * відомостей, право на який теж лише за виміром. `OpenRates` — скоуплений
+ * регістр із `publicRead` без жодної ролі. Без каналу — `subordinateLayer`.
  */
 function registerLayer(): Layer {
   return {
     ...writableRegister(),
     ...subordinateLayer(),
+    "information-registers/OpenRates/OpenRates.meta.json": {
+      id: OPEN_RATES_ID,
+      kind: "InformationRegister",
+      name: "OpenRates",
+      physicalName: "open_rates",
+      kindLabel: "open_rates",
+      scope: "org",
+      publicRead: "authenticated",
+      resources: [
+        {
+          id: uuid(9742),
+          name: "rate",
+          physicalName: "rate",
+          type: "Integer",
+        },
+      ],
+    },
     "documents/Stocktake/Stocktake.meta.json": {
       id: STOCKTAKE_ID,
       ...STOCKTAKE_REF,
@@ -557,6 +575,12 @@ const NAMED_REGISTER: [
   ["t2", "RegionNotes", "A", true],
   ["t2", "RegionNotes", "B", false],
   ["m1", "RegionNotes", "A", false],
+  // `publicRead`: без рядка `read` і без членства, у будь-якому скоупі.
+  ["u9", "OpenRates", "B", true],
+  ["m1", "OpenRates", "C", true],
+  // Недійсний користувач — як гість: `authenticated` йому не відкрито.
+  ["i1", "OpenRates", "A", false],
+  [null, "OpenRates", "A", false],
 ]
 
 export function defineRightsPredicateCases(): void {
@@ -799,6 +823,7 @@ export function defineRightsPredicateCases(): void {
         )
         expect([...names].sort()).toEqual([
           "MemberRegion",
+          "OpenRates",
           "RegionNotes",
           "SharedStock",
           "TaskHours",
@@ -815,6 +840,12 @@ export function defineRightsPredicateCases(): void {
         const scopes = readRowsOf("m1", kindLabel).map((r) => r.scope)
         expect(scopes).toContain(key("C"))
         expect(scopesOf("m1")).toEqual([key("A")])
+      })
+
+      it("no one has a read row on OpenRates: only publicRead opens it", () => {
+        const { kindLabel, publicRead } = registerOf("OpenRates")
+        expect(publicRead).toBe("authenticated")
+        expect(USERS.flatMap((user) => readRowsOf(user, kindLabel))).toEqual([])
       })
 
       it("t1 is a member of A and B and reads TaskHours in A only", () => {

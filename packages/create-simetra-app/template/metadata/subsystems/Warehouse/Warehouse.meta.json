@@ -32,6 +32,13 @@
     {
       "type": "object",
       "object": {
+        "kind": "AccumulationRegister",
+        "name": "Stock"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
         "kind": "Report",
         "name": "Stock"
       }
