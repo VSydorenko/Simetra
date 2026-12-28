@@ -140,7 +140,7 @@ person changes an attribute you name. It writes nothing.
 ```ts
 import { defineObjectModule, multiplyDecimals, sumDecimals } from "simetra/model"
 import type { Documents } from "./generated/entities"
-import { priceOf } from "./price-of.ts" // reads the price at a moment, below
+import { idOf, pricesOf } from "./prices-of.ts" // reads prices at a moment, below
 
 const amountOf = (quantity: unknown, price: string | null) =>
   price === null || quantity == null
@@ -151,32 +151,43 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   async filling({ ctx, cause, draft }) {
     const lines = draft.tabularSections?.lines ?? []
     if (cause.type === "new" || lines.length === 0) return {}
-    const changeOf = (attribute: string, rowId?: string) =>
-      cause.changed.find(
-        (one) =>
-          one.attribute === attribute &&
-          (one.section === undefined || one.rowId === rowId)
-      )
-    const { date } = draft.values ?? {}
-    const filled = []
-    for (const { ref, product, quantity, price } of lines) {
-      const was = { product: changeOf("product", ref!), date: changeOf("date") }
-      // A change without `previous` says nothing about the old price
-      const unknown = [was.product, was.date].some(
-        (change) => change !== undefined && change.previous === undefined
-      )
-      const given = unknown
-        ? null
-        : await priceOf(
-            ctx,
-            was.product === undefined ? product : was.product.previous,
-            was.date === undefined ? date : was.date.previous
-          )
-      // The price this hook gave itself follows the change, a typed one stays.
-      const own = price == null || (given !== null && Number(price) === Number(given))
-      const next = own ? await priceOf(ctx, product, date) : String(price)
-      filled.push({ ref, price: next, amount: amountOf(quantity, next) })
-    }
+    const { changed } = cause
+    const products = lines.map(({ product }) => product)
+    const now = await pricesOf(ctx, products, draft.values?.date)
+    const dated = changed.find(
+      (one) => one.section === undefined && one.attribute === "date"
+    )
+    const before =
+      dated?.previous === undefined
+        ? new Map<string, string>()
+        : await pricesOf(ctx, products, dated.previous)
+    const filled = lines.map(({ ref, product, quantity, price }) => {
+      const placeOf = (attribute: string) =>
+        changed.findIndex(
+          (one) =>
+            one.section !== undefined &&
+            one.rowId === ref &&
+            one.attribute === attribute
+        )
+      const chosen = placeOf("product")
+      // `changed` is in order: a price typed after the product is the person's
+      const another =
+        chosen !== -1 &&
+        idOf(changed[chosen]!.previous) !== idOf(product) &&
+        placeOf("price") < chosen
+      const old = before.get(idOf(product))
+      // The price of the old date follows the date, an agreed one stays
+      const own =
+        dated !== undefined &&
+        (price == null ? old === undefined : Number(price) === Number(old))
+      const next =
+        another || own
+          ? (now.get(idOf(product)) ?? null)
+          : price == null
+            ? null
+            : String(price)
+      return { ref, price: next, amount: amountOf(quantity, next) }
+    })
     return {
       values: {
         amount: sumDecimals(filled.flatMap(({ amount }) => amount ?? [])) ?? null,
@@ -187,6 +198,9 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
 })
 ```
 
+- The rule of the price in the example: another product takes its own price, also over a
+  price typed before the choice; a new date changes only a price equal to the price of the
+  old date.
 - `cause` is `{ type: "new" }` or `{ type: "change", changed }`. `changed` lists
   every value changed since the last answer, in the order of the last change, with the key of
   the line (`rowId`).
@@ -195,8 +209,6 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   without it. Absent means unknown or a new line: then keep a price that is not
   empty. If the price in the source changed since, the hook takes its own old price for a
   typed one and leaves it.
-- In the example an empty price counts as not given: a price the person erased comes
-  back with the next answer. To keep it empty, fill only the lines named in `changed`.
 - `draft` is the whole record: for `new` the defaults under what the caller
   gave, for `change` the values of the form over the stored row. An erased value
   is `null`, also on a required attribute. `date` may be a day, a moment or absent.
@@ -237,42 +249,88 @@ synchronous and works in `filling` and `beforeWrite`:
 A value that is no date is an error of the hook (`command.internal`).
 
 ```ts
-// price-of.ts
+// prices-of.ts
 import type { HookContext } from "simetra/model"
 
-export async function priceOf(
+const BATCH = 200 // the most values one `in` takes
+
+/** Keys compare without letter case: a caller may send them in capitals. */
+export const idOf = (value: unknown) => String(value).toLowerCase()
+
+/** The prices of the products at the date, by product; no price, no entry. */
+export async function pricesOf(
   ctx: Pick<HookContext, "read" | "at">,
-  product: unknown,
+  products: readonly unknown[],
   date: unknown
-): Promise<string | null> {
-  if (product == null) return null
-  const { rows } = await ctx.read({
-    register: { kind: "InformationRegister", name: "Prices" },
-    source: {
-      virtualTable: "sliceLast",
-      at: ctx.at(date as string | null | undefined),
-    },
-    where: { attribute: "product", op: "eq", value: product as string },
-    limit: 1,
-  })
-  return (rows[0]?.price as string | undefined) ?? null
+): Promise<Map<string, string>> {
+  const prices = new Map<string, string>()
+  const at = ctx.at(date as string | null | undefined)
+  const ids = [...new Set(products.flatMap((id) => (id == null ? [] : [idOf(id)])))]
+  for (let from = 0; from < ids.length; from += BATCH) {
+    const { rows } = await ctx.read({
+      register: { kind: "InformationRegister", name: "Prices" },
+      source: { virtualTable: "sliceLast", at },
+      where: { attribute: "product", op: "in", value: ids.slice(from, from + BATCH) },
+      limit: BATCH,
+    })
+    for (const { product, price } of rows)
+      if (price != null) prices.set(idOf(product), String(price))
+  }
+  return prices
 }
 ```
 
-In `beforeWrite` of an `update` the date may be absent, and `ctx.at()` would then give
-today's price to an old document. Read the stored date first:
+Never read a price in a loop over the lines: a section holds thousands of them, and the call
+has a time budget. With one more dimension (a price type) fix it in `where`, so that a
+product has one row.
+
+In `beforeWrite` set a price only when the operation names none **and** the line is new or
+its product is another one. A cell left out of an `update` keeps its stored value: a hook
+that prices every line without `price` would wipe an agreed price when only the quantity
+changes. The date may be absent on an `update` too, and `ctx.at()` would then give today's
+price to an old document: take the stored date.
 
 ```ts
-async function dateOf(ctx: HookContext, draft: { values?: { date?: string } }) {
-  if (draft.values?.date !== undefined || ctx.isNew) return draft.values?.date
-  const { rows } = await ctx.read({ object: ctx.object, id: ctx.id })
-  return rows[0]?.date as string
+import type { Draft, HookContext } from "simetra/model"
+import type { Documents } from "./generated/entities"
+import { idOf, pricesOf } from "./prices-of.ts"
+
+type Line = Partial<Documents.GoodsIssue["tabularSections"]["lines"][number]>
+
+async function pricedDraft(
+  ctx: HookContext,
+  draft: Draft<Documents.GoodsIssue>
+): Promise<Draft<Documents.GoodsIssue>> {
+  const lines: readonly Line[] | undefined = draft.tabularSections?.lines
+  if (lines === undefined || lines.every((line) => "price" in line)) return draft
+  const stored = ctx.isNew
+    ? undefined
+    : (await ctx.read({ object: ctx.object, id: ctx.id, tabularSections: ["lines"] }))
+        .rows[0]
+  const sections = stored?.tabularSections as { lines: Line[] } | undefined
+  const kept = new Map(
+    sections?.lines.map((line) => [idOf(line.ref), idOf(line.product)])
+  )
+  const asks = (line: Line) =>
+    !("price" in line) &&
+    (!kept.has(idOf(line.ref)) ||
+      ("product" in line && idOf(line.product) !== kept.get(idOf(line.ref))))
+  const prices = await pricesOf(
+    ctx,
+    lines.filter(asks).map(({ product }) => product),
+    draft.values?.date ?? stored?.date
+  )
+  const priced = lines.map((line) =>
+    asks(line) ? { ...line, price: prices.get(idOf(line.product)) ?? null } : line
+  )
+  // Count the amounts here as well, from the sent cells over the stored ones
+  return {
+    ...draft,
+    tabularSections: { ...draft.tabularSections, lines: priced },
+  } as Draft<Documents.GoodsIssue>
 }
 ```
 
-- Do not recount the prices on every write: price only a line that names no price. After
-  the save the date has a full moment, and a price recounted at it may differ from the one
-  the person saw.
 - For another day the form asks at the last instant, and the saved document stands earlier in
   that day. When a price changes within the day, the two may differ.
 
