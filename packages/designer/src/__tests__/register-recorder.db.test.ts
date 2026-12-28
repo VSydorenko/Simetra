@@ -453,26 +453,41 @@ describe("a subordinate register under the rights of the reader", () => {
     )
     return id
   }
-  const tariff = async (region: string, amount: number) => {
+  const channelIn = (scope: string) =>
+    channelTopic({
+      kind: "changes",
+      scopeKindId: ORG_KIND_ID,
+      scope,
+      object: env.catalog.registers!.find((r) => r.name === REGION_PRICES.name)!
+        .id,
+    })
+  const tariff = async (
+    region: string,
+    amount: number,
+    by = { user: writer, org: env.users.org! }
+  ) => {
     const id = randomUUID()
-    await commands.run(sessionOf(writer), [
+    await commands.run(sessionOf(by.user), [
       {
         action: "create",
         object: document(TARIFF),
         id,
-        values: { org: env.users.org, date: MOMENT, region, amount },
+        values: { org: by.org, date: MOMENT, region, amount },
       },
       { action: "post", object: document(TARIFF), id },
     ] as Operation[])
     return id
   }
   /** Значення рухів і зрізу, які дістає користувач. */
-  const read = (user: string) =>
+  const read = (user: string, scope?: string) =>
     Promise.all(
       SOURCES.map(async (source) => {
         const { rows } = (await commands.read(sessionOf(user), {
           register: REGION_PRICES,
           source,
+          ...(scope === undefined
+            ? {}
+            : { where: { attribute: "org", op: "eq", value: scope } }),
           limit: 10,
         } as never)) as unknown as { rows: { amount: number }[] }
         return rows.map((r) => r.amount).sort()
@@ -526,23 +541,62 @@ describe("a subordinate register under the rights of the reader", () => {
     expect(await read(user)).toEqual([[], []])
   })
 
-  it("the channel is open to a reader of the scope only; posting and its undo signal it", async () => {
+  // Оракул каналу проти RLS: рядки рухів і підписка — та сама відповідь.
+  // Мутація: оракул без умови права чи без скоупу.
+  it("the channel of a scope is open exactly to those who see its movements", async () => {
     const org = env.users.org!
-    const channel = channelTopic({
-      kind: "changes",
-      scopeKindId: ORG_KIND_ID,
-      scope: org,
-      object: env.catalog.registers!.find((r) => r.name === REGION_PRICES.name)!
-        .id,
-    })
-    const allowed = async (user: string) =>
-      (await commands.authorizeChannels(sessionOf(user), [channel])).channels
-    const foreign = await seedRuntimeActor(env.owner, [REGION_WRITER])
+    const other = await seedRuntimeActor(env.owner, [REGION_WRITER])
     const bare = await seedMember(env.owner, [org], [])
-    expect(await allowed(writer)).toEqual([channel])
-    expect(await allowed(foreign.user)).toEqual([])
-    expect(await allowed(bare.user)).toEqual([])
+    const revoked = await seedMember(env.owner, [org], [REGION_WRITER])
+    const answer = async (user: string, scope: string) => {
+      const [movements] = await read(user, scope)
+      const { channels } = await commands.authorizeChannels(sessionOf(user), [
+        channelIn(scope),
+      ])
+      return { sees: movements!.length > 0, subscribes: channels.length > 0 }
+    }
+    const open = { sees: true, subscribes: true }
+    const closed = { sees: false, subscribes: false }
+    expect(await answer(revoked.user, org)).toEqual(open)
+    await seedUnderMaintenance(env.owner, async () => {
+      await env.owner.query(
+        "DELETE FROM public.org_role_assignments WHERE subject = $1",
+        [revoked.members[0]]
+      )
+    })
+    // Рух у чужому скоупі: «не бачить» там — не порожня таблиця
+    await tariff(await region(other.org), 7, other)
+    const actors = {
+      reader: writer,
+      "reader by dimension": narrow.user,
+      "member without a right": bare.user,
+      "right taken away": revoked.user,
+      "reader of the other scope": other.user,
+    }
+    const own: Record<string, object> = {}
+    const foreign: Record<string, object> = {}
+    for (const [name, user] of Object.entries(actors)) {
+      own[name] = await answer(user, org)
+      foreign[name] = await answer(user, other.org)
+    }
+    expect(own).toEqual({
+      reader: open,
+      "reader by dimension": open,
+      "member without a right": closed,
+      "right taken away": closed,
+      "reader of the other scope": closed,
+    })
+    expect(foreign).toEqual({
+      reader: closed,
+      "reader by dimension": closed,
+      "member without a right": closed,
+      "right taken away": closed,
+      "reader of the other scope": open,
+    })
+  })
 
+  it("posting and its undo signal the channel", async () => {
+    const channel = channelIn(env.users.org!)
     const sent = async () =>
       (
         await env.owner.query<{ n: number }>(
