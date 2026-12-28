@@ -127,7 +127,7 @@ test("the keyboard alone: a record, an unsaved edit, a document by its short num
     await page.keyboard.press("Enter")
     await question.getByRole("button", { name: "Leave" }).press("Enter")
     await expect(page).toHaveURL(new RegExp(`/products\\?q=.*${tag}`))
-    await expect(page.locator("main [data-key]")).toHaveCount(1)
+    await expect(page.locator("main [data-region=list] [data-row-key]")).toHaveCount(1)
 
     await ask(page, "create: contract")
     await expect(lines(page, "commands")).toHaveCount(1)
