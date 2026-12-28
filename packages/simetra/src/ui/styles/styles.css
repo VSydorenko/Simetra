@@ -5365,7 +5365,7 @@
     /* Назва й хрестик — рядком, умова й значення — під ними */
     .simetra-lines__line {
       /* Умова «не більше за» мусить читатись цілою */
-      grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+      grid-template-columns: auto minmax(0, 5fr) minmax(0, 4fr) auto;
       padding-block: calc(var(--spacing) * 1.5);
     }
 
