@@ -212,7 +212,9 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
 - `draft` is the whole record: for `new` the defaults under what the caller
   gave, for `change` the values of the form over the stored row. An erased value
   is `null`, also on a required attribute. `date` may be a day, a moment or absent.
-- Return only what changes. An absent key leaves the value, `null` erases it. A
+- Return only what changes. An absent key leaves the value, `null` erases it.
+  `undefined` is refused (`command.internal`, `filling-result`): it would silently keep the
+  price of the previous product. `Map.get` and `?.` need `?? null`. A
   returned section is its whole array: a line you leave out is removed, a line
   may leave out cells and keep its `ref`; a line without `ref` is new and the
   server gives it a key. The scope attribute, `numberPrefix`, a key of another
