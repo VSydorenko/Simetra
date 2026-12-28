@@ -56,8 +56,8 @@ on the records, and the refusal carries their count and the query that shows the
   of the project. Register with a recorder: unpost its documents, plan and apply,
   post them again. Independent register: as the owner of the database, leave one
   record per key in each new period with `period` at its start, then plan again.
-  For the time zone alone, first apply `"Second"`, move the records, then apply the
-  zone with the former periodicity.
+  For another time zone, also together with the periodicity, first apply
+  `"Second"`, move the records, then apply the zone and the periodicity you need.
 - `plan.register-key-duplicates`: the change takes the period or a dimension out of
   the key, and records would repeat. Leave one record per key, or keep the field.
 - `plan.not-null-violation` on a register that becomes periodic: its records have
