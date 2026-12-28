@@ -236,6 +236,13 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    * `startsWith` читає за нею індекс. До клієнта не переходить.
    */
   search: z.string().optional(),
+  /**
+   * A SQL handler assigns a column of the attribute before the row is stored, so
+   * the server does not refuse an empty value of it on `create` and `update`:
+   * the value the handler gives is known only to the database. Only in the
+   * runtime catalog.
+   */
+  filledByHandler: z.literal(true).optional(),
 })
 
 export const runtimeConstraintSchema = z
@@ -799,6 +806,12 @@ const LOCKED_OPERATIONS = [
   "unpublish",
 ] as const satisfies readonly (keyof z.infer<typeof runtimeOperationsSchema>)[]
 
+/**
+ * The operations the lock kernel may accept: those that change a row, and
+ * `post`, whose check before the kernel needs the locked row.
+ */
+export const LOCK_ACTIONS = [...LOCKED_OPERATIONS, "post"] as const
+
 const operationFactSchema = z.strictObject({
   /** The action the rights context of the operation names. */
   right: z.enum(STANDARD_ACTIONS),
@@ -1037,6 +1050,13 @@ export const runtimeObjectSchema = catalogEntrySchema
      * the object has one of them.
      */
     lock: qualifiedNameSchema.optional(),
+    /**
+     * The operations `lock` accepts as `p_action`, in the order of
+     * `LOCK_ACTIONS`. Outside `operations`, as `lock`: a new branch of the lock
+     * changes no command, yet a host that asks for it needs a database that has
+     * it, so both catalogs must carry equal lists.
+     */
+    lockActions: z.array(z.enum(LOCK_ACTIONS)).optional(),
     constraints: z.array(runtimeConstraintSchema),
   })
   .superRefine((object, ctx) => {

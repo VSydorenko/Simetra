@@ -243,6 +243,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   operations: "equal",
   admit: "equal",
   lock: "equal",
+  // База без гілки замка відмовила б операції, яку новий хост починає з нього.
+  lockActions: "equal",
   attributes: "attributes",
   tabularSections: "tabularSections",
   constraints: "constraints",
@@ -335,6 +337,8 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   pgType: "equal",
   castType: "equal",
   search: "equal",
+  // Хибний факт лише міняє, хто першим назве порожнє: сторож — ядро й CHECK.
+  filledByHandler: "notJudged",
 } as const satisfies Record<keyof RuntimeAttribute, NestedFieldRule>
 
 type VirtualTable = RuntimeRegister["virtualTables"][number]

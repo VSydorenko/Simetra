@@ -119,4 +119,11 @@ describe("clientCatalogSchema is closed", () => {
     ]
     expect(expected.filter((path) => !found.keys.has(path))).toEqual([])
   })
+
+  it("has no fact that only the host judges by", () => {
+    const names = [...found.keys].map((path) => path.split(".").at(-1))
+    expect(names).toContain("requiredOnPost")
+    expect(names).not.toContain("filledByHandler")
+    expect(names).not.toContain("lockActions")
+  })
 })
