@@ -633,7 +633,7 @@ describe("references of the interface kinds to objects", () => {
     ])
   })
 
-  it("takes a related list over a catalog or a document only", async () => {
+  it("takes a related list over a catalog, a document or a register only", async () => {
     const targets = [
       {
         kind: "Catalog",
@@ -712,9 +712,9 @@ describe("references of the interface kinds to objects", () => {
       [PARTY]: party(presentation),
       ...Object.fromEntries(targets.map((t) => [t.file, t.data])),
     })
-    // Елементи 0 і 1 — довідник і документ: їх приймають.
+    // Елементи 0–2 — довідник, документ і регістр: їх приймають.
     expect(errors).toEqual(
-      [2, 3, 4].map(
+      [3, 4].map(
         (i) =>
           `interface.target-kind ${PARTY} /presentation/form/elements/${i}/object`
       )

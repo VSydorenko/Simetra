@@ -5,6 +5,7 @@ import {
   reportCellAttribute,
   reportGroupKey,
   reportStandardFieldOf,
+  standardElementId,
   type CommandError,
   type FieldDescriptor,
   type FilterCollator,
@@ -32,8 +33,8 @@ import type { ResolvedReport } from "./report"
  * (`compareRows` T0).
  */
 
-/** Видимі рядки цілі: назва за `id`; `null` — ціль назви не має. */
-type Names = ReadonlyMap<string, string | null>
+/** Видимі рядки цілі за `id`; назва `null` — ціль її не має. */
+type Names = ReadonlyMap<string, { presentation: string | null; date?: string }>
 interface Target {
   object: RuntimeObject
   names: Names
@@ -47,6 +48,18 @@ const mainAttributeOf = ({ presentation, attributes }: RuntimeObject) =>
   presentation === undefined
     ? undefined
     : attributes.find(({ name }) => name === presentation.attribute)!
+
+/** Дата об'єкта, що зветься номером: без неї назва документа неповна. */
+function dateAttributeOf(object: RuntimeObject): RuntimeAttribute | undefined {
+  const standard = (logicalName: string) => {
+    const id = standardElementId(object.id, { logicalName })
+    return object.attributes.find((attribute) => attribute.id === id)
+  }
+  const number = standard("number")
+  return number !== undefined && number === mainAttributeOf(object)
+    ? standard("date")
+    : undefined
+}
 
 /**
  * Назви посилань ключів: оператор на вид цілі, під RLS читача. Рядок, якого
@@ -69,9 +82,15 @@ async function targetsOf(
   for (const [name, wanted] of ids) {
     const object = catalog.objects.find((o) => targetName(o) === name)!
     const main = mainAttributeOf(object)
+    const date = dateAttributeOf(object)
+    // Через JSON: `::text` моменту залежав би від `DateStyle` сеансу.
+    const dated =
+      date === undefined
+        ? ""
+        : `, to_jsonb(t.${ident(date.column)}) #>> '{}' AS date`
     const found = await run(
       {
-        text: `SELECT t.${ident(object.key)}::text AS id, ${main === undefined ? "NULL" : `t.${ident(main.column)}`}::text AS name FROM ${tableOf(object)} t WHERE t.${ident(object.key)} = ANY ($1::uuid[])`,
+        text: `SELECT t.${ident(object.key)}::text AS id, ${main === undefined ? "NULL" : `t.${ident(main.column)}`}::text AS name${dated} FROM ${tableOf(object)} t WHERE t.${ident(object.key)} = ANY ($1::uuid[])`,
         params: [`{${[...wanted].join(",")}}`],
       },
       object
@@ -79,7 +98,13 @@ async function targetsOf(
     targets.set(name, {
       object,
       names: new Map(
-        found.map((row) => [row.id as string, row.name as string | null])
+        found.map((row) => [
+          row.id as string,
+          {
+            presentation: row.name as string | null,
+            ...(typeof row.date === "string" ? { date: row.date } : {}),
+          },
+        ])
       ),
     })
   }
@@ -89,10 +114,10 @@ async function targetsOf(
 function named(value: ReportKeyValue, targets: Targets): ReportKeyValue {
   if (value.type !== "ref" || value.ref === null) return value
   const { ref, id } = value
-  const presentation = targets.get(targetName(ref))!.names.get(id)
-  return presentation === undefined
+  const name = targets.get(targetName(ref))!.names.get(id)
+  return name === undefined
     ? { type: "hiddenRef", ref, id }
-    : { type: "ref", ref, id, presentation }
+    : { type: "ref", ref, id, ...name }
 }
 
 const describe = (attribute: RuntimeAttribute): FieldDescriptor => ({

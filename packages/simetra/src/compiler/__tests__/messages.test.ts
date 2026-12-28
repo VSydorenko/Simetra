@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  BATCH_MAX,
   COMMAND_SETTING,
   SCHEMA_RULES,
   SESSION_CLAIMS_SETTING,
@@ -632,6 +633,41 @@ describe("messages catalog", () => {
         uk: { message: ['"note"'], hint: ["немає: приберіть елемент"] },
       },
       {
+        code: "form.related-list-target",
+        params: {
+          kind: "Catalog",
+          object: "Product",
+          sourceKind: "InformationRegister",
+          source: "Prices",
+          attribute: "price",
+          attributes: "product",
+          register: "yes",
+        },
+        en: {
+          message: [
+            '"price" of InformationRegister "Prices"',
+            "not a dimension",
+          ],
+          hint: ["by one of its dimensions", "Name one of: product"],
+        },
+        uk: {
+          message: ['"price" InformationRegister "Prices"', "не вимір"],
+          hint: ["за одним його виміром", "Назвіть один з: product"],
+        },
+      },
+      {
+        code: "form.related-list-register-unread",
+        params: { kind: "InformationRegister", name: "Rates" },
+        en: {
+          message: ['InformationRegister "Rates"', "recorderTypes"],
+          hint: ["recorderTypes", "remove the element"],
+        },
+        uk: {
+          message: ['InformationRegister "Rates"', "recorderTypes"],
+          hint: ["recorderTypes", "приберіть елемент"],
+        },
+      },
+      {
         code: "form.slot-duplicate",
         params: { key: "side", first: "/a" },
         en: {
@@ -858,38 +894,34 @@ describe("messages catalog", () => {
           hint: ['"removed"', "приберіть пункт", "def"],
         },
       },
-      ...(["source", "recorder"] as const).map((reason) => ({
-        code: "interface.subsystem-register-unread" as const,
-        params: { kind: "InformationRegister", name: "Rates", reason },
+      {
+        code: "interface.subsystem-register-unread",
+        params: { kind: "InformationRegister", name: "Rates" },
         en: {
           message: [
             'InformationRegister "Rates"',
             "not in the client catalog",
-            reason === "source" ? "documents write" : "recorderTypes",
+            "recorderTypes",
           ],
           hint: [
             "only a register the client catalog carries",
             "the item",
-            reason === "source"
-              ? '"writeMode": "Independent"'
-              : "recorderTypes",
+            "recorderTypes",
           ],
         },
         uk: {
           message: [
             'InformationRegister "Rates"',
             "немає в каталозі клієнта",
-            reason === "source" ? "пишуть документи" : "recorderTypes",
+            "recorderTypes",
           ],
           hint: [
             "лише регістр, який є в каталозі клієнта",
             "пункт",
-            reason === "source"
-              ? '"writeMode": "Independent"'
-              : "recorderTypes",
+            "recorderTypes",
           ],
         },
-      })),
+      },
       {
         code: "interface.code-name-undeclared",
         params: { list: "pages", name: "stats", declared: "home" },
@@ -1271,6 +1303,16 @@ describe("messages catalog", () => {
         ])
           expect(hint, locale).toContain(part)
       }
+    })
+
+    // Ключ, розірваний між пакетами, лишився б без запису, якби другий пакет упав.
+    it("names the limit of a batch and keeps one key in one batch", () => {
+      const code = "plan.register-period-untruncated"
+      const [en, uk] = [hintOf(code, "en", SHOW), hintOf(code, "uk", SHOW)]
+      expect(en).toContain(`up to ${BATCH_MAX} operations`)
+      expect(en).toContain("on one key in one batch")
+      expect(uk).toContain(`до ${BATCH_MAX} операцій`)
+      expect(uk).toContain("над одним ключем лишайте в одному пакеті")
     })
 
     it("a period that is not cut is left to SQL alone", () => {

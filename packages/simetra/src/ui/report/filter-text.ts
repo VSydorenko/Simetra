@@ -12,6 +12,7 @@ import type {
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { ValueList } from "../fields/value-list"
+import { exceptOf } from "../list/list-address"
 import { useTexts } from "../messages"
 import { pairAsRef } from "./record-names"
 
@@ -46,6 +47,20 @@ export function FilterText(props: {
   const { fieldOf } = props
   const catalog = useCatalogIndex()
   const textOf = (node: Filter, inner: boolean): ReactNode => {
+    const other = exceptOf(node)
+    if (other !== undefined) {
+      const { title, attribute } = fieldOf(other.attribute)
+      return createElement(
+        Fragment,
+        null,
+        `${title}: ${message("filter.except")} `,
+        attribute === undefined
+          ? other.values.map(String).join(", ")
+          : createElement(ValueList, {
+              ...{ attribute, values: other.values, rowScope: null },
+            })
+      )
+    }
     if ("not" in node)
       return createElement(
         Fragment,
@@ -93,6 +108,7 @@ export function FilterText(props: {
             attribute: pair?.attribute ?? attribute,
             values: pair === undefined ? values : [pair.value],
             rowScope: null,
+            ofPair: pair !== undefined,
           })
     )
   }

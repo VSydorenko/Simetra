@@ -6,6 +6,7 @@ import {
   type MetadataRef,
   type RuntimeCatalog,
   type RuntimeObject,
+  type RuntimeRegister,
   CommandFailure,
 } from "simetra/model"
 import { beforeAll, describe, expect, it } from "vitest"
@@ -18,6 +19,10 @@ import {
   policyDomain,
   withSql,
 } from "../../compiler/__tests__/fixtures/rights"
+import {
+  catalogEntryRegister,
+  registerColumn,
+} from "../../model/runtime/__tests__/entries"
 import {
   logsDatabaseError,
   mapDatabaseError,
@@ -199,7 +204,7 @@ describe("mapDatabaseError", () => {
       ...catalog,
       agentGuards: [
         guard("audit", "mirror", { kind: "Catalog", name: "Mirror" }),
-        // Регістра, підлеглого реєстратору, у розділі `registers` немає
+        // Регістра в розділі `registers` тут немає
         guard("public", "facts", FACTS),
         guard("audit", "facts", TWIN),
       ],
@@ -377,7 +382,13 @@ describe("mapDatabaseError", () => {
   ])("command.conflict %s", (reason, hint, extra) => {
     expect(
       map({ code: "P0001", message: "command.conflict", detail: reason, hint })
-    ).toEqual({ code: "command.conflict", reason, ...extra })
+    ).toEqual({ code: "command.conflict", reason, object: ref, ...extra })
+  })
+
+  it("a conflict outside a phase names no object", () => {
+    expect(
+      onCommit({ code: "P0001", message: "command.conflict", detail: "exists" })
+    ).toEqual({ code: "command.conflict", reason: "exists" })
   })
 
   it.each([
@@ -849,24 +860,40 @@ describe("mapDatabaseError", () => {
       kind: "InformationRegister" as const,
       name: "DocRates",
     }
-    const key = {
-      register: { id: "00000000-0000-4000-8000-000000000301", ...rates },
-      fields: [{ name: "item" }, { name: "period" }],
-      table: { schema: "public", name: "doc_rates" },
-      constraint: "doc_rates_item_period_key",
-    }
-    // Документ фази — `sample`; регістр пишуть обидва дзеркала, не він
+    // Документ фази — `sample`; хто пише в регістр, відмова не питає
     const written: RuntimeCatalog = {
       ...catalog,
-      objects: [
-        object,
-        { ...mirror, recordKeys: [key] },
+      registers: [
         {
-          ...mirror,
-          id: "00000000-0000-4000-8000-000000000003",
-          name: "Third",
-          recordKeys: [key],
-        },
+          ...catalogEntryRegister(),
+          ...rates,
+          id: "00000000-0000-4000-8000-000000000301",
+          fields: [],
+          virtualTables: [],
+          movements: {
+            table: { schema: "public", name: "doc_rates" },
+            columns: [
+              registerColumn("period", "period"),
+              registerColumn("item", "item_id"),
+              registerColumn("recorder", "recorder_id", {
+                pair: { typeColumn: "recorder_type", targets: [] },
+              }),
+            ].map((c) => ({ ...c, pgType: "uuid", castType: "uuid" })),
+            key: ["recorder_type", "recorder_id", "line_number"],
+          },
+          constraints: [
+            {
+              name: "doc_rates_pkey",
+              kind: "primaryKey",
+              columns: ["recorder_type", "recorder_id", "line_number"],
+            },
+            {
+              name: "doc_rates_item_period_key",
+              kind: "unique",
+              columns: ["item_id", "period", "recorder_type", "recorder_id"],
+            },
+          ],
+        } as RuntimeRegister,
       ],
     }
     const taken = {
@@ -882,7 +909,7 @@ describe("mapDatabaseError", () => {
       code: "command.constraint",
       kind: "unique",
       reason: "register.record-key-taken",
-      attributes: ["item", "period"],
+      attributes: ["item", "period", "recorder"],
       object: rates,
     })
     expect(

@@ -1273,6 +1273,7 @@ export async function runStages(
       movementQueries: wrappers,
       physical,
       attributeCase: stage1.project.naming.attributeCase,
+      timezone: stage1.project.timezone,
       module,
       units: [...baseUnits, ...signalUnits],
       parse,

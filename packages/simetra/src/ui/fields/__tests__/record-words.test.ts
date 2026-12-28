@@ -50,7 +50,7 @@ afterEach(() => {
 })
 const flush = () => act(async () => void (await settle(2_000)))
 
-function mount(value: string, isHeld = false) {
+function mount(value: string, isHeld = false, ofPair = false) {
   const fake = createFakeSource({ objects: ENTRIES, epoch: "e".repeat(64) })
   fake.rightsSnapshot = readGrant(ENTRIES)
   fake.rightsVersion = "1".repeat(64)
@@ -61,7 +61,7 @@ function mount(value: string, isHeld = false) {
   const { runtime } = createTestRuntime({ fake, catalog })
   runtimes.push(runtime)
   const words = createElement(RecordWords, {
-    ...{ attribute, value, rowScope: null },
+    ...{ attribute, value, rowScope: null, ofPair },
   })
   const { container } = render(
     createElement(
@@ -116,4 +116,10 @@ it("while the rights are confirmed the record is read, not denied", async () => 
   await flush()
   expect(o.text()).toBe("")
   expect(o.isReading()).toBe(true)
+})
+
+it("of a field with several kinds the kind stands first", async () => {
+  const o = mount(key(1), false, true)
+  await flush()
+  expect(o.text()).toBe(`${task.name} t1`)
 })

@@ -5,6 +5,7 @@ import {
   type ReactNode,
 } from "react"
 import type { UseRowsResult } from "simetra/data/react"
+import { isAboutAnother, type MetadataRef } from "simetra/model"
 import {
   offersReadRetry,
   type consequenceText,
@@ -39,6 +40,8 @@ export function HostStatus(props: {
   /** What to say of a read error instead of the common text. */
   readErrorText?: MessageKey | undefined
   refusal?: Refusal
+  /** The object of the form that sent the refused write. */
+  refusalObject?: MetadataRef
   /** The title of the field the refusal is about, when the field cannot say it. */
   refusalField?: string
   /** What the refusal means here, said before it. */
@@ -136,7 +139,11 @@ export function HostStatus(props: {
       tone:
         shownRefusal !== undefined
           ? stateTone(
-              shownRefusal.code === "command.conflict" ? "conflict" : "failed"
+              // Чужий конфлікт людині вирішувати нічим: це звичайна відмова.
+              shownRefusal.code === "command.conflict" &&
+                !isAboutAnother(shownRefusal.object, props.refusalObject)
+                ? "conflict"
+                : "failed"
             )
           : purged
             ? "danger"
@@ -163,7 +170,10 @@ export function HostStatus(props: {
                 : `${props.refusalField}: `,
               props.refusalDetailAlone
                 ? null
-                : createElement(RefusalText, { error: shownRefusal }),
+                : createElement(RefusalText, {
+                    error: shownRefusal,
+                    object: props.refusalObject,
+                  }),
               props.refusalDetail && !props.refusalDetailAlone ? " " : null,
               props.refusalDetail
             )

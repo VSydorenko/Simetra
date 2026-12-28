@@ -1,9 +1,11 @@
 import {
   isActRefused,
   OBJECT_OPERATIONS,
+  REGISTER_WRITE_MODES,
   type Batch,
   type ObjectOperation,
   type Operation,
+  type RegisterWriteMode,
 } from "simetra/model"
 
 /** The verb of an agent write tool. */
@@ -46,6 +48,10 @@ export const actionsOf = (verb: AgentVerb): ObjectOperation[] =>
     (action) => OPERATION_VERBS[action] === verb && !isActRefused(action)
   )
 
+/** `replace` видаляє записи, яких не назвав; решта режимів нічого не видаляє. */
+const writeModeVerb = (mode: RegisterWriteMode): AgentVerb =>
+  mode === "replace" ? "remove" : OPERATION_VERBS.write
+
 /**
  * The verb of one operation: that of its action, but `remove` for a `write`
  * with the mode `replace`, which deletes the records it does not name.
@@ -53,9 +59,7 @@ export const actionsOf = (verb: AgentVerb): ObjectOperation[] =>
 // Бере операцію, а не назву дії: дієслово запису регістра залежить від режиму
 // операції, а не лише від її дії.
 export const operationVerb = (op: Operation): AgentVerb =>
-  op.action === "write" && op.mode === "replace"
-    ? "remove"
-    : OPERATION_VERBS[op.action]
+  op.action === "write" ? writeModeVerb(op.mode) : OPERATION_VERBS[op.action]
 
 /**
  * The verb of a batch, by its strongest operation: `remove` when any
@@ -92,3 +96,9 @@ export const verbsOf = (object: {
 }): AgentVerb[] => [
   ...new Set(operationsOf(object).map((op) => OPERATION_VERBS[op])),
 ]
+
+/** The verbs of a register with the operation `write`: those of its modes. */
+export const registerVerbs = (): AgentVerb[] =>
+  (["write", "remove"] as const).filter((verb) =>
+    REGISTER_WRITE_MODES.some((mode) => writeModeVerb(mode) === verb)
+  )

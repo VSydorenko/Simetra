@@ -15,6 +15,7 @@ export {
   type AgentRegisterField,
   type AgentRegisterSource,
   type AgentRegisterSummary,
+  type AgentRegisterWrite,
   type AgentReportDescription,
   type AgentReportField,
   type AgentReportMeasure,

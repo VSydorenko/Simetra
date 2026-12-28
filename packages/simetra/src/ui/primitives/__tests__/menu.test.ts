@@ -7,10 +7,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
-import { createElement } from "react"
+import { createElement, useRef, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Dialog } from "../dialog"
-import { Menu, type MenuItem } from "../menu"
+import { MessagesProvider } from "../../messages"
+import { Menu, MenuAt, type MenuItem, type MenuNode } from "../menu"
 
 afterEach(cleanup)
 
@@ -136,4 +137,62 @@ describe("the record changes while the menu is closing", () => {
       expect(screen.getByRole("menuitem").textContent).toBe(item.label)
     }
   )
+})
+
+describe("a menu at an element, with branches", () => {
+  const ran = vi.fn<(what: string) => void>()
+  const leaf = (id: string, of: string) => ({
+    ...{ id, label: `${of} ${id}`, onSelect: () => ran(`${of} ${id}`) },
+  })
+  // Однаковий `id` у двох гілках: дію вибирає шлях.
+  const nodes: MenuNode[] = [
+    leaf("open", "Main"),
+    { id: "filter", label: "Filter", items: [leaf("a", "Filter")] },
+    { id: "order", label: "Order", items: [leaf("a", "Order")] },
+  ]
+  function At() {
+    const [open, setOpen] = useState(false)
+    const cell = useRef<HTMLButtonElement>(null)
+    return createElement(
+      MessagesProvider,
+      { locale: "en" },
+      createElement("button", { ref: cell, onClick: () => setOpen(true) }, "7"),
+      createElement(MenuAt<string>, {
+        ...{ of: "cell", open, label: "Sum: 7", itemsOf: () => nodes },
+        ...{ anchor: () => cell.current, onOpenChange: setOpen },
+      })
+    )
+  }
+  const names = () =>
+    screen.getAllByRole("menuitem").map((item) => item.textContent)
+  beforeEach(() => ran.mockClear())
+  afterEach(() => {
+    delete (window as Partial<Window>).matchMedia
+  })
+
+  it("an item of a branch runs by its path, and the focus is on the element", async () => {
+    render(createElement(At))
+    const cell = screen.getByText("7")
+    await open(cell)
+    expect(names()).toEqual(["Main open", "Filter", "Order"])
+    fireEvent.click(screen.getByText("Order"))
+    fireEvent.click(await screen.findByText("Order a"))
+    await waitFor(() => expect(ran).toHaveBeenCalled())
+    expect(ran.mock.calls).toEqual([["Order a"]])
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    expect(document.activeElement).toBe(cell)
+  })
+
+  it("with a finger a branch takes the place of the menu, and «Back» returns it", async () => {
+    window.matchMedia = (() => ({ matches: true })) as never
+    render(createElement(At))
+    await open(screen.getByText("7"))
+    fireEvent.click(screen.getByText("Filter"))
+    expect(names()).toEqual(["Back", "Filter a"])
+    fireEvent.click(screen.getByText("Back"))
+    expect(names()).toEqual(["Main open", "Filter", "Order"])
+    fireEvent.click(screen.getByText("Filter"))
+    fireEvent.click(screen.getByText("Filter a"))
+    await waitFor(() => expect(ran.mock.calls).toEqual([["Filter a"]]))
+  })
 })

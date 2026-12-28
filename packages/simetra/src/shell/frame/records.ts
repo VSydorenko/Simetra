@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef } from "react"
 import { useCanEach, useCloseReport, useDataRuntime } from "simetra/data/react"
 import {
   useCardTitle,
+  useDerivedReport,
   useDeviceSetting,
   usePeriodLabel,
   useNavigation,
@@ -91,7 +92,9 @@ function useRecords(frame: Frame) {
       pageAddress(router, { object, key }) !== undefined
     return { open: openPages.filter(has), recent: recent.filter(has) }
   }, [frame, router, openPages, recent])
-  // Один набір на обидва переліки: різні дали б по два вигляди на об'єкт.
+  const derivedOf = useDerivedReport()
+  // Один набір на обидва переліки: різні дали б по два вигляди на об'єкт. Запис,
+  // до якого звужено розшифровку, — теж: вона зветься його назвою.
   const input = useMemo(() => {
     const keys = new Map<string, Set<string>>()
     for (const { object, key } of [...known.open, ...known.recent]) {
@@ -99,10 +102,18 @@ function useRecords(frame: Frame) {
       const of = keys.get(object) ?? new Set()
       keys.set(object, of.add(key))
     }
+    for (const { object, settings, derived } of known.open) {
+      const entry = frame.reports.get(object)
+      if (!derived || entry === undefined || settings === undefined) continue
+      const { record } = derivedOf(entry, settings)
+      if (record === undefined) continue
+      const of = keys.get(record.object) ?? new Set()
+      keys.set(record.object, of.add(record.key))
+    }
     return [...keys].map(([object, of]) => ({ object, keys: [...of] }))
   }, [frame, known])
-  const reportOf = useReportItems(frame, known.open)
   const titleOf = useRecordTitles(input)
+  const reportOf = useReportItems(frame, known.open, derivedOf, titleOf)
   const itemOf = (record: RecordRef) => {
     const { object, key } = record
     const address = pageAddress(router, record)!
@@ -129,9 +140,15 @@ function useRecords(frame: Frame) {
 
 /**
  * Рядок відкритого звіту: назва звіту, а коли його відкрито кілька разів — ще й
- * варіант. Назви — з каталогу, тож читати нічого не треба.
+ * варіант. Розшифровки мають варіант і період спільні, тож звуться своїми групами,
+ * а двійники — ще й записом, до якого їх звужено.
  */
-function useReportItems(frame: Frame, open: readonly OpenPage[]) {
+function useReportItems(
+  frame: Frame,
+  open: readonly OpenPage[],
+  derivedOf: ReturnType<typeof useDerivedReport>,
+  recordTitleOf: ReturnType<typeof useRecordTitles>
+) {
   const { title, message } = useTexts()
   const periodOf = usePeriodLabel()
   const objects = [...new Set(open.map(({ object }) => object))].filter((one) =>
@@ -158,16 +175,42 @@ function useReportItems(frame: Frame, open: readonly OpenPage[]) {
       same.find((one) => one.key === key)?.settings?.period ??
         variant?.period ?? { from: null, to: null }
     )
+    const denied = answers[objects.indexOf(object)] === "denied"
+    const page = same.find((one) => one.key === key)
+    if (page?.derived && page.settings !== undefined && !denied) {
+      const { groups, record } = derivedOf(entry, page.settings)
+      const own = record && recordTitleOf(record.object, record.key)
+      const recordName = own?.state === "named" ? own.text : undefined
+      const isTwin =
+        same.filter(
+          (one) =>
+            one.derived &&
+            one.settings !== undefined &&
+            derivedOf(entry, one.settings).groups === groups
+        ).length > 1
+      return {
+        ...{ objectTitle: message("report.one"), icon: ChartColumn },
+        title: {
+          state: "named",
+          text: isTwin
+            ? `${recordName ?? period.short} · ${groups}`
+            : `${groups} · ${name}`,
+        } as RecordTitle,
+        fullTitle: [name, groups, recordName, period.full]
+          .filter((one) => one !== undefined)
+          .join(" · "),
+      }
+    }
     // Першим — те, чим рядки різняться: хвіст вузького меню обрізає.
     const isTwin =
-      same.filter((one) => chosenOf(one) === variant?.id).length > 1
+      same.filter((one) => !one.derived && chosenOf(one) === variant?.id)
+        .length > 1
     const text =
       same.length < 2 || label === undefined
         ? name
         : isTwin
           ? `${period.short} · ${name}`
           : `${label} · ${name}`
-    const denied = answers[objects.indexOf(object)] === "denied"
     return {
       objectTitle: message("report.one"),
       icon: ChartColumn,

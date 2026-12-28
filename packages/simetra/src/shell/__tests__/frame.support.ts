@@ -9,7 +9,11 @@ import type {
   ClientCatalog,
 } from "simetra/model"
 import { CardWindow, type SelectedScope } from "simetra/ui"
-import { catalogRights } from "../../model/runtime/__tests__/entries"
+import { named } from "../../data/store/__tests__/result-support"
+import {
+  catalogRights,
+  withPeriods,
+} from "../../model/runtime/__tests__/entries"
 import {
   ORG,
   S,
@@ -56,7 +60,9 @@ export const OBJECTS_WITH_RIGHTS: CatalogEntry[] = [
   { ...org, title: { en: "Companies" }, rights: catalogRights() },
 ]
 
-/** Звіт без груп: числа тест кладе сам. */
+/** Регістр, з якого звіт бере поля. */
+const HOURS_REGISTER = withPeriods({ ...named, virtualTables: [] })
+/** Варіанти груп не мають: числа тест кладе сам. */
 export const REPORT: CatalogEntryReport = {
   id: id(800),
   name: "Hours",
@@ -64,8 +70,13 @@ export const REPORT: CatalogEntryReport = {
   title: { en: "Hours by task" },
   readHash: "a".repeat(64),
   quickSettings: "panel",
-  sources: [],
-  fields: [],
+  sources: [{ id: id(803), name: "stock", register: HOURS_REGISTER.id }],
+  fields: [
+    {
+      ...{ id: id(802), name: "task", title: { en: "Task" } },
+      from: [{ source: id(803), attribute: "task" }],
+    },
+  ],
   measures: [
     {
       ...{ id: id(801), name: "hours" },
@@ -194,7 +205,14 @@ export async function framed(
     objects: options.objects ?? OBJECTS_WITH_RIGHTS,
     interface: interfaceOf(options.menu ?? MENU),
     ...(options.report === true ? { reports: [REPORT] } : {}),
-    ...(options.prices === undefined ? {} : { registers: [PRICES] }),
+    ...(options.report === true || options.prices !== undefined
+      ? {
+          registers: [
+            ...(options.report === true ? [HOURS_REGISTER] : []),
+            ...(options.prices === undefined ? [] : [PRICES]),
+          ],
+        }
+      : {}),
   })
   options.before?.(made)
   const { app, holder } = made

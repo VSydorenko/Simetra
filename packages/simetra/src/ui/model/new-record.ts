@@ -7,6 +7,7 @@ import {
 } from "simetra/data"
 import {
   dayWithoutTime,
+  isAboutAnother,
   isMomentOfSentDay,
   sameFieldValue,
   scopeFieldOf,
@@ -645,7 +646,11 @@ export function newRecord(ports: NewRecordPorts): FormController {
           if (key === undefined)
             return enterPhase({ stage: "final", created: false })
         }
-        const exists = "reason" in error && error.reason === "exists"
+        // Зайнятий ключ чужого рядка (його створював хук) про цей не каже нічого.
+        const exists =
+          "reason" in error &&
+          error.reason === "exists" &&
+          !isAboutAnother("object" in error ? error.object : undefined, entry)
         if (key !== undefined && (unsure || exists)) check(false)
       })
     })

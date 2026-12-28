@@ -6,6 +6,7 @@ import type {
   ExitBy,
   ExitGuard,
   NavigationAdapter,
+  OpenReportStart,
   ProceedExit,
   RegisterRecord,
 } from "simetra/ui"
@@ -23,8 +24,8 @@ function go(
   options: {
     to: string
     params?: Record<string, string>
-    search?: NewRecordSearch
-    state?: ListBehind
+    search?: NewRecordSearch | { view: string }
+    state?: ListBehind | ReportStartState
     replace?: boolean
   }
 ): void {
@@ -189,6 +190,24 @@ export function recordOver(state: object, object: string): string | undefined {
 /** Адреса сторінки, над якою відкрито запис; її лише порівнюють. */
 export const openedFrom = (state: object): unknown =>
   (state as { simetraRecord?: { from?: unknown } }).simetraRecord?.from
+
+/**
+ * З чим відкрито звіт. Стан, а не адреса: у відборах стоять ключі записів, а
+ * адресу надсилають. Сторінка бере його раз і стирає (`report-page.ts`); судить
+ * вона його як чужий вхід.
+ */
+export interface ReportStartState {
+  simetraReportStart?: OpenReportStart
+}
+
+/**
+ * Новий ключ екземпляра. Не `crypto.randomUUID`: поза HTTPS, як-от за адресою в
+ * мережі, його немає, а перегляд звіту від цього падати не має.
+ */
+export const newView = () =>
+  [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")
 
 /**
  * Одна форма шляху: адресу роутер тримає розкодованою, а шлях маршруту — ні, і
@@ -361,6 +380,16 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
             ...(parent === undefined ? {} : { parent }),
           },
           state: listBehind(router, object),
+        })
+    },
+    openReport(report) {
+      const route = findRoute(router, "simetraReport", report)
+      if (route === undefined) return undefined
+      return (start) =>
+        go(router, {
+          to: route.fullPath,
+          search: { view: newView() },
+          state: { simetraReportStart: start },
         })
     },
     list(object) {

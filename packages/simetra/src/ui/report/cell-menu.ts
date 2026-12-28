@@ -1,0 +1,391 @@
+import {
+  ArrowUpDown,
+  ChartColumn,
+  Filter as FilterIcon,
+  Layers,
+  SquareArrowOutUpRight,
+} from "lucide-react"
+import { createElement, useMemo, useState, type ReactElement } from "react"
+import { useDataRuntime, useFormCodeLog } from "simetra/data/react"
+import {
+  REPORT_PERIOD_STEPS,
+  finestPeriodStep,
+  reportCellSettings,
+  reportDrillSettings,
+  reportGroupSettings,
+  reportHeldFields,
+  reportName,
+  reportStandardFieldOf,
+  type ReportApplied,
+  type ReportDrillGroup,
+  type ReportDrillResult,
+  type ReportKeyPart,
+  type ReportSettings,
+} from "simetra/model"
+import { useReportItems, useTimeZone } from "../catalog"
+import { useTextOptions, useTexts } from "../messages"
+import { useNavigation } from "../navigation"
+import { Dialog } from "../primitives/dialog"
+import { useCellText } from "../result/result-cell"
+import { useOpenReport } from "./open-report"
+import { useScreenField } from "./quick-filters"
+import { actionColumns, fieldTitle } from "./report-fields"
+import type { ReportCellInfo, ReportCellKey } from "./report-items"
+import type { ReportSheetProps } from "./report-sheet"
+import { shownRows } from "./screen-filters"
+import { groupWords, type SheetContext } from "./sheet-part"
+import type { SheetAction, SheetMenuItem, SheetPress } from "./types"
+
+/*
+ * Дії з клітинкою звіту. Кожна відкриває той самий звіт ще раз, з іншими
+ * налаштуваннями: теперішній лишається у «Відкритих». Числа й відбори бере
+ * застосований зліпок, а не вибране зараз: людина натиснула те, що бачить.
+ */
+
+const keyOf = ({ value }: ReportKeyPart): ReportCellKey => {
+  if (value.type === "value" || value.type === "empty") return value
+  const { type, ref, id } = value
+  return {
+    ...{ type, key: id },
+    object: ref === null ? undefined : `${ref.kind}.${ref.name}`,
+  }
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** Групи, за якими числа ще можна розкласти. */
+function groupsLeft(
+  fields: readonly string[],
+  used: readonly ReportDrillGroup[],
+  held: ReadonlySet<string>
+): ReportDrillGroup[] {
+  const finest = finestPeriodStep(used)
+  return fields.flatMap((field): ReportDrillGroup[] => {
+    if (reportStandardFieldOf(field) === "period") {
+      const steps =
+        finest === undefined
+          ? REPORT_PERIOD_STEPS
+          : REPORT_PERIOD_STEPS.slice(0, REPORT_PERIOD_STEPS.indexOf(finest))
+      return [...steps].reverse().map((step) => ({ field, step }))
+    }
+    return held.has(field) || used.some((one) => one.field === field)
+      ? []
+      : [{ field }]
+  })
+}
+
+/** The menu of a cell of the sheet, and the window it opens. */
+export function useCellMenu(
+  applied: ReportApplied | undefined,
+  context: Pick<
+    SheetContext,
+    "report" | "catalog" | "options" | "title" | "recordName"
+  >
+): {
+  readonly menuOf: ReportSheetProps["menuOf"]
+  readonly window: ReactElement | null
+} {
+  const { report } = context
+  const name = reportName(report)
+  const { message } = useTexts()
+  const { locale } = useTextOptions()
+  const timezone = useTimeZone()
+  const cellText = useCellText()
+  const { openReport, openCard } = useNavigation()
+  const subject = useDataRuntime()?.subject
+  const openByName = useOpenReport()
+  const itemsOfApp = useReportItems()?.[report.name]
+  const log = useFormCodeLog()
+  // Разом із результатом: числа й назви прибраного не вертаються з новим.
+  const [asked, setAsked] = useState<{
+    press: SheetPress
+    applied: ReportApplied | undefined
+  }>()
+  const drilled = asked?.applied === applied ? asked?.press : undefined
+
+  const columns = useMemo(() => actionColumns(context), [context])
+  const parts = useMemo(() => {
+    const open = openReport(name)
+    if (applied === undefined || open === undefined || subject === undefined)
+      return undefined
+    const start = (settings: ReportSettings) =>
+      open({ subject, choice: { settings }, form: true, derived: true })
+    return { columns, start }
+  }, [applied, columns, name, openReport, subject])
+
+  const fieldOf = useScreenField(report)
+  /** Відбори, що їх показують рядки: їх умова клітинки замінює. */
+  const shown = useMemo(() => {
+    const variant = report.variants.find(
+      ({ id }) => id === applied?.settings.variant
+    )
+    return applied === undefined || variant === undefined
+      ? []
+      : shownRows(
+          fieldOf,
+          variant,
+          { settings: applied.settings },
+          timezone
+        ).flatMap(({ isOn, chosen }) => (isOn && chosen ? [chosen.filter] : []))
+  }, [applied, report, timezone])
+
+  const { nameOf } = groupWords(context)
+  const titleOf = (group: ReportDrillGroup) =>
+    fieldTitle(report, group, { title: context.title, message })
+  const textOf = (part: ReportKeyPart) => `${titleOf(part)}: ${nameOf(part)}`
+  const place = (key: readonly ReportKeyPart[]) => ({
+    ...{ applied: applied!, timezone, columns: parts!.columns, key },
+    shown,
+  })
+  const heldBy = (settings: ReportSettings) =>
+    reportHeldFields(settings.filters)
+  const drillsOf = ({ path }: SheetPress) =>
+    groupsLeft(
+      [...parts!.columns.keys()],
+      path,
+      heldBy(applied!.settings)
+    ).filter(
+      (group) => "settings" in reportDrillSettings({ ...place(path), group })
+    )
+
+  /** Пункт, що відкриває звіт із цими налаштуваннями; без них пункту немає. */
+  const opening = (
+    id: string,
+    label: string,
+    result: ReportDrillResult
+  ): SheetAction[] =>
+    "refused" in result
+      ? []
+      : [{ id, label, onSelect: () => parts!.start(result.settings) }]
+  const branch = (
+    id: string,
+    label: string,
+    icon: SheetAction["icon"],
+    items: SheetAction[]
+  ): SheetMenuItem[] =>
+    items.length === 0 ? [] : [{ id, label: `${label}`, icon, items }]
+
+  const actionsOf = (press: SheetPress): SheetMenuItem[] => {
+    const { path, column, part } = press
+    if (parts === undefined || press.cell?.type === "missing") return []
+    // Ті самі числа й завтра: період датами, як у розшифровці.
+    const base = reportCellSettings(place([]))
+    if ("refused" in base) return []
+    const by =
+      column === undefined ? path.at(-1)?.field : part.columns[column]!.measure
+    const byTitle =
+      column === undefined
+        ? path.length === 0
+          ? ""
+          : titleOf(path.at(-1)!)
+        : part.columns[column]!.title
+    const groups = applied!.settings.parts[0]!.rows.flatMap((one) => one.groups)
+    return [
+      ...branch(
+        "filter",
+        message("report.filterBy"),
+        FilterIcon,
+        path.flatMap((one, i) => {
+          const result = reportCellSettings(place([one]))
+          // Та сама умова вже стоїть: новий звіт був би тим самим.
+          return "settings" in result && same(result.settings, base.settings)
+            ? []
+            : opening(`filter:${i}`, textOf(one), result)
+        })
+      ),
+      ...branch(
+        "order",
+        message("report.orderBy"),
+        ArrowUpDown,
+        by === undefined
+          ? []
+          : (["desc", "asc"] as const).flatMap((direction) =>
+              opening(
+                `order:${direction}`,
+                `${byTitle} ${message(direction === "asc" ? "report.ascending" : "report.descending")}`,
+                {
+                  settings: { ...base.settings, order: [{ by, direction }] },
+                }
+              )
+            )
+      ),
+      ...branch(
+        "group",
+        message("report.groupBy"),
+        Layers,
+        groupsLeft(
+          [...parts.columns.keys()],
+          groups,
+          heldBy(applied!.settings)
+        ).flatMap((group, i) =>
+          opening(
+            `group:${i}`,
+            titleOf(group),
+            reportGroupSettings(base.settings, group)
+          )
+        )
+      ),
+    ]
+  }
+
+  /** Пункти застосунку: його помилка не забирає меню платформи. */
+  const ownOf = (press: SheetPress): SheetMenuItem[] => {
+    if (itemsOfApp === undefined || applied === undefined) return []
+    const failed = (error: unknown) =>
+      log({ object: name, phase: "report-items", error })
+    const { path, column, part, row } = press
+    // Лише групи періоду: дні числа не залежать ні від маршруту звіту, ні від
+    // того, чи решта ланцюга стає відбором.
+    const narrowed = reportCellSettings({
+      ...{ applied, timezone, columns },
+      key: path.filter(
+        ({ field }) => reportStandardFieldOf(field) === "period"
+      ),
+    })
+    const period = (
+      "settings" in narrowed ? narrowed.settings : applied.settings
+    ).period as ReportCellInfo["period"]
+    const measure =
+      column === undefined
+        ? undefined
+        : report.measures.find(({ id }) => id === part.columns[column]!.measure)
+    const keys = path.flatMap((one) => {
+      const standard = reportStandardFieldOf(one.field)
+      if (standard === "period") return []
+      const field =
+        standard ?? report.fields.find(({ id }) => id === one.field)?.name
+      return field === undefined ? [] : [[field, keyOf(one)] as const]
+    })
+    try {
+      const items = itemsOfApp(
+        {
+          ...{ report: name, measure: measure?.name, period, locale },
+          value: column === undefined ? undefined : row.valueAt(column),
+          keys: Object.fromEntries(keys),
+        },
+        { openReport: openByName }
+      )
+      return items.map(({ id, label, onSelect }, i) => ({
+        // З місцем: двоє з одним `id` — різні пункти.
+        ...{ id: `app:${i}:${id}`, label },
+        onSelect: () => {
+          try {
+            onSelect()
+          } catch (error) {
+            failed(error)
+          }
+        },
+      }))
+    } catch (error) {
+      failed(error)
+      return []
+    }
+  }
+
+  const menuOf = (press: SheetPress): readonly SheetMenuItem[] => {
+    const own = ownOf(press)
+    const isMissing = press.cell?.type === "missing"
+    // Запис, про який клітинка: найглибший, що його можна відкрити.
+    const record = groupWords(context).targetOf(press.path)
+    const drills = parts === undefined || isMissing ? [] : drillsOf(press)
+    const main: SheetMenuItem[] = [
+      ...(drills.length === 0
+        ? []
+        : [
+            {
+              ...{ id: "drill", label: message("report.drill") },
+              icon: ChartColumn,
+              onSelect: () => setAsked({ press, applied }),
+            },
+          ]),
+      ...(record === undefined
+        ? []
+        : [
+            {
+              id: "open",
+              label: `${message("report.openRecord")}: ${record.label}`,
+              icon: SquareArrowOutUpRight,
+              onSelect: () => openCard(record.object, record.key),
+            },
+          ]),
+    ]
+    const groups = [own, main, actionsOf(press)].filter(
+      (items) => items.length > 0
+    )
+    return groups.flatMap((items, g) =>
+      items.map((item, i) =>
+        g > 0 && i === 0 ? { ...item, starts: true } : item
+      )
+    )
+  }
+
+  const window =
+    drilled === undefined || parts === undefined
+      ? null
+      : createElement(DrillWindow, {
+          about:
+            drilled.column === undefined || drilled.cell === undefined
+              ? undefined
+              : `${drilled.part.columns[drilled.column]!.title}: ${cellText(drilled.cell)}`,
+          filters: drilled.path.map(textOf),
+          options: drillsOf(drilled).map((group) => ({
+            title: titleOf(group),
+            open: () => {
+              const result = reportDrillSettings({
+                ...place(drilled.path),
+                group,
+              })
+              setAsked(undefined)
+              if ("settings" in result) parts.start(result.settings)
+            },
+          })),
+          onClose: () => setAsked(undefined),
+        })
+  return { menuOf, window }
+}
+
+/** Вибір поля розшифровки: число, відбори, які стануть, і поля. */
+function DrillWindow(props: {
+  about: string | undefined
+  filters: readonly string[]
+  options: readonly { readonly title: string; open(): void }[]
+  onClose(): void
+}): ReactElement {
+  const { about, filters, options, onClose } = props
+  const { message } = useTexts()
+  return createElement(
+    Dialog,
+    { label: message("report.drillTitle"), onClose },
+    createElement(
+      "div",
+      { className: "simetra-drill", "data-region": "report-drill" },
+      createElement("h2", null, message("report.drillTitle")),
+      about === undefined ? null : createElement("p", null, about),
+      createElement(
+        "p",
+        null,
+        filters.length === 0
+          ? message("report.drillNoFilters")
+          : `${message("report.drillFilters")} ${filters.join("; ")}`
+      ),
+      createElement(
+        "ul",
+        null,
+        options.map(({ title, open }) =>
+          createElement(
+            "li",
+            { key: title },
+            createElement(
+              "button",
+              {
+                ...{ type: "button", onClick: open },
+                className: "simetra-select__item simetra-menu__item",
+              },
+              title
+            )
+          )
+        )
+      )
+    )
+  )
+}

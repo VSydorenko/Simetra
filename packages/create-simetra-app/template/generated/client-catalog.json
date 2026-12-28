@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "ece521c5df80a1beb33c754066e0948b909d46c9e1c8e85f76d196867c33d052",
+  "snapshotHash": "b361daac768220147fe7b0e3d4c3eeed6016e97d2d7c4e5921e3d903a8996cc9",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -1085,7 +1085,7 @@
       },
       "kindLabel": "stock_report",
       "quickSettings": "panel",
-      "readHash": "09ed9b8999a3d66d53c4ee168cee779c2512c4224dc3c897d6288782628b8937",
+      "readHash": "0279f8979ef6af01464c45614dda89855dd241209a1c48b064f1618bd714fa77",
       "sources": [
         {
           "id": "0c079537-1e13-459e-8d29-996f11353ee7",
@@ -1242,7 +1242,7 @@
       },
       "kindLabel": "sales_report",
       "quickSettings": "panel",
-      "readHash": "bccdc10aa1ad7353a74777720e4d30af93edbb414efe88f78a97f872797b9020",
+      "readHash": "d8b9398ca85b62baf874509852fe391903ce9acd54662a785a9616d897b334e8",
       "sources": [
         {
           "id": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
@@ -4944,6 +4944,13 @@
             {
               "type": "field",
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder",
+              "movable": true
+            },
+            {
+              "type": "relatedList",
+              "id": "13a8893a-2b50-412c-afd7-dc3c36001537",
+              "object": "53818aa3-7a2d-4d27-8eed-22d733ce3b75",
+              "attribute": "d8e569d8-bb48-4782-a66d-2ad97d963033",
               "movable": true
             },
             {

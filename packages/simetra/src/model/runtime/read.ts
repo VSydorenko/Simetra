@@ -398,8 +398,8 @@ const momentSchema = z
   })
 
 /**
- * Virtual tables a read may name: `sliceLast` belongs to an independent
- * periodic information register, the rest to an accumulation register.
+ * Virtual tables a read may name: `sliceLast` belongs to a periodic
+ * information register, the rest to an accumulation register.
  */
 export const VIRTUAL_TABLE_KINDS = [
   "balance",
@@ -419,45 +419,49 @@ const VIRTUAL_TABLE_KEY = "virtualTable"
 // Не суворий union: Zod 4 губить у ньому шлях відмови, тож гілку обирає
 // ключ `virtualTable` до розбору, як `queryFormSchema` обирає форму.
 export function registerSourceSchema<const O extends z.ZodType>(object: O) {
-  const balance = z
-    .strictObject({
-      virtualTable: z.literal("balance"),
-      at: momentSchema.optional(),
-      recorder: z
-        .strictObject({ object, id: z.guid() })
-
-        .optional(),
-      inclusive: z
-        .boolean()
-
-        .optional(),
-    })
-    // Функція віртуальної таблиці бере межу документа лише разом з моментом, а
-    // `inclusive` — лише разом з документом; інше поєднання вона мовчки читає
-    // як простіший залишок, тобто дає інше число без відмови. Судить наявність
-    // поля, а не значення.
-    .superRefine((source, ctx) => {
-      if (source.recorder !== undefined && source.at === undefined) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["recorder"],
-          message:
-            "recorder without at: the bound of a balance is a document at its moment; add at, the moment of that document, or remove recorder",
-        })
-      }
-      if (source.inclusive !== undefined && source.recorder === undefined) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["inclusive"],
-          message:
-            "inclusive without recorder: it says whether the movements of that document count; add recorder and at, or remove inclusive",
-        })
-      }
-    })
-    .meta({
-      description:
-        "The balance of a balance register: current, or up to and including the moment `at`. `recorder` narrows the bound to that document and needs `at`, its moment; `inclusive: true` counts its movements too and needs `recorder`.",
-    })
+  // Одне визначення на обидві таблиці: з `id` схема входу інструмента несе
+  // документ раз, у `$defs`.
+  const recorder = z
+    .strictObject({ object, id: z.guid() })
+    .meta({ id: "Recorder" })
+  // Межа за документом — одна для залишку й зрізу. Функція віртуальної таблиці
+  // бере її лише разом з моментом, а `inclusive` — лише разом з документом; інше
+  // поєднання вона мовчки читає як простіше, тобто дає інше число без відмови.
+  // Судить наявність поля, а не значення.
+  const boundByDocument = <const K extends "balance" | "sliceLast">(
+    kind: K,
+    description: string
+  ) =>
+    z
+      .strictObject({
+        virtualTable: z.literal(kind),
+        at: momentSchema.optional(),
+        recorder: recorder.optional(),
+        inclusive: z.boolean().optional(),
+      })
+      .superRefine((source, ctx) => {
+        if (source.recorder !== undefined && source.at === undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["recorder"],
+            message:
+              "recorder without at: the bound is a document at its moment; add at, the moment of that document, or remove recorder",
+          })
+        }
+        if (source.inclusive !== undefined && source.recorder === undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["inclusive"],
+            message:
+              "inclusive without recorder: it says whether the movements of that document count; add recorder and at, or remove inclusive",
+          })
+        }
+      })
+      .meta({ description })
+  const balance = boundByDocument(
+    "balance",
+    "The balance of a balance register, now or up to and including `at`. `recorder` bounds it by that document at its moment `at`; `inclusive` counts its movements too."
+  )
   // `from` і `to` обов'язкові: `null` — відкрита межа, відсутній ключ — помилка.
   const turnoverRange = <const K extends "balanceAndTurnovers" | "turnovers">(
     kind: K,
@@ -493,15 +497,10 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
         description:
           "Turnovers of an accumulation register from `from` to `to`, both included (`null` is an open bound), by period: `period` is the first day of the period. `recorder` gives a row per day and document, with its earliest moment in `recorderMoment`.",
       }),
-    sliceLast: z
-      .strictObject({
-        virtualTable: z.literal("sliceLast"),
-        at: momentSchema.optional(),
-      })
-      .meta({
-        description:
-          "The last record of each key (scope and dimensions) of an independent periodic information register: up to and including the moment `at`, or the newest one without `at`.",
-      }),
+    sliceLast: boundByDocument(
+      "sliceLast",
+      "The last record of each key of a periodic information register, up to and including `at` or the newest; `recorder` and `inclusive` as in `balance`, only in periodicity Recorder."
+    ),
   }
   return z.preprocess(
     (value, ctx) => {
@@ -511,7 +510,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       if (source === undefined) {
         ctx.addIssue({
           code: "custom",
-          message: `read.source-unknown: the source names no table of a register. A source is a table or a virtual table; pass "records" for an independent information register, "movements" for an accumulation register, or an object with virtualTable, one of ${VIRTUAL_TABLE_KINDS.join(", ")}.`,
+          message: `read.source-unknown: the source names no table of a register. A source is a table or a virtual table; pass "records" for an information register that the application writes itself, "movements" for a register that documents write, or an object with virtualTable, one of ${VIRTUAL_TABLE_KINDS.join(", ")}.`,
         })
       } else if (typeof name !== "string" || !Object.hasOwn(branches, name)) {
         ctx.addIssue({
@@ -539,7 +538,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       }),
       z.literal("movements").meta({
         description:
-          "The movements of an accumulation register as they were written, one row each.",
+          "The movements of a register that documents write, one row each.",
       }),
       balance,
       branches.balanceAndTurnovers,

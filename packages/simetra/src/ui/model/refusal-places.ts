@@ -1,4 +1,8 @@
-import type { CatalogEntry, CatalogEntryRegister } from "simetra/model"
+import {
+  isAboutAnother,
+  type CatalogEntry,
+  type CatalogEntryRegister,
+} from "simetra/model"
 import type { CardWriteError } from "./draft"
 import { isTabularTooLarge } from "./outcomes"
 
@@ -50,11 +54,7 @@ export function refusalPlaces(
   if (failure === undefined) return []
   // Хук пише й інші об'єкти, а шлях рахується від об'єкта відмови: однойменне
   // поле цієї форми ні до чого.
-  const about = "object" in failure ? failure.object : undefined
-  if (
-    about !== undefined &&
-    `${about.kind}.${about.name}` !== `${entry.kind}.${entry.name}`
-  )
+  if (isAboutAnother("object" in failure ? failure.object : undefined, entry))
     return []
   if (!("tabularSections" in entry)) {
     const { pathKind, path = "" } = "path" in failure ? failure : {}

@@ -59,24 +59,57 @@ export const isActRefused = (
 ): action is ActRefusedAction =>
   (ACT_REFUSED_ACTIONS as readonly ObjectOperation[]).includes(action)
 
+/** The steps an operation turns on in the write phase of an object. */
+export interface PhaseSteps {
+  /**
+   * Lock the row first and, when the document is posted, do this: `reopen` —
+   * clear the posted mark without an event, `unpost` — a full `unpost` phase
+   * with its event. Only an object whose catalog entry of the operation has a
+   * `lock` runs it, and a `markDeletion` only with `mark: true`.
+   */
+  readonly whenPosted?: "reopen" | "unpost"
+  /** Refuse a tabular section array that leaves out an existing row. */
+  readonly checkTabularRows?: true
+  /** The module's `beforeWrite`, before the kernel. */
+  readonly beforeWrite?: true
+  /** The event of the object module after the kernel. */
+  readonly event?: "write" | "posting" | "undoPosting"
+  /** Spread the deletion mark to the subordinate rows. */
+  readonly spreadMark?: true
+  /** Post the document again when `whenPosted` reopened it. */
+  readonly postReopened?: true
+}
+
 /**
- * The object-module event an operation raises; `undefined` — none. Подію
- * визначає операція, а не дія контексту: на довідниках прав дія —
- * `administerRights` і для запису, і для видалення.
+ * The steps of the write phase each operation turns on; their order is fixed in
+ * the phase itself. `undefined` — the operation does not go through this phase:
+ * it has a small phase of its own.
  */
-export const OPERATION_EVENTS: Readonly<
-  Record<ObjectOperation, "write" | "posting" | "undoPosting" | undefined>
-> = {
-  create: "write",
-  update: "write",
-  markDeletion: "write",
-  delete: undefined,
-  publish: "write",
-  unpublish: "write",
+// Подію визначає операція, а не дія контексту: на довідниках прав дія —
+// `administerRights` і для запису, і для видалення. Нова операція без рядка не
+// компілюється, а не мовчки лишається без кроку.
+export const PHASE_STEPS = {
+  create: { beforeWrite: true, event: "write" },
+  update: {
+    whenPosted: "reopen",
+    checkTabularRows: true,
+    beforeWrite: true,
+    event: "write",
+    postReopened: true,
+  },
+  markDeletion: {
+    whenPosted: "unpost",
+    beforeWrite: true,
+    event: "write",
+    spreadMark: true,
+  },
+  delete: {},
+  publish: { beforeWrite: true, event: "write" },
+  unpublish: { beforeWrite: true, event: "write" },
   // Хуки довідника членства видача не виконує (спека запрошень §4).
   issueInvitation: undefined,
-  post: "posting",
-  unpost: "undoPosting",
+  post: { event: "posting" },
+  unpost: { event: "undoPosting" },
   // Хуків об'єкта провізія не виконує: вона не пише значень клієнта.
   provisionPrincipal: undefined,
   // Ключі живуть у `simetra.principal_keys`, а не в рядку об'єкта: хуків
@@ -85,7 +118,12 @@ export const OPERATION_EVENTS: Readonly<
   revokePrincipalKey: undefined,
   // Регістр модуля об'єкта не має.
   write: undefined,
-}
+} as const satisfies Readonly<Record<ObjectOperation, PhaseSteps | undefined>>
+
+/** An operation that writes a row of an object (`PHASE_STEPS`). */
+export type PhaseOperation = {
+  [O in ObjectOperation]: (typeof PHASE_STEPS)[O] extends PhaseSteps ? O : never
+}[ObjectOperation]
 
 /**
  * Whether an operation is a standard command of the object: the shared catalog

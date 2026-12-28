@@ -5,6 +5,7 @@ import {
   quoteIdent,
   recorderColumns,
   singletonColumn,
+  periodColumn,
   standardLogicalName,
   type AttributeCase,
   type ObjectTable,
@@ -55,6 +56,7 @@ import {
 } from "./posting-names"
 import { balanceCheckName } from "./posting-names"
 import { COMMAND_FUNCTIONS } from "./rights/command-units"
+import { recordMoment } from "./record-period"
 import { definerTrigger } from "./rights/definer"
 import type { CreationNode } from "./sql/dependencies"
 import { executeGrants } from "./sql/execute-grants"
@@ -416,6 +418,8 @@ export interface MovementFunctionsInput {
   movementQueries: readonly MovementQueryUnit[]
   physical: PhysicalSnapshot
   attributeCase: AttributeCase
+  /** Пояс проєкту: у ньому обрізають період запису. */
+  timezone: string
   module: string
   /** Одиниці, на які тіло може спиратися (функції прав, сигналу, обгортки). */
   units: readonly SqlUnit[]
@@ -592,6 +596,7 @@ export function movementRegisters(
   const standard = (def: typeof recorderDef) =>
     standardLogicalName(def, input.attributeCase)
   const singleton = standardLogicalName(singletonColumn(), input.attributeCase)
+  const period = standardLogicalName(periodColumn(), input.attributeCase)
   const label = sqlLiteral(contract.kindLabel)
   const found = input.movementQueries
     .filter((u) => u.documentId === contract.objectId)
@@ -617,8 +622,15 @@ export function movementRegisters(
     for (const column of table.columns) {
       const name = column.origin.standard
       if (resultNames.has(column.name)) {
+        const value = `q.${q(column.name)}`
+        // Період обрізає оболонка: обгортка несе момент автора як є
         if (column.generated === undefined)
-          assign(column, `q.${q(column.name)}`)
+          assign(
+            column,
+            name === period
+              ? recordMoment(object, value, input.timezone)
+              : value
+          )
       } else if (name !== undefined && name === standard(recorderDef)) {
         if (column.type === "text") {
           recorderType = column.name
@@ -689,6 +701,20 @@ function movementFunction(
         })
       )
     : []
+  // Регістр без слота (регістр відомостей) запит рухів може читати: старі рухи
+  // документа видаляються до запиту, інакше документ, якому змінили момент, узяв
+  // би за попереднє значення власне. Решту видаляють після слота.
+  const removal = (slotted: boolean) =>
+    registers.flatMap((r, i) =>
+      (slots[i] !== undefined) !== slotted
+        ? []
+        : [
+            `DELETE FROM ${qualified(r.table)} WHERE ${q(r.recorderType)} = ${label} AND ${q(r.recorderId)} = ${DOCUMENT};`,
+            ...(signalled.has(r)
+              ? [`GET DIAGNOSTICS ${changedOf(r)} = ROW_COUNT;`]
+              : []),
+          ]
+    )
   const statements = [
     // 1. Контекст фази: функцію кличе лише ядро `post`/`unpost` команди.
     ...contextGuard(label, action, DOCUMENT),
@@ -703,17 +729,14 @@ function movementFunction(
       `(${rightsCheck(rights, action, contract.table, "v_old", "update")}) IS NOT TRUE`,
       [noRight]
     ),
-    // 4. Запит рухів — один раз на регістр.
+    // 4. Видалення рухів у регістрах без слота, далі запит рухів — один раз на
+    // регістр.
+    ...removal(false),
     ...(post ? materialise(registers) : []),
     // 5. Слот попередніх замків: до видалення рухів, регістри за порядком.
     ...slots.flatMap((slot) => slot ?? []),
     // 6. Видалення рухів цього реєстратора, регістри за порядком.
-    ...registers.flatMap((r) => [
-      `DELETE FROM ${qualified(r.table)} WHERE ${q(r.recorderType)} = ${label} AND ${q(r.recorderId)} = ${DOCUMENT};`,
-      ...(signalled.has(r)
-        ? [`GET DIAGNOSTICS ${changedOf(r)} = ROW_COUNT;`]
-        : []),
-    ]),
+    ...removal(true),
     // 7. Вставка з масиву запиту: явний перелік колонок без генерованих.
     ...(post
       ? registers.flatMap((r) => [

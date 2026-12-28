@@ -13,12 +13,22 @@ export function refPresentation(
   target: CatalogEntry
 ): string {
   if (row === null || row.state === "removed") return ""
-  const attribute = target.presentation?.attribute
   // Схований рядок значень не несе: показ — ключ, як і без значення.
-  const value =
-    attribute === undefined || row.state === "hidden"
-      ? undefined
-      : row.values[attribute]
+  return valuesPresentation(
+    row.state === "hidden" ? {} : row.values,
+    row.key,
+    target
+  )
+}
+
+/** {@link refPresentation} of values read without a row of the store. */
+export function valuesPresentation(
+  values: Readonly<Record<string, unknown>>,
+  key: string,
+  target: CatalogEntry
+): string {
+  const attribute = target.presentation?.attribute
+  const value = attribute === undefined ? undefined : values[attribute]
   // Колонка може бути порожньою (`''` чи `NULL`): тоді посилання не мало б
   // жодного тексту, тож показується ключ.
   if (typeof value === "string" && value !== "") return value
@@ -26,5 +36,5 @@ export function refPresentation(
   // як є, без локального форматування.
   if (typeof value === "number" || typeof value === "bigint")
     return String(value)
-  return row.key
+  return key
 }
