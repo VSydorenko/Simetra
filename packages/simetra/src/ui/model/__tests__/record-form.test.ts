@@ -1,7 +1,9 @@
 import type { CommandError } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
+  BEFORE_ITS_STEP,
   DECEMBER,
+  DECEMBER_START,
   FLAGS,
   KEY,
   NOVEMBER,
@@ -18,7 +20,9 @@ import {
 // Форма запису регістра (#1508): жодна правка, ні чужа, ні власна, не зникає
 // мовчки. Очікування — літерали плану, а не обчислення з коду.
 
-const MOVED = { ...KEY, period: DECEMBER }
+const MOVED = { ...KEY, period: DECEMBER_START }
+/** Той самий ключ, як його віддає база в прочитаному записі. */
+const STORED = { ...KEY, period: DECEMBER }
 const NEW = { target: { initial: { org: S, goods: "tea" } } }
 
 /** Новий запис із набраними періодом і ціною. */
@@ -227,6 +231,13 @@ describe("operations", () => {
     expect(h.in("writing").action).toBe("save")
   })
 
+  it("a step may start later than the typed moment", () => {
+    const h = opened(NEW)
+    h.form.change("period", BEFORE_ITS_STEP)
+    expect(h.form.save()).toBe(true)
+    expect(h.sent()).toMatchObject([{ filter: MOVED }])
+  })
+
   it("remove: a replace with no records over every field the question named", () => {
     const h = shown()
     const { remove } = h.now()
@@ -308,7 +319,7 @@ describe("operations", () => {
 
   it.each([
     ["none", null],
-    ["not a moment", "soon"],
+    ["not a moment or out of the years a key has", "soon"],
   ])(
     "a period that cannot be a key (%s) is refused before the write",
     (_, period) => {
@@ -653,7 +664,10 @@ describe("the choice after a foreign change", () => {
     expect(h.in("gone").keepMine!()).toBe(true)
     expect(h.sent()).toEqual([
       {
-        ...{ mode: "merge", filter: KEY },
+        ...{
+          mode: "merge",
+          filter: { ...KEY, period: "2026-11-01T00:00:00Z" },
+        },
         ...{ records: [{ price: "12", note: "bank" }], expected: [] },
       },
     ])
@@ -661,7 +675,7 @@ describe("the choice after a foreign change", () => {
     await h.last().refuse("conflict", AT(0))
     h.read(ready(row({ price: "5" })))
     expect(h.in("keyTaken")).toMatchObject({
-      key: KEY,
+      key: { ...KEY, period: "2026-11-01T00:00:00Z" },
       values: { price: "12", note: "bank" },
     })
   })
@@ -695,7 +709,7 @@ describe("the choice after a foreign change", () => {
     h.in("foreign").keepMine!()
     expect(h.sent()).toEqual([
       {
-        ...{ mode: "merge", filter: MOVED },
+        ...{ mode: "merge", filter: STORED },
         ...{ records: [{ price: "12" }], expected: [{ price: "11" }] },
       },
     ])
@@ -711,7 +725,7 @@ describe("the choice after a foreign change", () => {
     h.in("foreign").keepMine!()
     expect(h.sent()).toEqual([
       {
-        ...{ mode: "merge", filter: MOVED },
+        ...{ mode: "merge", filter: STORED },
         ...{ records: [{ price: "12" }], expected: [{ price: "13" }] },
       },
     ])

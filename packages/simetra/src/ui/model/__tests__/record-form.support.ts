@@ -72,10 +72,17 @@ export const row = (over: Values = {}): Values => ({
   ...over,
 })
 
-const monthStart = (moment: string) =>
-  /^\d{4}-\d\d-\d\d/.test(moment)
-    ? `${moment.slice(0, 8)}01T00:00:00.000000Z`
+/** Початок грудня, як його дає `periodStart`: без частки, яку має база. */
+export const DECEMBER_START = "2026-12-01T00:00:00Z"
+/** Мить, чий крок у поясі проєкту починається пізніше за неї саму. */
+export const BEFORE_ITS_STEP = "2026-11-30T23:30:00Z"
+
+const monthStart = (moment: string) => {
+  if (moment === BEFORE_ITS_STEP) return DECEMBER_START
+  return /^\d{4}-\d\d-\d\d/.test(moment)
+    ? `${moment.slice(0, 8)}01T00:00:00Z`
     : undefined
+}
 
 export const ready = (values: Values | null): RecordView => ({
   status: "ready",
