@@ -83,7 +83,8 @@ export const LIMIT_REASONS = {
    * An opening or closing balance in a part with several blocks of columns and
    * a group of rows by `period`. A period stands in the rows where something
    * moved in its own block, so a balance of the other block would be missing.
-   * Keep one block of columns, or remove the balances.
+   * Keep one block of columns, or remove the balances and the measures computed
+   * from them from `measures` and `order`.
    */
   reportBlocksBalance: "report-blocks-balance",
   /** A value over its attribute's `maxBytes`. */
