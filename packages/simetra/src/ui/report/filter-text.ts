@@ -11,7 +11,7 @@ import type {
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
-import { ValueList } from "../fields/value-list"
+import { NAMES, ValueList } from "../fields/value-list"
 import { exceptOf } from "../list/list-address"
 import { useTexts } from "../messages"
 import { pairAsRef } from "./record-names"
@@ -94,9 +94,12 @@ export function FilterText(props: {
     const { attribute: field, op, value } = node
     const { title, attribute } = fieldOf(field)
     const values = op === "isNull" ? [] : Array.isArray(value) ? value : [value]
-    // Пару приймає лише рівність, тож значення одне.
-    const pair =
-      attribute?.pair === undefined ? undefined : pairAsRef(catalog, value)
+    // Поле з кількома видами: у кожного значення свій об'єкт, тож і назва своя.
+    const pairs =
+      attribute?.pair === undefined
+        ? []
+        : values.flatMap((one) => pairAsRef(catalog, one) ?? [])
+    const isPairs = values.length > 0 && pairs.length === values.length
     return createElement(
       Fragment,
       null,
@@ -104,12 +107,24 @@ export function FilterText(props: {
       values.length === 0 ? null : " ",
       attribute === undefined
         ? values.map(String).join(", ")
-        : createElement(ValueList, {
-            attribute: pair?.attribute ?? attribute,
-            values: pair === undefined ? values : [pair.value],
-            rowScope: null,
-            ofPair: pair !== undefined,
-          })
+        : isPairs
+          ? [
+              pairs.slice(0, NAMES).map(({ attribute: of, value: id }, i) =>
+                createElement(
+                  Fragment,
+                  { key: i },
+                  i === 0 ? null : ", ",
+                  createElement(ValueList, {
+                    ...{ attribute: of, values: [id] },
+                    ...{ rowScope: null, ofPair: true },
+                  })
+                )
+              ),
+              pairs.length > NAMES
+                ? `, ${message("filter.more")} ${pairs.length - NAMES}`
+                : null,
+            ]
+          : createElement(ValueList, { attribute, values, rowScope: null })
     )
   }
   return createElement(Fragment, null, textOf(props.filter, false))

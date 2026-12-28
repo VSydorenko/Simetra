@@ -1,0 +1,202 @@
+import {
+  createElement,
+  Fragment,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react"
+import {
+  LIMIT_REASONS,
+  reportLookOf,
+  reportSettingsRefusals,
+  reportSettingsSchema,
+} from "simetra/model"
+import type { MessageKey } from "simetra/ui/model"
+import { QuestionDialog } from "../../card/question-dialog"
+import { useCatalogIndex } from "../../catalog"
+import { useExitQuestion } from "../../exit-question"
+import { useTexts } from "../../messages"
+import { Button } from "../../primitives/button"
+import { Dialog } from "../../primitives/dialog"
+import { Tabs } from "../../primitives/tabs"
+import { actionColumns, reportColumns } from "../report-fields"
+import { screenOf } from "../screen-filters"
+import type { ReportScreen } from "../use-report-screen"
+import { FiltersTab, MainTab } from "./filter-tabs"
+import { RulesTab, type RuleStart } from "./rules-tab"
+import { addRule, type LookRule, type SettingsDraft } from "./settings-draft"
+import {
+  LookTab,
+  MeasuresTab,
+  OrderTab,
+  StructureTab,
+  type SettingsRefusal,
+} from "./settings-tabs"
+
+const REASONS: Readonly<Record<string, MessageKey>> = {
+  [LIMIT_REASONS.reportUnsupported]: "report.refusedUnsupported",
+  [LIMIT_REASONS.reportRecorderUnavailable]: "report.refusedRecorder",
+  [LIMIT_REASONS.reportRecorderBalance]: "report.refusedBalance",
+}
+
+/** Вкладка, на якій стоїть частина налаштувань. */
+const TAB_OF: Readonly<Record<string, string>> = {
+  ...{ period: "main", parts: "structure", measures: "measures" },
+  ...{ filters: "filters", order: "order" },
+}
+const tabOf = ({ path }: SettingsRefusal): string =>
+  TAB_OF[String(path[0])] ?? "main"
+
+/** Власні показники частини теж стоять на вкладці показників. */
+const placed = (path: readonly PropertyKey[]): readonly PropertyKey[] =>
+  path[0] === "parts" && path[2] === "measures" ? path.slice(2) : path
+
+/** Чому звіт копії не візьме: спершу форма, тоді той самий суд, що в запиті. */
+function useRefusals(
+  { entry }: ReportScreen,
+  { settings }: SettingsDraft
+): readonly SettingsRefusal[] {
+  const { message } = useTexts()
+  const catalog = useCatalogIndex()
+  return useMemo(() => {
+    if ((settings.parts[0]!.measures ?? settings.measures).length === 0)
+      return [{ path: ["measures"], text: message("report.noMeasures") }]
+    const form = reportSettingsSchema.safeParse(settings)
+    if (!form.success)
+      return form.error.issues.map(({ path }) => ({
+        ...{ path: placed(path), text: message("report.refused") },
+      }))
+    const of = { report: entry, catalog }
+    const columns = reportColumns(of)
+    return reportSettingsRefusals(entry, settings, {
+      columns,
+      recorderAvailable: actionColumns(of).size === columns.size,
+      // Мова не впливає на те, чи прийме умову обчислювач.
+      sortLanguage: "en",
+    }).map(({ path, reason }) => ({
+      path: placed(path),
+      text: message(REASONS[reason ?? ""] ?? "report.refused"),
+    }))
+  }, [entry, catalog, settings, message])
+}
+
+/** What the window opens with, when an action on a cell opened it. */
+export interface SettingsStart {
+  readonly rule: RuleStart
+}
+
+/**
+ * All the settings of a report. It edits a copy: the report takes it with «Form»,
+ * and any other way out changes nothing and asks first when something is changed.
+ */
+export function SettingsWindow(props: {
+  screen: ReportScreen
+  start?: SettingsStart | undefined
+  onClose(this: void): void
+}): ReactElement {
+  const { screen, start, onClose } = props
+  const { choice, variant, name, apply } = screen
+  const { message } = useTexts()
+  const [initial] = useState<SettingsDraft>(() => ({
+    settings: choice.settings,
+    off: choice.off ?? [],
+    look: {
+      ...reportLookOf(variant, choice.look),
+      screen: screenOf(variant, choice),
+    },
+  }))
+  const [draft, setDraft] = useState(initial)
+  const [tab, setTab] = useState(start === undefined ? "main" : "rules")
+  const refusals = useRefusals(screen, draft)
+  // Недописана дата копії ще не дійшла: формувати з попередньою не можна.
+  const periodReady = useRef(true)
+  // Правило, набране й не додане: «Сформувати» бере і його; `null` — набране
+  // помилкове, і без нього форми не буде: мовчки зникнути воно не може.
+  const [pending, setPending] = useState<LookRule | null>()
+  const isChanged =
+    pending !== undefined || JSON.stringify(draft) !== JSON.stringify(initial)
+  const changed = useRef(isChanged)
+  changed.current = isChanged
+  const question = useExitQuestion({
+    atRisk: () => (changed.current ? "unsaved" : "nothing"),
+  })
+  const close = () => question.exit(onClose)
+
+  const tabProps = { screen, draft, refusals, onChange: setDraft }
+  const tabs: readonly (readonly [string, MessageKey, ReactElement])[] = [
+    [
+      "main",
+      "report.mainTab",
+      createElement(MainTab, {
+        ...tabProps,
+        onReady: (ready) => void (periodReady.current = ready),
+      }),
+    ],
+    ["structure", "report.structure", createElement(StructureTab, tabProps)],
+    ["measures", "report.measures", createElement(MeasuresTab, tabProps)],
+    ["filters", "report.filter", createElement(FiltersTab, tabProps)],
+    ["order", "report.order", createElement(OrderTab, tabProps)],
+    [
+      "rules",
+      "report.rules",
+      createElement(RulesTab, {
+        ...{ ...tabProps, start: start?.rule, onPending: setPending },
+      }),
+    ],
+    ["look", "report.look", createElement(LookTab, tabProps)],
+  ]
+  const refusalOf = (id: string) =>
+    refusals.find((one) => tabOf(one) === id)?.text
+  const form = () => {
+    const [refused] = refusals
+    if (refused !== undefined) return setTab(tabOf(refused))
+    if (!periodReady.current) return setTab("main")
+    if (pending === null) return setTab("rules")
+    onClose()
+    apply(pending === undefined ? draft : addRule(draft, pending))
+  }
+  const label = `${message("report.settingsTitle")}: ${name}`
+  return createElement(
+    Fragment,
+    null,
+    createElement(
+      Dialog,
+      { label, onClose: close },
+      createElement(
+        "div",
+        { className: "simetra-settings", "data-region": "report-settings" },
+        createElement("h2", { className: "simetra-settings__name" }, label),
+        createElement(Tabs, {
+          label: message("report.settingsTitle"),
+          value: tab,
+          onChange: setTab,
+          items: tabs.map(([id, title, content]) => ({
+            ...{ id, title: message(title), content, mark: refusalOf(id) },
+          })),
+        }),
+        createElement(
+          "footer",
+          { className: "simetra-settings__actions" },
+          createElement(
+            "span",
+            { role: "status", className: "simetra-field__error" },
+            refusals[0]?.text
+          ),
+          createElement(Button, { onClick: close }, message("action.cancel")),
+          createElement(
+            Button,
+            { variant: "primary", "data-action": "apply", onClick: form },
+            message("report.form")
+          )
+        )
+      )
+    ),
+    question.asking
+      ? createElement(QuestionDialog, {
+          ...{ about: "discard", text: ["report.unapplied"] },
+          ...{ onStay: question.stay, onLeave: question.leave },
+        })
+      : null
+  )
+}

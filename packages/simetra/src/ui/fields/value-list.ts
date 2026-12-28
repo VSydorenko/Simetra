@@ -5,7 +5,7 @@ import { RecordWords } from "./record-words"
 import type { RowScope } from "./ref-search"
 
 /** Скільки назв показує перелік; решту каже число. */
-const NAMES = 2
+export const NAMES = 2
 
 /** The first values of a list in words, and how many more there are. */
 export function ValueList(props: {

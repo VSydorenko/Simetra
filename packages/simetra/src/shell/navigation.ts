@@ -79,6 +79,8 @@ export interface RecordOver {
         /** Завантаження сторінки, яке запис відкрило ({@link pageLoadOf}). */
         page: string
       }
+    /** Вікно налаштувань відкритого звіту: сам екземпляр, без налаштувань. */
+    | { settingsOf: string; page: string }
   )
 }
 
@@ -116,6 +118,23 @@ function isKeyValue(value: unknown, isPair: boolean): boolean {
     typeof value === "boolean" ||
     (typeof value === "number" && Number.isFinite(value))
   )
+}
+
+/**
+ * Вікно налаштувань, відкрите над цим екземпляром звіту. Копія, яку воно міняло,
+ * перезавантаження не пережила, тож після F5 воно не відкривається.
+ */
+export function reportSettingsOver(
+  state: object,
+  over: { object: string; settingsOf: string; page: string }
+): string | undefined {
+  const { simetraRecord: open } = state as { simetraRecord?: unknown }
+  return isRecord(open) &&
+    open.object === over.object &&
+    open.settingsOf === over.settingsOf &&
+    open.page === over.page
+    ? over.settingsOf
+    : undefined
 }
 
 /**

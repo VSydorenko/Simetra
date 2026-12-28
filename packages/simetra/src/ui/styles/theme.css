@@ -274,6 +274,8 @@
     );
     /* Сходинка групи: її число ставить рядок */
     --sheet-step: 0;
+    --sheet-steps: 0;
+    --settings-level: 0;
     /* Місце під липкою шапкою й назвою: міряє сам аркуш */
     --sheet-head: 0px;
     --sheet-pinned: 0px;
@@ -383,7 +385,8 @@
        * Дві лінії вміщають вид, номер і дату документа, а поруч видно ще
        * колонку чисел
        */
-      --spacing-sheet-name: 216px;
+      --spacing-sheet-name: 208px;
+      --spacing-sheet-step: 12px;
       --spacing-sheet-number: 84px;
       --text-input: var(--text-lg);
     }
@@ -399,19 +402,27 @@
    * Палітра рівнів аркуша звіту: складена з тонів, тож темна тема свого переліку
    * не має.
    */
-  .simetra-sheet[data-palette="blue"] {
+  .simetra-sheet[data-palette="blue"],
+  .simetra-swatch[data-palette="blue"] {
     --color-sheet-tone: var(--color-tone-blue);
   }
 
-  .simetra-sheet[data-palette="green"] {
+  .simetra-sheet[data-palette="green"],
+  .simetra-swatch[data-palette="green"] {
     --color-sheet-tone: var(--color-tone-green);
   }
 
-  .simetra-sheet[data-palette="warm"] {
+  .simetra-sheet[data-palette="warm"],
+  .simetra-swatch[data-palette="warm"] {
     --color-sheet-tone: var(--color-tone-orange);
   }
 
   .simetra-sheet:is(
+    [data-palette="blue"],
+    [data-palette="green"],
+    [data-palette="warm"]
+  ),
+  .simetra-swatch:is(
     [data-palette="blue"],
     [data-palette="green"],
     [data-palette="warm"]
@@ -453,7 +464,8 @@
     );
   }
 
-  .simetra-sheet[data-palette="mixed"] {
+  .simetra-sheet[data-palette="mixed"],
+  .simetra-swatch[data-palette="mixed"] {
     --color-sheet-line: var(--color-line-strong);
     --color-sheet-head: var(--color-surface-muted);
     --color-sheet-head-text: var(--color-text);

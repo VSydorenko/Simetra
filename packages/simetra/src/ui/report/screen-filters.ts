@@ -6,6 +6,7 @@ import {
   type CatalogEntryReport,
   type Filter,
   type FilterCondition,
+  type ReportLook,
   type ReportSettings,
 } from "simetra/model"
 import type { FieldColumn } from "../fields"
@@ -147,6 +148,16 @@ function without(
   return at < 0 ? filters : filters.filter((_, i) => i !== at)
 }
 
+/**
+ * The variant with the filters the person keeps on the screen: they alone say
+ * what stands there, once the person has chosen them.
+ */
+export const withScreen = (
+  variant: Variant,
+  { look }: ReportChoice
+): Variant =>
+  look?.screen === undefined ? variant : { ...variant, screen: look.screen }
+
 /** Чи рядок екрана цього поля показує відбір варіанта, і який. */
 const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
   // Поле, якого варіант на екран не виніс, має лише додане людиною: відбір
@@ -163,8 +174,10 @@ const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
  */
 function addedFields(
   variant: Variant,
-  { settings, off = [] }: ReportChoice
+  { settings, off = [], look }: ReportChoice
 ): string[] {
+  // Що стоїть на екрані, людина вже сказала сама.
+  if (look?.screen !== undefined) return []
   const added = [...(settings.filters ?? []), ...off].flatMap((filter) => {
     if (variant.filters?.some((own) => same(own, filter))) return []
     const fields = [...new Set(filterFields(filter.where as Filter))]
@@ -173,6 +186,14 @@ function addedFields(
   return [...new Set(added)]
 }
 
+/** The fields whose filters stand on the screen now. */
+export const screenOf = (variant: Variant, choice: ReportChoice): string[] => [
+  ...new Set([
+    ...withScreen(variant, choice).screen,
+    ...addedFields(variant, choice),
+  ]),
+]
+
 /**
  * The rows the person sees: the fields of the screen, then those of the filters
  * an action on a cell added. A filter no condition of the form can say has no
@@ -180,18 +201,38 @@ function addedFields(
  */
 export function shownRows(
   fieldOf: (id: string) => readonly ScreenField[],
-  variant: Variant,
+  declared: Variant,
   choice: ReportChoice,
   timezone: string
 ): ScreenRow[] {
-  const added = addedFields(variant, choice)
-  const fields = [...new Set([...variant.screen, ...added])].flatMap((id) =>
-    fieldOf(id)
-  )
+  const variant = withScreen(declared, choice)
+  const fields = screenOf(declared, choice).flatMap((id) => fieldOf(id))
   return screenRows(fields, variant, choice, timezone).filter(
-    ({ chosen, column }) => chosen !== undefined || !added.includes(column.name)
+    (row) => !isSilent(row, declared, choice)
   )
 }
+
+/**
+ * The row would say «not selected» while a filter of its field is in force that no
+ * condition of the form can say. The developer who brings a field to the screen
+ * beside such a filter of the variant means the row for one more.
+ */
+export const isSilent = (
+  { chosen, column }: ScreenRow,
+  declared: Variant,
+  { settings }: ReportChoice
+): boolean =>
+  chosen === undefined &&
+  (settings.filters ?? []).some(
+    (filter) =>
+      filterFields(filter.where as Filter).every(
+        (field) => field === column.name
+      ) &&
+      !(
+        declared.screen.includes(column.name) &&
+        declared.filters?.some((own) => same(own, filter))
+      )
+  )
 
 /**
  * The rows of the screen fields. A filter of the variant that no row starts
@@ -205,7 +246,15 @@ export function screenRows(
 ): ScreenRow[] {
   const starts = fields.map((field) => startOf(field, variant, timezone))
   const fixed = (variant.filters ?? []).filter((one) => !starts.includes(one))
-  const own = fixed.reduce(without, settings.filters ?? [])
+  const free = fixed.reduce(without, settings.filters ?? [])
+  // Додане людиною рядок показує раніше за відбір варіанта того самого поля:
+  // зняти вона хоче своє.
+  const isOfVariant = (one: ReportFilter) =>
+    variant.filters?.some((of) => same(of, one)) === true
+  const own = [
+    ...free.filter((one) => !isOfVariant(one)),
+    ...free.filter(isOfVariant),
+  ]
   return fields.map((field) => {
     const find = (filters: readonly ReportFilter[]) => {
       for (const filter of filters) {
@@ -231,7 +280,7 @@ export function screenRows(
 export function withRow(
   rows: readonly ScreenRow[],
   variant: Variant,
-  { settings, off = [] }: ReportChoice,
+  { settings, off = [], look }: ReportChoice,
   timezone: string,
   field: string,
   { filter, isOn }: { readonly filter: ReportFilter; readonly isOn: boolean }
@@ -263,6 +312,7 @@ export function withRow(
       ...off.filter((one) => conditionOf(row, one, timezone) === undefined),
       ...(isOn ? [] : [filter]),
     ],
+    ...(look === undefined ? {} : { look }),
   }
 }
 
@@ -291,15 +341,44 @@ const canonical = (value: unknown): string =>
       : part
   )
 
+const LOOK_PARTS = ["screen", "view", "format"] as const
+
 /**
- * Whether the settings are not those of the variant. A period of one's own is not
- * a change: every variant is formed for any period.
+ * What of the whole look the person has changed; `undefined` — nothing. A part
+ * equal to what would stand without it is not kept: it would freeze the variant of
+ * today. The screen without it has the fields of the added filters too.
  */
-export function isChanged(variant: Variant, settings: ReportSettings): boolean {
+export function ownLook(
+  variant: Variant,
+  look: ReportLook,
+  { settings, off }: Pick<ReportChoice, "settings" | "off">
+): ReportLook | undefined {
+  const usual = { ...variant, screen: screenOf(variant, { settings, off }) }
+  const own = Object.fromEntries(
+    LOOK_PARTS.filter(
+      (part) =>
+        look[part] !== undefined &&
+        canonical(look[part]) !== canonical(usual[part])
+    ).map((part) => [part, look[part]])
+  ) as ReportLook
+  return Object.keys(own).length === 0 ? undefined : own
+}
+
+/**
+ * Whether the settings or the look are not those of the variant. A period of
+ * one's own is not a change: every variant is formed for any period.
+ */
+export function isChanged(
+  variant: Variant,
+  { settings, off, look }: ReportChoice
+): boolean {
   const said = ({ parts, measures, filters = [], order = [] }: ReportBody) =>
     // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
     canonical([parts, measures, filters.map(canonical).sort(), order])
-  return said(variant) !== said(settings)
+  return (
+    said(variant) !== said(settings) ||
+    ownLook(variant, look ?? {}, { settings, off }) !== undefined
+  )
 }
 type ReportBody = Pick<
   ReportSettings,

@@ -1,5 +1,9 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
-import { reportVariantSettings, type CatalogEntryReport } from "simetra/model"
+import {
+  reportVariantSettings,
+  type CatalogEntryReport,
+  type ReportLook,
+} from "simetra/model"
 import { runtimeHandleOf } from "../runtime/handle"
 import type {
   ReportChoice,
@@ -13,6 +17,8 @@ import { useDataRuntime } from "./provider"
 export interface UseReportResult extends ReportSnapshot {
   /** Changes what the next forming asks for; sends nothing. */
   choose(choice: ReportChoice): void
+  /** Changes the look of the numbers there are, whatever is chosen now. */
+  restyle(look: ReportLook | undefined): void
   /** Forms the report with `settings`; cancels the previous request. */
   form(): void
   /** What the screen kept beside these numbers the last time, see `keep`. */
@@ -30,12 +36,13 @@ function withoutRuntime(report: CatalogEntryReport): ReportHandle {
     settings: reportVariantSettings(report.variants[0]!),
     isNew: true,
     result: undefined,
+    resultLook: undefined,
     error: undefined,
   }
   return {
     getSnapshot: () => snapshot,
     subscribe: () => noop,
-    ...{ choose: noop, form: noop, kept: undefined, keep: noop },
+    ...{ choose: noop, restyle: noop, form: noop, kept: undefined, keep: noop },
   }
 }
 
@@ -71,6 +78,7 @@ export function useReport(
     () => ({
       ...snapshot,
       ...{ choose: handle.choose, form: handle.form },
+      restyle: handle.restyle,
       ...{ kept: () => handle.kept, keep: handle.keep },
     }),
     [snapshot, handle]

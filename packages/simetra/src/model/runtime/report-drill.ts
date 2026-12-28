@@ -7,7 +7,7 @@ import {
   periodStepDates,
   type PeriodDates,
 } from "./period-selection"
-import { filterWithinLimits, type Filter } from "./read"
+import { filterWithinLimits, type Filter, type FilterCondition } from "./read"
 import {
   reportSettingsSchema,
   reportStandardFieldOf,
@@ -92,11 +92,11 @@ const refuse = (
   },
 })
 
-/** Умова «поле = значення ключа»; `undefined` — у відбір не складається. */
-function conditionOf(
+/** «The field has the value of the key»; `undefined` — no condition says it. */
+export function reportKeyCondition(
   { field, value }: ReportKeyPart,
   column: CatalogEntryAttribute
-): Filter | undefined {
+): FilterCondition | undefined {
   if (value.type === "empty") return { attribute: field, op: "isNull" }
   const operands = (): unknown[] => {
     if (value.type !== "value") {
@@ -160,7 +160,7 @@ export function reportCellSettings({
     const column = columns.get(field)
     if (column === undefined) return refuse("report.drill-field", field)
     if (reportStandardFieldOf(field) !== "period") {
-      const where = conditionOf(part, column)
+      const where = reportKeyCondition(part, column)
       if (where === undefined) return refuse("report.drill-value", field)
       if (holds(filters, where)) continue
       // Рядок звіту вже пройшов попередню умову, тож число те саме.

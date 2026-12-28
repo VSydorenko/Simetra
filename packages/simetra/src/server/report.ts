@@ -1,16 +1,10 @@
 import {
-  CommandFailure,
-  LIMIT_REASONS,
-  compileFilter,
-  conditionLeaves,
-  filterCollator,
   finestPeriodStep,
   formulaMeasures,
-  isDate,
   measureClosure,
-  refusedReportSettings,
   reportDocumentFilter,
   reportFieldColumns,
+  reportMeasureFacts,
   reportNeedsBalance,
   reportRecorderInCatalog,
   reportRef,
@@ -18,15 +12,11 @@ import {
   reportStandardFieldOf,
   reportStandardPlaces,
   reportVariantSettings,
+  reportSettingsRefusals,
   reportSettingsSchema,
   standardElementId,
-  unsupportedReportSettings,
-  withinAggregateLimit,
   type CommandError,
-  type FieldInfo,
   type Filter,
-  type FilterCondition,
-  type ReportMeasureFacts,
   type ReportPeriodStep,
   type ReportSettings,
   type RuntimeAttribute,
@@ -174,64 +164,12 @@ function whereOf(
   return renamed.length <= 1 ? renamed[0] : { and: renamed }
 }
 
-/** Лист судить той самий суддя T0, що й умови оголошення. */
-function judgeFilters(
-  settings: ReportSettings,
-  fields: FieldInfo,
-  sortLanguage: string
-): void {
-  const collator = filterCollator(sortLanguage)
-  settings.filters?.forEach(({ where }, i) => {
-    for (const { leaf, pointer } of conditionLeaves<FilterCondition>(
-      where as Filter,
-      `settings/filters/${i}/where`
-    )) {
-      try {
-        compileFilter(leaf, fields, collator)
-      } catch (error) {
-        if (!(error instanceof CommandFailure)) throw error
-        // `where.value.0` → `settings.filters.<i>.where.….value.0`.
-        const rest = error.error.path!.split(".").slice(1)
-        invalid([...pointer.split("/"), ...rest].join("."), error.error.reason)
-      }
-    }
-  })
-}
-
 function resolve(
   catalog: RuntimeCatalog,
   report: RuntimeReport,
   input: unknown
 ): ResolvedReport {
   const settings = parsed(reportSettingsSchema, input, ["settings"])
-  if (!report.variants.some((v) => v.id === settings.variant)) {
-    invalid("settings.variant")
-  }
-  // Поле іншого звіту — не поле цього, хоч як воно зветься.
-  for (const { path, ref, standard } of reportStandardPlaces(
-    settings,
-    reportStandardFieldOf
-  )) {
-    if (ref !== standardElementId(report.id, { logicalName: standard })) {
-      invalid(["settings", ...path].join("."))
-    }
-  }
-  const [unsupported] = unsupportedReportSettings(settings)
-  if (unsupported !== undefined) {
-    invalid(
-      ["settings", ...unsupported.path].join("."),
-      LIMIT_REASONS.reportUnsupported
-    )
-  }
-  // Рік 0000 — дата для ISO, а для Postgres помилка: без звірки він відмовив
-  // би внутрішньою помилкою вже в транзакції.
-  const { period } = settings
-  if (!("named" in period)) {
-    for (const bound of ["from", "to"] as const) {
-      const date = period[bound]
-      if (date !== null && !isDate(date)) invalid(`settings.period.${bound}`)
-    }
-  }
   // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
   const source = report.sources[0]!
   const register = catalog.registers!.find((r) => r.id === source.register)!
@@ -239,79 +177,35 @@ function resolve(
     (t) => t.kind === source.virtualTable
   )!
 
-  // Поле без колонки в цьому джерелі для нього не існує.
   const columns = reportFieldColumns(report, register)
-  const attributeOf = (field: string, path?: string): string =>
-    columns.get(field)?.name ?? invalid(path)
+  const available = reportRecorderInCatalog(catalog, register)
+  const [refused] = reportSettingsRefusals(report, settings, {
+    ...{ columns, recorderAvailable: available },
+    sortLanguage: catalog.sortLanguage,
+  })
+  if (refused !== undefined)
+    invalid(["settings", ...refused.path].join("."), refused.reason)
 
   // Частина одна, блок рядків один: решту відхилено вище.
   const part = settings.parts[0]!
-  const groups = part.rows[0]!.groups.map(({ field, step }, g) => ({
+  const groups = part.rows[0]!.groups.map(({ field, step }) => ({
     field,
-    attribute: attributeOf(field, `settings.parts.0.rows.0.groups.${g}.field`),
+    attribute: columns.get(field)!.name,
     ...(step === undefined ? {} : { step }),
   }))
 
   const measures = new Map(report.measures.map((m) => [m.id, m]))
-  const known = (list: readonly string[], at: string) =>
-    list.forEach((id, i) => {
-      if (!measures.has(id)) invalid(`${at}.${i}`)
-    })
-  known(settings.measures, "settings.measures")
-  known(part.measures ?? [], "settings.parts.0.measures")
   const shown = part.measures ?? settings.measures
-  const ordered = (settings.order ?? []).flatMap(({ by }, i) => {
-    if (measures.has(by)) return [by]
-    attributeOf(by, `settings.order.${i}.by`)
-    return []
-  })
+  const ordered = (settings.order ?? []).flatMap(({ by }) =>
+    measures.has(by) ? [by] : []
+  )
 
   const named = [...shown, ...ordered]
-  const components = (id: string) => componentsOf(measures.get(id)!)
-  const within = withinAggregateLimit(named, components, (id) => {
-    const measure = measures.get(id)!
-    return "formula" in measure
-      ? undefined
-      : [measure.source, measure.resource, measure.value]
-  })
-  if (!within) {
-    invalid(
-      part.measures === undefined
-        ? "settings.measures"
-        : "settings.parts.0.measures"
-    )
-  }
-  const needed = measureClosure(named, components)
-
-  const fields: FieldInfo = new Map(
-    [...columns].map(([id, attribute]) => [
-      id,
-      { type: attribute.type, attribute },
-    ])
-  )
-  judgeFilters(settings, fields, catalog.sortLanguage)
+  const facts = reportMeasureFacts(report)
+  const needed = measureClosure(named, facts.componentsOf)
 
   const recorderId = standardElementId(report.id, { logicalName: "recorder" })
   const { recorder } = reportStandardColumns(register)
-  const available = reportRecorderInCatalog(catalog, register)
-  const facts: ReportMeasureFacts = {
-    componentsOf: (id) => (measures.has(id) ? components(id) : []),
-    valueOf: (id) => {
-      const measure = measures.get(id)
-      return measure === undefined || "formula" in measure
-        ? undefined
-        : measure.value
-    },
-  }
-  const [refused] = refusedReportSettings(
-    settings,
-    reportStandardFieldOf,
-    available,
-    facts
-  )
-  if (refused !== undefined) {
-    invalid(["settings", ...refused.path].join("."), refused.refusal)
-  }
   if (!available) columns.delete(recorderId)
 
   const nameOf = (field: string) => columns.get(field)!.name
