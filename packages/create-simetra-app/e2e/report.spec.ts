@@ -84,10 +84,10 @@ test.beforeAll(async ({ app }) => {
   await seedSales(app)
 })
 
-/** Рядки аркуша: клітинки через «|». */
+/** Рядки аркуша: клітинки через «|». За вікном картки стоять ще рядки списку. */
 const lines = (page: Page) =>
   page
-    .locator("[data-row-key]")
+    .locator("[data-scroll=sheet] [data-row-key]")
     .evaluateAll((rows) =>
       rows.map((row) =>
         [...row.querySelectorAll("[data-place]")]
@@ -322,12 +322,15 @@ for (const width of [1280, 390])
     const context = await contextWithCookie(browser, app, app.users.b.cookie)
     try {
       const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
       await page.setViewportSize({ width, height: 800 })
       const area = page.locator("[data-scroll=sheet]")
       const about = page.locator(".simetra-sheet__about")
       const open = async (list: string, name: string, tab: string) => {
         await page.goto(`${app.origin}/${list}`)
         await page.waitForSelector("html[data-hydrated]")
+        // У довгому списку намальовано лише видимі рядки
+        await page.getByRole("textbox", { name: "Пошук" }).fill(name)
         await page.getByText(name, { exact: true }).first().click()
         await page.getByRole("tab", { name: tab, exact: true }).click()
         await expect(about).toBeVisible()
