@@ -413,7 +413,7 @@ export const en = {
   "report.blocksBalance":
     "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order.",
   "report.timeout":
-    "The report takes too long to form. Narrow the period or the filters.",
+    "The report takes too long to form. Narrow the period or the filters, or remove a table or a block of columns.",
   "report.forbidden": "You have no right to form this report. No access to",
   "report.previousKept": "The previous numbers are below.",
   "report.formedAt": "Formed",
@@ -947,7 +947,8 @@ export const uk: Record<MessageKey, string> = {
     "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
   "report.blocksBalance":
     "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку.",
-  "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
+  "report.timeout":
+    "Звіт формується надто довго. Звузьте період чи відбори або приберіть таблицю чи блок колонок.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousKept": "Нижче попередні числа.",
   "report.formedAt": "Сформовано",
