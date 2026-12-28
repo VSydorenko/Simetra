@@ -417,6 +417,26 @@ describe("saving", () => {
     expect(await o.items()).not.toContain("save")
   })
 
+  it("columns, several tables and their own measures come back and are saved again", async () => {
+    const parts = [
+      {
+        rows: [{ groups: [{ field: PRODUCT }] }],
+        cols: [{ groups: [{ field: CLIENT }] }, { groups: [{ field: STORE }] }],
+        measures: [SUM],
+      },
+      { rows: [{ groups: [{ field: CLIENT }] }, { groups: [] }] },
+    ]
+    const o = await mount([[1, "Mine", bodyOf({ parts })]])
+    await o.choose("Mine")
+    expect(lastRequest(o).parts).toEqual(parts)
+    // Нічого не губиться, тож зберігати нічого.
+    expect(o.variants().at(-1)).toBe("Mine*")
+    expect(await o.items()).not.toContain("save")
+    await changePeriod(o)
+    await o.act("save")
+    expect(o.stored(1).body).toMatchObject({ format: 1, settings: { parts } })
+  })
+
   it("a changed variant is saved over the base it was opened with", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
