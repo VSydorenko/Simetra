@@ -6,8 +6,8 @@ import {
   castTypeSchema,
   ERROR_PATH_KINDS,
   defineObjectModule,
-  OPERATION_EVENTS,
   operationSchema,
+  PHASE_STEPS,
   readQuerySchema,
   runtimeAttributeSchema,
   TABULAR_LINES_MAX,
@@ -685,8 +685,8 @@ describe("runtimeCatalogSchema", () => {
 
 describe("object module", () => {
   it("delete raises no module event", () => {
-    expect(OPERATION_EVENTS.delete).toBeUndefined()
-    expect(OPERATION_EVENTS.markDeletion).toBe("write")
+    expect(PHASE_STEPS.delete).not.toHaveProperty("event")
+    expect(PHASE_STEPS.markDeletion.event).toBe("write")
   })
 
   it("defineObjectModule returns the module itself", () => {

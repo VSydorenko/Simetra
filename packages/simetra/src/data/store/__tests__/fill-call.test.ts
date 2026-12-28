@@ -31,15 +31,28 @@ const SUM = catalogEntryAttribute({
   ...{ name: "total", column: "total_sum", type: "Numeric", required: false },
   maxLength: undefined,
 })
+const ONCE = catalogEntryAttribute({
+  ...{ name: "once", column: "once", required: false, update: false },
+})
+const LATER = catalogEntryAttribute({
+  ...{ name: "later", column: "later", required: false, insert: false },
+})
+const STAMP = catalogEntryAttribute({
+  ...{ name: "stamp", column: "stamp", required: false, insert: false },
+})
 const TITLE = task.attributes.find(({ name }) => name === "title")!
 /** `notes` малої межі: попереднє значення її не судить. */
 const DOC: CatalogEntry = {
   ...task,
+  tabularSections: task.tabularSections.map((one) => ({
+    ...one,
+    attributes: [...one.attributes, STAMP],
+  })),
   attributes: [
     ...task.attributes.map((one) =>
       one.name === "notes" ? { ...one, maxBytes: 100 } : one
     ),
-    ...[DATE, SUM],
+    ...[DATE, SUM, ONCE, LATER],
   ],
 }
 const SUBJECT = task.attributes.find(({ name }) => name === "subject")!
@@ -261,6 +274,58 @@ describe("the request", () => {
       status: "refused",
       error: { code: "command.invalid", path: "total" },
     })
+    expect(h.sent).toEqual([])
+  })
+
+  it.each([
+    ["a new record", fresh().target, "later"],
+    ["a stored row", row().target, "once"],
+  ])(
+    "an attribute the operation does not write is refused for %s",
+    async (_, target, name) => {
+      const h = await opened()
+      const { seen } = await h.ask(
+        row({ target, content: { values: { [name]: "x" } } })
+      )
+      expect(seen.thrown).toMatchObject({ code: "data.field-not-writable" })
+      expect(h.sent).toEqual([])
+    }
+  )
+
+  it.each([
+    ["a new record", fresh().target, "once"],
+    ["a stored row", row().target, "later"],
+  ])("what the operation writes goes for %s", async (_, target, name) => {
+    const h = await opened()
+    await h.ask(row({ target, content: { values: { [name]: "x" } } }))
+    expect(h.sent.at(0)?.wire.values).toEqual({ [name]: "x" })
+  })
+
+  it("an attribute only the cause names is not refused", async () => {
+    const h = await opened()
+    await h.ask(
+      row({
+        cause: { type: "change", changed: [{ attribute: "once" }] },
+        content: { values: {} },
+      })
+    )
+    expect(h.sent.at(0)?.wire.cause).toEqual({
+      type: "change",
+      changed: [{ attribute: "once" }],
+    })
+  })
+
+  it("a field a line does not take is refused, as in perform", async () => {
+    const h = await opened()
+    const { seen } = await h.ask(
+      row({
+        content: {
+          values: {},
+          tabularSections: { lines: [{ ref: LINE, stamp: "x" }] },
+        },
+      })
+    )
+    expect(seen.thrown).toMatchObject({ code: "data.unknown-attribute" })
     expect(h.sent).toEqual([])
   })
 })

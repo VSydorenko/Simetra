@@ -168,6 +168,28 @@ await runtime.run(session, [
   `source: { virtualTable: "sliceLast", at }` and name the products in `where`
   with `in`. It gives the last record up to `at`, and no row when there is none.
 
+## Show a register in the card of a record
+
+The form of an object shows the records of a register that name the record: the
+prices of a product, the movements of a product. The author declares it, the
+default form does not offer it.
+
+```json
+{
+  "type": "relatedList",
+  "id": "<uuid>",
+  "object": { "kind": "InformationRegister", "name": "ProductPrices" },
+  "attribute": "product"
+}
+```
+
+- `attribute` is a dimension that references the object of the form, alone or
+  among several `allowedTypes`. A resource, an attribute or the recorder is
+  refused with `form.related-list-target`.
+- The tab is there only for a person with `read` on the register, and not for a
+  new record. Every read is narrowed to the record of the card.
+- A register with `sliceLast` marks the records in force today with «In force».
+
 ## Write records from a screen: `writeRecords`
 
 A screen writes with `writeRecords` of `useWriter()` (`writerOf(runtime)`
@@ -376,7 +398,9 @@ on the records, and the refusal carries their count and the query that shows the
   period with `period` at its start, then plan again. Do it with SQL as the owner
   of the database, or with one batch of `write`: `replace` with the whole key and
   empty `records` for each record to remove, then `merge` at the start of the
-  period, with every field to keep. Records older than this rule are changed only with SQL.
+  period, with every field to keep. A batch holds up to 500 operations: send more
+  records in several batches, name the whole key of each record and keep all
+  operations on one key in one batch. Records older than this rule are changed only with SQL.
   For another time zone, also together with the periodicity, first apply
   `"Second"`, move the records, then apply the zone and the periodicity you need.
 - `plan.register-key-duplicates`: the change takes the period, a dimension or (from `Recorder`) the document out of

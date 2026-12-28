@@ -147,7 +147,7 @@ export interface AgentCore {
   /**
    * Without a name: every object, register and report of the catalog; with an
    * object: its description; with `{ register }`, the key of a register read:
-   * the description of that register; with `{ report }`: of that report.
+   * the description of that register, with `write` when it can be written; with `{ report }`: of that report.
    */
   describe(): AgentCatalogSummary
   describe(object: MetadataRef): AgentObjectDescription

@@ -26,7 +26,7 @@ import {
   root,
   storedAnswer,
 } from "./fill-fixtures"
-import { COMPANY, ID, OTHER } from "./fixtures"
+import { COMPANY, ID, OTHER, commandObject } from "./fixtures"
 import {
   CURRENT_USER,
   HARNESS_NOW,
@@ -302,7 +302,28 @@ describe("fill: a runtime call of a hook cut at its deadline", () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] })
     const late: Record<string, unknown> = {}
     let done = false
-    const { db, runtime, hook } = await start(async () => {
+    const files = commandObject({
+      name: "File",
+      table: "file",
+      storage: { maxBytes: 1000, mediaTypes: ["text/plain"] },
+      scopeKindId: undefined,
+      scopeColumn: undefined,
+      attributes: [
+        {
+          ...plain.attributes[0]!,
+          ...{ name: "fileName", column: "file_name", defaultValue: undefined },
+        },
+      ],
+    })
+    const file = {
+      ...{
+        object: { kind: "Catalog" as const, name: "File" },
+        id: ID,
+        name: "a.txt",
+      },
+      ...{ size: 5, contentType: "text/plain" },
+    }
+    const filling = async () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 8_000))
       for (const method of methods) {
         const act = runtime[method] as (...a: unknown[]) => Promise<unknown>
@@ -311,7 +332,9 @@ describe("fill: a runtime call of a hook cut at its deadline", () => {
             ? [session, create]
             : method === "fill"
               ? [session, newOrder]
-              : [session, HTTP, HTTP]
+              : method === "attachFile"
+                ? [session, file]
+                : [session, HTTP, HTTP]
         late[method] = await act(...args).then(
           () => "worked",
           (error: { error?: { code: string } }) => error.error?.code
@@ -319,7 +342,21 @@ describe("fill: a runtime call of a hook cut at its deadline", () => {
       }
       done = true
       return {}
-    })
+    }
+    const { db, runtime, hook } = await start(
+      filling,
+      {
+        catalog: {
+          ...fillCatalog,
+          objects: [...fillCatalog.objects, files],
+        },
+      },
+      // Стан сховища, який рантайм звіряє на старті.
+      (text) =>
+        text.includes("storage_instance_id")
+          ? { rows: [{ id: `${ROW}:1:2:3` }] }
+          : undefined
+    )
     const refused = failureOf(runtime.fill(session, newOrder))
     await vi.advanceTimersByTimeAsync(5_000)
     expect(await refused).toEqual({ code: "command.timeout" })
@@ -330,14 +367,8 @@ describe("fill: a runtime call of a hook cut at its deadline", () => {
       await new Promise((resolve) => setImmediate(resolve))
     expect(db.calls).toHaveLength(sent)
     expect(done).toBe(true)
-    // `attachFile` судить свій вхід раніше: каталог кейсу сховища не має.
     expect(late).toEqual(
-      Object.fromEntries(
-        methods.map((method) => [
-          method,
-          method === "attachFile" ? "command.invalid" : "command.nested",
-        ])
-      )
+      Object.fromEntries(methods.map((method) => [method, "command.nested"]))
     )
     // Хост поза контекстом хука кличе рантайм як завжди.
     await runtime.run(session, create)
@@ -345,11 +376,16 @@ describe("fill: a runtime call of a hook cut at its deadline", () => {
     expect(await runtime.fill(session, changedOrder)).toEqual({
       values: { price: null },
     })
+    // Опора: той самий вхід `attachFile` дійсний і йде до бази.
+    db.calls.splice(0)
+    await runtime.attachFile(session, file).catch(() => undefined)
+    expect(db.calls[0]).toEqual({ connect: true })
   })
 })
 
 describe("fill: the input before the database", () => {
   const lines = { lines: [{ ref: ROW, qty: 1 }] }
+  const HEX = "abcdefab-cdef-4abc-8def-abcdefabcdef"
   it.each<[string, unknown, object]>([
     [
       "a scoped object without the scope",
@@ -405,6 +441,14 @@ describe("fill: the input before the database", () => {
       "a row without its key",
       { ...newOrder, tabularSections: { lines: [{ qty: 1 }] } },
       { path: "lines.0.ref", pathKind: "attribute" },
+    ],
+    [
+      "a row key given twice, in any case of its letters",
+      {
+        ...newOrder,
+        tabularSections: { lines: [{ ref: HEX }, { ref: HEX.toUpperCase() }] },
+      },
+      { path: "lines.1.ref", pathKind: "attribute" },
     ],
     [
       "an unknown changed attribute",
@@ -648,6 +692,33 @@ describe("fill: the answer", () => {
     expect(
       await runtime.fill(session, { ...newOrder, values: { price: null } })
     ).toEqual({ values: { status: "Open" } })
+  })
+
+  it("a default the hook changed in its draft, not in its result, goes out as it was", async () => {
+    const tags = {
+      ...order.attributes.find((a) => a.name === "note")!,
+      ...{ name: "tags", column: "tags_col", type: "String" as const },
+      ...{ array: true as const, maxLength: 3, maxBytes: undefined },
+      defaultValue: { empty: "array" as const },
+    }
+    const { runtime } = await start(
+      ({ draft }) => {
+        ;(draft.values.tags as unknown[]).push("longer than three", 42)
+        return {}
+      },
+      {
+        catalog: {
+          ...fillCatalog,
+          objects: fillCatalog.objects.map((object) =>
+            object.id === order.id
+              ? { ...object, attributes: [...object.attributes, tags] }
+              : object
+          ),
+        },
+      }
+    )
+    const { values } = await runtime.fill(session, newOrder)
+    expect(values!.tags).toEqual([])
   })
 
   it("change: only what the hook returned", async () => {
