@@ -1005,11 +1005,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const dimensions = new Set(
       entry.fields.flatMap((f) => (f.role === "dimension" ? [f.name] : []))
     )
-    // Поза вимірами в ключі стоять лише носій скоупу і період — момент.
-    const period = columns.find(
-      (c) =>
-        c.type === "DateTime" && keyNames.has(c.name) && !dimensions.has(c.name)
-    )?.name
+    // Ключ запису каталог дає в порядку «носій скоупу, виміри, період».
+    const period =
+      entry.periodicity === undefined || entry.periodicity === "NonPeriodic"
+        ? undefined
+        : keyColumnAttribute(columns, key.at(-1)!)!.name
     const narrowing = [...keyNames].filter(
       (name) => dimensions.has(name) || name === period
     )
