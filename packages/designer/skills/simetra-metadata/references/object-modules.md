@@ -108,7 +108,7 @@ export default defineObjectModule<Catalogs.Client>({
       object: { kind: "Catalog", name: "ClientLog" },
       id: crypto.randomUUID(),
       // Add the scope here when the log belongs to one
-      values: { client: ctx.id, action: ctx.action },
+      values: { description: ctx.action, client: ctx.id },
     })
   },
 })
