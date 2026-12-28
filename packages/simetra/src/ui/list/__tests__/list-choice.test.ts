@@ -16,6 +16,7 @@ import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
   TASK,
   key,
+  settle,
   isPage,
   org,
   readsOf,
@@ -25,6 +26,7 @@ import {
 import { createFakeSource } from "../../../data/store/testing/fake-source"
 import {
   createTestRuntime,
+  readGrant,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
@@ -408,6 +410,30 @@ describe("an author column", () => {
     expect(include).toEqual(["client"])
     expect(includes(o)).toEqual([include])
     expect(readsOf(o.fake, PEOPLE)).toHaveLength(1)
+  })
+
+  it("whose object may not be read — «no access», not a failure to read the name", async () => {
+    const o = await mount(chosen(id("title"), authorId), {
+      ...options,
+      seed: (fake) => {
+        options.seed(fake)
+        const grant = readGrant([authored, client(), people])
+        fake.rightsSnapshot = {
+          ...grant,
+          rights: grant.rights.filter((r) => r.object !== people.kindLabel),
+        }
+        fake.rightsVersion = "1".repeat(64)
+        fake.hold = (read) => read.query?.object.name === "People"
+      },
+    })
+    expect(o.fake.pending.length).toBeGreaterThan(0)
+    await act(async () => {
+      while (o.fake.pending.length > 0) {
+        o.fake.take().fail("command.forbidden")
+        await settle()
+      }
+    })
+    expect(cells(o, "createdBy")).toEqual(Array(4).fill(NO_ACCESS))
   })
 
   it("with the include of the application — no name and no key, nothing is read apart", async () => {

@@ -364,6 +364,18 @@ describe("RefField — the chosen value", () => {
     expect(o.input.placeholder).toBe("no access")
   })
 
+  it("a hidden row has neither a name nor words: it is being read again", async () => {
+    const o = await mount({
+      value: key(3),
+      target: client({ rights: catalogRights() }),
+      rowScope: { kind: "org", value: S },
+    })
+    expect(o.input.value).toBe("Beta")
+    await act(() => o.events.rightsNarrowed({ hold: true }))
+    await flush()
+    expect([o.input.value, o.input.placeholder]).toEqual(["", ""])
+  })
+
   it("a marked choice is still shown by its presentation", async () => {
     const o = await mount({ value: key(4), target: client(UNSCOPED) })
     expect(o.input.value).toBe("Alfa")
