@@ -136,7 +136,10 @@ const layer = (): Layer => {
       "PriceWriter",
       { scopeKind: "org" },
       {
-        grants: [grant(KINDS.map(document), ACTIONS, "any")],
+        grants: [
+          grant(KINDS.map(document), ACTIONS, "any"),
+          grant([PRICES], ["read"], "any"),
+        ],
       }
     ),
   }
@@ -281,6 +284,40 @@ describe("documents of one moment", () => {
     const { kind, id } = docs[1]!
     expect(await slice(item, MOMENT, { kind })).toEqual([last.amount])
     expect(await slice(item, MOMENT, { id })).toEqual([last.amount])
+  })
+
+  it("the read of the application takes the same bound and names the document of the record", async () => {
+    const item = 7
+    const [first, second] = [
+      await posted("Quote", MOMENT, item),
+      await posted("Recall", MOMENT, item),
+    ].sort(byMoment) as [Doc, Doc]
+    const read = async (source: object) => {
+      const { rows } = (await commands.read(sessionOf(user), {
+        register: PRICES,
+        source: { virtualTable: "sliceLast", at: MOMENT, ...source },
+        where: { attribute: "item", op: "eq", value: item },
+        limit: 10,
+      } as never)) as unknown as {
+        rows: { amount: number; recorder: { id: string } }[]
+      }
+      return rows.map((r) => [r.amount, r.recorder.id])
+    }
+    const recorder = { object: document(second.kind), id: second.id }
+    expect(await read({})).toEqual([[second.amount, second.id]])
+    expect(await read({ recorder })).toEqual([[first.amount, first.id]])
+    expect(await read({ recorder, inclusive: true })).toEqual([
+      [second.amount, second.id],
+    ])
+    // Документ, що в цей регістр не пише, межею бути не може
+    expect(
+      await commandRefusal(
+        read({ recorder: { ...recorder, object: document(NOTICE) } })
+      )
+    ).toMatchObject({
+      code: "command.invalid",
+      path: "source.recorder.object",
+    })
   })
 
   it("an unposted document gives back the previous price, also at the same moment", async () => {

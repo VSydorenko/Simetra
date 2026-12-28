@@ -4,6 +4,7 @@ import {
   LIMIT_REASONS,
   POSTING_IN_PROGRESS,
   RECORD_KEY_TAKEN,
+  SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
   type CommandError,
@@ -171,6 +172,10 @@ const EXACT_HINTS: readonly {
       "An event handler of the changed object, or of an object the change reaches (the error names it when it is known), reads an adopted table (CustomTable). " +
       "An agent session does not see adopted tables, so it may not change such an object (handler-reads-adopted). " +
       "Do not retry: ask the user to make this change in the application, or to have the developer move the adopted table to a kind.",
+  },
+  {
+    where: { code: "command.invalid", reason: SOURCE_PARAMETER_UNKNOWN },
+    hint: 'This virtual table of this register does not take the parameter named in path (register.source-parameter); describe lists the ones it takes. A slice is bounded by a document only in a register with periodicity "Recorder": elsewhere remove recorder and inclusive and bound the slice by the moment `at`.',
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },

@@ -610,7 +610,7 @@ export function registerIssues(
         code: "custom",
         path: at(),
         message:
-          "catalog.register-source: the register has both records and movements, or neither. An entry carries exactly one of them: records for an independent information register, movements for an accumulation register. Rebuild both catalogs with `simetra compile --out <dir>`.",
+          "catalog.register-source: the register has both records and movements, or neither. An entry carries exactly one of them: records for an independent information register, movements for a register that documents write. Rebuild both catalogs with `simetra compile --out <dir>`.",
       })
     for (const source of ["records", "movements"] as const) {
       const table = register[source]
