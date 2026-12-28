@@ -1,7 +1,6 @@
 import {
   CommandFailure,
-  READ_LIMIT_MAX,
-  READ_OFFSET_MAX,
+  REGISTER_READ_LIMIT_MAX,
   compileFilter,
   fieldInfoOfColumns,
   frozenValues,
@@ -32,6 +31,7 @@ import {
   type IncludeOwner,
   type ReaderHost,
 } from "./readers"
+import { equalValue } from "./snapshot"
 import { requestOf, type RegisterPageQuery } from "./source"
 import type { Flight } from "./sync/flight"
 import type {
@@ -61,8 +61,26 @@ export interface ResultSpec {
   readonly orderBy?: OrderBy
   /** Columns of a single-target `Ref` whose rows come as `refs`. */
   readonly include?: readonly string[]
-  readonly limit: number
 }
+
+/**
+ * Скільки рядків показує вигляд: кожне «ще» людини — наступний крок одним
+ * запитом, бо відповідь замінює все (ADR-0185). Крок подвоюється: сталий
+ * додаток робив би дорогою саме довгу відповідь.
+ */
+const RESULT_STEPS = [
+  200,
+  400,
+  800,
+  1_600,
+  REGISTER_READ_LIMIT_MAX,
+] as const satisfies readonly number[]
+export type ResultStep = (typeof RESULT_STEPS)[number]
+export const FIRST_STEP: ResultStep = RESULT_STEPS[0]
+
+/** The step after `step`; the last one stays. */
+export const nextStep = (step: ResultStep): ResultStep =>
+  RESULT_STEPS.find((next) => next > step) ?? step
 
 /** The validated form of a result view; it has no {@link ObjectState}. */
 export interface ResultForm {
@@ -70,11 +88,12 @@ export interface ResultForm {
   readonly specKey: string
   /** The register name: the target of every read of the view. */
   readonly register: ObjectName
-  readonly query: RegisterPageQuery
+  /** Without `limit`: the step belongs to the view, not to the form. */
+  readonly query: Omit<RegisterPageQuery, "limit" | "offset">
   readonly include: readonly IncludeStep[]
   /**
    * The key string of a row: the key columns of the source, by their
-   * attributes. `at` — the place on the page: it tells keys with an unknown
+   * attributes. `at` — the place in the answer: it tells keys with an unknown
    * value apart.
    */
   readonly keyOf: (values: Values, at: number) => string
@@ -96,23 +115,27 @@ export interface ResultSnapshot {
   readonly error?: CommandError | DataError<DataStateCode>
   readonly reason?: CloseReason | "access-changed"
   readonly rows: readonly ResultRow[]
-  /** The place of the shown page. */
-  readonly offset: number
-  /** There is a row after the page, and it can be read. */
-  readonly hasNext: boolean
-  readonly hasPrevious: boolean
-  /** The next page would start past `READ_OFFSET_MAX`. */
-  readonly atOffsetLimit: boolean
+  /** There are more rows, and a larger read brings them. */
+  readonly hasMore: boolean
+  /**
+   * There are or may be more rows, but no larger read brings them: the view
+   * shows `REGISTER_READ_LIMIT_MAX` rows, or the response budget cut the
+   * answer. Never together with `hasMore`; neither — every row is shown.
+   */
+  readonly atLimit: boolean
   /** As `ViewSnapshot.isStale`, for the register. */
   readonly isStale?: true
 }
 
+type HeldRow = Omit<ResultRow, "refs">
+
 /** The rows a view holds, with the read that brought them. */
 export interface HeldResult {
-  readonly rows: readonly Omit<ResultRow, "refs">[]
-  readonly offset: number
-  /** A row after the page exists: one more came, or the budget cut the answer. */
-  readonly more: boolean
+  readonly rows: readonly HeldRow[]
+  /** How many rows the read asked to show. */
+  readonly step: ResultStep
+  readonly hasMore: boolean
+  readonly atLimit: boolean
   /** The start epoch of the read, by which a loss of the right judges them. */
   readonly start: number
   /** The request that answered: the first rights snapshot spares its own. */
@@ -141,16 +164,14 @@ export function resultFormOf(
       "data.unknown-object",
       what`a result view names a register that is not in the client catalog`
     )
-  const query: RegisterPageQuery = {
+  const query: ResultForm["query"] = {
     register: { kind: entry.kind, name: entry.name },
     source: spec.source,
     ...(spec.where === undefined ? {} : { where: spec.where }),
     ...(spec.orderBy === undefined ? {} : { orderBy: spec.orderBy }),
-    limit: spec.limit,
   }
-  // Межа менша за межу сервера на рядок: наступну сторінку показує зайвий.
-  if (!(spec.limit < READ_LIMIT_MAX)) throw invalid("limit")
-  const parsed = readQuerySchema.safeParse(query)
+  const first: RegisterPageQuery = { ...query, limit: FIRST_STEP }
+  const parsed = readQuerySchema.safeParse(first)
   if (!parsed.success)
     throw invalid(parsed.error.issues[0]?.path.join(".") ?? "")
   const source = registerSource(entry, spec.source)
@@ -158,7 +179,7 @@ export function resultFormOf(
     throw invalid(
       typeof spec.source === "string" ? "source" : "source.virtualTable"
     )
-  const mapped = readQueryToWire(ctx.index, query)
+  const mapped = readQueryToWire(ctx.index, first)
   if (!mapped.ok) throw new CommandFailure(mapped.invalid)
   if (spec.where !== undefined)
     compileFilter(
@@ -193,7 +214,6 @@ export function resultFormOf(
       spec.where ?? null,
       spec.orderBy ?? [],
       include.map((step) => step.attribute).sort(),
-      spec.limit,
     ]),
     register: spec.object,
     query,
@@ -207,36 +227,80 @@ export function resultFormOf(
   }
 }
 
-/** What a read of a page tells its view. */
+/** What a read of a result tells its view. */
 export interface ResultReader {
   /**
-   * The page answered in this request: from here on the answer can be judged by
+   * The rows came in this request: from here on the answer can be judged by
    * the first rights snapshot, though the targets of `include` still fly.
    */
   answered(request: number | undefined): void
-  /** Inside the `commit`: takes the page, whole; `false` — nobody wants it now. */
+  /** Inside the `commit`: takes the answer, whole; `false` — nobody wants it now. */
   hold(result: HeldResult): boolean
   /** The view, which owns the rows of the targets. */
   readonly owner: IncludeOwner
 }
 
-/** Reads one page of a result and the targets its rows refer to. */
+/**
+ * What the count of the rows says of the rest, for a read of `step` rows.
+ * `cut` — the budget cut the answer: a larger read would bring the same rows.
+ */
+function restOf(
+  step: ResultStep,
+  came: number,
+  cut: boolean
+): Pick<HeldResult, "hasMore" | "atLimit"> {
+  const atLimit = cut || came >= REGISTER_READ_LIMIT_MAX
+  return { hasMore: !atLimit && came > step, atLimit }
+}
+
+/**
+ * Рядок, який не змінився, лишається тим самим об'єктом: відповідь приносить
+ * усі рядки знову, а таблиця на дві тисячі рядків перебудовувала б кожен.
+ */
+export function keepEqualRows(
+  held: HeldResult,
+  before: HeldResult | undefined
+): HeldResult {
+  if (before === undefined) return held
+  const known = new Map(before.rows.map((row) => [row.key, row]))
+  const rows = held.rows.map((row) => {
+    const was = known.get(row.key)
+    return was !== undefined && equalValue(was.values, row.values) ? was : row
+  })
+  return { ...held, rows: Object.freeze(rows) }
+}
+
+/**
+ * Reads `step` rows of a result and the targets the rows refer to. `spares` —
+ * the read is a growth of a confirmed view: the targets the view already holds
+ * are not read again.
+ */
 export function readResult(
   ctx: ReaderHost,
   form: ResultForm,
-  { start, offset }: Pick<HeldResult, "start" | "offset">,
+  {
+    start,
+    step,
+    spares,
+  }: Pick<HeldResult, "start" | "step"> & { readonly spares: boolean },
   token: GenerationToken,
   view: ResultReader,
   flight: Flight
 ): Promise<GatedRead> {
-  const { limit } = form.query
   return readGated(
     ctx,
     async (bound) => {
       const { source, limits } = bound
       const { items } = await source.read([
-        // Зайвий рядок не показано: він лише каже, що далі щось є.
-        { type: "result", query: { ...form.query, offset, limit: limit + 1 } },
+        // Зайвий рядок не показано: він лише каже, що далі щось є. На межі
+        // сервера просити його не можна.
+        {
+          type: "result",
+          query: {
+            ...form.query,
+            limit: Math.min(step + 1, REGISTER_READ_LIMIT_MAX),
+          },
+        },
       ])
       const item = items[0]!
       if (!item.ok) throw new CommandFailure(item.error)
@@ -246,59 +310,54 @@ export function readResult(
       view.answered(request)
       const raw = item.rows.rows
       const rows = Object.freeze(
-        raw.slice(0, limit).map((values, at) => {
+        raw.slice(0, step).map((values, at) => {
           const frozen = frozenValues(values)
           return Object.freeze({ key: form.keyOf(frozen, at), values: frozen })
         })
       )
-      const more = raw.length > limit || item.rows.more === true
+      const rest = restOf(step, raw.length, item.rows.more === true)
       const wanted = includeKeys(
         form.include,
         rows.map((row) => row.values)
+      )
+      const kept = new Map(
+        [...wanted].map(([object, keys]) => {
+          const held = spares ? view.owner.included.get(object) : undefined
+          return [object, new Set(keys.filter((key) => held?.has(key)))]
+        })
+      )
+      // Тримані ключі не просять, а не лише пропускають: ключ, на який читання
+      // відповіло без рядка, — зниклий.
+      const asked = new Map(
+        [...wanted].map(([object, keys]) => [
+          object,
+          keys.filter((key) => !kept.get(object)!.has(key)),
+        ])
       )
       const included = token.valid
         ? await completeIncluded(
             source,
             form.include,
-            wanted,
+            asked,
             new Map(),
             limits.keysPerRequest
           )
         : new Map()
       return (scope) => {
-        if (view.hold({ rows, offset, more, start, request }))
-          applyIncluded(bound, scope, view.owner, included, start)
+        if (view.hold({ rows, step, ...rest, start, request }))
+          applyIncluded(bound, scope, view.owner, included, start, kept)
       }
     },
     flight
   )
 }
 
-/** The offset after the page: a page the budget cut goes on from its last row. */
-export const nextOffset = (held: HeldResult): number =>
-  held.offset + held.rows.length
-
-const NOWHERE = {
-  offset: 0,
-  hasNext: false,
-  hasPrevious: false,
-  atOffsetLimit: false,
-} as const
-
-function placeOf(held: HeldResult) {
-  const beyond = nextOffset(held) > READ_OFFSET_MAX
-  return {
-    offset: held.offset,
-    hasNext: held.more && !beyond,
-    hasPrevious: held.offset > 0,
-    atOffsetLimit: held.more && beyond,
-  }
-}
+const NOTHING_MORE = { hasMore: false, atLimit: false } as const
 
 /**
  * The snapshot of a held view; `stale` — the register is marked stale-client.
  * Equal to `prev` in everything — `prev` itself: a change of a target row no
- * row of the page shows is no change of the view.
+ * row of the view shows is no change of the view.
  */
 export function resultSnapshot(
   s: {
@@ -330,7 +389,8 @@ export function resultSnapshot(
     status: s.status,
     ...(s.error === undefined ? {} : { error: s.error }),
     rows: sameRows ? prev.rows : Object.freeze(rows),
-    ...(held === undefined ? NOWHERE : placeOf(held)),
+    hasMore: held?.hasMore ?? false,
+    atLimit: held?.atLimit ?? false,
     ...(stale ? { isStale: true as const } : {}),
   }
   const names = Object.keys({ ...prev, ...next }) as (keyof ResultSnapshot)[]
@@ -342,7 +402,7 @@ export function resultSnapshot(
 export const RESULT_LOADING: ResultSnapshot = Object.freeze({
   status: "loading",
   rows: NO_ROWS,
-  ...NOWHERE,
+  ...NOTHING_MORE,
 })
 
 /** The snapshot after the close, with its reason. */
@@ -353,5 +413,5 @@ export const closedResult = (
     status: "purged",
     ...(reason === undefined ? {} : { reason }),
     rows: NO_ROWS,
-    ...NOWHERE,
+    ...NOTHING_MORE,
   })

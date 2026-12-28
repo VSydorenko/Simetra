@@ -14,6 +14,7 @@ import {
   type RuntimeCatalog,
   type RuntimeReport,
 } from "simetra/model"
+import { reportSection } from "../reports/catalog"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
@@ -134,6 +135,30 @@ describe("reports section of the runtime catalog", () => {
         onlyBy: [field("item")],
       },
     ])
+  })
+
+  it("names the columns that cut an aggregate in time", async () => {
+    const balance = {
+      opening: "qty_opening",
+      receipt: "qty_receipt",
+      expense: "qty_expense",
+    }
+    expect(report.measures[0]).toMatchObject({ time: balance })
+    expect(report.measures[1]).toMatchObject({ time: balance })
+    const byPeriod = stock().virtualTables.find(
+      (t) => t.kind === "turnoversByPeriod"
+    )!
+    expect(byPeriod.columns.map((c) => c.column)).toEqual(
+      expect.arrayContaining([balance.receipt, balance.expense])
+    )
+    const turnover = await reportOf({
+      report: (r) => {
+        r.measures[0]!.value = "expense"
+      },
+    })
+    expect(turnover.measures[0]).toMatchObject({
+      time: { turnover: "qty_expense" },
+    })
   })
 
   it("carries a formula as a tree over measure ids", () => {
@@ -272,6 +297,7 @@ describe("reports section of the runtime catalog", () => {
       "virtualTable",
       "publicRead",
       "description",
+      "time",
     ]) {
       expect(text).not.toContain(`"${key}"`)
     }
@@ -371,6 +397,67 @@ describe("readHash of a report", () => {
       form.version = undefined
     }
     expect(await hashOf({})).toBe(report.readHash)
+  })
+
+  // Стандартні поля звіт має без оголошення, тож їхня форма теж міняє запит.
+  it("changes when the document is no longer available", async () => {
+    const found = files({
+      stock: (s) => {
+        s.recorderTypes = [
+          ...(s.recorderTypes as Json[]),
+          { kind: "Document", name: "Receipt" },
+        ]
+      },
+    })
+    const register = { kind: "AccumulationRegister", name: "Stock" }
+    const file = "documents/Receipt/Receipt.meta.json"
+    found.set(
+      file,
+      JSON.stringify({
+        ...(JSON.parse(found.get(file)!) as Json),
+        registerMovements: [register],
+        posting: {
+          movements: [
+            {
+              register,
+              source: "document",
+              movementType: "Receipt",
+              fields: { qty: "1", placeNote: "'x'", stockNote: "'x'" },
+            },
+          ],
+        },
+      })
+    )
+    const { model, diagnostics } = await compile(found)
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const receipt = model!.objects.find(
+      (o) => o.kind === "Document" && o.name === "Receipt"
+    )!.id
+    const hash = (
+      catalogCommands: NonNullable<typeof model>["catalogCommands"]
+    ) =>
+      buildRuntimeCatalog({ ...model!, catalogCommands }).reports![0]!.readHash
+    const both = hash(model!.catalogCommands)
+    // Мітка другого документа — форма значення пари.
+    expect(both).not.toBe(report.readHash)
+    const one = hash(
+      model!.catalogCommands.filter((c) => c.objectId !== receipt)
+    )
+    expect(one).not.toBe(both)
+    expect(one).not.toBe(report.readHash)
+  })
+
+  // Колонку періоду задає платформа, тож метадані її форми не змінять.
+  it("changes with the shape of the period", async () => {
+    const { model } = await compile(files())
+    const hash = (period: string) =>
+      reportSection(model!, server.registers!, {
+        shapeOf: ({ name }) => (name === "period" ? period : name),
+        publicReadOf: () => undefined,
+        inCatalog: () => true,
+      }).reports![0]!.readHash
+    expect(hash("date")).toBe(hash("date"))
+    expect(hash("date")).not.toBe(hash("moment"))
   })
 
   it("changes with the type of a column a field takes", async () => {

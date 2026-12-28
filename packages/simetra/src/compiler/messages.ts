@@ -132,6 +132,8 @@ function interfaceTargetOf(role: string | number | undefined): string {
       return "an object of kind Subsystem"
     case "presentation.relatedObject":
       return "a catalog or a document (a related list shows only a kind with presentation)"
+    case "presentation.report":
+      return "an object of kind Report"
     case "subsystem.object":
       return "a catalog, a document or a report (a subsystem shows only what a person can open)"
     default:
@@ -146,6 +148,8 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
       return "об'єкт виду Subsystem"
     case "presentation.relatedObject":
       return "довідник або документ (пов'язаний список показує лише вид із поданням)"
+    case "presentation.report":
+      return "об'єкт виду Report"
     case "subsystem.object":
       return "довідник, документ або звіт (підсистема показує лише те, що людина може відкрити)"
     default:
@@ -168,8 +172,8 @@ const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
           uk: `По порядку: 1) лишіть періодичність і пояс як є та скасуйте проведення документів, що записали ці рядки; 2) сплануйте й застосуйте зміну; 3) проведіть документи знову. Рядки: ${p.show}.`,
         }[locale]
       : {
-          en: `In this order: 1) before the change, as the owner of the database, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. If only the time zone changes, first apply periodicity "Second", then do step 1, then apply the time zone together with the former periodicity.`,
-          uk: `По порядку: 1) до зміни, від власника бази, лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Якщо міняється лише пояс, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із попередньою періодичністю.`,
+          en: `In this order: 1) before the change, as the owner of the database, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. If the time zone changes, also together with the periodicity, first apply periodicity "Second", then do step 1, then apply the time zone together with the periodicity you need.`,
+          uk: `По порядку: 1) до зміни, від власника бази, лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Якщо міняється пояс, також разом із періодичністю, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із потрібною періодичністю.`,
         }[locale]
 
 const registerKeyFix = (p: DiagnosticParams, locale: "en" | "uk") =>
@@ -1269,15 +1273,11 @@ const UNSUPPORTED: Readonly<
     parts: "a second part",
     cols: "columns",
     blocks: "a second block of rows",
-    period: 'the field "period"',
-    recorder: 'the field "recorder"',
   },
   uk: {
     parts: "другої частини",
     cols: "колонок",
     blocks: "другого блоку рядків",
-    period: 'поля "period"',
-    recorder: 'поля "recorder"',
   },
 }
 
@@ -1816,8 +1816,25 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Звіт ще не формує ${UNSUPPORTED.uk[String(p.feature)] ?? "цього"}`,
     hint: {
-      en: "A report now forms one part with one block of rows over its own fields: remove this member; declare a second variant or report for another breakdown.",
-      uk: "Зараз звіт формує одну частину з одним блоком рядків за власними полями: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
+      en: "A report now forms one part with one block of rows: remove this member; declare a second variant or report for another breakdown.",
+      uk: "Зараз звіт формує одну частину з одним блоком рядків: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
+    },
+  },
+  "report.recorder-unavailable": {
+    en: () => 'A report over this register cannot name "recorder"',
+    uk: () => 'Звіт над цим регістром не може назвати "recorder"',
+    hint: {
+      en: 'Every document in "recorderTypes" of the register must be in the runtime catalog: declare the rights to write the missing document, or remove "recorder" from the variant.',
+      uk: 'Кожен документ із "recorderTypes" регістра мусить бути в каталозі рантайму: оголосіть права на запис документа, якого бракує, або приберіть "recorder" з варіанта.',
+    },
+  },
+  "report.recorder-balance": {
+    en: () => 'A balance needs a filter by "recorder" that holds one document',
+    uk: () =>
+      'Залишок вимагає відбору за "recorder", який закріплює один документ',
+    hint: {
+      en: 'The balance is taken at the moment of one document: write { "attribute": "recorder", "op": "eq", "value": … }, not under "or" or "not", or remove the measures with "opening" and "closing" and the formulas and order over them.',
+      uk: 'Залишок береться на момент одного документа: пишіть { "attribute": "recorder", "op": "eq", "value": … } не під "or" чи "not" або приберіть показники з "opening" і "closing" та формули й порядок над ними.',
     },
   },
   "report.variant-empty": {
@@ -3346,6 +3363,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `A related list goes through one header attribute that references the object of the form: a single Ref (not an array) or a standard reference field (owner, parent, author). ${p.attributes ? `Name one of: ${p.attributes}; or remove the element.` : `${p.sourceKind} "${p.source}" has none: remove the element.`}`,
       uk: (p) =>
         `Пов'язаний список іде за одним реквізитом шапки, що посилається на об'єкт форми: одиночним Ref (не масивом) або стандартним полем-посиланням (власник, батько, автор). ${p.attributes ? `Назвіть один з: ${p.attributes}; або приберіть елемент.` : `У ${p.sourceKind} "${p.source}" таких немає: приберіть елемент.`}`,
+    },
+  },
+  "form.report-field-target": {
+    en: (p) =>
+      `The report on the form names field "${p.field}" of Report "${p.report}", which does not reference ${p.kind} "${p.object}" and nothing else`,
+    uk: (p) =>
+      `Звіт на формі називає поле "${p.field}" звіту "${p.report}", а воно посилається не на ${p.kind} "${p.object}" або не лише на нього`,
+    hint: {
+      en: (p) =>
+        `A report on a form shows the numbers of one record, so its field takes a single Ref to the object of the form in every source. ${p.fields ? `Name one of: ${p.fields}; or remove the element.` : `Report "${p.report}" has none: declare such a field in the report or remove the element.`}`,
+      uk: (p) =>
+        `Звіт на формі показує числа одного запису, тож його поле в кожному джерелі — одиночний Ref на об'єкт форми. ${p.fields ? `Назвіть одне з: ${p.fields}; або приберіть елемент.` : `У звіту "${p.report}" таких немає: оголосіть таке поле у звіті або приберіть елемент.`}`,
     },
   },
   "form.slot-duplicate": {

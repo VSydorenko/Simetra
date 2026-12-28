@@ -3,6 +3,8 @@ import {
   fieldOrderable,
   filterCollator,
   reportCellAttribute,
+  reportGroupKey,
+  reportStandardFieldOf,
   type CommandError,
   type FieldDescriptor,
   type FilterCollator,
@@ -136,24 +138,35 @@ const placeOf = (value: ReportKeyValue): number =>
       : 1
 
 /**
- * Порядок за полем групи. Посилання — за назвою; сховане стоїть після видимих
- * і лише за `id`: його місце не має нічого казати про назву. Цілі різних видів
- * — групами за міткою виду. Напрям перевертає лише назви.
+ * Порядок за полем групи. Документ — за часом. Інше посилання — за назвою;
+ * сховане стоїть після видимих і лише за `id`: його місце не має нічого казати
+ * про назву. Цілі різних видів — групами за міткою виду. Напрям перевертає
+ * назви й документи.
  */
 function fieldSteps(
   resolved: ResolvedReport,
-  { field, attribute }: ResolvedReport["groups"][number],
+  group: ResolvedReport["groups"][number],
   direction: Direction,
   collator: FilterCollator,
   targets: Targets
 ): Comparator[] {
-  const column = resolved.table.columns.find((c) => c.name === attribute)!
+  if (reportStandardFieldOf(group.field) === "recorder") {
+    // Місце в часі рахує база тим самим вікном, що й залишок; схований
+    // документ стоїть за ним теж: інакше число не наростало б за рядками.
+    const sign = direction === "desc" ? -1 : 1
+    return [(a, b) => sign * (a.place! - b.place!)]
+  }
+  const column = resolved.columns.get(group.field)!
   if (!isReferenceColumn(resolved, column)) {
     // UUID без цілі порядку для людини не має: він лише сталий.
     const descriptor: FieldDescriptor = fieldOrderable(column)
       ? describe(column)
       : { type: "Key" }
-    return [step(descriptor, direction, collator, (r) => r.raw.get(field))]
+    return [
+      step(descriptor, direction, collator, (r) =>
+        r.raw.get(reportGroupKey(group))
+      ),
+    ]
   }
   const valueOf = ({ key }: NumbersRow) => key.at(-1)!.value
   const targetOf = (row: NumbersRow) => {
@@ -248,10 +261,7 @@ const pathOf = (resolved: ResolvedReport, key: readonly ReportKeyPart[]) =>
     key.map(({ field, value }) => {
       if (value.type !== "value")
         return "id" in value ? [value.ref, value.id] : 0
-      const { attribute } = resolved.groups.find((g) => g.field === field)!
-      const { castType } = resolved.table.columns.find(
-        (c) => c.name === attribute
-      )!
+      const { castType } = resolved.columns.get(field)!
       return castType === "numeric" && String(value.value).includes(".")
         ? String(value.value).replace(/\.?0+$/, "")
         : value.value
@@ -310,9 +320,9 @@ export async function reportResult(
   const targets = await targetsOf(catalog, numbers, run)
   const rows = numbers.map((row) => ({
     ...row,
-    key: row.key.map(({ field, value }) => ({
-      field,
-      value: named(value, targets),
+    key: row.key.map((part) => ({
+      ...part,
+      value: named(part.value, targets),
     })),
   }))
   const { report, source, settings, shown } = resolved

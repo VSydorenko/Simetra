@@ -3,9 +3,11 @@ import {
   scopeFieldOf,
   type CatalogEntry,
   type CatalogEntryAttribute,
+  type CatalogEntryReport,
   type CatalogIndex,
 } from "simetra/model"
 import { ValueList } from "../fields/value-list"
+import { fieldAttribute } from "./sheet-part"
 
 /*
  * Записи, на які звіт посилається не реквізитом-посиланням: скоуп — самим UUID,
@@ -51,7 +53,22 @@ export function carrierAsRef(
     attribute.service === true && attribute.type === "UUID"
       ? scopeRoot(catalog, scopeKind)
       : undefined
-  return root === undefined ? attribute : refTo(root.id)
+  if (root === undefined) return attribute
+  // Порожнім носій буває лише там, де це дозволено: інакше такий відбір зайвий.
+  const { notNull } = attribute
+  return { ...refTo(root.id), ...(notNull === undefined ? {} : { notNull }) }
+}
+
+/** The type a field of the report has in a filter: what its values mean to a person. */
+export function filterAttribute(
+  of: { readonly report: CatalogEntryReport; readonly catalog: CatalogIndex },
+  field: CatalogEntryReport["fields"][number]
+): CatalogEntryAttribute | undefined {
+  const { report, catalog } = of
+  const attribute = fieldAttribute(of, field)
+  const source = report.sources.find(({ id }) => id === field.from[0]!.source)
+  const register = catalog.registerById.get(source?.register ?? "")
+  return attribute && carrierAsRef(attribute, catalog, register?.scopeKind)
 }
 
 /** Значення пари `{ type, id }` як посилання на її об'єкт. */

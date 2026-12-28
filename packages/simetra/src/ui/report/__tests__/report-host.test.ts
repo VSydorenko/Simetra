@@ -103,7 +103,13 @@ const answer = (
     parts: [result],
   })
 
+/** Довідник із представленням: лише такий запис форма вміє вибрати. */
+const TARGET = catalogEntry({
+  ...{ id: id(43), kind: "Catalog", name: "Buyer", kindLabel: "buyer" },
+  presentation: { attribute: "title" },
+})
 const RUNTIME_OBJECTS = [
+  TARGET,
   ...OBJECTS,
   catalogEntry({
     ...{ id: RECORDER_ID, kind: "Document", name: "Doc", kindLabel: "doc" },
@@ -135,12 +141,15 @@ afterEach(() => {
   holder.current()?.dispose()
 })
 
-function open(entry: CatalogEntryReport = ENTRY) {
+function open(
+  entry: CatalogEntryReport = ENTRY,
+  registers = [...catalog.registerById.values()]
+) {
   const whole = {
     ...clientCatalog(),
     timezone: "Europe/Kyiv",
-    objects: [...catalog.byId.values()],
-    registers: [...catalog.registerById.values()],
+    objects: [...catalog.byId.values(), TARGET],
+    registers,
     reports: [entry],
   }
   holder.replace(
@@ -316,6 +325,134 @@ describe("the variants", () => {
       screen.getByRole("combobox", { name: en["report.variant"], hidden: true })
         .textContent
     ).toContain("By client")
+  })
+})
+
+describe("the filters on the screen", () => {
+  const NORTH = {
+    where: { attribute: STORE, op: "eq" as const, value: "North" },
+  }
+  const NOT_WEST = {
+    where: { attribute: STORE, op: "ne" as const, value: "West" },
+  }
+  const FILTERED = {
+    ...ENTRY,
+    variants: [
+      { ...BY_CLIENT, screen: [STORE], filters: [NOT_WEST, NORTH] },
+      { ...BY_PRODUCT, screen: [STORE] },
+    ],
+  }
+  const row = (o: ReturnType<typeof open>) => ({
+    mark: () =>
+      o.region.querySelector<HTMLInputElement>(
+        `[data-field-id="${STORE}"] input`
+      )!,
+    value: () =>
+      o.region.querySelector<HTMLElement>(`[data-field-id="${STORE}"] button`)!,
+  })
+  const marked = (o: ReturnType<typeof open>) =>
+    [
+      ...o.region.querySelectorAll('[data-variant-id][aria-pressed="true"]'),
+    ].map((one) => one.textContent)
+  async function opened() {
+    const o = open(FILTERED)
+    await o.form()
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    return { ...o, ...row(o), marked: () => marked(o) }
+  }
+  async function enter(o: Awaited<ReturnType<typeof opened>>, text: string) {
+    fireEvent.click(o.value())
+    await flush()
+    const form = document.querySelector<HTMLElement>(".simetra-condition")!
+    fireEvent.change(within(form).getByLabelText("Store"), {
+      target: { value: text },
+    })
+    fireEvent.submit(form)
+    await flush()
+  }
+
+  it("a changed one keeps the old numbers and the filters no row shows", async () => {
+    const o = await opened()
+    expect(o.value().textContent).toBe("Store: North")
+    expect(o.marked()).toEqual(["By client"])
+    await enter(o, "South")
+    expect(o.value().textContent).toBe("Store: South")
+    expect(sent).toHaveLength(1)
+    expect(o.text()).toContain(en["report.changed"])
+    expect(o.marked()).toEqual([en["report.changedVariant"]])
+    await o.form()
+    expect(sent[1]!.settings.filters).toEqual([
+      NOT_WEST,
+      { where: { attribute: STORE, op: "eq", value: "South" } },
+    ])
+  })
+
+  it("switched off keeps its value, is not sent, and on again changes nothing", async () => {
+    const o = await opened()
+    fireEvent.click(o.mark())
+    await flush()
+    expect(o.mark().checked).toBe(false)
+    expect(o.value().textContent).toBe("Store: North")
+    await o.form()
+    expect(sent[1]!.settings.filters).toEqual([NOT_WEST])
+    await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
+    fireEvent.click(o.mark())
+    await o.form()
+    expect(sent[2]!.settings).toEqual(sent[0]!.settings)
+    expect(o.marked()).toEqual(["By client"])
+  })
+
+  it("a press on the own variant brings its filters back and leaves the period", async () => {
+    const o = await opened()
+    await enter(o, "South")
+    fireEvent.change(o.date("From"), { target: { value: "2026-12-10" } })
+    fireEvent.blur(o.date("From"))
+    fireEvent.click(o.variant("By client"))
+    await flush()
+    expect(sent[1]!.settings).toEqual({
+      ...sent[0]!.settings,
+      period: { from: "2026-12-10", to: "2026-12-31" },
+    })
+    expect(o.marked()).toEqual(["By client"])
+    expect(o.value().textContent).toBe("Store: North")
+  })
+
+  it("another variant brings its own; the one the form cannot say is no row value", async () => {
+    const o = await opened()
+    fireEvent.click(o.variant("By product"))
+    await flush()
+    expect(sent[1]!.settings.filters).toEqual(BY_PRODUCT.filters)
+    expect(o.value().textContent).toBe(`Store: ${en["value.notSelected"]}`)
+    expect(o.mark().disabled).toBe(true)
+    await enter(o, "South")
+    await o.form()
+    expect(sent[2]!.settings.filters).toEqual([
+      ...BY_PRODUCT.filters!,
+      { where: { attribute: STORE, op: "contains", value: "South" } },
+    ])
+  })
+
+  // Назви немає (стани — `record-words.test.ts`): числа звужено й далі.
+  it("a record that cannot be named is said in words, and its filter stays", async () => {
+    const [register] = catalog.registerById.values()
+    const columns = register!.movements!.columns.map((column) =>
+      column.name === "client"
+        ? { ...column, ref: { object: TARGET.id, constraint: "client" } }
+        : column
+    )
+    const filters = [
+      { where: { attribute: CLIENT, op: "in" as const, value: [id(77)] } },
+    ]
+    const o = open(
+      { ...ENTRY, variants: [{ ...BY_CLIENT, screen: [CLIENT], filters }] },
+      [{ ...register!, movements: { ...register!.movements!, columns } }]
+    )
+    await flush()
+    const value = o.region.querySelector(`[data-field-id="${CLIENT}"] button`)!
+    expect(value.textContent).toBe(`Client: ${en["record.unreadable"]}`)
+    expect(o.region.innerHTML).not.toContain(id(77))
+    await o.form()
+    expect(sent[0]!.settings.filters).toEqual(filters)
   })
 })
 

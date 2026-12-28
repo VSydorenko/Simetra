@@ -128,6 +128,30 @@ describe("the lists of records", () => {
     expect(createDeviceStore(window, B).read("openPages")).toEqual([])
   })
 
+  it("the filters switched off stay beside the settings; broken ones leave alone", () => {
+    const id = "00000000-0000-4000-8000-000000000001"
+    const settings = {
+      ...{ variant: id, period: { from: "2026-12-01", to: null } },
+      ...{ parts: [{ rows: [{ groups: [] }] }], measures: [id] },
+    }
+    const off = [
+      { where: { attribute: id, op: "in" as const, value: ["secret"] } },
+    ]
+    const report = { object: "Report.Sales", key: "v1", used: 1, settings }
+    const store = createDeviceStore(window, A)
+    store.write("openPages", () => [
+      { ...report, off },
+      { ...report, key: "v2", off: [{ where: { op: "in" } }] as never },
+    ])
+    expect(createDeviceStore(window, A).read("openPages")).toEqual([
+      { ...report, off },
+      { ...report, key: "v2" },
+    ])
+    // Ключі записів у відборі бачить лише та людина, яка їх вибрала.
+    expect(createDeviceStore(window, B).read("openPages")).toEqual([])
+    expect(document.cookie).not.toContain("secret")
+  })
+
   it("the same object until the text changes; a change starts from what another tab wrote", () => {
     const store = createDeviceStore(window, A)
     const other = createDeviceStore(window, A)

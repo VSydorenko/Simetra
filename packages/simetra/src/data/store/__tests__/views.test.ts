@@ -432,7 +432,7 @@ describe("view registry and holds", () => {
     }
     const stock: ResultSpec = {
       ...{ kind: "result", object: "AccumulationRegister.Stock" },
-      ...{ source: "movements", limit: 5 },
+      ...{ source: "movements" },
     }
 
     it.each([

@@ -6,19 +6,22 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
-import type {
-  CatalogEntry,
-  CatalogFormElement,
-  CatalogRelatedList,
-  LocalizedString,
+import {
+  reportName,
+  type CatalogEntry,
+  type CatalogFormElement,
+  type LocalizedString,
 } from "simetra/model"
 import {
   formLayout,
+  isRelated,
   type FormLayout,
   type FormNode,
+  type RelatedElement,
   type RelatedListNode,
+  type RelatedNode,
 } from "simetra/ui/model"
-import { useCatalogIndex } from "../catalog"
+import { useCatalogIndex, useReportById } from "../catalog"
 import { useTexts } from "../messages"
 import { Tabs, type TabItem } from "../primitives/tabs"
 
@@ -27,25 +30,23 @@ export const MAIN_TAB = "main"
 /** The tab of the platform with the movements of a document. */
 export const MOVEMENTS_TAB = "movements"
 
-/** A related list of the form and the tab it stands on when the card has it. */
-export interface PlacedList extends CatalogRelatedList {
+/** A related element of the form and the tab it stands on when the card has it. */
+export interface PlacedRelated {
   readonly tab: string
+  readonly element: RelatedElement
 }
 
-/** Every related list of the form, wherever it stands. */
-export function relatedLists(
+/** Every related list and report of the form, wherever it stands. */
+export function relatedElements(
   elements: readonly CatalogFormElement[]
-): readonly PlacedList[] {
+): readonly PlacedRelated[] {
   const inside = (
     list: readonly CatalogFormElement[],
     tab?: string
-  ): PlacedList[] =>
+  ): PlacedRelated[] =>
     list.flatMap((element) => {
+      if (isRelated(element)) return [{ tab: tab ?? element.id, element }]
       switch (element.type) {
-        case "relatedList": {
-          const { id, object, attribute } = element
-          return [{ tab: tab ?? id, object, attribute }]
-        }
         case "group":
           return inside(element.children, tab)
         case "tabs":
@@ -69,16 +70,16 @@ export function useFormLayout(
   entry: CatalogEntry,
   /** The names of the header fields this card has. */
   fields: readonly { readonly name: string }[],
-  /** Whether this card has the related list; stable between frames. */
-  lists: (list: CatalogRelatedList) => boolean,
+  /** Whether this card has the related element; stable between frames. */
+  has: (element: RelatedElement) => boolean,
   folder: boolean
 ): FormLayout {
   const { presentationById } = useCatalogIndex()
   const form = presentationById.get(entry.id)?.form
   return useMemo(() => {
     const shown = new Set(fields.map(({ name }) => name))
-    return formLayout(entry, form, (name) => shown.has(name), lists, folder)
-  }, [entry, form, fields, lists, folder])
+    return formLayout(entry, form, (name) => shown.has(name), has, folder)
+  }, [entry, form, fields, has, folder])
 }
 
 /** Where the form puts a field of the header or a tabular section. */
@@ -102,6 +103,7 @@ export function placesOf({ main, tabs }: FormLayout): readonly FormPlace[] {
         // Полів у них немає: відмові там не стати.
         case "text":
         case "relatedList":
+        case "report":
           return []
       }
     })
@@ -131,10 +133,10 @@ interface Drawing {
     alone: boolean
   ): ReactElement | null
   /**
-   * The related list with its key, on the open tab only; `alone` — nothing else
-   * stands on the tab.
+   * The related list or report with its key, on the open tab only; `alone` —
+   * nothing else stands on the tab.
    */
-  list(this: void, node: RelatedListNode, alone: boolean): ReactElement
+  related(this: void, node: RelatedNode, alone: boolean): ReactElement
 }
 
 function Group(props: {
@@ -197,8 +199,9 @@ function Nodes(props: {
           createElement(Nodes, { nodes: node.nodes, drawing, open })
         )
       case "relatedList":
+      case "report":
         // Закрита вкладка нічого не читає.
-        return open ? drawing.list(node, alone) : null
+        return open ? drawing.related(node, alone) : null
     }
   })
   return createElement(Fragment, null, parts)
@@ -227,8 +230,9 @@ export function FormBody(
   const { message, title } = useTexts()
   const text: Drawing["text"] = (id, own) =>
     title(`catalog.${object}.${id}`, own, "")
-  const { field, table, list } = props
-  const drawing: Drawing = { text, field, table, list }
+  const { field, table, related } = props
+  const drawing: Drawing = { text, field, table, related }
+  const reportById = useReportById()
   const sectionTitle = (name: string) =>
     title(
       `catalog.${object}.${name}`,
@@ -244,12 +248,18 @@ export function FormBody(
       ? `${said}: ${title(`${path}.${by.name}`, by.title, by.name)}`
       : said
   }
+  const reportTitle = (id: string): string => {
+    const { name, title: own } = reportById(id)!
+    return title(`catalog.${reportName({ name })}`, own, name)
+  }
   const nameOf = ({ id, name }: FormLayout["tabs"][number]): string =>
     "title" in name
       ? text(id, name.title)
       : "section" in name
         ? sectionTitle(name.section)
-        : listTitle(name.list, name.among)
+        : "report" in name
+          ? reportTitle(name.report)
+          : listTitle(name.list, name.among)
   // Назва таблиці зайва, лише коли вкладка каже її саме, а списку — коли він на
   // вкладці один.
   const saysTitle = (tab: FormLayout["tabs"][number]): boolean => {
@@ -257,6 +267,7 @@ export function FormBody(
     return (
       rest.length === 0 &&
       (first?.type === "relatedList" ||
+        first?.type === "report" ||
         (first?.type === "table" &&
           nameOf(tab) === sectionTitle(first.section)))
     )

@@ -1,0 +1,135 @@
+import { useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCan,
+  useReport,
+  type ReportChoice,
+  type ReportStart,
+  type UseReportResult,
+} from "simetra/data/react"
+import {
+  reportName,
+  reportVariantSettings,
+  type CatalogEntryReport,
+} from "simetra/model"
+import { useCatalogReport } from "../catalog"
+import { useTexts } from "../messages"
+import { isChanged } from "./screen-filters"
+
+type Variant = CatalogEntryReport["variants"][number]
+
+export interface ReportScreenOptions extends ReportStart {
+  /** The logical name of the report, `"Report.<name>"`. */
+  report: string
+  /**
+   * Which one of the open ones it is: each has its own settings and numbers, and
+   * they outlive the screen. `initial` is only for a new one, and another `fixed`
+   * is another report. Default one for the report. `null` — the place does not
+   * know it yet: the report shows its first variant and cannot be formed.
+   */
+  instance?: string | null
+  /**
+   * The report forms itself once, when it is shown for the first time and the
+   * person may use it. Numbers removed with a right or to free the memory do not
+   * come back by themselves.
+   */
+  auto?: boolean
+}
+
+/** One open report on the screen: give it to the parts of `simetra/ui`. */
+export interface ReportScreen {
+  readonly entry: CatalogEntryReport
+  /** The title of the report in the interface language. */
+  readonly name: string
+  readonly report: UseReportResult
+  /** What is chosen: the settings and the filters switched off. */
+  readonly choice: ReportChoice
+  readonly fixed: NonNullable<ReportStart["fixed"]>
+  /** The variant the settings started from. */
+  readonly variant: Variant
+  /** The rows of the list of variants; «Changed» stands first when there is one. */
+  readonly variants: readonly {
+    readonly value: string
+    readonly label: string
+  }[]
+  /** The `value` of the chosen row. */
+  readonly current: string
+  /** Chooses a variant by its row and forms the report. */
+  chooseVariant(value: string | null): void
+  /** Forms the report; an unfinished date of the period holds it back. */
+  form(): void
+  /** Tells whether the period on the screen can be used. */
+  periodReady(is: boolean): void
+  /** Another variant was chosen this many times: an unfinished date is dropped. */
+  readonly choices: number
+  /** The title of a field, a measure or a variant in the interface language. */
+  titleOf(element: Pick<Variant, "name" | "title">): string
+}
+
+const ONLY_ONE = "main"
+/** Рядок «Змінений» переліку варіантів; `id` варіанта — UUID. */
+const CHANGED = "changed"
+const NONE: ReportScreen["fixed"] = []
+
+/**
+ * An open report for a screen of an application: draw it with `ReportFrame`,
+ * `ReportBar`, `ReportQuick` and `ReportNumbers`; `ReportHost` is made of the same.
+ */
+export function useReportScreen(options: ReportScreenOptions): ReportScreen {
+  const { instance = ONLY_ONE, initial, fixed = NONE, auto = false } = options
+  const { entry } = useCatalogReport(options.report)
+  const { message, title } = useTexts()
+  const report = useReport(entry, instance ?? undefined, { initial, fixed })
+  const { settings, off, status, isNew, form: formNow } = report
+  const choice = useMemo(() => ({ settings, off }), [settings, off])
+  const right = useCan("use", options.report)
+  const canForm = right === "allowed" || right === "server-decides"
+  useEffect(() => {
+    if (auto && isNew && instance !== null && canForm && status === "idle")
+      formNow()
+  }, [auto, isNew, instance, canForm, status, formNow])
+
+  // Набрана, а ще не віддана дата: звіт пішов би зі старим періодом.
+  const ready = useRef(true)
+  const [choices, setChoices] = useState(0)
+  const form = () => {
+    if (ready.current) formNow()
+  }
+  const path = `catalog.${reportName(entry)}`
+  const titleOf: ReportScreen["titleOf"] = (one) =>
+    title(`${path}.${one.name}`, one.title, one.name)
+  const variant = entry.variants.find(({ id }) => id === settings.variant)!
+  const changed = isChanged(variant, settings)
+  const current = changed ? CHANGED : variant.id
+  return {
+    ...{ entry, report, choice, fixed, variant, current, choices },
+    ...{ form, titleOf },
+    name: title(path, entry.title, entry.name),
+    variants: [
+      ...(changed
+        ? [{ value: CHANGED, label: message("report.changedVariant") }]
+        : []),
+      ...entry.variants.map((one) => ({ value: one.id, label: titleOf(one) })),
+    ],
+    chooseVariant(value) {
+      if (value === current) return
+      const found = entry.variants.find(({ id }) => id === value)
+      if (found === undefined) return
+      const own = reportVariantSettings(found)
+      if (found === variant) {
+        // Той самий варіант лишає змінений період: це вибір людини, і варіанта
+        // він не змінював.
+        report.choose({ settings: { ...own, period: settings.period } })
+        form()
+        return
+      }
+      // Дата, набрана для попереднього варіанта, у полі не лишається: з рівним
+      // періодом пікер сам її не скинув би.
+      setChoices((times) => times + 1)
+      report.choose({ settings: own })
+      formNow()
+    },
+    periodReady(is) {
+      ready.current = is
+    },
+  }
+}

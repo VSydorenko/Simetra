@@ -218,7 +218,9 @@ describe("the rights and the session", () => {
       readEpoch: () => 1,
       preloadRights: () => Promise.resolve(),
     })
-    handle.setSettings({ ...handle.getSnapshot().settings, period: YEAR })
+    handle.choose({
+      settings: { ...handle.getSnapshot().settings, period: YEAR },
+    })
     expect(rightsLosses.watched()).toBe(false)
     handle.form()
     await settle()
@@ -284,8 +286,9 @@ describe("the instances of a report", () => {
     const { store } = await overCore()
     const settings = store.report(REPORT, "a").getSnapshot().settings
     const mine = { ...settings, period: YEAR }
-    const started = (name: string, initial: ReportSettings) =>
-      store.report(REPORT, name, initial).getSnapshot().settings
+    const started = (name: string, settings: ReportSettings) =>
+      store.report(REPORT, name, { initial: { settings } }).getSnapshot()
+        .settings
     expect(started("mine", mine)).toEqual(mine)
     const gone = id(99)
     const where = { attribute: gone, op: "isNull" } as const
@@ -302,11 +305,108 @@ describe("the instances of a report", () => {
   })
 })
 
+describe("the filters switched off", () => {
+  const client = { id: id(6), name: "client", from: [] }
+  const empty = (attribute: string) => ({
+    where: { attribute, op: "isNull" as const },
+  })
+  const off = [empty(client.id)]
+
+  it("stay with the report and are never sent", async () => {
+    const h = await formed()
+    const { settings } = h.handle.getSnapshot()
+    h.handle.choose({ settings, off })
+    expect(h.handle.getSnapshot()).toMatchObject({ off, status: "ready" })
+    h.handle.form()
+    await settle()
+    expect(JSON.stringify(h.sent[1]!.settings)).not.toContain("isNull")
+  })
+
+  it("of a field that is gone are dropped alone", async () => {
+    const { store } = await overCore()
+    const { settings } = store.report(REPORT, "a").getSnapshot()
+    const mine = { ...settings, period: YEAR }
+    expect(
+      store
+        .report({ ...REPORT, fields: [client] }, "b", {
+          initial: { settings: mine, off: [empty(id(99)), ...off] },
+        })
+        .getSnapshot()
+    ).toMatchObject({ settings: mine, off })
+  })
+})
+
+describe("the fixed filters of a place", () => {
+  const fixed = [
+    { where: { attribute: id(6), op: "in" as const, value: ["mine"] } },
+  ]
+
+  it("go with every request and are in what the numbers were formed with, never in the choice", async () => {
+    const { store, sent } = await overCore()
+    const handle = store.report(REPORT, "card", { fixed })
+    handle.subscribe(() => {})
+    const { settings } = handle.getSnapshot()
+    const other = [{ where: { attribute: id(6), op: "isNull" as const } }]
+    for (const [n, filters] of [undefined, other].entries()) {
+      handle.choose({
+        settings: { ...settings, ...(filters && { filters }) },
+      })
+      handle.form()
+      await settle()
+      expect(sent[n]!.settings.filters).toEqual([...fixed, ...(filters ?? [])])
+      await sent[n]!.answer("1")
+      const now = handle.getSnapshot()
+      expect(now.status).toBe("ready")
+      expect(now.settings.filters).toEqual(filters)
+      expect(now.result!.applied.settings.filters).toContainEqual(fixed[0])
+    }
+  })
+
+  // Назву екземпляра сторінка бере з адреси, а адресу можна скласти навмисно.
+  it("another place with the same name is another report", async () => {
+    const { store, sent } = await overCore()
+    const page = store.report(REPORT, "card")
+    const card = store.report(REPORT, "card", { fixed })
+    expect(card).not.toBe(page)
+    expect(store.report(REPORT, "card", { fixed: [...fixed] })).toBe(card)
+    store.close(REPORT.id, "card")
+    card.subscribe(() => {})
+    card.form()
+    await settle()
+    expect(sent.at(-1)!.settings.filters).toEqual(fixed)
+  })
+})
+
+describe("a report that may form itself", () => {
+  it("is new until the first forming ends, with numbers or without; a cancelled one does not count", async () => {
+    const { handle, sent, close } = await overCore()
+    const isNew = () => handle.getSnapshot().isNew
+    expect(isNew()).toBe(true)
+    handle.form()
+    await settle()
+    close()
+    expect(handle.getSnapshot().status).toBe("idle")
+    expect(isNew()).toBe(true)
+    handle.subscribe(() => {})
+    handle.form()
+    await settle()
+    await sent.at(-1)!.fail({ code: "command.timeout" })
+    // Зміна знімає відмову, але сам себе звіт після неї не формує.
+    handle.choose({
+      settings: { ...handle.getSnapshot().settings, period: YEAR },
+    })
+    expect(handle.getSnapshot().status).toBe("idle")
+    expect(isNew()).toBe(false)
+  })
+})
+
 describe("one report opened twice", () => {
   async function twice() {
     const h = await formed()
     const other = h.store.report(REPORT, "b")
-    other.setSettings({ ...other.getSnapshot().settings, period: YEAR })
+    other.choose({
+      settings: { ...other.getSnapshot().settings, period: YEAR },
+    })
     other.form()
     await settle()
     return { ...h, other }
@@ -361,7 +461,7 @@ describe("a refusal", () => {
     await settle()
     await h.sent[1]!.fail({ code: "command.timeout" })
     const { settings } = h.handle.getSnapshot()
-    h.handle.setSettings({ ...settings, period: YEAR })
+    h.handle.choose({ settings: { ...settings, period: YEAR } })
     expect(h.seen()).toEqual(["settings-changed", "10"])
     expect(h.handle.getSnapshot().error).toBeUndefined()
   })
@@ -394,20 +494,22 @@ describe("forming", () => {
   it("changed settings mark the numbers and wait for the person", async () => {
     const h = await formed()
     const before = h.handle.getSnapshot().settings
-    h.handle.setSettings({ ...before, period: YEAR })
+    h.handle.choose({ settings: { ...before, period: YEAR } })
     // Зміна даних регістра теж не привід формувати.
     h.fake.setRegisterRows(STOCK, "movements", [])
     await vi.advanceTimersByTimeAsync(120_000)
     expect(h.seen()).toEqual(["settings-changed", "10"])
     expect(h.sent).toHaveLength(1)
-    h.handle.setSettings({ ...before })
+    h.handle.choose({ settings: { ...before } })
     expect(h.seen()).toEqual(["ready", "10"])
   })
 
   it("settings changed during the forming do not pass for the formed ones", async () => {
     const h = await overCore()
     h.handle.form()
-    h.handle.setSettings({ ...h.handle.getSnapshot().settings, period: YEAR })
+    h.handle.choose({
+      settings: { ...h.handle.getSnapshot().settings, period: YEAR },
+    })
     await settle()
     expect(h.sent[0]!.settings.period).toEqual({ named: "thisMonth" })
     await h.sent[0]!.answer("10")

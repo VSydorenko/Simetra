@@ -8,10 +8,10 @@ import {
   useSyncExternalStore,
   type ReactElement,
 } from "react"
-import { useCan, useDataRuntime } from "simetra/data/react"
-import type { ReportSettings } from "simetra/model"
+import { useCan, useDataRuntime, type ReportChoice } from "simetra/data/react"
 import { ReportHost, useDeviceSetting } from "simetra/ui"
-import { isSame, lastOf, opened, withSettings } from "./frame/record-lists"
+import { isSame, lastOf, opened, withChoice } from "./frame/record-lists"
+import { useVisit } from "./frame/visit"
 
 /*
  * Сторінка звіту: який екземпляр показано, каже адреса (`?view=<ключ>`), а його
@@ -73,43 +73,39 @@ export function ReportPage({ report }: { report: string }): ReactElement {
       goTo(latest ?? newView(), true)
   }, [isKnown, subject, view, latest, goTo])
 
-  // Раз на відкриття: закрите в іншій вкладці не вертається, а зміна скоупу під
-  // звітом не кладе його в перелік іншої організації. Звіт, якого людина
-  // формувати не може, сліду не лишає.
+  // Звіт, якого людина формувати не може, сліду не лишає.
   const answer = useCan("use", report)
   const allowed = answer !== "denied" && answer !== "awaiting-snapshot"
-  const written = useRef<string>(undefined)
   // Вибране до того, як запис з'явиться: хост каже його раніше.
-  const chosen = useRef<ReportSettings>(undefined)
-  useEffect(() => {
-    if (!isKnown || here === undefined || subject === undefined || !allowed)
-      return
-    const visit = `${subject} ${here.key}`
-    if (written.current === visit) return
-    written.current = visit
-    setPages((now) => opened(now, here, chosen.current))
-  }, [isKnown, here, subject, allowed, setPages])
+  const chosen = useRef<ReportChoice>(undefined)
+  useVisit(
+    isKnown && here !== undefined && subject !== undefined
+      ? `${subject} ${here.key}`
+      : undefined,
+    allowed,
+    () => setPages((now) => opened(now, here!, chosen.current))
+  )
   const keep = useCallback(
-    (settings: ReportSettings) => {
-      chosen.current = settings
-      if (here !== undefined)
-        setPages((now) => withSettings(now, here, settings))
+    (choice: ReportChoice) => {
+      chosen.current = choice
+      if (here !== undefined) setPages((now) => withChoice(now, here, choice))
     },
     [here, setPages]
   )
-  const openAgain = (settings: ReportSettings) => {
+  const openAgain = (choice: ReportChoice) => {
     const key = newView()
-    setPages((now) => opened(now, { object: report, key }, settings))
+    setPages((now) => opened(now, { object: report, key }, choice))
     goTo(key, false)
   }
 
+  const saved = here && pages.find((one) => isSame(one, here))
   return createElement(ReportHost, {
     // Інший екземпляр — інший екран: набране в попередньому сюди не переходить.
     key: view ?? "",
     ...{ report, page: true },
     instance: isKnown && view !== undefined ? view : null,
-    initial: here && pages.find((one) => isSame(one, here))?.settings,
-    onSettings: keep,
+    initial: saved?.settings && { settings: saved.settings, off: saved.off },
+    onChoice: keep,
     ...(allowed ? { onOpenAgain: openAgain } : {}),
   })
 }
