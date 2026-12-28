@@ -9,6 +9,7 @@ Contents:
 
 - [When to use it](#when-to-use-it)
 - [Declare and wire it](#declare-and-wire-it)
+- [Show it as a value, not as an input](#show-it-as-a-value-not-as-an-input)
 - [One formula for the form and the server](#one-formula-for-the-form-and-the-server)
 - [The form code](#the-form-code)
 - [When it runs and what it may write](#when-it-runs-and-what-it-may-write)
@@ -32,7 +33,8 @@ It works on an object with `saveMode: "explicit"` only; the compiler refuses
 ## Declare and wire it
 
 1. In the object's `.meta.json` set the key, and mark an attribute that only
-   the code fills, so that a required one needs no field or column:
+   the code fills, so that a required one needs no field or column that a person
+   can edit:
 
    ```json
    "presentation": { "changeHandler": true }
@@ -80,6 +82,44 @@ else.
 
 The browser loads the form code. It, and everything it imports, must not reach
 server code.
+
+## Show it as a value, not as an input
+
+A field that the code counts must not look like an input: what a person types
+there is overwritten. Set `readOnly` on the `field`, or on the `column` of a
+table, in the declared form of the object:
+
+```json
+"presentation": {
+  "changeHandler": true,
+  "form": {
+    "elements": [
+      { "type": "field", "attribute": "date" },
+      { "type": "field", "attribute": "amount", "readOnly": true },
+      {
+        "type": "table",
+        "section": "lines",
+        "children": [
+          { "type": "column", "attribute": "quantity" },
+          { "type": "column", "attribute": "price" },
+          { "type": "column", "attribute": "amount", "readOnly": true }
+        ]
+      }
+    ]
+  }
+}
+```
+
+A declared form shows only what it names, so list every field, table and
+column the person needs. The card shows the value, `Tab` and a new line pass it
+by, and `change` still writes it.
+
+`readOnly` is a matter of the view, not a protection: the server takes the value
+from an agent, an import or a form of your own. Count it again in `beforeWrite`.
+
+A required attribute that nothing fills cannot be read-only
+(`form.read-only-unfilled`): set `filledByCode`, give it a `defaultValue`, or
+leave the input. The date of a document is always an input.
 
 ## One formula for the form and the server
 
@@ -177,7 +217,7 @@ import { documentAmount, lineAmount } from "./goods-issue-amounts.ts"
 
 export default defineObjectForm<Documents.GoodsIssue>({
   change({ change, draft }) {
-    if (change.type === "field" && change.field !== "amount") return
+    if (change.type === "field") return
 
     const amounts: (string | null | undefined)[] = []
     for (const line of draft.lines("lines")) {

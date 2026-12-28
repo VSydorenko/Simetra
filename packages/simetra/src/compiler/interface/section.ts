@@ -82,6 +82,7 @@ function leafOf(
         type: "field",
         attribute,
         ...present("editor", element.editor),
+        ...present("readOnly", element.readOnly),
         ...commonOf(element, context.pinned.has(attribute)),
       }
     }
@@ -176,6 +177,7 @@ function elementsOf(
                 `${children}/${i}/attribute`,
                 "presentation.column"
               ),
+              ...present("readOnly", column.readOnly),
               ...commonOf(column),
             }
           }),
