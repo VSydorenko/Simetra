@@ -169,14 +169,21 @@ describe("virtual tables generator: units", () => {
       [
         "stock_balance",
         "stock_balance_and_turnovers",
+        "stock_balance_rows",
         "stock_turnovers_by_period",
+        "stock_turnovers_by_period_rows",
       ],
     ],
     [
       "turnover",
       () => scoped,
       SALES_ID,
-      ["sales_turnovers", "sales_turnovers_by_period"],
+      [
+        "sales_turnovers",
+        "sales_turnovers_by_period",
+        "sales_turnovers_by_period_rows",
+        "sales_turnovers_rows",
+      ],
     ],
     [
       "balance with the other key types",
@@ -185,7 +192,9 @@ describe("virtual tables generator: units", () => {
       [
         "ledger_balance",
         "ledger_balance_and_turnovers",
+        "ledger_balance_rows",
         "ledger_turnovers_by_period",
+        "ledger_turnovers_by_period_rows",
       ],
     ],
     [
@@ -195,7 +204,9 @@ describe("virtual tables generator: units", () => {
       [
         "cash_balance",
         "cash_balance_and_turnovers",
+        "cash_balance_rows",
         "cash_turnovers_by_period",
+        "cash_turnovers_by_period_rows",
       ],
     ],
     [
@@ -205,7 +216,9 @@ describe("virtual tables generator: units", () => {
       [
         "wallet_balance",
         "wallet_balance_and_turnovers",
+        "wallet_balance_rows",
         "wallet_turnovers_by_period",
+        "wallet_turnovers_by_period_rows",
       ],
     ],
     [
@@ -215,11 +228,13 @@ describe("virtual tables generator: units", () => {
       [
         "cash_balance",
         "cash_balance_and_turnovers",
+        "cash_balance_rows",
         "cash_turnovers_by_period",
+        "cash_turnovers_by_period_rows",
       ],
     ],
   ])(
-    "%s: a function per accumulation virtual table of the contract",
+    "%s: a function per accumulation virtual table of the contract, and its ungrouped twin where it has one",
     (_, model, owner, names) => {
       expect(
         virtualTableUnits(model(), owner)
@@ -291,6 +306,8 @@ describe("virtual tables generator: units", () => {
     ],
     ["sales_turnovers", ["sales", "sales_turnovers_month"]],
     ["sales_turnovers_by_period", ["sales", "sales_turnovers_month"]],
+    ["stock_balance_rows", ["stock", "stock_turnovers_month", "stock_totals"]],
+    ["sales_turnovers_rows", ["sales", "sales_turnovers_month"]],
   ])("%s requires the register tables", (name, tables) => {
     const unit = functions(scoped).find((u) => u.name === name)!
     expect(unit.requires).toEqual(
@@ -366,11 +383,13 @@ describe("virtual tables generator: the body does not rely on search_path", () =
     "%s: every arm projects the key as bare table columns",
     (_, model) => {
       for (const register of model().contracts.registers)
-        for (const table of register.virtualTables) {
-          const unit = functions(model()).find(
-            (u) => u.name === table.function.name
+        for (const [table, { name }] of register.virtualTables.flatMap((t) =>
+          [t.function, ...(t.rows === undefined ? [] : [t.rows])].map(
+            (fn) => [t, fn] as const
           )
-          expect(unit, table.function.name).toBeDefined()
+        )) {
+          const unit = functions(model()).find((u) => u.name === name)
+          expect(unit, name).toBeDefined()
           const select = body(unit!).SelectStmt as N
           const from = (
             select.fromClause as { RangeSubselect: { subquery: N } }[]
@@ -472,6 +491,83 @@ AS $simetra$
 SELECT u.k1, u.k2, (pg_catalog.sum(u.v1))::numeric AS qty FROM (SELECT x.org_id AS k1, x.label AS k2, (x.qty)::numeric AS v1 FROM public.sales_turnovers_month x WHERE ($1 IS NULL OR x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) AND ($2 IS NULL OR x.month OPERATOR(pg_catalog.<) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) UNION ALL SELECT mv.org_id AS k1, mv.label AS k2, (mv.qty)::numeric AS v1 FROM public.sales mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month 1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND ($2 IS NULL OR mv.period OPERATOR(pg_catalog.<=) $2) UNION ALL SELECT mv.org_id AS k1, mv.label AS k2, (mv.qty)::numeric AS v1 FROM public.sales mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) ((pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.-) '1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND mv.period OPERATOR(pg_catalog.<=) $2 AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND ($1 IS NULL OR pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date)) u GROUP BY u.k1, u.k2 HAVING NOT (pg_catalog.sum(u.v1) OPERATOR(pg_catalog.=) 0)
 $simetra$;`)
   })
+})
+
+/**
+ * Двійник без згортання (`rows` контракту): ті самі гілки, без групування й
+ * правила нуля. Рівність чисел згорнутого двійника й функції доводять DB-тести.
+ */
+describe("virtual tables generator: the ungrouped twins", () => {
+  it("balance_rows of an unscoped register without dimensions", () => {
+    expect(
+      unitSql(
+        unscoped,
+        "function:public.cash_balance_rows(timestamptz,text,uuid,bool)"
+      )
+    )
+      .toBe(`CREATE OR REPLACE FUNCTION public.cash_balance_rows(p_at timestamp with time zone, p_recorder_type text, p_recorder_id uuid, p_inclusive boolean DEFAULT false)
+RETURNS TABLE(qty numeric)
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $simetra$
+SELECT (u.v1)::numeric AS qty FROM (SELECT (x.qty)::numeric AS v1 FROM public.cash_totals x UNION ALL SELECT (OPERATOR(pg_catalog.-) ((x.qty_receipt)::numeric OPERATOR(pg_catalog.-) (x.qty_expense)::numeric)) AS v1 FROM public.cash_turnovers_month x WHERE x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date UNION ALL SELECT (OPERATOR(pg_catalog.-) ((CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN (OPERATOR(pg_catalog.-) mv.qty) ELSE 0::numeric(15,3) END)::numeric)) AS v1 FROM public.cash mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month 1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND CASE WHEN $2 IS NULL OR $3 IS NULL THEN mv.period OPERATOR(pg_catalog.>) $1 WHEN $4 THEN ROW(mv.period, mv.recorder_type, mv.recorder_id) OPERATOR(pg_catalog.>) ROW($1, $2 COLLATE pg_catalog."C", $3) ELSE ROW(mv.period, mv.recorder_type, mv.recorder_id) OPERATOR(pg_catalog.>=) ROW($1, $2 COLLATE pg_catalog."C", $3) END) u
+$simetra$;`)
+  })
+
+  it("turnovers_rows of a scoped turnover register", () => {
+    expect(
+      unitSql(
+        scoped,
+        "function:public.sales_turnovers_rows(timestamptz,timestamptz)"
+      )
+    )
+      .toBe(`CREATE OR REPLACE FUNCTION public.sales_turnovers_rows(p_from timestamp with time zone, p_to timestamp with time zone)
+RETURNS TABLE(org_id uuid, label character varying(40), qty numeric)
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $simetra$
+SELECT u.k1, u.k2, (u.v1)::numeric AS qty FROM (SELECT x.org_id AS k1, x.label AS k2, (x.qty)::numeric AS v1 FROM public.sales_turnovers_month x WHERE ($1 IS NULL OR x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) AND ($2 IS NULL OR x.month OPERATOR(pg_catalog.<) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) UNION ALL SELECT mv.org_id AS k1, mv.label AS k2, (mv.qty)::numeric AS v1 FROM public.sales mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month 1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND ($2 IS NULL OR mv.period OPERATOR(pg_catalog.<=) $2) UNION ALL SELECT mv.org_id AS k1, mv.label AS k2, (mv.qty)::numeric AS v1 FROM public.sales mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) ((pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.-) '1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND mv.period OPERATOR(pg_catalog.<=) $2 AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND ($1 IS NULL OR pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date)) u
+$simetra$;`)
+  })
+
+  it("turnovers_by_period_rows: the moment is the one of the movement", () => {
+    expect(
+      unitSql(
+        unscoped,
+        "function:public.cash_turnovers_by_period_rows(timestamptz,timestamptz,text)"
+      )
+    )
+      .toBe(`CREATE OR REPLACE FUNCTION public.cash_turnovers_by_period_rows(p_from timestamp with time zone, p_to timestamp with time zone, p_periodicity text)
+RETURNS TABLE(period date, recorder_type text, recorder_id uuid, recorder_moment timestamp with time zone, qty_receipt numeric, qty_expense numeric)
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $simetra$
+SELECT u.k1, u.k2, u.k3, u.m AS recorder_moment, (u.v1)::numeric AS qty_receipt, (u.v2)::numeric AS qty_expense FROM (SELECT pg_catalog.date_trunc($3, x.month::pg_catalog.timestamp)::pg_catalog.date AS k1, NULL::pg_catalog.text COLLATE pg_catalog."C" AS k2, NULL::pg_catalog.uuid AS k3, NULL::pg_catalog.timestamptz AS m, (x.qty_receipt)::numeric AS v1, (x.qty_expense)::numeric AS v2 FROM public.cash_turnovers_month x WHERE CASE WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['month', 'quarter', 'year']) THEN true WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['day', 'month', 'quarter', 'year', 'recorder']) THEN false ELSE ('read.periodicity-unknown: turnovers by period have no periodicity '::pg_catalog.text OPERATOR(pg_catalog.||) pg_catalog.quote_nullable($3) OPERATOR(pg_catalog.||) '. A row covers one period, so the periodicity is one of day, month, quarter, year, recorder; pass one of them as p_periodicity.')::pg_catalog.bool END AND ($1 IS NULL OR x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) AND ($2 IS NULL OR x.month OPERATOR(pg_catalog.<) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) UNION ALL SELECT pg_catalog.date_trunc($3, pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date::pg_catalog.timestamp)::pg_catalog.date AS k1, NULL::pg_catalog.text COLLATE pg_catalog."C" AS k2, NULL::pg_catalog.uuid AS k3, NULL::pg_catalog.timestamptz AS m, (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty ELSE 0::numeric(15,3) END)::numeric AS v1, (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN mv.qty ELSE 0::numeric(15,3) END)::numeric AS v2 FROM public.cash mv WHERE CASE WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['month', 'quarter', 'year']) THEN true WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['day', 'month', 'quarter', 'year', 'recorder']) THEN false ELSE ('read.periodicity-unknown: turnovers by period have no periodicity '::pg_catalog.text OPERATOR(pg_catalog.||) pg_catalog.quote_nullable($3) OPERATOR(pg_catalog.||) '. A row covers one period, so the periodicity is one of day, month, quarter, year, recorder; pass one of them as p_periodicity.')::pg_catalog.bool END AND mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month 1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND ($2 IS NULL OR mv.period OPERATOR(pg_catalog.<=) $2) UNION ALL SELECT pg_catalog.date_trunc($3, pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date::pg_catalog.timestamp)::pg_catalog.date AS k1, NULL::pg_catalog.text COLLATE pg_catalog."C" AS k2, NULL::pg_catalog.uuid AS k3, NULL::pg_catalog.timestamptz AS m, (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty ELSE 0::numeric(15,3) END)::numeric AS v1, (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN mv.qty ELSE 0::numeric(15,3) END)::numeric AS v2 FROM public.cash mv WHERE CASE WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['month', 'quarter', 'year']) THEN true WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['day', 'month', 'quarter', 'year', 'recorder']) THEN false ELSE ('read.periodicity-unknown: turnovers by period have no periodicity '::pg_catalog.text OPERATOR(pg_catalog.||) pg_catalog.quote_nullable($3) OPERATOR(pg_catalog.||) '. A row covers one period, so the periodicity is one of day, month, quarter, year, recorder; pass one of them as p_periodicity.')::pg_catalog.bool END AND mv.active AND mv.period OPERATOR(pg_catalog.>=) ((pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.-) '1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND mv.period OPERATOR(pg_catalog.<=) $2 AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND ($1 IS NULL OR pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) UNION ALL SELECT pg_catalog.date_trunc('day', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AS k1, NULL::pg_catalog.text COLLATE pg_catalog."C" AS k2, NULL::pg_catalog.uuid AS k3, NULL::pg_catalog.timestamptz AS m, (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty ELSE 0::numeric(15,3) END)::numeric AS v1, (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN mv.qty ELSE 0::numeric(15,3) END)::numeric AS v2 FROM public.cash mv WHERE CASE WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['day']) THEN true WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['day', 'month', 'quarter', 'year', 'recorder']) THEN false ELSE ('read.periodicity-unknown: turnovers by period have no periodicity '::pg_catalog.text OPERATOR(pg_catalog.||) pg_catalog.quote_nullable($3) OPERATOR(pg_catalog.||) '. A row covers one period, so the periodicity is one of day, month, quarter, year, recorder; pass one of them as p_periodicity.')::pg_catalog.bool END AND mv.active AND mv.period OPERATOR(pg_catalog.>=) CASE WHEN $1 IS NULL THEN '-infinity'::pg_catalog.timestamptz ELSE $1 END AND mv.period OPERATOR(pg_catalog.<=) CASE WHEN $2 IS NULL THEN 'infinity'::pg_catalog.timestamptz ELSE $2 END UNION ALL SELECT pg_catalog.date_trunc('day', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AS k1, mv.recorder_type AS k2, mv.recorder_id AS k3, mv.period AS m, (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty ELSE 0::numeric(15,3) END)::numeric AS v1, (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN mv.qty ELSE 0::numeric(15,3) END)::numeric AS v2 FROM public.cash mv WHERE CASE WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['recorder']) THEN true WHEN $3 OPERATOR(pg_catalog.=) ANY (ARRAY['day', 'month', 'quarter', 'year', 'recorder']) THEN false ELSE ('read.periodicity-unknown: turnovers by period have no periodicity '::pg_catalog.text OPERATOR(pg_catalog.||) pg_catalog.quote_nullable($3) OPERATOR(pg_catalog.||) '. A row covers one period, so the periodicity is one of day, month, quarter, year, recorder; pass one of them as p_periodicity.')::pg_catalog.bool END AND mv.active AND mv.period OPERATOR(pg_catalog.>=) CASE WHEN $1 IS NULL THEN '-infinity'::pg_catalog.timestamptz ELSE $1 END AND mv.period OPERATOR(pg_catalog.<=) CASE WHEN $2 IS NULL THEN 'infinity'::pg_catalog.timestamptz ELSE $2 END) u
+$simetra$;`)
+  })
+
+  it.each(both())(
+    "%s: a twin has the signature and the branches of its function",
+    (_, model) => {
+      const parts = (name: string) => {
+        const { sql } = functions(model()).find((u) => u.name === name)!
+        const [head, columns, , , text] = sql.split("\n")
+        const [, branches, tail] = /( FROM \(SELECT .*\) u)(.*)$/.exec(text!)!
+        return {
+          signature: [head!.slice(head!.indexOf("(")), columns, branches],
+          tail,
+        }
+      }
+      const twins = model().contracts.registers.flatMap((r) =>
+        r.virtualTables.filter((t) => t.rows !== undefined)
+      )
+      expect(twins.length).toBeGreaterThan(0)
+      for (const t of twins) {
+        const twin = parts(t.rows!.name)
+        const grouped = parts(t.function.name)
+        expect(twin.signature, t.rows!.name).toEqual(grouped.signature)
+        expect(grouped.tail, t.function.name).toContain("HAVING")
+        expect(twin.tail, t.rows!.name).toBe("")
+      }
+    }
+  )
 })
 
 describe("virtual tables generator: slice of the last records", () => {
