@@ -85,7 +85,9 @@ export interface HookContext {
   /**
    * Runs an operation in the same transaction and returns the row of its phase.
    * The calls of one hook run one after another, also when the hook starts them
-   * together. `beforeWrite` has no `run`.
+   * together. So a hook of a nested phase must not await a call its outer hook
+   * started later: that call waits for this phase, and neither ends.
+   * `beforeWrite` has no `run`.
    */
   run(
     operation: Exclude<

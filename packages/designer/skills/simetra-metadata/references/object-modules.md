@@ -2,10 +2,10 @@
 
 How the server code of an application adds behaviour to the generated
 commands of an object; the router is `SKILL.md`. The typed contract is
-`ObjectModule`, `HookContext` and `PostingContext`, exported by
+`ObjectModule`, `HookContext`, `BeforeWriteContext` and `PostingContext`, exported by
 `simetra/model`.
 
-Contents: shape; the stored row and the candidate (`beforeWrite`); the context; filling a form (`filling`); a document created from
+Contents: shape; `beforeWrite` only reads; the stored row and the candidate (`beforeWrite`); the context; filling a form (`filling`); a document created from
 another (`basedOn`); the price on the date of
 the document (`ctx.at`); posting documents; no external I/O in a hook.
 
@@ -28,7 +28,8 @@ export default defineObjectModule<Catalogs.Client>({
 
 - `beforeWrite` (1C `ПередЗаписью`) runs before the core function and returns
   the draft `{ values?, tabularSections? }` the phase writes. It never adds
-  `id` or `mark`; the runtime checks the returned draft again.
+  `id` or `mark`; the runtime checks the returned draft again. It reads, changes the draft
+  or refuses, and writes nothing: see «`beforeWrite` only reads».
 - The draft of a document holds the date the command gave, not the moment of the
   row: `draft.values.date` is absent when the caller omitted it, a day
   `YYYY-MM-DD` when the caller gave no time, or a moment with an offset. The
@@ -68,6 +69,54 @@ export default defineObjectModule<Catalogs.Client>({
   application code passes `objectModules: "none"`: it reads and writes as
   before, and only `fill` of an object with `filling` refuses
   (`command.invalid`, `reason: "filling-without-modules"`).
+
+## `beforeWrite` only reads
+
+**The right is judged first.** The database checks the right before `beforeWrite` runs, so a
+person without it never starts your code. A stored row is already locked: `ctx.read` gives it
+as the last command left it, and no other command changes it until this one ends. The hook of
+a new record runs only for a person who may create in its scope. After the hook the
+database judges the result again.
+
+- **`create` must carry the scope.** An object that belongs to a scope is refused without the
+  scope attribute, or with `null` in it: `command.invalid`, `path` is the attribute. This
+  holds with and without a hook: `beforeWrite` cannot add a missing scope. The root of a scope is
+  the scope itself and needs none.
+- **A hook does not change how conflicts are found.** With `expectedValues` the database
+  compares the fields the operation changes, without them the row version. Two people who
+  change different fields both succeed, and the second `beforeWrite` sees what the first one
+  saved.
+- The type of its context is `BeforeWriteContext`: `HookContext` without `run` and
+  `afterCommit`. At run time they fail the command with `command.internal` (code
+  `before-write-reads` in the cause of `runtime.hook-error`). While a `beforeWrite` runs, the
+  `ctx` of an outer hook does not write either. Give a helper that both hooks call a
+  narrow type: `Pick<HookContext, "read">`.
+
+Where to move a write:
+
+| `beforeWrite` wrote | Now |
+| --- | --- |
+| another object: a log row, a total, a linked record | `ctx.run` in `onWrite`, in the same transaction |
+| an object this row must refer to | the caller sends a batch: its first operation creates the target, the next one names its `id` |
+| a mail or a call after the commit | `ctx.afterCommit` in `onWrite` |
+
+```ts
+export const client = defineObjectModule<Catalogs.Client>({
+  async onWrite({ ctx }) {
+    await ctx.run({
+      action: "create",
+      object: { kind: "Catalog", name: "ClientLog" },
+      id: crypto.randomUUID(),
+      // Add the scope here when the log belongs to one
+      values: { client: ctx.id, action: ctx.action },
+    })
+  },
+})
+```
+
+Keep the hook short: it holds the lock of the row, and other commands on that row wait. When
+the operation names the parent of a hierarchical catalog, or marks a row for deletion, moves
+of rows in every scope wait too.
 
 ## The stored row and the candidate
 
@@ -126,7 +175,7 @@ export default defineObjectModule<Documents.GoodsIssue>({
   user.
 - `ctx.additionalProperties` is shared by the hooks of one phase only.
 - `ctx.run(operation)` runs a phase of another object in the same
-  transaction, with its own rights check and hooks, and returns the written
+  transaction (not in `beforeWrite`), with its own rights check and hooks, and returns the written
   row in the same shape as `onWrite` sees it; when a tabular section the
   operation named is absent from the row of an `update` that posted the
   document again, a hook changed the row after the save: read the row again,
@@ -140,6 +189,8 @@ export default defineObjectModule<Documents.GoodsIssue>({
   reference, and `limit` goes up to the same 5000 rows. Pass a `limit` as large as the list,
   or rows are lost. A longer list ends the command (`command.invalid`), and the journal names
   the limit (`hook-read-limit`). A request over the network keeps its own smaller limits.
+- The `ctx.run` calls of one hook run one after another, also when you start them together:
+  `Promise.all` saves no time. The first one that fails ends the command.
 - Groups (`groupBy`, `sum`) follow the rules of `data-read`, its warnings
   about tenants and `movements` too. In a module a sum of integers is a
   `bigint` and a sum of `Numeric` a string; a refusal (`too-many-groups`) ends
@@ -476,7 +527,7 @@ transaction, and a failure rolls back everything, movements included.
 
 A serialization failure or a deadlock reruns the whole transaction, hooks
 included. A hook never calls HTTP, mail or a queue outside the database. Put
-such work into `ctx.afterCommit(fn)`: it runs after `COMMIT`, at most once,
+such work into `ctx.afterCommit(fn)` of `onWrite`, `posting` or `undoPosting`: it runs after `COMMIT`, at most once,
 and only for non-critical work (a crash after `COMMIT` loses it); its error
 does not undo the command. On a serverless host, pass `defer` (`waitUntil`) to
 `createCommandRuntime`, or `run` waits for this work before it returns.

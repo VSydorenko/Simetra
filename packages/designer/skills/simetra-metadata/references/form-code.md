@@ -191,11 +191,6 @@ export default defineObjectModule<Documents.GoodsIssue>({
 })
 ```
 
-An object whose module has `beforeWrite` is checked by the row version, also
-when an `update` carries `expectedValues` (a data writer edit with
-`baseValues`, an agent's command): two people who changed different fields get
-`conflict`, not a merge. Read the row again and repeat the edit.
-
 ## The form code
 
 ```ts

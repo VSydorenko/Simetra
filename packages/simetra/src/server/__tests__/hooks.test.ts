@@ -88,6 +88,7 @@ type Modules = Record<string, ObjectModule<object>>
 type Row = Record<string, unknown>
 
 const THIRD = "55555555-5555-4555-8555-555555555555"
+const FOURTH = "66666666-6666-4666-8666-666666666666"
 const rights = (id = OTHER, code = "R"): HookOperation => ({
   action: "create",
   object: RIGHTS,
@@ -1548,6 +1549,54 @@ describe("depth and queue", () => {
       ...ticketCreatePhase(),
       admitCreate("ticket"),
       readRights(THIRD),
+      ...ticketCreatePhase(THIRD),
+      EPOCH,
+      COMMIT,
+      { release: false },
+    ])
+  })
+
+  // Черга `ctx.run` — на хук, тож виклик зі збереженого зовнішнього `ctx` іде
+  // поруч із наступним викликом зовнішнього хука. Без неподільної пари ядро
+  // однієї фази дістало б контекст іншої. Бар'єр зводить обидві фази до ядра.
+  it("keeps each core call right after its context when phases of two hooks overlap", async () => {
+    let outer: HookContext | undefined
+    let late: Promise<unknown> | undefined
+    const waiting: (() => void)[] = []
+    const { db, runtime } = await withModules({
+      "Catalog.Client": {
+        async onWrite({ ctx }) {
+          outer = ctx
+          await Promise.all([
+            ctx.run(createTicket()),
+            ctx.run(createTicket(THIRD)),
+          ])
+          await late
+        },
+      },
+      "Catalog.Ticket": {
+        async beforeWrite({ ctx, draft }) {
+          if (ctx.id === OTHER) return draft
+          await new Promise<void>((resolve) => {
+            waiting.push(resolve)
+            if (waiting.length === 2) for (const go of waiting) go()
+          })
+          return draft
+        },
+        onWrite({ ctx }) {
+          if (ctx.id === OTHER) late = outer!.run(createTicket(FOURTH))
+        },
+      },
+    })
+    await runtime.run(session, create)
+    expect(db.calls).toEqual([
+      ...OPEN,
+      ...clientPhase,
+      admitCreate("ticket"),
+      ...ticketCreatePhase(),
+      admitCreate("ticket"),
+      admitCreate("ticket"),
+      ...ticketCreatePhase(FOURTH),
       ...ticketCreatePhase(THIRD),
       EPOCH,
       COMMIT,

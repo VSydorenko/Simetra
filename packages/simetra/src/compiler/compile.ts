@@ -187,8 +187,9 @@ export interface CompileResult {
 
 export interface CompileOptions {
   /**
-   * Мапа файлів попереднього стану (у designer — `HEAD` git-репо). Є — поля,
-   * призначені раз, і зміст звітів звіряються з нею; немає — перевірки немає.
+   * Мапа файлів попереднього стану (у designer — `HEAD` git-репо або спільний
+   * предок із `--base`). Є — поля, призначені раз, і зміст звітів звіряються з
+   * нею; немає — перевірки немає.
    */
   baseline?: ReadonlyMap<string, string>
   /**
