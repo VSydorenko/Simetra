@@ -383,9 +383,7 @@ describe("the settings window over a report", () => {
   const isOpen = () =>
     document.querySelector('[data-region="report-settings"]') !== null
   const settings = async (o: Framed) => {
-    await press(o, '[data-region="report"] [data-action="more"]')
-    const item = document.querySelector('[data-do="settings"]')!
-    await step(() => fireEvent.click(item))
+    await press(o, '[data-region="report"] [data-action="settings"]')
     await step(() => new Promise((done) => setTimeout(done)))
   }
   const back = async (o: Framed) => {
