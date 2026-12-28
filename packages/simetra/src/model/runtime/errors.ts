@@ -68,8 +68,6 @@ export const LIMIT_REASONS = {
   tabularTooLarge: "tabular-too-large",
   /** A read with `groupBy` over `READ_GROUPS_MAX` groups. */
   tooManyGroups: "too-many-groups",
-  /** Report settings of a valid form that the engine does not form yet. */
-  reportUnsupported: "report-unsupported",
   /**
    * Report settings name `recorder`, and a document kind that writes the
    * register is not in the runtime catalog. Remove `recorder`.

@@ -13,7 +13,6 @@ import {
   reportStandardColumns,
   reportRecorderAvailable,
   reportStandardFieldNamed,
-  unsupportedReportSettings,
   walkExpr,
   withinAggregateLimit,
   type Expr,
@@ -168,30 +167,13 @@ function standardNameDiagnostics(file: string, report: Report): Diagnostic[] {
   )
 }
 
-/** Можливості форми, яких рушій ще не рахує: та сама відмова, що й у запиті. */
-function unsupportedDiagnostics(file: string, report: Report): Diagnostic[] {
-  return report.variants.flatMap((variant, v) =>
-    unsupportedReportSettings(variant).map(({ path, feature }) =>
-      diagnostic(
-        "report.unsupported",
-        file,
-        toPointer(["variants", v, ...path]),
-        { feature }
-      )
-    )
-  )
-}
-
 const REFUSAL_CODES: Record<ReportSettingsRefusal, Diagnostic["code"]> = {
   "report-recorder-unavailable": "report.recorder-unavailable",
   "report-recorder-balance": "report.recorder-balance",
   "report-blocks-balance": "report.blocks-balance",
 }
 
-/**
- * Документ чи залишок там, де звіт їх не дасть: та сама відмова й той самий
- * порядок, що в запиті, — спершу те, чого рушій ще не формує.
- */
+/** Документ чи залишок там, де звіт їх не дасть: та сама відмова, що в запиті. */
 function refusedDiagnostics(
   file: string,
   report: Report,
@@ -201,7 +183,6 @@ function refusedDiagnostics(
   const byName = new Map(report.measures.map((m) => [m.name, m]))
   const names = new Map(report.measures.map((m) => [m.id!, m.name]))
   return report.variants.flatMap((variant, v) => {
-    if (unsupportedReportSettings(variant).length > 0) return []
     return refusedReportSettings(variant, reportStandardFieldNamed, available, {
       componentsOf: (name) =>
         (components.get(byName.get(name)?.id ?? "") ?? []).map((id) =>
@@ -476,7 +457,6 @@ function reportOf(
     ...formulaDiagnostics(file, report),
     ...measureDiagnostics(file, report, components),
     ...standardNameDiagnostics(file, report),
-    ...unsupportedDiagnostics(file, report),
     ...aggregateLimitDiagnostics(file, report, targets, components),
     ...duplicateFieldDiagnostics(file, report),
   ]

@@ -1276,18 +1276,6 @@ function kindTableVerbatimHint(p: Record<string, unknown>): {
   }
 }
 
-/** Чого рушій звіту ще не бере, за `feature` (`report.unsupported`). */
-const UNSUPPORTED: Readonly<
-  Record<"en" | "uk", Readonly<Record<string, string>>>
-> = {
-  en: {
-    parts: "a second part",
-  },
-  uk: {
-    parts: "другої частини",
-  },
-}
-
 /** Що перевищило межу звіту, за ключем місця (`report.limits`). */
 const LIMITED_MEMBERS: Readonly<
   Record<"en" | "uk", Readonly<Record<string, string>>>
@@ -1882,16 +1870,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: 'A report has one period, and it is always on the screen: narrow "period" of the variant instead.',
       uk: 'Період у звіту один, і він завжди на екрані: звузьте "period" варіанта.',
-    },
-  },
-  "report.unsupported": {
-    en: (p) =>
-      `A report does not form ${UNSUPPORTED.en[String(p.feature)] ?? "this"} yet`,
-    uk: (p) =>
-      `Звіт ще не формує ${UNSUPPORTED.uk[String(p.feature)] ?? "цього"}`,
-    hint: {
-      en: "A report now forms one part: remove this member; declare a second variant or report for another breakdown.",
-      uk: "Зараз звіт формує одну частину: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
     },
   },
   "report.recorder-unavailable": {

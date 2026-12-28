@@ -269,28 +269,6 @@ describe("refusals", () => {
     expect(r).not.toHaveProperty("fate")
   })
 
-  it("what the engine does not form yet says what to remove", async () => {
-    const { settings } = (await describeFlow()).variants[0]!
-    const parts = [...settings.parts, ...settings.parts]
-    expect(
-      await refused(
-        agent((_, request) => {
-          const { error } = prepareReport(catalog, "user", request) as {
-            error: never
-          }
-          return Promise.reject(new CommandFailure(error))
-        }).call("report", {
-          report: FLOW,
-          settings: { ...settings, parts },
-        })
-      )
-    ).toMatchObject({
-      code: "command.invalid",
-      error: { path: "settings.parts.1", reason: "report-unsupported" },
-      hint: expect.stringContaining("one part"),
-    })
-  })
-
   it.each([
     [LIMIT_REASONS.reportRecorderUnavailable, "outside the catalog"],
     [LIMIT_REASONS.reportRecorderBalance, "`eq` of one document"],

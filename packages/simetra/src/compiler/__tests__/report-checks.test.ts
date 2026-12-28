@@ -236,18 +236,6 @@ describe("report checks", () => {
       "report.name-reserved",
       "/measures/4/name",
     ],
-    ...(
-      [["a second part", { parts: [{ rows }, { rows }] }, "parts/1"]] as [
-        string,
-        object,
-        string,
-      ][]
-    ).map(([name, patch, at]): [string, Change, string, string] => [
-      `${name}, which the engine does not form yet`,
-      inVariant(patch),
-      "report.unsupported",
-      `/variants/0/${at}`,
-    ]),
     [
       "a rule of look with a text for a measure",
       inVariant({

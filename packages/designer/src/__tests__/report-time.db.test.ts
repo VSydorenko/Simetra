@@ -607,9 +607,19 @@ describe("the total of a drill down is the cell", () => {
   })
 })
 
+/** Усі показники разом. */
+const TOGETHER: (readonly MeasureName[])[] = [MEASURES]
+/**
+ * По одному: разом широка таблиця переходить межу колонок. `closing` поруч
+ * тримає перелік рядків звіту із залишком.
+ */
+const APART: typeof TOGETHER = MEASURES.filter(
+  (name) => name !== "closing"
+).map((name) => [name, "closing"])
+
 describe("a table: rows across columns", () => {
   /** Рядки, колонки, період; кожна — із залишком. */
-  const TABLES: [string, string[], string[], Dates][] = [
+  const TABLES: [string, string[], string[], Dates, typeof TOGETHER?][] = [
     ["good × month", ["good"], ["month"], MIDDLE],
     ["good × month, open bounds", ["good"], ["month"], OPEN],
     ["good × region", ["good"], ["region"], MIDDLE],
@@ -619,42 +629,58 @@ describe("a table: rows across columns", () => {
     ["year, month × region", ["year", "month"], ["region"], OPEN],
     ["month, good × region", ["month", "good"], ["region"], MIDDLE],
     ["month, good, day × region", ["month", "good", "day"], ["region"], MIDDLE],
-    ["quarter × month, region", ["quarter"], ["month", "region"], MIDDLE],
+    [
+      "quarter × month, region",
+      ["quarter"],
+      ["month", "region"],
+      MIDDLE,
+      APART,
+    ],
     ["month × quarter", ["month"], ["quarter"], MIDDLE],
     ["document × month", ["recorder"], ["month"], MIDDLE],
     ["document × good", ["recorder"], ["good"], MIDDLE],
-    ["good × document", ["good"], ["recorder"], MIDDLE],
+    ["good × document", ["good"], ["recorder"], MIDDLE, APART],
     ["month, document × good", ["month", "recorder"], ["good"], MIDDLE],
-    ["region × month, document", ["region"], ["month", "recorder"], MIDDLE],
+    [
+      "region × month, document",
+      ["region"],
+      ["month", "recorder"],
+      MIDDLE,
+      APART,
+    ],
     ["the total × month", [], ["month"], MIDDLE],
   ]
   const partOf = (result: ReportResult) => result.parts[0]!
   /** Колонки за ланцюгом і рядки, як їх показує результат. */
-  const shownBy = (result: ReportResult) => ({
+  const shownBy = (
+    result: ReportResult,
+    measures: number = MEASURES.length
+  ) => ({
     cols: partOf(result)
-      .columns.filter((_, i) => i % MEASURES.length === 0)
+      .columns.filter((_, i) => i % measures === 0)
       .map(({ path }) => valuesOf(path)),
     rows: rowsOf(result).map((row) => [keyOf(row).join("/"), ...cellsOf(row)]),
   })
-  const expectedBy = (...args: Parameters<typeof expectedSheet>) => {
-    const { rows, cols, cell } = expectedSheet(...args)
-    return {
-      cols,
-      rows: rows.map((row) => [
-        row.join("/"),
-        ...cols.flatMap((col) => {
-          const cells = cell(row, col)
-          return MEASURES.map((name) => cells[name])
-        }),
-      ]),
-    }
-  }
+  const expectedBy = (
+    { rows, cols, cell }: ReturnType<typeof expectedSheet>,
+    measures: readonly MeasureName[] = MEASURES
+  ) => ({
+    cols,
+    rows: rows.map((row) => [
+      row.join("/"),
+      ...cols.flatMap((col) => {
+        const cells = cell(row, col)
+        return measures.map((name) => cells[name])
+      }),
+    ]),
+  })
 
   it("the two oracles agree on a list", () => {
     for (const [name, groups, period] of [...REPORTS, ...NESTED]) {
       const rows = expectedRows(full, groups.map(groupOf), period, true)
       expect(
-        expectedBy(full, groups.map(groupOf), [], period, true).rows,
+        expectedBy(expectedSheet(full, groups.map(groupOf), [], period, true))
+          .rows,
         name
       ).toEqual(expectedTable(rows))
     }
@@ -662,47 +688,51 @@ describe("a table: rows across columns", () => {
 
   it.each(TABLES)(
     "%s: the numbers and the order of the movements, for a full and a narrow reader",
-    async (_, groups, cols, period) => {
+    async (_, groups, cols, period, chunks = TOGETHER) => {
       for (const reader of READERS) {
-        const result = await run(
-          sessions[reader],
-          settingsOf({ period, groups, cols })
+        const expected = expectedSheet(
+          seen(reader),
+          groups.map(groupOf),
+          cols.map(groupOf),
+          period,
+          true
         )
-        const { columns } = partOf(result)
-        expect(new Set(columns.map(({ id }) => id)).size).toBe(columns.length)
-        expect(columns.length).toBeGreaterThan(MEASURES.length)
-        expect(shownBy(result)).toEqual(
-          expectedBy(
-            seen(reader),
-            groups.map(groupOf),
-            cols.map(groupOf),
-            period,
-            true
+        for (const measures of chunks) {
+          const result = await run(
+            sessions[reader],
+            settingsOf({ period, groups, cols, measures })
           )
-        )
+          const { columns } = partOf(result)
+          expect(new Set(columns.map(({ id }) => id)).size).toBe(columns.length)
+          expect(columns.length).toBeGreaterThan(measures.length)
+          expect(shownBy(result, measures.length)).toEqual(
+            expectedBy(expected, measures)
+          )
+        }
       }
     }
   )
 
   it("turnovers alone have no column and no pair without movements", async () => {
-    const measures = ["receipt", "expense", "unitsIn"] as const
-    const { rows, cols, cell } = expectedSheet(
+    const expected = expectedSheet(
       full,
       [groupOf("batch")],
       [groupOf("day")],
       MIDDLE,
       false
     )
-    const result = await run(
-      sessions.full,
-      settingsOf({ period: MIDDLE, groups: ["batch"], cols: ["day"], measures })
-    )
-    expect(plain(result)).toEqual(
-      rows.map((row) => [
-        row.join("/"),
-        ...cols.flatMap((col) => measures.map((name) => cell(row, col)[name])),
-      ])
-    )
+    for (const name of ["receipt", "expense", "unitsIn"] as const) {
+      const result = await run(
+        sessions.full,
+        settingsOf({
+          period: MIDDLE,
+          groups: ["batch"],
+          cols: ["day"],
+          measures: [name],
+        })
+      )
+      expect(shownBy(result, 1)).toEqual(expectedBy(expected, [name]))
+    }
   })
 
   it.each([
@@ -789,12 +819,14 @@ describe("a table: rows across columns", () => {
         [["good"], ["region"]],
       ] as const) {
         const expected = expectedBy(
-          moved,
-          groups.map(groupOf),
-          cols.map(groupOf),
-          MIDDLE,
-          true,
-          true
+          expectedSheet(
+            moved,
+            groups.map(groupOf),
+            cols.map(groupOf),
+            MIDDLE,
+            true,
+            true
+          )
         )
         expected.rows.flat().forEach((cell) => missing.add(cell))
         expect(
@@ -924,14 +956,18 @@ describe("several blocks of rows and of columns", () => {
     { rows: rows.map(blockOf), cols: cols.map(blockOf) },
   ]
   /** Клітинки за ключами, без порядку: його в сусідніх блоків судить unit. */
-  const byKeys = (result: ReportResult) => {
-    const [part] = result.parts
+  const byKeys = (
+    result: ReportResult,
+    at = 0,
+    measures: readonly MeasureName[] = MEASURES
+  ) => {
+    const part = result.parts[at]
     const heads = part!.columns
       .map(({ block, path }, i) => ({
         key: JSON.stringify([block, valuesOf(path)]),
         at: i,
       }))
-      .filter(({ at }) => at % MEASURES.length === 0)
+      .filter(({ at }) => at % measures.length === 0)
       .sort((a, b) => (a.key < b.key ? -1 : 1))
     return {
       cols: heads.map(({ key }) => key),
@@ -942,7 +978,7 @@ describe("several blocks of rows and of columns", () => {
             JSON.stringify([row.block, keyOf(row)]),
             heads.map(({ at }) =>
               Object.fromEntries(
-                MEASURES.map((name, i) => [name, cells[at + i]!])
+                measures.map((name, i) => [name, cells[at + i]!])
               )
             ),
           ]
@@ -950,26 +986,45 @@ describe("several blocks of rows and of columns", () => {
       ),
     }
   }
-  const formed = (session: SessionClaims, blocks: Blocks, period: Dates) =>
+  const formed = (
+    session: SessionClaims,
+    blocks: Blocks,
+    period: Dates,
+    measures: readonly MeasureName[] = MEASURES
+  ) =>
     run(session, {
-      ...settingsOf({ period, groups: [] }),
+      ...settingsOf({ period, groups: [], measures }),
       parts: partsOf(blocks),
     })
+  /** Блоків колонок немає — частина є списком. */
   const oracle = (
     of: readonly Movement[],
     [rows, cols]: Blocks,
-    period: Dates
-  ) =>
-    expectedBlocks(
+    period: Dates,
+    measures: readonly MeasureName[] = MEASURES
+  ) => {
+    const expected = expectedBlocks(
       of,
       rows.map((groups) => groups.map(groupOf)),
-      cols.map((groups) => groups.map(groupOf)),
+      cols.length === 0 ? [[]] : cols.map((groups) => groups.map(groupOf)),
       period,
-      true
+      measures.some((name) => BALANCES.includes(name))
     )
+    return {
+      cols: expected.cols,
+      rows: new Map(
+        [...expected.rows].map(([key, row]) => [
+          key,
+          row.map((cell) =>
+            Object.fromEntries(measures.map((name) => [name, cell[name]]))
+          ),
+        ])
+      ),
+    }
+  }
 
   // Мутація: рядки блоку — лише з першого перетину.
-  it.each<[string, Blocks, Dates]>([
+  it.each<[string, Blocks, Dates, typeof TOGETHER?]>([
     ["months beside regions", [[["good"]], [["month"], ["region"]]], MIDDLE],
     [
       "two by two, open bounds",
@@ -978,6 +1033,7 @@ describe("several blocks of rows and of columns", () => {
         [["month"], ["batch"]],
       ],
       OPEN,
+      APART,
     ],
     [
       "documents of rows",
@@ -994,12 +1050,86 @@ describe("several blocks of rows and of columns", () => {
         [["month", "recorder"], ["batch"]],
       ],
       MIDDLE,
+      APART,
     ],
-  ])("%s equal the movements", async (_, blocks, period) => {
+  ])("%s equal the movements", async (_, blocks, period, chunks = TOGETHER) => {
     for (const reader of READERS)
-      expect(byKeys(await formed(sessions[reader], blocks, period))).toEqual(
-        oracle(seen(reader), blocks, period)
-      )
+      for (const measures of chunks)
+        expect(
+          byKeys(
+            await formed(sessions[reader], blocks, period, measures),
+            0,
+            measures
+          )
+        ).toEqual(oracle(seen(reader), blocks, period, measures))
+  })
+
+  it("every part has its own groups and measures, over the rows the reader has", async () => {
+    const parts: [Blocks, (readonly MeasureName[])?][] = [
+      [[[["month"]], []]],
+      [
+        [[["good"], ["region"]], [["month"]]],
+        ["receipt", "closing"],
+      ],
+      [[[["recorder"]], [["region"]]], ["expense"]],
+      [
+        [[["batch"]], [["good"], ["region"]]],
+        ["unitsClosing", "price"],
+      ],
+    ]
+    for (const reader of READERS) {
+      const result = await run(sessions[reader], {
+        ...settingsOf({ period: MIDDLE, groups: [] }),
+        parts: parts.map(([[rows, cols], measures]) => ({
+          rows: rows.map(blockOf),
+          ...(cols.length === 0 ? {} : { cols: cols.map(blockOf) }),
+          ...(measures === undefined
+            ? {}
+            : { measures: measures.map((name) => measureId(name)) }),
+        })),
+      })
+      expect(result.parts).toHaveLength(parts.length)
+      for (const [i, [blocks, measures = MEASURES]] of parts.entries())
+        expect(byKeys(result, i, measures), `part ${i}`).toEqual(
+          oracle(seen(reader), blocks, MIDDLE, measures)
+        )
+    }
+  })
+
+  // Мутація: `READ COMMITTED`.
+  it("the parts are one snapshot: a movement between their statements is in none of them", async () => {
+    const { session, movement } = await tenant()
+    const at = "2025-02-03T10:00:00.000Z"
+    await seedMovements(env.owner, [movement({ at, cents: 500 })])
+    let statements = 0
+    const inner = fromPgPool(env.direct)
+    const late = await runtime(env, {
+      connect: async () => {
+        const client = await inner.connect()
+        return {
+          release: (destroy) => client.release(destroy),
+          query: async (text, params) => {
+            const answer = await client.query(text, params)
+            if (text.includes("GROUPING SETS") && ++statements === 1)
+              await seedMovements(env.owner, [movement({ at, cents: 700 })])
+            return answer
+          },
+        }
+      },
+    })
+    const part = { rows: [blockOf(["month"])] }
+    const settings = {
+      ...settingsOf({ period: OPEN, groups: [], measures: ["closing"] }),
+      parts: [part, part],
+    }
+    const totals = ({ parts }: ReportResult) =>
+      parts.map(({ rows }) => cellsOf(rows[0]!))
+    expect(totals(await run(session, settings, REPORT_ID, late))).toEqual([
+      ["5.00"],
+      ["5.00"],
+    ])
+    expect(statements).toBe(2)
+    expect(totals(await run(session, settings))).toEqual([["12.00"], ["12.00"]])
   })
 
   // Рухи, що звелися до нуля лише в одному з блоків: рядок дає інший. Доказ
@@ -1701,6 +1831,16 @@ describe("the bound of rows", () => {
     expect(rows).toHaveLength(10_000)
     expect(rows[0]).toEqual(["", "1110.00"])
     expect(rows.at(-1)).toEqual(["2025-01-09/1110", "1.00"])
+    // Межа одна на всі частини: ще один підсумок уже понад неї.
+    const [part] = settingsOf(query).parts
+    expect(
+      await commandRefusal(
+        run(session, {
+          ...settingsOf(query),
+          parts: [part!, { rows: [{ groups: [] }] }],
+        })
+      )
+    ).toEqual({ ...refusal, path: "settings.parts.1.rows" })
     expect(
       await commandRefusal(
         run(session, settingsOf({ ...query, where: undefined }))

@@ -96,7 +96,6 @@ export const COMPILER_RULES = [
   "report.field-type",
   "report.measure-value",
   "report.name-reserved",
-  "report.unsupported",
   "report.recorder-unavailable",
   "report.recorder-balance",
   "report.blocks-balance",

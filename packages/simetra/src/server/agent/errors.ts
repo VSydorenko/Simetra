@@ -180,7 +180,7 @@ const EXACT_HINTS: readonly {
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },
-    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields.",
+    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields. In a report `path` names what is too large: `rows` or `cols` of a part — remove a group there or take a longer `step`; the part itself — its rows by its columns give too many cells: remove measures or a group.",
   },
   {
     where: {
@@ -202,10 +202,6 @@ const EXACT_HINTS: readonly {
       reason: LIMIT_REASONS.reportBlocksBalance,
     },
     hint: "The report cannot give a balance by periods of rows across several blocks of columns (report-blocks-balance): a row of a period is there where something moved, and each block has its own movements. Keep one block in `cols` of the part named in path, or remove the opening and closing measures and those computed from them, or move the group by `period` to `cols`.",
-  },
-  {
-    where: { code: "command.invalid", reason: LIMIT_REASONS.reportUnsupported },
-    hint: "The report does not form the member named in path yet (report-unsupported). A report now takes one part, and only the fields that describe lists: remove the member and send the call again; ask for another breakdown in a separate call.",
   },
   {
     where: {

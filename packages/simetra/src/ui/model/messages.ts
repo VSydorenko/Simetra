@@ -331,7 +331,7 @@ export const en = {
   "report.tooManyRows":
     "There are too many rows. Remove a group of the rows or narrow the period or the filters.",
   "report.tooBigTable":
-    "The table is too big. Remove a group of its rows or columns.",
+    "The table has too many cells. Remove some of its measures or a group of its rows or columns.",
   "report.timeout":
     "The report takes too long to form. Narrow the period or the filters.",
   "report.forbidden": "You have no right to form this report. No access to",
@@ -787,7 +787,7 @@ export const uk: Record<MessageKey, string> = {
   "report.tooManyRows":
     "Забагато рядків. Приберіть групу з рядків або звузьте період чи відбір.",
   "report.tooBigTable":
-    "Завелика таблиця. Приберіть групу з її рядків чи колонок.",
+    "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
   "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousKept": "Нижче попередні числа.",

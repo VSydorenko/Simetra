@@ -355,14 +355,17 @@ export interface CommandRuntime {
    * Forms a report: `report` is its `id`, with either `variant` (the `id` of a
    * declared variant) or the full `settings` by `id`. One `REPEATABLE READ
    * READ ONLY` transaction under the request role: the judgment of the rights
-   * first, then one statement of numbers with every level and one of names per
-   * kind of the references. A number is final
+   * first, then one statement of numbers with every level for each block of
+   * rows across a block of columns, and one of names per kind of the
+   * references. A number is final
    * decimal text. Rejects with `CommandFailure`: `command.nested` from inside a
    * hook; `command.unauthenticated`; `command.forbidden` — for an anonymous
    * session and a project without rights functions before the database, naming
    * the report without the right `use` and the register when its source is
    * closed; `command.invalid` with the `path` in the request, `reason:
-   * "too-many-groups"` over `REPORT_ROWS_MAX` rows; `command.timeout` past the
+   * "too-many-groups"` over `REPORT_ROWS_MAX`, `REPORT_COLUMNS_MAX` or
+   * `REPORT_CELLS_MAX`, and `path` names the rows, the columns or the part of
+   * the settings that is too large; `command.timeout` past the
    * time budget of a read.
    *
    * The rows are a tree laid flat: the grand total first, a parent before its

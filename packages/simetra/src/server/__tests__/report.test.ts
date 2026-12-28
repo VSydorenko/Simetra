@@ -611,18 +611,6 @@ describe("prepareReport: the period and the document", () => {
   })
 })
 
-describe("prepareReport: what the engine does not form yet", () => {
-  const list = () => ({ rows: groups(field("company")) })
-
-  it.each<[string, () => Partial<ReportSettings>, string]>([
-    ["a second part", () => ({ parts: [list(), list()] }), "parts.1"],
-  ])("%s", (_, change, path) => {
-    expect(run(settings(change()))).toEqual(
-      refusal(`settings.${path}`, "report-unsupported")
-    )
-  })
-})
-
 describe("prepareReport: own measures of the part", () => {
   const part = (measures: string[]) => ({
     parts: [{ rows: groups(field("company")), measures }],

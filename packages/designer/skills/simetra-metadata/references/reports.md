@@ -102,7 +102,6 @@ SQL, view or totals in application code for it.
   by side. A group by `period` in the rows, a balance and two blocks of `cols`
   do not go together (`report.blocks-balance`): keep one block of columns, or
   show turnovers, or put the period into `cols`.
-- **Not formed yet**, refused as `report.unsupported`: a second part.
 - A group is `{ "field": "<name>" }`; a group by `period` is
   `{ "field": "period", "step": "month" }` (`report.period-step`), see
   "Period and document".
@@ -377,11 +376,10 @@ started from (required):
 | `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
 | `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
-| `command.invalid`, `report-unsupported` | the report does not form what `path` names yet: remove it |
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
 | `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several blocks of columns: keep one block in `cols`, or remove the balance measures |
 | `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder` |
-| `command.invalid`, `too-many-groups` | over 10 000 rows with the totals: shorten the period, filter, remove a group |
+| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: over 100 000 cells. Shorten the period, filter, remove a group, take a longer step, for cells also remove measures |
 | `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
 | `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
 | `command.timeout` | the time of a read ran out: the same fix |

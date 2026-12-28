@@ -1,6 +1,5 @@
 import {
   CommandFailure,
-  LIMIT_REASONS,
   compileFilter,
   conditionLeaves,
   filterCollator,
@@ -20,7 +19,6 @@ import {
   reportVariantSettings,
   reportSettingsSchema,
   standardElementId,
-  unsupportedReportSettings,
   withinAggregateLimit,
   type CommandError,
   type FieldInfo,
@@ -284,13 +282,6 @@ function resolve(
     if (ref !== standardElementId(report.id, { logicalName: standard })) {
       invalid(["settings", ...path].join("."))
     }
-  }
-  const [unsupported] = unsupportedReportSettings(settings)
-  if (unsupported !== undefined) {
-    invalid(
-      ["settings", ...unsupported.path].join("."),
-      LIMIT_REASONS.reportUnsupported
-    )
   }
   // Рік 0000 — дата для ISO, а для Postgres помилка: без звірки він відмовив
   // би внутрішньою помилкою вже в транзакції.

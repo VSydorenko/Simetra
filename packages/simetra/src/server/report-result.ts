@@ -1,10 +1,14 @@
 import {
+  LIMIT_REASONS,
+  REPORT_CELLS_MAX,
+  REPORT_COLUMNS_MAX,
   REPORT_ROWS_MAX,
   compareRows,
   fieldOrderable,
   filterCollator,
   reportCellAttribute,
   reportGroupKey,
+  reportRef,
   reportStandardFieldOf,
   standardElementId,
   type CommandError,
@@ -491,6 +495,19 @@ function partOf(
   }
 }
 
+const tooMany = (
+  { report }: ResolvedReport,
+  path: string
+): { error: CommandError } => ({
+  error: {
+    code: "command.invalid",
+    reason: LIMIT_REASONS.tooManyGroups,
+    path,
+    pathKind: "structural",
+    object: reportRef(report),
+  },
+})
+
 /**
  * Forms the result in the caller's transaction, after the judgment and the
  * moments: the numbers, the names of the references they are grouped by, the
@@ -503,34 +520,52 @@ export async function reportResult(
   moments: ReportMoments,
   run: ReadStatementRunner
 ): Promise<ReportResult | { error: CommandError }> {
-  // Частина одна: решту відхиляє `prepareReport`.
-  const part = resolved.parts[0]!
-  const crossings: CrossingNumbers[][] = []
-  for (const rows of part.rows) {
-    const across: CrossingNumbers[] = []
-    for (const cols of part.cols.length === 0 ? [[]] : part.cols) {
-      const numbers = await reportNumbers(
-        catalog,
-        reportCrossing(resolved, part, rows, cols),
-        access,
-        moments,
-        run,
-        { part: 0, max: REPORT_ROWS_MAX }
-      )
-      if ("error" in numbers) return numbers
-      across.push(numbers)
+  const parts: PartNumbers[] = []
+  // Межі — на весь звіт: кожен наступний оператор дістає залишок пар, а
+  // клітинки лічаться до побудови, бо в розрідженій таблиці їх на порядки
+  // більше за пари.
+  let pairs = REPORT_ROWS_MAX
+  let cells = REPORT_CELLS_MAX
+  for (const [p, part] of resolved.parts.entries()) {
+    const crossings: CrossingNumbers[][] = []
+    for (const rows of part.rows) {
+      const across: CrossingNumbers[] = []
+      for (const cols of part.cols.length === 0 ? [[]] : part.cols) {
+        const numbers = await reportNumbers(
+          catalog,
+          reportCrossing(resolved, part, rows, cols),
+          access,
+          moments,
+          run,
+          { part: p, max: pairs }
+        )
+        if ("error" in numbers) return numbers
+        pairs -= numbers.pairs.length
+        across.push(numbers)
+      }
+      crossings.push(across)
     }
-    crossings.push(across)
+    const numbers = linesOf(resolved, part, crossings)
+    const sizeOf = (blocks: readonly Lines[]) =>
+      blocks.reduce((sum, { size }) => sum + size, 0)
+    // Колонка списку є й без жодного рядка бази.
+    const chains = part.cols.length === 0 ? 1 : sizeOf(numbers.cols)
+    const columns = chains * part.shown.length
+    if (columns > REPORT_COLUMNS_MAX)
+      return tooMany(resolved, `settings.parts.${p}.cols`)
+    cells -= sizeOf(numbers.rows) * columns
+    if (cells < 0) return tooMany(resolved, `settings.parts.${p}`)
+    parts.push(numbers)
   }
-  const numbers = linesOf(resolved, part, crossings)
   const targets = await targetsOf(
     catalog,
-    [
-      ...numbers.rows.flatMap((lines) => [...lines.values()]),
-      ...numbers.cols.flatMap((lines) => [...lines.values()]),
-    ].flatMap(({ row, col }) => [row, col]),
+    parts
+      .flatMap(({ rows, cols }) => [...rows, ...cols])
+      .flatMap((lines) => [...lines.values()])
+      .flatMap(({ row, col }) => [row, col]),
     run
   )
+  const collator = filterCollator(catalog.sortLanguage)
   const { report, source, settings } = resolved
   return {
     applied: {
@@ -544,8 +579,6 @@ export async function reportResult(
           : [{ source: source.id, ids: [...access.scopes] }],
       formedAt: access.now,
     },
-    parts: [
-      partOf(resolved, numbers, targets, filterCollator(catalog.sortLanguage)),
-    ],
+    parts: parts.map((part) => partOf(resolved, part, targets, collator)),
   }
 }
