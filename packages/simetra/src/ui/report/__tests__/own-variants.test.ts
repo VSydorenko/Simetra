@@ -150,23 +150,26 @@ async function mount(
     reports: [entry],
   }
   const sent: { settings: ReportSettings; answer(r: DataResponse): void }[] = []
-  const { runtime } = createTestRuntime({
-    ...{ fake, catalog },
-    create: (options) =>
-      createDataRuntime({
-        ...options,
-        catalog,
-        transport: (call) =>
-          call.request.type === "report"
-            ? new Promise((resolve) => {
-                const { settings } = call.request as WireReportRequest
-                sent.push({ settings, answer: resolve })
-              })
-            : options.transport(call),
-      }),
-  })
-  cleanups.push(() => runtime.dispose())
-  const holder = createRuntimeHolder(runtime)
+  const start = () => {
+    const { runtime } = createTestRuntime({
+      ...{ fake, catalog },
+      create: (options) =>
+        createDataRuntime({
+          ...options,
+          catalog,
+          transport: (call) =>
+            call.request.type === "report"
+              ? new Promise((resolve) => {
+                  const { settings } = call.request as WireReportRequest
+                  sent.push({ settings, answer: resolve })
+                })
+              : options.transport(call),
+        }),
+    })
+    cleanups.push(() => runtime.dispose())
+    return runtime
+  }
+  const holder = createRuntimeHolder(start())
   const choices: ReportChoice[] = []
   if (late === true) fake.hold = isCard
   const adapter = {
@@ -275,6 +278,13 @@ async function mount(
       )
       await flush()
     },
+    /** F5: новий рантайм нічого не пам'ятає, решту дає пристрій. */
+    reload: async () => {
+      const kept = JSON.parse(JSON.stringify(choices.at(-1))) as ReportChoice
+      await act(async () => holder.replace(start()))
+      view.rerender(ui({ instance: "reloaded", initial: kept }))
+      await flush()
+    },
     /** Та сама людина відкриває сторінку ще раз, з тим, що лишилось на пристрої. */
     again: async () => {
       const kept = JSON.parse(JSON.stringify(choices.at(-1))) as ReportChoice
@@ -347,14 +357,13 @@ describe("saving", () => {
     expect(o.choice().settings.period).toMatchObject({ from: "2026-11-01" })
   })
 
-  it("a change made elsewhere is a conflict, also after a reload in between", async () => {
+  it("a change made elsewhere is a conflict, also when the page has read it since", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
     await changePeriod(o)
-    await o.again()
     const theirs = bodyOf({ measures: [SUM] })
     o.fake.edit(OBJECT, key(1), { updatedAt: at(500), body: theirs })
-    await o.again()
+    await o.reload()
     await o.act("save")
     expect(o.stored(1).body).toEqual(theirs)
     await o.press("Open the newer one")
@@ -583,6 +592,11 @@ describe("the default variant", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const o = await mount([MINE, byDefault(key(1))], { late: true, auto: true })
     expect(o.sent).toHaveLength(0)
+    // Сам вибір прочитано, а варіант, на який він указує, ще в дорозі.
+    await act(async () => {
+      o.fake.take().answer()
+      await settle(2_000)
+    })
     await act(async () => {
       vi.advanceTimersByTime(1_000)
       await settle(2_000)
@@ -598,6 +612,7 @@ describe("the default variant", () => {
       }
     })
     expect(o.variants()[0]).toBe("By client*")
+    expect(o.text()).toContain("could not be read; the first variant is shown")
   })
 
   it("gone, it gives the first variant and says so", async () => {
