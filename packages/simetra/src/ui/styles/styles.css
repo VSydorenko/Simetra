@@ -3709,6 +3709,74 @@
     );
   }
 
+  /*
+   * Форма запису регістра: дії стоять унизу панелі, а довгі поля йдуть під них.
+   */
+  .simetra-dialog__body:has(> .simetra-record) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+  }
+
+  .simetra-record {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    padding-bottom: 0;
+  }
+
+  .simetra-record__foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: grid;
+    gap: calc(var(--spacing) * 2.5);
+    margin-top: auto;
+    padding: calc(var(--spacing) * 4) var(--spacing-page-x)
+      calc(var(--spacing) * 4);
+    background: var(--color-surface);
+  }
+
+  .simetra-record__notices {
+    display: grid;
+    gap: calc(var(--spacing) * 2);
+  }
+
+  /* Порожній живий регіон місця не займає */
+  .simetra-record__notices > .simetra-notice:has([role]:empty) {
+    position: absolute;
+  }
+
+  .simetra-record__hint,
+  .simetra-record__reason {
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+  }
+
+  .simetra-record__hint {
+    padding-inline: calc(var(--spacing) * 2.5);
+  }
+
+  .simetra-record__reason {
+    flex-basis: 100%;
+  }
+
+  /* На телефоні панель — аркуш від нижнього краю, на висоту свого вмісту */
+  @media (max-width: 760px) {
+    .simetra-dialog--panel:has(.simetra-record) {
+      inset: auto 0 0;
+      width: 100%;
+      max-height: 92%;
+      border-left: 0;
+      border-top: 1px solid var(--color-line);
+      border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    }
+
+    .simetra-dialog--panel[data-starting-style]:has(.simetra-record) {
+      transform: translateY(100%);
+    }
+  }
+
   .simetra-dialog__title {
     margin: 0 0 calc(var(--spacing) * 1.5);
     font-size: var(--text-md);
