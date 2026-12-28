@@ -202,8 +202,11 @@ async function pressSave(o: Card) {
   act(() => o.button("action.save")!.focus())
   await save(o)
 }
-const openDocument = () =>
-  open({
+/** Сама відмова журналу лишається: картка закривається й відкривається знову. */
+async function openDocument(posted = false) {
+  let turn = 0
+  const o = await open({
+    host: ({ object }) => createElement(CardHost, { key: turn, object, id: K }),
     entry: {
       ...postedTask,
       ...entry,
@@ -211,9 +214,16 @@ const openDocument = () =>
     },
     seed: (fake) => {
       fake.setLines(TASK, K, "lines", LINES)
-      fake.edit(TASK, K, { posted: false, deletionMark: false })
+      fake.edit(TASK, K, { posted, deletionMark: false })
     },
   })
+  const reopen = async () => {
+    turn++
+    o.rerender()
+    await flush()
+  }
+  return { ...o, reopen }
+}
 /** Проведення без правок. */
 async function refusePosting(o: Card, given: readonly Given[]) {
   o.server.refuse(refusal(given))
@@ -414,6 +424,83 @@ describe("смуга", () => {
     await refusePosting(o, ["title", undefined])
     expect(o.sentence()).toBe("Not posted. Reasons: 2")
     expect(o.focused()).toBe("title")
+    // Відкрита наново картка бере дію з мутації рядка.
+    await o.reopen()
+    expect(o.sentence()).toBe("Not posted. Reasons: 2")
+  })
+
+  it("проведення, чию відмову каже саме поле: стан — словами рядка списку", async () => {
+    const o = await openDocument()
+    o.server.refuse({
+      ...{ code: "command.invalid", fate: "not_applied" },
+      ...{ path: "title", pathKind: "attribute" },
+    })
+    click(o, "action.post")
+    await flush()
+    expect(o.inField("title")).toHaveLength(1)
+    expect(o.c.textContent).toContain(en["state.failedPost"])
+    expect(o.c.textContent).not.toContain(en["state.failed"])
+  })
+
+  it("проведення з правками каже й про незбережене, також відкрите наново", async () => {
+    const o = await openDocument()
+    type(o, "title", "mine")
+    o.server.refuse({
+      ...refusal(["title", undefined]),
+      operation: "post",
+    })
+    click(o, "action.saveAndPost")
+    await flush()
+    const words = "Not saved and not posted. Reasons: 2"
+    expect(o.sentence()).toBe(words)
+    expect(o.c.textContent).not.toContain(en["posting.notReposted"])
+    await o.reopen()
+    expect(o.input("title")!.value).toBe("t1")
+    expect(o.sentence()).toBe(words)
+  })
+
+  it.each([
+    ["post", "posting.notReposted"],
+    ["unpost", "posting.notReopened"],
+    [undefined, undefined],
+  ] as const)(
+    "збереження проведеного документа, відмовив крок %s: одна фраза, точніша",
+    async (operation, lead) => {
+      const o = await openDocument(true)
+      type(o, "title", "mine")
+      o.server.refuse({
+        ...refusal(["title", undefined]),
+        ...(operation === undefined ? {} : { operation }),
+      })
+      await pressSave(o)
+      const words = `${lead === undefined ? "Not saved." : en[lead]} Reasons: 2`
+      expect(o.sentence()).toBe(words)
+      const said = o.c.textContent.split("Reasons: 2")[0]!
+      expect(
+        said.split(lead === undefined ? "Not saved" : en[lead])
+      ).toHaveLength(2)
+      if (lead !== undefined) expect(o.c.textContent).not.toContain("Not saved")
+      await o.reopen()
+      expect(o.sentence()).toBe(words)
+    }
+  )
+
+  it("позначка, якій відмовило скасування проведення, — її речення з числом", async () => {
+    const o = await openDocument(true)
+    o.server.refuse({
+      ...refusal(["title", undefined]),
+      operation: "unpost",
+    })
+    await act(async () => {
+      await writerOf(o.runtime).perform(
+        TASK,
+        "markDeletion",
+        { key: K, expectedVersion: 2 },
+        { mark: true }
+      ).settled
+    })
+    await flush()
+    expect(o.sentence()).toBe(`${en["posting.notMarked"]} Reasons: 2`)
   })
 })
 

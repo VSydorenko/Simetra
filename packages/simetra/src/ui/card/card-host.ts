@@ -77,7 +77,11 @@ import {
 import { isFolder } from "../folder"
 import { isFocusElsewhere, useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
-import { stateMessageKey, type DisplayState } from "../list/state-cell"
+import {
+  failedKey,
+  stateMessageKey,
+  type DisplayState,
+} from "../list/state-cell"
 import { BackToList } from "./back-to-list"
 import { useCardForm } from "./use-card-form"
 import { CardMenu } from "./mark-deletion"
@@ -111,6 +115,7 @@ import {
   PostingNote,
   canBePosted,
   closedByPosting,
+  failedAttempt,
   refusalLead,
   useRecordKeyTaken,
   useShortage,
@@ -993,11 +998,22 @@ function Status(
   const [came, setCame] = useState<{ refusal: typeof refusal; left: number }>()
   if (counted && came?.refusal !== refusal) setCame({ refusal, left })
   const corrected = came?.refusal === refusal && came?.left !== left
+  const failed = failedAttempt(draft, row)
+  const lead = refusalLead(refusal, failed)
+  const undone = failed === undefined ? "state.failed" : failedKey(failed)
+  // Поруч зі станом документа «Не проведено» вистачає; причина, чому не
+  // збережено, точніша за саме «Не збережено» й стоїть замість нього.
+  const headline =
+    undone === "state.failedPost"
+      ? `${message("posting.notPosted")}.`
+      : undone === "state.failed" && lead !== undefined
+        ? message(lead)
+        : `${message(undone)}.`
   const count = counted
     ? createElement(
         "span",
         { "data-reasons": left },
-        `${message(draft.action === "post" ? "posting.notPosted" : "state.failed")}. ${message(
+        `${headline} ${message(
           draft.reasonsCut ? "card.reasonsCut" : "card.reasons",
           { count: String(left), max: String(PROBLEMS_MAX) }
         )}`
@@ -1060,7 +1076,7 @@ function Status(
     refusal: said,
     refusalObject: entry,
     refusalField: counted ? undefined : (refusalField ?? place),
-    refusalLead: counted ? undefined : refusalLead(refusal, draft),
+    refusalLead: counted ? undefined : lead,
     refusalDetail: counted ? (corrected ? null : count) : reason?.detail,
     refusalDetailAlone: counted || reason?.alone,
     refusalBelow: createElement(
@@ -1102,7 +1118,13 @@ function Status(
       null,
       key === undefined || told
         ? null
-        : createElement("span", null, createElement(Text, { messageKey: key })),
+        : createElement(
+            "span",
+            null,
+            createElement(Text, {
+              messageKey: key === "state.failed" ? undone : key,
+            })
+          ),
       props.posting === undefined
         ? null
         : createElement(PostingNote, { draft, rights: props.posting }),
@@ -1782,7 +1804,10 @@ export function CardScreen(props: {
                             ? lines.server.differences.serverOnly.length
                             : 0,
                         }),
-                  refusalLead: refusalLead(lines.error, draft),
+                  refusalLead: refusalLead(
+                    lines.error,
+                    failedAttempt(draft, row)
+                  ),
                   reasons: reasonsAt("section", name),
                   refusal: reasons.length === 0 ? undefined : error,
                   goal,

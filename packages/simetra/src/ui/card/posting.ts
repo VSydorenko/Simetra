@@ -1,6 +1,6 @@
 import { createElement, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
-import type { CanAnswer } from "simetra/data/react"
+import type { CanAnswer, RowView } from "simetra/data/react"
 import {
   RECORD_KEY_TAKEN,
   postAction,
@@ -18,6 +18,7 @@ import {
 } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { RefView, type RowScope } from "../fields"
+import type { FailedAttempt } from "../list/state-cell"
 import { useTextOptions, useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
 import { markingPorts } from "./mark-deletion"
@@ -134,21 +135,38 @@ export function PostingNote(props: {
       )
 }
 
+/**
+ * The failed attempt the card shows: its own one, else that of the row, which a
+ * card opened anew after it finds there.
+ */
+export function failedAttempt(
+  { action, carried }: FormState,
+  row: RowView | undefined
+): FailedAttempt | undefined {
+  if (action !== undefined) return { action, carries: carried }
+  return row?.state === "failed" ? row.mutation : undefined
+}
+
 /** Why a refusal of a phase around the write left the document as it was. */
 export function refusalLead(
   error: FormState["error"],
-  draft: FormState
+  failed: FailedAttempt | undefined
 ): MessageKey | undefined {
   if (
     error === undefined ||
     !("operation" in error) ||
-    error.fate !== "not_applied"
+    error.fate !== "not_applied" ||
+    failed === undefined
   )
     return undefined
-  // Позначка вмісту не несе: скасування проведення відмовило всій дії.
-  if (draft.action === "mark" && error.operation === "unpost")
+  // Позначка вмісту не несе: скасування проведення відмовило всій дії. Форма й
+  // журнал звуть її по-різному.
+  if (
+    (failed.action === "mark" || failed.action === "markDeletion") &&
+    error.operation === "unpost"
+  )
     return "posting.notMarked"
-  if (!draft.carried) return undefined
+  if (!failed.carries) return undefined
   if (error.operation === "post") return "posting.notReposted"
   return error.operation === "unpost" ? "posting.notReopened" : undefined
 }

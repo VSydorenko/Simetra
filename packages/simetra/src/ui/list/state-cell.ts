@@ -1,6 +1,6 @@
 import { createElement, type ReactElement, type ReactNode } from "react"
 import type { RowMutation, RowView } from "simetra/data/react"
-import type { MessageKey } from "simetra/ui/model"
+import type { FormAction, MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
 import { stateTone, ToneGlyph } from "../primitives/notice"
 
@@ -23,15 +23,21 @@ export function stateMessageKey(state: DisplayState): MessageKey | undefined {
   return STATE_KEYS[state]
 }
 
-/** The failed attempt of a row, as its `RowMutation` tells it. */
-export type FailedAttempt = Pick<
-  Extract<RowMutation<"live">, { state: "failed" }>,
-  "action" | "carries"
->
+type FailedMutation = Extract<RowMutation<"live">, { state: "failed" }>
+
+/** A failed attempt, as the `RowMutation` of its row or the form that sent it tells it. */
+export interface FailedAttempt {
+  readonly action: FailedMutation["action"] | FormAction
+  readonly carries: FailedMutation["carries"]
+}
 
 // Невдале проведення документ не змінило, але «Не збережено» про нього — неправда,
-// коли зберігати було нічого.
-const failedKey = ({ action, carries }: FailedAttempt): MessageKey =>
+// коли зберігати було нічого. Одне правило для рядка списку й картки.
+export const failedKey = ({
+  action,
+  carries,
+}: FailedAttempt):
+  "state.failed" | "state.failedSaveAndPost" | "state.failedPost" =>
   action !== "post"
     ? "state.failed"
     : carries
