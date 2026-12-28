@@ -6,6 +6,8 @@ export interface TabItem {
   readonly title: string
   /** Why the tab needs the person: a dot on it, and the words for a reader. */
   readonly mark?: string | undefined
+  /** How much waits on the tab, in words beside the title. */
+  readonly note?: string | undefined
   /**
    * The content lives only while the tab is open. Without it a closed tab stays
    * in the DOM: a half-typed date and a text not yet chosen live in the field.
@@ -52,7 +54,7 @@ export function Tabs(props: TabsProps): ReactElement {
             className: "simetra-tabs__strip",
             "aria-label": label,
           },
-          items.map(({ id, title, mark }) =>
+          items.map(({ id, title, mark, note }) =>
             createElement(
               BaseTabs.Tab,
               {
@@ -67,7 +69,14 @@ export function Tabs(props: TabsProps): ReactElement {
                 : createElement(
                     "span",
                     { className: "simetra-hidden-text" },
-                    `, ${mark}`
+                    `, ${mark}${note === undefined ? "" : ", "}`
+                  ),
+              note === undefined
+                ? null
+                : createElement(
+                    "span",
+                    { className: "simetra-tabs__note" },
+                    note
                   )
             )
           )

@@ -18,6 +18,7 @@ import {
   OTHER_EPOCH,
   cardOf,
   harness,
+  holdReads,
   rowOf,
   shown,
   withoutRows,
@@ -139,6 +140,63 @@ describe("post in the journal: one command, one run", () => {
     const row = shown(rowOf(t.card))
     expect(row.values.title).toBe("t1")
     expect(row.fields.title).toMatchObject({ state: "failed", value: "new" })
+  })
+
+  it.each([
+    ["post alone", "post", undefined, undefined, false],
+    ["post with a field", "post", { title: "new" }, undefined, true],
+    ["post with lines only", "post", undefined, { lines: [] }, true],
+    ["an update", "update", { title: "new" }, undefined, true],
+  ] as const)(
+    "a refused attempt tells its action and whether it carried edits: %s",
+    async (_, action, values, tabularSections, carries) => {
+      const t = await opened(false)
+      t.port.refuse = BUSY
+      const sent = t.core.perform(TASK, action, t.target(), {
+        ...(values === undefined ? {} : { values }),
+        ...(tabularSections === undefined ? {} : { tabularSections }),
+      })
+      expect(await codeOf(sent)).toBe("command.busy")
+      await settle()
+      expect(mutationOf(rowOf(t.card))).toMatchObject({
+        state: "failed",
+        action,
+        carries,
+      })
+      expect(carries && action === "post").toBe(
+        t.wire()[0]?.join() === "update,post"
+      )
+      // Вміст стерто: що це була за спроба, лишається.
+      t.core.commit((w) => w.purge(TASK, { keys: [K] }), t.core.token())
+      t.card.refresh()
+      await settle()
+      expect(mutationOf(rowOf(t.card))).toMatchObject({
+        action,
+        carries,
+        retry: undefined,
+      })
+    }
+  )
+
+  it("a row whose access is checked tells neither", async () => {
+    const t = await opened(false)
+    t.port.refuse = {
+      ...BUSY,
+      problems: [{ code: "x", message: { uk: "Слова" } }],
+    } as never
+    await t.perform("post", { title: "new" }).settled
+    await settle()
+    holdReads(t.fake)
+    t.core.commit((w) => w.hide(TASK, [K]), t.core.token())
+    await settle()
+    const row = rowOf(t.card)
+    expect(row.state).toBe("hidden")
+    expect(mutationOf(row)).toEqual({
+      id: expect.any(String),
+      state: "failed",
+      error: BUSY,
+      cancel: expect.any(Function),
+    })
   })
 
   it("post without values and unpost send one operation; unpost ignores values", async () => {

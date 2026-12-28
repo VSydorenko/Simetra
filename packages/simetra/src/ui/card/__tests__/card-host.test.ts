@@ -1246,9 +1246,9 @@ describe("картка — запис", () => {
     ["біля поля", ["title"], (text: string) => text],
     ["над формою", [undefined], (text: string) => text],
     [
-      "кілька над формою",
-      ["title", "lines.1.qty", undefined],
-      (text: string) => `title: ${text}lines, line 2, qty: ${text}${text}`,
+      "у переліку смуги",
+      ["title", undefined, undefined],
+      (text: string) => `${text}${text}`,
     ],
   ] as const)(
     "причина словами застосунку — %s; з утратою доступу її немає в жодному кадрі",
@@ -1270,12 +1270,12 @@ describe("картка — запис", () => {
       )
       click(o.c, "action.save")
       await flush()
-      const field = slot(o.c, "title").querySelector("[data-field-error]")
-      const band = o.c.querySelector("[data-save-error]")
-      const [said, silent] =
-        name === "біля поля" ? [field, band] : [band, field]
+      const said = {
+        "біля поля": slot(o.c, "title").querySelector("[data-field-error]"),
+        "над формою": o.c.querySelector("[data-save-error]"),
+        "у переліку смуги": o.c.querySelector(".simetra-card__reasons"),
+      }[name]
       expect(said?.textContent).toBe(words(TEXT))
-      expect(silent).toBeNull()
       const before = o.frames.length
       await act(async () => void (await o.events.accessLost()))
       expect(o.c.textContent).not.toContain(TEXT)
@@ -1286,28 +1286,37 @@ describe("картка — запис", () => {
   )
 
   // «Заповніть це поле» каже щось лише поруч із назвою місця.
-  it.each<[string, (string | undefined)[], string, string]>([
-    ["поле", ["title"], "[data-field-error]", en["outcome.fillIn"]],
+  it.each<[string, (string | undefined)[], [string, string][]]>([
+    ["поле", ["title"], [["[data-field-error]", en["outcome.fillIn"]]]],
     [
       "фаза без місця",
       [undefined],
-      "[data-save-error]",
-      en["outcome.rejected"],
+      [["[data-save-error]", en["outcome.rejected"]]],
     ],
-    ["ТЧ цілком", ["lines"], "[data-section-error]", en["outcome.rejected"]],
+    [
+      "ТЧ цілком",
+      ["lines"],
+      [["[data-section-error]", en["outcome.rejected"]]],
+    ],
     [
       "клітинка",
       ["lines.0.qty"],
-      "[data-section-error]",
-      `lines, line 1, qty: ${en["outcome.fillIn"]}`,
+      [["[data-field-error]", en["outcome.fillIn"]]],
+    ],
+    [
+      "рядок, якого форма не має: колонку названо",
+      ["lines.7.qty"],
+      [["[data-section-error]", `qty: ${en["outcome.fillIn"]}`]],
     ],
     [
       "поле й невідоме місце",
       ["title", undefined],
-      "[data-save-error]",
-      `title: ${en["outcome.fillIn"]}${en["outcome.rejected"]}`,
+      [
+        ["[data-refusal-reason]", en["outcome.rejected"]],
+        ["[data-field-error]", en["outcome.fillIn"]],
+      ],
     ],
-  ])("чого бракує, без слів застосунку: %s", async (_, paths, at, words) => {
+  ])("чого бракує, без слів застосунку: %s", async (_, paths, expected) => {
     const o = await opened({ lines: [{ ref: key(11), lineNumber: 1, qty: 1 }] })
     type(o.c, "title", "bad")
     o.wire.replies.push(
@@ -1323,11 +1332,15 @@ describe("картка — запис", () => {
     )
     click(o.c, "action.save")
     await flush()
-    const said = o.c.querySelectorAll(
-      "[data-field-error], [data-save-error], [data-section-error]"
+    const said = [
+      ...o.c.querySelectorAll(
+        "[data-field-error], [data-save-error], [data-section-error], [data-refusal-reason]"
+      ),
+    ].filter((one) => one.querySelector("[data-reasons]") === null)
+    expect(said.map(({ textContent }) => textContent)).toEqual(
+      expected.map(([, words]) => words)
     )
-    expect([...said].map(({ textContent }) => textContent)).toEqual([words])
-    expect(said[0]!.matches(at)).toBe(true)
+    expected.forEach(([at], i) => expect(said[i]!.matches(at)).toBe(true))
   })
 
   // Структурний шлях може збігатися з іменем поля (`action`, `values`, …):

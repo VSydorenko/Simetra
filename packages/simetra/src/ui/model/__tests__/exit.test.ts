@@ -1,7 +1,7 @@
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { describe, expect, it } from "vitest"
 import type { MutationStatus, RowMutation, RowView } from "simetra/data"
-import type { DraftFacts } from "../draft"
+import type { DraftFacts } from "../draft-view"
 import { draftSteps } from "./draft-steps"
 import {
   atRisk,
@@ -57,6 +57,8 @@ const ROW = {
   failed: {
     id: "other",
     state: "failed",
+    action: "update",
+    carries: true,
     error,
     retry: undefined,
     cancel: noop,

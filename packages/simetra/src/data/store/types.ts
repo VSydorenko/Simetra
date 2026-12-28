@@ -7,6 +7,7 @@ import type {
   FrozenValues,
 } from "simetra/model"
 import type { DataError, DataStateCode } from "../errors"
+import type { PerformableAction } from "./command-package"
 import type { PutResult } from "./object-store"
 import type { HeldResultSnapshot } from "./result-view"
 
@@ -200,6 +201,13 @@ interface RowMutationActions {
   readonly live: {
     readonly pending: object
     readonly failed: {
+      /** What the refused attempt asked for. */
+      readonly action: PerformableAction
+      /**
+       * The attempt also sent header fields or lines (a new row always does): a
+       * refused `post` then left them unsaved too.
+       */
+      readonly carries: boolean
       /**
        * A new attempt with the same fields and base; `undefined` — the fields
        * were erased by a purge or `removed`. Calling it returns `undefined`

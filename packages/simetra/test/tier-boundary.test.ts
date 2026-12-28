@@ -1107,6 +1107,7 @@ describe("tier zones", () => {
         "src/ui/model/__fixture.ts",
         // Модуль чернетки винятку не має.
         "src/ui/model/draft.ts",
+        "src/ui/model/draft-view.ts",
       ]) {
         const msgs = await versions(compare(expression), file)
         expect(msgs, file).toHaveLength(1)

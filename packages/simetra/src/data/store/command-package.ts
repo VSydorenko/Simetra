@@ -279,6 +279,12 @@ export interface WriterCommand {
   readonly mark?: boolean | undefined
 }
 
+/** Whether a command over an existing row writes its fields or lines too. */
+export const carriesContent = (
+  command: Pick<WriterCommand, "values" | "tabularSections">
+): boolean =>
+  Object.keys({ ...command.values, ...command.tabularSections }).length > 0
+
 /**
  * The package of a command: the one table of its operations
  * (`docs/architecture/client-write.md` «Пакет команди», «Склад»). Only the
@@ -320,9 +326,9 @@ export function commandPackage(command: WriterCommand): CommandPackage {
   switch (action) {
     case "post":
       // Без рядків у цьому суді `post` лише з ними провів би старі.
-      return Object.keys({ ...values, ...command.tabularSections }).length === 0
-        ? seal([{ action, object, id, expectedVersion }])
-        : seal([update, { action, object, id }])
+      return carriesContent(command)
+        ? seal([update, { action, object, id }])
+        : seal([{ action, object, id, expectedVersion }])
     case "update":
       return seal([update])
     case "unpost":

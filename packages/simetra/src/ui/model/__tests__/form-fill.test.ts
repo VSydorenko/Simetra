@@ -372,6 +372,30 @@ describe("відповідь", () => {
     expect(o.asks).toHaveLength(1)
   })
 
+  it("ціна від сервера знімає причину ціни, а сусідні клітинки свої лишають", async () => {
+    const o = opened()
+    o.enter(cell("qty", 2))
+    o.form.save()
+    const problems = ["price", "qty", "amount"].map((name) => ({
+      ...{ code: "fill.required", path: `lines.0.${name}` },
+    }))
+    await o.writer.attempts[0]!.refuse("failed", {
+      ...{ code: "command.rejected", fate: "not_applied", problems },
+    })
+    const fields = () =>
+      o.state().reasons.map(({ place }) => place?.section && place.field)
+    expect(fields()).toEqual(["price", "qty", "amount"])
+    o.enter(cell("product", "p2"), true)
+    await o.answer({
+      status: "filled",
+      tabularSections: {
+        lines: [{ ref: A, price: 25, amount: 10, qty: 2 }, { ref: B }],
+      },
+    })
+    expect(o.column("price")).toEqual([25, 10])
+    expect(fields()).toEqual(["qty", "amount"])
+  })
+
   it("порожня чи рівна показаному правки не робить", async () => {
     const o = opened()
     o.enter(field("client", "c2"), true)

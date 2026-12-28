@@ -1517,7 +1517,26 @@ describe("таблиця рядків — згорнутий рядок", () => 
     )
     expect(openRows(o)).toContain(1)
     o.enter(0, "qty", "9")
+    expect(o.at(1, "qty").getAttribute("aria-invalid")).toBe("true")
+    o.enter(1, "qty", "9")
     expect(o.at(1, "qty").getAttribute("aria-invalid")).toBeNull()
+  })
+
+  it("виправлена причина перемальовує лише свій рядок", async () => {
+    const o = await lines()
+    o.server.refuse({
+      code: "command.rejected",
+      fate: "not_applied",
+      problems: [0, 1, 2].map((i) => ({ code: "x", path: `lines.${i}.qty` })),
+    })
+    await save(o)
+    expect(o.c.querySelectorAll("[data-line-reasons]")).toHaveLength(3)
+    drawn.length = 0
+    o.enter(1, "qty", "9")
+    expect(o.c.querySelectorAll("[data-line-reasons]")).toHaveLength(2)
+    expect(new Set(drawn.map((name) => name.split(".")[1]))).toEqual(
+      new Set([o.keys()[1]])
+    )
   })
 
   it("рядок, у якому пишуть, відкрито й без натиску на підсумок: поворот поля не сховає", async () => {

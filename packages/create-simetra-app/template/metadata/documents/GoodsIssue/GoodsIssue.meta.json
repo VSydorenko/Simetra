@@ -197,8 +197,6 @@
           "type": "Numeric",
           "precision": 15,
           "scale": 2,
-          "required": true,
-          "filledByCode": true,
           "total": true
         }
       ]

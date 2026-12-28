@@ -111,6 +111,34 @@ export interface ConsumerHost {
 }
 
 /**
+ * `npm install` у проєкті споживача; `packages` — що додати понад його
+ * маніфест. Без скриптів життєвого циклу: гейт іде і в job публікації з
+ * `id-token: write`, а дерево залежностей споживача — з реєстру.
+ *
+ * Сторонні версії — випущені щонайменше добу тому: щойно випущену реєстр уже
+ * називає, а архіву ще не віддає, і гейт падав би не через наш код. pnpm 11
+ * чекає добу сам (`minimumReleaseAge`).
+ */
+export async function npmInstall(
+  dir: string,
+  packages: string[] = []
+): Promise<void> {
+  const before = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  await exec(
+    "npm",
+    [
+      "install",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      `--before=${before}`,
+      ...packages,
+    ],
+    { cwd: dir }
+  )
+}
+
+/**
  * Тимчасовий проєкт споживача поза репо (у `os.tmpdir()`), тож ні npm, ні pnpm
  * не бачать workspace репо. `npm` перевіряє розкладку `node_modules` без
  * симлінків, `pnpm` — ізольовану розкладку `.pnpm`, у якій пакет видно лише
@@ -154,13 +182,7 @@ export async function installConsumer(
   }
   await writeFile(join(dir, "package.json"), JSON.stringify(manifest))
   if (manager === "npm") {
-    // Без скриптів життєвого циклу: гейт іде і в job публікації з
-    // `id-token: write`, а дерево залежностей споживача — з реєстру
-    await exec(
-      "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
-      { cwd: dir }
-    )
+    await npmInstall(dir)
   } else {
     await exec("pnpm", ["install"], { cwd: dir, env: consumerEnv() })
   }

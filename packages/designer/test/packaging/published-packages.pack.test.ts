@@ -16,6 +16,7 @@ import {
   installConsumer,
   REPO,
   listPackedFiles,
+  npmInstall,
   packageRoots,
   packWorkspace,
   readPackedManifest,
@@ -1172,11 +1173,7 @@ describe("@simetrajs/designer", () => {
           `\n${marker}\n`
         )
     )
-    await exec(
-      "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund", updated],
-      { cwd: consumer }
-    )
+    await npmInstall(consumer, [updated])
     for (const dir of SKILL_DIRS) {
       const link = join(consumer, dir, "simetra-metadata")
       expect(await readlink(link)).toBe(skillTarget("simetra-metadata"))
