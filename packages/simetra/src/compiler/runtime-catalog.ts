@@ -530,6 +530,7 @@ function registersOf(
       return {
         kind: vt.kind,
         function: { schema: vt.function.schema, name: vt.function.name },
+        ...present("rows", vt.rows),
         parameters: vt.parameters.flatMap((p) => {
           const name = REGISTER_PARAMETERS[p.name]
           return name === undefined ? [] : [name]

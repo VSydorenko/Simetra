@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "0d22f3b5a3061c02467a7251633a9127dd53625a540c0093d11ed440bb2586ad",
+  "snapshotHash": "36cbf3a513ab7d4470349c3f68e070b029110c97f6c97366d1a2b024b9ec41a6",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -262,6 +262,10 @@
             "schema": "app",
             "name": "stock_balance"
           },
+          "rows": {
+            "schema": "app",
+            "name": "stock_balance_rows"
+          },
           "parameters": [
             "at",
             "recorder",
@@ -414,6 +418,10 @@
           "function": {
             "schema": "app",
             "name": "stock_turnovers_by_period"
+          },
+          "rows": {
+            "schema": "app",
+            "name": "stock_turnovers_by_period_rows"
           },
           "parameters": [
             "from",
@@ -801,6 +809,10 @@
             "schema": "app",
             "name": "settlements_balance"
           },
+          "rows": {
+            "schema": "app",
+            "name": "settlements_balance_rows"
+          },
           "parameters": [
             "at",
             "recorder",
@@ -995,6 +1007,10 @@
           "function": {
             "schema": "app",
             "name": "settlements_turnovers_by_period"
+          },
+          "rows": {
+            "schema": "app",
+            "name": "settlements_turnovers_by_period_rows"
           },
           "parameters": [
             "from",
@@ -1640,6 +1656,10 @@
             "schema": "app",
             "name": "sales_turnovers"
           },
+          "rows": {
+            "schema": "app",
+            "name": "sales_turnovers_rows"
+          },
           "parameters": [
             "from",
             "to"
@@ -1711,6 +1731,10 @@
           "function": {
             "schema": "app",
             "name": "sales_turnovers_by_period"
+          },
+          "rows": {
+            "schema": "app",
+            "name": "sales_turnovers_by_period_rows"
           },
           "parameters": [
             "from",
@@ -1860,7 +1884,15 @@
           "id": "0c079537-1e13-459e-8d29-996f11353ee7",
           "name": "stock",
           "register": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7",
-          "virtualTable": "balanceAndTurnovers"
+          "virtualTable": "balanceAndTurnovers",
+          "resources": [
+            {
+              "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+              "balance": "quantity",
+              "receipt": "quantity_receipt",
+              "expense": "quantity_expense"
+            }
+          ]
         }
       ],
       "fields": [
@@ -1891,12 +1923,7 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "opening",
-          "column": "quantity_opening",
-          "time": {
-            "opening": "quantity_opening",
-            "receipt": "quantity_receipt",
-            "expense": "quantity_expense"
-          }
+          "column": "quantity_opening"
         },
         {
           "id": "8506bb7a-d01e-4bab-9bd3-669946f04b21",
@@ -1908,10 +1935,7 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "receipt",
-          "column": "quantity_receipt",
-          "time": {
-            "turnover": "quantity_receipt"
-          }
+          "column": "quantity_receipt"
         },
         {
           "id": "439f3f91-d7ae-444c-b86a-cd984469751c",
@@ -1923,10 +1947,7 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "expense",
-          "column": "quantity_expense",
-          "time": {
-            "turnover": "quantity_expense"
-          }
+          "column": "quantity_expense"
         },
         {
           "id": "1150b214-c419-4608-a8b5-05148f6320f5",
@@ -1938,12 +1959,7 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "closing",
-          "column": "quantity_closing",
-          "time": {
-            "opening": "quantity_opening",
-            "receipt": "quantity_receipt",
-            "expense": "quantity_expense"
-          }
+          "column": "quantity_closing"
         }
       ],
       "variants": [
@@ -2039,7 +2055,13 @@
           "id": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
           "name": "sales",
           "register": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833",
-          "virtualTable": "turnovers"
+          "virtualTable": "turnovers",
+          "resources": [
+            {
+              "resource": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
+              "turnover": "quantity"
+            }
+          ]
         }
       ],
       "fields": [
@@ -2085,10 +2107,7 @@
           "source": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
           "resource": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
           "value": "turnover",
-          "column": "quantity",
-          "time": {
-            "turnover": "quantity"
-          }
+          "column": "quantity"
         }
       ],
       "variants": [

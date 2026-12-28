@@ -426,18 +426,52 @@ export const sorted = (rows: readonly Row[]): Row[] =>
     return x < y ? -1 : x > y ? 1 : 0
   })
 
+/**
+ * Що читає виклик: функцію чи її двійника без згортання (`<функція>_rows`).
+ * Двійника згортає сам запит — за повним ключем і з тим самим правилом нуля, тож
+ * відповідь має збігтися з функцією рядок у рядок.
+ */
+export type Form = "function" | "rows"
+
 /** Колонки результату текстом: ключ і міри ресурсів. */
-function selectList(shape: Shape, measures: string[]): string {
+function selectList(
+  shape: Shape,
+  measures: string[],
+  form: Form = "function"
+): string {
   return [
     ...shape.key.map((k) => `${k}::text AS ${k}`),
     ...shape.resources.flatMap((r) =>
       measures.map((m) => {
         const column = measureColumn(r, m)
-        return `${column}::text AS ${column}`
+        return `${form === "rows" ? `sum(${column})` : column}::text AS ${column}`
       })
     ),
   ].join(", ")
 }
+
+/**
+ * Згортання двійника. Рівність — зі схемою: виклик перевіряється й під шляхом,
+ * де `=` затінено.
+ */
+function regrouped(
+  shape: Shape,
+  measures: string[],
+  form: Form,
+  extra: string[] = []
+): string {
+  if (form === "function") return ""
+  const key = [...extra, ...shape.key]
+  const zero = shape.resources.flatMap((r) =>
+    measures.map((m) => `sum(${measureColumn(r, m)}) OPERATOR(pg_catalog.=) 0`)
+  )
+  return (
+    (key.length === 0 ? "" : ` GROUP BY ${key.join(", ")}`) +
+    ` HAVING NOT (${zero.join(" AND ")})`
+  )
+}
+
+const suffix = (form: Form) => (form === "rows" ? "_rows" : "")
 
 async function read(
   client: pg.Client,
@@ -457,11 +491,12 @@ export interface Call {
 export function balanceCall(
   shape: Shape,
   at: number | null,
-  recorder?: Recorder
+  recorder?: Recorder,
+  form: Form = "function"
 ): Call {
   return {
-    sql: `SELECT ${selectList(shape, [""])}
-       FROM public.${shape.table}_balance($1::timestamptz, $2::text, $3::uuid, $4::boolean)`,
+    sql: `SELECT ${selectList(shape, [""], form)}
+       FROM public.${shape.table}_balance${suffix(form)}($1::timestamptz, $2::text, $3::uuid, $4::boolean)${regrouped(shape, [""], form)}`,
     params: [
       iso(at),
       recorder?.type ?? null,
@@ -485,19 +520,25 @@ export function balanceAndTurnoversCall(
 }
 
 /** Колонки періоду текстом: момент — у мс, тож без поясу сесії. */
-const PERIOD_COLUMNS = `period::text AS period, recorder_type, recorder_id::text AS recorder_id,
-       ((extract(epoch FROM recorder_moment) * 1000)::bigint)::text AS recorder_moment`
+const periodColumns = (form: Form) =>
+  `period::text AS period, recorder_type, recorder_id::text AS recorder_id,
+       ((extract(epoch FROM ${form === "rows" ? "min(recorder_moment)" : "recorder_moment"}) * 1000)::bigint)::text AS recorder_moment`
+
+/** Колонки періоду, що входять у ключ рядка. */
+const PERIOD_KEY = ["period", "recorder_type", "recorder_id"]
 
 /** Виклик `<reg>_turnovers_by_period`. */
 export function turnoversByPeriodCall(
   shape: Shape,
   from: number | null,
   to: number | null,
-  periodicity: string | null
+  periodicity: string | null,
+  form: Form = "function"
 ): Call {
+  const measures = periodMeasures(shape)
   return {
-    sql: `SELECT ${PERIOD_COLUMNS}, ${selectList(shape, periodMeasures(shape))}
-       FROM public.${shape.table}_turnovers_by_period($1::timestamptz, $2::timestamptz, $3::text)`,
+    sql: `SELECT ${periodColumns(form)}, ${selectList(shape, measures, form)}
+       FROM public.${shape.table}_turnovers_by_period${suffix(form)}($1::timestamptz, $2::timestamptz, $3::text)${regrouped(shape, measures, form, PERIOD_KEY)}`,
     params: [iso(from), iso(to), periodicity],
   }
 }
@@ -518,12 +559,14 @@ async function everyPeriodicity(
   client: pg.Client,
   shape: Shape,
   from: number | null,
-  to: number | null
+  to: number | null,
+  form: Form
 ): Promise<Record<Periodicity, Row[]>> {
+  const measures = periodMeasures(shape)
   const { rows } = await client.query<Row & { periodicity: Periodicity }>(
-    `SELECT p.periodicity, ${PERIOD_COLUMNS}, ${selectList(shape, periodMeasures(shape))}
+    `SELECT p.periodicity, ${periodColumns(form)}, ${selectList(shape, measures, form)}
        FROM unnest($3::text[]) p(periodicity),
-            LATERAL public.${shape.table}_turnovers_by_period($1::timestamptz, $2::timestamptz, p.periodicity) t`,
+            LATERAL public.${shape.table}_turnovers_by_period${suffix(form)}($1::timestamptz, $2::timestamptz, p.periodicity) t${regrouped(shape, measures, form, ["p.periodicity", ...PERIOD_KEY])}`,
     [iso(from), iso(to), PERIODICITIES]
   )
   const own = (periodicity: Periodicity) =>
@@ -547,9 +590,10 @@ export function balance(
   client: pg.Client,
   shape: Shape,
   at: number | null,
-  recorder?: Recorder
+  recorder?: Recorder,
+  form: Form = "function"
 ): Promise<Row[]> {
-  const { sql, params } = balanceCall(shape, at, recorder)
+  const { sql, params } = balanceCall(shape, at, recorder, form)
   return read(client, sql, params)
 }
 
@@ -567,17 +611,21 @@ export function turnovers(
   client: pg.Client,
   shape: Shape,
   from: number | null,
-  to: number | null
+  to: number | null,
+  form: Form = "function"
 ): Promise<Row[]> {
   return read(
     client,
-    `SELECT ${selectList(shape, [""])}
-       FROM public.${shape.table}_turnovers($1::timestamptz, $2::timestamptz)`,
+    `SELECT ${selectList(shape, [""], form)}
+       FROM public.${shape.table}_turnovers${suffix(form)}($1::timestamptz, $2::timestamptz)${regrouped(shape, [""], form)}`,
     [iso(from), iso(to)]
   )
 }
 
-/** Звірка функції з оракулом; повідомлення називає функцію й точку. */
+/**
+ * Звірка функції з оракулом і її двійника з функцією; повідомлення називає
+ * функцію й точку. Рядки порівнюються текстом, разом з масштабом міри.
+ */
 export async function expectBalance(
   client: pg.Client,
   shape: Shape,
@@ -585,17 +633,22 @@ export async function expectBalance(
   at: number | null,
   recorder?: Recorder
 ): Promise<Row[]> {
+  const point = `(${iso(at)}, ${JSON.stringify(recorder ?? null)})`
   const actual = await balance(client, shape, at, recorder)
+  expect(actual, `${shape.table}_balance${point}`).toEqual(
+    sorted(balanceOracle(shape, movements, at, recorder))
+  )
   expect(
-    actual,
-    `${shape.table}_balance(${iso(at)}, ${JSON.stringify(recorder ?? null)})`
-  ).toEqual(sorted(balanceOracle(shape, movements, at, recorder)))
+    await balance(client, shape, at, recorder, "rows"),
+    `${shape.table}_balance_rows${point}`
+  ).toEqual(actual)
   return actual
 }
 
 /**
  * Звірка таблиць періоду: спершу обороти за весь відрізок, далі — за кожною
- * періодичністю, з оракулом і з сумою самих оборотів за ключем.
+ * періодичністю, з оракулом і з сумою самих оборотів за ключем. Двійник, де
+ * він є, — з функцією.
  */
 export async function expectPeriod(
   client: pg.Client,
@@ -618,8 +671,17 @@ export async function expectPeriod(
         : turnoversOracle(shape, movements, from, to)
     )
   )
+  if (!shape.balance)
+    expect(
+      await turnovers(client, shape, from, to, "rows"),
+      `${shape.table}_turnovers_rows${label}`
+    ).toEqual(whole)
   const expected = totalsByKey(shape, whole)
-  const periods = await everyPeriodicity(client, shape, from, to)
+  const periods = await everyPeriodicity(client, shape, from, to, "function")
+  expect(
+    await everyPeriodicity(client, shape, from, to, "rows"),
+    `${shape.table}_turnovers_by_period_rows${label}`
+  ).toEqual(periods)
   for (const periodicity of PERIODICITIES) {
     const name = `${shape.table}_turnovers_by_period${label} ${periodicity}`
     const rows = periods[periodicity]

@@ -101,6 +101,22 @@ export interface ResolvedReport {
   where?: Filter
 }
 
+/**
+ * The virtual table that gives the turnovers of the report. A register of
+ * balances has no table without a period: its turnovers by month add up to the
+ * same numbers, because the period is not a group.
+ */
+export function turnoversOf({ time, table, register }: ResolvedReport): {
+  table: RuntimeRegister["virtualTables"][number]
+  periodicity?: TurnoverPeriodicity
+} {
+  if (time !== undefined || table.kind === "turnovers") return time ?? { table }
+  return {
+    table: register.virtualTables.find((t) => t.kind === "turnoversByPeriod")!,
+    periodicity: "month",
+  }
+}
+
 class Refusal {
   constructor(readonly error: CommandError) {}
 }

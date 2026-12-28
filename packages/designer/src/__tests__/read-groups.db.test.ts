@@ -625,6 +625,7 @@ describe("read groups over a register", () => {
       sum: ["qty"],
       levels: [["region", "good"], ["region"], ["good"], []],
       max: 11,
+      fold: { measures: ["qty"] },
     }
     const of = (
       level: string[],
@@ -658,7 +659,12 @@ describe("read groups over a register", () => {
     // Пара — один біт рівня, хоч у ключі дві колонки.
     const recorders = await levelsOf(sessionOf(reader.user), {
       ...query,
-      source: "movements",
+      source: {
+        virtualTable: "turnoversByPeriod",
+        from: null,
+        to: null,
+        periodicity: "recorder",
+      },
       groupBy: by("recorder", "good"),
       levels: [["recorder"], ["good"], []],
     })
@@ -666,11 +672,12 @@ describe("read groups over a register", () => {
     expect(recorders).toHaveLength(5)
     expect(recorders).toEqual(
       expect.arrayContaining([
-        of(["recorder"], { recorder: pair }, 4, "1111.00"),
+        // Рахуються рядки згортання за (документ, товар), а не рухи.
+        of(["recorder"], { recorder: pair }, 2, "1111.00"),
         of(["recorder"], { recorder: pair }, 1, "10000.00"),
-        of(["good"], { good: bolt }, 2, "101.00"),
-        of(["good"], { good: null }, 3, "11010.00"),
-        of([], {}, 5, "11111.00"),
+        of(["good"], { good: bolt }, 1, "101.00"),
+        of(["good"], { good: null }, 2, "11010.00"),
+        of([], {}, 3, "11111.00"),
       ])
     )
 
@@ -678,7 +685,7 @@ describe("read groups over a register", () => {
     expect(
       await levelsOf(sessionOf(reader.user), {
         ...query,
-        where: { attribute: "qty", op: "eq", value: "7" },
+        where: { attribute: "region", op: "eq", value: randomUUID() },
       })
     ).toEqual([of([], {}, 0, null)])
   })

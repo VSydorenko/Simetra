@@ -124,7 +124,6 @@ function flowLayer(): Layer {
     ["AccumulationRegister", "Flow"],
     ["AccumulationRegister", "Issued"]
   )
-  const flow = objects(["AccumulationRegister", "Flow"])
   const orgRole = (id: string, name: string, grants: unknown[]) => ({
     [ROLE_FILE(name)]: role(id, name, { scopeKind: "org" }, { grants }),
   })
@@ -169,12 +168,12 @@ function flowLayer(): Layer {
       dimensions: [
         refAttribute(52_052, "region", "region_id", ref("Catalog", "Region")),
         // Фізичне ім'я виміру дає застосунок: воно може бути й таким, яким
-        // рушій колись звав свою колонку.
-        refAttribute(52_053, "good", "simetra_next", ref("Catalog", "Good")),
+        // рушій зве свою колонку.
+        refAttribute(52_053, "good", "opening_0", ref("Catalog", "Good")),
         {
           id: uuid(52_054),
           name: "batch",
-          physicalName: "simetra_own",
+          physicalName: "reach",
           type: "Integer",
         },
       ],
@@ -204,7 +203,9 @@ function flowLayer(): Layer {
       scope: "org",
       registerType: "Turnover",
       recorderTypes: [ref("Document", "Intake"), ref("Document", "WriteOff")],
+      access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
+        refAttribute(52_068, "region", "region_id", ref("Catalog", "Region")),
         refAttribute(52_066, "good", "good_id", ref("Catalog", "Good")),
       ],
       resources: [
@@ -233,7 +234,7 @@ function flowLayer(): Layer {
       grant(registers, ["read"], "any"),
     ]),
     ...orgRole(REGION_READER_ROLE_ID, "FlowRegionReader", [
-      grant(flow, ["read"], { dimension: "region" }),
+      grant(registers, ["read"], { dimension: "region" }),
     ]),
     ...orgRole(INTAKE_READER_ROLE_ID, "FlowIntakeReader", [
       grant(objects(["Document", "Intake"]), ["read"], "any"),
@@ -264,7 +265,7 @@ export interface Movement {
 
 /**
  * Рухи від власника, повз проведення; документи засіваються за потреби.
- * Оборотний регістр `issued` бере з руху лише товар і суму.
+ * Оборотний регістр `issued` бере з руху лише регіон, товар і суму.
  */
 export async function seedMovements(
   owner: pg.Client,
@@ -293,15 +294,15 @@ export async function seedMovements(
     }
     if (register === "issued") {
       await owner.query(
-        `INSERT INTO public.issued (org_id, period, recorder_type, recorder_id, line_number, active, good_id, amount)
-         SELECT r.org, r.at, r.label, r.document, r.line, r.active, r.good, r.cents / 100.0
-           FROM jsonb_to_recordset($1::jsonb) r(org uuid, at timestamptz, label text, document uuid, line int, active bool, good uuid, cents numeric)`,
+        `INSERT INTO public.issued (org_id, period, recorder_type, recorder_id, line_number, active, region_id, good_id, amount)
+         SELECT r.org, r.at, r.label, r.document, r.line, r.active, r.region, r.good, r.cents / 100.0
+           FROM jsonb_to_recordset($1::jsonb) r(org uuid, at timestamptz, label text, document uuid, line int, active bool, region uuid, good uuid, cents numeric)`,
         [JSON.stringify(rows)]
       )
       return
     }
     await owner.query(
-      `INSERT INTO public.flow (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, simetra_next, simetra_own, amount, units)
+      `INSERT INTO public.flow (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, opening_0, reach, amount, units)
        SELECT r.org, r.at, r.label, r.document, r.line, r.active, r.type, r.region, r.good, r.batch, r.cents / 100.0, r.units
          FROM jsonb_to_recordset($1::jsonb) r(org uuid, at timestamptz, label text, document uuid, line int, active bool, type text, region uuid, good uuid, batch int, cents numeric, units int)`,
       [JSON.stringify(rows)]
@@ -432,13 +433,17 @@ export interface ExpectedRow {
  * Рядки звіту з рухів `movements`, які читач бачить і які пройшли відбір:
  * дерево, розкладене пласко, де брати за періодом і документом стоять у часі, а
  * решта — за текстом ключа. Залишок рядка — сума всього, що стоїть не пізніше
- * за нього серед рухів тих самих нечасових значень.
+ * за нього серед рухів тих самих нечасових значень. Рядок є, коли в ньому не
+ * нуль хоч одна міра будь-якого ресурсу або під ним є рядок; у рядку, глибшому
+ * за сітку, судяться лише рухи. `held` — звіт за одним документом: сітки там
+ * немає, а період над виміром складає не весь залишок.
  */
 export function expectedRows(
   movements: readonly Movement[],
   groups: readonly Group[],
   { from, to }: Dates,
-  balance: boolean
+  balance: boolean,
+  held = false
 ): ExpectedRow[] {
   const active = movements.filter((m) => m.active)
   const before = active.filter((m) => from !== null && dayOf(m.at) < from)
@@ -448,16 +453,14 @@ export function expectedRows(
       (to === null || dayOf(m.at) <= to)
   )
   const timed = ({ field }: Group) => field === "period" || field === "recorder"
-  const rows = new Map<string, ExpectedRow & { place: string }>()
-
-  // Залишок на початок, що звівся до нуля за кожним ключем регістра, рядка не
-  // дає.
-  const registerKey = (m: Movement) =>
-    JSON.stringify([m.org, m.region, m.good, m.batch])
-  const opened = before.filter((m) => {
-    const same = before.filter((o) => registerKey(o) === registerKey(m))
-    return total(same, net) !== 0 || total(same, netUnits) !== 0
-  })
+  const rows = new Map<string, ExpectedRow & { place: string; live: boolean }>()
+  // Періоди без рухів, де залишок не нуль, — для груп до останньої нечасової,
+  // що стоїть до документа.
+  const at = groups.findIndex(({ field }) => field === "recorder")
+  const outer = at === -1 ? groups : groups.slice(0, at)
+  const grid = held
+    ? []
+    : groups.slice(0, outer.map((g) => !timed(g)).lastIndexOf(true) + 1)
 
   for (let length = 0; length <= groups.length; length++) {
     const level = groups.slice(0, length)
@@ -500,7 +503,9 @@ export function expectedRows(
       const closing = opening + total(own, net)
       const unitsIn = total(receipts, (m) => m.units)
       // Під документом є ще вимір: рядки під ним — не весь його залишок.
-      const partial = byDocument && under.some((g) => !timed(g))
+      const partial =
+        (byDocument || (held && periods.length > 0)) &&
+        under.some((g) => !timed(g))
       const cells: Record<MeasureName, string> = {
         opening: money(opening),
         receipt: money(total(receipts, (m) => m.cents)),
@@ -514,7 +519,18 @@ export function expectedRows(
       if (partial) for (const name of BALANCES) cells[name] = "?notApplicable"
       const id = JSON.stringify(key)
       if (rows.has(id)) throw new Error(`the oracle repeats ${id}`)
-      rows.set(id, { key, cells, place })
+      const live =
+        [receipts, expenses].some((of) =>
+          [(m: Movement) => m.cents, (m: Movement) => m.units].some(
+            (value) => total(of, value) !== 0
+          )
+        ) ||
+        (balance &&
+          (!level.some(timed) || length <= grid.length) &&
+          [net, netUnits].some(
+            (value) => total([...earlier, ...own], value) !== 0
+          ))
+      rows.set(id, { key, cells, place, live })
     }
 
     const values = (m: Movement) =>
@@ -522,7 +538,7 @@ export function expectedRows(
     const keyOf = (m: Movement) => level.map((g) => valueOf(g, m))
 
     // Рядки з рухами; рівень без часу має ще й ті, де лише залишок.
-    const shown = [...inside, ...(balance && !level.some(timed) ? opened : [])]
+    const shown = [...inside, ...(balance && !level.some(timed) ? before : [])]
     const seen = new Set<string>()
     if (length === 0) {
       add([], inside, before, "")
@@ -546,14 +562,12 @@ export function expectedRows(
     }
     if (!balance) continue
 
-    // Періоди без рухів, де залишок не нуль, — для груп до документа.
-    const at = groups.findIndex(({ field }) => field === "recorder")
-    const grid = at === -1 ? groups : groups.slice(0, at)
     const steps = grid.flatMap(({ step }) => step ?? [])
     const step = (["day", "month", "quarter", "year"] as const).find((s) =>
       steps.includes(s)
     )
-    if (step === undefined || byDocument || periods.length === 0) continue
+    if (step === undefined || length > grid.length || periods.length === 0)
+      continue
     const days = inside.map((m) => dayOf(m.at)).sort()
     const [first, last] = [from ?? days[0], to ?? days.at(-1)]
     if (first === undefined || last === undefined) continue
@@ -598,6 +612,16 @@ export function expectedRows(
       }
     }
   }
+
+  for (const [id, { key, live }] of [...rows])
+    if (
+      key.length > 0 &&
+      !live &&
+      ![...rows.values()].some(
+        (row) => row.live && key.every((part, i) => part === row.key[i])
+      )
+    )
+      rows.delete(id)
 
   const out: ExpectedRow[] = []
   const visit = (row: ExpectedRow) => {
