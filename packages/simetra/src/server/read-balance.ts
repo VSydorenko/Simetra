@@ -548,7 +548,8 @@ export function levelRows(
     by: ReportPeriodStep,
     source: string,
     [first, last]: [string, string],
-    reached: readonly string[]
+    reached: readonly string[],
+    where = nonZero
   ) => {
     // Ряд — у переліку `SELECT`, а не у `FROM`: там база склала б його цілим
     // до того, як межа його спинить.
@@ -557,7 +558,7 @@ export function levelRows(
         ...gridKeys,
         `pg_catalog.generate_series(${first}, ` +
           `${last}, ${intervalOf(by)})::pg_catalog.date AS p`,
-      ].join(", ")} FROM ${source} WHERE ${nonZero}${limit()})`
+      ].join(", ")} FROM ${source} WHERE ${where}${limit()})`
     )
     rest.push(
       `SELECT ${[
@@ -615,7 +616,10 @@ export function levelRows(
         `greatest(${first}, d.p)`,
         `least(${last}, d.p + ${intervalOf(rowStep)} - ${intervalOf(fillStep)})`,
       ],
-      reaching(depth, colsAt.length)
+      reaching(depth, colsAt.length),
+      // Проміжок без жодного періоду відпадає ще до з'єднання з показаними:
+      // ряд відкинув би його аж на кожній парі, а в щільних даних такі всі.
+      `(${nonZero}) AND ${first} <= ${last}`
     )
   }
   return result()
