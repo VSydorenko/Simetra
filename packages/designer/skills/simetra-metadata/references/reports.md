@@ -159,10 +159,15 @@ which gives the new `id`:
   `{ "field": "period", "step": "month" }` (`report.period-step`), see
   "Period and document".
 - `filters`: `[{ "where": <condition> }]`, the condition tree of a read where
-  `attribute` is a field of the report; several are joined by "and". A field
+  `attribute` is a field or a measure of the report; several are joined by "and". A field
   that is not grouped still filters. An unknown operator is
   `condition.operator-unknown`. A filter does not name `period`: narrow the
   `period` of the variant (`report.filter-period`).
+- A filter by a measure hides rows: `{ "where": { "attribute": "closing", "op": "gt", "value": "0" } }`,
+  the value is a decimal text. It judges the total column of a row (of the first block of `cols`)
+  after the numbers are counted. A row that fails is hidden, unless a row under it is shown; a cell
+  without a number never passes. Totals and columns stay those of all the data, and the measure
+  need not be shown. One filter names either fields or measures (`report.filter-mixed`): write two.
 - `order`: by a field or a measure, shown or not. A field that is not grouped
   has no effect. The default is by the fields, ascending. A measure orders the
   rows by their total column (of the first block of `cols`) and never the
@@ -475,9 +480,10 @@ started from (required):
 | `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
-| `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several blocks of columns: keep one block in `cols`, or remove the balance measures and those computed from them from `measures` and `order` |
+| `command.invalid`, `report-filter-mixed` | one filter names a field and a measure: split it into two members of `filters` |
+| `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several blocks of columns: keep one block in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |
 | `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder` |
-| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter, remove a group or its block, take a longer step, for cells also remove measures |
+| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter by a field (a filter by a measure works after this limit), remove a group or its block, take a longer step, for cells also remove measures |
 | `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
 | `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
 | `command.timeout` | the time of a read ran out: the same fix |
