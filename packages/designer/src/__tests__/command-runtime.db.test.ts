@@ -322,6 +322,7 @@ describe("command runtime over the engine target", () => {
       fate: "not_applied",
       code: "command.conflict",
       reason: "version",
+      object: GAUGE,
       currentVersion: other.version,
     })
     expect(
@@ -502,6 +503,46 @@ describe("command runtime over the engine target", () => {
     expect(
       (await rt.read(env.me.session, { object: GAUGE, id })) as unknown
     ).toMatchObject({ rows: [{ reading: 7, version: stored }] })
+  })
+
+  // Відмову дає ядро другого об'єкта всередині фази першого: чия вона, видно
+  // лише на справжній вкладеній фазі. За назвою клієнт лишає введене.
+  it("a version conflict of another object changed by a hook names that object", async () => {
+    const log = randomUUID()
+    const plain = await runtime(fromPgPool(env.direct))
+    const { version } = (
+      await plain.run(env.me.session, {
+        action: "create",
+        object: GAUGE_LOG,
+        id: log,
+        values: { org: env.me.org, note: "seed" },
+      })
+    ).operations[0]!.row as { version: number }
+    const rt = await runtime(fromPgPool(env.direct), {
+      objectModules: {
+        [MODULE_KEY]: defineObjectModule({
+          beforeWrite: async ({ ctx, draft }) => {
+            await ctx.run({
+              action: "update",
+              object: GAUGE_LOG,
+              id: log,
+              expectedVersion: version + 1,
+              values: { note: "stale" },
+            })
+            return draft
+          },
+        }) as ObjectModule<object>,
+      },
+    })
+    const id = randomUUID()
+    expect(await refusal(rt.run(env.me.session, createGauge(id)))).toEqual({
+      code: "command.conflict",
+      reason: "version",
+      object: GAUGE_LOG,
+      currentVersion: version,
+      fate: "not_applied",
+    })
+    expect(await exists(GAUGE_TABLE, id)).toBe(false)
   })
 
   // Відмову ядра фази `ctx.run` дає Postgres; перехоплена хуком, вона однаково

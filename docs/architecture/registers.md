@@ -278,6 +278,11 @@ p_to` — порожній період. Тип міри — розширени�
 - `expected` у `merge` і `replace` обов'язковий на дроті, в інструментах агента й
   у `data-command`, а коду застосунку — за бажанням (`expectedRefusalOf`,
   `packages/simetra/src/model/runtime/operation.ts`).
+- `describe` агентові дає для такого регістра `write`: носія скоупу з ціллю, ключ,
+  його реквізити, що не бувають порожніми, і форму `period` (`describeRegister`,
+  `packages/simetra/src/server/agent/describe.ts`). Ключ і обов'язкове рахує
+  `recordKeyOf` (`packages/simetra/src/model/runtime/catalog.ts`) — та сама
+  функція, що й перевірка входу. Прав опис не судить.
 - Режим вирішує дію контексту: `REGISTER_WRITE_MODE_ACTIONS`, там само. Її
   читають фаза T3 і авторизація сигналу.
 - `maxBytes` реквізиту обмежує вхід операції. Регістрові, який пише проведення,
