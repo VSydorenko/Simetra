@@ -1257,6 +1257,24 @@ describe("write fate", () => {
     for (const pattern of unsaid) expect(r.hint).not.toMatch(pattern)
   })
 
+  // Межа розміру відповіді — для читань: обрізаний перелік агент узяв би за повний.
+  it("the longest list of problems reaches the agent whole", async () => {
+    const long = { uk: "я".repeat(500), en: "a".repeat(500) }
+    const problems = Array.from({ length: 100 }, (_, i) => ({
+      code: "price-missing",
+      path: `lines.${i}.qty`,
+      message: long,
+    }))
+    const { error } = await writeFailing({
+      code: "command.rejected",
+      reason: "price-missing",
+      problems,
+      problemsTruncated: true,
+      fate: "not_applied",
+    })
+    expect(error).toMatchObject({ problems, problemsTruncated: true })
+  })
+
   // Код сам не каже, що робити: рядок таблиці обирає `reason` чи `operation`.
   it.each<[CommandError, RegExp[]]>([
     [
