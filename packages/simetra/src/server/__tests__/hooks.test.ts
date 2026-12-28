@@ -1622,9 +1622,13 @@ describe("depth and queue", () => {
           },
         },
       })
-      const failed = failureOf(runtime.run(session, create))
+      // Без межі `run` не відповів би ніколи, тож тест його не чекає.
+      let failure: unknown
+      void failureOf(runtime.run(session, create)).then((error) => {
+        failure = error
+      })
       await vi.advanceTimersByTimeAsync(120_000)
-      expect(await failed).toEqual({
+      expect(failure).toEqual({
         fate: "not_applied",
         code: "command.timeout",
       })
