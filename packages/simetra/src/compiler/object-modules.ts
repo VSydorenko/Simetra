@@ -1,4 +1,4 @@
-import { KIND_REGISTRY } from "simetra/model"
+import { isAdoptedTable } from "./adopted-table"
 import { GENERATED_HEADER } from "./codegen"
 import type { CompiledModel } from "./compile"
 import { compareStrings, diagnostic, type Diagnostic } from "./diagnostics"
@@ -70,7 +70,7 @@ export function checkModuleOwners(
     const owner = owners.get(ownerFile)
     return owner === undefined ||
       listed.has(owner.id ?? "") ||
-      KIND_REGISTRY[owner.kind].sqlModule === "debt"
+      isAdoptedTable(owner.kind)
       ? []
       : [
           diagnostic("module.object-without-hooks", file, "", {

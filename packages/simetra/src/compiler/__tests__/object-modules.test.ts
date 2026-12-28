@@ -107,25 +107,34 @@ describe("object-modules.server.ts", () => {
     )
   })
 
-  it("names a module of an object the runtime catalog does not list", async () => {
-    const enumeration = {
-      id: uuid(7701),
-      kind: "Enumeration",
-      name: "Size",
-      physicalName: "size",
-      values: [{ id: uuid(7702), name: "Small", physicalName: "small" }],
-    }
+  it.each([
+    [
+      "enumerations/Size/Size",
+      {
+        kind: "Enumeration",
+        values: [{ id: uuid(7702), name: "Small", physicalName: "small" }],
+      },
+    ],
+    // Прийнятий, але не таблиця: промоція його модуля не переносить
+    [
+      "pg-enums/Size/Size",
+      { kind: "PgEnum", schema: "app", values: ["small"] },
+    ],
+  ])("names a module without a runtime object: %s", async (path, data) => {
     const result = await compiled({
       ...RIGHTS,
       ...OBJECTS,
       ...MODULES,
-      "enumerations/Size/Size.meta.json": enumeration,
-      "enumerations/Size/Size.module.ts": MODULE,
+      [`${path}.meta.json`]: {
+        ...{ id: uuid(7701), name: "Size", physicalName: "size" },
+        ...data,
+      },
+      [`${path}.module.ts`]: MODULE,
     })
     expect(result.diagnostics).toEqual([
       expect.objectContaining({
         code: "module.object-without-hooks",
-        file: "enumerations/Size/Size.module.ts",
+        file: `${path}.module.ts`,
       }),
     ])
   })
