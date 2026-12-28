@@ -405,7 +405,7 @@ export const en = {
   "report.tooMuch":
     "There is too much data for one report. Narrow the period or the filters.",
   "report.tooManyColumns":
-    "There are too many columns. Remove a group of the columns or take a longer step of the period.",
+    "There are too many columns. Remove a group of the columns or a measure, or take a longer step of the period.",
   "report.tooManyRows":
     "There are too many rows. Remove a group of the rows or narrow the period or the filters.",
   "report.tooBigTable":
@@ -940,7 +940,7 @@ export const uk: Record<MessageKey, string> = {
   "report.tooMuch":
     "Забагато даних для одного звіту. Звузьте період або відбори.",
   "report.tooManyColumns":
-    "Забагато колонок. Приберіть групу з колонок або візьміть довший крок періоду.",
+    "Забагато колонок. Приберіть групу з колонок чи показник або візьміть довший крок періоду.",
   "report.tooManyRows":
     "Забагато рядків. Приберіть групу з рядків або звузьте період чи відбір.",
   "report.tooBigTable":
