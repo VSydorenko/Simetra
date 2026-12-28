@@ -212,9 +212,10 @@ keep server imports out of both files.
 ## Refuse a write from a `beforeWrite` hook
 
 A hook refuses a write with `ctx.reject(code, { path?, message? })`. The client
-gets `command.rejected` with your `code` as `reason`, the optional logical
-`path` of the attribute (`<section>.<index>.<attribute>` for a row of a tabular
-section, the index from 0), your `message` and the `object` of the phase:
+gets `command.rejected` with your `code` as `reason`, the `object` of the phase and
+one item in `problems`: the `code`, the optional logical `path` of the attribute
+(`<section>.<index>.<attribute>` for a row of a tabular section, the index from 0) and
+your `message`:
 
 ```ts
 beforeWrite({ ctx, draft }) {
@@ -235,6 +236,9 @@ the cell `path` names, else above the form. Everyone who gets the refusal reads
 it, so put no data into it that the person may not see. Without `message` the
 card shows a general text. An exception thrown from a hook is not a refusal: the
 client gets `command.internal` and the exception goes to the log.
+
+`ctx.reject` stops at the first reason. Rules the person should see together go to
+the `fillCheck` hook, which returns them as a list.
 
 ## First sign-in of an imported user
 

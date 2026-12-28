@@ -215,7 +215,7 @@ async fillCheck({ candidate, forPosting }) {
 | --- | --- |
 | a value that can be computed (a total, a price) | `beforeWrite`: it counts |
 | the object must not be saved or posted like this | `fillCheck`: it judges |
-| stock and other balances | `posting`: only there is `ctx.balances` |
+| stock and other balances; a rule that must hold also after `onWrite` changed the row | `posting`: only there is `ctx.balances` |
 
 A `requiredOnPost` attribute that only `onWrite` fills is empty for the check of a write that
 is to be posted: the check sees the candidate before `onWrite`, and so does `fillCheck` with

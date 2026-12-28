@@ -1,7 +1,6 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { RuntimeCatalog } from "./catalog"
 import { COMMAND_CORE_ERRORS } from "./core"
-import type { LocalizedString } from "../schemas/localized-string"
 import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 import type { Problem } from "./problem"

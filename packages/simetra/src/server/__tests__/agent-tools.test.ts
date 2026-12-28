@@ -1222,7 +1222,7 @@ describe("write fate", () => {
       },
       [
         /rule of the application/,
-        /lists all the reasons: correct every one of them together/,
+        /lists the reasons found: correct every one of them together/,
         /`path` is an attribute/,
         /counts from zero/,
         /`message` is the text of the application/,
@@ -1247,7 +1247,7 @@ describe("write fate", () => {
         problemsTruncated: true,
       },
       [/lists the first of the reasons, there are more/],
-      [/all the reasons/],
+      [/the reasons found/],
     ],
     ["without a list", { code: "command.rejected" }, [], [/error\.problems/]],
   ])("the problems of a refusal %s", (_, error, said, unsaid) => {
@@ -1277,6 +1277,31 @@ describe("write fate", () => {
 
   // Код сам не каже, що робити: рядок таблиці обирає `reason` чи `operation`.
   it.each<[CommandError, RegExp[]]>([
+    [
+      {
+        code: "command.rejected",
+        reason: "fill.required",
+        problems: [{ code: "fill.required", path: "code" }],
+      },
+      [
+        /a required attribute is empty \(fill\.required\)/,
+        /text of spaces counts as empty/,
+        /Give each attribute named in `error\.problems` a value/,
+      ],
+    ],
+    [
+      {
+        code: "command.rejected",
+        reason: "fill.required-on-post",
+        operation: "post",
+        problems: [{ code: "fill.required-on-post", path: "contract" }],
+      },
+      [
+        /posting requires is empty \(fill\.required-on-post\)/,
+        /save the document without posting it/,
+        /\[unpost, update\]/,
+      ],
+    ],
     [
       { code: "command.rejected", reason: "shortage", operation: "post" },
       [/could not be posted/, /reason is in the error/, /\[unpost, update\]/],

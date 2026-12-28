@@ -1,6 +1,8 @@
 import {
   COMMAND_CORE_ERRORS,
   COMMAND_ERROR_CODES,
+  FILL_REQUIRED,
+  FILL_REQUIRED_ON_POST,
   LIMIT_REASONS,
   POSTING_IN_PROGRESS,
   RECORD_KEY_TAKEN,
@@ -242,6 +244,20 @@ const EXACT_HINTS: readonly {
       "Send a target that matches, or change the paired attribute, or send null for the reference.",
   },
   {
+    where: { code: "command.rejected", reason: FILL_REQUIRED },
+    hint:
+      "Nothing was saved: a required attribute is empty (fill.required). " +
+      "An object is saved only with every required attribute filled; a text of spaces counts as empty. " +
+      "Give each attribute named in `error.problems` a value.",
+  },
+  {
+    where: { code: "command.rejected", reason: FILL_REQUIRED_ON_POST },
+    hint:
+      "Nothing was saved or posted: an attribute that posting requires is empty (fill.required-on-post). " +
+      "A document may be saved without it, but not posted. " +
+      "Give each attribute named in `error.problems` a value. If the value is not known yet, save the document without posting it; send [unpost, update] when it is posted already.",
+  },
+  {
     where: { code: "command.constraint", reason: RECORD_KEY_TAKEN },
     hint:
       "Nothing was saved, because the document could not be posted: the register named in `object` already has a record with the same values of `attributes`, written by another movement (register.record-key-taken). " +
@@ -305,7 +321,7 @@ const problemsHint = ({
     : " `error.problems` lists " +
       (problemsTruncated === true
         ? "the first of the reasons, there are more"
-        : "all the reasons") +
+        : "the reasons found") +
       ": correct every one of them together and send the call once more; the same call will be refused again." +
       (problems.some(({ path }) => path !== undefined)
         ? " `path` is an attribute, a tabular section or a cell of it; the number of a row counts from zero in the rows you sent, or in the stored ones when you sent none."
