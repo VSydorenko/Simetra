@@ -247,7 +247,7 @@ By month, then by document:
 The filter on `product` is there because `onlyBy` still applies: `opening` and
 `closing` of the file above have `"onlyBy": ["product"]`.
 
-Two parts: goods down and months across, then warehouses with their goods and
+Two parts: goods down and months across, then goods with their warehouses and
 their months side by side, in an order of its own. `opening` and `closing`
 stand on the rows of a good; they are `notApplicable` on a total over several
 goods (`onlyBy`):
@@ -262,11 +262,11 @@ goods (`onlyBy`):
       "cols": [{ "field": "period", "step": "month" }]
     },
     {
-      "title": { "en": "Goods and months by warehouse" },
+      "title": { "en": "Goods by warehouse and by month" },
       "rows": [
-        { "field": "warehouse", "rows": [{ "field": "product" }, { "field": "period", "step": "month" }] }
+        { "field": "product", "rows": [{ "field": "warehouse" }, { "field": "period", "step": "month" }] }
       ],
-      "order": [{ "by": "closing", "direction": "desc" }]
+      "order": [{ "by": "product", "direction": "desc" }]
     }
   ],
   "measures": ["opening", "closing"]
@@ -436,7 +436,7 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 {
   "variant": "<variant id>",
   "period": { "from": "2026-01-01", "to": null },
-  "parts": [{ "rows": [{ "field": "<field id>", "rows": [{ "field": "<field id>" }] }] }],
+  "parts": [{ "rows": [{ "field": "<outer field id>", "rows": [{ "field": "<inner field id>" }] }] }],
   "measures": ["<measure id>"],
   "filters": [{ "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }],
   "order": [{ "by": "<measure id>", "direction": "desc" }]
