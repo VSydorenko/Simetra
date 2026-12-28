@@ -128,9 +128,11 @@ movements) without declaring them, so no field or measure may take their names
 - A balance over time runs along the rows: `opening` of a period or a document
   is the balance before it, `closing` after it. A period without movements still
   has its row while a balance is not zero.
-- A row of a document with further groups below it has no balance of its own
-  (`notApplicable`): read it on the lower rows. Put `recorder` as the last group
-  to see the balance on the document row.
+- A row shows a balance only when the rows below it add up to it. A row of a
+  document with groups by other fields below it has none (`notApplicable`), and
+  with a filter by one document neither has such a row of a period: read the
+  lower rows or the grand total. Put `recorder` or `period` as the last group to
+  see the balance on its row.
 
 Balances by year, then by month:
 
@@ -259,9 +261,9 @@ started from (required):
   a row of its own.
 - `missing` instead of a value: `undefined` — division by zero;
   `notApplicable` — a level outside `onlyBy`: group by its fields, or filter
-  each of them to one value; or a balance on a document row with further groups
-  below it, or of a filtered document without movements in the period. Zero is
-  always a real number.
+  each of them to one value; or a balance of a row whose lower rows do not add
+  up to it (see "Period and document"), or of a filtered document
+  without movements in the period. Zero is always a real number.
 - A key part of `period` also has `"step"`; the value of `recorder` is a `ref`
   or a `hiddenRef`.
 - `applied` holds the settings, the resolved period, the covered tenants and the
