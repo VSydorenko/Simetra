@@ -37,7 +37,11 @@ const HTTP = {
 
 describe("fill asked by the client", () => {
   const index = catalogIndex(fillCatalog.objects)
-  const client = async (filling: (args: Args) => unknown = () => ({})) => {
+  const client = async (
+    filling: (args: Args) => unknown = () => ({}),
+    // Каталог клієнта; свій — той, якого клієнт не мав би: застарілий.
+    known = index
+  ) => {
     const hook = vi.fn(filling)
     const { runtime } = await setup(storedAnswer, {
       catalog: fillCatalog,
@@ -58,7 +62,7 @@ describe("fill asked by the client", () => {
         preloadRights: async () => {},
         movedSince: () => false,
       } as never,
-      index,
+      index: known,
       timeoutMs: 10_000,
       send: async (request) => {
         const response = await handler(
@@ -67,7 +71,7 @@ describe("fill asked by the client", () => {
           HTTP
         )
         if (response.ok) return response.value
-        throw new CommandFailure(errorFromWire(index, response.error))
+        throw new CommandFailure(errorFromWire(known, response.error))
       },
     })
     return { hook, call }
@@ -113,7 +117,17 @@ describe("fill asked by the client", () => {
   })
 
   it("a value the update does not write marks the client stale, as in run", async () => {
-    const { call, hook } = await client()
+    // Клієнт старшої збірки, де `posted` ще пишеться: свій каталог відмовив би
+    // такому значенню до транспорту, тож судить сервер.
+    const stale = catalogIndex(
+      fillCatalog.objects.map((object) => ({
+        ...object,
+        attributes: object.attributes.map((one) =>
+          one.name === "posted" ? { ...one, update: true } : one
+        ),
+      }))
+    )
+    const { call, hook } = await client(undefined, stale)
     expect(
       await call({
         object: "Document.Order",
