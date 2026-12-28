@@ -658,10 +658,10 @@ function zodDiagnostics(
           ...(issue.code === "custom" && typeof issue.params?.name === "string"
             ? { name: issue.params.name }
             : {}),
-          // Перетин блоків частини звіту (`report.limits`, `report.duplicate`).
-          ...(issue.code === "custom" &&
-          typeof issue.params?.blocks === "string"
-            ? { blocks: issue.params.blocks }
+          // Вузол рядків, з яким не сходиться вузол колонок (`report.limits`,
+          // `report.duplicate`).
+          ...(issue.code === "custom" && typeof issue.params?.with === "string"
+            ? { with: issue.params.with }
             : {}),
           ...(issue.code === "custom" && typeof issue.params?.child === "string"
             ? { child: issue.params.child }
