@@ -334,8 +334,12 @@ export function partNames(
 ): (string | undefined)[] {
   const titleOf = groupTitles(context)
   const measureOf = measureTitles(context)
-  const titled = ({ title, declared }: PartSettings) =>
-    title || (title === undefined && declared && context.title(declared))
+  const titled = ({ title, declared }: PartSettings) => {
+    if (title !== undefined || declared === undefined) return title
+    const own = context.title(declared)
+    // Мовою людини назви немає: місце частини у варіанті назвою не є.
+    return own === declared.name ? undefined : own
+  }
   // Вкладені групи — через «/», сусідні гілки — через «і»: це різні таблиці.
   const side = (nodes: readonly ReportNode[]) =>
     nodes.length === 0

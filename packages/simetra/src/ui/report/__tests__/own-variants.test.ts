@@ -444,6 +444,44 @@ describe("saving", () => {
     expect(o.stored(1).body).toMatchObject({ format: 1, settings: { parts } })
   })
 
+  // Мутації: частину складено лише з рядків, колонок і показників; вкладку
+  // «Структура» відкрито — і сусіди злились.
+  it("fields side by side and what a part has of its own outlive the window and the saving", async () => {
+    const own = {
+      title: "Mine alone",
+      order: [{ by: QUANTITY, direction: "desc" as const }],
+      filters: [FILTER(STORE)],
+      // Посилання значення «North» не взяло б, і відбір відпав би сам.
+      off: [{ where: { attribute: CLIENT, op: "isNull" as const } }],
+    }
+    const rows = [
+      { field: CLIENT, rows: [{ field: PRODUCT }, { field: STORE }] },
+      { field: CLIENT, rows: [{ field: STORE }] },
+    ]
+    const parts = [{ rows, ...own }]
+    const o = await mount([[1, "Mine", bodyOf({ parts })]])
+    await o.choose("Mine")
+    const { title, off, ...asked } = parts[0]!
+    expect([title, off]).toEqual([own.title, own.off])
+    expect(lastRequest(o).parts).toStrictEqual([asked])
+    // «Структуру» відкрито, а змінено інше.
+    await o.act("settings")
+    fireEvent.click(within(o.window()).getByRole("tab", { name: "Structure" }))
+    await o.flush()
+    expect(
+      o.window().querySelectorAll('[data-side="rows"] [data-arranged]')
+    ).toHaveLength(3)
+    await o.tick("Measures", "Sum")
+    await o.press("Save", o.window())
+    expect(o.choice().settings.parts).toStrictEqual(parts)
+    expect(lastRequest(o).parts).toStrictEqual([asked])
+    const { settings, names } = o.stored(1).body as ReportVariantBody
+    expect(settings.parts).toEqual(parts)
+    expect(settings.measures).toEqual([QUANTITY, SUM])
+    // Зникле поле назве лише збережене: і з відборів частини, і з вимкнених.
+    expect(names).toMatchObject({ [STORE]: "Store", [CLIENT]: "Client" })
+  })
+
   it("a changed variant is saved over the base it was opened with", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
@@ -896,6 +934,27 @@ describe("the variant the report stands on", () => {
     expect(o.choice().settings).toEqual(bodyOf().settings)
   })
 
+  // Переведення старої форми немає: чужого читання вона не дістає, і запис цілий.
+  it("a body with blocks of groups is damaged: the first variant stands, the record is not written over", async () => {
+    const old = {
+      ...bodyOf(),
+      settings: {
+        ...bodyOf().settings,
+        parts: [{ rows: [{ groups: [{ field: PRODUCT }] }] }],
+      },
+    }
+    const o = await mount([[1, "Mine", old]])
+    await o.choose("Mine")
+    expect(
+      o.region().querySelector('[data-note="failed"]')?.textContent
+    ).toContain("«Mine»: The document is damaged")
+    expect(o.choice().own).toBeUndefined()
+    expect(o.variants()[0]).toBe("By client*")
+    await changePeriod(o)
+    expect(await o.items()).not.toContain("save")
+    expect(o.stored(1).body).toEqual(old)
+  })
+
   it("that can no longer be read says why there is nothing to save over", async () => {
     const o = await mount([[1, "Mine", bodyOf()]])
     await o.choose("Mine")
@@ -957,6 +1016,47 @@ describe("what the report no longer has", () => {
     expect(o.sent).toHaveLength(1)
     expect(lastRequest(o)).not.toHaveProperty("filters")
     expect(o.choice().own?.id).toBe(key(1))
+  })
+
+  // Мутація: знімають лише спільні відбори, або рівний із першого ж місця.
+  it("a filter of a part stops the report too, and is taken away from its part", async () => {
+    const parts = [
+      { rows: [{ field: PRODUCT }], filters: [FILTER(PRODUCT)] },
+      { rows: [{ field: CLIENT }], filters: [FILTER(STORE), FILTER(CLIENT)] },
+    ]
+    const body = bodyOf({ parts, filters: [FILTER(STORE)] })
+    const entry = {
+      ...without(STORE),
+      // Поля лише текстові: посилання значення «North» не взяло б.
+      fields: without(STORE).fields.map((one) => ({
+        ...one,
+        from: [{ source: ENTRY.sources[0]!.id, attribute: "store" }],
+      })),
+    }
+    const o = await mount([[1, "Mine", body]], { entry })
+    await o.choose("Mine")
+    expect(o.sent).toHaveLength(0)
+    const press = async (at: number) => {
+      const buttons = within(o.region()).getAllByRole("button", {
+        name: "Take the filter away",
+      })
+      fireEvent.click(buttons[at]!)
+      await o.flush()
+      return buttons.length
+    }
+    expect(await press(1)).toBe(2)
+    expect(o.choice().settings).toMatchObject({
+      filters: [FILTER(STORE)],
+      parts: [parts[0], { ...parts[1], filters: [FILTER(CLIENT)] }],
+    })
+    expect(o.sent).toHaveLength(0)
+    expect(await press(0)).toBe(1)
+    expect(o.sent).toHaveLength(1)
+    expect(lastRequest(o)).not.toHaveProperty("filters")
+    expect(lastRequest(o).parts).toEqual([
+      parts[0],
+      { ...parts[1], filters: [FILTER(CLIENT)] },
+    ])
   })
 
   // Мутації: рантайм не дає полям цілей; показник судять за колонками полів.
