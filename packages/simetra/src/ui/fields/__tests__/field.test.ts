@@ -460,6 +460,17 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     expect(selected()).not.toEqual([0, 5])
   })
 
+  it("вікно втратило фокус: власне число повертає розряди, але не виділяється", () => {
+    const { input } = numberField("en", "1.00")
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: "12" } })
+    // Браузер шле `blur`, а `document.activeElement` лишається полем
+    fireEvent.blur(input)
+    expect(input.value).toBe("12.00")
+    expect(document.activeElement).toBe(input)
+    expect([input.selectionStart, input.selectionEnd]).not.toEqual([0, 5])
+  })
+
   // Текст збігається з початком і кінцем показаного, але кома тут — людини.
   it("вставлене замість усього «1,5» англійською — відмова, а не 15", () => {
     const { seen, input } = numberField("en", "1235")

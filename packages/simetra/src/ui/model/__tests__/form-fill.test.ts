@@ -684,20 +684,55 @@ describe("«Зберегти» в дорозі", () => {
     expect(o.writer.attempts).toHaveLength(1)
   })
 
-  it.each<[string, (o: ReturnType<typeof opened>) => void | Promise<void>]>([
-    ["збій", (o) => o.answer({ status: "refused", error: BUSY })],
-    ["нова правка", (o) => o.enter(field("title", "new"), true)],
-    ["«Скасувати»", (o) => void o.state().cancel!()],
-    ["`hidden`", (o) => void o.reader.show(snapshot(HIDDEN))],
-    ["`purged`", (o) => void o.reader.show(PURGED)],
-  ])("%s знімає намір", async (_, event) => {
+  // `dropped`: людина натиснула, а нічого не записано — це треба сказати.
+  it.each<
+    [string, boolean, (o: ReturnType<typeof opened>) => void | Promise<void>]
+  >([
+    ["збій", true, (o) => o.answer({ status: "refused", error: BUSY })],
+    ["нова правка", true, (o) => o.enter(field("title", "new"), true)],
+    ["«Скасувати»", false, (o) => void o.state().cancel!()],
+    ["`hidden`", true, (o) => void o.reader.show(snapshot(HIDDEN))],
+    ["`purged`", false, (o) => void o.reader.show(PURGED)],
+  ])("%s знімає намір", async (_, dropped, event) => {
     const o = opened()
     o.enter(cell("product", "p2"))
     o.form.save()
     await event(o)
-    expect(o.state().fill.waits).toBeUndefined()
+    expect(o.state().fill).toMatchObject({ waits: undefined, dropped })
     await o.price(25)
     expect(o.writer.attempts).toEqual([])
+  })
+
+  it("знятий намір забуває наступний натиск", async () => {
+    const o = opened()
+    o.enter(cell("product", "p2"))
+    o.form.save()
+    o.enter(field("title", "new"), true)
+    expect(o.state().fill.dropped).toBe(true)
+    await o.price(25)
+    // Відповідь прийшла, а запису немає й далі
+    expect(o.state().fill.dropped).toBe(true)
+    expect(o.form.save()).toBe(true)
+    expect(o.state().fill.dropped).toBe(false)
+
+    const other = opened()
+    other.enter(cell("product", "p2"))
+    other.form.save()
+    other.enter(field("title", "new"), true)
+    other.state().cancel!()
+    expect(other.state().fill.dropped).toBe(false)
+  })
+
+  it("у роботі — лише повторене людиною, а не запит нової правки", async () => {
+    const o = opened()
+    o.enter(cell("product", "p2"), true)
+    await o.answer({ status: "refused", error: BUSY })
+    o.state().fill.retry!()
+    expect(o.state().fill).toMatchObject({ status: "asking", retrying: true })
+    await o.price(25)
+    expect(o.state().fill.retrying).toBe(false)
+    o.enter(cell("product", "p1"), true)
+    expect(o.state().fill).toMatchObject({ status: "asking", retrying: false })
   })
 })
 

@@ -57,6 +57,13 @@ export interface FormFill {
    * written, and the person presses again.
    */
   readonly waits: "save" | "post" | undefined
+  /**
+   * A save that waited was dropped: say that nothing is written, until the next
+   * press, or the edits are gone.
+   */
+  readonly dropped: boolean
+  /** The request on its way was asked for by `retry`: say that it is. */
+  readonly retrying: boolean
   readonly error: FillError | undefined
   readonly retry: (() => boolean) | undefined
 }
@@ -117,6 +124,8 @@ const IDLE: FormFill = Object.freeze({
   status: "idle",
   opening: false,
   waits: undefined,
+  dropped: false,
+  retrying: false,
   error: undefined,
   retry: undefined,
 })
@@ -343,6 +352,13 @@ export function fillRunner(
     { readonly draft: Draft; readonly abort: AbortController } | undefined
   let failure: { readonly error: FillError; readonly draft: Draft } | undefined
   let waits: FormFill["waits"]
+  let dropped = false
+  let retrying = false
+  /** Намір не справдився: людина мусить дізнатись, що нічого не записано. */
+  function forgo() {
+    if (waits !== undefined) dropped = true
+    waits = undefined
+  }
 
   let view = IDLE
   /** Той самий об'єкт, доки нічого не змінилось: за ним контролер пізнає кадр. */
@@ -354,16 +370,21 @@ export function fillRunner(
           ? "failed"
           : "idle"
     const error = failure?.error
+    const again = retrying && status === "asking"
     if (
       view.status !== status ||
       view.opening !== opening ||
       view.waits !== waits ||
+      view.dropped !== dropped ||
+      view.retrying !== again ||
       view.error !== error
     )
       view = Object.freeze({
         status,
         opening,
         waits,
+        dropped,
+        retrying: again,
         error,
         retry: status === "failed" ? retry : undefined,
       })
@@ -374,6 +395,7 @@ export function fillRunner(
     owner?.transition(() => {
       failure = undefined
       wanted = true
+      retrying = true
     })
     return true
   }
@@ -412,7 +434,7 @@ export function fillRunner(
     if (!host.shown) {
       // Схований рядок: відповідь про нього показувати вже не можна.
       if (drop()) wanted = true
-      waits = undefined
+      forgo()
       return
     }
     if (attempt !== undefined || !wanted || typing || !host.ready()) return
@@ -453,7 +475,7 @@ export function fillRunner(
 
   function refuse(error: FillError, draft: Draft) {
     failure = { error, draft }
-    waits = undefined
+    forgo()
     // «Зберегти» чи вихід із поля в дорозі вже просили запиту: після відмови
     // питає лише «Повторити» або нова правка.
     wanted = false
@@ -493,7 +515,8 @@ export function fillRunner(
     },
     typed() {
       typing = true
-      waits = undefined
+      retrying = false
+      forgo()
     },
     mark(change, revision, before) {
       const id = idOf(change)
@@ -525,6 +548,7 @@ export function fillRunner(
     },
     pump,
     keep(action) {
+      dropped = false
       if (attempt === undefined) return false
       waits = action
       return true
@@ -546,6 +570,8 @@ export function fillRunner(
       typing = false
       failure = undefined
       waits = undefined
+      dropped = false
+      retrying = false
     },
     close() {
       opening = false
@@ -555,6 +581,8 @@ export function fillRunner(
       wanted = false
       failure = undefined
       waits = undefined
+      dropped = false
+      retrying = false
     },
   }
 }

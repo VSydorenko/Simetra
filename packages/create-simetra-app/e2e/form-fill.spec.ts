@@ -142,10 +142,10 @@ for (const width of [1280, 390]) {
       await expect(total(page)).toHaveText("50.00")
       // Ціна, введена після товару, — людини: кількість її не чіпає
       await cell(page, "Price").fill("10")
-      await cell(page, "Quantity").fill("5")
+      await cell(page, "Quantity").fill("6")
       await page.keyboard.press("Tab")
       await expect(cell(page, "Price")).toHaveValue("10.00")
-      await expect(total(page)).toHaveText("50.00")
+      await expect(total(page)).toHaveText("60.00")
       await page.screenshot({
         path: testInfo.outputPath(`form-fill-${width}.png`),
         fullPage: true,
@@ -154,7 +154,7 @@ for (const width of [1280, 390]) {
       await button(page, "Save and post").click()
       await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
       expect(await o.linesOf()).toMatchObject([
-        { price: "10.00", amount: "50.00" },
+        { price: "10.00", amount: "60.00" },
       ])
     } finally {
       await context.close()

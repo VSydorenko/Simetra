@@ -832,9 +832,16 @@ function Actions(
   )
 }
 
-/** The person waits for the values of the server: the form is closed, or a save is kept. */
+/** The person waits for the values of the server: the form is closed, a save is kept, or a retry works. */
 const isFilling = ({ fill }: FormState): boolean =>
-  fill.status === "asking" && (fill.opening || fill.waits !== undefined)
+  fill.status === "asking" &&
+  (fill.opening || fill.waits !== undefined || fill.retrying)
+
+/** A kept save was dropped; after a failure the notice of the fill says it. */
+const notSavedKey = ({ state, fill }: FormState): MessageKey | undefined =>
+  state === "idle" && fill.dropped && fill.status !== "failed"
+    ? "state.notSaved"
+    : undefined
 
 /** What the status of a new record says before its row is read. */
 function newRecordKey(draft: FormState): MessageKey | undefined {
@@ -844,7 +851,7 @@ function newRecordKey(draft: FormState): MessageKey | undefined {
     return ACTION_TEXTS[draft.action ?? "save"] ?? "state.pending"
   if (isFilling(draft)) return "state.filling"
   if (draft.stage === "new")
-    return draft.state === "failed" ? "state.failed" : undefined
+    return draft.state === "failed" ? "state.failed" : notSavedKey(draft)
   if (draft.stage === "final") {
     if (draft.created) return "state.createdUnseen"
     // Доки відмову не знято, те саме каже вона сама.
@@ -901,6 +908,7 @@ function Status(
           (draft.state === "saving"
             ? ACTION_TEXTS[draft.action ?? "save"]
             : null) ??
+          notSavedKey(draft) ??
           stateMessageKey(state.label ?? row.state))
   const place = useRefusalPlace(props.object, entry, refusal)
   const shortage = useShortage(refusal, props.rowScope)

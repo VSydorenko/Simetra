@@ -170,7 +170,7 @@ export function FormCodeNotice(props: {
  * the card says so. The region stands always, as in {@link FormCodeNotice}.
  */
 export function FormFillNotice(props: { fill: FormFill }): ReactElement {
-  const { error, opening, retry } = props.fill
+  const { error, opening, retry, dropped } = props.fill
   const { message } = useTexts()
   return createElement(
     "div",
@@ -192,7 +192,8 @@ export function FormFillNotice(props: { fill: FormFill }): ReactElement {
               ),
             },
             `${message(opening ? "form.openingFailed" : "form.fillFailed")} `,
-            createElement(RefusalText, { error })
+            createElement(RefusalText, { error }),
+            dropped ? ` ${message("state.notSaved")}` : null
           )
         )
   )

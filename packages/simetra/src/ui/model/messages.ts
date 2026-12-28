@@ -6,6 +6,7 @@
  */
 export const en = {
   "state.filling": "Filling in the values…",
+  "state.notSaved": "Nothing is saved yet. Press the button again.",
   "state.pending": "Saving…",
   "state.unknown": "Checking the result…",
   "state.failed": "Not saved",
@@ -458,6 +459,7 @@ export type MessageKey = keyof typeof en
 /** Platform UI texts in Ukrainian. */
 export const uk: Record<MessageKey, string> = {
   "state.filling": "Значення заповнюються…",
+  "state.notSaved": "Ще нічого не збережено. Натисніть кнопку ще раз.",
   "state.pending": "Зберігається…",
   "state.unknown": "Перевіряємо результат…",
   "state.failed": "Не збережено",

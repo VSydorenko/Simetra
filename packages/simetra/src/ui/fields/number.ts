@@ -95,13 +95,15 @@ export function NumberInput({
   // замінює його, як після `Tab`. Браузер ставить курсор у кінець, і набране
   // дописалося б до чужого числа.
   const untouched = typed === undefined
-  const before = useRef(shown)
+  // Значення, а не текст: поле саме повертає розряди, коли вікно втратило фокус.
+  const now = String(value ?? "")
+  const before = useRef(now)
   useLayoutEffect(() => {
-    if (before.current === shown) return
-    before.current = shown
+    if (before.current === now) return
+    before.current = now
     const node = element.current!
     if (untouched && node.ownerDocument.activeElement === node) node.select()
-  }, [shown, untouched])
+  }, [now, untouched])
 
   /** Прибирає розряди поля з того, чого правка не торкнулась, і лишає курсор. */
   const edited = (node: HTMLInputElement): string => {
