@@ -449,13 +449,20 @@ describe("a register write without the transport", () => {
     const h = await opened()
     setRates(h.fake, rateRow("50"))
     const m = h.core.writeRecords(RATES, edit)
-    const { status } = await refused(m)
+    await refused(m)
     const heard: string[] = []
     onMutationStatus(m, ({ state }) => heard.push(state))
     h.core.close("disposed")
     expect(heard).toEqual(["dropped"])
+  })
+
+  it("an action taken before the close comes too late, though nobody read the state since", async () => {
+    const h = await opened()
+    setRates(h.fake, rateRow("50"))
+    const m = h.core.writeRecords(RATES, edit)
+    const { status } = await refused(m)
+    h.core.close("disposed")
     if (status.state !== "conflict") throw new Error("not a conflict")
-    // Дія зі знімка до закриття запізнилась.
     expect(status.cancel()).toBe(false)
     expect(stateOf(m)).toBe("dropped")
   })
