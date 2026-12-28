@@ -79,7 +79,7 @@ const fillLayer = (): Layer => ({
     physicalName: "entry_prices",
     kindLabel: "entry_prices",
     scope: "org",
-    periodicity: "Day",
+    periodicity: "Second",
     dimensions: [
       refAttribute(99205, "place", "place_id", {
         kind: "Catalog",
@@ -138,15 +138,16 @@ const target = heldTarget(
         [id, org]
       )
     // Ціна чужого тенанта новіша: зріз повз права віддав би її.
-    for (const [org, place, day, price] of [
-      [w.org, PLACE, "2026-03-01", 10],
-      [w.org, PLACE, "2026-03-05", 20],
-      [w.org, PLACE, "2026-03-10", 30],
-      [other.org, FOREIGN_PLACE, "2026-03-06", 1000],
+    for (const [org, place, period, price] of [
+      [w.org, PLACE, "2026-03-01T00:00:00Z", 10],
+      // Ціна серед дня: день документа бере її, ранковий момент — ще ні.
+      [w.org, PLACE, "2026-03-05T15:00:00Z", 20],
+      [w.org, PLACE, "2026-03-10T00:00:00Z", 30],
+      [other.org, FOREIGN_PLACE, "2026-03-06T00:00:00Z", 1000],
     ])
       await owner.query(
         "INSERT INTO public.entry_prices (org_id, place_id, period, price) VALUES ($1, $2, $3, $4)",
-        [org, place, `${day}T00:00:00Z`, price]
+        [org, place, period, price]
       )
     return {
       w: w.user,
@@ -301,7 +302,7 @@ describe("fill on Postgres", () => {
       (await rt.fill(as("w"), change({ date }))).values
     expect(await at("2026-03-04")).toEqual({ price: "10.00" })
     expect(await at("2026-03-05")).toEqual({ price: "20.00" })
-    expect(await at("2026-03-04T23:59:59Z")).toEqual({ price: "10.00" })
+    expect(await at("2026-03-05T14:59:59Z")).toEqual({ price: "10.00" })
     expect(await at("2026-02-01")).toEqual({ price: null })
     // Без дати в запиті її дає рядок бази.
     expect((await rt.fill(as("w"), change({}))).values).toEqual({
