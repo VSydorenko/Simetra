@@ -1,6 +1,7 @@
 import {
   createElement,
   useEffect,
+  useId,
   useMemo,
   useRef,
   type ReactElement,
@@ -8,27 +9,17 @@ import {
 import { useResult } from "simetra/data/react"
 import type { CatalogEntryRegister } from "simetra/model"
 import type { FormState } from "simetra/ui/model"
-import { useCatalogEntry, useCatalogIndex, useTimeZone } from "../catalog"
-import { RefView, isNumeric } from "../fields"
+import { useCatalogEntry, useCatalogIndex } from "../catalog"
+import { RefView, refInclude } from "../fields"
+import { useTableFocus } from "../list/list-table"
+import { useTexts } from "../messages"
+import { EmptyState } from "../primitives/empty-state"
 import {
-  PART_ROWS_EMPTY,
-  PART_ROWS_MAX,
-  ROW_HEIGHT,
-  TABLE_HEAD_HEIGHT,
-} from "../list/geometry"
-import { useTextOptions, useTexts } from "../messages"
-import { Button } from "../primitives/button"
-import {
-  movementColumn,
-  movementRows,
-  narrowRow,
+  registerColumns,
   registersOf,
-  resultState,
-  shownColumns,
-  shownRefs,
-} from "../result/register-rows"
-import { ResultTable } from "../result/result-table"
-import type { ResultColumn } from "../result/types"
+  standardColumn,
+} from "../register/register-columns"
+import { RegisterStatus, RegisterTable } from "../register/register-table"
 import { postingColumns } from "./posting"
 
 /** The movements of one document in one register. */
@@ -40,17 +31,26 @@ function RegisterMovements(props: {
 }): ReactElement {
   const { register, object, id, version } = props
   const catalog = useCatalogIndex()
-  const options = useTextOptions()
-  const timezone = useTimeZone()
   const { message, title } = useTexts()
-  const columns = useMemo(() => shownColumns(register), [register])
-  const include = useMemo(() => shownRefs(columns, catalog), [columns, catalog])
+  const titleId = useId()
+  const grid = useRef<HTMLDivElement | null>(null)
+  const onFocus = useTableFocus(grid)
+  // Документ у кожному рядку той самий.
+  const recorder = standardColumn(register, "recorder")!.name
+  const columns = useMemo(
+    () => registerColumns(register, message).filter((c) => c.name !== recorder),
+    [register, message, recorder]
+  )
+  const include = useMemo(
+    () => refInclude(columns, catalog),
+    [columns, catalog]
+  )
   const view = useResult({
     query: {
       register: { kind: register.kind, name: register.name },
       source: "movements",
       where: {
-        attribute: movementColumn(register, "recorder")!.name,
+        attribute: recorder,
         op: "eq",
         value: { type: object, id },
       },
@@ -75,41 +75,40 @@ function RegisterMovements(props: {
   }, [version])
   const path = `catalog.${register.kind}.${register.name}`
   const name = title(path, register.title, register.name)
-  const state = resultState(view, message)
-  // Вигляд, що втратив право, рядків не показує, хоч що лишилось у знімку.
-  const rows =
-    view.status === "purged" || view.isStale
-      ? []
-      : movementRows(register, columns, view.rows, catalog, {
-          ...options,
-          timezone,
-        })
-  // Менше рядків таблиця займає сама.
-  const lines = rows.length === 0 ? PART_ROWS_EMPTY : PART_ROWS_MAX
   return createElement(
     "div",
-    { "data-movements": `${register.kind}.${register.name}` },
-    createElement("h2", { className: "simetra-card__movements-title" }, name),
-    createElement(ResultTable, {
-      label: name,
-      narrow: narrowRow(register, columns),
-      columns: columns.map((column): ResultColumn => ({
-        id: column.name,
-        title: title(`${path}.${column.name}`, column.title, column.name),
-        align: isNumeric(column) ? "end" : "start",
-      })),
-      rows,
-      state,
-      emptyText: message("movements.empty"),
-      height: TABLE_HEAD_HEIGHT + lines * ROW_HEIGHT,
-    }),
-    !view.hasMore
-      ? null
-      : createElement(
-          Button,
-          { onClick: view.loadMore },
-          message("result.more")
-        )
+    {
+      "data-movements": `${register.kind}.${register.name}`,
+      className: "simetra-list simetra-list--part",
+      onFocus,
+    },
+    createElement(
+      "div",
+      { className: "simetra-list__top" },
+      createElement(
+        "h2",
+        { id: titleId, className: "simetra-list__title" },
+        name
+      ),
+      createElement(
+        "div",
+        { "data-region": "panel", className: "simetra-list__panel" },
+        createElement(RegisterStatus, { view })
+      )
+    ),
+    createElement(RegisterTable, {
+      register,
+      view,
+      columns,
+      grid,
+      labelledBy: titleId,
+      titleOf: ({ name, attribute }) =>
+        title(`${path}.${name}`, attribute.title, name),
+      order: [],
+      size: "content",
+      contentKey: `${object}:${id}`,
+      empty: createElement(EmptyState, { title: message("movements.empty") }),
+    })
   )
 }
 

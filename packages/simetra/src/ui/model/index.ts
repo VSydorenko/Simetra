@@ -45,13 +45,17 @@ export {
 } from "./date-input"
 export {
   fieldKind,
+  momentPeriodText,
   numberText,
   parseNumber,
+  periodText,
   shortClock,
   valueText,
   withoutGroups,
   zonedTimeOf,
   type FieldKind,
+  type PeriodStep,
+  type RegisterStep,
   type ValueAttribute,
   type ValueText,
   type ValueTextOptions,

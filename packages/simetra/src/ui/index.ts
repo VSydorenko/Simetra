@@ -3,17 +3,13 @@ export {
   type VirtualListProps,
   type VirtualListRow,
 } from "./list/virtual-list"
-export { ResultTable } from "./result/result-table"
-export type {
-  MissingReason,
-  ResultCell,
-  ResultColumn,
-  ResultPaging,
-  ResultTableProps,
-  ResultTableRow,
-  ResultTableState,
-  ResultTarget,
-} from "./result/types"
+export {
+  RegisterHost,
+  preloadRegisterColumns,
+  type RegisterHostProps,
+} from "./register/register-host"
+export type { RegisterSearch } from "./register/register-address"
+export type { MissingReason, ResultCell, ResultTarget } from "./result/types"
 export {
   PeriodPicker,
   usePeriodLabel,
