@@ -1716,23 +1716,44 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.field-unknown": {
+    // `step` — крок шляху; `target` — вимір, чиєї цілі каталог не має.
     en: (p) =>
-      p.source === undefined
-        ? `The field takes "${p.name}", which is neither a dimension nor the scope carrier of ${p.owner}`
-        : `The field takes nothing from source "${p.source}"`,
+      p.source !== undefined
+        ? `The field takes nothing from source "${p.source}"`
+        : p.target !== undefined
+          ? `The field takes "${p.name}" of the target of "${p.target}", which the runtime catalog does not have`
+          : p.step === "attribute"
+            ? `The field takes "${p.name}", which is not an attribute of ${p.owner}`
+            : p.step === "dimension"
+              ? `The path of the field starts with "${p.name}", which is not a dimension of ${p.owner}`
+              : `The field takes "${p.name}", which is neither a dimension nor the scope carrier of ${p.owner}`,
     uk: (p) =>
-      p.source === undefined
-        ? `Поле бере "${p.name}", а це не вимір і не носій скоупу ${p.owner}`
-        : `Поле нічого не бере з джерела "${p.source}"`,
+      p.source !== undefined
+        ? `Поле нічого не бере з джерела "${p.source}"`
+        : p.target !== undefined
+          ? `Поле бере "${p.name}" цілі виміру "${p.target}", а каталог рантайму її не має`
+          : p.step === "attribute"
+            ? `Поле бере "${p.name}", а це не реквізит ${p.owner}`
+            : p.step === "dimension"
+              ? `Шлях поля починається з "${p.name}", а це не вимір ${p.owner}`
+              : `Поле бере "${p.name}", а це не вимір і не носій скоупу ${p.owner}`,
     hint: {
       en: (p) =>
-        p.source !== undefined
-          ? `A field takes a dimension or the scope carrier of every source: add "${p.source}": "<dimension>" to from.`
-          : `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
+        p.target !== undefined
+          ? `A path reads an object the platform reads with rights: take the dimension "${p.target}" itself, or another field.`
+          : p.step !== undefined
+            ? `A path is a dimension of the register and an attribute of its target, by their names: ${p.known === undefined ? "declare it first" : `write one of ${p.known}`}.`
+            : p.source !== undefined
+              ? `A field takes a dimension or the scope carrier of every source: add "${p.source}": "<dimension>" to from.`
+              : `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
       uk: (p) =>
-        p.source !== undefined
-          ? `Поле бере вимір або носій скоупу кожного джерела: додайте в from "${p.source}": "<вимір>".`
-          : `Поле бере лише вимір або носій скоупу джерела (його називає вид скоупу): ${p.known === undefined ? "спершу оголосіть вимір у регістрі" : `пишіть у from одне з ${p.known}`}.`,
+        p.target !== undefined
+          ? `Шлях читає об'єкт, який платформа читає за правами: візьміть сам вимір "${p.target}" або інше поле.`
+          : p.step !== undefined
+            ? `Шлях — вимір регістра й реквізит його цілі, за іменами: ${p.known === undefined ? "спершу оголосіть його" : `пишіть одне з ${p.known}`}.`
+            : p.source !== undefined
+              ? `Поле бере вимір або носій скоупу кожного джерела: додайте в from "${p.source}": "<вимір>".`
+              : `Поле бере лише вимір або носій скоупу джерела (його називає вид скоупу): ${p.known === undefined ? "спершу оголосіть вимір у регістрі" : `пишіть у from одне з ${p.known}`}.`,
     },
   },
   "report.source-kind": {
@@ -1761,8 +1782,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Поле бере "${p.name}" типу ${p.type}, а за ним групувати не можна`,
     hint: {
-      en: 'A field is what a report groups and filters by, so its dimension takes "eq": no Bytes, Json, RichText or arrays. Take another dimension or remove the field.',
-      uk: 'За полем звіт групує й відбирає, тож його вимір приймає "eq": без Bytes, Json, RichText і масивів. Візьміть інший вимір або приберіть поле.',
+      en: (p) =>
+        `A field is what a report groups and filters by, so ${p.lazy === undefined ? 'its value takes "eq": no Bytes, Json, RichText, arrays or keys' : "it is not a lazy attribute (load: lazy)"}. Take another dimension or attribute, or remove the field.`,
+      uk: (p) =>
+        `За полем звіт групує й відбирає, тож ${p.lazy === undefined ? 'його значення приймає "eq": без Bytes, Json, RichText, масивів і ключів' : "лінивим (load: lazy) воно не буває"}. Візьміть інший вимір чи реквізит або приберіть поле.`,
     },
   },
   "report.measure-value": {
@@ -1994,12 +2017,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.path-length": {
+    // `reason` — чому перший крок шляху не годиться; без нього не та довжина.
     en: (p) =>
-      `The field takes a path through a dimension of source "${p.field ?? "?"}"`,
-    uk: (p) => `Поле бере з джерела "${p.field ?? "?"}" шлях через вимір`,
+      p.reason === "carrier"
+        ? `The path of the field starts with "${p.name}", which is the scope carrier, not a dimension`
+        : p.reason === "pair"
+          ? `The path of the field starts with "${p.name}", which refers to objects of several kinds`
+          : p.reason === "value"
+            ? `The path of the field starts with "${p.name}", which refers to no object`
+            : `The path of the field from source "${p.field ?? "?"}" is not two names`,
+    uk: (p) =>
+      p.reason === "carrier"
+        ? `Шлях поля починається з "${p.name}", а це носій скоупу, не вимір`
+        : p.reason === "pair"
+          ? `Шлях поля починається з "${p.name}", а він посилається на об'єкти кількох видів`
+          : p.reason === "value"
+            ? `Шлях поля починається з "${p.name}", а він ні на що не посилається`
+            : `Шлях поля з джерела "${p.field ?? "?"}" — не два імені`,
     hint: {
-      en: 'A field names the dimension itself: write "from": { "<source>": "<dimension>" }, not a list.',
-      uk: 'Поле називає сам вимір: пишіть "from": { "<джерело>": "<вимір>" }, а не список.',
+      en: 'The first step of a path is a dimension of the register with one kind of target, the second and last one is an attribute of that target: write "from": { "<source>": ["<dimension>", "<attribute>"] }, or the dimension alone as "<dimension>".',
+      uk: 'Перший крок шляху — вимір регістра з одним видом цілі, другий і останній — реквізит цієї цілі: пишіть "from": { "<джерело>": ["<вимір>", "<реквізит>"] } або сам вимір — "<вимір>".',
     },
   },
   "report.limits": {

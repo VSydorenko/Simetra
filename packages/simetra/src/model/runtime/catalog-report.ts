@@ -98,6 +98,17 @@ const fromShape = {
   attribute: z.string(),
 }
 
+/**
+ * The second step of a path: an attribute of the object the column refers to.
+ * The value of the field is that attribute of the target row.
+ */
+const throughShape = {
+  /** The `id` of an entry of the `objects` section. */
+  object: z.guid(),
+  /** Logical name of the attribute. */
+  attribute: z.string(),
+}
+
 const aggregateShape = {
   ...elementShape,
   ...replacesShape,
@@ -188,7 +199,12 @@ export const catalogEntryReportSchema = z.strictObject({
   fields: z.array(
     z.strictObject({
       ...fieldShape,
-      from: z.array(z.strictObject(fromShape)),
+      from: z.array(
+        z.strictObject({
+          ...fromShape,
+          through: z.strictObject(throughShape).optional(),
+        })
+      ),
     })
   ),
   measures: z.array(
@@ -239,7 +255,15 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
     z.strictObject({
       ...fieldShape,
       description,
-      from: z.array(z.strictObject({ ...fromShape, column: z.string() })),
+      from: z.array(
+        z.strictObject({
+          ...fromShape,
+          column: z.string(),
+          through: z
+            .strictObject({ ...throughShape, column: z.string() })
+            .optional(),
+        })
+      ),
     })
   ),
   measures: z.array(
@@ -290,15 +314,40 @@ export function reportStandardColumns<A extends CatalogEntryAttribute>(
 }
 
 /**
+ * Реквізит цілі як колонка поля: зветься `id` поля, пара теж. Поля пошуку в
+ * ній немає: нормалізована колонка лежить у таблиці цілі.
+ */
+function throughColumn<A extends CatalogEntryAttribute>(
+  id: string,
+  attribute: A
+): A {
+  const { pair } = attribute
+  const column: A & { search?: unknown } = {
+    ...attribute,
+    name: id,
+    column: id,
+    ...(pair === undefined
+      ? {}
+      : { pair: { ...pair, typeColumn: `${id}_type` } }),
+  }
+  delete column.search
+  return column
+}
+
+/**
  * The columns that the fields of a report take, by the `id` of the field, with
- * `period` and `recorder` among them. All of them are columns of
- * `turnoversByPeriod` of the source register, which has every key column of
- * the register.
+ * `period` and `recorder` among them. A field that names a dimension takes a
+ * column of `turnoversByPeriod` of the source register, which has every key
+ * column of the register. A field through a reference takes an attribute of one
+ * of `objects`, and the `id` of the field is its name and its column: the name
+ * of the attribute may be the name of another dimension. A field whose object
+ * is not among `objects` has no column.
  */
 // Каталог загальний: серверний і клієнтський мають тут ту саму форму.
 export function reportFieldColumns<A extends CatalogEntryAttribute>(
   report: Pick<CatalogEntryReport, "id" | "sources" | "fields">,
-  register: RegisterColumns<A>
+  register: RegisterColumns<A>,
+  objects: readonly { id: string; attributes: readonly A[] }[]
 ): Map<string, A> {
   // Джерело одне до Р4б.
   const source = report.sources[0]!.id
@@ -306,6 +355,15 @@ export function reportFieldColumns<A extends CatalogEntryAttribute>(
   const found = new Map<string, A>()
   for (const field of report.fields) {
     const from = field.from.find((f) => f.source === source)
+    const through = from?.through
+    if (through !== undefined) {
+      const attribute = objects
+        .find(({ id }) => id === through.object)
+        ?.attributes.find(({ name }) => name === through.attribute)
+      if (attribute !== undefined)
+        found.set(field.id, throughColumn(field.id, attribute))
+      continue
+    }
     const column = columns.find(({ name }) => name === from?.attribute)
     if (column !== undefined) found.set(field.id, column)
   }
@@ -457,12 +515,14 @@ export function fittingReportLook(
 export type RuntimeReport = z.infer<typeof runtimeReportSchema>
 
 /**
- * Кожне джерело звіту називає запис розділу `registers` того самого каталогу:
- * з нього двигун бере функцію й колонки.
+ * Кожне джерело звіту називає запис розділу `registers` того самого каталогу, а
+ * поле через посилання — запис розділу `objects` і його реквізит: з них двигун
+ * бере функцію, колонки й таблицю цілі.
  */
 export function reportIssues(
-  reports: readonly { sources: readonly { register: string }[] }[],
+  reports: readonly Pick<CatalogEntryReport, "sources" | "fields">[],
   registers: readonly { id: string }[],
+  objects: readonly { id: string; attributes: readonly { name: string }[] }[],
   ctx: z.RefinementCtx
 ): void {
   reports.forEach((report, r) => {
@@ -472,6 +532,22 @@ export function reportIssues(
         code: "custom",
         path: ["reports", r, "sources", s, "register"],
         message: "register is not an entry of the registers section",
+      })
+    })
+    report.fields.forEach((field, f) => {
+      field.from.forEach(({ through }, n) => {
+        if (
+          through === undefined ||
+          objects
+            .find(({ id }) => id === through.object)
+            ?.attributes.some(({ name }) => name === through.attribute) === true
+        )
+          return
+        ctx.addIssue({
+          code: "custom",
+          path: ["reports", r, "fields", f, "from", n, "through"],
+          message: "through names no attribute of the objects section",
+        })
       })
     })
   })

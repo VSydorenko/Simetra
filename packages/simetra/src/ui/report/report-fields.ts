@@ -27,7 +27,7 @@ export function reportColumns({
   const register = catalog.registerById.get(report.sources[0]!.register)
   return register === undefined
     ? new Map()
-    : reportFieldColumns(report, register)
+    : reportFieldColumns(report, register, [...catalog.byId.values()])
 }
 
 /** Ті, за якими звіт можна ще раз групувати й відбирати. */

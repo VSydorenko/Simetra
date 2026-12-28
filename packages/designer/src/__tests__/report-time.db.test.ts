@@ -86,7 +86,8 @@ const columns = (of: string) =>
     report(of),
     env.catalog.registers!.find(
       (r) => r.id === report(of).sources[0]!.register
-    )!
+    )!,
+    env.catalog.objects
   )
 
 /** `month`, `good`, … — група звіту за коротким іменем. */

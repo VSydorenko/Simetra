@@ -22,6 +22,9 @@ import {
   type ReferenceRole,
   type Report,
   type ReportRefusalReason,
+  type RuntimeAttribute,
+  type RuntimeCatalog,
+  type RuntimeObject,
   type RuntimeRegister,
 } from "simetra/model"
 import { referencesByFile, type FileReferences } from "../canonical"
@@ -30,7 +33,7 @@ import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { conditionProblems } from "../interface/condition-checks"
 import { inCatalogOf, registerDescriptions } from "../runtime-catalog"
 import { hasRightsFunctions } from "../rights/functions"
-import { reportTableOf } from "./catalog"
+import { reportTableOf, throughOf } from "./catalog"
 
 // Перевірки оголошення звіту (спека звітів §5.1, §5.2). Межі форми бачить
 // схема T0, невідомі імена — стадія 2; тут те, що вимагає регістра-джерела чи
@@ -398,18 +401,34 @@ function replacesDiagnostics(file: string, report: Report): Diagnostic[] {
 
 /**
  * Поля звіту над регістром-джерелом і відбори варіантів над цими полями: лист
- * називає поле, а судить його опис виміру чи носія скоупу.
+ * називає поле, а судить його опис виміру, носія скоупу чи реквізиту цілі.
  */
 function fieldDiagnostics(
   object: SourceObject,
   report: Report,
   targets: Targets,
   register: RuntimeRegister,
+  objects: readonly RuntimeObject[],
   scope: CompiledScopeKind | undefined,
   collator: FilterCollator
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   const described = new Map<string, FieldDescriptor>()
+  const describe = (
+    name: string,
+    attribute: RuntimeAttribute,
+    pointer: string
+  ) => {
+    described.set(name, { type: attribute.type, attribute })
+    if (attributeGroupable(attribute)) return
+    found.push(
+      diagnostic("report.field-type", object.file, pointer, {
+        name: attribute.name,
+        type: attribute.array === true ? `${attribute.type}[]` : attribute.type,
+        ...(attribute.load === "lazy" ? { lazy: "true" } : {}),
+      })
+    )
+  }
   const source = report.sources[0]!.name
   report.fields.forEach((field, i) => {
     const at = `/fields/${i}/from`
@@ -420,7 +439,9 @@ function fieldDiagnostics(
       )
       return
     }
-    const pointer = toPointer(["fields", i, "from", source])
+    const own = toPointer(["fields", i, "from", source])
+    const path = field.from[source]!
+    const pointer = Array.isArray(path) ? `${own}/0` : own
     const [target] = targets(pointer, "report.dimension")
     // Вимір каталог називає id, носій скоупу — видом скоупу.
     const attribute =
@@ -432,16 +453,41 @@ function fieldDiagnostics(
         `internal: no field ${String(field.from[source])} in ${register.name}`
       )
     }
-    described.set(field.name, { type: attribute.type, attribute })
-    if (!attributeGroupable(attribute)) {
+    if (!Array.isArray(path)) return describe(field.name, attribute, pointer)
+    if (attribute.ref === undefined) {
       found.push(
-        diagnostic("report.field-type", object.file, pointer, {
+        diagnostic("report.path-length", object.file, pointer, {
           name: attribute.name,
-          type:
-            attribute.array === true ? `${attribute.type}[]` : attribute.type,
+          reason: attribute.pair === undefined ? "value" : "pair",
         })
       )
+      return
     }
+    // Без функцій прав каталог порожній, і звіту в ньому немає.
+    if (objects.length === 0) return
+    const step = `${own}/1`
+    const named = targets(step, "report.targetAttribute")[0]!
+    if (!objects.some(({ id }) => id === attribute.ref!.object)) {
+      found.push(
+        diagnostic("report.field-unknown", object.file, step, {
+          name: path[1]!,
+          target: attribute.name,
+        })
+      )
+      return
+    }
+    const through = throughOf(objects, attribute, named)
+    if (through === undefined) {
+      // Ключ і версія — елементи моделі, а не реквізити рядка.
+      found.push(
+        diagnostic("report.field-type", object.file, step, {
+          name: path[1]!,
+          type: "Key",
+        })
+      )
+      return
+    }
+    describe(field.name, through.attribute, step)
   })
   // Без опису кожного поля лист нема чим судити: відмова на полі вже є.
   if (described.size !== report.fields.length) return found
@@ -484,6 +530,7 @@ function reportOf(
   object: SourceObject,
   references: FileReferences,
   registers: ReadonlyMap<string, RuntimeRegister>,
+  objects: readonly RuntimeObject[],
   collator: FilterCollator,
   inCatalog: (ref: MetadataRef) => boolean
 ): Diagnostic[] {
@@ -553,6 +600,7 @@ function reportOf(
       report,
       targets,
       register,
+      objects,
       source.scopeKindId === undefined
         ? undefined
         : scopeKind(source.scopeKindId),
@@ -565,7 +613,7 @@ function reportOf(
 /** Діагностики оголошень звітів. */
 export function reportDiagnostics(
   model: CompiledModel,
-  sortLanguage: string
+  { sortLanguage, objects }: Pick<RuntimeCatalog, "sortLanguage" | "objects">
 ): Diagnostic[] {
   const reports = model.objects.filter(
     (object) => KIND_REGISTRY[object.kind].report === true
@@ -581,6 +629,7 @@ export function reportDiagnostics(
       object,
       references.get(object.file) ?? new Map(),
       registers,
+      objects,
       collator,
       inCatalog
     )

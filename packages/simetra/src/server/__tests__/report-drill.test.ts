@@ -63,7 +63,7 @@ beforeAll(async () => {
   }))
   for (const measure of report.measures)
     if ("onlyBy" in measure) delete measure.onlyBy
-  columns = reportFieldColumns(report, register)
+  columns = reportFieldColumns(report, register, catalog.objects)
 })
 
 const report = () => catalog.reports![0]!

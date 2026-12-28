@@ -246,7 +246,7 @@ function resolve(
     (t) => t.kind === source.virtualTable
   )!
 
-  const columns = reportFieldColumns(report, register)
+  const columns = reportFieldColumns(report, register, catalog.objects)
   const available = reportRecorderInCatalog(catalog, register)
   const [refused] = reportSettingsRefusals(report, settings, {
     ...{ columns, recorderAvailable: available },

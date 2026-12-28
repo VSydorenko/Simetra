@@ -154,10 +154,12 @@ describe("reportSchema", () => {
       ["sources.0"],
     ],
     [
-      "a path through a dimension",
+      "a path of three names",
       (r) => ({
         ...r,
-        fields: [{ name: "category", from: { stock: ["product", "kind"] } }],
+        fields: [
+          { name: "category", from: { stock: ["product", "kind", "name"] } },
+        ],
       }),
       ["fields.0.from.stock report.path-length"],
     ],

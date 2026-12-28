@@ -673,7 +673,7 @@ describe("the period and the document of a variant", () => {
       ),
     }
     expect(without.catalogCommands).not.toHaveLength(0)
-    expect(reportDiagnostics(without, "uk")).toEqual([
+    expect(reportDiagnostics(without, buildRuntimeCatalog(without))).toEqual([
       expect.objectContaining(
         at(
           "report.recorder-unavailable",
