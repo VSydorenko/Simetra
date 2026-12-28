@@ -32,6 +32,7 @@ import {
   teamReport,
 } from "../../src/compiler/__tests__/fixtures/rights-report"
 import { uuid } from "../../src/compiler/__tests__/helpers"
+import { nested } from "../../src/model/__tests__/report-tree"
 import type { ReadStatementRunner } from "../../src/server/read"
 import {
   prepareReport,
@@ -343,7 +344,7 @@ const settingsOf = (
   variant: reportOf(id).variants[0]!.id,
   period: { from: "2026-03-01", to: "2026-03-31" },
   parts: [
-    { rows: [{ groups: groups.map((name) => ({ field: field(id, name) })) }] },
+    { rows: nested(...groups.map((name) => ({ field: field(id, name) }))) },
   ],
   measures: [elementOf(reportOf(id).measures, measure)],
   ...(where === undefined ? {} : { filters: [{ where }] }),
@@ -388,7 +389,7 @@ function numbersOf(
   const part = resolved.parts[0]!
   return reportNumbers(
     catalog,
-    reportCrossing(resolved, part, part.rows[0]!),
+    reportCrossing(resolved, part, part.rows.chains[0]!, part.cols.chains[0]!),
     access,
     moments,
     send,
@@ -509,6 +510,37 @@ describe("a scoped report over a scoped source", () => {
         expected[label] = NO_USE
       }
     expect(actual).toEqual(expected)
+  })
+
+  // Мутація: скоупи беруть лише з першої частини.
+  it("5: a scope without use in the filters of the second part alone refuses the whole report", async () => {
+    const withOwn = (where: Filter): ReportSettings => {
+      const settings = hours()
+      const [one] = settings.parts
+      return { ...settings, parts: [one!, { ...one!, filters: [{ where }] }] }
+    }
+    // Стан: B читають і без `use`; скоуп із `use` у тому самому місці — згода.
+    expect(await visible("useA")).toEqual(["A", "B"])
+    expect(
+      await form("useA", HOURS_REPORT_ID, withOwn(tenant("eq", key("A"))))
+    ).toEqual({ scopes: ["A"], sums: { A: "11.00", total: "11.00" } })
+    for (const id of [key("B"), key("C"), randomUUID()])
+      for (const where of [
+        tenant("eq", id),
+        { not: tenant("eq", id) },
+        { or: [region("a1"), tenant("in", [key("A"), id])] },
+      ])
+        expect(await form("useA", HOURS_REPORT_ID, withOwn(where))).toEqual(
+          NO_USE
+        )
+    // Закріплення: другий скоуп людини закрито й тут.
+    const inB = withOwn(tenant("eq", key("B")))
+    expect(await form("both", HOURS_REPORT_ID, inB)).toMatchObject({
+      scopes: ["A", "B"],
+    })
+    expect(
+      await form("both", HOURS_REPORT_ID, inB, { pin: "A", act: "both" })
+    ).toEqual(NO_USE)
   })
 
   it("7 (b): read of the register without use is a refusal that names the report", async () => {

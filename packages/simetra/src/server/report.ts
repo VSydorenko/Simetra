@@ -147,6 +147,11 @@ export interface ReportCrossing
   /** How many of `groups` are of the rows. */
   rowGroups: number
   /**
+   * The end of the period is open, and other chains of the part show the same
+   * periods with a balance: all of them must end at the same movement.
+   */
+  sharesPeriods: boolean
+  /**
    * How the numbers are cut in time; absent when neither a group names
    * `period` or `recorder` nor a filter names `recorder`.
    */
@@ -168,14 +173,26 @@ export function reportCrossing(
 ): ReportCrossing {
   const { register, settings } = resolved
   const groups = [...row.groups, ...col.groups]
-  // За відкритого кінця місяці колонок ідуть до останнього руху, тож сусідні
-  // ланцюги мусять читати той самий перелік рухів: з місячних підсумків рух,
-  // погашений за повним ключем, зникає, а колонку місяця вони мають спільну.
+  // За відкритого кінця місяці йдуть до останнього руху, тож ланцюги, що мають
+  // спільний місяць, мусять читати той самий перелік рухів: з місячних підсумків
+  // рух, погашений за повним ключем, зникає. У таблиці спільні її колонки, а в
+  // рядках — місяць, усередині якого кілька сусідів.
   const isOpen = !("named" in settings.period) && settings.period.to === null
-  const read =
-    part.balance && isOpen && col.groups.length > 0
-      ? [...rows.nodes, ...cols.nodes].map(({ group }) => group)
-      : groups
+  const period = row.node.slice(
+    0,
+    row.groups.findIndex(({ step }) => step !== undefined) + 1
+  )
+  const beside =
+    col.groups.length > 0
+      ? [...rows.nodes, ...cols.nodes]
+      : period.length > 0 &&
+          rows.chains.some((one) => one !== row && isWithin(one.node, period))
+        ? rows.nodes.filter(({ node }) => isWithin(node, period))
+        : []
+  const sharesPeriods = part.balance && isOpen && beside.length > 0
+  const read = sharesPeriods
+    ? [...groups, ...beside.map(({ group }) => group)]
+    : groups
   const isRecorder = (field: string) =>
     reportStandardFieldOf(field) === "recorder"
   const byRecorder =
@@ -186,7 +203,7 @@ export function reportCrossing(
   return {
     ...resolved,
     ...part,
-    ...{ groups, rowGroups: row.groups.length },
+    ...{ groups, rowGroups: row.groups.length, sharesPeriods },
     ...(periodicity === undefined
       ? {}
       : {

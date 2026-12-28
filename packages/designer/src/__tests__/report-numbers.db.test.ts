@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  reportKeyParts,
   reportResultSchema,
   type Filter,
   type ReportResult,
@@ -14,6 +15,7 @@ import {
   fromPgPool,
   type CommandRuntime,
 } from "simetra/server"
+import { nested } from "../../../simetra/src/model/__tests__/report-tree"
 import { ORG_KIND_ID } from "../../../simetra/test/support"
 import {
   inMaintenance,
@@ -89,7 +91,7 @@ const form = (
       variant: report().variants[0]!.id,
       period,
       parts: [
-        { rows: [{ groups: groups.map((name) => ({ field: field(name) })) }] },
+        { rows: nested(...groups.map((name) => ({ field: field(name) }))) },
       ],
       measures: measures.map(measure),
       ...(where === undefined ? {} : { filters: [{ where }] }),
@@ -97,27 +99,37 @@ const form = (
     },
   })
 
-/** Частини результату; рушій формує одну. */
-const partsOf = async (...args: Parameters<typeof form>) =>
-  (await form(...args)).parts as [ReportResult["parts"][number]]
+/** Єдина частина результату; поля ключа дає дерево застосованих налаштувань. */
+async function partOf(...args: Parameters<typeof form>) {
+  const { applied, parts } = await form(...args)
+  const { columns, rows } = parts[0]!
+  const tree = applied.settings.parts[0]!.rows
+  return {
+    columns,
+    rows: rows.map(({ node, key, cells }) => ({
+      ...{ node, cells, key: reportKeyParts(tree, node, key) },
+    })),
+  }
+}
 
 /** Рядки звіту за ключем `поле=значення`; `missing` — зі знаком питання. */
 async function table(session: SessionClaims, query: Query) {
-  const [{ columns, rows }] = await partsOf(session, query)
+  const { columns, rows } = await partOf(session, query)
   expect(columns).toEqual(
     query.measures.map((name) => ({
       id: measure(name),
-      block: 0,
+      node: [],
       measure: measure(name),
       path: [],
     }))
   )
   const out: Record<string, string[]> = {}
-  for (const { level, key, cells } of rows) {
-    expect(level).toBe(key.length)
+  for (const { node, key, cells } of rows) {
+    // Гілка одна: місце каже лише рівень.
+    expect(node).toEqual(key.map(() => 0))
     // Рівень — початок переліку груп.
     expect(key.map((part) => part.field)).toEqual(
-      (query.groups ?? []).slice(0, level).map(field)
+      (query.groups ?? []).slice(0, key.length).map(field)
     )
     const label = key
       .map(({ value }) =>
@@ -280,14 +292,13 @@ describe("the numbers of every level", () => {
       { period: "2025-02-01T10:00:00Z", region: r1, amount: "1" },
       { period: "2025-02-01T10:00:00Z", region: r2, amount: "10" },
     ])
-    const [{ rows }] = await partsOf(session, {
+    const { rows } = await partOf(session, {
       groups: ["tenant"],
       measures: ["closing"],
       where: { attribute: field("region"), op: "eq", value: r2 },
     })
-    expect(rows.find((row) => row.level === 1)).toEqual({
-      block: 0,
-      level: 1,
+    expect(rows.find((row) => row.key.length === 1)).toEqual({
+      node: [0],
       key: [
         {
           field: field("tenant"),
@@ -569,7 +580,7 @@ describe("derived measures and scales", () => {
 describe("names of references and the order of rows", () => {
   const at = "2025-02-01T10:00:00Z"
   const keysOf = ({ parts }: ReportResult) =>
-    parts[0]!.rows.map(({ key }) => key.at(-1)?.value)
+    parts[0]!.rows.map(({ key }) => key.at(-1))
   const named = (kind: string, name: string) => (id: string, text: string) => ({
     type: "ref",
     ref: { kind, name },
@@ -632,13 +643,13 @@ describe("names of references and the order of rows", () => {
       hidden.parts[0]!.rows.find(({ key: [part] }) =>
         key === undefined
           ? part === undefined
-          : part !== undefined && "id" in part.value && part.value.id === key
+          : part !== undefined && "id" in part && part.id === key
       )!
     for (const [id, amount] of [
       [good9, "20.00"],
       [good10, "1.00"],
     ] as const) {
-      expect(byId(id).key[0]!.value).toEqual({
+      expect(byId(id).key[0]!).toEqual({
         type: "hiddenRef",
         ref: { kind: "Catalog", name: "Good" },
         id,
@@ -646,7 +657,7 @@ describe("names of references and the order of rows", () => {
       expect(byId(id).cells).toEqual([{ value: amount }])
     }
     expect(byId(undefined).cells).toEqual([{ value: "321.00" }])
-    expect(hidden.parts[0]!.rows.at(-1)!.key[0]!.value).toEqual({
+    expect(hidden.parts[0]!.rows.at(-1)!.key[0]!).toEqual({
       type: "empty",
     })
   })
@@ -799,7 +810,7 @@ describe("the bound of rows", () => {
       const settings: ReportSettings = {
         variant: variants[0]!.id,
         period: OPEN,
-        parts: [{ rows: [{ groups: [{ field: field("batch") }] }] }],
+        parts: [{ rows: [{ field: field("batch") }] }],
         measures: [measure("closing")],
       }
       return createDataHandler(rt)(
@@ -826,8 +837,8 @@ describe("the bound of rows", () => {
     const value = reportResultSchema.parse(response.value)
     expect(value.parts[0]!.rows).toEqual(rows)
     expect(value.applied.readHash).toBe(applied.readHash)
-    expect(rows.filter((row) => row.level === 0)).toEqual([
-      { block: 0, level: 0, key: [], cells: [{ value: "9999.00" }] },
+    expect(rows.filter((row) => row.key.length === 0)).toEqual([
+      { node: [], key: [], cells: [{ value: "9999.00" }] },
     ])
     await moveBatches(env.owner, org, 10_000, 1)
     expect(await answer()).toMatchObject({

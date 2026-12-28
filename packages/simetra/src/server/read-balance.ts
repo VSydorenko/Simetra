@@ -8,7 +8,7 @@ import {
   type FilterCondition,
   type RuntimeAttribute,
 } from "simetra/model"
-import { ident, literal, type GroupBy } from "./read"
+import { ident, literal, utcText, type GroupBy } from "./read"
 import { renderFilter, type FilterColumn } from "./read-filter"
 
 /**
@@ -62,6 +62,11 @@ export interface LevelsBalance {
   source: LevelsClosing
   /** Dates of the period, both included; `null` — an open bound. */
   dates: { from: string | null; to: string | null }
+  /**
+   * Another query shows the same periods in its rows: an open end is then the
+   * last period of all folded movements, also of those that come to zero.
+   */
+  sharesPeriods?: boolean
   /**
    * The one document the balances are held to: the documents before it go into
    * the opening balance, those after it are left out. The filter of the query
@@ -176,6 +181,21 @@ export const documentOrder = (
     `t.${ident(pair!.typeColumn)}`,
     `t.${ident(column)}`
   ).map((member) => `${member} NULLS FIRST`)
+
+/**
+ * {@link documentPlace} of a row of `t` as text that sorts byte by byte in the
+ * same order: a rank of one statement says nothing of a row of another. The
+ * separator is below any character of a label.
+ */
+export const documentPlaceText = (
+  moment: string,
+  { pair, column }: RuntimeAttribute
+): string =>
+  `pg_catalog.concat_ws(' ', ${[
+    utcText(moment),
+    `t.${ident(pair!.typeColumn)}`,
+    `t.${ident(column)}`,
+  ].join(", ")})`
 
 /** Перше вільне ім'я: фізичні імена колонок дає застосунок. */
 function freeName(name: string, taken: ReadonlySet<string>): string {
@@ -654,9 +674,9 @@ export function levelRows(
         ...gridKeys,
         "t.p",
         "pg_catalog.lead(t.p) OVER w AS next",
-        // З колонками останній період — з усіх рухів, також тих, що звелися до
-        // нуля: він спільний сусіднім блокам, а нуль у кожного свій.
-        colSide.length === 0
+        // Останній період, спільний сусіднім ланцюгам, — з усіх рухів, також
+        // тих, що звелися до нуля: нуль у кожного ланцюга свій.
+        colSide.length === 0 && balance.sharesPeriods !== true
           ? "pg_catalog.max(t.p) OVER () AS last"
           : `(SELECT ${periodStart("pg_catalog.max(t.p)", by)} FROM f t) AS last`,
         ...each((_, i) => `pg_catalog.sum(t.n${i}) OVER w AS n${i}`),
