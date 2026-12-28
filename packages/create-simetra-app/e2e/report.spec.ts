@@ -539,6 +539,9 @@ for (const width of [1280, 390])
       await page.goto(`${app.origin}/reports/sales`)
       await page.waitForSelector("html[data-hydrated]")
       await chooseVariant(page, width, "За місяцями")
+      await expect(page.getByRole("combobox", { name: "Період" })).toHaveText(
+        "Цей рік"
+      )
       await choosePeriod(page, "01.01.2025", "31.12.2025")
       await form(page)
       const months = [
@@ -551,6 +554,12 @@ for (const width of [1280, 390])
         .locator("[data-scroll=sheet]")
         .getByRole("columnheader")
       await expect(heads.filter({ hasText: "березень 2025" })).toBeVisible()
+      // Вбік гортається аркуш, а сторінка — ні
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth
+        )
+      ).toBe(0)
       const parent = page.url()
 
       // Відбором стають і рядок, і місяць: підсумок дорівнює клітинці
