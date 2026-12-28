@@ -2725,6 +2725,20 @@
     font-size: var(--text-sm);
   }
 
+  /* Перехід серед тексту: виглядає посиланням, а не кнопкою панелі */
+  .simetra-card__source {
+    min-height: calc(var(--spacing) * 6);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+
   .simetra-card__server-label {
     color: var(--color-text-secondary);
   }

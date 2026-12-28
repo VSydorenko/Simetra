@@ -107,6 +107,28 @@ describe("the palette of the frame", () => {
     expect(o.router.state.location.pathname).toBe("/hours")
   })
 
+  it("on the page of a record it offers what is created from it, and nothing on a list", async () => {
+    const objects = OBJECTS.map((entry) =>
+      entry.name === "Task" ? { ...entry, basisOf: [entry.id] } : entry
+    )
+    const from = () => lines().filter((one) => one!.startsWith("create-from:"))
+    const page = await framed({ initial: `/tasks/${key(1)}`, objects })
+    expect(from()).toEqual([])
+    await shortcut()
+    type("Create")
+    expect(from()).toHaveLength(1)
+    await choose(from()[0]!)
+    expect(page.router.state.location).toMatchObject({
+      pathname: "/tasks/new",
+      state: { simetraNewSource: { object: TASK, key: key(1) } },
+    })
+    cleanup()
+    await framed({ initial: "/tasks", objects })
+    await shortcut()
+    type("Create")
+    expect(from()).toEqual([])
+  })
+
   it("Ctrl K opens and closes it, and does nothing over a window; the focus returns", async () => {
     const o = await framed({ objects: OBJECTS, initial: `/tasks/${key(1)}` })
     const field = o.one("input[data-field=title]") as HTMLInputElement

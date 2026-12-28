@@ -25,11 +25,15 @@ import { Route as GoodsIssuesNewRouteImport } from './routes/goods-issues/new'
 import { Route as GoodsReceiptsIndexRouteImport } from './routes/goods-receipts/index'
 import { Route as GoodsReceiptsIdRouteImport } from './routes/goods-receipts/$id'
 import { Route as GoodsReceiptsNewRouteImport } from './routes/goods-receipts/new'
+import { Route as PaymentsIndexRouteImport } from './routes/payments/index'
+import { Route as PaymentsIdRouteImport } from './routes/payments/$id'
+import { Route as PaymentsNewRouteImport } from './routes/payments/new'
 import { Route as ProductsIndexRouteImport } from './routes/products/index'
 import { Route as ProductsIdRouteImport } from './routes/products/$id'
 import { Route as ProductsNewRouteImport } from './routes/products/new'
 import { Route as RegistersProductPricesRouteImport } from './routes/registers/product-prices'
 import { Route as RegistersSalesRouteImport } from './routes/registers/sales'
+import { Route as RegistersSettlementsRouteImport } from './routes/registers/settlements'
 import { Route as RegistersStockRouteImport } from './routes/registers/stock'
 import { Route as ReportsSalesRouteImport } from './routes/reports/sales'
 import { Route as ReportsStockRouteImport } from './routes/reports/stock'
@@ -120,6 +124,21 @@ const GoodsReceiptsNewRoute = GoodsReceiptsNewRouteImport.update({
   path: '/goods-receipts/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PaymentsIndexRoute = PaymentsIndexRouteImport.update({
+  id: '/payments/',
+  path: '/payments/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaymentsIdRoute = PaymentsIdRouteImport.update({
+  id: '/payments/$id',
+  path: '/payments/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaymentsNewRoute = PaymentsNewRouteImport.update({
+  id: '/payments/new',
+  path: '/payments/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProductsIndexRoute = ProductsIndexRouteImport.update({
   id: '/products/',
   path: '/products/',
@@ -143,6 +162,11 @@ const RegistersProductPricesRoute = RegistersProductPricesRouteImport.update({
 const RegistersSalesRoute = RegistersSalesRouteImport.update({
   id: '/registers/sales',
   path: '/registers/sales',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RegistersSettlementsRoute = RegistersSettlementsRouteImport.update({
+  id: '/registers/settlements',
+  path: '/registers/settlements',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RegistersStockRoute = RegistersStockRouteImport.update({
@@ -205,10 +229,13 @@ export interface FileRoutesByFullPath {
   '/goods-issues/new': typeof GoodsIssuesNewRoute
   '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
   '/goods-receipts/new': typeof GoodsReceiptsNewRoute
+  '/payments/$id': typeof PaymentsIdRoute
+  '/payments/new': typeof PaymentsNewRoute
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
   '/registers/product-prices': typeof RegistersProductPricesRoute
   '/registers/sales': typeof RegistersSalesRoute
+  '/registers/settlements': typeof RegistersSettlementsRoute
   '/registers/stock': typeof RegistersStockRoute
   '/reports/sales': typeof ReportsSalesRoute
   '/reports/stock': typeof ReportsStockRoute
@@ -217,6 +244,7 @@ export interface FileRoutesByFullPath {
   '/countries/': typeof CountriesIndexRoute
   '/goods-issues/': typeof GoodsIssuesIndexRoute
   '/goods-receipts/': typeof GoodsReceiptsIndexRoute
+  '/payments/': typeof PaymentsIndexRoute
   '/products/': typeof ProductsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
@@ -237,10 +265,13 @@ export interface FileRoutesByTo {
   '/goods-issues/new': typeof GoodsIssuesNewRoute
   '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
   '/goods-receipts/new': typeof GoodsReceiptsNewRoute
+  '/payments/$id': typeof PaymentsIdRoute
+  '/payments/new': typeof PaymentsNewRoute
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
   '/registers/product-prices': typeof RegistersProductPricesRoute
   '/registers/sales': typeof RegistersSalesRoute
+  '/registers/settlements': typeof RegistersSettlementsRoute
   '/registers/stock': typeof RegistersStockRoute
   '/reports/sales': typeof ReportsSalesRoute
   '/reports/stock': typeof ReportsStockRoute
@@ -249,6 +280,7 @@ export interface FileRoutesByTo {
   '/countries': typeof CountriesIndexRoute
   '/goods-issues': typeof GoodsIssuesIndexRoute
   '/goods-receipts': typeof GoodsReceiptsIndexRoute
+  '/payments': typeof PaymentsIndexRoute
   '/products': typeof ProductsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
@@ -270,10 +302,13 @@ export interface FileRoutesById {
   '/goods-issues/new': typeof GoodsIssuesNewRoute
   '/goods-receipts/$id': typeof GoodsReceiptsIdRoute
   '/goods-receipts/new': typeof GoodsReceiptsNewRoute
+  '/payments/$id': typeof PaymentsIdRoute
+  '/payments/new': typeof PaymentsNewRoute
   '/products/$id': typeof ProductsIdRoute
   '/products/new': typeof ProductsNewRoute
   '/registers/product-prices': typeof RegistersProductPricesRoute
   '/registers/sales': typeof RegistersSalesRoute
+  '/registers/settlements': typeof RegistersSettlementsRoute
   '/registers/stock': typeof RegistersStockRoute
   '/reports/sales': typeof ReportsSalesRoute
   '/reports/stock': typeof ReportsStockRoute
@@ -282,6 +317,7 @@ export interface FileRoutesById {
   '/countries/': typeof CountriesIndexRoute
   '/goods-issues/': typeof GoodsIssuesIndexRoute
   '/goods-receipts/': typeof GoodsReceiptsIndexRoute
+  '/payments/': typeof PaymentsIndexRoute
   '/products/': typeof ProductsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
@@ -304,10 +340,13 @@ export interface FileRouteTypes {
     | '/goods-issues/new'
     | '/goods-receipts/$id'
     | '/goods-receipts/new'
+    | '/payments/$id'
+    | '/payments/new'
     | '/products/$id'
     | '/products/new'
     | '/registers/product-prices'
     | '/registers/sales'
+    | '/registers/settlements'
     | '/registers/stock'
     | '/reports/sales'
     | '/reports/stock'
@@ -316,6 +355,7 @@ export interface FileRouteTypes {
     | '/countries/'
     | '/goods-issues/'
     | '/goods-receipts/'
+    | '/payments/'
     | '/products/'
     | '/api/auth/$'
     | '/api/files/$object'
@@ -336,10 +376,13 @@ export interface FileRouteTypes {
     | '/goods-issues/new'
     | '/goods-receipts/$id'
     | '/goods-receipts/new'
+    | '/payments/$id'
+    | '/payments/new'
     | '/products/$id'
     | '/products/new'
     | '/registers/product-prices'
     | '/registers/sales'
+    | '/registers/settlements'
     | '/registers/stock'
     | '/reports/sales'
     | '/reports/stock'
@@ -348,6 +391,7 @@ export interface FileRouteTypes {
     | '/countries'
     | '/goods-issues'
     | '/goods-receipts'
+    | '/payments'
     | '/products'
     | '/api/auth/$'
     | '/api/files/$object'
@@ -368,10 +412,13 @@ export interface FileRouteTypes {
     | '/goods-issues/new'
     | '/goods-receipts/$id'
     | '/goods-receipts/new'
+    | '/payments/$id'
+    | '/payments/new'
     | '/products/$id'
     | '/products/new'
     | '/registers/product-prices'
     | '/registers/sales'
+    | '/registers/settlements'
     | '/registers/stock'
     | '/reports/sales'
     | '/reports/stock'
@@ -380,6 +427,7 @@ export interface FileRouteTypes {
     | '/countries/'
     | '/goods-issues/'
     | '/goods-receipts/'
+    | '/payments/'
     | '/products/'
     | '/api/auth/$'
     | '/api/files/$object'
@@ -401,10 +449,13 @@ export interface RootRouteChildren {
   GoodsIssuesNewRoute: typeof GoodsIssuesNewRoute
   GoodsReceiptsIdRoute: typeof GoodsReceiptsIdRoute
   GoodsReceiptsNewRoute: typeof GoodsReceiptsNewRoute
+  PaymentsIdRoute: typeof PaymentsIdRoute
+  PaymentsNewRoute: typeof PaymentsNewRoute
   ProductsIdRoute: typeof ProductsIdRoute
   ProductsNewRoute: typeof ProductsNewRoute
   RegistersProductPricesRoute: typeof RegistersProductPricesRoute
   RegistersSalesRoute: typeof RegistersSalesRoute
+  RegistersSettlementsRoute: typeof RegistersSettlementsRoute
   RegistersStockRoute: typeof RegistersStockRoute
   ReportsSalesRoute: typeof ReportsSalesRoute
   ReportsStockRoute: typeof ReportsStockRoute
@@ -413,6 +464,7 @@ export interface RootRouteChildren {
   CountriesIndexRoute: typeof CountriesIndexRoute
   GoodsIssuesIndexRoute: typeof GoodsIssuesIndexRoute
   GoodsReceiptsIndexRoute: typeof GoodsReceiptsIndexRoute
+  PaymentsIndexRoute: typeof PaymentsIndexRoute
   ProductsIndexRoute: typeof ProductsIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiFilesObjectRoute: typeof ApiFilesObjectRouteWithChildren
@@ -535,6 +587,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GoodsReceiptsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/payments/': {
+      id: '/payments/'
+      path: '/payments'
+      fullPath: '/payments/'
+      preLoaderRoute: typeof PaymentsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payments/$id': {
+      id: '/payments/$id'
+      path: '/payments/$id'
+      fullPath: '/payments/$id'
+      preLoaderRoute: typeof PaymentsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payments/new': {
+      id: '/payments/new'
+      path: '/payments/new'
+      fullPath: '/payments/new'
+      preLoaderRoute: typeof PaymentsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/products/': {
       id: '/products/'
       path: '/products'
@@ -568,6 +641,13 @@ declare module '@tanstack/react-router' {
       path: '/registers/sales'
       fullPath: '/registers/sales'
       preLoaderRoute: typeof RegistersSalesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/registers/settlements': {
+      id: '/registers/settlements'
+      path: '/registers/settlements'
+      fullPath: '/registers/settlements'
+      preLoaderRoute: typeof RegistersSettlementsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/registers/stock': {
@@ -660,10 +740,13 @@ const rootRouteChildren: RootRouteChildren = {
   GoodsIssuesNewRoute: GoodsIssuesNewRoute,
   GoodsReceiptsIdRoute: GoodsReceiptsIdRoute,
   GoodsReceiptsNewRoute: GoodsReceiptsNewRoute,
+  PaymentsIdRoute: PaymentsIdRoute,
+  PaymentsNewRoute: PaymentsNewRoute,
   ProductsIdRoute: ProductsIdRoute,
   ProductsNewRoute: ProductsNewRoute,
   RegistersProductPricesRoute: RegistersProductPricesRoute,
   RegistersSalesRoute: RegistersSalesRoute,
+  RegistersSettlementsRoute: RegistersSettlementsRoute,
   RegistersStockRoute: RegistersStockRoute,
   ReportsSalesRoute: ReportsSalesRoute,
   ReportsStockRoute: ReportsStockRoute,
@@ -672,6 +755,7 @@ const rootRouteChildren: RootRouteChildren = {
   CountriesIndexRoute: CountriesIndexRoute,
   GoodsIssuesIndexRoute: GoodsIssuesIndexRoute,
   GoodsReceiptsIndexRoute: GoodsReceiptsIndexRoute,
+  PaymentsIndexRoute: PaymentsIndexRoute,
   ProductsIndexRoute: ProductsIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiFilesObjectRoute: ApiFilesObjectRouteWithChildren,

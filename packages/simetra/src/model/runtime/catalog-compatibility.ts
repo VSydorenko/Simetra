@@ -231,6 +231,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   saveMode: "notJudged",
   // Хост виконує власний код, тож зміна складу хуків не потребує `apply`.
   filling: "notJudged",
+  // Старий хост відмовить новому джерелу, а в SQL оголошення не йде.
+  basedOn: "notJudged",
   membership: "equal",
   numbering: "equal",
   documentBody: "equal",

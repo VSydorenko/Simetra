@@ -109,7 +109,7 @@ import {
   movementWrapperName,
 } from "./movement-functions"
 import { buildAuthorUnits } from "./author-units"
-import { checkObjectEvents } from "./event-declarations"
+import { checkBasedOn, checkObjectEvents } from "./event-declarations"
 import { catalogCommandContracts } from "./catalog-command/contracts"
 import { buildAdmitUnits } from "./catalog-command/admit"
 import { buildMarkTargetsUnits } from "./catalog-command/mark-targets"
@@ -501,6 +501,7 @@ export async function runStages(
       physical.tables,
       stage1.project.naming.attributeCase
     ),
+    ...checkBasedOn(stage1.objects),
     ...checkDeclaredExpressions(
       stage1.objects,
       stage1.project,

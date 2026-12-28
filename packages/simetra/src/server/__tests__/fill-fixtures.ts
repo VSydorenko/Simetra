@@ -118,7 +118,8 @@ export const root: RuntimeObject = {
 
 export const fillCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...catalog,
-  objects: [order, goods, plain, root],
+  // Джерелом заповнення замовлення оголошує лише «Просте»
+  objects: [{ ...order, basedOn: [plain.id] }, goods, plain, root],
 })
 
 /** Ключ першого рядка ТЧ збереженого документа. */
