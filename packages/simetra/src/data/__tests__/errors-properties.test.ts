@@ -584,7 +584,7 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       run: (p) =>
         freshCore().result({
           ...{ kind: "result", object: p.text("name") },
-          ...{ source: "movements", limit: 1 },
+          ...{ source: "movements" },
         }),
     },
     {

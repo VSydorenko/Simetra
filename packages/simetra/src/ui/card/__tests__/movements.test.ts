@@ -194,21 +194,23 @@ it("зміна прав прибирає рухи з екрана, доки їх
   expect(card.table("Stock")).not.toContain("5.000")
 })
 
-it("сторінка, що спорожніла, вертає до наявних рухів, а не каже, що їх немає", async () => {
-  const lines = (count: number) =>
-    Array.from({ length: count }, (_, i) => ({
+it("«Показати ще» дочитує рухи і зникає, коли показано всі", async () => {
+  const card = await opened(true)
+  card.fake.setRegisterRows(
+    STOCK_NAME,
+    "movements",
+    Array.from({ length: 250 }, (_, i) => ({
       ...movement("5"),
       lineNumber: i + 1,
     }))
-  const card = await opened(true)
-  card.fake.setRegisterRows(STOCK_NAME, "movements", lines(60))
-  await card.press("movements.title")
-  await card.press("result.next")
-  card.fake.setRegisterRows(STOCK_NAME, "movements", lines(40))
-  await act(() =>
-    serverEvents(card.runtime).foreignChange(TASK, K, { title: "other" })
   )
-  await flush()
-  expect(card.table("Stock")).toContain("5.000")
-  expect(card.table("Stock")).not.toContain(en["movements.empty"])
+  await card.press("movements.title")
+  const rows = () =>
+    document
+      .querySelector(`[data-movements="${STOCK_NAME}"] [aria-rowcount]`)
+      ?.getAttribute("aria-rowcount")
+  const first = Number(rows())
+  await card.press("result.more")
+  expect(Number(rows())).toBe(first + 50)
+  expect(document.body.textContent).not.toContain(en["result.more"])
 })
