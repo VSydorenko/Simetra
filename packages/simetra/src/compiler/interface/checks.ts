@@ -18,7 +18,11 @@ import { objectCommands, standardCommands } from "./commands"
 import { componentDiagnostics } from "./component-checks"
 import { conditionDiagnostics } from "./condition-checks"
 import { interfaceDeclarationsOf } from "./declarations"
-import { formDiagnostics, relatedListDiagnostics } from "./form-checks"
+import {
+  formDiagnostics,
+  relatedListDiagnostics,
+  reportElementDiagnostics,
+} from "./form-checks"
 import { incomingReferences } from "./related-lists"
 
 // Перевірки оголошень подання, які видно лише з каталогу рантайму: перелік
@@ -270,6 +274,7 @@ export function interfaceDiagnostics(
         ...objectDiagnostics(model.project, object, entry),
         ...formDiagnostics(model, object, entry),
         ...relatedListDiagnostics(model, object, entry, incoming),
+        ...reportElementDiagnostics(model, object, runtime),
         ...conditionDiagnostics(object, entry, collator),
       ]
     }),

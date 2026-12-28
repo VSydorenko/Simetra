@@ -1,7 +1,7 @@
 # Reports: `Report`
 
 Contents: when to declare one; the file; fields and measures; formulas;
-variants; the look of a variant; scope and rights; the request and the answer; refusals.
+variants; the look of a variant; on a card and on your own screen; scope and rights; the request and the answer; refusals.
 
 A report declares how to total an accumulation register: fields to group and
 filter by, measures, and ready settings. The platform counts the numbers under
@@ -138,6 +138,46 @@ not get it.
   text. The last rule that holds wins.
 - `quickSettings` of the report, beside `variants`: `panel` (default) at the side,
   or `strip` above the sheet.
+
+## On a card and on your own screen
+
+Put the report on the form of the object it is about, in `presentation.form`:
+
+```json
+{ "type": "report", "report": { "kind": "Report", "name": "StockFlow" }, "field": "warehouse", "variant": "main" }
+```
+
+- It is a tab of a saved record, for a person who may `use` the report. The numbers
+  are of this record only: the filter by `field` goes with every request and cannot
+  be taken off. The report forms itself when the tab is first opened.
+- `field` takes a single `Ref` to the object of the form (`form.report-field-target`).
+  `variant` is the one it opens with, by default the first; `title` names the tab.
+
+A screen of your own takes the parts of `simetra/ui`; the standard page and the
+card are made of the same:
+
+```tsx
+const screen = useReportScreen({
+  report: "Report.StockFlow",
+  instance: `warehouse ${id}`,
+  fixed: [{ where: { attribute: FIELD_ID, op: "eq", value: id } }],
+  auto: true,
+})
+return (
+  <ReportFrame screen={screen} quick="strip" part>
+    <ReportBar screen={screen} />
+    <ReportBody>
+      <ReportQuick screen={screen} />
+      <ReportNumbers screen={screen} />
+    </ReportBody>
+  </ReportFrame>
+)
+```
+
+- `instance` keeps the settings and the numbers apart: name the place and the record.
+  `initial` is read once, for a new instance; another `fixed` is another report.
+- `fixed` narrows what is shown; it is not a boundary of rights.
+- Without `part` the frame needs a column of a known height around it.
 
 ## Scope and rights
 

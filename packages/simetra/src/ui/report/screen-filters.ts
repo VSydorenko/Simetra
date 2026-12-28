@@ -234,11 +234,27 @@ export function enteredFilter(
     : filterOf(field, condition, timezone)
 }
 
-/** Whether the filters in force are not those of the variant. */
-export function isChanged(variant: Variant, settings: ReportSettings): boolean {
-  const own = settings.filters ?? []
-  const declared = variant.filters ?? []
-  return (
-    own.length !== declared.length || declared.reduce(without, own).length > 0
+/** Текст без порядку ключів: збережене на пристрої могло його змінити. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_, part: unknown) =>
+    typeof part === "object" && part !== null && !Array.isArray(part)
+      ? Object.fromEntries(
+          Object.entries(part).sort(([a], [b]) => (a < b ? -1 : 1))
+        )
+      : part
   )
+
+/**
+ * Whether the settings are not those of the variant. A period of one's own is not
+ * a change: every variant is formed for any period.
+ */
+export function isChanged(variant: Variant, settings: ReportSettings): boolean {
+  const said = ({ parts, measures, filters = [], order = [] }: ReportBody) =>
+    // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
+    canonical([parts, measures, filters.map(canonical).sort(), order])
+  return said(variant) !== said(settings)
 }
+type ReportBody = Pick<
+  ReportSettings,
+  "parts" | "measures" | "filters" | "order"
+>

@@ -50,9 +50,26 @@ export interface ReportChoice {
   readonly off?: ReportFilters | undefined
 }
 
+/** What a new open report starts with. */
+export interface ReportStart {
+  /** The first variant without it, or when the report has not what it names. */
+  readonly initial?: ReportChoice | undefined
+  /**
+   * The filters of the place the report stands in, such as the record of a card.
+   * Every request carries them beside the chosen ones; the person cannot take
+   * them off. Not a boundary of rights: the server judges those.
+   */
+  readonly fixed?: ReportFilters | undefined
+}
+
 export interface ReportSnapshot extends ReportChoice {
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
+  /**
+   * No forming has ended yet, with numbers or with a refusal: only such a report
+   * may form itself. A cancelled one does not count.
+   */
+  readonly isNew: boolean
   /** Only with `failed`. */
   readonly error: CommandError | undefined
 }
@@ -95,16 +112,16 @@ export interface ReportStoreDeps {
 export interface ReportStore {
   /**
    * The open `instance` of the report: its settings, request and result are its
-   * own. The same report and `instance` give the same handle. `initial` — the
-   * choice a new instance starts with; the first variant without it or when the
-   * report has not what its settings name.
+   * own. The same report, `instance` and `fixed` give the same handle: a name made
+   * up in an address never meets the report of a card. `initial` is only for a new
+   * one.
    */
   report(
     entry: CatalogEntryReport,
     instance: string,
-    initial?: ReportChoice
+    start?: ReportStart
   ): ReportHandle
-  /** The user closed the instance: its request is cancelled and its numbers are gone. */
+  /** The user closed the instance without `fixed`: its request is cancelled and its numbers are gone. */
   close(report: string, instance: string): void
 }
 
@@ -141,7 +158,10 @@ interface Formed {
 export function createReportStore(deps: ReportStoreDeps): ReportStore {
   // За чергою використання: щойно показаний чи сформований — останній.
   const instances = new Map<string, Instance>()
-  const keyOf = (report: string, instance: string) => `${report} ${instance}`
+  // Закріплений відбір — частина тотожності: інакше екземпляр без нього, названий
+  // так само, дав би картці числа всіх записів.
+  const keyOf = (report: string, instance: string, fixed: ReportFilters = []) =>
+    JSON.stringify([report, instance, fixed])
   const used = (key: string) => {
     const instance = instances.get(key)
     if (instance === undefined) return
@@ -157,13 +177,11 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
     }
   }
   return {
-    report(entry, instance, initial) {
-      const key = keyOf(entry.id, instance)
+    report(entry, instance, start = {}) {
+      const key = keyOf(entry.id, instance, start.fixed)
       let found = instances.get(key)
       if (found === undefined) {
-        found = createInstance(entry, fitting(entry, initial), deps, () =>
-          used(key)
-        )
+        found = createInstance(entry, start, deps, () => used(key))
         instances.set(key, found)
       }
       return found.handle
@@ -191,19 +209,29 @@ function fitting(
   return { settings, off }
 }
 
+const withFixed = (
+  settings: ReportSettings,
+  fixed: ReportFilters
+): ReportSettings =>
+  fixed.length === 0
+    ? settings
+    : { ...settings, filters: [...fixed, ...(settings.filters ?? [])] }
+
 function createInstance(
   entry: CatalogEntryReport,
-  initial: ReportChoice,
+  start: ReportStart,
   { core, port, registersOf, timeoutMs }: ReportStoreDeps,
   onUse: () => void
 ): Instance {
   const { rightsLosses } = core
   const registers = registersOf(entry)
   const listeners = new Set<{ readonly hear: () => void }>()
-  let choice = initial
+  const { fixed = [] } = start
+  let choice = fitting(entry, start.initial)
   let formed: Formed | undefined
   let kept: unknown
   let closed = false
+  let isNew = true
   let run: { readonly abort: AbortController; start?: number } | undefined
   let last: "none" | "cleared" | "released" | CommandError = "none"
   let unsubscribe: (() => void) | undefined
@@ -267,6 +295,7 @@ function createInstance(
       // Скасоване чи замінене формування: відповідь нікому.
       if (run !== current) return
       run = undefined
+      isNew = false
       if ("value" in outcome) {
         formed = outcome
         last = "none"
@@ -287,7 +316,9 @@ function createInstance(
       await core.preloadRights()
       if (run !== current) return
       const start = (current.start = core.readEpoch())
-      const value = await port(entry, asked, { signal: current.abort.signal })
+      const value = await port(entry, withFixed(asked, fixed), {
+        signal: current.abort.signal,
+      })
       settle({ value, settings: JSON.stringify(asked), start })
     } catch (error) {
       settle(
@@ -304,7 +335,7 @@ function createInstance(
     getSnapshot: () =>
       (snapshot ??= {
         status: status(),
-        ...choice,
+        ...{ ...choice, isNew },
         result: formed?.value,
         error: status() === "failed" ? (last as CommandError) : undefined,
       }),
