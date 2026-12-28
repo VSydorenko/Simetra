@@ -174,7 +174,11 @@ export default defineObjectModule<Documents.GoodsIssue>({
 A save or a posting is refused with everything the object lacks at once:
 `command.rejected` with `problems`. The platform adds the empty required attributes by
 itself (`fill.required`, and `fill.required-on-post` for `requiredOnPost` of a document to
-post); `fillCheck` adds the rules of the application.
+post); `fillCheck` adds the rules of the application. A `create` answers for every
+attribute. An `update` answers in the header only for what it names or what `beforeWrite`
+empties: a stored empty value does not stop a change of another attribute. A write that is to
+be posted is judged whole for `requiredOnPost`. `description` of a catalog is required too,
+unless the catalog sets `"descriptionRequired": false`.
 
 ```ts
 async fillCheck({ candidate, forPosting }) {
