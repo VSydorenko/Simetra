@@ -60,7 +60,7 @@ type Values = Readonly<Record<string, unknown>>
 
 export interface RecordWindowProps extends Pick<
   DialogProps,
-  "onClose" | "finalFocus"
+  "onClose" | "finalFocus" | "view"
 > {
   /** Logical name of the register, one of the client catalog. */
   register: string
@@ -89,21 +89,21 @@ export interface RecordWindowProps extends Pick<
 const keepOpen = () => {}
 
 /**
- * The form of one record of an independent information register, a panel open
- * while it is rendered: a new record, or a stored one to change and to delete.
+ * The form of one record of an independent information register, a panel (or a
+ * window) open while it is rendered: a new record, or a stored one to change and to delete.
  * `Esc` and «Close» go through the exit guard of the form. The scope of a new
  * record is the selected one. Without the right to write it only shows the
  * record. Needs what `RegisterHost` needs; not exported from `simetra/ui`.
  */
 export function RecordWindow(props: RecordWindowProps): ReactElement {
-  const { register, record, onClose, finalFocus } = props
+  const { register, record, onClose, finalFocus, view = "panel" } = props
   const entry = useCatalogIndex().registerByRef.get(register)!
   const { title } = useTexts()
   return createElement(
     HostWindow,
     {
       label: title(`catalog.${register}`, entry.title, entry.name),
-      view: "panel",
+      view,
       subject: JSON.stringify(record),
       onClose,
       onSaved: keepOpen,

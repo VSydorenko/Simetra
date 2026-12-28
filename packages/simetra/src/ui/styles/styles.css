@@ -1478,6 +1478,19 @@
       max-width: 100%;
     }
 
+    /* Ні назви, ні дії, ні слів для людини: смуга над відбором була б порожньою.
+       Плинний стан чує диктор */
+    .simetra-list__bars
+      > .simetra-list__top:not(:has(button, [data-tone], [data-hint])) {
+      min-height: 0;
+      padding-block: 0;
+
+      > .simetra-list__panel {
+        inset-block-end: auto;
+        clip-path: inset(50%);
+      }
+    }
+
     /* Назви ліворуч немає: «Створити» там стояло б на плинному стані */
     .simetra-list--part .simetra-list__create {
       margin-inline-start: auto;

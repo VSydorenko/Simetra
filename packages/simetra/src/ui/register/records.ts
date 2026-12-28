@@ -25,7 +25,7 @@ import {
   type RegisterRecord,
   type RegisterRecordPlace,
 } from "./open-record"
-import { RecordWindow } from "./record-window"
+import { RecordWindow, type RecordWindowProps } from "./record-window"
 import { standardColumn } from "./register-columns"
 import { shownRows, type RegisterTableProps } from "./register-table"
 
@@ -190,6 +190,14 @@ export function useRecordRow(input: {
   }
 }
 
+/** What the window of a record tells the rows under it. */
+export interface RecordRows extends Pick<
+  RecordWindowProps,
+  "onWritten" | "onDeleted"
+> {
+  finalFocus(this: void): HTMLElement | null
+}
+
 /**
  * Вікно дає фокус без прокрутки, а список тримає на місці той рядок, що був
  * першим: новий над ним лишився б поза екраном.
@@ -228,10 +236,29 @@ export function useRegisterRecords(input: {
   date: string | undefined
   today: string
   root: RefObject<HTMLElement | null>
+  /**
+   * The window stands apart from the rows, and its owner draws it: here it finds
+   * what it tells the rows. Without it the window is drawn beside them.
+   */
+  apart?: RefObject<RecordRows | null> | undefined
 }): RegisterRecords {
   const { name, register, place, view, address, date, today, root } = input
+  const { apart } = input
   const timezone = useTimeZone()
   const row = useRecordRow({ register, view, root, opened: place?.opened })
+  const rows: RecordRows = {
+    onWritten: row.written,
+    onDeleted: row.deleted,
+    finalFocus: row.placeOfFocus,
+  }
+  // Вікно над карткою переживає рядки під ним, тож питає завжди чинні.
+  useLayoutEffect(() => {
+    if (apart === undefined) return
+    apart.current = rows
+    return () => {
+      if (apart.current === rows) apart.current = null
+    }
+  })
   if (place === undefined || register.records === undefined) return NO_RECORDS
   const { opened, onOpen, onClose } = place
   const onAdd = () => {
@@ -261,13 +288,11 @@ export function useRegisterRecords(input: {
     }),
     note: row.note,
     window:
-      opened === undefined
+      opened === undefined || apart !== undefined
         ? null
         : createElement(RecordWindow, {
             ...{ register: name, record: opened, onOpen, onClose },
-            onWritten: row.written,
-            onDeleted: row.deleted,
-            finalFocus: row.placeOfFocus,
+            ...rows,
           }),
     table: {
       onOpenRecord: ({ values }) => {
