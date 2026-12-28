@@ -954,11 +954,19 @@ describe("the menu of a cell", () => {
     ])
   })
 
-  it("a field a filter already holds is not offered again", async () => {
+  it.each([
+    ["the report", (filters: (typeof BY_CLIENT)["filters"]) => ({ filters })],
+    [
+      "the part",
+      (filters: (typeof BY_CLIENT)["filters"]) => ({
+        parts: [{ ...BY_CLIENT.parts[0]!, filters }],
+      }),
+    ],
+  ])("a field a filter of %s holds is not offered again", async (_, over) => {
     const filters = [eq(master)] as (typeof BY_CLIENT)["filters"]
     const o = await withMenu({}, byClient(), {
       ...ENTRY,
-      variants: [{ ...BY_CLIENT, filters }],
+      variants: [{ ...BY_CLIENT, ...over(filters) }],
     })
     fireEvent.click(o.cell("Total"), { detail: 1 })
     await later()
