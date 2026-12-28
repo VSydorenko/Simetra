@@ -446,9 +446,8 @@ describe("reportCellSettings and reportGroupSettings", () => {
       settings: { ...settings(), parts: rows(item) },
     })
     const period = { field: field("period"), step: "month" as const }
-    const { order: _, ...rest } = settings()
     expect(reportGroupSettings(settings(), period)).toEqual({
-      settings: { ...rest, parts: rows(period) },
+      settings: { ...settings(), order: undefined, parts: rows(period) },
     })
     expect(
       reportGroupSettings(settings(), { field: field("count") })
