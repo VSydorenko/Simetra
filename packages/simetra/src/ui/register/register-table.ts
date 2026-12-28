@@ -183,12 +183,14 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
         const title = titleOfRecord(document.object, document.id)
         if (title.state === "denied" || title.state === "unavailable")
           return words("value.hiddenRef")
+        const text =
+          title.state === "named"
+            ? `${singular(entry)} ${title.text}`
+            : singular(entry)
         return {
           isBlank: false,
-          content:
-            title.state === "named"
-              ? `${singular(entry)} ${title.text}`
-              : singular(entry),
+          // Обрізане дає підказка.
+          content: createElement("span", { title: text }, text),
         }
       }
       if (name === period && step !== undefined && typeof value === "string")

@@ -2859,6 +2859,13 @@
     gap: calc(var(--spacing) * 5);
   }
 
+  /* Відступ уже дала секція картки: таблиця стає від краю до краю, як
+     пов'язаний список */
+  .simetra-card__movements > .simetra-list {
+    width: calc(100% + 2 * var(--spacing-page-x));
+    margin-inline: calc(-1 * var(--spacing-page-x));
+  }
+
   .simetra-card__section-note {
     margin: 0;
     color: var(--color-text-secondary);
