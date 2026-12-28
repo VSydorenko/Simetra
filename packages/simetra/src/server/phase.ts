@@ -370,7 +370,9 @@ function schemaRefusal(
   }
   // Сегмент `id` операції — її ключ (читання даних «Дві форми»): за відомого
   // об'єкта шлях називає `keyName`, як і решта помилок цього об'єкта.
-  const indexed = batch && typeof index === "number" && path.length > 1
+  // Зайвий ключ — відмова самої операції: шлях `write` тоді порожній.
+  const indexed =
+    batch && typeof index === "number" && (path.length > 1 || write)
   const segments = operationRefusalPath(
     indexed ? path.slice(1) : path,
     decidingIssue(error)

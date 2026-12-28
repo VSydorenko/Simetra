@@ -226,11 +226,17 @@ function envelopeRefusal(
   let write = false
   const [root, field, at] = path
   if (root === "request" && path.length > 1) {
-    if (field === "operation" && path.length > 2) {
+    // Зайвий ключ — відмова самої операції, і шлях на ній закінчується:
+    // `write` і тоді називає регістр і номер.
+    write =
+      (field === "operation" && isRawWrite(() => request()?.[field])) ||
+      (field === "batch" &&
+        typeof at === "number" &&
+        isRawWrite(() => (request()?.batch as unknown[] | undefined)?.[at]))
+    if (field === "operation" && (path.length > 2 || write)) {
       object = rawObject(
         () => (request()?.[field] as { object?: unknown } | undefined)?.object
       )
-      write = isRawWrite(() => request()?.[field])
       operation = true
       path = path.slice(2)
     } else if (field === "items" && typeof at === "number") {
@@ -248,13 +254,14 @@ function envelopeRefusal(
       } else {
         path = path.slice(3)
       }
-    } else if (field === "batch" && typeof at === "number" && path.length > 3) {
+    } else if (
+      field === "batch" &&
+      typeof at === "number" &&
+      (path.length > 3 || write)
+    ) {
       object = rawObject(
         () =>
           (request()?.batch as { object?: unknown }[] | undefined)?.[at]?.object
-      )
-      write = isRawWrite(
-        () => (request()?.batch as unknown[] | undefined)?.[at]
       )
       operation = true
       opIndex = at

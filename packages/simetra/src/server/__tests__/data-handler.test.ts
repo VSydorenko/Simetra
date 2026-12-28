@@ -2368,6 +2368,12 @@ describe("write of a register through the handler", () => {
       { reason: "expected-required", path: "expected" },
     ],
     ["an unknown mode", { mode: "upsert" }, { path: "mode" }],
+    // `undefined` — поля у відмові немає: винна сама операція.
+    [
+      "a key the operation does not have",
+      { expectedVersion: 1 },
+      { path: undefined, pathKind: undefined },
+    ],
     [
       "too many records",
       { records: many },
@@ -2396,11 +2402,11 @@ describe("write of a register through the handler", () => {
       fate: "not_applied",
       ...error,
     }
-    expect(await errorOf(wireWrite(bad))).toStrictEqual({
+    expect(await errorOf(wireWrite(bad))).toEqual({
       ...told,
       operationIndex: 0,
     })
-    expect(await errorOf([rekey[0]!, wireWrite(bad)])).toStrictEqual({
+    expect(await errorOf([rekey[0]!, wireWrite(bad)])).toEqual({
       ...told,
       operationIndex: 1,
     })

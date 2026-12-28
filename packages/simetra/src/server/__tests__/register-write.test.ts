@@ -472,6 +472,11 @@ describe("operationIndex", () => {
       1,
     ],
     [
+      "the operation has a foreign key",
+      [create, { ...write(), expectedVersion: 1 } as unknown as Operation],
+      1,
+    ],
+    [
       "an object operation has none",
       [write(), { ...create, values: { nope: 1 } }],
       undefined,
@@ -486,7 +491,7 @@ describe("operationIndex", () => {
     expect(error.code).toBe("command.invalid")
     expect(error.operationIndex).toBe(index)
     // Індекс каже поле, а не початок шляху.
-    if (index !== undefined) expect(error.path).not.toMatch(/^\d/)
+    if (index !== undefined) expect(error.path ?? "").not.toMatch(/^\d/)
   })
 })
 

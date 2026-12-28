@@ -181,7 +181,7 @@ on the records, and the refusal carries their count and the query that shows the
   period with `period` at its start, then plan again. Do it with SQL as the owner
   of the database, or with one batch of `write`: `replace` with the whole key and
   empty `records` for each record to remove, then `merge` at the start of the
-  period. Records older than this rule are changed only with SQL.
+  period, with every field to keep. Records older than this rule are changed only with SQL.
   For another time zone, also together with the periodicity, first apply
   `"Second"`, move the records, then apply the zone and the periodicity you need.
 - `plan.register-key-duplicates`: the change takes the period or a dimension out of
