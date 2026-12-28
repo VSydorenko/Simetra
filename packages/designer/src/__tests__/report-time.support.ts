@@ -432,7 +432,9 @@ export interface ExpectedRow {
  * Рядки звіту з рухів `movements`, які читач бачить і які пройшли відбір:
  * дерево, розкладене пласко, де брати за періодом і документом стоять у часі, а
  * решта — за текстом ключа. Залишок рядка — сума всього, що стоїть не пізніше
- * за нього серед рухів тих самих нечасових значень.
+ * за нього серед рухів тих самих нечасових значень. Рядок є, коли в ньому не
+ * нуль хоч одна міра будь-якого ресурсу або під ним є рядок; у рядку, глибшому
+ * за сітку, судяться лише рухи.
  */
 export function expectedRows(
   movements: readonly Movement[],
@@ -448,16 +450,10 @@ export function expectedRows(
       (to === null || dayOf(m.at) <= to)
   )
   const timed = ({ field }: Group) => field === "period" || field === "recorder"
-  const rows = new Map<string, ExpectedRow & { place: string }>()
-
-  // Залишок на початок, що звівся до нуля за кожним ключем регістра, рядка не
-  // дає.
-  const registerKey = (m: Movement) =>
-    JSON.stringify([m.org, m.region, m.good, m.batch])
-  const opened = before.filter((m) => {
-    const same = before.filter((o) => registerKey(o) === registerKey(m))
-    return total(same, net) !== 0 || total(same, netUnits) !== 0
-  })
+  const rows = new Map<string, ExpectedRow & { place: string; live: boolean }>()
+  // Періоди без рухів, де залишок не нуль, — для груп до документа.
+  const at = groups.findIndex(({ field }) => field === "recorder")
+  const grid = at === -1 ? groups : groups.slice(0, at)
 
   for (let length = 0; length <= groups.length; length++) {
     const level = groups.slice(0, length)
@@ -514,7 +510,18 @@ export function expectedRows(
       if (partial) for (const name of BALANCES) cells[name] = "?notApplicable"
       const id = JSON.stringify(key)
       if (rows.has(id)) throw new Error(`the oracle repeats ${id}`)
-      rows.set(id, { key, cells, place })
+      const live =
+        [receipts, expenses].some((of) =>
+          [(m: Movement) => m.cents, (m: Movement) => m.units].some(
+            (value) => total(of, value) !== 0
+          )
+        ) ||
+        (balance &&
+          (!level.some(timed) || length <= grid.length) &&
+          [net, netUnits].some(
+            (value) => total([...earlier, ...own], value) !== 0
+          ))
+      rows.set(id, { key, cells, place, live })
     }
 
     const values = (m: Movement) =>
@@ -522,7 +529,7 @@ export function expectedRows(
     const keyOf = (m: Movement) => level.map((g) => valueOf(g, m))
 
     // Рядки з рухами; рівень без часу має ще й ті, де лише залишок.
-    const shown = [...inside, ...(balance && !level.some(timed) ? opened : [])]
+    const shown = [...inside, ...(balance && !level.some(timed) ? before : [])]
     const seen = new Set<string>()
     if (length === 0) {
       add([], inside, before, "")
@@ -546,9 +553,6 @@ export function expectedRows(
     }
     if (!balance) continue
 
-    // Періоди без рухів, де залишок не нуль, — для груп до документа.
-    const at = groups.findIndex(({ field }) => field === "recorder")
-    const grid = at === -1 ? groups : groups.slice(0, at)
     const steps = grid.flatMap(({ step }) => step ?? [])
     const step = (["day", "month", "quarter", "year"] as const).find((s) =>
       steps.includes(s)
@@ -598,6 +602,16 @@ export function expectedRows(
       }
     }
   }
+
+  for (const [id, { key, live }] of [...rows])
+    if (
+      key.length > 0 &&
+      !live &&
+      ![...rows.values()].some(
+        (row) => row.live && key.every((part, i) => part === row.key[i])
+      )
+    )
+      rows.delete(id)
 
   const out: ExpectedRow[] = []
   const visit = (row: ExpectedRow) => {

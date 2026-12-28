@@ -835,7 +835,7 @@ describe("periods without movements", () => {
     expect(open.map(([key]) => key)).toEqual(["", ...months(2, 3, 4, 5, 6)])
   })
 
-  it("a row stands while any asked resource has a balance", async () => {
+  it("a row stands while any resource has a balance, shown or not", async () => {
     const { session, movement } = await tenant()
     await seedMovements(env.owner, [
       movement({ at: "2025-01-10T10:00:00.000Z", cents: 500, units: 3 }),
@@ -852,11 +852,9 @@ describe("periods without movements", () => {
     }
     const keys = async (measures: readonly MeasureName[]) =>
       (await table(session, { ...at, measures })).map(([key]) => key)
-    expect(await keys(["closing"])).toEqual(["", ...months(1, 2)])
-    expect(await keys(["closing", "unitsClosing"])).toEqual([
-      "",
-      ...months(1, 2, 3, 4),
-    ])
+    // Перелік рядків не залежить від того, які показники показано.
+    for (const measures of [["closing"], ["closing", "unitsClosing"]] as const)
+      expect(await keys(measures)).toEqual(["", ...months(1, 2, 3, 4)])
   })
 })
 

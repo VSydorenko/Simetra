@@ -16,7 +16,7 @@ import {
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
-import type { ReadStatement } from "../read"
+import { prepareRegisterLevels, type ReadStatement } from "../read"
 import { prepareReport } from "../report"
 import { reportResult } from "../report-result"
 import type { CommandRuntimeOptions } from "../runtime"
@@ -87,6 +87,13 @@ const row = (
   ),
 })
 
+/** Той самий звіт, де кожен агрегат — оборот. */
+const turnovers = () => {
+  const of = structuredClone(catalog)
+  for (const m of reportOf(of).measures) if ("value" in m) m.value = "receipt"
+  return of
+}
+
 describe("reportNumbers", () => {
   const numbers = async (
     rows: Record<string, unknown>[],
@@ -127,38 +134,72 @@ describe("reportNumbers", () => {
     const [opening, closing, growth] = ["opening", "closing", "growth"].map(
       measure
     )
-    const call = `"public"."stock_balance_and_turnovers"(p_from => $1::timestamptz, p_to => $2::timestamptz)`
     expect(sent).toHaveLength(1)
     const { text, params } = sent[0]!
     const cut = text.indexOf(" FROM (")
     const [outer, inner] = [text.slice(0, cut), text.slice(cut)]
+    // Залишок на початок — від кінця: наростання мінус власний оборот рядка.
+    const start = "(g.c0 - (g.s0 - g.s1))"
     expect(outer).toBe(
       `SELECT g.key, g.n, g.level, jsonb_build_object(` +
-        `'${opening}', (pg_catalog.round(g.s0::numeric, 3))::text, ` +
-        `'${closing}', (pg_catalog.round(g.s1::numeric, 3))::text, ` +
+        `'${opening}', (pg_catalog.round(${start}::numeric, 3))::text, ` +
+        `'${closing}', (pg_catalog.round(g.c0::numeric, 3))::text, ` +
         // (closing - opening) / -opening * 100, масштаб 2 і запас частки 20.
-        `'${growth}', (pg_catalog.round((((g.s1::numeric - g.s0::numeric) * $5::numeric) + pg_catalog.round(0::pg_catalog.numeric, 22)) / NULLIF((- g.s0::numeric), 0::pg_catalog.numeric), 2))::text` +
+        `'${growth}', (pg_catalog.round((((g.c0::numeric - ${start}::numeric) * $14::numeric) + pg_catalog.round(0::pg_catalog.numeric, 22)) / NULLIF((- ${start}::numeric), 0::pg_catalog.numeric), 2))::text` +
         `)::text AS sum`
     )
+    // Два читання двійників під тим самим звуженням і одне згортання.
+    const calls = [
+      `"public"."stock_turnovers_by_period_rows"(p_from => $1::timestamptz, p_to => $2::timestamptz, p_periodicity => $3::text)`,
+      `"public"."stock_balance_rows"(p_at => CASE WHEN $6::timestamptz > $5::timestamptz THEN $6::timestamptz - '1 microsecond'::pg_catalog.interval ELSE $5::timestamptz END, p_recorder_type => $7::text, p_recorder_id => $8::uuid, p_inclusive => $9::boolean)`,
+    ]
+    for (const [i, call] of calls.entries())
+      expect(inner).toContain(
+        `${call} s) t WHERE t."org_id" = ANY ($${[4, 10][i]}::uuid[])`
+      )
+    expect(inner.match(/"public"\./g)).toHaveLength(calls.length)
+    expect(inner).toContain(") t GROUP BY t.k0)")
+    // Сума — у типі міри.
     expect(inner).toContain(
-      `count(*) AS n, coalesce(pg_catalog.sum(t."qty_opening"), 0) AS s0, coalesce(pg_catalog.sum(t."qty_closing"), 0) AS s1, GROUPING(t."item_id")::text AS level FROM `
+      `pg_catalog.sum(t.v0)::numeric AS v0, pg_catalog.sum(t.v1)::numeric AS v1, pg_catalog.sum(t.b0)::numeric AS b0 FROM (`
     )
-    expect(inner).toContain(call)
     expect(inner).toMatch(
-      / WHERE t\."org_id" = ANY \(\$3::uuid\[\]\) GROUP BY GROUPING SETS \(\(t\."item_id"\), \(\)\) LIMIT \$4\) g$/
+      / GROUP BY GROUPING SETS \(\(t\."item_id"\), \(\)\) WINDOW .* WHERE g\.shown LIMIT \$13$/
     )
-    expect(params).toEqual([MOMENTS.from, null, `{${ORG}}`, "10001", "100"])
+    expect(params).toEqual([
+      MOMENTS.from,
+      null,
+      "month",
+      `{${ORG}}`,
+      null,
+      MOMENTS.from,
+      null,
+      null,
+      null,
+      `{${ORG}}`,
+      "10001",
+      "10001",
+      "10001",
+      "100",
+    ])
   })
 
-  it("a report without groups sums its measures on one level", async () => {
-    const { sent } = await numbers([], {
-      parts: [{ rows: [{ groups: [] }] }],
-      measures: [measure("opening")],
-    })
-    expect(sent[0]!.text.match(/sum\(t\.[^)]*\)/g)).toEqual([
-      'sum(t."qty_opening")',
-    ])
-    expect(sent[0]!.text).not.toContain("level")
+  it("a report without a balance reads the turnovers alone; a report without groups has one level", async () => {
+    const { sent } = await numbers(
+      [],
+      {
+        parts: [{ rows: [{ groups: [] }] }],
+        measures: [measure("opening")],
+      },
+      turnovers()
+    )
+    const { text } = sent[0]!
+    expect(text).toContain("stock_turnovers_by_period_rows")
+    expect(text).not.toContain("stock_balance")
+    expect(text).not.toContain("level")
+    expect(
+      (await numbers([], { parts: [{ rows: [{ groups: [] }] }] })).sent[0]!.text
+    ).not.toContain("level")
   })
 
   // Розшифровка кладе поле клітинки у відбір, і число мусить лишитись.
@@ -319,6 +360,31 @@ describe("reportNumbers", () => {
       presentation: null,
     })
   })
+})
+
+// Рядок двійника — доданок: умова над мірою відсіяла б частину суми.
+it("a filter over ungrouped rows is only by the key of the table", () => {
+  const planOf = (attribute: string, column: string) => () =>
+    prepareRegisterLevels(catalog, {
+      register: { kind: "AccumulationRegister", name: "Stock" },
+      source: {
+        virtualTable: "turnoversByPeriod",
+        from: null,
+        to: null,
+        periodicity: "month",
+      },
+      where: { attribute, op: "isNull" },
+      narrow: { column, ids: [ORG] },
+      groupBy: [{ attribute: "item" }],
+      sum: ["qtyReceipt"],
+      levels: [["item"]],
+      max: 1,
+      fold: { measures: ["qtyReceipt", "qtyExpense"] },
+    })
+  for (const attribute of ["item", "recorder", "period"])
+    expect(planOf(attribute, "org_id")()).toHaveProperty("plan")
+  expect(planOf("qtyReceipt", "org_id")).toThrow("off the key")
+  expect(planOf("item", "qty_receipt")).toThrow("off the key")
 })
 
 describe("runtime.report", () => {

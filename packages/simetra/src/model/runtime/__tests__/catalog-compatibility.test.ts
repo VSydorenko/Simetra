@@ -1089,6 +1089,14 @@ const report: RuntimeReport = {
       name: "stock",
       register: REGISTER_ID,
       virtualTable: "balanceAndTurnovers",
+      resources: [
+        {
+          resource: OTHER_ID,
+          balance: "qty",
+          receipt: "qty_receipt",
+          expense: "qty_expense",
+        },
+      ],
     },
   ],
   fields: [],

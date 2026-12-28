@@ -53,6 +53,47 @@ function known<T>(value: T | undefined): T {
   return value
 }
 
+type ContractTable = RegisterContract["virtualTables"][number]
+
+/** Колонка міри ресурсу — за джерелом колонки в контракті, а не за іменем. */
+const measureColumn = (
+  table: ContractTable | undefined,
+  resource: string,
+  measure: string
+): string =>
+  known(
+    known(table).columns.find(
+      (c) => c.source?.resourceId === resource && c.source.measure === measure
+    )
+  ).name
+
+/** Колонки кожного ресурсу регістра: правило нуля звіту судить усі. */
+function resourcesOf(
+  register: RuntimeRegister,
+  contract: RegisterContract
+): RuntimeReport["sources"][number]["resources"] {
+  const tableBy = (kind: ContractTable["kind"]) =>
+    contract.virtualTables.find((t) => t.kind === kind)
+  const byPeriod = tableBy("turnoversByPeriod")
+  const balance = tableBy("balance")
+  return register.fields
+    .filter(({ role }) => role === "resource")
+    .map((field) => {
+      const resource = known(field.id)
+      const turnover = (measure: string) =>
+        measureColumn(byPeriod, resource, measure)
+      return balance === undefined
+        ? { resource, turnover: turnover("turnover") }
+        : {
+            resource,
+            // Таблиця `balance` має одну міру ресурсу — залишок на момент.
+            balance: measureColumn(balance, resource, "closing"),
+            receipt: turnover("receipt"),
+            expense: turnover("expense"),
+          }
+    })
+}
+
 type Condition = NonNullable<ReportVariant["filters"]>[number]["where"]
 type ResolvedCondition = NonNullable<
   RuntimeReport["variants"][number]["filters"]
@@ -359,20 +400,6 @@ function reportOf(
     }
     const source = sourceOf(target([...at, "source"], "report.measureSource"))
     const resource = target([...at, "resource"], "report.resource")
-    const columnOf = (
-      table: ReturnType<typeof reportTableOf>,
-      value: string
-    ): string =>
-      known(
-        known(table).columns.find(
-          (c) => c.source?.resourceId === resource && c.source.measure === value
-        )
-      ).name
-    const table = reportTableOf(source.contract)
-    const tableBy = (kind: "balance" | "turnoversByPeriod") =>
-      source.contract.virtualTables.find((t) => t.kind === kind)
-    const byPeriod = tableBy("turnoversByPeriod")
-    const column = columnOf(table, measure.value)
     return {
       ...header,
       source: source.id,
@@ -384,17 +411,11 @@ function reportOf(
           target([...at, "onlyBy", n], "report.onlyBy")
         )
       ),
-      column,
-      time:
-        measure.value === "opening" || measure.value === "closing"
-          ? {
-              opening: columnOf(table, "opening"),
-              // Таблиця `balance` має одну міру ресурсу — залишок на момент.
-              balance: columnOf(tableBy("balance"), "closing"),
-              receipt: columnOf(byPeriod, "receipt"),
-              expense: columnOf(byPeriod, "expense"),
-            }
-          : { turnover: columnOf(byPeriod, measure.value) },
+      column: measureColumn(
+        reportTableOf(source.contract),
+        resource,
+        measure.value
+      ),
     }
   }
 
@@ -413,6 +434,7 @@ function reportOf(
       virtualTable: s.table.kind,
       ...present("scopeColumn", s.scopeColumn),
       ...(s.publicRead ? { publicRead: true as const } : {}),
+      resources: resourcesOf(s.register, s.contract),
     })),
     fields,
     measures: report.measures.map(measureOf),

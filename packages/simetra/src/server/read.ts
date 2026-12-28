@@ -11,6 +11,7 @@ import {
   attributeGroupable,
   attributeSummable,
   columnsOf,
+  conditionLeaves,
   isPlainObject,
   jsonbBuildObject,
   rowWithoutSearch,
@@ -57,11 +58,12 @@ import {
 } from "./decode"
 import { isRegister, withObject, type ReadTarget } from "./errors"
 import {
-  balanceRows,
+  levelRows,
   documentOrder,
-  isPresentKey,
   periodStart,
-  type LevelsBalance,
+  type LevelRows,
+  type LevelsClosing,
+  type LevelsFold,
   type LevelsRecorder,
 } from "./read-balance"
 import {
@@ -583,7 +585,7 @@ export const groupName = ({ attribute, step }: GroupBy): string =>
  * Values computed over the sums of one row: a SQL expression and the attribute
  * that names it in the answer and gives the type of its text. `sumOf` gives the
  * aggregate of an attribute in `sum`, zero without rows; with `balance` it gives
- * the balance of the resource whose `opening` column it names. `bind` takes a
+ * the balance of the resource that `balance` of a {@link LevelsResource} names. `bind` takes a
  * value as a parameter.
  */
 export type GroupValues = (
@@ -606,8 +608,11 @@ export interface GroupLevels {
    * `place` in time.
    */
   recorder?: LevelsRecorder
-  /** Balances that run over time; only with `values`. */
-  balance?: LevelsBalance
+  /**
+   * Folds the rows of the source once, before the levels; its balances run over
+   * time and need `values`.
+   */
+  fold?: LevelsFold
 }
 
 /** Ключ плану: реквізит відповіді, його колонки у `FROM` і пари рядка. */
@@ -703,8 +708,9 @@ function groupLevels(
  *
  * Час (`recorder`, `balance`) додає одне вікно над тими самими рівнями: у ньому
  * наростає залишок і за ним стоять документи, тож число й порядок не
- * розходяться. Рядки залишку, що лише додаються в суму (`balanceRows`),
- * відпадають після вікна, і межа рахує те, що лишилось.
+ * розходяться. Рядок згорнутого джерела (`levelRows`) каже, до якого рівня він
+ * доводить групу; рівень глибше, де лише такі рядки, відпадає після вікна, і
+ * межа рахує те, що лишилось.
  */
 function groupsPlan(
   query: { groupBy: readonly GroupBy[]; sum?: readonly string[] | undefined },
@@ -712,7 +718,14 @@ function groupsPlan(
   where: string,
   columns: ReadonlyMap<string, FilterColumn>,
   { params, bind }: ReturnType<typeof binder>,
-  { levels: names, max, values, recorder, balance }: GroupLevels = {
+  {
+    levels: names,
+    max,
+    values,
+    recorder,
+    fold,
+    rows,
+  }: GroupLevels & { rows?: LevelRows["balance"] } = {
     levels: [query.groupBy.map(groupName)],
     max: READ_GROUPS_MAX,
   }
@@ -793,6 +806,7 @@ function groupsPlan(
   const limit = ` LIMIT ${bind(String(max + 1))}`
   const document = planned.find(({ time }) => time === "recorder")
   const place = document === undefined ? "" : ", row_number() OVER w AS place"
+  const balance = fold?.balance
   let running = ""
   let window = ""
   let shown = ""
@@ -828,18 +842,28 @@ function groupsPlan(
     return { index, column: `t.${ident(sums[index]!.column)}` }
   }
   let count = "count(*)"
-  if (balance !== undefined) {
+  // Залишок наростає лише для ресурсів, чиї обороти запит сумує: решту судило
+  // саме згортання.
+  const summed = (name: string) => sums.some((sum) => sum.name === name)
+  const resources = (balance?.resources ?? []).filter(
+    ({ receipt, expense }) => summed(receipt) && summed(expense)
+  )
+  if (balance !== undefined && rows !== undefined) {
     if (values === undefined) throw new Error("a balance has no values")
-    running = balance.resources
-      .map(({ opening, receipt, expense }, i) => {
+    running = resources
+      .map(({ balance: name, receipt, expense }, i) => {
+        const opening = `t.${ident(rows.openings.get(name)!)}`
         const turnover = `${sumColumn(receipt).column} - ${sumColumn(expense).column}`
-        return `, coalesce(pg_catalog.sum(pg_catalog.sum(t.${ident(opening)} + ${turnover})) OVER w, 0) AS c${i}`
+        return `, coalesce(pg_catalog.sum(pg_catalog.sum(${opening} + ${turnover})) OVER w, 0) AS c${i}`
       })
       .join("")
-    const present = planned
-      .filter(({ time }) => time !== undefined)
-      .map(({ columns: [column] }) => isPresentKey(column!))
-    shown = present.length === 0 ? "" : `, ${present.join(" AND ")} AS shown`
+    // Число груп рівня рядка; порожня вибірка підсумку не ховає.
+    const depth = [
+      planned.length,
+      ...planned.map((k) => `GROUPING(${k.columns[0]})`),
+    ].join(" - ")
+    if (planned.length > 0)
+      shown = `, coalesce(pg_catalog.max(t.${ident(rows.reach)}), 0) >= ${depth} AS shown`
     // Момент мають лише рухи самого документа: нуль у підсумку каже, що їх
     // у відрізку немає.
     if (balance.document !== undefined)
@@ -856,8 +880,7 @@ function groupsPlan(
   const sumOf = (name: string) => `g.s${sumColumn(name).index}`
   const computed = values((name, value) => {
     if (value === undefined) return sumOf(name)
-    const resources = balance?.resources ?? []
-    const index = resources.findIndex(({ opening }) => opening === name)
+    const index = resources.findIndex(({ balance: own }) => own === name)
     if (index === -1) throw new Error("a value reads an unknown balance")
     const { receipt, expense } = resources[index]!
     return value === "closing"
@@ -1191,7 +1214,7 @@ function sourceArguments(
   catalog: RuntimeCatalog,
   register: RuntimeRegister,
   table: VirtualTable,
-  source: VirtualSource,
+  source: VirtualSource | LevelsClosing,
   bind: (value: string | null, cast: string) => string
 ): string[] | { error: CommandError } {
   // Межі моменту — лише в формі своєї віртуальної таблиці; схема їх перевірила.
@@ -1199,7 +1222,22 @@ function sourceArguments(
   const args: string[] = []
   for (const parameter of table.parameters) {
     switch (parameter) {
-      case "at":
+      case "at": {
+        const at = bind(moments.at ?? null, MOMENT_CAST)
+        // Початок має лише кінець відрізка звіту: коли він пізніший за кінець,
+        // залишок — перед ним. Вираз, а не `greatest`: порожній `to` лишається
+        // порожнім.
+        const from = moments.from ?? null
+        const start = from === null ? "" : bind(from, MOMENT_CAST)
+        args.push(
+          `p_at => ${
+            from === null
+              ? at
+              : `CASE WHEN ${start} > ${at} THEN ${start} - '1 microsecond'::pg_catalog.interval ELSE ${at} END`
+          }`
+        )
+        break
+      }
       case "from":
       case "to":
         args.push(
@@ -1284,7 +1322,9 @@ interface RegisterSelection {
 /**
  * Вибірка джерела регістра, спільна для кожної форми його читання: `FROM`
  * основної таблиці чи функції віртуальної таблиці з аргументами лише
- * зв'язаними параметрами й фільтр над колонками джерела.
+ * зв'язаними параметрами й фільтр над колонками джерела. `rows` — двійник
+ * функції без згортання: його рядок — доданок, тож умова може стояти лише над
+ * ключем таблиці.
  */
 function registerSelection(
   catalog: RuntimeCatalog,
@@ -1293,7 +1333,12 @@ function registerSelection(
     source,
     where: filter,
     narrow,
-  }: Pick<RegisterReadQuery, "source" | "where"> & { narrow?: SourceNarrowing },
+    rows = false,
+  }: Pick<RegisterReadQuery, "where"> & {
+    source: RegisterReadQuery["source"] | LevelsClosing
+    narrow?: SourceNarrowing
+    rows?: boolean
+  },
   bind: ReturnType<typeof binder>["bind"]
 ): RegisterSelection | { error: CommandError } {
   const table = registerSource(register, source)
@@ -1308,10 +1353,13 @@ function registerSelection(
   if ("function" in table) {
     // Функцію має лише запис віртуальної таблиці, а його називає тільки
     // об'єктна форма `source`; TypeScript цього зв'язку не бачить.
-    const virtual = source as VirtualSource
+    const virtual = source as VirtualSource | LevelsClosing
     const args = sourceArguments(catalog, register, table, virtual, bind)
     if ("error" in args) return args
-    const { schema, name } = table.function
+    const called = rows ? table.rows : table.function
+    if (called === undefined)
+      throw new Error(`the virtual table ${table.kind} has no ungrouped rows`)
+    const { schema, name } = called
     const call = `${ident(schema)}.${ident(name)}(${args.join(", ")})`
     from = `${virtualTableSource(call, resultColumns(table.columns))} t`
   } else {
@@ -1324,6 +1372,17 @@ function registerSelection(
     const rendered = renderFilter(filter, filterColumns, bind, "where")
     if ("error" in rendered) return rendered
     conditions.push(rendered.sql)
+  }
+  if (rows) {
+    // Міра доданка — ще не число групи: умова над нею відсіяла б частину суми.
+    const judged = [
+      ...(filter === undefined ? [] : conditionLeaves(filter, "where")).flatMap(
+        ({ leaf }) => columnsOf(filterColumns.get(leaf.attribute)!.attribute!)
+      ),
+      ...(narrow === undefined ? [] : [narrow.column]),
+    ]
+    if (!judged.every((column) => key.includes(column)))
+      throw new Error("a filter over ungrouped rows names a column off the key")
   }
   if (narrow !== undefined) {
     // Готовий масив, а не підзапит: `IN (SELECT …)` дає ті самі рядки, але в
@@ -1897,10 +1956,11 @@ export type RegisterLevelsQuery = Omit<
  * The groups plan of a register source with several levels in one statement:
  * the same selection and the same rules of `groupBy` and `sum` as a read, run
  * by {@link executeLevels}. Only the server calls it: a request has neither
- * levels nor `narrow`. With `balance` the opening balances are a second read of
- * the same register, under the same `where` and `narrow`.
- * Throws on a level outside `groupBy`, a repeated level and a `groupBy`
- * attribute no level has.
+ * levels nor `narrow`. With `fold` the rows are those of the ungrouped twin of
+ * the virtual table, and its balances are a second read of the same register,
+ * under the same `where` and `narrow`.
+ * Throws on a level outside `groupBy`, a repeated level, a `groupBy` attribute
+ * no level has and a filter over ungrouped rows by a column off the key.
  */
 export function prepareRegisterLevels(
   catalog: RuntimeCatalog,
@@ -1910,32 +1970,35 @@ export function prepareRegisterLevels(
   if (register === undefined) return invalid("register", "structural")
   const binding = binder()
   const plan = ((): GroupsPlan | { error: CommandError } => {
-    const selection = registerSelection(catalog, register, query, binding.bind)
+    const { fold } = query
+    const select = (
+      source: Parameters<typeof registerSelection>[2]["source"]
+    ) =>
+      registerSelection(
+        catalog,
+        register,
+        { ...query, source, rows: fold !== undefined },
+        binding.bind
+      )
+    const selection = select(query.source)
     if ("error" in selection) return selection
-    const { filterColumns } = selection
-    const { balance } = query
-    if (balance === undefined) {
-      const { from, where } = selection
+    const { from, where, filterColumns } = selection
+    if (fold === undefined)
       return groupsPlan(query, from, where, filterColumns, binding, query)
-    }
-    const opening =
-      balance.source === undefined
-        ? undefined
-        : registerSelection(
-            catalog,
-            register,
-            { ...query, source: balance.source },
-            binding.bind
-          )
-    if (opening !== undefined && "error" in opening) return opening
-    const rows = balanceRows(
-      { ...query, balance },
+    const closing =
+      fold.balance === undefined ? undefined : select(fold.balance.source)
+    if (closing !== undefined && "error" in closing) return closing
+    const rows = levelRows(
+      { ...query, fold },
       filterColumns,
       selection,
-      opening,
+      closing,
       binding.bind
     )
-    return groupsPlan(query, rows, "", filterColumns, binding, query)
+    return groupsPlan(query, rows.from, "", filterColumns, binding, {
+      ...query,
+      rows: rows.balance,
+    })
   })()
   return "error" in plan
     ? { error: withObject(plan.error, register) }

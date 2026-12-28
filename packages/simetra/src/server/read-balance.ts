@@ -2,7 +2,6 @@ import {
   PAIR_LABEL_COLLATION,
   columnsOf,
   finestPeriodStep,
-  type RegisterReadQuery,
   type ReportPeriodStep,
   type RuntimeAttribute,
 } from "simetra/model"
@@ -10,11 +9,11 @@ import { ident, literal, type GroupBy } from "./read"
 import type { FilterColumn } from "./read-filter"
 
 /**
- * Залишок у часі для плану груп (спека звітів §5.4): рядки, з яких план
- * складає рівні й наростання. Окремої суми рівнів тут немає, лише `FROM`:
- * обороти за періодом, залишок на початок і нульові рядки періодів без рухів.
- * Рядок початку й рядок без рухів не мають періоду чи документа: план додає їх
- * у суму, а у відповідь не пускає.
+ * Рядки звіту для плану груп (спека звітів §5.4): одне згортання за
+ * найдрібнішими групами, з якого план складає рівні й наростання. Окремої суми
+ * рівнів тут немає, лише `FROM`: обороти, залишок на початок і нульові рядки
+ * періодів без рухів. Залишок рахується від кінця відрізка: так місяці відрізка
+ * читаються один раз.
  */
 
 /** The document of a source by document. */
@@ -27,14 +26,21 @@ export interface LevelsRecorder {
 
 /** One resource whose balance runs over time. */
 export interface LevelsResource {
-  /**
-   * Column of the opening balance in `source` of {@link LevelsBalance}; the rows
-   * of `balanceRows` carry it under the same name.
-   */
-  opening: string
-  /** Attributes of the turnovers, both in `sum`. */
+  /** Column of the resource in `source` of {@link LevelsBalance}. */
+  balance: string
+  /** Attributes of the turnovers, both in `measures`. */
   receipt: string
   expense: string
+}
+
+/**
+ * The read of the balance at the end of a period: the moment `at`, or the last
+ * microsecond before `from` when the period is empty because `from` is later.
+ */
+export interface LevelsClosing {
+  virtualTable: "balance"
+  at: string | null
+  from: string | null
 }
 
 /**
@@ -42,12 +48,14 @@ export interface LevelsResource {
  * a level has the balance after everything that stands before it in time.
  */
 export interface LevelsBalance {
+  /** Every resource of the register, also one the query does not sum. */
   resources: readonly LevelsResource[]
   /**
-   * Where the balances at the start of the period are read, under the filter
-   * and the narrowing of the query; absent — the period has no start.
+   * Where the balances at the end of the period are read, under the filter and
+   * the narrowing of the query. The opening balance is this one minus the
+   * turnovers of the period.
    */
-  source?: Exclude<RegisterReadQuery["source"], string>
+  source: LevelsClosing
   /** Dates of the period, both included; `null` — an open bound. */
   dates: { from: string | null; to: string | null }
   /**
@@ -56,6 +64,35 @@ export interface LevelsBalance {
    * must not name the document. Needs `recorder`.
    */
   document?: { label: string; id: string }
+}
+
+/**
+ * The rows of the source folded once by the finest groups of the query, before
+ * the levels. The source must have ungrouped rows (`rows` of its catalog
+ * entry), and the levels must be prefixes of `groupBy`.
+ */
+export interface LevelsFold {
+  /**
+   * Every turnover attribute of the source: a row where all of them are zero
+   * is no movement and gives no row, whatever the query sums.
+   */
+  measures: readonly string[]
+  balance?: LevelsBalance
+}
+
+/** The folded rows as the `FROM` of a groups plan, with the alias `t`. */
+export interface LevelRows {
+  from: string
+  /** The names of the columns only a source with balances has. */
+  balance?: {
+    /** Column of the opening balance by `balance` of its resource. */
+    openings: ReadonlyMap<string, string>
+    /**
+     * Column of the number of groups the row reaches: it shows a row of every
+     * level up to it, while its numbers go into the sums of all levels.
+     */
+    reach: string
+  }
 }
 
 /** `FROM` і `WHERE` одного читання, з аліасом `t`. */
@@ -88,13 +125,6 @@ const startMoment = (date: string, step: ReportPeriodStep) =>
 export const periodStart = (date: string, step: ReportPeriodStep): string =>
   `${startMoment(date, step)}::pg_catalog.date`
 
-/**
- * Whether a key of time stands in the answer: a collapsed key does not count,
- * and an empty one is a row that only adds to the totals.
- */
-export const isPresentKey = (key: string): string =>
-  `(GROUPING(${key}) = 1 OR ${key} IS NOT NULL)`
-
 const byLabel = (label: string) =>
   `${label} COLLATE pg_catalog.${ident(PAIR_LABEL_COLLATION.name)}`
 
@@ -120,70 +150,95 @@ export const documentOrder = (
     `t.${ident(column)}`
   ).map((member) => `${member} NULLS FIRST`)
 
+/** Перше вільне ім'я: фізичні імена колонок дає застосунок. */
+function freeName(name: string, taken: ReadonlySet<string>): string {
+  let free = name
+  while (taken.has(free)) free = `_${free}`
+  return free
+}
+
 /**
  * Колонка рядка. Усередині запиту вона зветься за місцем (`as`): ім'я виміру
  * дає застосунок, і поруч зі службовою колонкою воно могло б збігтися з нею.
- * Своє ім'я (`name`) вона дістає лише в зовнішньому переліку; там унікальність
- * тримає перевірка імен регістра (`register.measure-name-clash`).
+ * Своє ім'я (`name`) вона дістає лише в зовнішньому переліку.
  */
 type Column = { name: string; as: string } & (
-  | { role: "dimension" | "period" | "document" | "moment" | "sum" }
-  | { role: "opening"; resource: LevelsResource }
+  | { role: "dimension" | "period" | "document" | "moment" }
+  | { role: "measure"; of: string }
 )
-const isAmount = ({ role }: Column) => role === "sum" || role === "opening"
 
 /**
- * The rows a groups plan with `balance` is formed over, as its `FROM`. They
- * have the columns of the source that the plan names, with the `opening` column
- * of every resource. `turnovers` and `opening` are the two reads, each with its
- * own filter and narrowing.
+ * Скільки груп від початку мають рядок у періоді без рухів, де залишок не нуль;
+ * нуль — таких рядків немає. Під документом їх не буває.
  */
-export function balanceRows(
+function gridLength(
+  groupBy: readonly GroupBy[],
+  recorder: LevelsRecorder | undefined
+): number {
+  const documentAt = groupBy.findIndex(
+    ({ attribute }) => attribute === recorder?.attribute
+  )
+  const length = documentAt === -1 ? groupBy.length : documentAt
+  return finestPeriodStep(groupBy.slice(0, length)) === undefined ? 0 : length
+}
+
+/**
+ * The rows a groups plan with `fold` is formed over, as its `FROM`. They have
+ * the columns of the source that the plan names; with a balance also those of
+ * {@link LevelRows.balance}. `turnovers` and `closing` are the two reads, each
+ * with its own filter and narrowing.
+ */
+export function levelRows(
   {
     groupBy,
-    sum = [],
     max,
     recorder,
-    balance: { resources, dates, document },
+    fold: { measures, balance },
   }: {
     groupBy: readonly GroupBy[]
-    sum?: readonly string[] | undefined
     max: number
     recorder?: LevelsRecorder
-    balance: LevelsBalance
+    fold: LevelsFold
   },
   attributes: ReadonlyMap<string, FilterColumn>,
   turnovers: Selection,
-  opening: Selection | undefined,
+  closing: Selection | undefined,
   bind: Bind
-): string {
+): LevelRows {
   const attributeOf = (name: string): RuntimeAttribute => {
     const attribute = attributes.get(name)?.attribute
     // Запит уже звірено з каталогом; далі ті самі імена судить план груп.
     if (attribute === undefined)
-      throw new Error("a balance names an unknown attribute")
+      throw new Error("the rows of levels name an unknown attribute")
     return attribute
   }
+  const isTimed = ({ attribute, step }: GroupBy) =>
+    step !== undefined || attribute === recorder?.attribute
+  /** Аліаси вимірів перших груп: вони — початок переліку вимірів. */
   const dimensionsOf = (groups: readonly GroupBy[]) => [
     ...new Set(
       groups
-        .filter(
-          ({ attribute, step }) =>
-            step === undefined && attribute !== recorder?.attribute
-        )
+        .filter((group) => !isTimed(group))
         .flatMap(({ attribute }) => columnsOf(attributeOf(attribute)))
     ),
   ]
+  const keysOf = (groups: readonly GroupBy[]) =>
+    dimensionsOf(groups).map((_, i) => `t.k${i}`)
+
   const period = groupBy.find(({ step }) => step !== undefined)
   const step = finestPeriodStep(groupBy)
-  const documentAt = groupBy.findIndex(
-    ({ attribute }) => attribute === recorder?.attribute
-  )
-
-  const placed = (role: "dimension" | "document", as: string, of: string[]) =>
-    of.map((name, i): Column => ({ name, as: `${as}${i}`, role }))
+  const held = balance?.document
+  const document =
+    held !== undefined ||
+    groupBy.some(({ attribute }) => attribute === recorder?.attribute)
+      ? attributeOf(recorder!.attribute)
+      : undefined
   const columns: Column[] = [
-    ...placed("dimension", "k", dimensionsOf(groupBy)),
+    ...dimensionsOf(groupBy).map((name, i): Column => ({
+      name,
+      as: `k${i}`,
+      role: "dimension",
+    })),
     ...(period === undefined
       ? []
       : [
@@ -193,173 +248,249 @@ export function balanceRows(
             role: "period" as const,
           },
         ]),
-    ...(documentAt === -1
+    ...(document === undefined
       ? []
-      : placed("document", "d", columnsOf(attributeOf(recorder!.attribute)))),
-    ...(recorder === undefined
-      ? []
-      : [{ name: recorder.moment, as: "m", role: "moment" as const }]),
-    ...sum.map((name, i) => ({
+      : [
+          { name: document.column, as: "di", role: "document" as const },
+          {
+            name: document.pair!.typeColumn,
+            as: "dt",
+            role: "document" as const,
+          },
+          { name: recorder!.moment, as: "m", role: "moment" as const },
+        ]),
+    ...measures.map((name, i) => ({
       name: attributeOf(name).column,
       as: `v${i}`,
-      role: "sum" as const,
-    })),
-    ...resources.map((resource, i) => ({
-      name: resource.opening,
-      as: `o${i}`,
-      role: "opening" as const,
-      resource,
+      role: "measure" as const,
+      of: name,
     })),
   ]
-  /** Рядок рівно цих колонок: гілки `UNION ALL` стоять за місцем. */
+  /** Значення колонок за місцем: гілки `UNION ALL` мають один перелік. */
   const row = (of: (column: Column) => string) =>
-    columns.map((column) => `${of(column)} AS ${column.as}`).join(", ")
-  /** Ті самі рядки під іменами джерела. */
-  const named = (rows: string) =>
-    `(SELECT ${columns.map(({ as, name }) => `t.${as} AS ${ident(name)}`).join(", ")} FROM (${rows}) t) t`
-  const read = ({ name, role }: Column) =>
-    role === "period"
-      ? periodStart(`t.${ident(name)}`, step!)
-      : `t.${ident(name)}`
-  const net = ({ receipt, expense }: LevelsResource) =>
-    `t.v${sum.indexOf(receipt)} - t.v${sum.indexOf(expense)}`
-  /** Рядок, згорнутий за всім, крім моменту й чисел. */
-  const folded = row((column) =>
-    column.role === "moment"
-      ? `pg_catalog.min(t.${column.as})`
-      : isAmount(column)
-        ? `pg_catalog.sum(t.${column.as})`
-        : `t.${column.as}`
-  )
+    columns.map((column) => `${of(column)} AS ${column.as}`)
+  const own = ({ as }: Column) => `t.${as}`
+  const castOf = (name: string) => attributeOf(name).castType
+  // Нуль — у типі міри: гілки `UNION ALL` різних типів база не розгортає.
+  const zeroOf = (name: string) => `0::${castOf(name)}`
+  /** Колонка рядка, що рухом не є. */
+  const noMovement = (column: Column) =>
+    column.role === "measure" ? zeroOf(column.of) : "NULL"
+  /** Сума — у типі міри: сума цілих інакше стає `numeric`. */
+  const sumOf = (value: string, name: string) =>
+    `pg_catalog.sum(${value})::${castOf(name)}`
+  const resources = balance?.resources ?? []
+  const each = (of: (resource: LevelsResource, i: number) => string) =>
+    resources.map(of)
+
+  const read = [
+    `SELECT ${[
+      ...row(({ name, role }) =>
+        role === "period"
+          ? periodStart(`t.${ident(name)}`, step!)
+          : `t.${ident(name)}`
+      ),
+      ...each(({ receipt }, i) => `${zeroOf(receipt)} AS b${i}`),
+    ].join(", ")} FROM ${turnovers.from}${turnovers.where}`,
+    ...(closing === undefined
+      ? []
+      : [
+          `SELECT ${[
+            ...row((column) =>
+              column.role === "dimension"
+                ? `t.${ident(column.name)}`
+                : noMovement(column)
+            ),
+            ...each(({ balance: name }, i) => `t.${ident(name)} AS b${i}`),
+          ].join(", ")} FROM ${closing.from}${closing.where}`,
+        ]),
+  ].join(" UNION ALL ")
   const folding = columns
-    .filter((column) => !isAmount(column) && column.role !== "moment")
-    .map(({ as }) => `t.${as}`)
+    .filter(({ role }) => role !== "measure" && role !== "moment")
+    .map(own)
+  const groupedBy = (keys: readonly string[]) =>
+    keys.length === 0 ? "" : ` GROUP BY ${keys.join(", ")}`
+  const folded = `SELECT ${[
+    ...row((column) =>
+      column.role === "measure"
+        ? sumOf(own(column), column.of)
+        : column.role === "moment"
+          ? `pg_catalog.min(${own(column)})`
+          : own(column)
+    ),
+    ...each(({ receipt }, i) => `${sumOf(`t.b${i}`, receipt)} AS b${i}`),
+  ].join(", ")} FROM (${read}) t${groupedBy(folding)}`
 
-  /** Гілка початку після `rows`; `first` — її колонки перед спільними. */
-  const withOpening = (rows: string, first = "") =>
-    opening === undefined
-      ? rows
-      : `${rows} UNION ALL SELECT ${first}${row((column) => {
-          switch (column.role) {
-            case "dimension":
-            case "opening":
-              return `t.${ident(column.name)}`
-            case "sum":
-              return "0"
-            default:
-              return "NULL"
-          }
-        })} FROM ${opening.from}${opening.where}`
-
-  if (document !== undefined) {
-    // Момент — документа, а не руху: сусід, чиї рухи стоять по обидва боки від
-    // цього документа, стоїть перед ним цілим або після нього цілим.
-    const { pair, column } = attributeOf(recorder!.attribute)
-    const label = `t.${ident(pair!.typeColumn)}`
-    const id = `t.${ident(column)}`
-    const moment = `t.${ident(recorder!.moment)}`
-    const held = [
-      `${bind(document.label)}::pg_catalog.text`,
-      `${bind(document.id)}::pg_catalog.uuid`,
-    ] as const
-    const isHeld = `${label} = ${held[0]} AND ${id} = ${held[1]}`
-    const before =
-      `(${documentPlace("t.first", "t.label", "t.id").join(", ")}) < ` +
-      `(${documentPlace("t.held", held[0], held[1]).join(", ")})`
-    const documents = `SELECT t.own, ${row((of) => {
-      switch (of.role) {
-        case "dimension":
-          return `t.${of.as}`
-        case "sum":
-          return `CASE WHEN t.own THEN t.${of.as} ELSE 0 END`
-        case "opening":
-          return `CASE WHEN t.own THEN 0 ELSE ${net(of.resource)} END`
-        default:
-          return `CASE WHEN t.own THEN t.${of.as} END`
-      }
-    })} FROM (SELECT ${[
-      ...columns
-        .filter(({ role }) => role !== "opening")
-        .map((of) => `${read(of)} AS ${of.as}`),
-      `${label} AS label`,
-      `${id} AS id`,
-      `(${isHeld}) AS own`,
-      `pg_catalog.min(${moment}) OVER (PARTITION BY ${label}, ${id}) AS first`,
-      `pg_catalog.min(${moment}) FILTER (WHERE ${isHeld}) OVER () AS held`,
-    ].join(
-      ", "
-    )} FROM ${turnovers.from}${turnovers.where}) t WHERE t.own OR ${before}`
-    // Без рухів документа рядок стоїть лише з ненульовим залишком. Нуль
-    // судиться за ключами звіту: його складають і початок, і документи до цього.
-    const kept = resources.map((_, i) => `pg_catalog.sum(t.o${i}) <> ${ZERO}`)
-    return named(
-      `SELECT ${folded} FROM (${withOpening(documents, "false, ")}) t GROUP BY ${["t.own", ...folding].join(", ")} ` +
-        `HAVING t.own OR ${kept.join(" OR ")}`
-    )
+  // Рух — рядок, де хоч одна міра таблиці не нуль. Кожен такий рядок —
+  // найдрібніший рядок відповіді, тож межа спиняє оператор ще до рівнів.
+  const moved = `(${measures
+    .map((name, i) => `t.v${i} <> ${zeroOf(name)}`)
+    .join(" OR ")})`
+  const limit = () => ` LIMIT ${bind(String(max + 1))}`
+  const listed = (of: (column: Column) => string, rest: readonly string[]) =>
+    [
+      ...columns.map((column) => `${of(column)} AS ${ident(column.name)}`),
+      ...rest,
+    ].join(", ")
+  if (balance === undefined) {
+    return {
+      from: `(SELECT ${listed(own, [])} FROM (${folded}) t WHERE ${moved}${limit()}) t`,
+    }
   }
 
-  const rows = withOpening(
-    `SELECT ${row((column) =>
-      column.role === "opening"
-        ? // Тип — явно: без читання початку іншої гілки, що дала б його, немає.
-          `0::${attributeOf(column.resource.receipt).castType}`
-        : read(column)
-    )} FROM ${turnovers.from}${turnovers.where}`
-  )
+  const net = ({ receipt, expense }: LevelsResource) =>
+    `t.v${measures.indexOf(receipt)} - t.v${measures.indexOf(expense)}`
+  const ctes = [`f AS (${folded})`]
+  let source = "f"
+  let taken = (resource: LevelsResource) => `(${net(resource)})`
+  if (held !== undefined) {
+    // Момент — документа, а не руху: сусід, чиї рухи стоять по обидва боки від
+    // цього документа, стоїть перед ним цілим або після нього цілим.
+    const [label, id] = [
+      `${bind(held.label)}::pg_catalog.text`,
+      `${bind(held.id)}::pg_catalog.uuid`,
+    ]
+    const isHeld = `t.dt = ${label} AND t.di = ${id}`
+    source = "x"
+    ctes.push(
+      `x AS (SELECT t.*, ${isHeld} AS own, ` +
+        `pg_catalog.min(t.m) OVER (PARTITION BY t.dt, t.di) AS first, ` +
+        `pg_catalog.min(t.m) FILTER (WHERE ${isHeld}) OVER () AS held FROM f t)`
+    )
+    const before =
+      `(${documentPlace("t.first", "t.dt", "t.di").join(", ")}) < ` +
+      `(${documentPlace("t.held", label, id).join(", ")})`
+    // Документа немає — місця в часі немає теж: віднімається весь відрізок.
+    taken = (resource) => `CASE WHEN ${before} THEN 0 ELSE ${net(resource)} END`
+  }
 
-  // Сітка — над групами до документа: під ним рядків без рухів не буває.
-  const grid = documentAt === -1 ? groupBy : groupBy.slice(0, documentAt)
-  const gridStep = finestPeriodStep(grid)
-  if (gridStep === undefined) return named(rows)
+  /*
+   * Рядок початку: за всіма вимірами груп, без часу. Його числа потрібні всім
+   * рівням, а рядок показу він дає лише групам, що стоять до часу, і лише коли
+   * початок не нуль саме в них: під часом доданки +5 і −5 рядка не мають.
+   */
+  const keys = keysOf(groupBy)
+  const timedAt = groupBy.findIndex(isTimed)
+  const outer = timedAt === -1 ? groupBy.length : timedAt
+  const outerKeys = keysOf(groupBy.slice(0, outer))
+  const opening = (resource: LevelsResource, i: number) =>
+    `pg_catalog.sum(t.b${i} - ${taken(resource)})`
+  const openings = each(
+    (resource, i) =>
+      `${opening(resource, i)}::${castOf(resource.receipt)} AS o${i}`
+  )
+  const anyOpening = (of: (value: string) => string) =>
+    each((resource, i) => `${of(opening(resource, i))} <> ${ZERO}`).join(" OR ")
+  const whole = outerKeys.length === keys.length
+  const openingReach =
+    outer === 0 || whole
+      ? String(outer)
+      : `CASE WHEN ${anyOpening((value) => `pg_catalog.sum(${value}) OVER (PARTITION BY ${outerKeys.join(", ")})`)} THEN ${outer} ELSE 0 END`
+  const zeros = each(({ receipt }, i) => `${zeroOf(receipt)} AS o${i}`)
+  const branches = [
+    `(SELECT ${[...row(own), ...zeros, `${groupBy.length} AS reach`].join(", ")} FROM ${source} t WHERE ${held === undefined ? "" : "t.own AND "}${moved}${limit()})`,
+    `(SELECT ${[
+      ...row((column) =>
+        column.role === "dimension" ? own(column) : noMovement(column)
+      ),
+      ...openings,
+      `${openingReach} AS reach`,
+    ].join(
+      ", "
+    )} FROM ${source} t${groupedBy(keys)} HAVING ${anyOpening((value) => value)}` +
+      // Кожен рядок початку — рядок відповіді, лише коли він і є групою до часу.
+      `${outer > 0 && whole ? limit() : ""})`,
+    // Документ, чиї рухи дали нуль, у відрізку є: правило нуля його рядків не
+    // лишило, тож момент стоїть окремо.
+    ...(held === undefined
+      ? []
+      : [
+          `(SELECT ${[
+            ...row((column) =>
+              column.role === "moment"
+                ? "pg_catalog.max(t.held)"
+                : noMovement(column)
+            ),
+            ...zeros,
+            "0 AS reach",
+          ].join(", ")} FROM x t)`,
+        ]),
+  ]
+  ctes.push(`s AS (${branches.join(" UNION ALL ")})`)
+
+  const names = new Set(columns.map(({ name }) => name))
+  const reach = freeName("reach", names)
+  const openingNames = new Map(
+    each(({ balance: name }) => name).map((name, i) => [
+      name,
+      freeName(`opening_${i}`, names),
+    ])
+  )
+  const result = (rest: string): LevelRows => ({
+    from: `(WITH ${ctes.join(", ")} SELECT ${listed(own, [
+      ...[...openingNames.values()].map(
+        (name, i) => `t.o${i} AS ${ident(name)}`
+      ),
+      `t.reach AS ${ident(reach)}`,
+    ])} FROM ${rest} t) t`,
+    balance: { openings: openingNames, reach },
+  })
+  const grid = groupBy.slice(
+    0,
+    held === undefined ? gridLength(groupBy, recorder) : 0
+  )
+  if (grid.length === 0) return result("s")
 
   /*
    * Період без рухів показує залишок, що тягнеться з попереднього. Рядок
    * дописується лише там, де залишок не нуль, тож кожен дописаний рядок — рядок
    * відповіді, і межа рядків спиняє розгортання раніше, ніж воно стане дорогим.
    */
-  // Виміри груп до документа — початок переліку вимірів.
-  const keys = dimensionsOf(grid).map((_, i) => `k${i}`)
-  const listed = keys.map((key) => `t.${key}`)
+  const gridStep = finestPeriodStep(grid)!
+  const gridKeys = keysOf(grid)
   const partition =
-    listed.length === 0 ? "" : `PARTITION BY ${listed.join(", ")} `
+    gridKeys.length === 0 ? "" : `PARTITION BY ${gridKeys.join(", ")} `
   const cut = periodStart("t.p", gridStep)
   const bound = (date: string | null) =>
     startMoment(`${bind(date)}::pg_catalog.date`, gridStep)
   const next = `t.p::pg_catalog.timestamp + ${intervalOf(gridStep)}`
   const last = `t.next::pg_catalog.timestamp - ${intervalOf(gridStep)}`
+  const { dates } = balance
   const end = dates.to === null ? "t.last" : bound(dates.to)
-  return named(
-    `WITH f AS (SELECT ${folded} FROM (${rows}) t GROUP BY ${folding.join(", ")}), ` +
-      `e AS (SELECT ${[
-        ...listed,
-        "t.p",
-        "pg_catalog.lead(t.p) OVER w AS next",
-        "pg_catalog.max(t.p) OVER () AS last",
-        ...resources.map((_, i) => `pg_catalog.sum(t.n${i}) OVER w AS n${i}`),
-      ].join(", ")} FROM (SELECT ${[
-        ...listed,
-        `${cut} AS p`,
-        ...resources.map(
-          (resource, i) => `pg_catalog.sum(t.o${i} + ${net(resource)}) AS n${i}`
-        ),
-      ].join(", ")} FROM f t GROUP BY ${[...listed, cut].join(", ")}) t ` +
-      `WINDOW w AS (${partition}ORDER BY t.p NULLS FIRST ROWS UNBOUNDED PRECEDING)), ` +
-      // Ряд — у переліку `SELECT`, а не у `FROM`: там база склала б його цілим
-      // до того, як межа його спинить.
-      `g AS (SELECT ${[
-        ...listed,
-        `pg_catalog.generate_series(coalesce(${next}, ${bound(dates.from)}), ` +
-          `coalesce(${last}, ${end}), ${intervalOf(gridStep)})::pg_catalog.date AS p`,
-      ].join(", ")} FROM e t WHERE ${resources
-        .map((_, i) => `t.n${i} <> ${ZERO}`)
-        .join(" OR ")} LIMIT ${bind(String(max + 1))}) ` +
-      `SELECT ${row(({ as }) => `t.${as}`)} FROM f t UNION ALL SELECT ${row(
-        (column) =>
-          column.role === "period" || keys.includes(column.as)
-            ? `t.${column.as}`
-            : isAmount(column)
-              ? "0"
-              : "NULL"
-      )} FROM g t`
+  ctes.push(
+    `e AS (SELECT ${[
+      ...gridKeys,
+      "t.p",
+      "pg_catalog.lead(t.p) OVER w AS next",
+      "pg_catalog.max(t.p) OVER () AS last",
+      ...each((_, i) => `pg_catalog.sum(t.n${i}) OVER w AS n${i}`),
+    ].join(", ")} FROM (SELECT ${[
+      ...gridKeys,
+      `${cut} AS p`,
+      ...each(
+        (resource, i) => `pg_catalog.sum(t.o${i} + ${net(resource)}) AS n${i}`
+      ),
+    ].join(", ")} FROM s t GROUP BY ${[...gridKeys, cut].join(", ")}) t ` +
+      `WINDOW w AS (${partition}ORDER BY t.p NULLS FIRST ROWS UNBOUNDED PRECEDING))`,
+    // Ряд — у переліку `SELECT`, а не у `FROM`: там база склала б його цілим
+    // до того, як межа його спинить.
+    `g AS (SELECT ${[
+      ...gridKeys,
+      `pg_catalog.generate_series(coalesce(${next}, ${bound(dates.from)}), ` +
+        `coalesce(${last}, ${end}), ${intervalOf(gridStep)})::pg_catalog.date AS p`,
+    ].join(", ")} FROM e t WHERE ${each((_, i) => `t.n${i} <> ${ZERO}`).join(
+      " OR "
+    )}${limit()})`
+  )
+  return result(
+    `(SELECT * FROM s UNION ALL SELECT ${[
+      ...row((column) =>
+        column.role === "period" || gridKeys.includes(own(column))
+          ? own(column)
+          : noMovement(column)
+      ),
+      ...zeros,
+      `${grid.length} AS reach`,
+    ].join(", ")} FROM g t)`
   )
 }
