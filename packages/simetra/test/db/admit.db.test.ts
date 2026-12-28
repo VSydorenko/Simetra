@@ -32,13 +32,8 @@ import {
   writeRoles,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
-import {
-  asRole,
-  asStackSuperuser,
-  claimsFor,
-  commandAs,
-  type Refusal,
-} from "./connection"
+import { asRole, claimsFor, commandAs, type Refusal } from "./connection"
+import { bodyErrors } from "./plpgsql-check"
 import {
   COMMAND_CORE_MEMBERS,
   assignmentRow,
@@ -100,26 +95,6 @@ async function admit(
     return ADMITTED
   } finally {
     await client.query("ROLLBACK TO SAVEPOINT admit")
-  }
-}
-
-/** План `plpgsql_check` усіх тіл допуску; розширення ставить суперкористувач. */
-async function bodyErrors(client: pg.Client) {
-  await asStackSuperuser(client, () =>
-    client.query(
-      "CREATE EXTENSION IF NOT EXISTS plpgsql_check SCHEMA extensions"
-    )
-  )
-  const { rows } = await client.query<{ name: string; errors: string[] }>(
-    `SELECT p.proname AS name,
-            ARRAY(SELECT c.message FROM extensions.plpgsql_check_function_tb(p.oid::regprocedure) c WHERE c.level = 'error') AS errors
-       FROM pg_proc p
-      WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE '%\\_admit'
-      ORDER BY p.proname`
-  )
-  return {
-    names: rows.map((r) => r.name),
-    failed: rows.filter((r) => r.errors.length > 0),
   }
 }
 
@@ -193,7 +168,7 @@ describe("<t>_admit of scoped objects", () => {
   afterAll(() => tx.close())
 
   it("every body passes plpgsql_check", async () => {
-    const { names, failed } = await bodyErrors(tx.client())
+    const { names, failed } = await bodyErrors(tx.client(), "_admit")
     expect(names).toEqual(
       expect.arrayContaining(["project_admit", "task_admit", "ticket_admit"])
     )
@@ -456,7 +431,7 @@ describe("<t>_admit of scope roots and unscoped objects", () => {
   afterAll(() => tx.close())
 
   it("every body passes plpgsql_check", async () => {
-    const { names, failed } = await bodyErrors(tx.client())
+    const { names, failed } = await bodyErrors(tx.client(), "_admit")
     expect(names).toEqual(
       expect.arrayContaining(["branch_admit", "organization_admit"])
     )

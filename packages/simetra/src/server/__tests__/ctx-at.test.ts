@@ -1,6 +1,6 @@
 import {
   CommandFailure,
-  type HookContext,
+  type BeforeWriteContext,
   type ObjectModule,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -18,7 +18,7 @@ describe("ctx.at", () => {
    * Київ: доба 2026-03-29 має 23 години, 2026-10-25 — 25.
    */
   async function inBeforeWrite(
-    act: (ctx: HookContext) => unknown,
+    act: (ctx: BeforeWriteContext) => unknown,
     now: string | null = HARNESS_NOW,
     timezone = "Europe/Kyiv"
   ) {
@@ -143,7 +143,7 @@ describe("ctx.at", () => {
   })
 
   it("a kept ctx gives nothing after its hook", async () => {
-    let kept: HookContext | undefined
+    let kept: BeforeWriteContext | undefined
     await inBeforeWrite((ctx) => (kept = ctx))
     expect(() => kept!.at()).toThrow(CommandFailure)
   })

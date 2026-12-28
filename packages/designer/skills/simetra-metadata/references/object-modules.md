@@ -2,10 +2,10 @@
 
 How the server code of an application adds behaviour to the generated
 commands of an object; the router is `SKILL.md`. The typed contract is
-`ObjectModule`, `HookContext` and `PostingContext`, exported by
+`ObjectModule`, `HookContext`, `BeforeWriteContext` and `PostingContext`, exported by
 `simetra/model`.
 
-Contents: shape; the context; filling a form (`filling`); a document created from
+Contents: shape; `beforeWrite` only reads; the stored row and the candidate (`beforeWrite`); the context; filling a form (`filling`); a document created from
 another (`basedOn`); the price on the date of
 the document (`ctx.at`); posting documents; no external I/O in a hook.
 
@@ -19,7 +19,7 @@ import { defineObjectModule } from "simetra/model"
 import type { Catalogs } from "./generated/entities" // the compile --out file
 
 export default defineObjectModule<Catalogs.Client>({
-  beforeWrite({ ctx, draft }) {
+  beforeWrite({ ctx, draft, candidate, stored }) {
     return draft
   },
   onWrite({ ctx, row }) {},
@@ -28,7 +28,8 @@ export default defineObjectModule<Catalogs.Client>({
 
 - `beforeWrite` (1C `ПередЗаписью`) runs before the core function and returns
   the draft `{ values?, tabularSections? }` the phase writes. It never adds
-  `id` or `mark`; the runtime checks the returned draft again.
+  `id` or `mark`; the runtime checks the returned draft again. It reads, changes the draft
+  or refuses, and writes nothing: see «`beforeWrite` only reads».
 - The draft of a document holds the date the command gave, not the moment of the
   row: `draft.values.date` is absent when the caller omitted it, a day
   `YYYY-MM-DD` when the caller gave no time, or a moment with an offset. The
@@ -69,6 +70,105 @@ export default defineObjectModule<Catalogs.Client>({
   before, and only `fill` of an object with `filling` refuses
   (`command.invalid`, `reason: "filling-without-modules"`).
 
+## `beforeWrite` only reads
+
+**The right is judged first.** The database checks the right before `beforeWrite` runs, so a
+person without it never starts your code. A stored row is already locked: `ctx.read` gives it
+as the last command left it, and no other command changes it until this one ends. The hook of
+a new record runs only for a person who may create in its scope. After the hook the
+database judges the result again.
+
+- **`create` must carry the scope.** An object that belongs to a scope is refused without the
+  scope attribute, or with `null` in it: `command.invalid`, `path` is the attribute. This
+  holds with and without a hook: `beforeWrite` cannot add a missing scope. The root of a scope is
+  the scope itself and needs none.
+- **A hook does not change how conflicts are found.** With `expectedValues` the database
+  compares the fields the operation changes, without them the row version. Two people who
+  change different fields both succeed, and the second `beforeWrite` sees what the first one
+  saved.
+- The type of its context is `BeforeWriteContext`: `HookContext` without `run` and
+  `afterCommit`. At run time they fail the command with `command.internal` (code
+  `before-write-reads` in the cause of `runtime.hook-error`). While a `beforeWrite` runs, the
+  `ctx` of an outer hook does not write either. Give a helper that both hooks call a
+  narrow type: `Pick<HookContext, "read">`.
+
+Where to move a write:
+
+| `beforeWrite` wrote | Now |
+| --- | --- |
+| another object: a log row, a total, a linked record | `ctx.run` in `onWrite`, in the same transaction |
+| an object this row must refer to | the caller sends a batch: its first operation creates the target, the next one names its `id` |
+| a mail or a call after the commit | `ctx.afterCommit` in `onWrite` |
+
+```ts
+export default defineObjectModule<Catalogs.Client>({
+  async onWrite({ ctx }) {
+    await ctx.run({
+      action: "create",
+      object: { kind: "Catalog", name: "ClientLog" },
+      id: crypto.randomUUID(),
+      // Add the scope here when the log belongs to one
+      values: { client: ctx.id, action: ctx.action },
+    })
+  },
+})
+```
+
+Keep the hook short: it holds the lock of the row, and other commands on that row wait. When
+the operation names the parent of a hierarchical catalog, or marks a row for deletion, moves
+of rows in every scope wait too.
+
+## The stored row and the candidate
+
+An operation names only what changes. `beforeWrite` gets the whole object beside it, so
+do not read the object yourself:
+
+| | Header: `values` | Lines |
+| --- | --- | --- |
+| `draft` — what the operation names | `draft.values` | `draft.tabularSections?.lines` |
+| `stored` — what stands in the database | `stored?.values` | `await stored?.rows("lines")` |
+| `candidate` — both together | `candidate.values` | `await candidate.rows("lines")` |
+
+```ts
+export default defineObjectModule<Documents.GoodsIssue>({
+  async beforeWrite({ draft, candidate }) {
+    if (draft.tabularSections?.lines === undefined) return draft
+    // Every line with all its cells, also when the operation names one cell
+    const lines = (await candidate.rows("lines")).map((line) => ({
+      ...line,
+      amount: lineAmount(line.quantity, line.price),
+    }))
+    const amount = documentAmount(lines.map((line) => line.amount))
+    return {
+      ...draft,
+      values: { ...draft.values, amount },
+      tabularSections: { ...draft.tabularSections, lines },
+    }
+  },
+})
+```
+
+- Compute from `candidate`, return `draft`. `stored` and `candidate` are copies: a change in
+  them writes nothing.
+- `stored` is absent for a new record. It is the row under the lock, so nobody changes it
+  before your write.
+- To see what changed, compare with `stored`. A line with another product and no price still
+  has the price of the previous product in `candidate`. Never compare numbers with `!==`: the
+  database gives `"10.00"` where the caller sent `"10"`.
+- `null` is an empty value. An absent key means that nobody named the attribute and it has no
+  constant default: the database may fill it (a number, the current time) or refuse the row.
+  A new record and a new line have their constant defaults, a folder has none. The marks the
+  system keeps (`deletionMark`, `posted`, `isFolder`) are absent in a new record: test them
+  with `=== true`.
+- `rows` reads the section once, only when you call it, with the rights of the user. Do not
+  call it when the header is enough. The lines come in the order of the draft and may go back
+  into it as they are. Call it only while the hook runs; an unknown section is an error of the
+  hook (`command.internal`, `candidate-section-unknown`).
+- On `markDeletion`, `publish` and `unpublish` `candidate` equals `stored`.
+- Ids come in lower case in every hook, as the database prints them: compare them and use them
+  as keys of a `Map` directly. An id inside a text attribute stays as it is, and so
+  does `ctx.act.sub`: it is the address of an agent, not an id.
+
 ## The context
 
 - `ctx.action` is the operation (`create`, `update`, `markDeletion`,
@@ -76,7 +176,7 @@ export default defineObjectModule<Catalogs.Client>({
   user.
 - `ctx.additionalProperties` is shared by the hooks of one phase only.
 - `ctx.run(operation)` runs a phase of another object in the same
-  transaction, with its own rights check and hooks, and returns the written
+  transaction (not in `beforeWrite`), with its own rights check and hooks, and returns the written
   row in the same shape as `onWrite` sees it; when a tabular section the
   operation named is absent from the row of an `update` that posted the
   document again, a hook changed the row after the save: read the row again,
@@ -86,6 +186,12 @@ export default defineObjectModule<Catalogs.Client>({
   that transaction. It takes the query of `data-read` and returns `{ rows }`,
   `{ count, capped? }` or `{ groups }`, e.g.
   `ctx.read({ object, where: { attribute: "code", op: "eq", value }, limit: 1 })`.
+- In a hook one `in` takes up to `TABULAR_LINES_MAX` (5000) values, 200 for a polymorphic
+  reference, and `limit` goes up to the same 5000 rows. Pass a `limit` as large as the list,
+  or rows are lost. A longer list ends the command (`command.invalid`), and the journal names
+  the limit (`hook-read-limit`). A request over the network keeps its own smaller limits.
+- The `ctx.run` calls of one hook run one after another, also when you start them together:
+  `Promise.all` saves no time. The first one that fails ends the command.
 - Groups (`groupBy`, `sum`) follow the rules of `data-read`, its warnings
   about tenants and `movements` too. In a module a sum of integers is a
   `bigint` and a sum of `Numeric` a string; a refusal (`too-many-groups`) ends
@@ -152,25 +258,21 @@ person changes an attribute you name. It writes nothing.
 3. Regenerate the catalogs: the generated map takes the module.
 
 ```ts
-import { defineObjectModule, multiplyDecimals, sumDecimals } from "simetra/model"
+import { defineObjectModule } from "simetra/model"
 import type { Documents } from "./generated/entities"
-import { idOf, pricesOf } from "./prices-of.ts" // reads prices at a moment, below
-
-const amountOf = (quantity: unknown, price: string | null) =>
-  price === null || quantity == null
-    ? null
-    : (multiplyDecimals(String(quantity), price, 2) ?? null)
+import { documentAmount, lineAmount } from "./goods-issue-amounts.ts" // form-code.md
+import { pricesOf } from "./prices-of.ts" // reads prices at a moment, below
 
 export default defineObjectModule<Documents.GoodsIssue>({
   async filling({ ctx, cause, draft }) {
     if (cause.type === "new") return {}
     const chosen = new Set(
       cause.changed.flatMap(({ attribute, rowId }) =>
-        attribute === "product" ? [idOf(rowId)] : []
+        attribute === "product" ? rowId : []
       )
     )
     const lines = draft.tabularSections?.lines ?? []
-    const isChosen = (line: (typeof lines)[number]) => chosen.has(idOf(line.ref))
+    const isChosen = (line: (typeof lines)[number]) => chosen.has(line.ref!)
     const prices = await pricesOf(
       ctx,
       lines.filter(isChosen).map(({ product }) => product),
@@ -178,13 +280,11 @@ export default defineObjectModule<Documents.GoodsIssue>({
     )
     const filled = lines.map((line) => {
       if (!isChosen(line)) return line
-      const price = prices.get(idOf(line.product)) ?? null
-      return { ...line, price, amount: amountOf(line.quantity, price) }
+      const price = prices.get(line.product) ?? null
+      return { ...line, price, amount: lineAmount(line.quantity, price) }
     })
     return {
-      values: {
-        amount: sumDecimals(filled.flatMap(({ amount }) => amount ?? [])) ?? null,
-      },
+      values: { amount: documentAmount(filled.map(({ amount }) => amount ?? null)) },
       tabularSections: { lines: filled },
     }
   },
@@ -286,31 +386,21 @@ A value that is no date is an error of the hook (`command.internal`).
 // prices-of.ts
 import type { HookContext } from "simetra/model"
 
-const BATCH = 200 // the most values one `in` takes
-
-/** Keys compare without letter case: a caller may send them in capitals. */
-export const idOf = (value: unknown) => String(value).toLowerCase()
-
 /** The prices of the products at the date, by product; no price, no entry. */
 export async function pricesOf(
   ctx: Pick<HookContext, "read" | "at">,
-  products: readonly unknown[],
-  date: unknown
-): Promise<Map<string, string>> {
-  const prices = new Map<string, string>()
-  const at = ctx.at(date as string | null | undefined)
-  const ids = [...new Set(products.flatMap((id) => (id == null ? [] : [idOf(id)])))]
-  for (let from = 0; from < ids.length; from += BATCH) {
-    const { rows } = await ctx.read({
-      register: { kind: "InformationRegister", name: "Prices" },
-      source: { virtualTable: "sliceLast", at },
-      where: { attribute: "product", op: "in", value: ids.slice(from, from + BATCH) },
-      limit: BATCH,
-    })
-    for (const { product, price } of rows)
-      if (price != null) prices.set(idOf(product), String(price))
-  }
-  return prices
+  products: readonly (string | null | undefined)[],
+  date: string | null | undefined
+): Promise<Map<unknown, string>> {
+  const value = products.flatMap((id) => id ?? [])
+  if (value.length === 0) return new Map()
+  const { rows } = await ctx.read({
+    register: { kind: "InformationRegister", name: "Prices" },
+    source: { virtualTable: "sliceLast", at: ctx.at(date) },
+    where: { attribute: "product", op: "in", value },
+    limit: value.length,
+  })
+  return new Map(rows.map(({ product, price }) => [product, price as string]))
 }
 ```
 
@@ -319,50 +409,49 @@ has a time budget. With one more dimension (a price type) fix it in `where`, so 
 product has one row.
 
 In `beforeWrite` set a price only when the operation names none **and** the line is new or
-its product is another one. A cell left out of an `update` keeps its stored value: a hook
-that prices every line without `price` would wipe an agreed price when only the quantity
-changes. The date may be absent on an `update` too, and `ctx.at()` would then give today's
-price to an old document: take the stored date.
+its product is another one: a hook that prices every line without `price` would wipe an
+agreed price when only the quantity changes. Take the date from `candidate`: an `update` may
+leave it out, and `ctx.at()` would then give today's price to an old document.
 
 ```ts
-import type { Draft, HookContext } from "simetra/model"
+import { defineObjectModule } from "simetra/model"
 import type { Documents } from "./generated/entities"
-import { idOf, pricesOf } from "./prices-of.ts"
+import { documentAmount, lineAmount } from "./goods-issue-amounts.ts" // form-code.md
+import { pricesOf } from "./prices-of.ts"
 
-type Line = Partial<Documents.GoodsIssue["tabularSections"]["lines"][number]>
-
-async function pricedDraft(
-  ctx: HookContext,
-  draft: Draft<Documents.GoodsIssue>
-): Promise<Draft<Documents.GoodsIssue>> {
-  const lines: readonly Line[] | undefined = draft.tabularSections?.lines
-  if (lines === undefined || lines.every((line) => "price" in line)) return draft
-  const stored = ctx.isNew
-    ? undefined
-    : (await ctx.read({ object: ctx.object, id: ctx.id, tabularSections: ["lines"] }))
-        .rows[0]
-  const sections = stored?.tabularSections as { lines: Line[] } | undefined
-  const kept = new Map(
-    sections?.lines.map((line) => [idOf(line.ref), idOf(line.product)])
-  )
-  const asks = (line: Line) =>
-    !("price" in line) &&
-    (!kept.has(idOf(line.ref)) ||
-      ("product" in line && idOf(line.product) !== kept.get(idOf(line.ref))))
-  const prices = await pricesOf(
-    ctx,
-    lines.filter(asks).map(({ product }) => product),
-    draft.values?.date ?? stored?.date
-  )
-  const priced = lines.map((line) =>
-    asks(line) ? { ...line, price: prices.get(idOf(line.product)) ?? null } : line
-  )
-  // Count the amounts here as well, from the sent cells over the stored ones
-  return {
-    ...draft,
-    tabularSections: { ...draft.tabularSections, lines: priced },
-  } as Draft<Documents.GoodsIssue>
-}
+export default defineObjectModule<Documents.GoodsIssue>({
+  async beforeWrite({ ctx, draft, candidate, stored }) {
+    const sent = draft.tabularSections?.lines
+    if (sent === undefined) return draft
+    const before = new Map(
+      (await stored?.rows("lines"))?.map(({ ref, product }) => [ref, product])
+    )
+    const all = await candidate.rows("lines")
+    const asked = new Set(
+      all.filter(
+        ({ ref, product }, i) =>
+          !Object.hasOwn(sent[i]!, "price") && product !== before.get(ref)
+      )
+    )
+    const prices = await pricesOf(
+      ctx,
+      [...asked].map(({ product }) => product),
+      candidate.values.date
+    )
+    const lines = all.map((line) => {
+      const priced = asked.has(line)
+        ? { ...line, price: prices.get(line.product) ?? null }
+        : line
+      return { ...priced, amount: lineAmount(priced.quantity, priced.price) }
+    })
+    const amount = documentAmount(lines.map((line) => line.amount))
+    return {
+      ...draft,
+      values: { ...draft.values, amount },
+      tabularSections: { ...draft.tabularSections, lines },
+    }
+  },
+})
 ```
 
 - For another day the form asks at the last instant, and the saved document stands earlier in
@@ -439,7 +528,7 @@ transaction, and a failure rolls back everything, movements included.
 
 A serialization failure or a deadlock reruns the whole transaction, hooks
 included. A hook never calls HTTP, mail or a queue outside the database. Put
-such work into `ctx.afterCommit(fn)`: it runs after `COMMIT`, at most once,
+such work into `ctx.afterCommit(fn)` of `onWrite`, `posting` or `undoPosting`: it runs after `COMMIT`, at most once,
 and only for non-critical work (a crash after `COMMIT` loses it); its error
 does not undo the command. On a serverless host, pass `defer` (`waitUntil`) to
 `createCommandRuntime`, or `run` waits for this work before it returns.

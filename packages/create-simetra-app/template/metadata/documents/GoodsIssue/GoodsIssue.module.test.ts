@@ -1,4 +1,3 @@
-import type { HookContext } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import goodsIssue from "./GoodsIssue.module.ts"
 
@@ -20,33 +19,24 @@ const priceOn = (product: string, at: string) =>
     ([from]) => from <= at
   )?.[1]
 
-/** Контекст хука над цінами `PRICES` і збереженою накладною. */
-function context(stored?: readonly Line[], date = NOW) {
-  const batches: number[] = []
+/** Контекст хука над цінами `PRICES`; `reads` — скільки товарів у читанні. */
+function context() {
+  const reads: number[] = []
   const read = (query: {
-    object?: { name: string }
-    source?: { at: string }
-    where?: { value: readonly string[] }
-    limit?: number
+    source: { at: string }
+    where: { value: readonly string[] }
+    limit: number
   }) => {
-    if (query.object !== undefined)
-      return Promise.resolve({
-        rows: [{ date, tabularSections: { lines: stored } }],
-      })
-    const ids = query.where!.value
-    batches.push(ids.length)
+    const ids = query.where.value
+    reads.push(ids.length)
     const rows = ids.flatMap((product) => {
-      const price = priceOn(product, query.source!.at)
+      const price = priceOn(product, query.source.at)
       return price === undefined ? [] : [{ product, price }]
     })
     return Promise.resolve({ rows: rows.slice(0, query.limit) })
   }
   const at = (value?: string | null) => value ?? NOW
-  const ctx = {
-    ...{ object: { kind: "Document", name: "GoodsIssue" }, id: "d" },
-    ...{ isNew: stored === undefined, read, at },
-  } as unknown as HookContext
-  return { ctx, batches }
+  return { ctx: { read, at }, reads }
 }
 
 const line = (ref: string, product: string | null, more: Line = {}): Line => ({
@@ -104,20 +94,33 @@ describe("the price of a chosen product in the form", () => {
 })
 
 describe("the price of a line written without the form", () => {
+  /** Кандидат, як його дає платформа: надіслане поверх збереженого. */
   const write = async (
     lines: readonly Line[],
     stored?: readonly Line[],
     values?: { date?: string | null },
     storedDate?: string
   ) => {
-    const { ctx, batches } = context(stored, storedDate)
+    const { ctx, reads } = context()
+    const rowsOf = (rows: readonly Line[]) => () => Promise.resolve(rows)
+    const full = lines.map((sent) => ({
+      ...stored?.find(({ ref }) => ref === sent.ref),
+      ...sent,
+    }))
     const draft = await goodsIssue.beforeWrite!({
       ...{ ctx, draft: { values, tabularSections: { lines } } },
+      candidate: {
+        values: {
+          ...(storedDate === undefined ? {} : { date: storedDate }),
+          ...values,
+        },
+        rows: rowsOf(full),
+      },
+      ...(stored === undefined ? {} : { stored: { rows: rowsOf(stored) } }),
     } as unknown as Parameters<NonNullable<typeof goodsIssue.beforeWrite>>[0])
     return {
-      batches,
-      rows: (draft as { tabularSections: { lines: Line[] } }).tabularSections
-        .lines,
+      ...{ reads, values: draft.values },
+      rows: draft.tabularSections!.lines!,
     }
   }
   const stored = [line("a", "p1")]
@@ -138,24 +141,21 @@ describe("the price of a line written without the form", () => {
       { product: "p2" },
       { price: "20.00", amount: "40.00" },
     ],
-    [
-      "the same product: the stored price",
-      { product: "P1" },
-      { amount: "10.00" },
-    ],
+    ["the same product: the stored price", { product: "p1" }, {}],
     [
       "only the quantity: the stored price",
       { quantity: "3" },
       { amount: "15.00" },
     ],
   ])("an update names %s", async (_case, change, expected) => {
-    const { rows } = await write([{ ref: "A", ...change }], stored)
-    expect(rows).toEqual([{ ref: "A", ...change, ...expected }])
+    const { rows, values } = await write([{ ref: "a", ...change }], stored)
+    expect(rows).toEqual([line("a", "p1", { ...change, ...expected })])
+    // Підсумок — і тоді, коли назвали одну клітинку
+    expect(values).toEqual({ amount: rows[0]!.amount })
   })
 
   it.each<[string, { date?: string | null } | undefined, string]>([
     ["no date: on the stored one", undefined, "18.00"],
-    ["the date taken out: on the stored one", { date: null }, "18.00"],
     ["another date: on it", { date: NOW }, "20.00"],
   ])("an update with another product and %s", async (_case, values, price) => {
     const { rows } = await write(
@@ -176,11 +176,11 @@ describe("the price of a line written without the form", () => {
   })
 
   it("another date alone keeps the stored prices", async () => {
-    const { rows, batches } = await write([{ ref: "a" }], stored, {
+    const { rows, reads } = await write([{ ref: "a" }], stored, {
       date: FEBRUARY,
     })
-    expect(rows[0]).not.toHaveProperty("price")
-    expect(batches).toEqual([])
+    expect(rows).toEqual(stored)
+    expect(reads).toEqual([])
   })
 
   it("an erased product leaves no price behind", async () => {
@@ -194,12 +194,12 @@ describe("the price of a line written without the form", () => {
     expect(rows[1]).toMatchObject({ price: "20.00", amount: "20.00" })
   })
 
-  it("reads the prices of many products in batches", async () => {
+  it("reads the prices of a long document at once", async () => {
     const lines = Array.from({ length: 401 }, (_, i) => ({
       ...{ ref: `r${i}`, product: `q${i}`, quantity: "1" },
     }))
-    const { rows, batches } = await write(lines)
-    expect(batches).toEqual([200, 200, 1])
+    const { rows, reads } = await write(lines)
+    expect(reads).toEqual([401])
     expect(new Set(prices(rows))).toEqual(new Set(["1.00"]))
   })
 })

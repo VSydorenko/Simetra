@@ -30,6 +30,7 @@ import {
   session,
   setup,
   setupRoots,
+  LOCK,
 } from "./harness"
 
 /**
@@ -80,12 +81,20 @@ const updateOf = (values: Record<string, unknown>) =>
   }) satisfies Operation
 
 /** Рантайм, де «Клієнт» має дату; повертає лише контексти фаз і виклики ядер. */
-async function sent(input: Operation | Operation[], hook?: Hook) {
+async function sent(
+  input: Operation | Operation[],
+  hook?: Hook | ObjectModule<object>
+) {
   const { db, runtime } = await setup(undefined, {
     catalog: documents,
     ...(hook === undefined
       ? {}
-      : { objectModules: { "Catalog.Client": { beforeWrite: hook } } }),
+      : {
+          objectModules: {
+            "Catalog.Client":
+              typeof hook === "function" ? { beforeWrite: hook } : hook,
+          },
+        }),
   })
   const failure = await runtime.run(session, input as Operation).then(
     () => undefined,
@@ -111,6 +120,11 @@ const phaseOf = (
     action === "create" ? null : "1",
     null,
   ]),
+]
+/** Замок зміни з `beforeWrite`: дня він не несе — чернетки ще немає. */
+const lockOf = (keys: string) => [
+  context("update", "client", ID),
+  call("client_lock", LOCK, ["update", ID, "1", null, keys]),
 ]
 const created = (extra: Record<string, unknown>) => ({
   code: "A",
@@ -184,7 +198,10 @@ describe("the date of a document in a phase", () => {
       "a hook removes the day of an update",
       updateOf({ code: "B", date: DAY }),
       dropDate,
-      phaseOf("update", "", { code: "B" }),
+      [
+        ...lockOf('{"id","code","date"}'),
+        ...phaseOf("update", "", { code: "B" }),
+      ],
     ],
   ])("%s", async (_, operation, hook, phases) => {
     expect(await sent(operation, hook)).toEqual({ failure: undefined, phases })
@@ -201,23 +218,21 @@ describe("the date of a document in a phase", () => {
     ])
   })
 
-  it("the day of the outer phase survives a nested phase of its hook", async () => {
-    const { phases } = await sent(
-      createOf({ date: DAY }),
-      async ({ ctx, draft }) => {
+  it("the day of a phase does not reach the phase of ctx.run", async () => {
+    const { phases } = await sent(createOf({ date: DAY }), {
+      async onWrite({ ctx }) {
         await ctx.run({
           action: "create",
           object: TICKET,
           id: OTHER,
           values: { code: "T", company: COMPANY },
         })
-        return draft
-      }
-    )
-    expect(phases[0]).toEqual(context("create", "ticket", OTHER, "", ""))
-    expect(phases.slice(2)).toEqual(
+      },
+    })
+    expect(phases.slice(0, 2)).toEqual(
       phaseOf("create", DAY, created({ date: null }))
     )
+    expect(phases[2]).toEqual(context("create", "ticket", OTHER, "", ""))
   })
 
   it("a hook sees the day the caller gave, not a moment", async () => {
@@ -243,6 +258,8 @@ describe("the date of a document in a phase", () => {
       setDate("2026-02-31"),
     ],
   ])("%s is refused before the core", async (_, operation, hook) => {
+    // Зміну з хуком спершу замикають: чернетку судять після хука.
+    const locked = hook !== undefined && operation.action === "update"
     const { failure, phases } = await sent(operation, hook)
     expect(failure).toMatchObject({
       code: "command.invalid",
@@ -250,7 +267,7 @@ describe("the date of a document in a phase", () => {
       pathKind: "attribute",
       object: CLIENT,
     })
-    expect(phases).toEqual([])
+    expect(phases).toEqual(locked ? lockOf('{"id","date"}') : [])
   })
 
   it("a day in `expectedValues` is refused", async () => {

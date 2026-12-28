@@ -140,6 +140,27 @@ describe("the own attributes of a folder", () => {
     expect(await stored(item)).toMatchObject({ sku: "a", rate: 5, qty: 1 })
   })
 
+  it("beforeWrite sees a folder without the defaults of an item", async () => {
+    const seen: Record<string, unknown>[] = []
+    const looks: ObjectModule<object> = {
+      beforeWrite({ draft, candidate }) {
+        seen.push(candidate.values as Record<string, unknown>)
+        return draft
+      },
+    }
+    await run(
+      async (runtime) => {
+        await runtime.run(all(), create({ isFolder: true }))
+        await runtime.run(all(), create({ sku: "a" }, { parts: [] }))
+      },
+      { "Catalog.Ware": looks }
+    )
+    const [folder, item] = seen
+    expect(folder).toMatchObject({ isFolder: true })
+    for (const name of ["rate", "qty"]) expect(folder).not.toHaveProperty(name)
+    expect(item).toMatchObject({ rate: 5, qty: 1 })
+  })
+
   it("an explicit value is refused by its attribute in create and in update, null is not", async () => {
     const folder = await seed("ware", { folder: true })
     await run(async (runtime) => {

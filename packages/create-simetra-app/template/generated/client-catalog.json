@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "a261c3a400f14f8cf8d4b4a6c919f1a983933eaba56e88d821d3812fe7f01ff3",
+  "snapshotHash": "f141bb826c0f3ba61fdf05570872d0754354bf4dc691a6f83113cc09104a3fce",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -1933,6 +1933,53 @@
                   "groups": [
                     {
                       "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ]
+        },
+        {
+          "id": "67aa5443-8ed5-4167-b21e-ba7f7dad8611",
+          "name": "byMonth",
+          "title": {
+            "uk": "За місяцями",
+            "en": "By month"
+          },
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": [],
+          "period": {
+            "named": "thisYear"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
+                }
+              ],
+              "cols": [
+                {
+                  "groups": [
+                    {
+                      "field": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35#period",
+                      "step": "month"
                     }
                   ]
                 }
@@ -4105,7 +4152,7 @@
           "right": "unpost"
         }
       },
-      "kernelHash": "dd7d09082ee3cdf3ca17378621d69d1c1e5085ed03be64c1fa2dc265cb9b687a",
+      "kernelHash": "9ac43c4ceb74892ec37e9ae456cb4e5f88ac94773f901d47f8920eef05abbd38",
       "signal": true,
       "rights": {
         "actions": [
@@ -4506,7 +4553,7 @@
           "right": "unpost"
         }
       },
-      "kernelHash": "c1666b78e605b58f0370f535cb6f6ef483c10e246639abdef3eb6a073547c96c",
+      "kernelHash": "c29875d410e6f9b219b86beedd11e7e0fea7871b9053b13a0aefce8df4e66bb5",
       "signal": true,
       "rights": {
         "actions": [
@@ -4824,7 +4871,7 @@
           "right": "unpost"
         }
       },
-      "kernelHash": "88da12c82b3b86108e1ce1e56d3b16c3c6780185b6ff041a53b2bce98387b6ea",
+      "kernelHash": "7241cdfe22c290c41b65087fb5c56875ef10bb2dd7d2f90236b575e398b22821",
       "signal": true,
       "rights": {
         "actions": [

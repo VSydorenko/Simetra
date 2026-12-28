@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
   CommandFailure,
+  FILTER_IN_MAX,
+  HOOK_READ_LIMITS,
   REJECT_MESSAGE_MAX,
   WireEncodeError,
   dayInZone,
@@ -9,14 +11,18 @@ import {
   isPlainObject,
   metadataRefSchema,
   normalDateTime,
+  readQuerySchemaOf,
   rejectMessageSchema,
   shortageKeyAttributes,
   zonedDayEnd,
 } from "simetra/model"
 import type {
+  BeforeWriteContext,
+  Candidate,
   CommandError,
   FillingContext,
   HookContext,
+  LogicalRow,
   Operation,
   BalanceRow,
   PostingContext,
@@ -26,6 +32,7 @@ import type {
   RuntimeObject,
   Shortage,
 } from "simetra/model"
+import type { ObjectState } from "./candidate"
 import { refOf, withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
 import { executeRead, prepareRead } from "./read"
@@ -59,6 +66,17 @@ export interface Frame {
    * інший документ; носій версій і глибина такого ланцюга не бачать.
    */
   readonly posting?: ReadonlySet<string>
+  /**
+   * Хук до ядра, що виконується зараз: поки він триває, `ctx` лише читає. Ознака
+   * — в кадрі, а не в `ctx`: інакше спільний код записав би через збережений
+   * `ctx` зовнішнього хука.
+   */
+  readonly reading?: HookPlace
+  /**
+   * Черга `ctx.run` хука. Своя на кожен хук, а не на `ctx`: вкладений хук, що
+   * кличе збережений зовнішній `ctx`, інакше чекав би на фазу, у якій стоїть сам.
+   */
+  readonly runs?: { tail: Promise<unknown> }
 }
 
 /** Фаза цілі позначки в журналі: UUID об'єкта цілі й номер фази. */
@@ -81,8 +99,11 @@ export interface HookPhase {
    * інших фаз. Аргументи — як їх передав хук.
    */
   balances?(register: unknown, options: unknown): Promise<BalanceRow[]>
-  /** Validates and runs a phase started by `ctx.run`. */
-  runNested(operation: unknown): Promise<Record<string, unknown> | null>
+  /**
+   * Validates the input of `ctx.run` and returns its phase. The validation is
+   * synchronous: a hook may change the operation object after the call.
+   */
+  nestedPhase(operation: unknown): () => Promise<Record<string, unknown> | null>
 }
 
 // Одне сховище на модуль для всіх екземплярів рантайму
@@ -185,6 +206,103 @@ export function callHook<T>(
   return settleHook(tx, phase, (scope) => hook(contextOf(tx, phase, scope)))
 }
 
+/**
+ * {@link callHook} for `beforeWrite`: while it runs, no `ctx` of the command
+ * writes ({@link Frame.reading}).
+ */
+export function callBeforeWrite<T>(
+  tx: TransactionHandle,
+  phase: HookPhase,
+  { candidate, stored }: { candidate: ObjectState; stored?: ObjectState },
+  hook: (args: {
+    ctx: BeforeWriteContext
+    candidate: Candidate<object>
+    stored?: Candidate<object>
+  }) => T | Promise<T>
+): Promise<T> {
+  return settleHook(
+    tx,
+    phase,
+    (scope) => {
+      const { track } = commonOf(tx, phase, scope)
+      const shown = (state: ObjectState) => shownState(phase, state, track)
+      return hook({
+        ctx: contextOf(tx, phase, scope),
+        candidate: shown(candidate),
+        ...(stored === undefined ? {} : { stored: shown(stored) }),
+      })
+    },
+    phase
+  )
+}
+
+/**
+ * Стан об'єкта для хука: копії, тож змінене на місці запису не міняє, а `rows`
+ * діє, лише поки діє `ctx` цього хука.
+ */
+const shownState = (
+  { object }: HookPhase,
+  state: ObjectState,
+  track: <R>(work: () => Promise<R>) => Promise<R>
+): Candidate<object> => ({
+  values: structuredClone(state.values),
+  rows: (name: string) =>
+    track(async () => {
+      const section = object.tabularSections.find((s) => s.name === name)
+      if (section === undefined)
+        throw new Error(
+          `candidate-section-unknown: beforeWrite of ${object.kind}.${object.name} asked for the rows of ${name}. ` +
+            "rows takes the name of a tabular section of the object. " +
+            (object.tabularSections.length === 0
+              ? "This object has none: remove the call."
+              : `Use one of: ${object.tabularSections.map((s) => s.name).join(", ")}.`)
+        )
+      return structuredClone(await state.rows(section)) as LogicalRow[]
+    }),
+})
+
+/**
+ * Межі `ctx.read` — у журнал: код відмови їх не називає, а межа поліморфного
+ * посилання менша за решту. Лише на місцях, які межу мають.
+ */
+function readLimitDetail(
+  place: HookPlace,
+  query: unknown,
+  { path = "" }: CommandError
+): AttemptDetail | undefined {
+  if (path !== "limit" && !isListAt(query, path)) return undefined
+  const { kind, name } = place.object
+  return hookError(
+    place,
+    new Error(
+      `hook-read-limit: ctx.read in a hook of ${kind}.${name} was refused at ${path}. ` +
+        `In a hook one "in" takes 1 to ${HOOK_READ_LIMITS.in} values, ${FILTER_IN_MAX} for a polymorphic reference, and limit is 1 to ${HOOK_READ_LIMITS.page}. ` +
+        "Skip the read when the list is empty, and read a longer list in parts."
+    )
+  )
+}
+
+/** Чи стоїть за `path` запиту перелік `in`; геттер, що кидає, — ні. */
+function isListAt(query: unknown, path: string): boolean {
+  try {
+    return Array.isArray(
+      path
+        .split(".")
+        .reduce<unknown>(
+          (at, key) => (at as Record<string, unknown>)[key],
+          query
+        )
+    )
+  } catch {
+    return false
+  }
+}
+
+let readSchema: ReturnType<typeof readQuerySchemaOf> | undefined
+/** Схема `ctx.read`: та сама, що в запиту, лише з межами коду застосунку. */
+const hookReadSchema = () =>
+  (readSchema ??= readQuerySchemaOf(HOOK_READ_LIMITS))
+
 /** {@link callHook} for `filling`: its `ctx` only reads. */
 export function callFilling<T>(
   tx: TransactionHandle,
@@ -199,12 +317,20 @@ export function callFilling<T>(
 async function settleHook<T>(
   tx: TransactionHandle,
   phase: HookPlace,
-  hook: (scope: Scope) => T | Promise<T>
+  hook: (scope: Scope) => T | Promise<T>,
+  reading?: HookPlace
 ): Promise<T> {
   const scope: Scope = { live: true, pending: new Set() }
+  const outer = frames.getStore()
+  if (outer === undefined) throw new Error("internal: hook outside a command")
+  const frame: Frame = {
+    ...outer,
+    reading,
+    runs: { tail: Promise.resolve() },
+  }
   let outcome: { value: T } | undefined
   try {
-    outcome = { value: await hook(scope) }
+    outcome = { value: await frames.run(frame, async () => hook(scope)) }
   } catch (error) {
     // Відмова `ctx` (і перехоплена раніше) уже закрила чергу; інакше —
     // власний виняток хука: назовні лише код, текст — у журнал.
@@ -229,13 +355,16 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
   // запит у чужій транзакції з чужими claims. Хук, якого транзакція не
   // дочекалась, ще живий, але його `ctx` закрито разом із нею.
   const valid = () => scope.live && !tx.ended && frames.getStore()?.tx === tx
-  const misuse = (what = "hook context used outside its hook") => {
+  const misuse = (
+    what = "hook context used outside its hook",
+    place: HookPlace = phase
+  ) => {
     // Відмова закриває чергу команди, у чиєму контексті стався виклик,
     // перехопивши її, хук не закомітить команду без цієї дії.
     // Після завершення команди — лише журнал: у пакет того самого виклику,
     // якщо його область активна (дія `afterCommit`), інакше — у буфер виклику,
     // що відкрив транзакцію (Р-Ж2-13).
-    const detail = hookError(phase, new Error(what))
+    const detail = hookError(place, new Error(what))
     const frame = frames.getStore()
     if (frame?.command.active === true) return frame.tx.refuse(INTERNAL, detail)
     tx.recordMisuse(detail)
@@ -282,8 +411,17 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
     // Форму результату задає форма запиту; `executeRead` будує її з плану.
     read: <Q extends ServerReadQuery>(query: Q) =>
       track(async () => {
-        const prepared = prepareRead(tx.state.catalog, query)
-        if ("error" in prepared) tx.abort(prepared.error)
+        const prepared = prepareRead(
+          tx.state.catalog,
+          query,
+          undefined,
+          hookReadSchema()
+        )
+        if ("error" in prepared)
+          throw tx.close(
+            prepared.error,
+            readLimitDetail(phase, query, prepared.error)
+          )
         const { object: target, plan } = prepared
         try {
           // Та сама транзакція й роль команд: хук читає те, що бачить ядро.
@@ -318,9 +456,37 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
   return { common, valid, misuse, track }
 }
 
+/**
+ * Черга виклику `ctx.run`, не довша за строк команди. Хук вкладеної фази міг би
+ * чекати виклику, який сам стоїть за цією фазою: без межі не скінчилось би жодне.
+ */
+async function turnAfter(tx: TransactionHandle, previous: Promise<unknown>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(tx.close({ code: "command.timeout" })),
+      tx.deadline - performance.now()
+    )
+  })
+  await Promise.race([previous, late]).finally(() => clearTimeout(timer))
+}
+
 function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   const { object, op } = phase
   const { common, valid, misuse, track } = commonOf(tx, phase, scope)
+  // До ядра код застосунку лише читає: рядка фази ще не записано й остаточно не
+  // суджено. Судить кадр, а не `ctx`: який би `ctx` хук не взяв.
+  const mayWrite = (method: "run" | "afterCommit", fix: string) => {
+    const reading = frames.getStore()?.reading
+    if (reading === undefined) return
+    const { kind, name } = reading.object
+    throw misuse(
+      `before-write-reads: ctx.${method} was called while beforeWrite of ${kind}.${name} runs. ` +
+        "beforeWrite only reads and returns the draft: the row is not stored yet. " +
+        fix,
+      reading
+    )
+  }
   const ctx: PostingContext = {
     ...common,
     id: op.id,
@@ -332,6 +498,10 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
     // дає лише операція без рядка (`isRowlessOperation`), і це тримає фаза.
     run: ((operation: Operation) =>
       track(async () => {
+        mayWrite(
+          "run",
+          "Write another object in onWrite, in the same transaction; when this row must refer to a new object, send a batch whose first operation creates it."
+        )
         const frame = frames.getStore()!
         // Глибина — з поточної фази в ALS, а не з `ctx`: захоплений
         // кореневий `ctx` не обнуляє її.
@@ -344,7 +514,16 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
         if (!tx.countSpawned(1)) {
           tx.abort({ code: "command.depth", reason: "phases" })
         }
-        return frames.run({ ...frame, depth }, () => phase.runNested(operation))
+        const nested = phase.nestedPhase(operation)
+        // По черзі, навіть коли хук почав їх разом: замок однієї транзакції їх
+        // між собою не розділяє. Відмова попередньої закрила команду, тож
+        // наступна не починається.
+        const runs = frame.runs!
+        const turn = turnAfter(tx, runs.tail).then(() =>
+          frames.run({ ...frame, depth }, nested)
+        )
+        runs.tail = turn
+        return turn
       })) as HookContext["run"],
     // Властивість є в кожному `ctx`, а тип її дає лише проведенню: хук, що
     // перехопив би `TypeError` поза проведенням, інакше закомітив би команду
@@ -403,6 +582,10 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
     },
     afterCommit(fn) {
       if (!valid()) throw misuse()
+      mayWrite(
+        "afterCommit",
+        "Register the action in onWrite, which runs after the row is stored."
+      )
       tx.afterCommit.push(fn)
     },
   }

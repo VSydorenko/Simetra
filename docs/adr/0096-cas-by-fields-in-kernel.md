@@ -1,6 +1,6 @@
 # ADR-0096: CAS за полями в ядрі команди — `p_expected_values` замість версії
 
-Status: accepted 2026-11-22; пункт про хуки до замка й місце звірки замінює [ADR-0204](0204-lock-and-right-before-application-code.md)
+Status: accepted 2026-11-22; правило для об'єкта з `beforeWrite` замінює [ADR-0204](0204-lock-and-right-before-application-code.md)
 Decided by: architect
 Spec: [Запис клієнта](../architecture/client-write.md) «Конфлікт»; [Права](../architecture/rights.md) «Політики запису й ядро команди»; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1
 
@@ -34,3 +34,17 @@ Spec: [Запис клієнта](../architecture/client-write.md) «Конфл�
 ## Consequences
 
 Більше конфліктів лише там, де є `beforeWrite` (суворіше, не слабше). Польова перевірка рядків ТЧ — пізніше окремим рішенням разом із дельтами рядків. `expectedVersion` в `update` більше не обов'язковий: у пакеті операція без нього успадковує версію попередньої операції над ключем; `expectedValues` без власного `expectedVersion` — відмова ([ADR-0157](0157-document-composite-operations.md)).
+
+## Уточнення
+
+2026-12-28. Наявність `beforeWrite` звірки не міняє
+([ADR-0204](0204-lock-and-right-before-application-code.md)): хук виконується під
+замком рядка, тож застарілого стану він не читає. Більше не діють:
+
+- у «Decision» — `p_expected_values = NULL` і `reason: "version"` для об'єкта з
+  `beforeWrite`;
+- у «Rejected» — відмова від CAS за полями для такого об'єкта;
+- у «Consequences» — «більше конфліктів там, де є `beforeWrite`».
+
+Поля звіряє перше ядро, яке замикає рядок: `<t>_lock`, коли фаза починається із
+замка, інакше `save`. Правило в них одне.

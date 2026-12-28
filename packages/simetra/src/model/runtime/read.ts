@@ -51,17 +51,16 @@ export type Filter =
  */
 export function conditionValueProblem(
   op: FilterOperator,
-  value: unknown
+  value: unknown,
+  inMax: number = FILTER_IN_MAX
 ): string | undefined {
   if (op === "isNull") {
     return value === undefined ? undefined : "isNull takes no value"
   }
   if (op === "in") {
-    return Array.isArray(value) &&
-      value.length > 0 &&
-      value.length <= FILTER_IN_MAX
+    return Array.isArray(value) && value.length > 0 && value.length <= inMax
       ? undefined
-      : `in takes an array of 1 to ${FILTER_IN_MAX} values`
+      : `in takes an array of 1 to ${inMax} values`
   }
   return value === undefined ? `${op} takes a value` : undefined
 }
@@ -71,7 +70,10 @@ export function conditionValueProblem(
  * `attribute` says what the leaf may name: an attribute of a read, a field of
  * a report.
  */
-export function filterConditionSchema(attribute: z.ZodType<string>) {
+export function filterConditionSchema(
+  attribute: z.ZodType<string>,
+  inMax?: number
+) {
   return z
     .strictObject({
       attribute,
@@ -79,7 +81,11 @@ export function filterConditionSchema(attribute: z.ZodType<string>) {
       value: z.unknown().optional(),
     })
     .superRefine((condition, ctx) => {
-      const message = conditionValueProblem(condition.op, condition.value)
+      const message = conditionValueProblem(
+        condition.op,
+        condition.value,
+        inMax
+      )
       if (message !== undefined) {
         // Код бачить стадія 1 у файлах; `filterSchema` його не переносить.
         ctx.addIssue({
@@ -91,8 +97,6 @@ export function filterConditionSchema(attribute: z.ZodType<string>) {
       }
     })
 }
-
-const conditionSchema = filterConditionSchema(z.string())
 
 /**
  * Дерево `and`/`or`/`not` над листом: одна побудова для фільтра читання й
@@ -119,9 +123,7 @@ export type ConditionTree<L> =
   | { not: ConditionTree<L> }
   | L
 
-const nodeSchema: z.ZodType<Filter> = conditionTreeSchema(conditionSchema)
-
-// Порядок гілок `nodeSchema`: гілку вузла обирає наявний ключ.
+// Порядок гілок вузла `conditionTreeSchema`: гілку вузла обирає наявний ключ.
 const NODE_KEYS = ["and", "or", "not", "attribute"] as const
 
 const objectAt = (value: unknown): Record<string, unknown> | undefined =>
@@ -190,28 +192,36 @@ function located(
     : located(inner, root, path)
 }
 
+/** Схема дерева фільтра з межею значень `in`, яку дає вхід. */
+function filterSchemaOf(inMax: number): z.ZodType<Filter> {
+  const nodeSchema: z.ZodType<Filter> = conditionTreeSchema(
+    filterConditionSchema(z.string(), inMax)
+  )
+  return z.preprocess((value, ctx) => {
+    if (!filterWithinLimits(value)) {
+      ctx.addIssue({
+        code: "custom",
+        message: `filter exceeds ${FILTER_DEPTH_MAX} levels or ${FILTER_NODES_MAX} nodes`,
+      })
+      return value
+    }
+    const parsed = nodeSchema.safeParse(value)
+    if (!parsed.success) {
+      const [issue] = parsed.error.issues
+      if (issue !== undefined) {
+        ctx.addIssue({ code: "custom", ...located(issue, value, []) })
+      }
+    }
+    return value
+  }, nodeSchema)
+}
+
 /**
  * A read filter tree (`docs/architecture/data-read.md` «Запит читання»): `{ and
  * }`, `{ or }`, `{ not }` and `{ attribute, op, value? }`, bounded in depth,
  * nodes and `in` values.
  */
-export const filterSchema: z.ZodType<Filter> = z.preprocess((value, ctx) => {
-  if (!filterWithinLimits(value)) {
-    ctx.addIssue({
-      code: "custom",
-      message: `filter exceeds ${FILTER_DEPTH_MAX} levels or ${FILTER_NODES_MAX} nodes`,
-    })
-    return value
-  }
-  const parsed = nodeSchema.safeParse(value)
-  if (!parsed.success) {
-    const [issue] = parsed.error.issues
-    if (issue !== undefined) {
-      ctx.addIssue({ code: "custom", ...located(issue, value, []) })
-    }
-  }
-  return value
-}, nodeSchema)
+export const filterSchema: z.ZodType<Filter> = filterSchemaOf(FILTER_IN_MAX)
 
 /**
  * Upper bound of one server read page of an object, of its tabular section and
@@ -320,39 +330,6 @@ const cardQuerySchema = z
     description:
       "A card: the whole row by `id`, lazy attributes included. `tabularSections` adds its lines, `include` the rows its single-target Ref attributes point to.",
   })
-const listQuerySchema = z
-  .strictObject({
-    object: metadataRefSchema,
-    where: filterSchema.optional(),
-    orderBy: orderBySchema.optional(),
-    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-    limit: z.int().min(1).max(READ_LIMIT_MAX),
-    include: includeSchema.optional(),
-  })
-  .meta({
-    description:
-      "A page of rows without lazy attributes. The key sorts last; past the offset limit sort by the key alone and continue with a `where` on it.",
-  })
-const countQuerySchema = z
-  .strictObject({
-    object: metadataRefSchema,
-    where: filterSchema.optional(),
-    count: z.literal(true),
-  })
-  .meta({
-    description: `A count of rows; past ${READ_COUNT_CAP} it stops and comes \`capped\`. For an exact number use \`groupBy: []\`.`,
-  })
-const groupsQuerySchema = z
-  .strictObject({
-    object: metadataRefSchema,
-    where: filterSchema.optional(),
-    groupBy: groupBySchema,
-    sum: uniqueNames(SUM_MAX).optional(),
-  })
-  .meta({
-    description:
-      "Groups with an exact `count` and optional sums, whole or refused with too-many-groups; no order or paging. `groupBy: []` is one total row. A `null` key is a group of its own.",
-  })
 
 const ownerLinesQuerySchema = z
   .strictObject({
@@ -363,30 +340,6 @@ const ownerLinesQuerySchema = z
   .meta({
     description:
       "All lines of the tabular section of one owner (`owner` is its id), with `ownerVersion`.",
-  })
-const sectionListQuerySchema = z
-  .strictObject({
-    object: metadataRefSchema,
-    tabularSection: z.string(),
-    where: filterSchema.optional(),
-    orderBy: orderBySchema.optional(),
-    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-    limit: z.int().min(1).max(READ_LIMIT_MAX),
-  })
-  .meta({
-    description:
-      "A page of lines of a tabular section over all owners; the owner is the attribute `parent`.",
-  })
-const sectionCountQuerySchema = z
-  .strictObject({
-    object: metadataRefSchema,
-    tabularSection: z.string(),
-    where: filterSchema.optional(),
-    count: z.literal(true),
-  })
-  .meta({
-    description:
-      "A count of lines of a tabular section over all owners, capped like a count of rows.",
   })
 
 // Момент параметра — той самий строгий розбирач, що й `ctx.balances`
@@ -554,38 +507,6 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
 const logicalSourceSchema = registerSourceSchema(metadataRefSchema).meta({
   id: "RegisterSource",
 })
-const registerPageQuerySchema = z
-  .strictObject({
-    register: metadataRefSchema,
-    source: logicalSourceSchema,
-    where: filterSchema.optional(),
-    orderBy: orderBySchema.optional(),
-    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-    limit: z.int().min(1).max(REGISTER_READ_LIMIT_MAX),
-  })
-  .meta({ description: "A page of a register `source`." })
-const registerCountQuerySchema = z
-  .strictObject({
-    register: metadataRefSchema,
-    source: logicalSourceSchema,
-    where: filterSchema.optional(),
-    count: z.literal(true),
-  })
-  .meta({
-    description: `A count of the rows of a register \`source\`; past ${READ_COUNT_CAP} it stops and comes \`capped\`.`,
-  })
-const registerGroupsQuerySchema = z
-  .strictObject({
-    register: metadataRefSchema,
-    source: logicalSourceSchema,
-    where: filterSchema.optional(),
-    groupBy: groupBySchema,
-    sum: uniqueNames(SUM_MAX).optional(),
-  })
-  .meta({
-    description:
-      "Groups of a register `source`, by the rules of the groups of an object.",
-  })
 
 /** The forms of a read, in the order {@link queryFormSchema} expects. */
 export type QueryForms = readonly [
@@ -650,6 +571,143 @@ export function queryFormSchema<const F extends QueryForms>(forms: F) {
   }, z.union(forms))
 }
 
+/** Upper bounds of one read that its entrance sets. */
+export interface ReadLimits {
+  /** Values of one `in`. */
+  readonly in: number
+  /** Rows of a page of an object or of a tabular section. */
+  readonly page: number
+  /** Rows of a page of a register. */
+  readonly registerPage: number
+}
+
+/** The bounds of every read that comes over the network. */
+export const READ_LIMITS: ReadLimits = {
+  in: FILTER_IN_MAX,
+  page: READ_LIMIT_MAX,
+  registerPage: REGISTER_READ_LIMIT_MAX,
+}
+
+/**
+ * The bounds of `ctx.read` in a hook: as many keys and rows as a tabular section
+ * may have lines. One read then finds the prices of a whole document, and no
+ * line is lost to a page. The code is the application's own, not a request.
+ */
+export const HOOK_READ_LIMITS: ReadLimits = {
+  in: TABULAR_LINES_MAX,
+  page: TABULAR_LINES_MAX,
+  registerPage: TABULAR_LINES_MAX,
+}
+
+/**
+ * The schema of a server read under the bounds of its entrance. One builder, so
+ * a form or a rule cannot differ between a request and a hook.
+ */
+export function readQuerySchemaOf(limits: ReadLimits) {
+  const filter = filterSchemaOf(limits.in)
+  const listQuerySchema = z
+    .strictObject({
+      object: metadataRefSchema,
+      where: filter.optional(),
+      orderBy: orderBySchema.optional(),
+      offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+      limit: z.int().min(1).max(limits.page),
+      include: includeSchema.optional(),
+    })
+    .meta({
+      description:
+        "A page of rows without lazy attributes. The key sorts last; past the offset limit sort by the key alone and continue with a `where` on it.",
+    })
+  const countQuerySchema = z
+    .strictObject({
+      object: metadataRefSchema,
+      where: filter.optional(),
+      count: z.literal(true),
+    })
+    .meta({
+      description: `A count of rows; past ${READ_COUNT_CAP} it stops and comes \`capped\`. For an exact number use \`groupBy: []\`.`,
+    })
+  const groupsQuerySchema = z
+    .strictObject({
+      object: metadataRefSchema,
+      where: filter.optional(),
+      groupBy: groupBySchema,
+      sum: uniqueNames(SUM_MAX).optional(),
+    })
+    .meta({
+      description:
+        "Groups with an exact `count` and optional sums, whole or refused with too-many-groups; no order or paging. `groupBy: []` is one total row. A `null` key is a group of its own.",
+    })
+  const sectionListQuerySchema = z
+    .strictObject({
+      object: metadataRefSchema,
+      tabularSection: z.string(),
+      where: filter.optional(),
+      orderBy: orderBySchema.optional(),
+      offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+      limit: z.int().min(1).max(limits.page),
+    })
+    .meta({
+      description:
+        "A page of lines of a tabular section over all owners; the owner is the attribute `parent`.",
+    })
+  const sectionCountQuerySchema = z
+    .strictObject({
+      object: metadataRefSchema,
+      tabularSection: z.string(),
+      where: filter.optional(),
+      count: z.literal(true),
+    })
+    .meta({
+      description:
+        "A count of lines of a tabular section over all owners, capped like a count of rows.",
+    })
+  const registerPageQuerySchema = z
+    .strictObject({
+      register: metadataRefSchema,
+      source: logicalSourceSchema,
+      where: filter.optional(),
+      orderBy: orderBySchema.optional(),
+      offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+      limit: z.int().min(1).max(limits.registerPage),
+    })
+    .meta({ description: "A page of a register `source`." })
+  const registerCountQuerySchema = z
+    .strictObject({
+      register: metadataRefSchema,
+      source: logicalSourceSchema,
+      where: filter.optional(),
+      count: z.literal(true),
+    })
+    .meta({
+      description: `A count of the rows of a register \`source\`; past ${READ_COUNT_CAP} it stops and comes \`capped\`.`,
+    })
+  const registerGroupsQuerySchema = z
+    .strictObject({
+      register: metadataRefSchema,
+      source: logicalSourceSchema,
+      where: filter.optional(),
+      groupBy: groupBySchema,
+      sum: uniqueNames(SUM_MAX).optional(),
+    })
+    .meta({
+      description:
+        "Groups of a register `source`, by the rules of the groups of an object.",
+    })
+  return queryFormSchema([
+    cardQuerySchema,
+    listQuerySchema,
+    countQuerySchema,
+    ownerLinesQuerySchema,
+    sectionListQuerySchema,
+    sectionCountQuerySchema,
+    registerPageQuerySchema,
+    registerCountQuerySchema,
+    groupsQuerySchema,
+    registerGroupsQuerySchema,
+  ])
+}
+
 /**
  * A server read (`docs/architecture/data-read.md` «Запит читання»): a card by
  * id (with its tabular sections), a page by filter tree, a capped count, or
@@ -661,18 +719,7 @@ export function queryFormSchema<const F extends QueryForms>(forms: F) {
  * without the sign of the movement kind or `active`; a balance or a turnover
  * comes from the virtual table.
  */
-export const readQuerySchema = queryFormSchema([
-  cardQuerySchema,
-  listQuerySchema,
-  countQuerySchema,
-  ownerLinesQuerySchema,
-  sectionListQuerySchema,
-  sectionCountQuerySchema,
-  registerPageQuerySchema,
-  registerCountQuerySchema,
-  groupsQuerySchema,
-  registerGroupsQuerySchema,
-])
+export const readQuerySchema = readQuerySchemaOf(READ_LIMITS)
 
 /** Every read form the server accepts: object forms and register forms. */
 export type ServerReadQuery = z.infer<typeof readQuerySchema>

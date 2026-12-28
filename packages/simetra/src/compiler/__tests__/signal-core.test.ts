@@ -305,7 +305,7 @@ describe("the signal flag of the runtime catalog", () => {
             // Перевірка рядка членства й грант творцю кореня — не ядра запису.
             !u.identity.includes("_simetra_member_check(") &&
             !u.identity.includes("_root_creator(") &&
-            // `<doc>_lock` лише замикає рядок і нічого не пише — сигналу немає.
+            // `<t>_lock` лише замикає рядок і нічого не пише — сигналу немає.
             !u.identity.includes("_lock(") &&
             // Перелік цілей позначки теж лише замикає рядки: сигнал кожної
             // цілі шле її ядро.

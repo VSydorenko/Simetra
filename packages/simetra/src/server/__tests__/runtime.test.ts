@@ -783,6 +783,7 @@ describe("an object without operations", () => {
       ...commandObject({ name: "Report", table: "report" }),
       operations: undefined,
       operationFacts: undefined,
+      lock: undefined,
     }
     const readOnlyCatalog = runtimeCatalogSchema.parse({
       ...catalog,

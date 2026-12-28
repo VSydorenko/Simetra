@@ -114,9 +114,10 @@ export interface FakeSourceInit {
   /** The sort language of the fake database; default `"en-US"`. */
   readonly sortLanguage?: string
   /**
-   * Objects whose module has `beforeWrite` (ADR-0096): the server checks the
-   * version instead of the fields (`p_expected_values` is NULL) and refuses
-   * with `reason: "version"`. Default none.
+   * Objects over which the fake judges an `update` with `expectedValues` by the
+   * version and refuses with `reason: "version"`. The server does so only for
+   * another version epoch, whatever hooks the object has (ADR-0204): this is a
+   * short way to that refusal without a switch of the epoch. Default none.
    */
   readonly beforeWrite?: readonly FakeObject[]
 }
@@ -1240,7 +1241,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     "expectedVersion" in op && op.expectedVersion !== undefined
 
   /** Операцію `update` судять її поля, а не версія (ADR-0096). */
-  // Для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка версії.
+  // `beforeWrite` тут — перемикач фейка: сервер і з хуком судить поля.
   const judgedByFields = (op: Operation) =>
     op.action === "update" &&
     op.expectedValues !== undefined &&

@@ -959,7 +959,17 @@ const OBJECT_CHANGES: {
   role: { role: "users" },
   documentBody: { documentBody: { attribute: "title" } },
   admit: { admit: { schema: "public", name: "other_admit" } },
-  operations: { operations: {} },
+  lock: { lock: { schema: "public", name: "other_lock" } },
+  // `update` лишається: без нього схема відхилила б `lock`, і зміну побачило б
+  // уже правило `lock`.
+  operations: {
+    operations: {
+      update: {
+        function: { schema: "public", name: "task_save" },
+        context: "write",
+      },
+    },
+  },
 }
 
 const SECTION_CHANGES: {
