@@ -70,7 +70,6 @@ import {
 import { present } from "./present"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
-import { registerKeyContracts } from "./register-keys"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
 import {
   PRINCIPAL_KEY_PUT_FUNCTION,
