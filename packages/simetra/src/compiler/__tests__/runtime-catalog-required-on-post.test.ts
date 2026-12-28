@@ -3,6 +3,7 @@ import { PLATFORM_VERSION, runtimeCatalogSchema } from "simetra/model"
 import type { CompiledModel } from "simetra/compiler"
 import { buildRuntimeCatalog } from "../runtime-catalog"
 import {
+  catalog,
   commandCoreLayer,
   compileRights,
   policyDomain,
@@ -165,6 +166,65 @@ describe("filledByHandler and filledByDefault", () => {
   // колонки з двох.
   it("names the obligatory attributes a handler of the header assigns", () => {
     expect(facts.handler).toEqual(["text", "about"])
+  })
+
+  // Поза проведенням: той самий реквізит у довіднику без груп має `required`, а з
+  // групами — `requiredForItem`; обох разом власний реквізит не має.
+  it.each([
+    ["required", {}],
+    ["requiredForItem", { hierarchyType: "FoldersAndItems" }],
+  ] as const)("names the %s attributes of a catalog", async (key, folders) => {
+    const { model: compiled, diagnostics } = await compileRights(
+      withSql(
+        policyDomain(writeRoles(), commandCoreLayer(), {
+          "catalogs/Ware/Ware.meta.json": catalog(uuid(9920), "Ware", "ware", {
+            numbering: { autonumber: false },
+            ...folders,
+            attributes: [
+              attribute("sku", { type: "String", length: 20, required: true }),
+              attribute("label", {
+                type: "String",
+                length: 20,
+                required: true,
+              }),
+              attribute("memo", { type: "Text" }),
+            ],
+          }),
+          "event-subscriptions/WareFill/WareFill.meta.json": {
+            id: uuid(9921),
+            kind: "EventSubscription",
+            name: "WareFill",
+            physicalName: "ware_fill",
+            sources: [{ kind: "Catalog", name: "Ware" }],
+            event: "beforeWrite",
+            handler: { schema: "public", name: "ware_fill" },
+          },
+        }),
+        {
+          layer: {},
+          sql: {
+            "sql/public/ware-fill.sql":
+              "CREATE FUNCTION public.ware_fill() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN NEW.sku := 'x'; NEW.memo := 'x'; RETURN NEW; END $$;",
+          },
+        }
+      )
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const { attributes } = buildRuntimeCatalog(compiled!).objects.find(
+      (o) => o.name === "Ware"
+    )!
+    const names = (flag: "required" | "requiredForItem" | "filledByHandler") =>
+      attributes.filter((a) => a[flag] && a.name !== "org").map((a) => a.name)
+    expect({
+      required: names("required"),
+      requiredForItem: names("requiredForItem"),
+      filled: names("filledByHandler"),
+    }).toEqual({
+      required: [],
+      requiredForItem: [],
+      [key]: ["sku", "label"],
+      filled: ["sku"],
+    })
   })
 
   // Літерал і порожній масив каталог несе сам (`defaultValue`).
