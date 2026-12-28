@@ -6,6 +6,7 @@ import {
   useMemo,
   type ReactElement,
 } from "react"
+import type { CatalogEntryReport } from "simetra/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import { ConditionForm, useEditableKinds } from "../list/condition-form"
 import { ConditionText } from "../list/condition-text"
@@ -15,38 +16,44 @@ import { Popover } from "../primitives/popover"
 import { filterAttribute } from "./record-names"
 import { fieldTitle } from "./report-fields"
 import {
-  addedFields,
   conditionOf,
   enteredFilter,
-  screenRows,
+  shownRows,
   withRow,
   type ScreenField,
   type ScreenRow,
 } from "./screen-filters"
 import type { ReportScreen } from "./use-report-screen"
 
-/**
- * The filters the developer brought to the screen: a mark that switches one off
- * without losing its value, the field and the value, which opens the form of a
- * condition. Nothing here forms the report.
- */
-export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
-  const { entry, variant, choice, fixed, titleOf, report } = props.screen
+/** Поле звіту колонкою форми умови; без `kindsOf` — з видами, які форма вводить. */
+export function useScreenField(
+  report: CatalogEntryReport
+): (
+  id: string,
+  kindsOf?: (column: ScreenField["column"]) => ScreenField["kinds"]
+) => ScreenField[] {
   const catalog = useCatalogIndex()
-  const timezone = useTimeZone()
   const editableKinds = useEditableKinds()
-  const { message } = useTexts()
-  const fieldOf = (
-    id: string,
-    kindsOf: (column: ScreenField["column"]) => ScreenField["kinds"]
-  ): ScreenField[] => {
-    const attribute = filterAttribute({ report: entry, catalog }, id)
+  return (id, kindsOf = editableKinds) => {
+    const attribute = filterAttribute({ report, catalog }, id)
     if (attribute === undefined) return []
     // Поле називає відбір своїм `id`, тож так само зветься й колонка форми.
     const column = { name: id, attribute: { ...attribute, name: id } }
     const kinds = kindsOf(column)
     return kinds.length === 0 ? [] : [{ column, kinds }]
   }
+}
+
+/**
+ * The filters on the screen: those the developer brought to it and those an action
+ * on a cell added. A mark switches one off without losing its value, the value
+ * opens the form of a condition. Nothing here forms the report.
+ */
+export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
+  const { entry, variant, choice, fixed, titleOf, report } = props.screen
+  const timezone = useTimeZone()
+  const { message } = useTexts()
+  const fieldOf = useScreenField(entry)
   const held = entry.fields.flatMap(({ id }) =>
     // Закріплене лише показують: вибрати його в формі не мусить бути можна.
     fieldOf(id, ({ attribute }) => conditionKinds(attribute)).flatMap((field) =>
@@ -60,10 +67,12 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
   )
   // Закріплене місцем поле другого рядка не має: два «Клієнти» читались би як
   // вибір.
-  const fields = [...variant.screen, ...addedFields(variant, choice)]
-    .filter((id) => !held.some(({ column }) => column.name === id))
-    .flatMap((id) => fieldOf(id, editableKinds))
-  const rows = screenRows(fields, variant, choice, timezone)
+  const rows = shownRows(
+    (id) => (held.some(({ column }) => column.name === id) ? [] : fieldOf(id)),
+    variant,
+    choice,
+    timezone
+  )
   const change = ({ column }: ScreenRow, next: Parameters<typeof withRow>[5]) =>
     report.choose(withRow(rows, variant, choice, timezone, column.name, next))
   const titleBy = (id: string) =>

@@ -347,14 +347,14 @@ describe("reportDrillSettings: the rest of the settings", () => {
     const wide = { attribute: field("count"), op: "in" as const, value: [7, 8] }
     const other = { attribute: field("active"), op: "eq" as const, value: true }
     const filters = [{ where: wide }, { where: other }]
-    const narrowed = (screen?: string[]) => {
+    const narrowed = (shown?: ReportDrill["shown"]) => {
       const result = reportDrillSettings({
         ...placeOf([seven], { filters }),
-        ...{ group: { field: field("item") }, screen },
+        ...{ group: { field: field("item") }, shown },
       })
       return "settings" in result && result.settings.filters
     }
-    expect(narrowed([field("count")])).toEqual([
+    expect(narrowed([{ where: wide }, { where: other }])).toEqual([
       { where: other },
       { where: eq },
     ])

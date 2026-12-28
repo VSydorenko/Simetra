@@ -714,7 +714,7 @@ describe("the menu of a cell", () => {
     expect(window()).toBeNull()
   })
 
-  it("the menu keeps to the number it was opened on, also when the next result has fewer columns", async () => {
+  it("a new result takes the menu of the old one away, also when it has fewer columns", async () => {
     const two = { ...BY_CLIENT, measures: [QUANTITY, SUM] }
     const o = await withMenu(
       {},
@@ -730,7 +730,7 @@ describe("the menu of a cell", () => {
     await flush()
     await sent[1]!.answer(answer(sent[1]!.settings, byProduct()))
     expect(o.rows()).toBe(3)
-    expect(label()).toBe("Sum: 14,350.00")
+    await waitFor(() => expect(label()).toBeUndefined())
   })
 
   it("a document among the screen fields does not break the screen", () => {
@@ -741,24 +741,78 @@ describe("the menu of a cell", () => {
     expect(o.region.querySelector(`[data-field-id="${STORE}"]`)).not.toBeNull()
   })
 
-  it("a filter an action added has a row, and the person takes it off", async () => {
-    const o = open(
-      { ...ENTRY, variants: [{ ...BY_CLIENT, screen: [] }] },
+  /** Звіт, який уже відкрито з цими відборами поруч із відборами варіанта. */
+  const opened = (
+    over: Partial<typeof BY_CLIENT>,
+    ...added: NonNullable<ReportSettings["filters"]>
+  ) => {
+    const variant = { ...BY_CLIENT, ...over }
+    const { id, period, parts, measures, filters = [] } = variant
+    const settings = { variant: id, period, parts, measures }
+    return open(
+      { ...ENTRY, variants: [variant] },
       undefined,
       {},
       {
-        settings: {
-          ...{ variant: BY_CLIENT.id, period: BY_CLIENT.period },
-          ...{ parts: BY_CLIENT.parts, measures: BY_CLIENT.measures },
-          filters: [{ where: { attribute: STORE, op: "eq", value: "North" } }],
-        },
+        settings: { ...settings, filters: [...filters, ...added] },
       }
     )
-    const row = o.region.querySelector(`[data-field-id="${STORE}"]`)!
-    expect(row.textContent).toContain("North")
-    fireEvent.click(row.querySelector('input[type="checkbox"]')!)
+  }
+  const north = {
+    where: { attribute: STORE, op: "eq" as const, value: "North" },
+  }
+  const row = (o: ReturnType<typeof open>, field: string) =>
+    o.region.querySelector(`[data-field-id="${field}"]`)
+  const switchOff = (o: ReturnType<typeof open>, field: string) =>
+    fireEvent.click(row(o, field)!.querySelector('input[type="checkbox"]')!)
+
+  it("a filter an action added has a row; without it the variant's own stays in force", async () => {
+    const both = {
+      where: {
+        ...{ attribute: STORE, op: "in" as const },
+        value: ["North", "South"],
+      },
+    }
+    // Поля на екрані варіант не має, а власний відбір за ним — має.
+    const o = opened({ screen: [], filters: [both] }, north)
+    expect(row(o, STORE)!.textContent).toContain("North")
+    expect(row(o, STORE)!.textContent).not.toContain("South")
+    switchOff(o, STORE)
     await o.form()
-    expect(sent[0]!.settings).not.toHaveProperty("filters")
+    expect(sent[0]!.settings.filters).toEqual([both])
+  })
+
+  it("a filter by a document has no row that would say «not selected»", () => {
+    const sale = { type: "Document.Sale", id: id(5) }
+    const document = {
+      where: { attribute: RECORDER, op: "eq" as const, value: sale },
+    }
+    expect(row(opened({ screen: [] }, document), RECORDER)).toBeNull()
+    cleanup()
+    expect(row(opened({ screen: [RECORDER] }, document), RECORDER)).toBeNull()
+  })
+
+  it("the condition of a cell replaces the shown filter and leaves the variant's hidden one", async () => {
+    const hidden = {
+      where: {
+        not: { attribute: CLIENT, op: "eq" as const, value: id(900) },
+      },
+    }
+    const chosen = {
+      where: {
+        ...{ attribute: CLIENT, op: "in" as const },
+        value: [eq(master).where.value, id(901)],
+      },
+    }
+    const o = await withMenu({}, byClient(), {
+      ...ENTRY,
+      variants: [{ ...BY_CLIENT, screen: [CLIENT], filters: [hidden, chosen] }],
+    })
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    await later()
+    await press('[data-do="filter"]')
+    await press('[data-do="filter:0"]')
+    expect(o.started[0]!.choice.settings.filters).toEqual([hidden, eq(master)])
   })
 
   it("the days of the cell do not depend on a page of the report", async () => {

@@ -28,9 +28,11 @@ import { useNavigation } from "../navigation"
 import { Dialog } from "../primitives/dialog"
 import { useCellText } from "../result/result-cell"
 import { useOpenReport } from "./open-report"
+import { useScreenField } from "./quick-filters"
 import { actionColumns, fieldTitle } from "./report-fields"
 import type { ReportCellInfo, ReportCellKey } from "./report-items"
 import type { ReportSheetProps } from "./report-sheet"
+import { shownRows } from "./screen-filters"
 import { groupWords, type SheetContext } from "./sheet-part"
 import type { SheetAction, SheetMenuItem, SheetPress } from "./types"
 
@@ -108,14 +110,29 @@ export function useCellMenu(
     return { columns, start }
   }, [applied, columns, name, openReport, subject])
 
+  const fieldOf = useScreenField(report)
+  /** Відбори, що їх показують рядки: їх умова клітинки замінює. */
+  const shown = useMemo(() => {
+    const variant = report.variants.find(
+      ({ id }) => id === applied?.settings.variant
+    )
+    return applied === undefined || variant === undefined
+      ? []
+      : shownRows(
+          fieldOf,
+          variant,
+          { settings: applied.settings },
+          timezone
+        ).flatMap(({ isOn, chosen }) => (isOn && chosen ? [chosen.filter] : []))
+  }, [applied, report, timezone])
+
   const { nameOf } = groupWords(context)
   const titleOf = (group: ReportDrillGroup) =>
     fieldTitle(report, group, { title: context.title, message })
   const textOf = (part: ReportKeyPart) => `${titleOf(part)}: ${nameOf(part)}`
   const place = (key: readonly ReportKeyPart[]) => ({
     ...{ applied: applied!, timezone, columns: parts!.columns, key },
-    screen: report.variants.find(({ id }) => id === applied!.settings.variant)
-      ?.screen,
+    shown,
   })
   const heldBy = (settings: ReportSettings) =>
     reportHeldFields(settings.filters)

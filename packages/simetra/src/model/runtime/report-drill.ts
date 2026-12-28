@@ -58,11 +58,12 @@ export interface ReportCellPlace {
   /** `key` of the row and `path` of the column of the cell, together. */
   key: readonly ReportKeyPart[]
   /**
-   * The fields whose filter the person sees and changes (`screen` of the
-   * variant): the condition of the cell stands instead of it, for two conditions
-   * by one field would show one and hold the other.
+   * Those filters of `applied` that the person sees and changes, each by one
+   * field: the condition of the cell stands instead of the one by its field, for
+   * two conditions by one field would show one and hold the other. The rest of
+   * the filters stay in force.
    */
-  screen?: readonly string[]
+  shown?: NonNullable<ReportSettings["filters"]>
 }
 
 /** What to break the numbers down by; `step` only of `period`. */
@@ -146,7 +147,7 @@ export function reportCellSettings({
   timezone,
   columns,
   key,
-  screen = [],
+  shown = [],
 }: ReportCellPlace): ReportDrillResult {
   const { settings } = applied
   let filters = settings.filters ?? []
@@ -163,10 +164,12 @@ export function reportCellSettings({
       if (where === undefined) return refuse("report.drill-value", field)
       if (holds(filters, where)) continue
       // Рядок звіту вже пройшов попередню умову, тож число те саме.
-      if (screen.includes(field))
-        filters = filters.filter(
-          (one) => !filterFields(one.where as Filter).every((f) => f === field)
+      const seen = shown
+        .filter((one) =>
+          filterFields(one.where as Filter).every((f) => f === field)
         )
+        .map((one) => JSON.stringify(one))
+      filters = filters.filter((one) => !seen.includes(JSON.stringify(one)))
       own.push({ where })
       continue
     }

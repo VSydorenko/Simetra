@@ -220,8 +220,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   const { menuOf } = props
   /**
    * Клітинка меню; `open: false` — меню ще зникає, і дії його про неї. Пункти й
-   * підпис складає відкриття: вони про число, яке людина натиснула, хоч би який
-   * результат прийшов під відкрите меню.
+   * підпис складає відкриття: вони про число, яке людина натиснула.
    */
   const [menu, setMenu] = useState<{
     about: CellMenu
@@ -234,9 +233,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     const names = nameColumns(part)
     if (place.column >= names) {
       const column = place.column - names
-      const over = part.columns[column]
-      // Колонки в новому результаті може вже не бути.
-      if (over === undefined) return undefined
+      const over = part.columns[column]!
       return {
         ...{ part, row, column, path: [...row.path, ...over.path] },
         cell: row.cells[column],
@@ -277,6 +274,11 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         ]
   }
   const menuPlace = menu?.about.place
+  // Новий результат забирає меню старого: числа, про яке воно, на екрані немає.
+  useLayoutEffect(
+    () => setMenu((now) => (now?.open ? { ...now, open: false } : now)),
+    [parts]
+  )
   const labelOf = ({ part, column, cell }: SheetPress): string => {
     const text = cell === undefined ? message("result.total") : cellText(cell)
     return column === undefined
