@@ -196,6 +196,8 @@ export function groupWords(
     switch (value.type) {
       case "empty":
         return { type: "empty" }
+      case "noAccess":
+        return { type: "noAccess" }
       case "hiddenRef":
         return { type: "hiddenRef", id: value.id }
       case "ref": {
@@ -242,7 +244,9 @@ export function groupWords(
         ? "value.hiddenRef"
         : cell.type === "empty"
           ? "value.empty"
-          : "value.unknown",
+          : cell.type === "noAccess"
+            ? "value.noAccess"
+            : "value.unknown",
       options
     )
   }
@@ -453,6 +457,8 @@ function sheetPart(
           })
         : row.key.flatMap(({ field, value }, i) =>
             field === attribute &&
+            // Умова про невидимий рядок не каже нічого, як і відбір.
+            value.type !== "noAccess" &&
             test({ [attribute]: conditionValue(value, attributes.get(field)) })
               ? [i]
               : []
@@ -525,7 +531,7 @@ type Styled = Pick<SheetRow, "groups" | "cells">
 
 /** Значення групи таким, яким його читає суддя умов. */
 function conditionValue(
-  value: ReportKeyPart["value"],
+  value: Exclude<ReportKeyPart["value"], { type: "noAccess" }>,
   attribute: CatalogEntryAttribute | undefined
 ): unknown {
   if (value.type === "value") return value.value

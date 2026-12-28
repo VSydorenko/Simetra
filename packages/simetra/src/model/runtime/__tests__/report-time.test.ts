@@ -5,8 +5,10 @@ import {
   reportDocumentFilter,
   reportRecorderAvailable,
   reportStandardFieldNamed,
+  type ReportNode,
   type ReportPeriodStep,
 } from "simetra/model"
+import { nested } from "../../__tests__/report-tree"
 
 // Документ у налаштуваннях звіту: один суддя для файлу й запиту (спека звітів
 // §5.4). Налаштування тут — за іменами, як у файлі.
@@ -22,6 +24,8 @@ const is = (value: unknown = document()) => ({
 const item = { attribute: "item", op: "eq", value: "1" }
 const filters = (...trees: unknown[]) => trees.map((where) => ({ where }))
 
+const over = (attribute: string) => ({ attribute, op: "gt", value: "0" })
+
 const measures: Record<string, { value?: string; of?: string[] }> = {
   opening: { value: "opening" },
   closing: { value: "closing" },
@@ -34,10 +38,11 @@ const refused = (
   available = true
 ) =>
   refusedReportSettings(
-    { parts: [{ rows: [{ groups: [] }] }], measures: ["receipt"], ...change },
+    { parts: [{ rows: [] }], measures: ["receipt"], ...change },
     reportStandardFieldNamed,
     available,
     {
+      isMeasure: (name) => Object.hasOwn(measures, name),
       componentsOf: (name) => measures[name]?.of ?? [],
       valueOf: (name) => measures[name]?.value,
     }
@@ -45,7 +50,7 @@ const refused = (
 
 describe("refusedReportSettings: a balance and a filter by recorder", () => {
   const BALANCE = "report-recorder-balance"
-  const rows = [{ groups: [] }]
+  const rows: ReportNode[] = []
   const byDate = filters({ attribute: "recorder", op: "isNull" })
 
   it.each<[string, object, boolean]>([
@@ -67,6 +72,16 @@ describe("refusedReportSettings: a balance and a filter by recorder", () => {
       "a measure that only orders",
       { order: [{ by: "closing", direction: "asc" }] },
       true,
+    ],
+    [
+      "a measure that only filters",
+      { filters: [...byDate, { where: { not: over("closing") } }] },
+      true,
+    ],
+    [
+      "a filter by a measure without a balance",
+      { filters: [...byDate, { where: over("receipt") }] },
+      false,
     ],
     [
       "a field in the order",
@@ -111,15 +126,16 @@ describe("refusedReportSettings: a balance and a filter by recorder", () => {
   })
 })
 
-describe("refusedReportSettings: a balance by periods of rows across blocks of columns", () => {
-  const block = (...of: string[]) => ({
-    groups: of.map((field) =>
-      field === "period" ? { field, step: "month" } : { field }
-    ),
-  })
+describe("refusedReportSettings: a balance by periods of rows across branches of columns", () => {
+  const block = (...of: string[]) =>
+    nested(
+      ...of.map((field) =>
+        field === "period" ? { field, step: "month" as const } : { field }
+      )
+    )
   const part = (rows: string[], ...cols: string[]) => ({
-    rows: [block(), block(...rows)],
-    cols: cols.map((field) => block(field)),
+    rows: block(...rows),
+    cols: cols.flatMap((field) => block(field)),
   })
   const balance = { measures: ["growth"] }
 
@@ -151,14 +167,28 @@ describe("refusedReportSettings: a balance by periods of rows across blocks of c
       {
         parts: [
           part(["period"], "a", "b"),
-          { rows: [block()], measures: ["closing"] },
+          { rows: block(), measures: ["closing"] },
         ],
       },
       true,
       [],
     ],
     [
-      "one block of columns",
+      "two branches inside one field of columns",
+      {
+        ...balance,
+        parts: [
+          {
+            rows: [{ field: "item", rows: block("period") }],
+            cols: [{ field: "a", rows: [...block("b"), ...block("c")] }],
+          },
+        ],
+      },
+      true,
+      ["parts.0.cols.0.rows.1"],
+    ],
+    [
+      "one branch of columns",
       { ...balance, parts: [part(["period"], "a")] },
       true,
       [],
@@ -182,14 +212,94 @@ describe("refusedReportSettings: a balance by periods of rows across blocks of c
   })
 })
 
+// Мутація: суддя бачить лише спільні відбори й порядок.
+describe("refusedReportSettings: what a part has of its own", () => {
+  const BALANCE = "report-recorder-balance"
+  const by = (name: string) => [{ by: name, direction: "asc" as const }]
+
+  it("a filter of a part is judged with the shared ones, at its own place", () => {
+    const parts = [
+      { rows: [] },
+      { rows: [], filters: filters(is(document(B))), measures: ["closing"] },
+    ]
+    expect(refused({ filters: filters(is()), parts })).toEqual([
+      `parts.1.filters.0.where.attribute ${BALANCE}`,
+    ])
+    // Обороти кількох документів відмови не мають: залишку в частині немає.
+    expect(
+      refused({
+        filters: filters(is()),
+        parts: parts.map((part) => ({ ...part, measures: ["receipt"] })),
+      })
+    ).toEqual([])
+    const mixed = filters({ and: [item, over("receipt")] })
+    expect(refused({ parts: [{ rows: [], filters: mixed }] })).toEqual([
+      "parts.0.filters.0.where report-filter-mixed",
+    ])
+  })
+
+  it("a shared filter that several parts refuse is named once", () => {
+    const parts = [{ rows: [] }, { rows: [] }]
+    const loose = filters({ not: is() })
+    expect(refused({ filters: loose, parts, measures: ["closing"] })).toEqual([
+      `filters.0.where.not.attribute ${BALANCE}`,
+    ])
+  })
+
+  it("an order of a part adds a balance to it alone, and frees it from the shared one", () => {
+    const loose = filters({ not: is() })
+    const part = { rows: [], filters: loose }
+    expect(refused({ parts: [{ ...part, order: by("closing") }] })).toEqual([
+      `parts.0.filters.0.where.not.attribute ${BALANCE}`,
+    ])
+    expect(
+      refused({ order: by("closing"), parts: [{ ...part, order: [] }] })
+    ).toEqual([])
+  })
+
+  it("every place of a part that names an absent document", () => {
+    const parts = [
+      {
+        rows: [],
+        filters: filters(is()),
+        order: by("recorder"),
+      },
+    ]
+    expect(refused({ parts }, false)).toEqual(
+      ["filters.0.where.attribute", "order.0.by"].map(
+        (path) => `parts.0.${path} report-recorder-unavailable`
+      )
+    )
+  })
+})
+
+it("a filter names either fields or measures: the whole tree is judged, each filter alone", () => {
+  const mixed = "report-filter-mixed"
+  expect(refused({ filters: filters(item, over("receipt")) })).toEqual([])
+  expect(
+    refused({
+      filters: filters(
+        { and: [item, over("receipt")] },
+        over("receipt"),
+        { or: [over("receipt"), { not: item }] },
+        { and: [is(), { or: [over("closing")] }] }
+      ),
+    })
+  ).toEqual([0, 2, 3].map((i) => `filters.${i}.where ${mixed}`))
+})
+
 describe("refusedReportSettings: recorder that is not available", () => {
   const named = {
     parts: [
       {
         rows: [
-          { groups: [{ field: "period", step: "day" }, { field: "recorder" }] },
+          {
+            field: "period",
+            step: "day" as const,
+            rows: [{ field: "recorder" }],
+          },
         ],
-        cols: [{ groups: [{ field: "recorder" }] }],
+        cols: [{ field: "recorder" }],
       },
     ],
     filters: filters(item, { not: is() }),
@@ -201,8 +311,8 @@ describe("refusedReportSettings: recorder that is not available", () => {
   it("refuses every place that names it", () => {
     expect(refused(named, false)).toEqual(
       [
-        "parts.0.rows.0.groups.1.field",
-        "parts.0.cols.0.groups.0.field",
+        "parts.0.rows.0.rows.0.field",
+        "parts.0.cols.0.field",
         "filters.1.where.not.attribute",
         "order.0.by",
         "screen.1",
@@ -258,7 +368,7 @@ describe("reportDocumentFilter", () => {
     const trees = [is(), { or: [is(), item] }]
     expect(split(...trees)).toEqual({
       rest: trees,
-      loose: [["filters", 1, "where", "or", 0, "attribute"]],
+      loose: [[1, "where", "or", 0, "attribute"]],
     })
     expect(split(item)).toEqual({ rest: [item], loose: [] })
   })

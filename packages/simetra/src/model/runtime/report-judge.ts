@@ -9,13 +9,19 @@ import {
 } from "./filter-evaluator"
 import { conditionLeaves } from "../kinds/presentation"
 import type { Filter, FilterCondition } from "./read"
+import { reportCellAttribute } from "./report-cell"
 import {
+  actingMeasures,
   refusedReportSettings,
+  reportNodePath,
+  reportNodes,
+  reportPlace,
   reportStandardFieldOf,
   reportStandardPlaces,
+  reportWritten,
   withinAggregateLimit,
   type ReportMeasureFacts,
-  type ReportSettings,
+  type ReportRequestSettings,
 } from "./report"
 import { isDate } from "../schemas/value-type"
 
@@ -47,6 +53,7 @@ export function reportMeasureFacts({
 }: Pick<CatalogEntryReport, "measures">): ReportMeasureFacts {
   const byId = new Map(measures.map((one) => [one.id, one]))
   return {
+    isMeasure: (id) => byId.has(id),
     componentsOf: (id) => {
       const measure = byId.get(id)
       return measure !== undefined && "formula" in measure
@@ -65,13 +72,13 @@ export function reportMeasureFacts({
 /** Every refusal, the one a request is refused with first. */
 export function reportSettingsRefusals(
   report: Pick<CatalogEntryReport, "id" | "measures" | "variants">,
-  settings: ReportSettings,
+  settings: ReportRequestSettings,
   { columns, recorderAvailable, sortLanguage }: ReportJudgeOptions
 ): ReportSettingsRefusal[] {
   const found: ReportSettingsRefusal[] = []
   const add = (path: readonly PropertyKey[], reason?: string) =>
     void found.push(reason === undefined ? { path } : { path, reason })
-  const { variant, period, parts, order = [], filters = [] } = settings
+  const { variant, period, parts } = settings
 
   if (!report.variants.some((one) => one.id === variant)) add(["variant"])
   // Поле іншого звіту — не поле цього, хоч як воно зветься.
@@ -92,39 +99,33 @@ export function reportSettingsRefusals(
   // Поле без колонки в цьому джерелі для нього не існує.
   parts.forEach((part, p) => {
     for (const side of ["rows", "cols"] as const)
-      part[side]?.forEach(({ groups }, b) =>
-        groups.forEach(({ field }, g) => {
-          if (!columns.has(field))
-            add(["parts", p, side, b, "groups", g, "field"])
-        })
-      )
+      for (const { node, chain } of reportNodes(part[side]))
+        if (!columns.has(chain.at(-1)!.field))
+          add(["parts", p, side, ...reportNodePath(node), "field"])
   })
   const measures = new Map(report.measures.map((one) => [one.id, one]))
-  const known = (
-    list: readonly string[],
-    at: readonly PropertyKey[]
-  ): boolean => {
+  // Назване судять скрізь, де його написано, також там, де воно не діє.
+  const written = reportWritten(settings)
+  let isMeasured = true
+  for (const { at, measures: list = [] } of written)
     list.forEach((id, i) => {
-      if (!measures.has(id)) add([...at, i])
+      if (measures.has(id)) return
+      add([...at, "measures", i])
+      isMeasured = false
     })
-    return list.every((id) => measures.has(id))
-  }
-  const isShared = known(settings.measures, ["measures"])
-  const isOwn = parts.map(({ measures: own = [] }, p) =>
-    known(own, ["parts", p, "measures"])
-  )
-  const ordered = order.flatMap(({ by }, i) => {
-    if (measures.has(by)) return [by]
-    if (!columns.has(by)) add(["order", i, "by"])
-    return []
-  })
+  for (const { at, order = [] } of written)
+    order.forEach(({ by }, i) => {
+      if (!measures.has(by) && !columns.has(by)) add([...at, "order", i, "by"])
+    })
 
   const facts = reportMeasureFacts(report)
-  const isMeasured = isShared && isOwn.every(Boolean)
-  if (isMeasured)
-    parts.forEach(({ measures: own }, p) => {
+  if (isMeasured) {
+    // Частини зі спільними показниками мають одну відмову.
+    const beyond = new Set<string>()
+    parts.forEach((_, p) => {
+      const place = reportPlace(settings, p)
       const within = withinAggregateLimit(
-        [...(own ?? settings.measures), ...ordered],
+        [...place.measures, ...actingMeasures(place, facts.isMeasure)],
         facts.componentsOf,
         (id) => {
           const measure = measures.get(id)!
@@ -133,32 +134,38 @@ export function reportSettingsRefusals(
             : [measure.source, measure.resource, measure.value]
         }
       )
-      if (!within)
-        add(own === undefined ? ["measures"] : ["parts", p, "measures"])
+      const { measures: at } = place.at
+      if (within || beyond.has(at.join("."))) return
+      beyond.add(at.join("."))
+      add(at)
     })
+  }
 
   // Лист судить той самий суддя, що й умови оголошення.
   const fields: FieldInfo = new Map(
-    [...columns].map(([id, attribute]) => [
-      id,
-      { type: attribute.type, attribute },
-    ])
+    [
+      ...columns,
+      ...report.measures.map(
+        ({ id }) => [id, reportCellAttribute(id)] as const
+      ),
+    ].map(([id, attribute]) => [id, { type: attribute.type, attribute }])
   )
   const collator = filterCollator(sortLanguage)
-  filters.forEach(({ where }, i) => {
-    for (const { leaf, pointer } of conditionLeaves<FilterCondition>(
-      where as Filter,
-      `filters/${i}/where`
-    ))
-      try {
-        compileFilter(leaf, fields, collator)
-      } catch (error) {
-        if (!(error instanceof CommandFailure)) throw error
-        // `where.value.0` → `filters.<i>.where.….value.0`.
-        const rest = error.error.path!.split(".").slice(1)
-        add([...pointer.split("/"), ...rest], error.error.reason)
-      }
-  })
+  for (const { at, filters = [] } of written)
+    filters.forEach(({ where }, i) => {
+      for (const { leaf, pointer } of conditionLeaves<FilterCondition>(
+        where as Filter,
+        [...at, "filters", i, "where"].join("/")
+      ))
+        try {
+          compileFilter(leaf, fields, collator)
+        } catch (error) {
+          if (!(error instanceof CommandFailure)) throw error
+          // `where.value.0` → `filters.<i>.where.….value.0`.
+          const rest = error.error.path!.split(".").slice(1)
+          add([...pointer.split("/"), ...rest], error.error.reason)
+        }
+    })
 
   if (isMeasured)
     for (const { path, refusal } of refusedReportSettings(

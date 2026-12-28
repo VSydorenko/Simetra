@@ -318,7 +318,7 @@ describe("the content of a report under the same id", () => {
         r.variants = [
           {
             ...r.variants[0]!,
-            parts: [{ rows: [{ groups: [{ field: "place" }] }] }],
+            parts: [{ rows: [{ field: "place" }] }],
             filters: [],
             order: [],
           },

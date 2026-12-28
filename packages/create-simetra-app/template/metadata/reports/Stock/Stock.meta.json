@@ -30,6 +30,20 @@
       "from": {
         "stock": "product"
       }
+    },
+    {
+      "id": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b",
+      "name": "productGroup",
+      "title": {
+        "uk": "Група товару",
+        "en": "Product group"
+      },
+      "from": {
+        "stock": [
+          "product",
+          "parent"
+        ]
+      }
     }
   ],
   "measures": [
@@ -93,11 +107,7 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "product"
-                }
-              ]
+              "field": "product"
             }
           ]
         }
@@ -126,11 +136,7 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "product"
-                }
-              ]
+              "field": "product"
             }
           ]
         }
@@ -140,6 +146,40 @@
       ],
       "screen": [
         "product"
+      ]
+    },
+    {
+      "id": "aea4f67a-fa1f-4842-88a0-9bfb7fd7aed9",
+      "name": "byGroup",
+      "title": {
+        "uk": "За групами товарів",
+        "en": "By product group"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "parts": [
+        {
+          "rows": [
+            {
+              "field": "productGroup",
+              "rows": [
+                {
+                  "field": "product"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "opening",
+        "receipt",
+        "expense",
+        "closing"
+      ],
+      "screen": [
+        "productGroup"
       ]
     }
   ]

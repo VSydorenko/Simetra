@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "f141bb826c0f3ba61fdf05570872d0754354bf4dc691a6f83113cc09104a3fce",
+  "snapshotHash": "113f2d9944fe459198d2bba986df94c6df817ca66ca1a4c7301d1e237e55a98c",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -1620,7 +1620,7 @@
       },
       "kindLabel": "stock_report",
       "quickSettings": "panel",
-      "readHash": "0279f8979ef6af01464c45614dda89855dd241209a1c48b064f1618bd714fa77",
+      "readHash": "0251a84935316ec5b6aca6ed3012506843b26521b342671ac8086e98e3be7f45",
       "sources": [
         {
           "id": "0c079537-1e13-459e-8d29-996f11353ee7",
@@ -1640,6 +1640,24 @@
             {
               "source": "0c079537-1e13-459e-8d29-996f11353ee7",
               "attribute": "product"
+            }
+          ]
+        },
+        {
+          "id": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b",
+          "name": "productGroup",
+          "title": {
+            "uk": "Група товару",
+            "en": "Product group"
+          },
+          "from": [
+            {
+              "source": "0c079537-1e13-459e-8d29-996f11353ee7",
+              "attribute": "product",
+              "through": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "attribute": "parent"
+              }
             }
           ]
         }
@@ -1765,6 +1783,48 @@
           "measures": [
             "1150b214-c419-4608-a8b5-05148f6320f5"
           ]
+        },
+        {
+          "id": "aea4f67a-fa1f-4842-88a0-9bfb7fd7aed9",
+          "name": "byGroup",
+          "title": {
+            "uk": "За групами товарів",
+            "en": "By product group"
+          },
+          "screen": [
+            "72eb9dc1-9b7b-4ed6-a956-2c07d913031b"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": [],
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b"
+                    },
+                    {
+                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "407bccee-2b55-48a7-99fe-39a9796effa3",
+            "8506bb7a-d01e-4bab-9bd3-669946f04b21",
+            "439f3f91-d7ae-444c-b86a-cd984469751c",
+            "1150b214-c419-4608-a8b5-05148f6320f5"
+          ]
         }
       ]
     },
@@ -1777,7 +1837,7 @@
       },
       "kindLabel": "sales_report",
       "quickSettings": "panel",
-      "readHash": "d8b9398ca85b62baf874509852fe391903ce9acd54662a785a9616d897b334e8",
+      "readHash": "d6359872fea3ea2763e4f824eb91e456735a1455f558764e45026786dbd7fa1a",
       "sources": [
         {
           "id": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",

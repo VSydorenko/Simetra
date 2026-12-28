@@ -28,6 +28,8 @@ import {
   type BaseCastType,
   type CommandError,
   type ErrorPathKind,
+  type Filter,
+  type FilterCondition,
   type KnownMarker,
   type KnownVersions,
   type OrderBy,
@@ -59,6 +61,7 @@ import {
 } from "./decode"
 import { isRegister, withObject, type ReadTarget } from "./errors"
 import {
+  hiddenColumn,
   levelRows,
   documentOrder,
   periodStart,
@@ -66,6 +69,7 @@ import {
   type LevelsClosing,
   type LevelsFold,
   type LevelsRecorder,
+  type LevelsThrough,
 } from "./read-balance"
 import {
   renderFilter,
@@ -631,6 +635,8 @@ interface GroupKey {
   attribute: RuntimeAttribute
   columns: string[]
   pairs: string[]
+  /** Колонка ознаки «рядка не видно»; є лише в поля через посилання. */
+  hidden?: string
   /** Чим ключ стоїть у часі; без цього — звичайний вимір. */
   time?: "period" | "recorder"
 }
@@ -749,10 +755,15 @@ function groupsPlan(
     const attribute = aggregated(columns, name, path, attributeGroupable)
     if ("error" in attribute) return attribute
     if (step === undefined) {
+      const hidden = columns.get(name)?.hidden
       planned.push({
         attribute,
-        columns: columnsOf(attribute).map((column) => `t.${ident(column)}`),
+        columns: [
+          ...columnsOf(attribute),
+          ...(hidden === undefined ? [] : [hidden]),
+        ].map((column) => `t.${ident(column)}`),
         pairs: attributePairs([attribute], "t"),
+        ...(hidden === undefined ? {} : { hidden }),
         ...(name === recorder?.attribute ? { time: "recorder" as const } : {}),
       })
       continue
@@ -779,6 +790,13 @@ function groupsPlan(
     keys.length === 0
       ? "'{}'"
       : `${jsonbBuildObject(planned.flatMap(({ pairs }) => pairs))}::text`
+  const flags = planned.flatMap(({ attribute, hidden }) =>
+    hidden === undefined
+      ? []
+      : [`${literal(attribute.name)}, t.${ident(hidden)}`]
+  )
+  const hiddenText =
+    flags.length === 0 ? "" : `, ${jsonbBuildObject(flags)}::text AS hidden`
   const sumText = (pairs: readonly string[]) =>
     pairs.length === 0 ? "" : `, ${jsonbBuildObject([...pairs])}::text AS sum`
   // Голі агрегати — для зовнішнього `SELECT`. Порожня вибірка має нуль уже тут:
@@ -890,7 +908,7 @@ function groupsPlan(
         : [reached(rows.across, planned.slice(rowGroups))]),
     ].join(" AND ")} AS shown`
   }
-  const text = `SELECT ${key} AS key, ${count} AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
+  const text = `SELECT ${key} AS key${hiddenText}, ${count} AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
   if (values === undefined) {
     if (place !== "") throw new Error("a place has no values")
     return {
@@ -917,7 +935,7 @@ function groupsPlan(
     statement: {
       // Рядки поза відповіддю в межу не входять, тож вона стоїть після них.
       text:
-        `SELECT g.key, g.n${level === "" ? "" : ", g.level"}${place === "" ? "" : ", g.place"}${outer} FROM ` +
+        `SELECT g.key${flags.length === 0 ? "" : ", g.hidden"}, g.n${level === "" ? "" : ", g.level"}${place === "" ? "" : ", g.place"}${outer} FROM ` +
         (shown === ""
           ? `(${text}${limit}) g`
           : `(${text}) g WHERE g.shown${limit}`),
@@ -1591,6 +1609,20 @@ export async function executeRead(
   return { ...result, included }
 }
 
+/** Ключі рівня, чиїх рядків не видно; у згорнутого ключа ознаки немає. */
+function hiddenKeys(
+  value: unknown,
+  keys: readonly RuntimeAttribute[]
+): string[] {
+  const flags = parse(textOf(value, "hidden"))
+  if (!isPlainObject(flags)) throw new Error("read hidden is not an object")
+  return keys.flatMap(({ name }) => {
+    if (!Object.hasOwn(flags, name) || flags[name] === false) return []
+    if (flags[name] !== true) throw new Error("read hidden is not a flag")
+    return [name]
+  })
+}
+
 /**
  * Групи плану з їхніми рівнями. Рівень — лише за числом `GROUPING(…)` рядка, і
  * колонки ключів, яких рівень не має, з ключа йдуть геть: їхній `NULL` не
@@ -1602,7 +1634,12 @@ function decodeGroups(
   { keys, sums, levels, max }: GroupsShape,
   rows: readonly Record<string, unknown>[]
 ):
-  | { level: GroupLevel; group: ReadGroup; place?: number }[]
+  | {
+      level: GroupLevel
+      group: ReadGroup
+      place?: number
+      hidden?: readonly string[]
+    }[]
   | { error: CommandError } {
   if (rows.length > max) {
     const { error } = invalid(
@@ -1639,6 +1676,9 @@ function decodeGroups(
       ...(row.place === undefined
         ? {}
         : { place: decodeSafeInteger(row.place) }),
+      ...(row.hidden === undefined
+        ? {}
+        : { hidden: hiddenKeys(row.hidden, level.keys) }),
     }
   })
 }
@@ -1671,6 +1711,11 @@ export interface LevelGroup {
   count: number
   /** Where the document stands in time among the rows of its level. */
   place?: number
+  /**
+   * Names of its groups through a reference whose row the reader may not see:
+   * `null` there is no value.
+   */
+  hidden?: readonly string[]
   sum?: Record<string, string | null>
 }
 
@@ -1686,11 +1731,12 @@ export async function executeLevels(
 ): Promise<LevelGroup[] | { error: CommandError }> {
   const groups = decodeGroups(target, shape, await run(statement, target))
   if ("error" in groups) return groups
-  return groups.map(({ level, group: { key, count, sum }, place }) => ({
+  return groups.map(({ level, group: { key, count, sum }, place, hidden }) => ({
     level: level.keys.map((attribute) => attribute.name),
     key,
     count,
     ...(place === undefined ? {} : { place }),
+    ...(hidden === undefined ? {} : { hidden }),
     ...(sum === undefined
       ? {}
       : {
@@ -1995,7 +2041,38 @@ export type RegisterLevelsQuery = Omit<
      * over time and need `values`.
      */
     fold: LevelsFold
+    /**
+     * Attributes of the targets of dimensions; `groupBy` and `where` name them
+     * by the name of their `attribute`.
+     */
+    through?: readonly LevelsThrough[]
   }
+
+/**
+ * Умова, яку судять до згортання, і решта. Лише гілки верхнього «і» діляться:
+ * `or` чи `not` з полем через посилання має зміст тільки цілим.
+ */
+function splitFilter(
+  filter: Filter | undefined,
+  through: readonly LevelsThrough[]
+): { source?: Filter; joined?: Filter } {
+  if (filter === undefined) return {}
+  const isJoined = (tree: Filter) =>
+    conditionLeaves<FilterCondition>(tree, "").some(({ leaf }) =>
+      through.some(({ attribute }) => attribute.name === leaf.attribute)
+    )
+  if (!isJoined(filter)) return { source: filter }
+  const branches = (tree: Filter): Filter[] =>
+    "and" in tree ? tree.and.flatMap(branches) : [tree]
+  const all = (trees: Filter[]) =>
+    trees.length <= 1 ? trees[0] : { and: trees }
+  const source = all(branches(filter).filter((tree) => !isJoined(tree)))
+  const joined = all(branches(filter).filter(isJoined))
+  return {
+    ...(source === undefined ? {} : { source }),
+    ...(joined === undefined ? {} : { joined }),
+  }
+}
 
 /**
  * The groups plan of a register source with several levels in one statement:
@@ -2003,7 +2080,9 @@ export type RegisterLevelsQuery = Omit<
  * by {@link executeLevels}. Only the server calls it: a request has neither
  * levels nor `narrow`. The rows are those of the ungrouped twin of the virtual
  * table, and the balances of `fold` are a second read of the same register,
- * under the same `where` and `narrow`.
+ * under the same `where` and `narrow`. A dimension is joined to the visible rows
+ * of its target once, after both reads are folded; the branches of `where` that
+ * name an attribute of `through` are judged there, for both reads at once.
  * Throws on a level outside `groupBy`, a repeated level, a `groupBy` attribute
  * no level has and a filter over ungrouped rows by a column off the key.
  */
@@ -2015,19 +2094,46 @@ export function prepareRegisterLevels(
   if (register === undefined) return invalid("register", "structural")
   const binding = binder()
   const plan = ((): GroupsPlan | { error: CommandError } => {
-    const { fold } = query
+    const { fold, through = [] } = query
+    const { source: where, joined } = splitFilter(query.where, through)
     const select = (
       source: Parameters<typeof registerSelection>[2]["source"]
     ) =>
       registerSelection(
         catalog,
         register,
-        { ...query, source, rows: true },
+        {
+          source,
+          rows: true,
+          ...(where === undefined ? {} : { where }),
+          ...(query.narrow === undefined ? {} : { narrow: query.narrow }),
+        },
         binding.bind
       )
     const selection = select(query.source)
     if ("error" in selection) return selection
-    const { filterColumns } = selection
+    const filterColumns = new Map([
+      ...selection.filterColumns,
+      ...[...attributeColumns(through.map(({ attribute }) => attribute))].map(
+        ([name, column]): [string, FilterColumn] => [
+          name,
+          { ...column, hidden: hiddenColumn(column.attribute!) },
+        ]
+      ),
+    ])
+    for (const { leaf } of joined === undefined
+      ? []
+      : conditionLeaves<FilterCondition>(joined, "where")) {
+      const column = filterColumns.get(leaf.attribute)
+      if (column === undefined) return invalid("where", "structural")
+      if (
+        column.hidden === undefined &&
+        !columnsOf(column.attribute!).every((c) => selection.key.includes(c))
+      )
+        throw new Error(
+          "a filter over ungrouped rows names a column off the key"
+        )
+    }
     const closing =
       fold.balance === undefined ? undefined : select(fold.balance.source)
     if (closing !== undefined && "error" in closing) return closing
@@ -2036,6 +2142,7 @@ export function prepareRegisterLevels(
       filterColumns,
       selection,
       closing,
+      joined,
       binding.bind
     )
     return groupsPlan(query, rows.from, "", filterColumns, binding, {

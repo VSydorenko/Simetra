@@ -125,7 +125,9 @@ async function table(session: SessionClaims, query: Query) {
           ? "∅"
           : value.type === "value"
             ? String(value.value)
-            : value.id
+            : "id" in value
+              ? value.id
+              : value.type
       )
       .join("/")
     expect(Object.hasOwn(out, label)).toBe(false)

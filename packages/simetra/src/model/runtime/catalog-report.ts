@@ -17,9 +17,11 @@ import {
   REPORT_NAMING_BY_ID,
   REPORT_QUICK_SETTINGS,
   REPORT_STANDARD_FIELDS,
+  filterFields,
   reportBodyShape,
   reportLookShape,
-  type ReportSettings,
+  reportRequestSettings,
+  type ReportRequestSettings,
   type ReportStandardField,
 } from "./report"
 
@@ -98,6 +100,17 @@ const fromShape = {
   attribute: z.string(),
 }
 
+/**
+ * The second step of a path: an attribute of the object the column refers to.
+ * The value of the field is that attribute of the target row.
+ */
+const throughShape = {
+  /** The `id` of an entry of the `objects` section. */
+  object: z.guid(),
+  /** Logical name of the attribute. */
+  attribute: z.string(),
+}
+
 const aggregateShape = {
   ...elementShape,
   ...replacesShape,
@@ -131,7 +144,11 @@ const filtersSchema = z.array(
   z.strictObject({ where: conditionTreeSchema(conditionSchema) })
 )
 
-const body = reportBodyShape(REPORT_NAMING_BY_ID)
+const body = reportBodyShape(REPORT_NAMING_BY_ID, {
+  filters: filtersSchema,
+  // Назва — усіма мовами: вона не їде в запит, мову обирає екран.
+  own: { title: localizedStringSchema.optional() },
+})
 const look = reportLookShape(REPORT_NAMING_BY_ID)
 
 // Вигляд каталог несе повний: типових значень екран не вигадує.
@@ -143,7 +160,7 @@ const variantShape = {
   period: body.period,
   parts: body.parts,
   measures: body.measures,
-  filters: filtersSchema.optional(),
+  filters: body.filters,
   order: body.order,
 }
 
@@ -188,7 +205,12 @@ export const catalogEntryReportSchema = z.strictObject({
   fields: z.array(
     z.strictObject({
       ...fieldShape,
-      from: z.array(z.strictObject(fromShape)),
+      from: z.array(
+        z.strictObject({
+          ...fromShape,
+          through: z.strictObject(throughShape).optional(),
+        })
+      ),
     })
   ),
   measures: z.array(
@@ -239,7 +261,15 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
     z.strictObject({
       ...fieldShape,
       description,
-      from: z.array(z.strictObject({ ...fromShape, column: z.string() })),
+      from: z.array(
+        z.strictObject({
+          ...fromShape,
+          column: z.string(),
+          through: z
+            .strictObject({ ...throughShape, column: z.string() })
+            .optional(),
+        })
+      ),
     })
   ),
   measures: z.array(
@@ -290,15 +320,42 @@ export function reportStandardColumns<A extends CatalogEntryAttribute>(
 }
 
 /**
+ * Реквізит цілі як колонка поля: зветься `id` поля, пара теж. Поля пошуку в
+ * ній немає: нормалізована колонка лежить у таблиці цілі.
+ */
+function throughColumn<A extends CatalogEntryAttribute>(
+  id: string,
+  attribute: A
+): A {
+  const { pair } = attribute
+  const column: A & { search?: unknown } = {
+    ...attribute,
+    name: id,
+    column: id,
+    ...(pair === undefined
+      ? {}
+      : { pair: { ...pair, typeColumn: `${id}_type` } }),
+  }
+  delete column.search
+  // Порожнім поле буває завжди: порожнім буває посилання.
+  delete column.notNull
+  return column
+}
+
+/**
  * The columns that the fields of a report take, by the `id` of the field, with
- * `period` and `recorder` among them. All of them are columns of
- * `turnoversByPeriod` of the source register, which has every key column of
- * the register.
+ * `period` and `recorder` among them. A field that names a dimension takes a
+ * column of `turnoversByPeriod` of the source register, which has every key
+ * column of the register. A field through a reference takes an attribute of one
+ * of `objects`, and the `id` of the field is its name and its column: the name
+ * of the attribute may be the name of another dimension. A field whose object
+ * is not among `objects` has no column.
  */
 // Каталог загальний: серверний і клієнтський мають тут ту саму форму.
 export function reportFieldColumns<A extends CatalogEntryAttribute>(
   report: Pick<CatalogEntryReport, "id" | "sources" | "fields">,
-  register: RegisterColumns<A>
+  register: RegisterColumns<A>,
+  objects: readonly { id: string; attributes: readonly A[] }[]
 ): Map<string, A> {
   // Джерело одне до Р4б.
   const source = report.sources[0]!.id
@@ -306,6 +363,15 @@ export function reportFieldColumns<A extends CatalogEntryAttribute>(
   const found = new Map<string, A>()
   for (const field of report.fields) {
     const from = field.from.find((f) => f.source === source)
+    const through = from?.through
+    if (through !== undefined) {
+      const attribute = objects
+        .find(({ id }) => id === through.object)
+        ?.attributes.find(({ name }) => name === through.attribute)
+      if (attribute !== undefined)
+        found.set(field.id, throughColumn(field.id, attribute))
+      continue
+    }
     const column = columns.find(({ name }) => name === from?.attribute)
     if (column !== undefined) found.set(field.id, column)
   }
@@ -349,7 +415,10 @@ export const reportRecorderInCatalog = <A extends CatalogEntryAttribute>(
 export const reportName = (report: { name: string }): string =>
   `${reportRef(report).kind}.${report.name}`
 
-/** The full settings of a declared variant: without its name, titles and look. */
+/**
+ * The settings a request takes for a declared variant: without its name, look
+ * and titles, those of the parts too.
+ */
 export function reportVariantSettings({
   id,
   period,
@@ -357,31 +426,35 @@ export function reportVariantSettings({
   measures,
   filters,
   order,
-}: CatalogEntryReport["variants"][number]): ReportSettings {
-  return {
+}: CatalogEntryReport["variants"][number]): ReportRequestSettings {
+  return reportRequestSettings({
     variant: id,
     period,
     parts,
     measures,
     ...(filters === undefined ? {} : { filters }),
     ...(order === undefined ? {} : { order }),
-  }
+  })
 }
 
-/** The fields of the conditions of a filter, each as many times as it stands there. */
-export const filterFields = (node: Filter): string[] =>
-  "and" in node
-    ? node.and.flatMap(filterFields)
-    : "or" in node
-      ? node.or.flatMap(filterFields)
-      : "not" in node
-        ? filterFields(node.not)
-        : [node.attribute]
+/**
+ * What a filter or a rule of look may name, by `id`: the column of a field or the
+ * cell of a measure. `columns` — of `reportFieldColumns`.
+ */
+export const reportMemberType =
+  (
+    { measures }: Pick<CatalogEntryReport, "measures">,
+    columns: ReadonlyMap<string, CatalogEntryAttribute>
+  ) =>
+  (id: string): CatalogEntryAttribute | undefined =>
+    measures.some((one) => one.id === id)
+      ? reportCellAttribute(id)
+      : columns.get(id)
 
 // Мова не впливає на те, чи прийме умову обчислювач, — лише на його відповідь.
 const JUDGE = filterCollator("en")
 
-/** Whether the evaluator takes the filter; `typeOf` — the column of a field. */
+/** Whether the evaluator takes the filter; `typeOf` — the type of what it names. */
 export function reportFilterHolds(
   where: Filter,
   typeOf: (id: string) => CatalogEntryAttribute | undefined
@@ -413,10 +486,7 @@ export function fittingReportLook(
   columns: ReadonlyMap<string, CatalogEntryAttribute>,
   { screen, view, format }: ReportLook
 ): ReportLook {
-  const typeOf = (id: string) =>
-    report.measures.some((one) => one.id === id)
-      ? reportCellAttribute(id)
-      : columns.get(id)
+  const typeOf = reportMemberType(report, columns)
   const holds = ({ when }: NonNullable<ReportLook["format"]>[number]) =>
     reportFilterHolds(when as Filter, typeOf)
   return {
@@ -431,12 +501,14 @@ export function fittingReportLook(
 export type RuntimeReport = z.infer<typeof runtimeReportSchema>
 
 /**
- * Кожне джерело звіту називає запис розділу `registers` того самого каталогу:
- * з нього двигун бере функцію й колонки.
+ * Кожне джерело звіту називає запис розділу `registers` того самого каталогу, а
+ * поле через посилання — запис розділу `objects` і його реквізит: з них двигун
+ * бере функцію, колонки й таблицю цілі.
  */
 export function reportIssues(
-  reports: readonly { sources: readonly { register: string }[] }[],
+  reports: readonly Pick<CatalogEntryReport, "sources" | "fields">[],
   registers: readonly { id: string }[],
+  objects: readonly { id: string; attributes: readonly { name: string }[] }[],
   ctx: z.RefinementCtx
 ): void {
   reports.forEach((report, r) => {
@@ -446,6 +518,22 @@ export function reportIssues(
         code: "custom",
         path: ["reports", r, "sources", s, "register"],
         message: "register is not an entry of the registers section",
+      })
+    })
+    report.fields.forEach((field, f) => {
+      field.from.forEach(({ through }, n) => {
+        if (
+          through === undefined ||
+          objects
+            .find(({ id }) => id === through.object)
+            ?.attributes.some(({ name }) => name === through.attribute) === true
+        )
+          return
+        ctx.addIssue({
+          code: "custom",
+          path: ["reports", r, "fields", f, "from", n, "through"],
+          message: "through names no attribute of the objects section",
+        })
       })
     })
   })

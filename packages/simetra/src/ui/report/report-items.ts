@@ -11,6 +11,8 @@ export type ReportCellKey =
       readonly key: string
     }
   | { readonly type: "empty" }
+  /** The value lies in a row the person may not read: no key and no card. */
+  | { readonly type: "noAccess" }
 
 /** The pressed cell of a report. */
 export interface ReportCellInfo {

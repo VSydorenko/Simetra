@@ -1340,9 +1340,7 @@ export function kitchenSink(): Map<string, string> {
         name: "main",
         ...caption("main"),
         period: { named: "thisMonth" },
-        parts: [
-          { rows: [{ groups: [{ field: "company" }, { field: "item" }] }] },
-        ],
+        parts: [{ rows: [{ field: "company", rows: [{ field: "item" }] }] }],
         measures: ["opening", "closing", "growth"],
         // Відбір кожної форми на верхньому рівні: ратчет читає шлях даних, а
         // вкладений вузол дав би інший шлях.
@@ -1378,9 +1376,29 @@ export function kitchenSink(): Map<string, string> {
         period: { from: "2026-01-01", to: null },
         parts: [
           {
-            rows: [{ groups: [{ field: "period", step: "month" }] }],
-            cols: [{ groups: [{ field: "period", step: "year" }] }],
+            rows: [{ field: "period", step: "month" }],
+            cols: [{ field: "period", step: "year" }],
             measures: ["opening"],
+            title: { en: "By month" },
+            order: [{ by: "opening", direction: "asc" }],
+            filters: [{ where: { attribute: "company", op: "isNull" } }],
+          },
+          {
+            rows: [],
+            cols: [{ field: "company", rows: [{ field: "item" }] }],
+            // Кожна форма умови, як і у відборах варіанта.
+            filters: [
+              {
+                where: {
+                  attribute: "company",
+                  op: "eq",
+                  value: "00000000-0000-4000-8000-000000000001",
+                },
+              },
+              { where: { and: [{ attribute: "item", op: "isNull" }] } },
+              { where: { or: [{ attribute: "item", op: "isNull" }] } },
+              { where: { not: { attribute: "company", op: "isNull" } } },
+            ],
           },
         ],
         measures: ["opening"],

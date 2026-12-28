@@ -45,15 +45,36 @@ const REPORT = { kind: "Report", name: "StockFlow" } as const
 
 type Look = StockReport & {
   variants: {
-    parts: { measures: string[] }[]
+    parts: {
+      measures: string[]
+      cols: { rows: { field: string }[] }[]
+      filters: { where: { not: { attribute: string } } }[]
+      order: { by: string }[]
+    }[]
     screen: string[]
     format: { when: { attribute: string } }[]
   }[]
 }
-/** Варіант, що називає імена й у вигляді, і у власних показниках частини. */
+/** Варіант, що називає імена й у вигляді, і у власному частини. */
 const withLook = (report: StockReport) => {
   const variant = report.variants[0]!
-  Object.assign(variant.parts[0]!, { measures: ["opening"] })
+  variant.parts.push({
+    rows: [],
+    cols: [
+      {
+        field: "company",
+        rows: [{ field: "warehouse" }, { field: "product" }],
+      },
+    ],
+  } as never)
+  Object.assign(variant.parts[0]!, {
+    measures: ["opening"],
+    filters: [{ where: { not: { attribute: "warehouse", op: "isNull" } } }],
+    order: [
+      { by: "opening", direction: "asc" },
+      { by: "warehouse", direction: "asc" },
+    ],
+  })
   Object.assign(variant, {
     screen: ["warehouse"],
     format: [
@@ -124,7 +145,11 @@ describe("rename cascade in a report", () => {
       (r) => {
         r.fields[0]!.name = "depot"
         const variant = r.variants[0]!
-        variant.parts[0]!.rows[0]!.groups[0]!.field = "depot"
+        variant.parts[0]!.rows[0]!.field = "depot"
+        const { filters, order } = lookOf(r).parts[0]!
+        filters[0]!.where.not.attribute = "depot"
+        order[1]!.by = "depot"
+        lookOf(r).parts[1]!.cols[0]!.rows[0]!.field = "depot"
         variant.filters[0]!.where.and[0]!.attribute = "depot"
         variant.order[1]!.by = "depot"
         lookOf(r).screen[0] = "depot"
@@ -139,7 +164,8 @@ describe("rename cascade in a report", () => {
         r.fields[1]!.name = "item"
         r.measures[2]!.onlyBy = ["item"]
         const variant = r.variants[0]!
-        variant.parts[0]!.rows[0]!.groups[1]!.field = "item"
+        variant.parts[0]!.rows[0]!.rows[0]!.field = "item"
+        lookOf(r).parts[1]!.cols[0]!.rows[1]!.field = "item"
         variant.filters[0]!.where.and[1]!.or![0]!.not!.attribute = "item"
       },
     ],
@@ -153,6 +179,7 @@ describe("rename cascade in a report", () => {
           "( first  +openingCost )*2 - first / -(closing)"
         r.variants[0]!.measures[0] = "first"
         lookOf(r).parts[0]!.measures[0] = "first"
+        lookOf(r).parts[0]!.order[0]!.by = "first"
         lookOf(r).format[0]!.when.attribute = "first"
       },
     ],
@@ -283,12 +310,12 @@ describe("unknown names in a report", () => {
       { declaredIn: "measures", expected: "fields" },
     ],
     [
-      "a measure in groups",
+      "a measure in rows",
       (r) => {
-        r.variants[0]!.parts[0]!.rows[0]!.groups[1]!.field = "opening"
+        r.variants[0]!.parts[0]!.rows[0]!.rows[0]!.field = "opening"
       },
       "report.name-unknown",
-      "/variants/0/parts/0/rows/0/groups/1/field",
+      "/variants/0/parts/0/rows/0/rows/0/field",
       { declaredIn: "measures", expected: "fields" },
     ],
     [
@@ -307,7 +334,7 @@ describe("unknown names in a report", () => {
       },
       "report.name-unknown",
       "/variants/0/filters/0/where/and/1/or/0/not/attribute",
-      { name: "nope", expected: "fields" },
+      { name: "nope", expected: "fields, measures" },
     ],
     [
       "order: a source is neither a field nor a measure",
@@ -453,9 +480,7 @@ describe("canonical form of a report", () => {
       },
     })
     expect((data.variants as object[])[0]).toMatchObject({
-      parts: [
-        { rows: [{ groups: [{ field: warehouse }, { field: product }] }] },
-      ],
+      parts: [{ rows: [{ field: warehouse, rows: [{ field: product }] }] }],
       measures: [opening, closing, growth],
       filters: [
         {

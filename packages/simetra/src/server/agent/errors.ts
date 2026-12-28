@@ -180,7 +180,7 @@ const EXACT_HINTS: readonly {
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },
-    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields. In a report `path` names what is too large: `rows` or `cols` of a part — remove a group there or the block, or take a longer `step`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.",
+    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields; in a report a filter by a field, because one by a measure works after this limit. In a report `path` names what is too large: `rows` or `cols` of a part — remove a field there, or take a longer `step`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.",
   },
   {
     where: {
@@ -201,7 +201,14 @@ const EXACT_HINTS: readonly {
       code: "command.invalid",
       reason: LIMIT_REASONS.reportBlocksBalance,
     },
-    hint: "The report cannot give a balance by periods of rows across several blocks of columns (report-blocks-balance): a row of a period is there where something moved, and each block has its own movements. Keep one block in `cols` of the part named in path, or remove the opening and closing measures and those computed from them from `measures` and `order`, or move the group by `period` to `cols`.",
+    hint: "The report cannot give a balance by periods of rows across several branches of columns (report-blocks-balance): a row of a period is there where something moved, and each branch has its own movements. Keep one branch in `cols` of the part named in path, or remove the opening and closing measures and those computed from them from `measures`, `order` and `filters`, or move the field `period` to `cols`.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportFilterMixed,
+    },
+    hint: "One filter names both fields and measures (report-filter-mixed): a filter by fields holds before the numbers are counted, one by measures after. Split the member of `filters` named in path into two, one with the conditions on fields and one with those on measures: the members are joined by `and`. An `or` between a field and a measure is not possible: form two reports.",
   },
   {
     where: {

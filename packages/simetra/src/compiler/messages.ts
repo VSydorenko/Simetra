@@ -1,9 +1,9 @@
 import {
   BATCH_MAX,
   FILTER_OPERATORS,
-  GROUP_BY_MAX,
   ORDER_BY_MAX,
-  REPORT_BLOCKS_MAX,
+  REPORT_DEPTH_MAX,
+  REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
   REPORT_PERIOD_STEPS,
   REPORT_SCALE_MAX,
@@ -1282,18 +1282,18 @@ const LIMITED_MEMBERS: Readonly<
 > = {
   en: {
     parts: "parts",
-    rows: "blocks of rows",
-    cols: "blocks of columns",
-    groups: "groups",
+    rows: "branches of rows",
+    cols: "branches of columns",
+    field: "fields one inside another",
     measures: "measures",
     order: "order members",
     aggregates: "different aggregates",
   },
   uk: {
     parts: "частин",
-    rows: "блоків рядків",
-    cols: "блоків колонок",
-    groups: "груп",
+    rows: "гілок рядків",
+    cols: "гілок колонок",
+    field: "полів одне в одному",
     measures: "показників",
     order: "членів order",
     aggregates: "різних агрегатів",
@@ -1716,23 +1716,44 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.field-unknown": {
+    // `step` — крок шляху; `target` — вимір, чиєї цілі каталог не має.
     en: (p) =>
-      p.source === undefined
-        ? `The field takes "${p.name}", which is neither a dimension nor the scope carrier of ${p.owner}`
-        : `The field takes nothing from source "${p.source}"`,
+      p.source !== undefined
+        ? `The field takes nothing from source "${p.source}"`
+        : p.target !== undefined
+          ? `The field takes "${p.name}" of the target of "${p.target}", which the runtime catalog does not have`
+          : p.step === "attribute"
+            ? `The field takes "${p.name}", which is not an attribute of ${p.owner}`
+            : p.step === "dimension"
+              ? `The path of the field starts with "${p.name}", which is not a dimension of ${p.owner}`
+              : `The field takes "${p.name}", which is neither a dimension nor the scope carrier of ${p.owner}`,
     uk: (p) =>
-      p.source === undefined
-        ? `Поле бере "${p.name}", а це не вимір і не носій скоупу ${p.owner}`
-        : `Поле нічого не бере з джерела "${p.source}"`,
+      p.source !== undefined
+        ? `Поле нічого не бере з джерела "${p.source}"`
+        : p.target !== undefined
+          ? `Поле бере "${p.name}" цілі виміру "${p.target}", а каталог рантайму її не має`
+          : p.step === "attribute"
+            ? `Поле бере "${p.name}", а це не реквізит ${p.owner}`
+            : p.step === "dimension"
+              ? `Шлях поля починається з "${p.name}", а це не вимір ${p.owner}`
+              : `Поле бере "${p.name}", а це не вимір і не носій скоупу ${p.owner}`,
     hint: {
       en: (p) =>
-        p.source !== undefined
-          ? `A field takes a dimension or the scope carrier of every source: add "${p.source}": "<dimension>" to from.`
-          : `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
+        p.target !== undefined
+          ? `A path reads an object the platform reads with rights: take the dimension "${p.target}" itself, or another field.`
+          : p.step !== undefined
+            ? `A path is a dimension of the register and an attribute of its target, by their names: ${p.known === undefined ? "declare it first" : `write one of ${p.known}`}.`
+            : p.source !== undefined
+              ? `A field takes a dimension or the scope carrier of every source: add "${p.source}": "<dimension>" to from.`
+              : `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
       uk: (p) =>
-        p.source !== undefined
-          ? `Поле бере вимір або носій скоупу кожного джерела: додайте в from "${p.source}": "<вимір>".`
-          : `Поле бере лише вимір або носій скоупу джерела (його називає вид скоупу): ${p.known === undefined ? "спершу оголосіть вимір у регістрі" : `пишіть у from одне з ${p.known}`}.`,
+        p.target !== undefined
+          ? `Шлях читає об'єкт, який платформа читає за правами: візьміть сам вимір "${p.target}" або інше поле.`
+          : p.step !== undefined
+            ? `Шлях — вимір регістра й реквізит його цілі, за іменами: ${p.known === undefined ? "спершу оголосіть його" : `пишіть одне з ${p.known}`}.`
+            : p.source !== undefined
+              ? `Поле бере вимір або носій скоупу кожного джерела: додайте в from "${p.source}": "<вимір>".`
+              : `Поле бере лише вимір або носій скоупу джерела (його називає вид скоупу): ${p.known === undefined ? "спершу оголосіть вимір у регістрі" : `пишіть у from одне з ${p.known}`}.`,
     },
   },
   "report.source-kind": {
@@ -1761,8 +1782,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Поле бере "${p.name}" типу ${p.type}, а за ним групувати не можна`,
     hint: {
-      en: 'A field is what a report groups and filters by, so its dimension takes "eq": no Bytes, Json, RichText or arrays. Take another dimension or remove the field.',
-      uk: 'За полем звіт групує й відбирає, тож його вимір приймає "eq": без Bytes, Json, RichText і масивів. Візьміть інший вимір або приберіть поле.',
+      en: (p) =>
+        `A field is what a report groups and filters by, so ${p.lazy === undefined ? 'its value takes "eq": no Bytes, Json, RichText, arrays or keys' : "it is not a lazy attribute (load: lazy)"}. Take another dimension or attribute, or remove the field.`,
+      uk: (p) =>
+        `За полем звіт групує й відбирає, тож ${p.lazy === undefined ? 'його значення приймає "eq": без Bytes, Json, RichText, масивів і ключів' : "лінивим (load: lazy) воно не буває"}. Візьміть інший вимір чи реквізит або приберіть поле.`,
     },
   },
   "report.measure-value": {
@@ -1932,8 +1955,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `"${p.field ?? "parts"}" of a variant is empty`,
     uk: (p) => `"${p.field ?? "parts"}" варіанта порожній`,
     hint: {
-      en: 'A variant has at least one part, a part at least one block of rows: write parts as [{ "rows": [{ "groups": [{ "field": "..." }] }] }]. An empty groups list in rows gives the total only; a block of cols has at least one group, and a part without columns has no cols.',
-      uk: 'Варіант має щонайменше одну частину, а частина — щонайменше один блок рядків: пишіть parts як [{ "rows": [{ "groups": [{ "field": "..." }] }] }]. Порожній groups у rows дає лише підсумок; блок cols має щонайменше одну групу, а частина без колонок не має cols.',
+      en: 'A variant has at least one part: write parts as [{ "rows": [{ "field": "...", "rows": [{ "field": "..." }] }] }]. An empty rows of a part gives the total only; a field without fields inside has no rows, and a part without columns has no cols: remove the empty list.',
+      uk: 'Варіант має щонайменше одну частину: пишіть parts як [{ "rows": [{ "field": "...", "rows": [{ "field": "..." }] }] }]. Порожній rows частини дає лише підсумок; поле, в якому полів немає, не має rows, а частина без колонок — cols: приберіть порожній перелік.',
     },
   },
   "report.period-step": {
@@ -1965,18 +1988,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: () =>
       'Залишок вимагає відбору за "recorder", який закріплює один документ',
     hint: {
-      en: 'The balance is taken at the moment of one document: write { "attribute": "recorder", "op": "eq", "value": … }, not under "or" or "not", or remove the measures with "opening" and "closing" and the formulas and order over them.',
-      uk: 'Залишок береться на момент одного документа: пишіть { "attribute": "recorder", "op": "eq", "value": … } не під "or" чи "not" або приберіть показники з "opening" і "closing" та формули й порядок над ними.',
+      en: 'The balance is taken at the moment of one document: write { "attribute": "recorder", "op": "eq", "value": … }, not under "or" or "not", or remove the measures with "opening" and "closing" and the formulas, order and filters over them.',
+      uk: 'Залишок береться на момент одного документа: пишіть { "attribute": "recorder", "op": "eq", "value": … } не під "or" чи "not" або приберіть показники з "opening" і "closing" та формули, порядок і відбори над ними.',
     },
   },
   "report.blocks-balance": {
     en: () =>
-      "A balance by periods of rows does not stand across several blocks of columns",
+      "A balance by periods of rows does not stand across several branches of columns",
     uk: () =>
-      "Залишок за періодами в рядках не стоїть у кількох блоках колонок",
+      "Залишок за періодами в рядках не стоїть у кількох гілках колонок",
     hint: {
-      en: 'A row of a period is there where something moved, and each block of columns has its own movements: keep one block in "cols" of this part, or remove the measures with "opening" and "closing" and the formulas and order over them, or move the group by "period" to "cols".',
-      uk: 'Рядок періоду є там, де був рух, а рухи в кожного блоку колонок свої: лишіть у "cols" цієї частини один блок, або приберіть показники з "opening" і "closing" та формули й порядок над ними, або перенесіть групу за "period" до "cols".',
+      en: 'A row of a period is there where something moved, and each branch of columns has its own movements: keep one branch in "cols" of this part, or remove the measures with "opening" and "closing" and the formulas, order and filters over them, or move the field "period" to "cols".',
+      uk: 'Рядок періоду є там, де був рух, а рухи в кожної гілки колонок свої: лишіть у "cols" цієї частини одну гілку, або приберіть показники з "opening" і "closing" та формули, порядок і відбори над ними, або перенесіть поле "period" до "cols".',
+    },
+  },
+  "report.filter-mixed": {
+    en: () => "One filter names both fields and measures",
+    uk: () => "Один відбір називає і поля, і показники",
+    hint: {
+      en: "A filter by fields holds before the numbers are counted, a filter by measures after: write two members of filters, one with the conditions on fields and one with those on measures. The members are joined by and; an or between a field and a measure is not possible.",
+      uk: "Відбір за полями діє до підрахунку чисел, а за показниками — після: пишіть два члени filters, один з умовами на поля, другий — на показники. Члени з'єднує «і»; «або» між полем і показником неможливе.",
     },
   },
   "report.variant-empty": {
@@ -1994,45 +2025,59 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.path-length": {
+    // `reason` — чому перший крок шляху не годиться; без нього не та довжина.
     en: (p) =>
-      `The field takes a path through a dimension of source "${p.field ?? "?"}"`,
-    uk: (p) => `Поле бере з джерела "${p.field ?? "?"}" шлях через вимір`,
+      p.reason === "carrier"
+        ? `The path of the field starts with "${p.name}", which is the scope carrier, not a dimension`
+        : p.reason === "pair"
+          ? `The path of the field starts with "${p.name}", which refers to objects of several kinds`
+          : p.reason === "value"
+            ? `The path of the field starts with "${p.name}", which refers to no object`
+            : `The path of the field from source "${p.field ?? "?"}" is not two names`,
+    uk: (p) =>
+      p.reason === "carrier"
+        ? `Шлях поля починається з "${p.name}", а це носій скоупу, не вимір`
+        : p.reason === "pair"
+          ? `Шлях поля починається з "${p.name}", а він посилається на об'єкти кількох видів`
+          : p.reason === "value"
+            ? `Шлях поля починається з "${p.name}", а він ні на що не посилається`
+            : `Шлях поля з джерела "${p.field ?? "?"}" — не два імені`,
     hint: {
-      en: 'A field names the dimension itself: write "from": { "<source>": "<dimension>" }, not a list.',
-      uk: 'Поле називає сам вимір: пишіть "from": { "<джерело>": "<вимір>" }, а не список.',
+      en: 'The first step of a path is a dimension of the register with one kind of target, the second and last one is an attribute of that target: write "from": { "<source>": ["<dimension>", "<attribute>"] }, or the dimension alone as "<dimension>".',
+      uk: 'Перший крок шляху — вимір регістра з одним видом цілі, другий і останній — реквізит цієї цілі: пишіть "from": { "<джерело>": ["<вимір>", "<реквізит>"] } або сам вимір — "<вимір>".',
     },
   },
   "report.limits": {
     en: (p) =>
-      `A variant has too many ${LIMITED_MEMBERS.en[String(p.field)] ?? "members"}${p.blocks === undefined ? "" : ` in ${p.blocks}`}`,
+      `A variant has too many ${LIMITED_MEMBERS.en[String(p.field)] ?? "members"}${p.with === undefined ? "" : `, together with ${p.with}`}`,
     uk: (p) =>
-      `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}${p.blocks === undefined ? "" : ` у ${p.blocks}`}`,
+      `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}${p.with === undefined ? "" : `, разом із ${p.with}`}`,
     hint: {
-      en: `A variant takes at most ${REPORT_PARTS_MAX} parts; a part ${REPORT_BLOCKS_MAX} blocks of rows and ${REPORT_BLOCKS_MAX} of columns, ${GROUP_BY_MAX} groups in a block of rows together with a block of columns, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
-      uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — блоків рядків і блоків колонок: по ${REPORT_BLOCKS_MAX}, груп у блоці рядків разом із блоком колонок: ${GROUP_BY_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+      en: `A variant takes at most ${REPORT_PARTS_MAX} parts; a part ${REPORT_LEAVES_MAX} branches of rows and ${REPORT_LEAVES_MAX} of columns, each up to a field without others inside, ${REPORT_DEPTH_MAX} fields one inside another in rows and columns together, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
+      uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — гілок рядків і гілок колонок, кожна до поля без інших у ньому: по ${REPORT_LEAVES_MAX}, полів одне в одному в рядках і колонках разом: ${REPORT_DEPTH_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
     },
   },
   "report.duplicate": {
     en: (p) =>
       p.first === undefined
-        ? `"${p.name ?? "?"}" is repeated in ${p.blocks ?? "the variant"}`
+        ? `"${p.name ?? "?"}" is repeated in ${p.with ?? "the variant"}`
         : `Field "${p.name}" takes the same from as field "${p.first}"`,
     uk: (p) =>
       p.first === undefined
-        ? `"${p.name ?? "?"}" повторюється у ${p.blocks ?? "варіанті"}`
+        ? `"${p.name ?? "?"}" повторюється у ${p.with ?? "варіанті"}`
         : `Поле "${p.name}" бере той самий from, що й поле "${p.first}"`,
     hint: {
       en: (p) =>
         p.parent === "screen"
           ? "A field of screen starts from one filter: join the two conditions with and in one filter, or remove the field from screen."
           : p.first === undefined
-            ? "Measures, fields of screen, order members and the groups of a block of rows together with a block of columns are each listed once: remove the repeated entry."
+            ? "Measures, fields of screen and order members are each listed once. A field with its step stands once on a path from the root and not in rows and columns of one part at once; two branches may repeat it. Remove the repeated entry."
             : `Each field of a report has its own from: keep one field, "${p.first}", remove "${p.name}" and name "${p.first}" wherever it was used.`,
       uk: (p) =>
         p.parent === "screen"
           ? "Поле зі screen починає з одного відбору: зведіть дві умови через and в один відбір або приберіть поле зі screen."
           : p.first === undefined
-            ? "Показники, поля screen, члени order і групи блоку рядків разом із блоком колонок називають по одному разу: приберіть повторний запис."
+            ? "Показники, поля screen і члени order називають по одному разу. Поле з його кроком стоїть раз на шляху від кореня й не в рядках і колонках однієї частини водночас; у двох гілках воно може повторитись. Приберіть повторний запис."
             : `Кожне поле звіту має власний from: лишіть одне поле, "${p.first}", приберіть "${p.name}" і називайте "${p.first}" всюди, де було воно.`,
     },
   },

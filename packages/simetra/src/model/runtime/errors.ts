@@ -80,13 +80,18 @@ export const LIMIT_REASONS = {
    */
   reportRecorderBalance: "report-recorder-balance",
   /**
-   * An opening or closing balance in a part with several blocks of columns and
-   * a group of rows by `period`. A period stands in the rows where something
-   * moved in its own block, so a balance of the other block would be missing.
-   * Keep one block of columns, or remove the balances and the measures computed
-   * from them from `measures` and `order`.
+   * An opening or closing balance in a part with several branches of columns and
+   * a field `period` in rows. A period stands in the rows where something moved
+   * in its own branch, so a balance of the other branch would be missing. Keep
+   * one branch of columns, or remove the balances and the measures computed
+   * from them from `measures`, `order` and `filters`.
    */
   reportBlocksBalance: "report-blocks-balance",
+  /**
+   * One filter of a report names both fields and measures: a filter by fields
+   * holds before the numbers are counted, one by measures after.
+   */
+  reportFilterMixed: "report-filter-mixed",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

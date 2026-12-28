@@ -57,7 +57,12 @@ export const clientCatalogSchema = z
     // Клієнт мапить `creatorMember` записом довідника членства з цього ж
     // каталогу: без нього мапінг не мав би, за чим іти.
     registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
-    reportIssues(catalog.reports ?? [], catalog.registers ?? [], ctx)
+    reportIssues(
+      catalog.reports ?? [],
+      catalog.registers ?? [],
+      catalog.objects,
+      ctx
+    )
     const ids = new Set(catalog.objects.map((o) => o.id))
     catalog.objects.forEach((object, index) => {
       // Колонка скоупу без поля: клієнт не мав би, з якого поля читати скоуп

@@ -1,17 +1,20 @@
 import { z } from "zod"
 import type { CatalogEntryAttribute } from "./catalog"
 import {
-  filterFields,
   fittingReportLook,
   reportFilterHolds,
   reportLookSchema,
+  reportMemberType,
   type CatalogEntryReport,
   type ReportLook,
 } from "./catalog-report"
 import type { Filter } from "./read"
 import {
+  filterFields,
   reportGroupKey,
   reportSettingsSchema,
+  reportWritten,
+  type ReportNode,
   type ReportSettings,
 } from "./report"
 
@@ -69,9 +72,10 @@ export interface FittingReportChoice extends KeptReportChoice {
   /** What stands now in the place of a replaced field or measure, by the old id. */
   readonly moved: ReadonlyMap<string, string>
   /**
-   * The filters in force that the report cannot take any more. They stay in
-   * `settings`, and the report is not formed until the person decides: without
-   * them the numbers would silently be wider.
+   * The filters in force that the report cannot take any more, those of the
+   * parts too: the very members of `settings.filters` and of `filters` of its
+   * parts. They stay there, and the report is not formed until the person
+   * decides: without them the numbers would silently be wider.
    */
   readonly stuck: ReportFilters
   /** Nothing is left to show; `settings` are kept as they were. */
@@ -141,18 +145,43 @@ export function fittingReportChoice(
       ...one,
       where: renamed(one.where as Filter, nameOf),
     })) as ReportFilters
+  const typeOf = reportMemberType(report, columns)
   const holds = ({ where }: ReportFilters[number]) =>
-    reportFilterHolds(where as Filter, (id) => columns.get(id))
+    reportFilterHolds(where as Filter, typeOf)
 
   const measuresOf = (list: readonly string[]) =>
     once(list.map(nameOf), (id) => id).filter((id) => stays(id, isMeasure(id)))
-  type Block = ReportSettings["parts"][number]["rows"][number]
-  const blockOf = ({ groups }: Block): Block => ({
-    groups: once(
-      groups.map((one) => ({ ...one, field: nameOf(one.field) })),
-      reportGroupKey
-    ).filter(({ field }) => stays(field, columns.has(field))),
-  })
+  type Order = NonNullable<ReportSettings["order"]>
+  const orderOf = (order: Order): Order =>
+    once(
+      order.map((one) => ({ ...one, by: nameOf(one.by) })),
+      ({ by }) => by
+    ).filter(({ by }) => stays(by, columns.has(by) || isMeasure(by)))
+  /**
+   * Дерево без зниклих вузлів: діти стають на місце вузла, а вузол, під яким
+   * нікого не лишилось, — листок. Те саме з повтором предка: наступник міг уже
+   * стояти над своїм попередником.
+   */
+  const nodesOf = (
+    nodes: readonly ReportNode[],
+    above: readonly string[] = []
+  ): ReportNode[] =>
+    nodes.flatMap(({ rows = [], ...node }) => {
+      const own = { ...node, field: nameOf(node.field) }
+      const key = reportGroupKey(own)
+      const isHere =
+        stays(own.field, columns.has(own.field)) && !above.includes(key)
+      const inside = nodesOf(rows, isHere ? [...above, key] : above)
+      if (!isHere) return inside
+      return [inside.length === 0 ? own : { ...own, rows: inside }]
+    })
+  /** Вимкнені відбори без тих, що вже не діють: чисел вони не міняли. */
+  const asideOf = (list: ReportFilters): ReportFilters =>
+    filtersOf(list).filter((one) => {
+      if (holds(one)) return true
+      for (const id of filterFields(one.where as Filter)) gone.add(id)
+      return false
+    })
 
   const { variant, period, parts, measures, filters, order } = kept.settings
   const filled = {
@@ -162,43 +191,41 @@ export function fittingReportChoice(
       ? variant
       : report.variants[0]!.id,
     period,
-    parts: parts.map(({ rows, cols, measures: own }) => {
-      const blocks = cols
-        ?.map(blockOf)
-        .filter(({ groups }) => groups.length > 0)
+    parts: parts.map((part) => {
+      const across = nodesOf(part.cols ?? [])
+      const own = { ...part }
+      delete own.cols
       return {
-        rows: rows.map(blockOf),
-        ...(blocks === undefined || blocks.length === 0
+        ...own,
+        rows: nodesOf(part.rows),
+        // Без жодної колонки частина стає списком.
+        ...(across.length === 0 ? {} : { cols: across }),
+        ...(part.measures === undefined
           ? {}
-          : { cols: blocks }),
-        ...(own === undefined ? {} : { measures: measuresOf(own) }),
+          : { measures: measuresOf(part.measures) }),
+        ...(part.filters === undefined
+          ? {}
+          : { filters: filtersOf(part.filters) }),
+        ...(part.order === undefined ? {} : { order: orderOf(part.order) }),
+        ...(part.off === undefined ? {} : { off: asideOf(part.off) }),
       }
     }),
     measures: measuresOf(measures),
     ...(filters === undefined ? {} : { filters: filtersOf(filters) }),
-    ...(order === undefined
-      ? {}
-      : {
-          order: once(
-            order.map((one) => ({ ...one, by: nameOf(one.by) })),
-            ({ by }) => by
-          ).filter(({ by }) => stays(by, columns.has(by) || isMeasure(by))),
-        }),
+    ...(order === undefined ? {} : { order: orderOf(order) }),
   }
   const judged = reportSettingsSchema.safeParse(filled)
   const settings = judged.success
     ? judged.data
     : { ...kept.settings, variant: filled.variant }
 
-  for (const { where } of settings.filters ?? [])
-    for (const id of filterFields(where as Filter)) stays(id, columns.has(id))
-
-  const aside = filtersOf(kept.off ?? [])
-  const off = aside.filter((one) => {
-    if (holds(one)) return true
-    for (const id of filterFields(one.where as Filter)) gone.add(id)
-    return false
-  })
+  const inForce = reportWritten(settings).flatMap(
+    ({ filters: list = [] }) => list
+  )
+  for (const { where } of inForce)
+    for (const id of filterFields(where as Filter))
+      stays(id, typeOf(id) !== undefined)
+  const off = asideOf(kept.off ?? [])
 
   const { screen, view, format } = kept.look ?? {}
   const whole: ReportLook = {
@@ -226,7 +253,7 @@ export function fittingReportChoice(
     ...(kept.look === undefined ? {} : { look }),
     gone: [...gone],
     moved,
-    stuck: (settings.filters ?? []).filter((one) => !holds(one)),
+    stuck: inForce.filter((one) => !holds(one)),
     isEmpty: !judged.success,
   }
 }

@@ -31,6 +31,12 @@ export interface FieldDescriptor {
   readonly type: FilterFieldType
   /** The catalog attribute; absent for the key and the version. */
   readonly attribute?: CatalogEntryAttribute
+  /**
+   * NULL here is the lack of a number, not an empty value: no condition holds
+   * over it, `isNull` and a negated one neither. A cell of a report without a
+   * number is such.
+   */
+  readonly noNull?: true
 }
 
 /** Fields of one catalog entry by logical name. */
@@ -205,7 +211,9 @@ function condition(
   if (refusal !== undefined) refuse(`${path}.op`, refusal)
   const kind = kindOf(field)
   const valuePath = `${path}.value`
-  if (op === "isNull") return (row) => isNullish(row[name])
+  if (op === "isNull")
+    return (row) =>
+      isNullish(row[name]) ? (field.noNull ? undefined : true) : false
   // `= NULL` у SQL мовчки дав би порожню множину: будівник відмовляє (В5).
   const notNull = (item: unknown, at: string, reason?: string) => {
     if (item === null) refuse(at, reason)

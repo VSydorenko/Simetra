@@ -940,7 +940,7 @@ describe("what the report no longer has", () => {
     await o.choose("Mine")
     expect(o.sent).toHaveLength(0)
     expect(note(o, "stuck 0")).toBe(
-      "The filter «Store» does not work any more: the report no longer has its field. The report is not formed: without the filter the numbers would cover more records."
+      "The filter «Store» does not work any more: the report no longer has its field or measure. The report is not formed: without the filter the numbers would cover more records."
     )
     expect(o.text()).not.toContain("then press")
     expect(o.choice().settings.filters).toEqual([FILTER(STORE)])
@@ -956,6 +956,58 @@ describe("what the report no longer has", () => {
     expect(o.sent).toHaveLength(1)
     expect(lastRequest(o)).not.toHaveProperty("filters")
     expect(o.choice().own?.id).toBe(key(1))
+  })
+
+  // Мутації: рантайм не дає полям цілей; показник судять за колонками полів.
+  it("a field through a reference and a filter by a measure are still there; a measure that is gone stops the report", async () => {
+    const THROUGH = id(14)
+    const entry: CatalogEntryReport = {
+      ...ENTRY,
+      fields: [
+        ...ENTRY.fields,
+        {
+          ...{ id: THROUGH, name: "through", title: { en: "Its name" } },
+          from: [
+            {
+              ...{ source: ENTRY.sources[0]!.id, attribute: "client" },
+              through: { object: RUNTIME_OBJECTS[0]!.id, attribute: "title" },
+            },
+          ],
+        },
+      ],
+    }
+    const more = {
+      where: { attribute: SUM, op: "gt" as const, value: "10" },
+    }
+    const body = bodyOf({
+      parts: [{ rows: [{ groups: [{ field: THROUGH }] }] }],
+      filters: [FILTER(THROUGH), more],
+      order: [{ by: THROUGH, direction: "asc" }],
+    })
+    const o = await mount([[1, "Mine", body]], { entry })
+    await o.choose("Mine")
+    expect(o.sent).toHaveLength(1)
+    expect(lastRequest(o)).toEqual(body.settings)
+    expect(o.region().querySelectorAll("[data-note]")).toHaveLength(0)
+    await changePeriod(o)
+    await o.act("save")
+    const { parts, filters, order } = body.settings
+    expect(o.stored(1).body).toMatchObject({
+      settings: { parts, filters, order, period: { from: "2026-11-01" } },
+      names: { [THROUGH]: "Its name", [SUM]: "Sum" },
+    })
+    cleanup()
+
+    const lost = await mount([[1, "Mine", body]], {
+      entry: { ...entry, measures: without(SUM).measures },
+    })
+    await lost.choose("Mine")
+    expect(lost.sent).toHaveLength(0)
+    expect(note(lost, "stuck 0")).toContain(
+      "The filter «Old sum» does not work any more: the report no longer has its field or measure."
+    )
+    await lost.press("Take the filter away")
+    expect(lastRequest(lost).filters).toEqual([FILTER(THROUGH)])
   })
 
   it("while it is stopped, nothing offers to form it, and its field is named once", async () => {

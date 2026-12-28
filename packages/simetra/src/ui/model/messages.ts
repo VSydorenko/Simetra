@@ -279,6 +279,7 @@ export const en = {
   "value.empty": "empty",
   "menu.back": "Back",
   "value.hiddenRef": "unavailable record",
+  "value.noAccess": "no access",
   "value.missing.undefined": "not defined",
   "value.missing.notApplicable": "not applicable",
   "value.missing.unavailable": "no access",
@@ -317,6 +318,8 @@ export const en = {
   "report.recorder": "Document",
   "report.drill": "Break down…",
   "report.drillTitle": "Break down by a field",
+  "report.drillNoAccess":
+    "This group holds records you have no access to, so there is nothing to break it down by.",
   "report.drillFilters": "The new report is filtered by:",
   "report.drillNoFilters": "The cell adds no filters.",
   "report.openRecord": "Open",
@@ -375,7 +378,7 @@ export const en = {
   "report.stuckNamed": "The filter",
   "report.stuckNameless": "One of the filters",
   "report.stuckMisfit": "its condition does not fit the field now",
-  "report.stuckField": "the report no longer has its field",
+  "report.stuckField": "the report no longer has its field or measure",
   "report.stuckWhy":
     "The report is not formed: without the filter the numbers would cover more records.",
   "report.dropFilter": "Take the filter away",
@@ -460,18 +463,19 @@ export const en = {
   "report.tooMuch":
     "There is too much data for one report. Narrow the period or the filters.",
   "report.tooManyColumns":
-    "There are too many columns. Remove a group of the columns or take a longer step of the period.",
+    "There are too many columns. Remove a group of the columns or a measure, or take a longer step of the period.",
   "report.tooManyRows":
-    "There are too many rows. Remove a group of the rows or narrow the period or the filters.",
+    "There are too many rows. Remove a group of the rows, narrow the period or add a filter by a field: a filter by a measure does not lower this number.",
   "report.tooBigTable":
     "The table has too many cells. Remove some of its measures or a group of its rows or columns.",
   "report.blocksBalance":
-    "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order.",
+    "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order and the filters.",
   "report.timeout":
     "The report takes too long to form. Narrow the period or the filters, or remove a table or a block of columns.",
   "report.forbidden": "You have no right to form this report. No access to",
   "report.previousHere": "These are the previous numbers.",
   "report.previousKept": "The previous numbers are below.",
+  "report.totalsAll": "Totals cover all the data, not only the rows shown.",
   "report.formedAt": "Formed",
   "report.scope": "Access",
   "report.scopePart": "only the data open to you",
@@ -874,6 +878,7 @@ export const uk: Record<MessageKey, string> = {
   "value.empty": "порожньо",
   "menu.back": "Назад",
   "value.hiddenRef": "недоступний запис",
+  "value.noAccess": "немає доступу",
   "value.missing.undefined": "не визначено",
   "value.missing.notApplicable": "не застосовно",
   "value.missing.unavailable": "немає доступу",
@@ -911,6 +916,8 @@ export const uk: Record<MessageKey, string> = {
   "report.recorder": "Документ",
   "report.drill": "Розшифрувати…",
   "report.drillTitle": "Розшифрувати за полем",
+  "report.drillNoAccess":
+    "У цій групі записи, до яких немає доступу, тож розшифровки немає.",
   "report.drillFilters": "Відборами стануть:",
   "report.drillNoFilters": "Відборів клітинка не додає.",
   "report.openRecord": "Відкрити",
@@ -968,7 +975,7 @@ export const uk: Record<MessageKey, string> = {
   "report.stuckNamed": "Відбір",
   "report.stuckNameless": "Один із відборів",
   "report.stuckMisfit": "його умова полю вже не підходить",
-  "report.stuckField": "його поля у звіті вже немає",
+  "report.stuckField": "його поля чи показника у звіті вже немає",
   "report.stuckWhy":
     "Звіт не формується: без відбору числа охопили б більше записів.",
   "report.dropFilter": "Прибрати відбір",
@@ -1052,18 +1059,19 @@ export const uk: Record<MessageKey, string> = {
   "report.tooMuch":
     "Забагато даних для одного звіту. Звузьте період або відбори.",
   "report.tooManyColumns":
-    "Забагато колонок. Приберіть групу з колонок або візьміть довший крок періоду.",
+    "Забагато колонок. Приберіть групу з колонок чи показник або візьміть довший крок періоду.",
   "report.tooManyRows":
-    "Забагато рядків. Приберіть групу з рядків або звузьте період чи відбір.",
+    "Забагато рядків. Приберіть групу з рядків, звузьте період або додайте відбір за полем: відбір за показником цього числа не зменшує.",
   "report.tooBigTable":
     "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
   "report.blocksBalance":
-    "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку.",
+    "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку й відборів.",
   "report.timeout":
     "Звіт формується надто довго. Звузьте період чи відбори або приберіть таблицю чи блок колонок.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousHere": "Тут попередні числа.",
   "report.previousKept": "Нижче попередні числа.",
+  "report.totalsAll": "Підсумки охоплюють усі дані, а не лише показані рядки.",
   "report.formedAt": "Сформовано",
   "report.scope": "Доступ",
   "report.scopePart": "лише відкрита вам частина даних",

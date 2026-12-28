@@ -342,7 +342,8 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       // Перший натиск меню вже відкрив, другий вибирає в ньому перше.
       const [first] = itemsOf(place)
       setMenu((now) => now && { ...now, open: false })
-      if (first !== undefined && "onSelect" in first) first.onSelect()
+      if (first !== undefined && "onSelect" in first && first.disabled !== true)
+        first.onSelect()
       return
     }
     // Людина виділила текст мишею, а не натиснула.

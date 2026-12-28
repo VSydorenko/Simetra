@@ -71,10 +71,8 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "client"
-                },
+              "field": "client",
+              "rows": [
                 {
                   "field": "product"
                 }
@@ -105,11 +103,7 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "product"
-                }
-              ]
+              "field": "product"
             }
           ]
         }
@@ -136,11 +130,7 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "client"
-                }
-              ]
+              "field": "client"
             }
           ]
         }
@@ -167,21 +157,13 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "product"
-                }
-              ]
+              "field": "product"
             }
           ],
           "cols": [
             {
-              "groups": [
-                {
-                  "field": "period",
-                  "step": "month"
-                }
-              ]
+              "field": "period",
+              "step": "month"
             }
           ]
         }

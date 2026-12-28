@@ -63,7 +63,7 @@ export const stockReport = () => ({
       period: { named: "thisMonth" },
       parts: [
         {
-          rows: [{ groups: [{ field: "warehouse" }, { field: "product" }] }],
+          rows: [{ field: "warehouse", rows: [{ field: "product" }] }],
         },
       ],
       measures: ["opening", "closing", "growth"],

@@ -36,7 +36,7 @@ import {
   type ReadResultOf,
   type ReadRightsPart,
   type ReportResult,
-  type ReportSettings,
+  type ReportRequestSettings,
   type RequestRolePurpose,
   type RightsSnapshot,
   type RuntimeCatalog,
@@ -303,7 +303,7 @@ export interface ReadPartsOptions {
 /** A request of {@link CommandRuntime.report}; every reference is an `id`. */
 export type ReportRequest = { report: string } & (
   | { variant: string; settings?: undefined }
-  | { settings: ReportSettings; variant?: undefined }
+  | { settings: ReportRequestSettings; variant?: undefined }
 )
 
 /** The command runtime of one catalog and database. */
@@ -358,10 +358,9 @@ export interface CommandRuntime {
    * Forms a report: `report` is its `id`, with either `variant` (the `id` of a
    * declared variant) or the full `settings` by `id`. One `REPEATABLE READ
    * READ ONLY` transaction under the request role: the judgment of the rights
-   * first, then one statement of numbers with every level for each block of
-   * rows across a block of columns, and one of names per kind of the
-   * references. A number is final
-   * decimal text. Rejects with `CommandFailure`: `command.nested` from inside a
+   * first, then one statement of numbers with every level for each chain of
+   * rows across a chain of columns, from the root of its tree to a leaf, and one
+   * of names per kind of the references. A number is final decimal text. Rejects with `CommandFailure`: `command.nested` from inside a
    * hook; `command.unauthenticated`; `command.forbidden` — for an anonymous
    * session and a project without rights functions before the database, naming
    * the report without the right `use` and the register when its source is

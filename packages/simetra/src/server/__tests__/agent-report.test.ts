@@ -11,6 +11,10 @@ import {
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import {
+  PATH_FIELD,
+  reportPathFiles,
+} from "../../compiler/__tests__/fixtures/report-path"
+import {
   createAgentCore,
   type AgentReportDescription,
   type AgentToolError,
@@ -85,6 +89,47 @@ it("an agent that knows no names finds a report and forms its variant as describ
     })
   )
   expect(resolved).not.toHaveProperty("error")
+})
+
+// Умова Е1. Мутація: назва частини їде в налаштуваннях опису — виклик їх відхилив би.
+it("the settings of every described variant pass the report tool and the request", async () => {
+  const { spy, call } = agent()
+  const { variants } = await describeFlow()
+  const [report] = catalog.reports!
+  // Назва частини у фікстурі є: інакше знімати було б нічого.
+  expect(
+    report!.variants.some(({ parts }) => parts.some(({ title }) => title))
+  ).toBe(true)
+  expect(variants.length).toBeGreaterThan(1)
+  for (const { settings } of variants) {
+    expect(await done(call("report", { report: FLOW, settings }))).toEqual(
+      VALUE
+    )
+    expect(
+      prepareReport(catalog, "user", { report: report!.id, settings })
+    ).not.toHaveProperty("error")
+  }
+  expect(spy).toHaveBeenCalledTimes(variants.length)
+})
+
+it("a tree of 10,000 levels is refused by the tool with a path", async () => {
+  const { spy, call } = agent()
+  const { settings } = (await describeFlow()).variants[0]!
+  const { field } = settings.parts[0]!.rows[0]!
+  let rows: object[] = [{ field }]
+  for (let n = 1; n < 10_000; n++) rows = [{ field, rows }]
+  expect(
+    await refused(
+      call("report", {
+        report: FLOW,
+        settings: { ...settings, parts: [{ rows }] },
+      })
+    )
+  ).toMatchObject({
+    code: "catalog.invalid-input",
+    path: `settings.parts.0.rows${".0.rows".repeat(4)}.0.field`,
+  })
+  expect(spy).not.toHaveBeenCalled()
 })
 
 it("describes by logical names and ids, without columns and labels of the database", async () => {
@@ -163,6 +208,22 @@ it("a field by the scope points at the root of its scope kind", () => {
   )
 })
 
+// Мутація: форма виміру — агент відбирав би групу `id` товару.
+it("a field through a reference has the form of the attribute, not of the dimension", async () => {
+  const model = (await compile(reportPathFiles(["item", "description"]))).model!
+  const own = buildRuntimeCatalog(model)
+  const core = createAgentCore({
+    runtime: { catalog: own } as unknown as CommandRuntime,
+  })
+  const field = core
+    .describe({ report: reportRef(own.reports![0]!) })
+    .fields.find(({ id }) => id === PATH_FIELD)!
+  expect(field).toEqual({
+    ...{ id: PATH_FIELD, name: "through", type: "String" },
+    title: expect.anything() as unknown,
+  })
+})
+
 it("names the period with its steps and the document, and the request takes them", async () => {
   const { fields, variants } = await describeFlow()
   const [report] = catalog.reports!
@@ -185,10 +246,9 @@ it("names the period with its steps and the document, and the request takes them
       {
         rows: [
           {
-            groups: [
-              { field: period!.id, step: period!.steps![1]! },
-              { field: recorder!.id },
-            ],
+            field: period!.id,
+            step: period!.steps![1]!,
+            rows: [{ field: recorder!.id }],
           },
         ],
       },
@@ -272,9 +332,13 @@ describe("refusals", () => {
   it.each([
     [LIMIT_REASONS.reportRecorderUnavailable, "outside the catalog"],
     [LIMIT_REASONS.reportRecorderBalance, "`eq` of one document"],
-    [LIMIT_REASONS.reportBlocksBalance, "one block in `cols`"],
-    [LIMIT_REASONS.reportBlocksBalance, "from `measures` and `order`"],
-    [LIMIT_REASONS.tooManyGroups, "or the block"],
+    [LIMIT_REASONS.reportBlocksBalance, "one branch in `cols`"],
+    [
+      LIMIT_REASONS.reportBlocksBalance,
+      "from `measures`, `order` and `filters`",
+    ],
+    [LIMIT_REASONS.reportFilterMixed, "into two"],
+    [LIMIT_REASONS.tooManyGroups, "remove a field there"],
   ])("%s says what to change", async (reason, hint) => {
     const error = { code: "command.invalid", reason } as const
     const { call } = agent(() =>

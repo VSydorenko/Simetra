@@ -3,7 +3,9 @@ import type { ExprForm } from "../posting"
 import {
   REPORT_QUICK_SETTINGS,
   REPORT_SCALE_MAX,
+  refineJoinedFilters,
   reportBodyShape,
+  reportFiltersSchema,
   reportLookShape,
   reportNamingByName,
 } from "../runtime/report"
@@ -50,14 +52,15 @@ export const reportSourceSchema = z.strictObject({
   }),
 })
 
-// Масив — шлях до реквізиту цілі: форму прийнято, щоб відмова мала свій код.
+// Масив — вимір і реквізит його цілі. Довжину судить правило, а не форма, щоб
+// відмова мала свій код.
 const fromSchema = z
   .union([elementNameSchema, z.array(elementNameSchema).min(1)])
   .superRefine((from, ctx) => {
-    if (Array.isArray(from)) {
+    if (Array.isArray(from) && from.length !== 2) {
       ctx.addIssue({
         code: "custom",
-        message: "a field names a dimension itself, not a path through it",
+        message: "a path is a dimension and an attribute of its target",
         params: { rule: "report.path-length" },
       })
     }
@@ -69,7 +72,7 @@ export const reportFieldSchema = z.strictObject({
   ...replacesShape,
   from: z.record(elementNameSchema, fromSchema).meta({
     description:
-      "For each source (by name): the dimension or the scope carrier the field takes.",
+      "For each source (by name): the dimension or the scope carrier the field takes, or a path of two names, [<dimension>, <attribute of its target>].",
   }),
 })
 
@@ -139,7 +142,10 @@ export const reportVariantSchema = z
   .strictObject({
     ...elementShape,
     ...captionShape,
-    ...reportBodyShape(naming),
+    ...reportBodyShape(naming, {
+      filters: reportFiltersSchema(naming),
+      own: { title: captionShape.title },
+    }),
     screen: look.screen.optional(),
     view: look.view.partial().optional().meta({
       description:
@@ -147,7 +153,9 @@ export const reportVariantSchema = z
     }),
     format: look.format.optional(),
   })
-  .superRefine(({ screen, filters }, ctx) => {
+  .superRefine((variant, ctx) => {
+    refineJoinedFilters(variant, ctx)
+    const { screen, filters } = variant
     // Початкове значення поля на екрані — відбір з одним листом: з двох екран
     // не знав би, котрий міняти. Запит повтору не боїться.
     const seen = new Set<string>()

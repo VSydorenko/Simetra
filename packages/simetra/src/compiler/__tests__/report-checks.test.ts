@@ -380,15 +380,17 @@ describe("report checks", () => {
   })
 
   // Складники формул рахуються в межу різних агрегатів, хоч показників у
-  // варіанті один; `ordered` — скільки з них названо лише в `order`.
+  // варіанті один; `beside` — скільки з них названо лише в `place`.
   it.each([
-    [SUM_MAX, 0, []],
-    [SUM_MAX + 1, 0, [at("report.limits", "/variants/0/measures")]],
-    [SUM_MAX, 1, []],
-    [SUM_MAX + 1, 1, [at("report.limits", "/variants/0/measures")]],
+    [SUM_MAX, 0, "order", []],
+    [SUM_MAX + 1, 0, "order", [at("report.limits", "/variants/0/measures")]],
+    [SUM_MAX, 1, "order", []],
+    [SUM_MAX + 1, 1, "order", [at("report.limits", "/variants/0/measures")]],
+    [SUM_MAX, 1, "filters", []],
+    [SUM_MAX + 1, 1, "filters", [at("report.limits", "/variants/0/measures")]],
   ])(
-    "a variant over %i different aggregates, %i of them only in order",
-    async (count, ordered, expected) => {
+    "a variant over %i different aggregates, %i of them only in %s",
+    async (count, beside, place, expected) => {
       const values = ["opening", "receipt", "expense", "closing"]
       const names = Array.from({ length: count }, (_, i) => `a${i}`)
       expect(
@@ -405,13 +407,19 @@ describe("report checks", () => {
               {
                 id: uuid(702_000),
                 name: "total",
-                formula: names.slice(ordered).join(" + "),
+                formula: names.slice(beside).join(" + "),
               },
             ]
             r.variants[0]!.measures = ["total"]
-            r.variants[0]!.order = names
-              .slice(0, ordered)
-              .map((by) => ({ by, direction: "asc" }))
+            const others = names.slice(0, beside)
+            r.variants[0]!.order =
+              place === "order"
+                ? others.map((by) => ({ by, direction: "asc" }))
+                : []
+            if (place === "filters")
+              r.variants[0]!.filters = others.map((attribute) => ({
+                where: { attribute, op: "gt", value: "0" },
+              }))
           },
           (register) => {
             for (let i = 0; i < 5; i++) {
@@ -597,30 +605,120 @@ describe("the period and the document of a variant", () => {
     op: "eq",
     value,
   })
-  const groups = [{ field: "period", step: "month" }, recorder]
+
+  it("a filter by a measure passes, a mixed one does not", async () => {
+    const over = { attribute: "growth", op: "gt", value: "0" }
+    const item = { attribute: "product", op: "isNull" }
+    const refused = (...trees: object[]) =>
+      refusals(inVariant({ filters: trees.map((where) => ({ where })) }))
+    expect(await refused(over, item)).toEqual([])
+    expect(await refused({ or: [item, { not: over }] })).toEqual([
+      at("report.filter-mixed", WHERE),
+    ])
+    expect(await refused({ ...over, value: "x" })).toEqual([
+      at("interface.condition-value", `${WHERE}/value`),
+    ])
+    expect(await refused({ ...over, attribute: "none" })).toEqual([
+      at("report.name-unknown", `${WHERE}/attribute`),
+    ])
+  })
+
+  it("a balance only in a filter needs one document too", async () => {
+    const withReceipt =
+      (...by: string[]): Change =>
+      (r) => {
+        const { resource, source } = r.measures[2]!
+        r.measures.push({
+          ...{ source, resource },
+          ...{ id: uuid(709_000), name: "receipt", value: "receipt" },
+        })
+        Object.assign(r.variants[0]!, {
+          ...{ measures: ["receipt"], order: [] },
+          filters: [
+            { where: { not: is() } },
+            ...by.map((attribute) => ({
+              where: { attribute, op: "gt", value: "0" },
+            })),
+          ],
+        })
+      }
+    expect(await refusals(withReceipt("receipt"))).toEqual([])
+    expect(await refusals(withReceipt("receipt", "growth"))).toEqual([
+      at("report.recorder-balance", `${WHERE}/not/attribute`),
+    ])
+  })
 
   it("passes with a balance and one document", async () => {
-    const parts = [{ rows: [{ groups }] }]
+    const parts = [
+      { rows: [{ field: "period", step: "month", rows: [recorder] }] },
+    ]
     expect(await refusals(inVariant({ parts }))).toEqual([])
     expect(
       await refusals(inVariant({ parts, filters: [{ where: is() }] }))
     ).toEqual([])
   })
 
-  it("two blocks of columns take a balance, unless the rows are periods", async () => {
+  it("two branches of columns take a balance, unless the rows are periods", async () => {
     const month = { field: "period", step: "month" }
     const part = (row: object, ...cols: object[]) => ({
-      parts: [
-        {
-          rows: [{ groups: [row] }],
-          cols: cols.map((group) => ({ groups: [group] })),
-        },
-      ],
+      parts: [{ rows: [row], cols }],
     })
     const [product, company] = [{ field: "product" }, { field: "company" }]
     expect(await refusals(inVariant(part(product, month, company)))).toEqual([])
     expect(await refusals(inVariant(part(month, product, company)))).toEqual([
       at("report.blocks-balance", "/variants/0/parts/0/cols/1"),
+    ])
+    const inside = { ...recorder, rows: [product, company] }
+    expect(await refusals(inVariant(part(month, inside)))).toEqual([
+      at("report.blocks-balance", "/variants/0/parts/0/cols/0/rows/1"),
+    ])
+  })
+
+  // Мутація: перевіряють лише спільні відбори й порядок.
+  it("what a part has of its own is judged where it is written", async () => {
+    const part = (own: object) =>
+      inVariant({
+        measures: ["opening"],
+        ...{ filters: [], order: [] },
+        parts: [{ rows: [] }, { rows: [], ...own }],
+      })
+    const where = (tree: object) => part({ filters: [{ where: tree }] })
+    const own = "/variants/0/parts/1"
+    expect(await refusals(where(is()))).toEqual([])
+    expect(await refusals(where(is("x")))).toEqual([
+      at("interface.condition-value", `${own}/filters/0/where/value`),
+    ])
+    expect(await refusals(where({ not: is() }))).toEqual([
+      at("report.recorder-balance", `${own}/filters/0/where/not/attribute`),
+    ])
+    expect(
+      await refusals(part({ order: [{ by: "none", direction: "asc" }] }))
+    ).toEqual([at("report.name-unknown", `${own}/order/0/by`)])
+    expect(
+      await refusals(
+        part({ filters: [{ where: { ...is(), attribute: "a" } }] })
+      )
+    ).toEqual([at("report.name-unknown", `${own}/filters/0/where/attribute`)])
+  })
+
+  it("a refusal of the tree leads to the field and names the one it does not go with", async () => {
+    const [product, company] = [{ field: "product" }, { field: "company" }]
+    const parts = [
+      {
+        rows: [{ ...company, rows: [recorder, product] }],
+        cols: [{ field: "warehouse", rows: [product] }],
+      },
+    ]
+    const { diagnostics } = await compile(
+      stockReportFiles(inVariant({ parts, order: [], measures: ["opening"] }))
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([
+      expect.objectContaining({
+        ...at("report.duplicate", "/variants/0/parts/0/cols/0/rows/0/field"),
+        params: expect.objectContaining({
+          ...{ name: "product", with: "rows.0.rows.1" },
+        }) as unknown,
+      }),
     ])
   })
 
@@ -661,7 +759,7 @@ describe("the period and the document of a variant", () => {
     const report = JSON.parse(found.get(REPORT_FILE)!) as {
       variants: { parts: object[] }[]
     }
-    report.variants[0]!.parts = [{ rows: [{ groups: [recorder] }] }]
+    report.variants[0]!.parts = [{ rows: [recorder] }]
     found.set(REPORT_FILE, JSON.stringify(report))
     const { model, diagnostics } = await compile(found)
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
@@ -673,12 +771,9 @@ describe("the period and the document of a variant", () => {
       ),
     }
     expect(without.catalogCommands).not.toHaveLength(0)
-    expect(reportDiagnostics(without, "uk")).toEqual([
+    expect(reportDiagnostics(without, buildRuntimeCatalog(without))).toEqual([
       expect.objectContaining(
-        at(
-          "report.recorder-unavailable",
-          "/variants/0/parts/0/rows/0/groups/0/field"
-        )
+        at("report.recorder-unavailable", "/variants/0/parts/0/rows/0/field")
       ),
     ])
   })

@@ -45,15 +45,15 @@ const declared = () => catalog.reports![0]!
 const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
   variant: declared().variants[0]!.id,
   period: { from: null, to: null },
-  parts: [{ rows: [{ groups: [{ field: declared().fields[0]!.id }] }] }],
+  parts: [{ rows: [{ field: declared().fields[0]!.id }] }],
   measures: [declared().measures[0]!.id],
   ...change,
 })
-/** Форма до `parts`. */
+/** Форма з блоками груп. */
 const OLD_FORM = {
   variant: uuid(97),
   period: { named: "today" },
-  rows: [{ groups: [] }],
+  parts: [{ rows: [{ groups: [] }] }],
   measures: [uuid(96)],
 }
 const request = (change: object = {}) => ({
@@ -110,7 +110,7 @@ describe("refusals before the runtime", () => {
     [
       "settings of an old form with the same hash",
       () => request({ settings: OLD_FORM }),
-      { code: "command.invalid", path: "settings.parts" },
+      { code: "command.invalid", path: "settings.parts.0.rows.0.field" },
     ],
     [
       "an old form with a hash that is not a string",
@@ -172,8 +172,8 @@ describe("settings of a person are judged like a declared variant", () => {
   it.each<[string, () => Partial<ReportSettings>, string]>([
     [
       "a group",
-      () => ({ parts: [{ rows: [{ groups: [{ field: OUTSIDE }] }] }] }),
-      "settings.parts.0.rows.0.groups.0.field",
+      () => ({ parts: [{ rows: [{ field: OUTSIDE }] }] }),
+      "settings.parts.0.rows.0.field",
     ],
     ["a measure", () => ({ measures: [OUTSIDE] }), "settings.measures.0"],
     [

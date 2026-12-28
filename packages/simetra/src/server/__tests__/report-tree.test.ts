@@ -1,0 +1,474 @@
+import { beforeAll, describe, expect, it } from "vitest"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
+import {
+  standardElementId,
+  type ReportNode,
+  type ReportResult,
+  type ReportSettings,
+  type RuntimeCatalog,
+} from "simetra/model"
+import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
+import { uuid } from "../../compiler/__tests__/helpers"
+import type { ReadStatement } from "../read"
+import { prepareReport } from "../report"
+import { reportResult } from "../report-result"
+
+/**
+ * Зведення ланцюгів дерева в одну частину (спека звітів §5.4, §5.5): сусіди в
+ * полі, спільні рядки, межа й причини без числа. Unit, бо рядки кожного
+ * оператора тут підставлено, а зводить їх сервер; числа доводить DB-тест.
+ */
+
+let catalog: RuntimeCatalog
+beforeAll(async () => {
+  catalog = structuredClone(
+    buildRuntimeCatalog((await compile(kitchenSink())).model!)
+  )
+  // Без `onlyBy`: причина без числа тут — лише від дерева.
+  for (const measure of catalog.reports![0]!.measures)
+    if ("onlyBy" in measure) delete measure.onlyBy
+})
+
+const report = () => catalog.reports![0]!
+const measure = (name: string) =>
+  report().measures.find((m) => m.name === name)!.id
+
+/** Групи тесту: як їх зве налаштування і як — ключ рядка бази. */
+type Name = "company" | "item" | "month" | "recorder"
+const COLUMNS: Record<Name, (value: string | null) => object> = {
+  company: (org_id) => ({ org_id }),
+  item: (item_id) => ({ item_id }),
+  month: (value) => ({ [JSON.stringify(["period", "month"])]: value }),
+  recorder: (recorder_id) => ({
+    recorder_type: recorder_id === null ? null : "sale",
+    recorder_id,
+  }),
+}
+const field = (name: Name): ReportNode => {
+  const standard = (logicalName: string) =>
+    standardElementId(report().id, { logicalName })
+  if (name === "month") return { field: standard("period"), step: "month" }
+  if (name === "recorder") return { field: standard("recorder") }
+  return { field: report().fields.find((f) => f.name === name)!.id }
+}
+/** Поле з полями в ньому. */
+const node = (name: Name, ...rows: ReportNode[]): ReportNode => ({
+  ...field(name),
+  ...(rows.length === 0 ? {} : { rows }),
+})
+
+type Row = [key: Partial<Record<Name, string>>, value: string, place?: number]
+/** Відповідь оператора над цими групами: рівень рядка — групи його ключа. */
+const answer = (groups: readonly Name[], rows: readonly Row[]) =>
+  rows.map(([key, value, place]) => ({
+    key: JSON.stringify(
+      Object.assign({}, ...groups.map((g) => COLUMNS[g](key[g] ?? null)))
+    ),
+    n: "1",
+    level: String(groups.reduce((n, g) => n * 2 + (g in key ? 0 : 1), 0)),
+    ...(place === undefined ? {} : { place: String(place) }),
+    sum: JSON.stringify({ [measure("closing")]: value }),
+  }))
+
+type Answers = [groups: Name[], rows: Row[]][]
+
+/** `answers` — за порядком операторів; їхні групи звіряє сам рівень рядка. */
+async function formed(
+  parts: ReportSettings["parts"],
+  answers: Answers,
+  change: Partial<ReportSettings> = {},
+  of = catalog
+) {
+  const resolved = prepareReport(of, "user", {
+    report: report().id,
+    settings: {
+      variant: report().variants[0]!.id,
+      period: { from: null, to: null },
+      ...{ parts, measures: [measure("closing")] },
+      ...change,
+    },
+  })
+  if ("error" in resolved) throw new Error(JSON.stringify(resolved.error))
+  const sent: ReadStatement[] = []
+  const result = await reportResult(
+    of,
+    resolved,
+    { now: "" },
+    { from: null, to: null },
+    (statement) => {
+      if (!statement.text.includes("count(*)")) return Promise.resolve([])
+      sent.push(statement)
+      const [groups, rows] = answers[sent.length - 1]!
+      return Promise.resolve(answer(groups, rows))
+    }
+  )
+  expect(sent).toHaveLength(answers.length)
+  return { result, sent }
+}
+
+const keyText = (key: ReportResult["parts"][number]["rows"][number]["key"]) =>
+  key
+    .map((value) =>
+      value.type === "value"
+        ? String(value.value)
+        : "id" in value
+          ? value.id.slice(-1)
+          : value.type
+    )
+    .join("/")
+
+/** Аркуш рядками: місце, ключ і клітинки. */
+const sheet = (
+  result: Awaited<ReturnType<typeof formed>>["result"],
+  at = 0
+) => {
+  if ("error" in result) throw new Error(JSON.stringify(result.error))
+  const part = result.parts[at]!
+  return {
+    columns: part.columns.map(({ node, path }) => [
+      node.join("."),
+      keyText(path),
+    ]),
+    rows: part.rows.map(({ node, key, cells }) => [
+      node.join("."),
+      keyText(key),
+      ...cells.map((cell) => ("value" in cell ? cell.value : cell.missing)),
+    ]),
+  }
+}
+
+const [A, B, C] = [1, 2, 3].map(uuid) as [string, string, string]
+const [JAN, FEB] = ["2026-01-01", "2026-02-01"]
+
+describe("siblings inside one field", () => {
+  // Рух, що звівся до нуля за товаром, місяць показує: рядок `B` дає лише він.
+  const byItem: Row[] = [
+    [{}, "10"],
+    [{ company: A }, "10"],
+    [{ company: A, item: C }, "10"],
+  ]
+  const byMonth: Row[] = [
+    [{}, "10"],
+    [{ company: B }, "0"],
+    [{ company: B, month: FEB }, "0"],
+    [{ company: B, month: JAN }, "5"],
+    [{ company: A }, "10"],
+    [{ company: A, month: JAN }, "10"],
+  ]
+
+  // Мутації: рядки батька — лише з першого ланцюга; сусіди зливаються за ключем.
+  it("a row of the field stands once, from any of the chains, with all of the first sibling before the second", async () => {
+    const { result } = await formed(
+      [{ rows: [node("company", node("item"), node("month"))] }],
+      [
+        [["company", "item"], byItem],
+        [["company", "month"], byMonth],
+      ]
+    )
+    expect(sheet(result)).toEqual({
+      columns: [["", ""]],
+      rows: [
+        ["", "", "10"],
+        ["0", "1", "10"],
+        ["0.0", "1/3", "10"],
+        ["0.1", `1/${JAN}`, "10"],
+        ["0", "2", "0"],
+        ["0.1", `2/${JAN}`, "5"],
+        ["0.1", `2/${FEB}`, "0"],
+      ],
+    })
+  })
+
+  it("the other order of siblings gives the same rows and cells of the field", async () => {
+    const parentsOf = async (first: Name, second: Name) => {
+      const of = { item: byItem, month: byMonth } as Record<Name, Row[]>
+      const { result } = await formed(
+        [{ rows: [node("company", node(first), node(second))] }],
+        [
+          [["company", first], of[first]],
+          [["company", second], of[second]],
+        ]
+      )
+      return sheet(result).rows.filter(([at]) => !String(at).includes("."))
+    }
+    const expected = [
+      ["", "", "10"],
+      ["0", "1", "10"],
+      ["0", "2", "0"],
+    ]
+    expect(await parentsOf("item", "month")).toEqual(expected)
+    expect(await parentsOf("month", "item")).toEqual(expected)
+  })
+
+  // Мутація: місце дітей шукають лише за ключем батька.
+  it("two equal siblings are two places with rows of their own", async () => {
+    const rows: Row[] = [
+      [{}, "3"],
+      [{ item: A }, "3"],
+    ]
+    const { result } = await formed(
+      [{ rows: [node("item"), node("item")] }],
+      [
+        [["item"], rows],
+        [["item"], rows],
+      ]
+    )
+    expect(sheet(result).rows).toEqual([
+      ["", "", "3"],
+      ["0", "1", "3"],
+      ["1", "1", "3"],
+    ])
+  })
+})
+
+// Умова С4. Мутація: клітинку бере лише перетин першого сусіда.
+it("a cell of a shared row and column is taken from any chain that has it; none — when no one has", async () => {
+  const parts = [
+    {
+      rows: [node("company", node("item"), node("month"))],
+      cols: [node("recorder")],
+    },
+  ]
+  const turnovers = structuredClone(catalog)
+  for (const one of turnovers.reports![0]!.measures)
+    if ("value" in one) one.value = "receipt"
+  const { result } = await formed(
+    parts,
+    [
+      [
+        ["company", "item", "recorder"],
+        [
+          [{}, "9"],
+          [{ recorder: A }, "4", 1],
+          [{ company: A }, "4"],
+          [{ company: A, recorder: A }, "4", 1],
+        ],
+      ],
+      [
+        ["company", "month", "recorder"],
+        [
+          [{}, "9"],
+          [{ recorder: B }, "5", 2],
+          [{ recorder: A }, "4", 1],
+          [{ company: A }, "4"],
+          [{ company: B }, "5"],
+          [{ company: B, recorder: B }, "5", 2],
+        ],
+      ],
+    ],
+    {},
+    turnovers
+  )
+  expect(sheet(result)).toEqual({
+    columns: [
+      ["", ""],
+      ["0", "1"],
+      ["0", "2"],
+    ],
+    rows: [
+      ["", "", "9", "4", "5"],
+      ["0", "1", "4", "4", "none"],
+      ["0", "2", "5", "none", "5"],
+    ],
+  })
+})
+
+// Умова С3. Мутація: під вузлом бачать лише ланцюг, що дав число, — тоді
+// відповідь міняється з порядком сусідів.
+describe("a balance of a document with siblings inside", () => {
+  const byItem: Row[] = [
+    [{}, "8"],
+    [{ recorder: A }, "8", 1],
+    [{ recorder: A, item: B }, "8", 1],
+  ]
+  const byMonth: Row[] = [
+    [{}, "8"],
+    [{ recorder: A }, "8", 1],
+    [{ recorder: A, month: JAN }, "8", 1],
+  ]
+  const [item, month]: Answers = [
+    [["recorder", "item"], byItem],
+    [["recorder", "month"], byMonth],
+  ]
+
+  it("has none while one of them is no time, whatever their order", async () => {
+    const rows = (...names: Name[]) => [
+      { rows: [node("recorder", ...names.map((name) => node(name)))] },
+    ]
+    const total = ["", "", "8"]
+    const document = ["0", "1", "notApplicable"]
+    expect(
+      sheet((await formed(rows("item", "month"), [item!, month!])).result).rows
+    ).toEqual([total, document, ["0.0", "1/2", "8"], ["0.1", `1/${JAN}`, "8"]])
+    expect(
+      sheet((await formed(rows("month", "item"), [month!, item!])).result).rows
+    ).toEqual([total, document, ["0.0", `1/${JAN}`, "8"], ["0.1", "1/2", "8"]])
+    // Сам місяць документа числа не ховає.
+    expect(
+      sheet((await formed(rows("month"), [month!])).result).rows[1]
+    ).toEqual(["0", "1", "8"])
+  })
+
+  it("the columns count too, in any of their branches", async () => {
+    const { result } = await formed(
+      [{ rows: [node("recorder")], cols: [node("month"), node("item")] }],
+      [
+        [
+          ["recorder", "month"],
+          [...byMonth, [{ month: JAN }, "8"]],
+        ],
+        [
+          ["recorder", "item"],
+          [...byItem, [{ item: B }, "8"]],
+        ],
+      ]
+    )
+    expect(sheet(result).rows).toEqual([
+      ["", "", "8", "8", "8"],
+      ["0", "1", "notApplicable", "8", "8"],
+    ])
+  })
+})
+
+describe("the bound of rows", () => {
+  const list = (count: number): Row[] =>
+    Array.from({ length: count }, (_, i) => [{ company: uuid(i + 10) }, "1"])
+  const shared: Row[] = [[{}, "1"], ...list(4_999)]
+  const under = (name: Name, count: number): Row[] =>
+    list(count).map(([{ company }, value]) => [
+      { company: company!, [name]: name === "month" ? JAN : A },
+      value,
+    ])
+  const parts = () => [{ rows: [node("company", node("item"), node("month"))] }]
+  const both = (more: number): Answers => [
+    [
+      ["company", "item"],
+      [...shared, ...under("item", 3_000)],
+    ],
+    [
+      ["company", "month"],
+      [...shared, ...under("month", 2_000 + more)],
+    ],
+  ]
+  const boundsOf = (sent: readonly ReadStatement[]) =>
+    sent.map(({ params }) =>
+      Math.max(
+        ...params.flatMap((one) => (/^\d{4,5}$/.test(one ?? "") ? [+one!] : []))
+      )
+    )
+
+  // Мутації: спільні рядки лічаться в кожному ланцюгу; другий оператор дістає
+  // лише залишок межі й відмовляє звітові, що в неї вміщається.
+  it("counts a shared row once, and the next statement may repeat it", async () => {
+    const full = await formed(parts(), both(0))
+    expect(sheet(full.result).rows).toHaveLength(10_000)
+    expect(boundsOf(full.sent)).toEqual([10_001, 7_001])
+    const { result } = await formed(parts(), both(1))
+    expect(result).toEqual({
+      error: {
+        code: "command.invalid",
+        reason: "too-many-groups",
+        path: "settings.parts.0.rows",
+        pathKind: "structural",
+        object: { kind: "Report", name: "StockFlow" },
+      },
+    })
+  })
+
+  // Мутація: межу судить лише оператор — нових рядків менше за повторні.
+  it("a chain that repeats none of the shared rows is still bounded", async () => {
+    const others: Row[] = Array.from({ length: 2_001 }, (_, i) => [
+      { company: uuid(i + 6_000) },
+      "1",
+    ])
+    const { result } = await formed(parts(), [
+      [
+        ["company", "item"],
+        [...shared, ...under("item", 3_000)],
+      ],
+      [
+        ["company", "month"],
+        [[{}, "1"], ...others],
+      ],
+    ])
+    expect(result).toMatchObject({ error: { path: "settings.parts.0.rows" } })
+  })
+})
+
+describe("what a part has of its own", () => {
+  const rows: Row[] = [
+    [{}, "3"],
+    [{ item: A }, "1"],
+    [{ item: B }, "2"],
+  ]
+  const by = (direction: "asc" | "desc") => [
+    { by: measure("closing"), direction },
+  ]
+
+  // Мутації: умова й порядок першої частини йдуть у другу.
+  it("filters and an order act in the part alone", async () => {
+    const one: [Name[], Row[]] = [["item"], rows]
+    const where = {
+      ...{ attribute: field("company").field, op: "eq" as const },
+      value: C,
+    }
+    const over = {
+      ...{ attribute: measure("closing"), op: "gt" as const },
+      value: "1",
+    }
+    const { result, sent } = await formed(
+      [
+        { rows: [node("item")] },
+        { rows: [node("item")], order: by("asc"), filters: [{ where }] },
+        { rows: [node("item")], filters: [{ where: over }] },
+      ],
+      [one, one, one],
+      { order: by("desc") }
+    )
+    const keysOf = (part: number) =>
+      sheet(result, part).rows.map(([, key]) => key)
+    expect([0, 1, 2].map(keysOf)).toEqual([
+      ["", "2", "1"],
+      ["", "1", "2"],
+      ["", "2"],
+    ])
+    const isNarrowed = ({ text, params }: ReadStatement) =>
+      text.includes(`t."org_id" = $`) && params.includes(C)
+    expect(sent.map(isNarrowed)).toEqual([false, true, false])
+  })
+})
+
+it("columns are a tree too: a child stands under its parent, siblings one after another", async () => {
+  const { result } = await formed(
+    [{ rows: [], cols: [node("company", node("item"), node("month"))] }],
+    [
+      [
+        ["company", "item"],
+        [
+          [{}, "3"],
+          [{ company: B }, "2"],
+          [{ company: A }, "1"],
+          [{ company: A, item: C }, "1"],
+        ],
+      ],
+      [
+        ["company", "month"],
+        [
+          [{}, "3"],
+          [{ company: A }, "1"],
+          [{ company: A, month: JAN }, "1"],
+        ],
+      ],
+    ]
+  )
+  expect(sheet(result)).toEqual({
+    columns: [
+      ["", ""],
+      ["0", "1"],
+      ["0.0", "1/3"],
+      ["0.1", `1/${JAN}`],
+      ["0", "2"],
+    ],
+    rows: [["", "", "3", "1", "1", "1", "2"]],
+  })
+})

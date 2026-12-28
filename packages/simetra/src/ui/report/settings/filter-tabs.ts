@@ -19,7 +19,7 @@ import {
   useHeldFilters,
   useScreenField,
 } from "../quick-filters"
-import { filterAttribute } from "../record-names"
+import { filterMember } from "../record-names"
 import { useCatalogIndex } from "../../catalog"
 import {
   enteredFilter,
@@ -229,13 +229,11 @@ function OtherFilter(props: {
 }): ReactElement {
   const { screen, filter, action } = props
   const catalog = useCatalogIndex()
-  const titleOf = useGroupTitles(screen)
+  const { message } = useTexts()
+  const of = { report: screen.entry, catalog }
   const words = createElement(FilterText, {
     filter: filter.where as Filter,
-    fieldOf: (field) => ({
-      title: titleOf({ field }),
-      attribute: filterAttribute({ report: screen.entry, catalog }, field),
-    }),
+    fieldOf: (id) => filterMember(of, id, { title: screen.titleOf, message }),
   })
   return createElement(
     "div",
