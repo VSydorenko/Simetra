@@ -1150,6 +1150,14 @@ describe("the settings window", () => {
     fireEvent.click(document.querySelector('[data-do="settings"]')!)
     await later()
   }
+  const styleNumber = async (o: Awaited<ReturnType<typeof formed>>) => {
+    fireEvent.click(cell(o, "165.000"), { detail: 1 })
+    await later()
+    fireEvent.click(document.querySelector('[data-do="style"]')!)
+    await later()
+    fireEvent.click(document.querySelector('[data-do="style:green"]')!)
+    await later()
+  }
   const palette = (o: { region: HTMLElement }) =>
     o.region.querySelector("[data-palette]")!.getAttribute("data-palette")
 
@@ -1249,12 +1257,7 @@ describe("the settings window", () => {
 
   it("a number opens the settings with a rule about it", async () => {
     const o = await formed()
-    fireEvent.click(cell(o, "165.000"), { detail: 1 })
-    await later()
-    fireEvent.click(document.querySelector('[data-do="style"]')!)
-    await later()
-    fireEvent.click(document.querySelector('[data-do="style:green"]')!)
-    await later()
+    await styleNumber(o)
     expect(inWindow().getByLabelText<HTMLInputElement>("Value").value).toBe(
       "165.000"
     )
@@ -1264,6 +1267,50 @@ describe("the settings window", () => {
     expect(o.region.querySelectorAll('[data-style="green"]').length).toBe(2)
   })
 
+  it("the window a number opened stays when the numbers it left arrive", async () => {
+    const o = await formed()
+    await o.form()
+    await styleNumber(o)
+    await tab("Structure")
+    await press("Remove: Client")
+    await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
+    await later()
+    expect(isOpen()).toBe(true)
+    expect(inWindow().queryByText("Client")).toBeNull()
+  })
+
+  it("a rule that cannot be read is not dropped: the window leads to it", async () => {
+    const o = await formed()
+    await settle(o)
+    await tab("Formatting")
+    const value = inWindow().getByLabelText<HTMLInputElement>("Value")
+    fireEvent.change(value, { target: { value: "10,5x" } })
+    fireEvent.blur(value)
+    await later()
+    await tab("Look")
+    await press("Form")
+    expect(sent).toHaveLength(1)
+    expect(
+      inWindow()
+        .getByRole("tab", { name: /^Formatting/ })
+        .getAttribute("aria-selected")
+    ).toBe("true")
+  })
+
+  it("without the last rule the focus stands on the first field of a new one", async () => {
+    const o = await formed()
+    await styleNumber(o)
+    await press("Add a rule")
+    await press(
+      inWindow()
+        .getAllByRole("button")
+        .find((one) => one.dataset.part === "remove")!.textContent!
+    )
+    expect(
+      document.activeElement?.closest(".simetra-settings__rule")
+    ).not.toBeNull()
+  })
+
   it("«Form» without a change leaves the variant as it is", async () => {
     const o = await formed()
     await settle(o)
@@ -1271,6 +1318,28 @@ describe("the settings window", () => {
     await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
     expect(sent[1]!.settings).toEqual(sent[0]!.settings)
     expect(o.variant("By client").getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("«on the screen» unticked takes the row of an added filter away", async () => {
+    const filters = [
+      { where: { attribute: CLIENT, op: "eq" as const, value: id(900) } },
+    ]
+    const settings = { ...reportVariantSettings(BY_CLIENT), filters }
+    const o = open(ENTRY, undefined, {}, { settings })
+    const row = () => o.region.querySelector(`[data-field-id="${CLIENT}"]`)
+    expect(row()).not.toBeNull()
+    await settle(o)
+    await tab("Filter")
+    const box = () =>
+      inWindow().getByRole<HTMLInputElement>("checkbox", {
+        name: /on the screen/i,
+        checked: true,
+      })
+    fireEvent.click(box())
+    await later()
+    await press("Form")
+    expect(sent[0]!.settings.filters).toHaveLength(1)
+    expect(row()).toBeNull()
   })
 
   it("the focus follows a moved row, and after a removal stands on the next one", async () => {

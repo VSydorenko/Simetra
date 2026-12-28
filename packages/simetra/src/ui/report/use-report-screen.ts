@@ -18,7 +18,7 @@ import {
 import { useCatalogIndex, useCatalogReport } from "../catalog"
 import { useTexts } from "../messages"
 import { reportColumns } from "./report-fields"
-import { isChanged, ownLook, screenOf } from "./screen-filters"
+import { isChanged, ownLook } from "./screen-filters"
 import {
   sameRule,
   setRule,
@@ -169,18 +169,22 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     if (ready.current) formNow()
   }
   const [isOwnOpen, setOwnOpen] = useState(false)
-  const [asked, setAsked] = useState<{ start: SettingsStart; of: unknown }>()
+  const [asked, setAsked] = useState<SettingsStart>()
   const place = options.settingsPlace ?? {
     isOpen: isOwnOpen,
     onOpen: () => setOwnOpen(true),
     onClose: () => setOwnOpen(false),
   }
   // Правило з меню несе число: без права на числа не лишається й воно.
-  const isStale = asked !== undefined && asked.of !== report.result
+  const isStale = asked !== undefined && report.result === undefined
   const isOpen = place.isOpen && !isStale
   useEffect(() => {
     if (place.isOpen && isStale) place.onClose()
   }, [place.isOpen, isStale])
+  // «Вперед» відкриває вікно ще раз, але вже без правила з давнього меню.
+  useEffect(() => {
+    if (!place.isOpen) setAsked(undefined)
+  }, [place.isOpen])
   const path = `catalog.${reportName(entry)}`
   const titleOf: ReportScreen["titleOf"] = (one) =>
     title(`${path}.${one.name}`, one.title, one.name)
@@ -226,9 +230,9 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       formNow()
     },
     settings: {
-      ...{ isOpen, start: asked?.start },
+      ...{ isOpen, start: asked },
       open(next) {
-        setAsked(next && { start: next, of: report.result })
+        setAsked(next)
         place.onOpen()
       },
       close: place.onClose,
@@ -238,25 +242,26 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       // сформовані інакше.
       const format = withRule(seen.format, rule)
       const isOn = format.some((one) => sameRule(one, rule))
-      report.restyle(ownLook(formed ?? variant, { ...fit(resultLook), format }))
+      report.restyle(
+        ownLook(
+          formed ?? variant,
+          { ...fit(resultLook), format },
+          { settings: result?.applied.settings ?? settings }
+        )
+      )
       if (formed !== variant) return
-      const own = ownLook(variant, {
-        ...look,
-        format: setRule(reportLookOf(variant, look).format, rule, isOn),
-      })
+      const { format: chosen } = reportLookOf(variant, look)
+      const own = ownLook(
+        variant,
+        { ...look, format: setRule(chosen, rule, isOn) },
+        { settings, off }
+      )
       // `restyle` уже показав його: вибране лише не розходиться з показаним.
       report.choose({ settings, off, ...(own && { look: own }) })
     },
     apply({ settings: next, off: aside, look: whole }) {
       // Чого людина на екрані не міняла, те й далі каже варіант.
-      const usual = screenOf(variant, {
-        ...{ settings: next, off: aside, look: { ...look, format: [] } },
-      })
-      const isOwn =
-        look?.screen !== undefined ||
-        JSON.stringify(usual) !== JSON.stringify(whole.screen)
-      const { screen, ...rest } = whole
-      const own = ownLook(variant, isOwn ? { ...rest, screen } : rest)
+      const own = ownLook(variant, whole, { settings: next, off: aside })
       // Дата, недописана на екрані, вже не чинна: період каже вікно.
       setChoices((times) => times + 1)
       report.choose({

@@ -111,8 +111,9 @@ export function SettingsWindow(props: {
   const refusals = useRefusals(screen, draft)
   // Недописана дата копії ще не дійшла: формувати з попередньою не можна.
   const periodReady = useRef(true)
-  // Правило, набране й не додане: «Сформувати» бере і його.
-  const [pending, setPending] = useState<LookRule>()
+  // Правило, набране й не додане: «Сформувати» бере і його; `null` — набране
+  // помилкове, і без нього форми не буде: мовчки зникнути воно не може.
+  const [pending, setPending] = useState<LookRule | null>()
   const isChanged =
     pending !== undefined || JSON.stringify(draft) !== JSON.stringify(initial)
   const changed = useRef(isChanged)
@@ -151,6 +152,7 @@ export function SettingsWindow(props: {
     const [refused] = refusals
     if (refused !== undefined) return setTab(tabOf(refused))
     if (!periodReady.current) return setTab("main")
+    if (pending === null) return setTab("rules")
     onClose()
     apply(pending === undefined ? draft : addRule(draft, pending))
   }

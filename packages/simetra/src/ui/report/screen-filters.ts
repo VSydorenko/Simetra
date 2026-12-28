@@ -345,17 +345,20 @@ const LOOK_PARTS = ["screen", "view", "format"] as const
 
 /**
  * What of the whole look the person has changed; `undefined` — nothing. A part
- * equal to that of the variant is not kept: it would freeze the variant of today.
+ * equal to what would stand without it is not kept: it would freeze the variant of
+ * today. The screen without it has the fields of the added filters too.
  */
 export function ownLook(
   variant: Variant,
-  look: ReportLook
+  look: ReportLook,
+  { settings, off }: Pick<ReportChoice, "settings" | "off">
 ): ReportLook | undefined {
+  const usual = { ...variant, screen: screenOf(variant, { settings, off }) }
   const own = Object.fromEntries(
     LOOK_PARTS.filter(
       (part) =>
         look[part] !== undefined &&
-        canonical(look[part]) !== canonical(variant[part])
+        canonical(look[part]) !== canonical(usual[part])
     ).map((part) => [part, look[part]])
   ) as ReportLook
   return Object.keys(own).length === 0 ? undefined : own
@@ -367,14 +370,14 @@ export function ownLook(
  */
 export function isChanged(
   variant: Variant,
-  { settings, look }: ReportChoice
+  { settings, off, look }: ReportChoice
 ): boolean {
   const said = ({ parts, measures, filters = [], order = [] }: ReportBody) =>
     // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
     canonical([parts, measures, filters.map(canonical).sort(), order])
   return (
     said(variant) !== said(settings) ||
-    ownLook(variant, look ?? {}) !== undefined
+    ownLook(variant, look ?? {}, { settings, off }) !== undefined
   )
 }
 type ReportBody = Pick<

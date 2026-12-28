@@ -54,7 +54,7 @@ export function RulesTab(
   props: SettingsTabProps & {
     start?: RuleStart | undefined
     /** Tells the rule a person has made and not added; `undefined` — none. */
-    onPending(this: void, rule: LookRule | undefined): void
+    onPending(this: void, rule: LookRule | null | undefined): void
   }
 ): ReactElement {
   const { screen, draft, onChange, start, onPending } = props
@@ -107,116 +107,119 @@ export function RulesTab(
     setTouched(true)
     setRule((now) => ({ ...now, ...part }))
   }
-  const pending = isTouched ? made : undefined
+  const pending = !isTouched ? undefined : error === undefined ? made : null
   useEffect(() => onPending(pending), [JSON.stringify(pending)])
   const attribute = { ...reportCellAttribute(rule.measure), name: "bound" }
   return createElement(
     Fragment,
     null,
     createElement(Note, null, message("report.rulesNote")),
-    createElement(SettingRows, {
-      label: message("report.rules"),
-      rows: format.map(({ when, style }, at) => {
-        const words = createElement(FilterText, {
-          ...{ filter: when as Filter, fieldOf },
-        })
-        return {
-          ...{ key: keyOf(at), title: words },
-          children: createElement(
-            "span",
-            { className: "simetra-settings__style", "data-style": style },
-            createElement(NamedSelect, {
-              label: createElement(
-                Fragment,
-                null,
-                `${message("report.style")}: `,
-                words
-              ),
-              ...{ options: styles, value: style },
-              onChange: (next) => {
-                const found = styleOf(next)
-                if (found === undefined) return
-                onChange(
-                  setRules(
-                    draft,
-                    format.map((one, i) =>
-                      i === at ? { when, style: found } : one
+    createElement(
+      SettingRows,
+      {
+        label: message("report.rules"),
+        rows: format.map(({ when, style }, at) => {
+          const words = createElement(FilterText, {
+            ...{ filter: when as Filter, fieldOf },
+          })
+          return {
+            ...{ key: keyOf(at), title: words },
+            children: createElement(
+              "span",
+              { className: "simetra-settings__style", "data-style": style },
+              createElement(NamedSelect, {
+                label: createElement(
+                  Fragment,
+                  null,
+                  `${message("report.style")}: `,
+                  words
+                ),
+                ...{ options: styles, value: style },
+                onChange: (next) => {
+                  const found = styleOf(next)
+                  if (found === undefined) return
+                  onChange(
+                    setRules(
+                      draft,
+                      format.map((one, i) =>
+                        i === at ? { when, style: found } : one
+                      )
                     )
                   )
-                )
-              },
-            })
-          ),
-          ...{ onUp: step(at, -1), onDown: step(at, 1) },
-          onRemove: () =>
-            onChange(
-              setRules(
-                draft,
-                format.filter((_, i) => i !== at)
-              )
+                },
+              })
             ),
-        }
-      }),
-    }),
-    createElement(
-      "div",
-      {
-        ...{ role: "group", "aria-label": message("report.addRule") },
-        className: "simetra-settings__rule",
+            ...{ onUp: step(at, -1), onDown: step(at, 1) },
+            onRemove: () =>
+              onChange(
+                setRules(
+                  draft,
+                  format.filter((_, i) => i !== at)
+                )
+              ),
+          }
+        }),
       },
-      createElement(NamedSelect, {
-        label: message("report.measure"),
-        options: entry.measures.map((one) => ({
-          ...{ value: one.id, label: titleOf(one) },
-        })),
-        value: rule.measure,
-        onChange: (measure) => measure !== null && touch({ measure }),
-      }),
-      createElement(NamedSelect, {
-        label: message("filter.kind"),
-        options: OP_NAMES.map((op) => ({
-          ...{ value: op, label: message(OPS[op]) },
-        })),
-        value: rule.op,
-        onChange: (next) => {
-          const op = OP_NAMES.find((one) => one === next)
-          if (op !== undefined) touch({ op })
-        },
-      }),
-      createElement(Field, {
-        label: message("report.bound"),
-        labelBy: labelBy(attribute),
-        children: (control: FieldControl) =>
-          createElement(HostFieldEditor, {
-            ...control,
-            ...{ attribute, value: rule.value, rowScope: null },
-            condition: true,
-            onChange: (value, refused) => {
-              setError(refused)
-              touch({ value })
-            },
-          }),
-      }),
-      createElement(NamedSelect, {
-        label: message("report.style"),
-        ...{ options: styles, value: rule.style },
-        onChange: (next) => {
-          const style = styleOf(next)
-          if (style !== undefined) touch({ style })
-        },
-      }),
       createElement(
-        Button,
+        "div",
         {
-          "data-action": "add-rule",
-          disabled: made === undefined,
-          onClick: () => {
-            if (made === undefined) return
-            setTouched(false)
-            onChange(addRule(draft, made))
-          },
+          ...{ role: "group", "aria-label": message("report.addRule") },
+          className: "simetra-settings__rule",
         },
-        message("report.addRule")
+        createElement(NamedSelect, {
+          label: message("report.measure"),
+          options: entry.measures.map((one) => ({
+            ...{ value: one.id, label: titleOf(one) },
+          })),
+          value: rule.measure,
+          onChange: (measure) => measure !== null && touch({ measure }),
+        }),
+        createElement(NamedSelect, {
+          label: message("filter.kind"),
+          options: OP_NAMES.map((op) => ({
+            ...{ value: op, label: message(OPS[op]) },
+          })),
+          value: rule.op,
+          onChange: (next) => {
+            const op = OP_NAMES.find((one) => one === next)
+            if (op !== undefined) touch({ op })
+          },
+        }),
+        createElement(Field, {
+          label: message("report.bound"),
+          labelBy: labelBy(attribute),
+          children: (control: FieldControl) =>
+            createElement(HostFieldEditor, {
+              ...control,
+              ...{ attribute, value: rule.value, rowScope: null },
+              condition: true,
+              onChange: (value, refused) => {
+                setError(refused)
+                touch({ value })
+              },
+            }),
+        }),
+        createElement(NamedSelect, {
+          label: message("report.style"),
+          ...{ options: styles, value: rule.style },
+          onChange: (next) => {
+            const style = styleOf(next)
+            if (style !== undefined) touch({ style })
+          },
+        }),
+        createElement(
+          Button,
+          {
+            "data-action": "add-rule",
+            disabled: made === undefined,
+            onClick: () => {
+              if (made === undefined) return
+              setTouched(false)
+              onChange(addRule(draft, made))
+            },
+          },
+          message("report.addRule")
+        )
       )
     )
   )

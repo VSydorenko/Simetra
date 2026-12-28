@@ -4984,6 +4984,21 @@
       grid-row: 2;
     }
 
+    /* Вибір і кнопки — під назвою: поруч від неї лишалася б смужка */
+    .simetra-settings__row:has(.simetra-select) {
+      flex-wrap: wrap;
+      padding-block: var(--spacing);
+    }
+
+    .simetra-settings__row:has(.simetra-select) > .simetra-settings__title {
+      flex-basis: 100%;
+    }
+
+    .simetra-settings__title + :has(.simetra-select),
+    .simetra-settings__title + .simetra-select {
+      margin-inline-end: auto;
+    }
+
     .simetra-settings__grid {
       grid-template-columns: minmax(0, 1fr);
       gap: var(--spacing);

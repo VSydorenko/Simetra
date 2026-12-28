@@ -44,6 +44,9 @@ export const RowButton = (props: {
     )
   )
 
+/** Де стає фокус, коли зник останній рядок: перше поле того, що додає рядок. */
+const REST = ":is(.simetra-settings__add, .simetra-settings__rule) button"
+
 /**
  * A list a person arranges: every row has its own buttons. The focus stays on the
  * button of the row that moved, so a series of presses carries it on.
@@ -59,7 +62,7 @@ export function SettingRows(props: {
   const { label, rows, empty, children } = props
   const { message } = useTexts()
   const list = useRef<HTMLDivElement>(null)
-  const keepFocus = useRowFocus(list, "row", ".simetra-settings__add button")
+  const keepFocus = useRowFocus(list, "row", REST)
   const button = (
     row: SettingRow,
     part: string,

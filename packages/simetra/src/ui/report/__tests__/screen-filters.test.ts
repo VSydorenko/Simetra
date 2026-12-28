@@ -271,9 +271,11 @@ describe("the rows of the screen", () => {
     const of = { ...variant, view, format: [] }
     // Ключі в іншому порядку — той самий вигляд.
     const same = { total: "bottom", layout: "steps", palette: "blue" } as const
-    expect(ownLook(of, { view: same, format: [] })).toBeUndefined()
+    expect(
+      ownLook(of, { view: same, format: [] }, { settings })
+    ).toBeUndefined()
     const green = { view: { ...view, palette: "green" as const } }
-    expect(ownLook(of, { ...green, format: [] })).toEqual(green)
+    expect(ownLook(of, { ...green, format: [] }, { settings })).toEqual(green)
     expect(isChanged(of, { settings, look: { view: same } })).toBe(false)
     expect(isChanged(of, { settings, look: green })).toBe(true)
   })
