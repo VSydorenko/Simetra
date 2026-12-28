@@ -125,6 +125,11 @@ which gives the new `id`:
   rows: `[{ "rows": [{ "groups": [{ "field": "warehouse" }] }] }]`;
   `"groups": []` gives the grand total only. Its own `measures` replace those of
   the variant.
+- A person saves variants of their own when the application has the catalog of
+  personal variants (people-and-rights.md). A saved variant is a whole copy: a
+  measure or a filter you add to a variant later does not reach it. Put a
+  condition without which a number is wrong into the register, or into a
+  right — not into `filters` of a variant.
 - **Not formed yet**, refused as `report.unsupported`: a second part, a second
   block of rows and columns (`cols`).
 - A group is `{ "field": "<name>" }`; a group by `period` is
