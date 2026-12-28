@@ -410,7 +410,9 @@ describe("the first rights snapshot", () => {
     // Інший вигляд того самого регістра прочитано вже після знімка.
     h.fake.setRegisterRows(STOCK, "movements", [movement(2, "5")])
     h.fake.hold = undefined
-    const other = h.core.result(movements({ limit: 5 }))
+    const other = h.core.result(
+      movements({ orderBy: [{ attribute: "hours", direction: "asc" }] })
+    )
     watchResult(other)
     await settle()
     expect(hours(other.getSnapshot())).toEqual(["5"])

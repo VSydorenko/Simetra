@@ -42,6 +42,8 @@ const objects = [
     ...{ id: RECORDER_ID, kind: "Document", name: "Doc", kindLabel: "doc" },
   }),
 ]
+/** Більше за перший крок (200) і менше за другий. */
+const ROWS = 300
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
@@ -54,7 +56,10 @@ function setup() {
   fake.setRegisterRows(
     STOCK,
     "movements",
-    [1, 2, 3].map((n) => ({ ...movement(n, String(n)), task: key(n) }))
+    Array.from({ length: ROWS }, (_, i) => ({
+      ...movement(i + 1, String(i + 1)),
+      task: key(i + 1),
+    }))
   )
   seed(fake, 1, 2)
   const runtime = createDataRuntime({
@@ -79,7 +84,6 @@ const input = (over: Partial<UseResultInput> = {}): UseResultInput => ({
     register: { kind: "AccumulationRegister", name: "Stock" },
     source: "movements",
   },
-  limit: 2,
   ...over,
 })
 
@@ -104,27 +108,27 @@ function mount(runtime: DataRuntime | undefined, first: UseResultInput) {
 }
 
 describe("useResult", () => {
-  it("gives the page with its names and turns it", async () => {
+  it("gives the rows with their names and grows", async () => {
     const { runtime, reads } = setup()
     const view = mount(runtime, input({ include: ["task"] }))
     expect(view.last()).toMatchObject({ status: "loading", rows: [] })
     await flush()
     expect(view.last()).toMatchObject({
-      ...{ status: "ready", offset: 0, hasNext: true, hasPrevious: false },
-      ...{ atOffsetLimit: false, isStale: false },
+      ...{ status: "ready", hasMore: true, atLimit: false, isStale: false },
     })
-    expect(view.last().rows.map(({ refs }) => refs.task)).toMatchObject([
-      { values: { title: "t1" } },
-      { values: { title: "t2" } },
-    ])
-    act(() => view.last().nextPage())
-    expect(hours(view.last())).toEqual(["1", "2"])
+    expect(
+      view
+        .last()
+        .rows.slice(0, 2)
+        .map(({ refs }) => refs.task)
+    ).toMatchObject([{ values: { title: "t1" } }, { values: { title: "t2" } }])
+    act(() => view.last().loadMore())
+    expect(view.last()).toMatchObject({ status: "refreshing", hasMore: true })
+    expect(view.last().rows).toHaveLength(200)
     await flush()
-    expect(hours(view.last())).toEqual(["3"])
-    act(() => view.last().previousPage())
-    await flush()
-    expect(hours(view.last())).toEqual(["1", "2"])
-    expect(reads()).toBe(3)
+    expect(view.last()).toMatchObject({ status: "ready", hasMore: false })
+    expect(view.last().rows).toHaveLength(ROWS)
+    expect(reads()).toBe(2)
   })
 
   it("an equal input in a new object is the same view, and the result the same object", async () => {
@@ -138,17 +142,19 @@ describe("useResult", () => {
     expect(reads()).toBe(1)
   })
 
-  it("another limit is another view from its first page", async () => {
+  it("another query is another view from its first rows", async () => {
     const { runtime } = setup()
     const view = mount(runtime, input())
     await flush()
-    act(() => view.last().nextPage())
+    act(() => view.last().loadMore())
     await flush()
-    expect(view.last().offset).toBe(2)
-    view.rerender(input({ limit: 1 }))
+    expect(view.last().rows).toHaveLength(ROWS)
+    const { query } = input()
+    const orderBy = [{ attribute: "lineNumber", direction: "asc" }] as const
+    view.rerender(input({ query: { ...query, orderBy: [...orderBy] } }))
     await flush()
-    expect(view.last().offset).toBe(0)
-    expect(hours(view.last())).toEqual(["1"])
+    expect(view.last()).toMatchObject({ status: "ready", hasMore: true })
+    expect(view.last().rows).toHaveLength(200)
   })
 
   it("without a runtime it is loading, and after its close purged with the reason", async () => {
@@ -157,12 +163,13 @@ describe("useResult", () => {
     expect(view.last()).toMatchObject({ status: "loading", rows: [] })
     act(() => view.holder.replace(runtime))
     await flush()
-    expect(hours(view.last())).toEqual(["1", "2"])
+    expect(hours(view.last()).slice(0, 2)).toEqual(["1", "2"])
     act(() => view.holder.replace(undefined, "signed-out"))
     expect(view.last()).toMatchObject({
       ...{ status: "purged", reason: "signed-out", rows: [] },
+      ...{ hasMore: false, atLimit: false },
     })
-    act(() => view.last().nextPage())
+    act(() => view.last().loadMore())
   })
 
   it("renders on the server as loading and sends nothing", () => {

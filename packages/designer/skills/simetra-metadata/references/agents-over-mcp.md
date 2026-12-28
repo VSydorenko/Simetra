@@ -151,10 +151,10 @@ Groups give totals without reading the rows:
 - An attribute is a logical name, the key name or the version name. A
   polymorphic reference takes `{ "type": "<Kind>.<Name>", "id" }`.
 - `orderBy` takes up to 4 attributes; the key goes only last, and without it
-  the server adds the key ascending. `limit` is 1 to 200; `offset` is up to
-  10000, past it page by a key condition (`{ "attribute": "<key>", "op":
-  "gt", "value": <last key> }`). That condition holds only for a page sorted
-  by the key alone. With `orderBy` on an attribute, the condition covers the
+  the server adds the key ascending. `limit` is 1 to 200, for a page of a
+  register 1 to 2000; `offset` is up to 10000, past it page by a key condition
+  (`{ "attribute": "<key>", "op": "gt", "value": <last key> }`). That
+  condition holds only for a page sorted by the key alone. With `orderBy` on an attribute, the condition covers the
   whole sort tuple plus the key, from the last row of the previous page. For
   `orderBy: [{ "attribute": "code", "direction": "asc" }]`:
   `{ "or": [{ "attribute": "code", "op": "gt", "value": <last code> },

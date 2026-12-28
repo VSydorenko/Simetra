@@ -532,6 +532,11 @@ describe("регістри відомостей у розділі registers", ()
       ["org_id", "performer_id", "period", "rate", "currency_id"].map(record)
     )
     expect(slice!.columns).toHaveLength(rates.records!.columns.length)
+    // Вибір колонок екрана тримається на `id`: рівність вище пройшла б і без
+    // нього. Без `id` лише колонка скоупу: вибирати її нема чого.
+    expect(
+      slice!.columns.flatMap((c) => (c.id === undefined ? [c.name] : []))
+    ).toEqual(["org"])
   })
 
   // Функція зрізу віддає дві колонки пари; запис каталогу зводить їх в одне
@@ -597,6 +602,34 @@ describe("регістри відомостей у розділі registers", ()
       },
     ])
     expect(pairOf(slice!.columns)).toEqual(pairOf(records!.columns))
+  })
+
+  describe("publicRead запису регістра", () => {
+    const HOURS_FILE = "accumulation-registers/TaskHours/TaskHours.meta.json"
+    // Обидва види: рухи пише проведення, записи — команда.
+    it.each([
+      ["TaskHours", HOURS_FILE, "anon"],
+      ["RegionNotes", REGION_NOTES_FILE, "authenticated"],
+    ])("%s: %s", async (name, file, publicRead) => {
+      const layers = [postingK3Layer(), writableRegister()]
+      const closed = await compiledWith(...layers)
+      const open = await compiledWith(...layers, { [file]: { publicRead } })
+      const of = <R extends { name: string }>(built: {
+        registers?: R[] | undefined
+      }) => built.registers!.find((r) => r.name === name)!
+      expect(of(closed.catalog)).not.toHaveProperty("publicRead")
+      expect(of(open.catalog).publicRead).toBe(publicRead)
+      expect(of(buildClientCatalog(open.catalog, open.model)).publicRead).toBe(
+        publicRead
+      )
+      // Форма читання та сама: відкриті вкладки не застарівають.
+      expect(of(open.catalog).readHash).toBe(of(closed.catalog).readHash)
+      expect(judgeCatalogCompatibility(closed.catalog, open.catalog)).toEqual({
+        status: "incompatible",
+        section: "registers",
+        id: of(open.catalog).id,
+      })
+    })
   })
 })
 
