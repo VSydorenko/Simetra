@@ -1835,16 +1835,20 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         : p.reason === "repeated"
           ? `"replaces" names ${p.id}, and "${p.name}" already replaces it`
           : p.reason === "collection"
-            ? `"replaces" of an element of ${p.now} names ${p.id}, which was "${p.name}" of ${p.was}`
-            : `No element replaces ${p.id} any more; it was in "replaces" of "${p.name}" or of the element "${p.name}" replaced`,
+            ? `"replaces" of an element of ${p.now} names ${p.id}, which stands for "${p.name}" of ${p.was}`
+            : p.reason === "value"
+              ? `"replaces" names ${p.id}, which stands for "${p.name}" with values of ${p.was}, and this field has values of ${p.now}`
+              : `No element replaces ${p.id} any more; it was in "replaces" of "${p.name}" or of the element "${p.name}" replaced`,
     uk: (p) =>
       p.reason === "live"
         ? `"replaces" називає ${p.id}, а цей id досі має "${p.name}" цього звіту`
         : p.reason === "repeated"
           ? `"replaces" називає ${p.id}, а його вже замінює "${p.name}"`
           : p.reason === "collection"
-            ? `"replaces" елемента з ${p.now} називає ${p.id}, а це був "${p.name}" з ${p.was}`
-            : `${p.id} більше ніхто не замінює; він стояв у "replaces" елемента "${p.name}" або того, що "${p.name}" замінив`,
+            ? `"replaces" елемента з ${p.now} називає ${p.id}, а це місце "${p.name}" з ${p.was}`
+            : p.reason === "value"
+              ? `"replaces" називає ${p.id}, а це місце "${p.name}" зі значеннями ${p.was}; значення цього поля — ${p.now}`
+              : `${p.id} більше ніхто не замінює; він стояв у "replaces" елемента "${p.name}" або того, що "${p.name}" замінив`,
     hint: {
       en: (p) =>
         p.reason === "live"
@@ -1853,7 +1857,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             ? `One element takes the place of a removed one, and names it once: keep ${p.id} in "replaces" of one element.`
             : p.reason === "collection"
               ? `A field replaces a field, a measure replaces a measure: remove ${p.id} from "replaces".`
-              : `A variant a person saved may still name the oldest id, so an element keeps every id it replaced and passes them to its successor: add "${p.id}" to "replaces" of "${p.name}".`,
+              : p.reason === "value"
+                ? `A field replaces a field with the same values: a saved filter would keep a value of the old ones and filter nothing. Remove ${p.id} from "replaces": the saved variant then stops and asks the person.`
+                : `A variant a person saved may still name the oldest id, so an element keeps every id it replaced and passes them to its successor: add "${p.id}" to "replaces" of "${p.name}".`,
       uk: (p) =>
         p.reason === "live"
           ? `Елемент замінює лише прибраний: приберіть ${p.id} з "replaces" або приберіть "${p.name}".`
@@ -1861,7 +1867,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             ? `Місце прибраного елемента бере один елемент і називає його раз: лишіть ${p.id} у "replaces" одного елемента.`
             : p.reason === "collection"
               ? `Поле замінює поле, показник — показник: приберіть ${p.id} з "replaces".`
-              : `Збережений варіант людини може називати найперший id, тож елемент тримає кожен id, який замінив, і передає їх наступникові: додайте "${p.id}" у "replaces" елемента "${p.name}".`,
+              : p.reason === "value"
+                ? `Поле замінює поле з тими самими значеннями: збережений відбір лишився б зі старим значенням і нічого не відбирав би. Приберіть ${p.id} з "replaces": збережений варіант тоді зупиниться й спитає людину.`
+                : `Збережений варіант людини може називати найперший id, тож елемент тримає кожен id, який замінив, і передає їх наступникові: додайте "${p.id}" у "replaces" елемента "${p.name}".`,
     },
   },
   "report.content-changed": {

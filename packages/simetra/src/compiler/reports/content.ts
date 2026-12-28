@@ -2,6 +2,7 @@ import {
   KIND_REGISTRY,
   REPORT_FORMULA_FORMS,
   parseExpression,
+  type Attribute,
   type Report,
   type ReportMeasure,
 } from "simetra/model"
@@ -40,6 +41,14 @@ interface ReportState {
   report: Report
   references: FileReferences
   items: Item[]
+  /** Що за значення в реквізиті: за `Element:<id>`, як у посиланні. */
+  values: ReadonlyMap<string, ValueOf>
+}
+
+/** Рід значення: ключ — тип і `id` об'єктів-цілей, текст — для автора. */
+interface ValueOf {
+  key: string
+  text: string
 }
 
 function itemsOf(report: Report): Item[] {
@@ -62,6 +71,45 @@ function itemsOf(report: Report): Item[] {
   ]
 }
 
+/**
+ * Значення вимірів, які беруть поля звітів. Реквізит, чия ціль не
+ * розв'язалась, пропущено: порівнювати нема з чим.
+ */
+function valuesOf(
+  { objects }: FilesStageResult,
+  references: ReadonlyMap<string, FileReferences>
+): ReadonlyMap<string, ValueOf> {
+  return new Map(
+    objects.flatMap(({ kind, file, data }) => {
+      if (!KIND_REGISTRY[kind].columnFields.includes("dimensions")) return []
+      const { dimensions } = data as { dimensions: Attribute[] }
+      return dimensions.flatMap((dimension, i): [string, ValueOf][] => {
+        const { id, type, array, ref, allowedTypes } = dimension
+        const at = `/dimensions/${i}`
+        const targets = [...(ref ? [ref] : []), ...(allowedTypes ?? [])]
+        const ids = targets.map((_, n) =>
+          targetAt(
+            references.get(file) ?? new Map(),
+            ref ? `${at}/ref` : `${at}/allowedTypes/${n}`,
+            ref ? "attribute.ref" : "attribute.allowedType"
+          )
+        )
+        if (id === undefined || ids.includes(undefined)) return []
+        const names = targets.map((t) => `${t.kind}.${t.name}`).join(", ")
+        return [
+          [
+            `Element:${id}`,
+            {
+              key: canonicalize([type, array === true, ids.sort()]),
+              text: `${type}${array === true ? "[]" : ""}${names && ` ${names}`}`,
+            },
+          ],
+        ]
+      })
+    })
+  )
+}
+
 const reportsIn = ({ objects }: FilesStageResult) =>
   objects.filter((object) => KIND_REGISTRY[object.kind].report === true)
 
@@ -74,6 +122,7 @@ function statesOf(stage1: FilesStageResult): ReportState[] {
       stage1.functionsFiles
     )
   )
+  const values = valuesOf(stage1, references)
   return reportsIn(stage1).flatMap(({ id, file, data }) => {
     if (id === undefined) return []
     const report = data as Report
@@ -84,6 +133,7 @@ function statesOf(stage1: FilesStageResult): ReportState[] {
         report,
         references: references.get(file) ?? new Map(),
         items: itemsOf(report),
+        values,
       },
     ]
   })
@@ -198,13 +248,47 @@ function fromOf(state: ReportState, { at }: Item) {
   return { bySource, known }
 }
 
+/** Значення поля; носій скоупу — сам свій рід. */
+function fieldValue(state: ReportState, item: Item): ValueOf | undefined {
+  // Джерело у звіту одне, тож і значення поля одне.
+  const [part] = fromOf(state, item).bySource.values()
+  if (part?.key === undefined) return undefined
+  return part.key.startsWith("ScopeKind:")
+    ? { key: part.key, text: `scope ${part.text}` }
+    : state.values.get(part.key)
+}
+
+/**
+ * Чому `after` не може стати на місце `old`: інший рід елемента або поле з
+ * іншими значеннями. Друге лишило б відбір людини з `id` чужого об'єкта: він
+ * нічого не відбирає, і числа мовчки ширші.
+ */
+function mismatch(
+  was: ReportState,
+  old: Item,
+  now: ReportState,
+  after: Item
+): { reason: string; was: string; now: string } | undefined {
+  if (old.collection !== after.collection) {
+    return { reason: "collection", was: old.collection, now: after.collection }
+  }
+  if (old.collection !== "fields") return undefined
+  const before = fieldValue(was, old)
+  const current = fieldValue(now, after)
+  return before === undefined ||
+    current === undefined ||
+    before.key === current.key
+    ? undefined
+    : { reason: "value", was: before.text, now: current.text }
+}
+
 const measureKind = (measure: ReportMeasure) =>
   "formula" in measure ? "computed" : "aggregate"
 
 /**
  * Що записати в `replaces` нового елемента: сам старий `id` і все, що він уже
- * замінив. Живе, вже замінене іншим або іншого роду сюди не йде — таку пораду
- * відхилила б перевірка `replaces`. Порожньо — для джерела: воно `replaces` не
+ * замінив. Живе, вже замінене іншим або те, чого `after` замінити не може
+ * (`mismatch`), сюди не йде — таку пораду відхилила б перевірка `replaces`. Порожньо — для джерела: воно `replaces` не
  * має.
  */
 function adviceOf(
@@ -218,7 +302,7 @@ function adviceOf(
   }
   const taken = [
     ...now.items.filter((item) => item !== after),
-    ...was.items.filter((item) => item.collection !== after.collection),
+    ...was.items.filter((item) => mismatch(was, item, now, after)),
   ]
   return [
     ...new Set([after.id!, ...before.replaces, ...after.replaces]),
@@ -374,33 +458,38 @@ function renewedIn(
 function replacesChanges(was: ReportState, now: ReportState): Diagnostic[] {
   const refused = (at: Path, params: Record<string, string>) =>
     diagnostic("report.replaces", now.file, toPointer(at), params)
-  const kinds = now.items.flatMap((item) =>
+  const wrong = now.items.flatMap((item) =>
     item.replaces.flatMap((id, n) => {
-      const old = was.items.find((i) => i.id === id)
-      return old === undefined || old.collection === item.collection
+      // Прибраний раніше за базу `id` судить елемент, що його замінив.
+      const old =
+        was.items.find((i) => i.id === id) ??
+        was.items.find((i) => i.replaces.includes(id))
+      const why = old && mismatch(was, old, now, item)
+      return why === undefined
         ? []
         : [
             refused([...item.at, "replaces", n], {
-              reason: "collection",
               id,
-              name: old.name,
-              was: old.collection,
-              now: item.collection,
+              name: old!.name,
+              ...why,
             }),
           ]
     })
   )
   const lost = was.items.flatMap((old) => {
-    // Спадкоємця іншого роду відхиляє перевірка роду.
-    const same = now.items.filter((i) => i.collection === old.collection)
+    // Спадкоємця, який стати на це місце не може, відхилено вище.
     const heir =
-      same.find((item) => item.id === old.id) ??
-      same.find((item) => item.replaces.includes(old.id!))
+      now.items.find((item) => item.id === old.id) ??
+      now.items.find(
+        (item) =>
+          item.replaces.includes(old.id!) &&
+          mismatch(was, old, now, item) === undefined
+      )
     if (heir === undefined) return []
     return old.replaces
       .filter(
         (id) =>
-          !has(now, id) && !same.some((item) => item.replaces.includes(id))
+          !has(now, id) && !now.items.some((item) => item.replaces.includes(id))
       )
       .map((id) =>
         refused(
@@ -413,7 +502,7 @@ function replacesChanges(was: ReportState, now: ReportState): Diagnostic[] {
         )
       )
   })
-  return [...kinds, ...lost]
+  return [...wrong, ...lost]
 }
 
 /**

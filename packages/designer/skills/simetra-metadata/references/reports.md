@@ -109,7 +109,9 @@ which gives the new `id`:
 - Only a field and a measure have `replaces`. A source over another register
   gets a new `id` without it, and so do all its fields and measures, with it.
 - `replaces` names ids that no element of the report has, each once, a field
-  for a field and a measure for a measure. Keep the ids that are there: a
+  for a field and a measure for a measure. A field replaces only one with the same
+  values: the same target objects or the same type. Otherwise leave the old `id` out: a
+  saved variant with it stops and asks the person, instead of a filter that filters nothing. Keep the ids that are there: a
   replacement passes them to the next one (`report.replaces`).
 
 ## Variants

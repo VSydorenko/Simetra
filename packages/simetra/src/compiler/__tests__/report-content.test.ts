@@ -472,6 +472,7 @@ describe("replaces against the base state", () => {
       )
     ).toEqual([
       replaces("/fields/1/replaces/0", { reason: "collection", id: OLD }),
+      replaces("/fields/1/replaces/1", { reason: "collection", id: OLDER }),
     ])
   })
 
@@ -484,7 +485,120 @@ describe("replaces against the base state", () => {
           r.fields[1]!.replaces = [OLDER]
         })
       )
-    ).toEqual([replaces("/measures/4", { reason: "lost", id: OLDER })])
+    ).toEqual([
+      replaces("/fields/1/replaces/0", { reason: "collection", id: OLDER }),
+    ])
+  })
+
+  describe("a field replaces a field with the same values", () => {
+    const CATALOG = "catalogs/Organization/Organization.meta.json"
+    const ref = (name: string, kind = "Catalog") => ({
+      type: "Ref",
+      length: undefined,
+      ref: { kind, name },
+    })
+    /** База: два виміри з такими значеннями; поле `product` бере другий. */
+    const base = (warehouse: Json, product: Json) =>
+      edited(BASE, STOCK, (register) => {
+        const [first, second] = register.dimensions as Json[]
+        Object.assign(first!, warehouse)
+        Object.assign(second!, product)
+      })
+    const PRODUCT = uuid(700_003)
+    /** Поле `product` поступилось новому, над виміром `dimension`. */
+    const replaced = (from: Files, dimension: string, replaces?: string[]) =>
+      edited(from, REPORT_FILE, (data) => {
+        const { fields } = data as unknown as Loose
+        fields[0]!.from = { stock: "warehouse" }
+        fields[1] = {
+          ...{ id: NEW, name: "product", from: { stock: dimension } },
+          ...(replaces === undefined ? {} : { replaces }),
+        }
+      })
+    const judged = async (was: Files, now: Files) =>
+      (await refusals(was, now)).filter(({ code }) =>
+        ["report.replaces", "report.content-changed"].includes(code)
+      )
+    const value = (was: string, now: string) => [
+      replaces("/fields/1/replaces/0", {
+        reason: "value",
+        name: "product",
+        was,
+        now,
+      }),
+    ]
+
+    it.each<[string, Json, Json, unknown[]]>([
+      ["of the same object", ref("Organization"), ref("Organization"), []],
+      [
+        "of another object",
+        ref("Receipt", "Document"),
+        ref("Organization"),
+        value("Ref Catalog.Organization", "Ref Document.Receipt"),
+      ],
+      [
+        "of another type",
+        { type: "Integer", length: undefined },
+        {},
+        value("String", "Integer"),
+      ],
+      ["of the same type, longer", { length: 20 }, {}, []],
+    ])("%s", async (_, warehouse, product, expected) => {
+      const was = base(warehouse, product)
+      expect(await judged(was, replaced(was, "warehouse", [PRODUCT]))).toEqual(
+        expected
+      )
+    })
+
+    it("a scope carrier is not a dimension", async () => {
+      expect(await judged(BASE, replaced(BASE, "org", [PRODUCT]))).toEqual(
+        value("String", "scope org")
+      )
+    })
+
+    it("without the id in replaces nothing is refused", async () => {
+      const was = base(ref("Receipt", "Document"), ref("Organization"))
+      expect(await judged(was, replaced(was, "warehouse"))).toEqual([])
+    })
+
+    it("compares the object, not its name", async () => {
+      const was = base(ref("Organization"), ref("Organization"))
+      // Рухи фікстури під ці виміри не писано, тож операція тут відмовила б.
+      const renamed = new Map(
+        [...was].map(([path, text]) => [
+          path.replaceAll("Organization", "Company"),
+          text.replaceAll('"Organization"', '"Company"'),
+        ])
+      )
+      expect(renamed.has(CATALOG)).toBe(false)
+      expect(
+        await judged(was, replaced(renamed, "warehouse", [PRODUCT]))
+      ).toEqual([])
+    })
+
+    it("an id replaced before the base has the values of its successor", async () => {
+      const was = edited(
+        base(ref("Receipt", "Document"), ref("Organization")),
+        REPORT_FILE,
+        (data) => {
+          ;(data as unknown as Loose).fields[1]!.replaces = [OLDER]
+        }
+      )
+      expect(await judged(was, replaced(was, "warehouse", [OLDER]))).toEqual(
+        value("Ref Catalog.Organization", "Ref Document.Receipt")
+      )
+    })
+
+    it("is not advised to a field that took another object", async () => {
+      const was = base(ref("Receipt", "Document"), ref("Organization"))
+      const now = edited(was, REPORT_FILE, (data) => {
+        const { fields } = data as unknown as Loose
+        fields[1]!.from = { stock: "warehouse" }
+      })
+      const [found] = await judged(was, now)
+      expect(found!.code).toBe("report.content-changed")
+      expect(found!.params).not.toHaveProperty("replaces")
+    })
   })
 
   it("lets another measure take the old id over", async () => {
