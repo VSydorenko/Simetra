@@ -4,7 +4,8 @@ import {
   type RegisterWriteOperation,
 } from "simetra/data"
 import {
-  keyColumnAttribute,
+  isAboutAnother,
+  recordKeyColumns,
   sameFieldValue,
   standardElementId,
   type CatalogEntryRegister,
@@ -304,14 +305,13 @@ const isKnown = (values: Values, names: readonly string[]): boolean =>
  * nothing of the record: `undefined`, never a guess.
  */
 function conflictIn(
-  { kind, name }: CatalogEntryRegister,
+  register: CatalogEntryRegister,
   error: CardWriteError
 ): number | undefined {
   if (!("object" in error) || error.object === undefined) return undefined
-  const { object } = error
-  return object.kind === kind && object.name === name
-    ? error.operationIndex
-    : undefined
+  return isAboutAnother(error.object, register)
+    ? undefined
+    : error.operationIndex
 }
 
 /** A form of one record of an independent information register. */
@@ -319,13 +319,7 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
   const { register, target, write, periodStart } = ports
   const table = register.records ?? { columns: [], key: [] }
   const columns = new Map(table.columns.map((column) => [column.name, column]))
-  const keyNames = [
-    ...new Set(
-      table.key.flatMap(
-        (column) => keyColumnAttribute(table.columns, column)?.name ?? []
-      )
-    ),
-  ]
+  const keyNames = recordKeyColumns(table).map(({ name }) => name)
   const fieldNames = [...columns.keys()].filter((n) => !keyNames.includes(n))
   const periodId = standardElementId(register.id, { logicalName: "period" })
   const periodName = table.columns.find(
