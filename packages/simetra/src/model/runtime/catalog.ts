@@ -598,6 +598,18 @@ export function keyColumnAttribute<
   )
 }
 
+/** The attributes a record key is made of, in the order of the table. */
+export const recordKeyColumns = <A extends CatalogEntryAttribute>({
+  columns,
+  key,
+}: {
+  readonly columns: readonly A[]
+  readonly key: readonly string[]
+}): A[] =>
+  columns.filter((attribute) =>
+    columnsOf(attribute).some((column) => key.includes(column))
+  )
+
 /** A register that has the operation `write`. */
 export type WritableRegister = RuntimeRegister &
   Required<Pick<RuntimeRegister, "operations" | "records">>
@@ -625,10 +637,10 @@ export interface RecordKey {
 // У T0, а не поруч із перевіркою входу: тека агента з T3 вище себе не
 // імпортує, а друге правило в описі розійшлося б з відмовою.
 export function recordKeyOf(register: WritableRegister): RecordKey {
-  const physical = new Set(register.operations.write.key)
-  const attributes = register.records.columns.filter((a) =>
-    columnsOf(a).some((c) => physical.has(c))
-  )
+  const attributes = recordKeyColumns({
+    columns: register.records.columns,
+    key: register.operations.write.key,
+  })
   const dimensions = new Set(
     register.fields.flatMap((f) => (f.role === "dimension" ? [f.name] : []))
   )

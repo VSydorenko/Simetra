@@ -297,6 +297,7 @@ export const en = {
   "record.foreign": "Someone else changed the record",
   "record.gone": "The record no longer exists",
   "record.keyTakenOnDate": "There is already a record for this date",
+  "record.keyTakenOnPeriod": "There is already a record for this period",
   "record.keyTaken": "There is already such a record",
   "record.unknownValue":
     "The record has a value this version does not know, so it cannot be deleted or moved to another key. Reload the page.",
@@ -768,6 +769,7 @@ export const uk: Record<MessageKey, string> = {
   "record.foreign": "Запис змінив хтось інший",
   "record.gone": "Запису вже немає",
   "record.keyTakenOnDate": "Запис на цю дату вже є",
+  "record.keyTakenOnPeriod": "Запис за цей період уже є",
   "record.keyTaken": "Такий запис уже є",
   "record.unknownValue":
     "У записі є значення, невідоме цій версії, тож видалити його чи змінити його ключ не можна. Оновіть сторінку.",

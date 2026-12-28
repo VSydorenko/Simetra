@@ -33,7 +33,13 @@ const SECOND = priceRow(2, "2026-12-20", "9.00")
 const at = (day: string) => `${day}T00:00:00Z`
 
 beforeAll(stubLayout)
+/** Рядки, які екран просив показати: прокрутки в jsdom немає. */
+let inView: Element[] = []
 beforeEach(() => {
+  inView = []
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    inView.push(this)
+  }
   newPress()
   vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(`${TODAY}T10:00:00Z`) })
 })
@@ -103,6 +109,7 @@ describe("«Додати»", () => {
     )
     expect(o.note()).toBe(en["list.created"])
     expect(document.activeElement).toBe(o.row("43.00"))
+    expect(inView.at(-1)).toBe(o.row("43.00"))
   })
 
   it.each([
@@ -167,6 +174,7 @@ describe("«Додати»", () => {
     while (o.fake.pending.length > 0) act(() => o.fake.take().answer())
     await o.settleAll()
     expect(document.activeElement).toBe(o.row("43.00"))
+    expect(inView).toEqual([o.row("43.00")])
   })
 
   it.each([
@@ -222,6 +230,7 @@ describe("рядок", () => {
     await o.settleAll()
     expect(o.form()).toBeNull()
     expect(document.activeElement).toBe(o.row("9.00"))
+    expect(inView).toEqual([o.row("9.00")])
     expect(o.note()).toBeUndefined()
   })
 
@@ -256,6 +265,38 @@ describe("рядок", () => {
     await o.release()
     expect(o.stored()).toContainEqual({ ...FIRST, price: "42" })
     expect(o.input("price")!.value).toBe("9.00")
+  })
+
+  it("«Лишитися», а тоді вихід: фокус — на своєму рядку, а не на натиснутому", async () => {
+    const o = await opened()
+    await o.tap(o.row("41.50"))
+    o.type("price", "42")
+    fireEvent.click(o.row("9.00"))
+    await flush()
+    answer(en["exit.stay"])
+    await o.settleAll()
+    act(() => o.form()!.focus())
+    act(pressEscape)
+    answer(en["exit.leave"])
+    await o.settleAll()
+    expect(document.activeElement).toBe(o.row("41.50"))
+  })
+
+  it("інший запис відкрито під час запису: після закриття фокус — на ньому", async () => {
+    const o = await opened()
+    await o.tap(o.row("41.50"))
+    o.type("price", "42")
+    o.port.held = []
+    o.press(en["action.save"])
+    await flush()
+    fireEvent.click(o.row("9.00"))
+    await flush()
+    await o.release()
+    await o.settleAll()
+    act(() => o.form()!.focus())
+    act(pressEscape)
+    await o.settleAll()
+    expect(document.activeElement).toBe(o.row("9.00"))
   })
 
   it("зайнятий ключ: «Відкрити його» питає про набране й відкриває той запис", async () => {
