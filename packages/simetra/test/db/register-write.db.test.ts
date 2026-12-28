@@ -90,6 +90,8 @@ const LATE = "2031-01-02T21:00:00Z"
 /** Наступний день у Києві, але в UTC — той самий, що `LATE`. */
 const NEXT = "2031-01-02T22:30:00Z"
 const FREE = "2033-05-05T10:00:00Z"
+/** Початок того самого дня в Києві: повз ядро таблиця бере лише його. */
+const FREE_DAY = "2033-05-04T21:00:00Z"
 /** Регістр накопичення домену: ядра запису не має. */
 const TASK_HOURS_ID = uuid(6530)
 
@@ -1271,7 +1273,7 @@ describe("record set kernel", () => {
         await insert(client, SUBJECT_PRICE_TABLE, {
           org_id: ids.A,
           region_id: ids.r1,
-          period: FREE,
+          period: FREE_DAY,
           comment: "keep",
         })
         await check("w", () => replace({ region_id: ids.r1 }), SKIPPED)
@@ -1287,7 +1289,7 @@ describe("record set kernel", () => {
       await insert(client, SUBJECT_PRICE_TABLE, {
         org_id: ids.A,
         region_id: ids.r1,
-        period: FREE,
+        period: FREE_DAY,
         about_id: ids.PB,
       })
       for (const mode of ["merge", "replace"] as const)
@@ -1332,7 +1334,7 @@ describe("record set kernel", () => {
         await insert(client, "organization", { id: org })
         await client.query(
           `INSERT INTO public.${SUBJECT_PRICE_TABLE} (org_id, period, price)
-         SELECT $1, '1900-01-01 00:00+00'::timestamptz + (i || ' days')::interval, 1
+         SELECT $1, date_trunc('day', '1900-01-01 12:00+00'::timestamptz + (i || ' days')::interval, 'Europe/Kyiv'), 1
          FROM generate_series(1, 10000) i`,
           [org]
         )

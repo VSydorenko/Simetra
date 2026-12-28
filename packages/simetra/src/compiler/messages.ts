@@ -168,8 +168,8 @@ const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
           uk: `По порядку: 1) лишіть періодичність і пояс як є та скасуйте проведення документів, що записали ці рядки; 2) сплануйте й застосуйте зміну; 3) проведіть документи знову. Рядки: ${p.show}.`,
         }[locale]
       : {
-          en: `In this order: 1) before the change, as the owner of the database, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. If only the time zone changes, first apply periodicity "Second", then do step 1, then apply the time zone together with the former periodicity.`,
-          uk: `По порядку: 1) до зміни, від власника бази, лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Якщо міняється лише пояс, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із попередньою періодичністю.`,
+          en: `In this order: 1) before the change, as the owner of the database, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. If the time zone changes, also together with the periodicity, first apply periodicity "Second", then do step 1, then apply the time zone together with the periodicity you need.`,
+          uk: `По порядку: 1) до зміни, від власника бази, лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Якщо міняється пояс, також разом із періодичністю, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із потрібною періодичністю.`,
         }[locale]
 
 const registerKeyFix = (p: DiagnosticParams, locale: "en" | "uk") =>
