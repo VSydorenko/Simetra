@@ -19,7 +19,10 @@ test.afterAll(({ app }) => role(app, revokeRole))
 
 const ISSUE = { kind: "Document", name: "GoodsIssue" } as const
 
-/** Проведена накладна клієнтові B на 50,00; рухів складу після тесту немає. */
+/**
+ * Проведена накладна клієнтові B на 50,00. База одна на весь прогін, а інші
+ * сценарії лічать рядки B точно, тож `undo` прибирає все створене.
+ */
 async function issued(app: App) {
   const { runtime, claims } = app.runtimeAdmin
   const [client, contract, product, receipt, issue] = Array.from(
@@ -84,6 +87,17 @@ async function issued(app: App) {
             id: saved.id,
             expectedVersion: Number(saved.version),
           })
+      for (const [table, column, id] of [
+        ["payment", "client_id", client],
+        ["goods_issue_lines", "parent_id", issue],
+        ["goods_issue", "id", issue],
+        ["goods_receipt_lines", "parent_id", receipt],
+        ["goods_receipt", "id", receipt],
+        ["contract", "id", contract],
+        ["client", "id", client],
+        ["product", "id", product],
+      ] as const)
+        await query(`DELETE FROM app.${table} WHERE ${column} = $1`, [id])
     },
   }
 }
@@ -161,7 +175,11 @@ for (const width of [1280, 390])
       await expect(amount(page)).toHaveValue("50.00")
       expect(errors).toEqual([])
     } finally {
-      await context.close()
-      await o.undo()
+      // Прибирання — також тоді, коли вкладка не закрилась
+      try {
+        await context.close()
+      } finally {
+        await o.undo()
+      }
     }
   })
