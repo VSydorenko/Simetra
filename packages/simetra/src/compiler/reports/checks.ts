@@ -377,6 +377,44 @@ function duplicateFieldDiagnostics(file: string, report: Report): Diagnostic[] {
 }
 
 /**
+ * `replaces` у межах файлу: замінене ніде у звіті не живе, і місце одного
+ * старого `id` бере один елемент — інакше варіант не знав би, куди перейти.
+ */
+function replacesDiagnostics(file: string, report: Report): Diagnostic[] {
+  const live = new Map(
+    [
+      ...report.sources,
+      ...report.fields,
+      ...report.measures,
+      ...report.variants,
+    ].map(({ id, name }) => [id!, name])
+  )
+  const first = new Map<string, string>()
+  return (["fields", "measures"] as const).flatMap((collection) =>
+    report[collection].flatMap(({ name, replaces = [] }, i) =>
+      replaces.flatMap((id, n) => {
+        const refused = (params: { reason: string; name: string }) => [
+          diagnostic(
+            "report.replaces",
+            file,
+            `/${collection}/${i}/replaces/${n}`,
+            { id, ...params }
+          ),
+        ]
+        const alive = live.get(id)
+        if (alive !== undefined) return refused({ reason: "live", name: alive })
+        const earlier = first.get(id)
+        if (earlier !== undefined) {
+          return refused({ reason: "repeated", name: earlier })
+        }
+        first.set(id, name)
+        return []
+      })
+    )
+  )
+}
+
+/**
  * Поля звіту над регістром-джерелом і відбори варіантів над цими полями: лист
  * називає поле, а судить його опис виміру чи носія скоупу.
  */
@@ -478,6 +516,7 @@ function reportOf(
     ...unsupportedDiagnostics(file, report),
     ...aggregateLimitDiagnostics(file, report, targets, components),
     ...duplicateFieldDiagnostics(file, report),
+    ...replacesDiagnostics(file, report),
   ]
 
   const [sourceId] = targets("/sources/0/object", "report.source")
