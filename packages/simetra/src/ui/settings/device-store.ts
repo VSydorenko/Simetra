@@ -5,7 +5,11 @@
  */
 
 import { readReportChoice } from "simetra/data/react"
-import type { ReportLook, ReportSettings } from "simetra/model"
+import type {
+  ReportLook,
+  ReportOwnVariant,
+  ReportSettings,
+} from "simetra/model"
 
 /** The values of the interface state kept on the device, by the key. */
 export interface DeviceSettings {
@@ -38,6 +42,8 @@ export interface OpenPage extends RecordRef {
   readonly off?: NonNullable<ReportSettings["filters"]>
   /** Beside `settings`: the parts of the look the person changed. */
   readonly look?: ReportLook
+  /** Beside `settings`: the saved variant of the person they stand on. */
+  readonly own?: ReportOwnVariant
   /** Of an open report: opened from a cell of another one. */
   readonly derived?: boolean
 }
@@ -135,7 +141,7 @@ const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
     format: 1,
     initial: NO_RECORDS,
     scoped: true,
-    judge: recordsBy((ref, { used, settings, off, look, derived }) => {
+    judge: recordsBy((ref, { used, settings, off, look, own, derived }) => {
       if (!Number.isSafeInteger(used) || (used as number) >= USED_MAX)
         return undefined
       const page = {
@@ -144,7 +150,7 @@ const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
       }
       // Хибні налаштування сторінки не забирають: звіт відкриється з першим
       // варіантом.
-      return { ...page, ...readReportChoice({ settings, off, look }) }
+      return { ...page, ...readReportChoice({ settings, off, look, own }) }
     }),
   },
   recentRecords: {

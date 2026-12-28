@@ -8,9 +8,8 @@ import {
 } from "react"
 import { useCardReaders } from "simetra/data/react"
 import type { DocumentKind } from "simetra/model"
-import { readCard } from "./actions"
+import { readDocument } from "./actions"
 import {
-  NOT_READ,
   chosenActions,
   chosenDocuments,
   listReader,
@@ -18,7 +17,7 @@ import {
   type ChosenActions,
   type ChosenState,
 } from "./chosen-document-rules"
-import { STALE_CLIENT, openedDocument, type DocumentFields } from "./documents"
+import { NOT_READ, STALE_CLIENT, type DocumentFields } from "./documents"
 import {
   BodySchemasContext,
   useDocumentFields,
@@ -121,19 +120,7 @@ function Chosen<K extends DocumentKind>({
             atEnd: read.atEnd === true,
           }
         },
-        async open(key) {
-          const { read, card } = await readCard(open, {
-            object: fields.object,
-            id: key,
-          })
-          return read && card !== undefined
-            ? openedDocument(card, fields, kind, schemas, () => {})
-            : {
-                state: "failed",
-                error: card?.error ?? NOT_READ,
-                retry: undefined,
-              }
-        },
+        open: (key) => readDocument(open, fields, kind, schemas, key),
       }),
     [kind, target, actions, reader, fields, open, schemas]
   )

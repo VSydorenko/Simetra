@@ -17,6 +17,7 @@ describe("judgeDocumentBody", () => {
     expect(Object.keys(DOCUMENT_BODY_SCHEMAS)).toEqual([
       "defaultVariant",
       "listVariant",
+      "reportVariant",
     ])
     expect(Object.keys(DOCUMENT_BODY_SCHEMAS.defaultVariant!)).toEqual(["1"])
   })

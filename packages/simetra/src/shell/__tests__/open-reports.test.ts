@@ -357,7 +357,7 @@ describe("a report opened from a cell", () => {
     expect(JSON.stringify(theirs)).not.toContain(key(1))
   })
 
-  it("settings the report has not any more do not form its first variant instead", async () => {
+  it("a filter the report cannot take any more is not dropped in silence", async () => {
     const o = await start("/hours")
     // Надісланий запит лишив би стан `running`.
     o.wire.hold = true
@@ -365,7 +365,7 @@ describe("a report opened from a cell", () => {
     await go(o, drilled(1, { filters: [{ where: { ...gone, op: "isNull" } }] }))
     expect(status(o)).toBe("idle")
     expect(o.one('[data-region="report"]')!.textContent).toContain(
-      en["report.outdated"]
+      en["report.stuck"]
     )
   })
 

@@ -20,7 +20,11 @@ import {
   type DocumentKind,
 } from "simetra/model"
 import { useCatalogIndex } from "../catalog"
-import { documentActions, type SettingsDocumentActions } from "./actions"
+import {
+  documentActions,
+  readDocument,
+  type SettingsDocumentActions,
+} from "./actions"
 import {
   STALE_CLIENT,
   documentFields,
@@ -186,6 +190,22 @@ export function useSettingsDocument<K extends DocumentKind>(input: {
         ? { state: "absent" }
         : openedDocument(card, fields, kind, schemas, card.refresh),
     [card, fields, kind, schemas]
+  )
+}
+
+/**
+ * Reads a document as the server has it now; `undefined` — the application keeps
+ * none. Not public: a screen that shows a document takes `useSettingsDocument`.
+ */
+export function useDocumentReader<K extends DocumentKind>(
+  kind: K
+): ((id: string) => Promise<SettingsDocument<K>>) | undefined {
+  const fields = useDocumentFields()
+  const schemas = useContext(BodySchemasContext)
+  const { open } = useCardReaders()
+  return useMemo(
+    () => fields && ((id) => readDocument(open, fields, kind, schemas, id)),
+    [open, fields, kind, schemas]
   )
 }
 

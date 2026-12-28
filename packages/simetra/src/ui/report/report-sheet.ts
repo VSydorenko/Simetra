@@ -61,8 +61,11 @@ export interface ReportSheetProps {
   readonly place?: SheetPlace | undefined
   /** The person collapsed a group or scrolled; called often, so render nothing. */
   onPlace?(place: SheetPlace): void
-  /** Forms the report from the band over the previous numbers. */
-  onForm(): void
+  /**
+   * Forms the report from the band over the previous numbers. Without it the
+   * report cannot be formed now, and the band only says whose numbers they are.
+   */
+  readonly onForm?: (() => void) | undefined
   /**
    * The actions with a cell, asked when its menu opens; «Copy» stands under them.
    * A press on a number opens the menu, a second one at once runs the first
@@ -119,7 +122,7 @@ function shownRows(
  * `NavigationProvider`.
  */
 export function ReportSheet(props: ReportSheetProps): ReactElement {
-  const { parts, view, state } = props
+  const { parts, view, state, onForm } = props
   const { message } = useTexts()
   const [closed, setClosed] = useState<ReadonlySet<string>>(
     () => props.place?.closed ?? new Set()
@@ -471,12 +474,17 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
               role: "status",
               "data-band": "",
             },
-            createElement("span", null, message("report.changed")),
             createElement(
-              Button,
-              { variant: "primary", onClick: () => props.onForm() },
-              message("report.form")
-            )
+              "span",
+              null,
+              message(onForm ? "report.changed" : "report.previousHere")
+            ),
+            onForm &&
+              createElement(
+                Button,
+                { variant: "primary", onClick: () => onForm() },
+                message("report.form")
+              )
           ),
       createElement(
         "dl",

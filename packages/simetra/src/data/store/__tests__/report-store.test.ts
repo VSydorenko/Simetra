@@ -10,6 +10,7 @@ import { createReportStore, type ReportStoreDeps } from "../report-store"
 import { createRightsLosses } from "../rights-loss"
 import { T, grant, readRow, snapshotOf } from "./rights-support"
 import { S, settle } from "./core-support"
+import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { STOCK, harness, loseRows, rightsOf, stockRow } from "./result-support"
 
 /*
@@ -66,6 +67,9 @@ const answer = (value: string, settings: ReportSettings): ReportResult => ({
   ],
 })
 
+/** Колонка поля `id(6)`: інших полів звіт не має. */
+const CLIENT = catalogEntryAttribute({ name: "client", type: "String" })
+
 interface Sent {
   readonly settings: ReportSettings
   readonly signal: AbortSignal
@@ -93,6 +97,7 @@ function reports(core: ReportStoreDeps["core"], timeoutMs = 30_000) {
         })
       }),
     registersOf: () => [STOCK],
+    columnsOf: () => new Map([[id(6), CLIENT]]),
     timeoutMs,
   })
   const handle = store.report(REPORT, "a")
@@ -282,26 +287,57 @@ describe("the instances of a report", () => {
     expect(h.handle.kept).toBeUndefined()
   })
 
-  it("starts with the settings it is given, or with the first variant when they name what is gone", async () => {
+  it("starts with the settings it is given; what is gone falls away and is named", async () => {
     const { store } = await overCore()
-    const settings = store.report(REPORT, "a").getSnapshot().settings
+    const { settings } = store.report(REPORT, "a").getSnapshot()
     const mine = { ...settings, period: YEAR }
     const started = (name: string, settings: ReportSettings) =>
       store.report(REPORT, name, { initial: { settings } }).getSnapshot()
-        .settings
-    expect(started("mine", mine)).toEqual(mine)
+    expect(started("mine", mine)).toMatchObject({ settings: mine, gone: [] })
     const gone = id(99)
-    const where = { attribute: gone, op: "isNull" } as const
     const groups = [{ field: gone }]
-    for (const [i, part] of [
-      { variant: gone },
-      { measures: [gone] },
-      { parts: [{ rows: [{ groups }] }] },
-      { parts: [{ rows: [{ groups: [] }], measures: [gone] }] },
-      { filters: [{ where: { not: { and: [where] } } }] },
-      { order: [{ by: gone, direction: "asc" as const }] },
+    for (const [i, [part, left]] of [
+      [{ measures: [gone, id(5)] }, {}],
+      [{ parts: [{ rows: [{ groups }] }] }, {}],
+      [{ order: [{ by: gone, direction: "asc" as const }] }, { order: [] }],
     ].entries())
-      expect(started(`bad ${i}`, { ...mine, ...part })).toEqual(settings)
+      expect(started(`bad ${i}`, { ...mine, ...part })).toMatchObject({
+        ...{ settings: { ...mine, ...left }, gone: [gone] },
+      })
+  })
+
+  it("is not formed while a filter it cannot take, or an empty list of measures, waits", async () => {
+    const { store, sent } = await overCore()
+    const { settings } = store.report(REPORT, "a").getSnapshot()
+    const own = {
+      ...{ id: "v", name: "Mine" },
+      base: { version: 1, bodySeen: true as const },
+    }
+    const filters = [
+      { where: { attribute: id(99), op: "isNull" as const } },
+      { where: { attribute: id(6), op: "isNull" as const } },
+    ]
+    for (const [name, part, waits] of [
+      ["filter", { filters }, { stuck: [filters[0]], isEmpty: false }],
+      ["measures", { measures: [id(99)] }, { stuck: [], isEmpty: true }],
+    ] as const) {
+      const kept = { ...settings, ...part } as ReportSettings
+      const handle = store.report(REPORT, name, {
+        initial: { settings: kept, own },
+      })
+      handle.subscribe(() => {})
+      // Вибране лишається цілим: інакше після F5 числа мовчки ширші.
+      expect(handle.getSnapshot()).toMatchObject({
+        ...{ settings: kept, own, ...waits },
+      })
+      handle.form()
+      await settle()
+      expect(sent).toHaveLength(0)
+      handle.choose({ settings, own })
+      handle.form()
+      await settle()
+      expect(sent.splice(0)).toHaveLength(1)
+    }
   })
 })
 

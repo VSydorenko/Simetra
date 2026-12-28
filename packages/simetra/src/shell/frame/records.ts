@@ -164,13 +164,15 @@ function useReportItems(
     const path = `catalog.${object}`
     const name = title(path, entry.title, entry.name)
     const same = open.filter((one) => one.object === object)
-    const chosen = same.find((one) => one.key === key)?.settings?.variant
+    const { settings, own } = same.find((one) => one.key === key) ?? {}
+    const chosen = settings?.variant
     const variant =
       entry.variants.find(({ id }) => id === chosen) ?? entry.variants[0]
-    const chosenOf = ({ settings }: OpenPage) =>
-      settings?.variant ?? entry.variants[0]?.id
+    const chosenOf = ({ settings, own }: OpenPage) =>
+      own?.id ?? settings?.variant ?? entry.variants[0]?.id
     const label =
-      variant && title(`${path}.${variant.name}`, variant.title, variant.name)
+      own?.name ??
+      (variant && title(`${path}.${variant.name}`, variant.title, variant.name))
     const period = periodOf(
       same.find((one) => one.key === key)?.settings?.period ??
         variant?.period ?? { from: null, to: null }
@@ -203,8 +205,9 @@ function useReportItems(
     }
     // Першим — те, чим рядки різняться: хвіст вузького меню обрізає.
     const isTwin =
-      same.filter((one) => !one.derived && chosenOf(one) === variant?.id)
-        .length > 1
+      same.filter(
+        (one) => !one.derived && chosenOf(one) === (own?.id ?? variant?.id)
+      ).length > 1
     const text =
       same.length < 2 || label === undefined
         ? name

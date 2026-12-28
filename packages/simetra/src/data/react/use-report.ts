@@ -34,9 +34,9 @@ function withoutRuntime(report: CatalogEntryReport): ReportHandle {
   const snapshot: ReportSnapshot = {
     status: "idle",
     settings: reportVariantSettings(report.variants[0]!),
-    isNew: true,
+    ...{ isNew: true, stuck: [], isEmpty: false, gone: [] },
     result: undefined,
-    resultLook: undefined,
+    ...{ resultLook: undefined, resultOwn: undefined },
     error: undefined,
   }
   return {
@@ -82,6 +82,23 @@ export function useReport(
       ...{ kept: () => handle.kept, keep: handle.keep },
     }),
     [snapshot, handle]
+  )
+}
+
+/**
+ * Whether an instance of a report is open already: a screen shown again takes what
+ * the person chose in it, and a start is only for a new one.
+ */
+export function useIsReportOpen(): (
+  report: string,
+  instance: string,
+  fixed?: ReportStart["fixed"]
+) => boolean {
+  const runtime = useDataRuntime()
+  return useCallback(
+    (...of) =>
+      runtime !== undefined && runtimeHandleOf(runtime).reports.has(...of),
+    [runtime]
   )
 }
 

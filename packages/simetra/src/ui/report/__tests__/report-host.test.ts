@@ -30,12 +30,7 @@ import {
   failed,
   ok,
 } from "../../../data/__tests__/support"
-import { OBJECTS, settle } from "../../../data/store/__tests__/core-support"
-import { named } from "../../../data/store/__tests__/result-support"
-import {
-  RECORDER_ID,
-  catalogEntry,
-} from "../../../model/runtime/__tests__/entries"
+import { settle } from "../../../data/store/__tests__/core-support"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"
@@ -59,6 +54,9 @@ import {
   keyPart,
   part,
   registerOf,
+  RUNTIME_OBJECTS,
+  TARGET,
+  runtimeRegister,
 } from "./sheet-examples"
 
 /*
@@ -121,18 +119,6 @@ const answer = (
     parts: [result].flat(),
   })
 
-/** Довідник із представленням: лише такий запис форма вміє вибрати. */
-const TARGET = catalogEntry({
-  ...{ id: id(43), kind: "Catalog", name: "Buyer", kindLabel: "buyer" },
-  presentation: { attribute: "title" },
-})
-const RUNTIME_OBJECTS = [
-  TARGET,
-  ...OBJECTS,
-  catalogEntry({
-    ...{ id: RECORDER_ID, kind: "Document", name: "Doc", kindLabel: "doc" },
-  }),
-]
 let holder: RuntimeHolder
 let sent: {
   settings: ReportSettings
@@ -179,8 +165,13 @@ function open(
   }
   holder.replace(
     createDataRuntime({
-      // Прикладу аркуша бракує колонок, без яких рантайм каталогу не прийме.
-      catalog: { ...whole, objects: RUNTIME_OBJECTS, registers: [named] },
+      catalog: {
+        ...whole,
+        ...{
+          objects: RUNTIME_OBJECTS,
+          registers: registers.map(runtimeRegister),
+        },
+      },
       transport: ({ request }) =>
         new Promise((resolve) => {
           if (request.type !== "report") return resolve(ok(null))
@@ -1213,10 +1204,10 @@ it("each instance of a screen is judged by its own settings", async () => {
   const gone = settings(id(999))
   const o = open(ENTRY, undefined, {}, good)
   await o.show({ instance: "gone", initial: gone, auto: true })
-  expect(o.text()).toContain(en["report.outdated"])
+  expect(o.text()).toContain(en["report.stuck"])
   expect(sent).toEqual([])
   await o.show({ instance: "good", initial: good, auto: true })
-  expect(o.text()).not.toContain(en["report.outdated"])
+  expect(o.text()).not.toContain(en["report.stuck"])
   expect(sent.map((one) => one.settings)).toEqual([good.settings])
 })
 
@@ -1323,7 +1314,9 @@ describe("the settings window", () => {
         .getByRole("tab", { name: /^Measures/ })
         .getAttribute("aria-selected")
     ).toBe("true")
-    expect(inWindow().getByRole("alert").textContent).toBe(
+    // Вкладка каже причину очима, а диктор чує її раз, знизу вікна.
+    expect(inWindow().queryByRole("alert")).toBeNull()
+    expect(inWindow().getByRole("status").textContent).toBe(
       "Choose at least one measure."
     )
   })

@@ -378,43 +378,30 @@ export const filterFields = (node: Filter): string[] =>
         ? filterFields(node.not)
         : [node.attribute]
 
-/**
- * Whether the report still has everything the settings name. Settings kept on a
- * device outlive the declaration they were made with.
- */
-export function reportSettingsFit(
-  report: Pick<CatalogEntryReport, "id" | "fields" | "measures" | "variants">,
-  settings: ReportSettings
-): boolean {
-  const has = (list: readonly { id: string }[], id: string) =>
-    list.some((one) => one.id === id)
-  // Стандартне поле має `id` свого звіту: чужого цей звіт не формує.
-  const isField = (id: string) =>
-    has(report.fields, id) ||
-    REPORT_STANDARD_FIELDS.some(
-      (name) => id === standardElementId(report.id, { logicalName: name })
-    )
-  const isMeasure = (id: string) => has(report.measures, id)
-  const { variant, parts, measures, filters = [], order = [] } = settings
-  return (
-    has(report.variants, variant) &&
-    measures.every(isMeasure) &&
-    parts.every(
-      ({ rows, cols = [], measures: own = [] }) =>
-        own.every(isMeasure) &&
-        [...rows, ...cols].every(({ groups }) =>
-          groups.every(({ field }) => isField(field))
-        )
-    ) &&
-    filters.every(({ where }) =>
-      filterFields(where as Filter).every(isField)
-    ) &&
-    order.every(({ by }) => isField(by) || isMeasure(by))
-  )
-}
-
 // Мова не впливає на те, чи прийме умову обчислювач, — лише на його відповідь.
 const JUDGE = filterCollator("en")
+
+/** Whether the evaluator takes the filter; `typeOf` — the column of a field. */
+export function reportFilterHolds(
+  where: Filter,
+  typeOf: (id: string) => CatalogEntryAttribute | undefined
+): boolean {
+  const fields = new Map(
+    filterFields(where).flatMap((id) => {
+      const attribute = typeOf(id)
+      return attribute === undefined
+        ? []
+        : [[id, { type: attribute.type, attribute }] as const]
+    })
+  )
+  try {
+    compileFilter(where, fields, JUDGE)
+    return true
+  } catch (error) {
+    if (error instanceof CommandFailure) return false
+    throw error
+  }
+}
 
 /**
  * The look without what the report no longer has. A look kept on a device
@@ -430,21 +417,8 @@ export function fittingReportLook(
     report.measures.some((one) => one.id === id)
       ? reportCellAttribute(id)
       : columns.get(id)
-  const holds = ({ when }: NonNullable<ReportLook["format"]>[number]) => {
-    const attribute = typeOf(when.attribute)
-    if (attribute === undefined) return false
-    try {
-      compileFilter(
-        when,
-        new Map([[when.attribute, { type: attribute.type, attribute }]]),
-        JUDGE
-      )
-      return true
-    } catch (error) {
-      if (error instanceof CommandFailure) return false
-      throw error
-    }
-  }
+  const holds = ({ when }: NonNullable<ReportLook["format"]>[number]) =>
+    reportFilterHolds(when as Filter, typeOf)
   return {
     ...(screen === undefined
       ? {}

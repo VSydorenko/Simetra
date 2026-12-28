@@ -2,7 +2,7 @@
 // Київ, а сервер і браузер живуть в інших: дні періоду мають бути київські.
 // Стани, відмови й розкладку аркуша доводять unit-тести й `report-sheet.spec.ts`.
 import { randomUUID } from "node:crypto"
-import type { Page } from "@playwright/test"
+import type { BrowserContext, Page } from "@playwright/test"
 import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
 import { contextWithCookie, menuLink } from "./browser"
 import { expect, test, type App } from "./fixtures"
@@ -865,6 +865,115 @@ for (const width of [1280, 390])
       ).toBe(0)
     } finally {
       await context.close()
+    }
+  })
+
+for (const width of [1280, 390])
+  test(`a saved variant: another device, the default one, a conflict, gone after the deletion (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    test.setTimeout(90_000)
+    const contexts: BrowserContext[] = []
+    /** Новий пристрій: сховище браузера порожнє, документи — у базі. */
+    const device = async (user = app.users.b) => {
+      const context = await contextWithCookie(
+        browser,
+        app,
+        user.cookie,
+        width < 760 ? { hasTouch: true, isMobile: true } : {}
+      )
+      contexts.push(context)
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      return page
+    }
+    const more = async (page: Page, item: string) => {
+      await page.getByRole("button", { name: "Інші дії зі звітом" }).click()
+      await page.getByRole("menuitem", { name: item, exact: true }).click()
+    }
+    const box = (page: Page) =>
+      page.getByRole("combobox", { name: "Варіант звіту" })
+    const chosen = (page: Page, name: string) =>
+      width < 760
+        ? expect(box(page)).toHaveText(name)
+        : expect(
+            page.locator('[data-variant-id][aria-pressed="true"]')
+          ).toHaveText(name)
+    const choose = async (page: Page, name: string) => {
+      if (width >= 760)
+        return page.locator("[data-variant-id]", { hasText: name }).click()
+      await box(page).click()
+      await page.getByRole("option", { name, exact: true }).click()
+    }
+    const name = `Мої товари ${width}`
+    try {
+      const first = await device()
+      await choosePeriod(first, "01.03.2025", "31.12.2025")
+      await more(first, "Налаштування…")
+      const window = first.getByRole("dialog", {
+        name: "Налаштування: Продажі",
+      })
+      await window.getByRole("tab", { name: "Структура" }).click()
+      await window.getByRole("button", { name: "Прибрати: Клієнт" }).click()
+      await window.getByRole("button", { name: "Зберегти як варіант…" }).click()
+      await first.getByRole("textbox", { name: "Назва" }).fill(name)
+      await first.getByRole("button", { name: "Зберегти", exact: true }).click()
+      await chosen(first, name)
+      const LINES = ["Болт|31,000", "Гайка|17,000", "Разом|48,000"]
+      await expect.poll(() => lines(first)).toEqual(LINES)
+
+      // Інший пристрій тієї самої людини: той самий звіт, далі — типово.
+      const second = await device()
+      await choose(second, name)
+      await expect.poll(() => lines(second)).toEqual(LINES)
+      await more(second, "Відкривати типово")
+      const third = await device()
+      await chosen(third, name)
+      await form(third)
+      await expect.poll(() => lines(third)).toEqual(LINES)
+
+      // Змінено на обох: пізніше збереження чужого не стирає, також після F5.
+      await choosePeriod(second, "01.03.2025", "30.04.2025")
+      await form(second)
+      await second.reload()
+      await second.waitForSelector("html[data-hydrated]")
+      await choosePeriod(first, "01.05.2025", "31.12.2025")
+      await more(first, "Зберегти")
+      // Збережено — пункту вже немає: другий пристрій має бути пізнішим.
+      await expect(async () => {
+        await first.getByRole("button", { name: "Інші дії зі звітом" }).click()
+        const items = await first.getByRole("menuitem").allTextContents()
+        await first.keyboard.press("Escape")
+        expect(items).toContain("Перейменувати…")
+        expect(items).not.toContain("Зберегти")
+      }).toPass()
+      await more(second, "Зберегти")
+      await second.getByRole("button", { name: "Відкрити новіший" }).click()
+      // Травень і далі: березневих семи вже немає.
+      await expect.poll(() => lines(second)).toContain("Болт|24,000")
+
+      // Чужого варіанта людина не бачить.
+      const stranger = await device(app.users.a)
+      await expect(stranger.locator("body")).not.toContainText(name)
+
+      await more(second, "Видалити варіант…")
+      await second
+        .getByRole("button", { name: "Видалити", exact: true })
+        .click()
+      await chosen(second, "Змінений")
+      const last = await device()
+      await chosen(last, "За клієнтами й товарами")
+      expect(
+        await last.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth
+        )
+      ).toBe(0)
+    } finally {
+      for (const context of contexts) await context.close()
     }
   })
 

@@ -36,6 +36,7 @@ import {
   type SheetContext,
 } from "./sheet-part"
 import type { SheetPlace } from "./types"
+import { ReportNotes } from "./report-notes"
 import type { ReportScreen } from "./use-report-screen"
 
 const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
@@ -166,7 +167,7 @@ const WORDS: Partial<
  * were formed with, the fixed filters too, stands over them.
  */
 export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
-  const { report, entry, name, form: onForm, resultLook } = props.screen
+  const { report, entry, name, resultLook, stoppedBy } = props.screen
   const { status, result } = report
   const { message, title } = useTexts()
   const options = useTextOptions()
@@ -201,9 +202,9 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
 
   const hasSheet = parts !== undefined
   const [heading, hint] = hasSheet
-    ? []
-    : status === "idle" && props.screen.isOutdated
-      ? (["report.idle", "report.outdated"] as const)
+    ? [] // Поки рішення за людиною, порада «Сформувати» нічого не дала б.
+    : stoppedBy !== undefined
+      ? (["report.idle"] as const)
       : (WORDS[status] ?? [])
   const { menuOf, window } = useCellMenu(
     ...([applied, context, report.resultLook, props.screen.fixed] as const),
@@ -215,6 +216,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   return createElement(
     "div",
     { className: "simetra-report__out" },
+    createElement(ReportNotes, { screen: props.screen }),
     createElement(Refusal, { screen: props.screen, context }),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(
@@ -228,7 +230,8 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     hasSheet
       ? createElement(ReportSheet, {
           label: name,
-          ...{ about, parts, view, onForm, menuOf },
+          ...{ about, parts, view, menuOf },
+          onForm: stoppedBy === undefined ? props.screen.form : undefined,
           place: report.kept() as SheetPlace | undefined,
           onPlace: report.keep,
           state: SHEET_STATE[status],
