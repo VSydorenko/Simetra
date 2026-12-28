@@ -115,6 +115,8 @@ export interface DialogProps {
    * what had it before.
    */
   finalFocus?: ((this: void) => HTMLElement | null) | undefined
+  /** The first input takes the focus instead of the window: a search starts it. */
+  startsWithInput?: boolean | undefined
   /** Actions of the header, before «Close»: icon buttons, square as it is. */
   actions?: ReactNode
   children?: ReactNode
@@ -186,7 +188,7 @@ export function Dialog(props: DialogProps): ReactElement {
           "aria-label": label,
           // Після дотику Base UI сам фокусував би вікно, а не поле.
           initialFocus:
-            view === "top"
+            view === "top" || props.startsWithInput === true
               ? () => popup.current?.querySelector("input") ?? null
               : popup,
           finalFocus:
