@@ -93,6 +93,8 @@ export const en = {
   "movements.expense": "Expense",
   "movements.empty":
     "No movements to show: there are none, or you have no right to read this register.",
+  "movements.denied":
+    "You have no right to read the registers this document writes to.",
   "movements.notPosted": "The document is not posted: it has no movements.",
   "movements.ofSaved": "The movements are of the saved document.",
   "lines.line": "line",
@@ -385,6 +387,8 @@ export const en = {
   "outcome.unauthenticated": "Your session has ended. Sign in again.",
   "outcome.conflict":
     "Someone else changed this. Check the current values and try again.",
+  "outcome.relatedConflict":
+    "Someone else has just changed related data. Nothing was saved. Try again.",
   "outcome.invalid":
     "Some values are not accepted. Correct them and try again.",
   "outcome.tabularTooLarge":
@@ -534,6 +538,7 @@ export const uk: Record<MessageKey, string> = {
   "movements.expense": "Витрата",
   "movements.empty":
     "Рухів не видно: їх немає або бракує права читати цей регістр.",
+  "movements.denied": "Немає права читати регістри, у які пише цей документ.",
   "movements.notPosted": "Документ не проведено, рухів немає.",
   "movements.ofSaved": "Рухи показано за збереженим документом.",
   "lines.line": "рядок",
@@ -819,6 +824,8 @@ export const uk: Record<MessageKey, string> = {
   "outcome.unauthenticated": "Сеанс завершився. Увійдіть знову.",
   "outcome.conflict":
     "Дані змінив хтось інший. Перегляньте поточні значення й спробуйте ще раз.",
+  "outcome.relatedConflict":
+    "Пов'язані дані щойно змінив хтось інший. Збережене не змінилось. Спробуйте ще раз.",
   "outcome.invalid":
     "Деякі значення не приймаються. Виправте їх і спробуйте ще раз.",
   "outcome.tabularTooLarge": "У цій таблиці забагато рядків для обробки.",

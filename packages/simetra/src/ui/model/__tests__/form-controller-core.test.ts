@@ -23,7 +23,12 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
-import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import {
+  ORGANIZATION_ID,
+  REGISTER_ID,
+  catalogEntryRegister,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 
 // Контролер над справжнім ядром: обидва порти зібрано лише з публічного входу
 // `simetra/data`, як у чужому екрані. Оракул — `run` на дроті й рядок сервера.
@@ -75,7 +80,12 @@ async function opened(
   const fake = createFakeSource({ objects, epoch: EPOCH })
   seed(fake, 1, 1)
   fake.setLines(TASK, K, "lines", lines)
-  const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
+  const shown = {
+    ...testCatalog(objects),
+    // Регістр, який пише хук: відмова про нього доходить своїм іменем.
+    registers: [catalogEntryRegister({ virtualTables: [] })],
+  }
+  const made = createTestRuntime({ fake, catalog: shown })
   runtimes.push(made.runtime)
   const open = () => {
     const form = formOf(made.runtime, objects[0]!)
@@ -307,6 +317,57 @@ describe("проведення збереженого документа", () =>
       expect(now.shown).not.toHaveProperty("mutation")
     }
   )
+})
+
+// Хук зберігання чи проведення пише інший об'єкт або регістр зі звіркою
+// прочитаного: сам документ ніхто не міняв, тож перенести чи скинути нема чого.
+describe("конфлікт пов'язаних даних", () => {
+  const related = (object: string) =>
+    failedWrite({
+      code: "command.conflict",
+      reason: "version",
+      object,
+      fate: "not_applied",
+    })
+
+  it("після «Зберегти» введене на місці, і друге «Зберегти» пише його", async () => {
+    const o = await opened()
+    type(o.form, "title", "mine")
+    o.wire.replies.push(related(ORGANIZATION_ID))
+    o.form.save()
+    await settle()
+    expect(o.runs()).toBe(1)
+    expect(o.form.getState()).toMatchObject({
+      state: "failed",
+      error: { object: { kind: "Catalog", name: "Organization" } },
+      values: { title: "mine" },
+      edited: new Set(["title"]),
+      canSave: true,
+    })
+    expect(o.server()).toMatchObject({ title: "t1" })
+    expect(o.form.save()).toBe(true)
+    await settle()
+    expect(o.runs()).toBe(2)
+    expect(o.server()).toMatchObject({ title: "mine" })
+    expect(o.form.getState().state).toBe("idle")
+  })
+
+  it("після «Провести» без правок воно знову доступне й проводить", async () => {
+    const o = await openedDocument(false)
+    o.wire.replies.push(related(REGISTER_ID))
+    expect(o.form.getState().post!()).toBe(true)
+    await settle()
+    const refused = o.form.getState()
+    expect(refused).toMatchObject({
+      state: "failed",
+      error: { object: { kind: "AccumulationRegister", name: "Stock" } },
+      posted: false,
+    })
+    expect(refused.post?.()).toBe(true)
+    await settle()
+    expect(o.sent()).toEqual([["post"], ["post"]])
+    expect(o.form.getState()).toMatchObject({ state: "idle", posted: true })
+  })
 })
 
 describe("позначка на видалення", () => {
