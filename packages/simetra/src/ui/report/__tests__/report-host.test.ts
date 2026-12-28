@@ -21,8 +21,8 @@ import type {
   ReportResultPart,
   ReportSettings,
   WireReportRequest,
-  reportVariantSettings,
 } from "simetra/model"
+import { reportVariantSettings } from "simetra/model"
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import {
   SUBJECT,
