@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { buildRuntimeCatalog, compile } from "simetra/compiler"
+import {
+  buildClientCatalog,
+  buildRuntimeCatalog,
+  compile,
+} from "simetra/compiler"
 import type { CompileResult } from "simetra/compiler"
 import type { RuntimeObject } from "simetra/model"
 // Внутрішній шов компілятора: з `simetra/compiler` навмисно не експортується.
 import { formDiagnostics } from "../interface/form-checks"
+import { holderDimensionLayer, postingK3Layer } from "./fixtures/posting-k3"
 import {
+  REGION_FILE,
   commandCoreLayer,
   compileRights,
   policyDomain,
@@ -373,6 +379,84 @@ describe("related lists of a form", () => {
   it("judges a contribution", async () => {
     expect(found(await compileRights(domain("foreign", true)))).toEqual([
       `form.related-list-target ${CARD} /presentation/contributions/0/element/attribute`,
+    ])
+  })
+})
+
+describe("registers on a form", () => {
+  const HOURS = { kind: "AccumulationRegister", name: "TaskHours" }
+  const RATE = { kind: "InformationRegister", name: "HolderRate" }
+  const NOTE = { kind: "InformationRegister", name: "ReportNote" }
+  const ORG2 = "catalogs/Org2/Org2.meta.json"
+  const on = (file: string, object: Json, attributeName: string) =>
+    compileRights(
+      policyDomain(
+        writeRoles(),
+        commandCoreLayer(),
+        postingK3Layer(),
+        holderDimensionLayer(),
+        {
+          [file]: {
+            presentation: form([
+              {
+                type: "relatedList",
+                id: uuid(50),
+                object,
+                attribute: attributeName,
+              },
+            ]),
+          },
+        }
+      )
+    )
+
+  it.each([
+    ["a dimension", REGION_FILE, HOURS, "region"],
+    ["a dimension that takes several kinds", ORG2, RATE, "holder"],
+  ])("accepts %s that references the object", async (_, file, object, name) => {
+    const result = await on(file, object, name)
+    expect(errors(result)).toEqual([])
+    const model = result.model!
+    const client = buildClientCatalog(buildRuntimeCatalog(model), model)
+    const source = client.registers!.find((r) => r.name === object.name)!
+    expect(
+      client.interface!.objects.flatMap(({ form }) =>
+        form.elements.filter((one) => "id" in one && one.id === uuid(50))
+      )
+    ).toEqual([
+      expect.objectContaining({
+        type: "relatedList",
+        object: source.id,
+        attribute: source.fields.find((f) => f.name === name)!.id,
+      }),
+    ])
+  })
+
+  it.each([
+    ["a resource", REGION_FILE, HOURS, "hours", "region"],
+    ["a dimension of another object", REGION_FILE, HOURS, "holder", "region"],
+    ["a dimension of another object", ORG2, HOURS, "region", "holder"],
+  ])("refuses %s", async (_, file, object, name, dimensions) => {
+    const refused = errors(await on(file, object, name))
+    expect(refused.map((d) => `${d.code} ${d.file} ${d.pointer}`)).toEqual([
+      `form.related-list-target ${file} ${AT}/0/attribute`,
+    ])
+    expect(refused[0]!.params).toMatchObject({
+      attribute: name,
+      attributes: dimensions,
+      register: "yes",
+    })
+  })
+
+  // Без діагностики вкладка мовчки зникла б.
+  it("refuses a register the client does not read", async () => {
+    const result = await on(REGION_FILE, NOTE, "note")
+    expect(errors(result).map((d) => [d.code, d.pointer, d.params])).toEqual([
+      [
+        "form.related-list-register-unread",
+        `${AT}/0/object`,
+        { ...NOTE, reason: "source" },
+      ],
     ])
   })
 })

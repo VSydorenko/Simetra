@@ -135,20 +135,20 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (спека UI-1 §5.2,
  * «посилання»): вкладена підсистема — `Subsystem`, запит читання — об'єкт зі
- * сховищем, пов'язаний список — вид з фактом реєстру `presentation`, елемент
- * `report` — звіт, об'єкт пункту підсистеми — вид із `presentation`, звіт або
- * регістр: іншого меню відкрити не може. Чи є регістр у каталозі клієнта, стадія
- * не знає: це судить `interfaceDiagnostics` за готовим каталогом.
+ * сховищем, пов'язаний список — вид з фактом реєстру `presentation` або регістр,
+ * елемент `report` — звіт, об'єкт пункту підсистеми — вид із `presentation`,
+ * звіт або регістр: іншого меню відкрити не може. Чи є регістр у каталозі
+ * клієнта, стадія не знає: це судить `interfaceDiagnostics` за готовим каталогом.
  * Елемент `component` називає компонент лише іменем, тож ціль завжди
  * `InterfaceComponent` і сюди не входить.
  */
 const INTERFACE_TARGET_ROLES: Partial<
-  Record<ReferenceRole, MetadataKind | "storage" | "presentation" | "menu">
+  Record<ReferenceRole, MetadataKind | "storage" | "related" | "menu">
 > = {
   "subsystem.nested": "Subsystem",
   "subsystem.object": "menu",
   "component.readQuery": "storage",
-  "presentation.relatedObject": "presentation",
+  "presentation.relatedObject": "related",
   "presentation.report": "Report",
 }
 
@@ -917,8 +917,8 @@ function referenceTargetError(
     const fits =
       interfaceTarget === "storage"
         ? def.materializes === "table"
-        : interfaceTarget === "presentation"
-          ? def.presentation === true
+        : interfaceTarget === "related"
+          ? def.presentation === true || def.registerKeys !== undefined
           : interfaceTarget === "menu"
             ? def.presentation === true ||
               def.report === true ||

@@ -632,6 +632,56 @@ describe("messages catalog", () => {
         uk: { message: ['"note"'], hint: ["немає: приберіть елемент"] },
       },
       {
+        code: "form.related-list-target",
+        params: {
+          kind: "Catalog",
+          object: "Product",
+          sourceKind: "InformationRegister",
+          source: "Prices",
+          attribute: "price",
+          attributes: "product",
+          register: "yes",
+        },
+        en: {
+          message: [
+            '"price" of InformationRegister "Prices"',
+            "not a dimension",
+          ],
+          hint: ["by one of its dimensions", "Name one of: product"],
+        },
+        uk: {
+          message: ['"price" InformationRegister "Prices"', "не вимір"],
+          hint: ["за одним його виміром", "Назвіть один з: product"],
+        },
+      },
+      ...(["source", "recorder"] as const).map((reason) => ({
+        code: "form.related-list-register-unread" as const,
+        params: { kind: "InformationRegister", name: "Rates", reason },
+        en: {
+          message: [
+            'InformationRegister "Rates"',
+            reason === "source" ? "documents write" : "recorderTypes",
+          ],
+          hint: [
+            "remove the element",
+            reason === "source"
+              ? '"writeMode": "Independent"'
+              : "recorderTypes",
+          ].slice(reason === "source" ? 1 : 0),
+        },
+        uk: {
+          message: [
+            'InformationRegister "Rates"',
+            reason === "source" ? "пишуть документи" : "recorderTypes",
+          ],
+          hint: [
+            reason === "source"
+              ? '"writeMode": "Independent"'
+              : "приберіть елемент",
+          ],
+        },
+      })),
+      {
         code: "form.slot-duplicate",
         params: { key: "side", first: "/a" },
         en: {

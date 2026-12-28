@@ -1,6 +1,7 @@
 import {
   parseStandardElementId,
   type CatalogEntry,
+  type CatalogEntryRegister,
   type CatalogRelatedList,
   type MetadataRef,
 } from "simetra/model"
@@ -102,3 +103,35 @@ export function relatedLists(
     ])
   )
 }
+
+/**
+ * Чому регістра немає в каталозі клієнта; `undefined` — він там є або це не
+ * регістр. Суддя — готовий каталог, а не копія умов його побудови: інакше вони
+ * розійшлися б.
+ */
+export function unreadRegister(
+  model: CompiledModel,
+  id: string | undefined,
+  registers: Pick<ReadonlySet<string>, "has">
+): "source" | "recorder" | undefined {
+  const contract = model.contracts.registers.find((r) => r.registerId === id)
+  if (contract === undefined || registers.has(contract.registerId))
+    return undefined
+  return contract.source === undefined ? "source" : "recorder"
+}
+
+/**
+ * Виміри регістра, що посилаються на об'єкт, зокрема один із кількох видів
+ * цілі: за ними картка закріплює записи. Ресурс чи реквізит ключа не звужує, а
+ * рухи документа показує його власна вкладка.
+ */
+export const dimensionsOf = (
+  { fields }: Pick<CatalogEntryRegister, "fields">,
+  object: Pick<SourceObject, "id" | "kind" | "name">
+): readonly { id?: string | undefined; name: string }[] =>
+  fields.filter(
+    ({ role, ref, pair }) =>
+      role === "dimension" &&
+      (ref?.object === object.id ||
+        pair?.targets.some((t) => refKey(t.object) === refKey(object)))
+  )

@@ -23,7 +23,7 @@ import {
   relatedListDiagnostics,
   reportElementDiagnostics,
 } from "./form-checks"
-import { incomingReferences } from "./related-lists"
+import { incomingReferences, unreadRegister } from "./related-lists"
 
 // Перевірки оголошень подання, які видно лише з каталогу рантайму: перелік
 // стандартних команд виводить компілятор. Читач подання (`objectCommands`)
@@ -153,10 +153,7 @@ function objectDiagnostics(
   return found
 }
 
-/**
- * Пункт-регістр, якого немає в каталозі клієнта. Суддя — готовий каталог, а не
- * копія умов його побудови: інакше вони розійшлися б, і пункт мовчки зник би.
- */
+/** Пункт-регістр, якого немає в каталозі клієнта: мовчки зник би. */
 function registerItemDiagnostics(
   model: CompiledModel,
   subsystem: SourceObject,
@@ -164,10 +161,8 @@ function registerItemDiagnostics(
   registers: ReadonlySet<string>,
   at: string
 ): Diagnostic[] {
-  const contract = model.contracts.registers.find(
-    (r) => r.registerId === object.id
-  )
-  if (contract === undefined || registers.has(object.id)) return []
+  const reason = unreadRegister(model, object.id, registers)
+  if (reason === undefined) return []
   return [
     diagnostic(
       "interface.subsystem-register-unread",
@@ -176,7 +171,7 @@ function registerItemDiagnostics(
       {
         kind: object.kind,
         name: object.name,
-        reason: contract.source === undefined ? "source" : "recorder",
+        reason,
       }
     ),
   ]
@@ -307,7 +302,7 @@ export function interfaceDiagnostics(
       return [
         ...objectDiagnostics(model.project, object, entry),
         ...formDiagnostics(model, object, entry),
-        ...relatedListDiagnostics(model, object, entry, incoming),
+        ...relatedListDiagnostics(model, object, entry, incoming, runtime),
         ...reportElementDiagnostics(model, object, runtime),
         ...conditionDiagnostics(object, entry, collator),
       ]
