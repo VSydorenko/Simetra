@@ -1,6 +1,8 @@
 import {
   formulaMeasures,
+  isWritableRegister,
   keyColumnAttribute,
+  recordKeyOf,
   REPORT_PERIOD_STEPS,
   REPORT_STANDARD_FIELDS,
   reportRecorderInCatalog,
@@ -19,8 +21,9 @@ import {
   type RuntimeReport,
   type ReportPeriodStep,
   type SearchMode,
+  type WritableRegister,
 } from "simetra/model"
-import { operationsOf, verbsOf, type AgentVerb } from "./verbs"
+import { operationsOf, registerVerbs, verbsOf, type AgentVerb } from "./verbs"
 
 /** A name with the form of its values: what a filter needs. */
 export interface AgentColumnDescription {
@@ -117,10 +120,23 @@ export interface AgentObjectSummary {
 }
 
 /** A register field: a dimension, a resource or an attribute. */
-export interface AgentRegisterField extends AgentColumnDescription {
+export interface AgentRegisterField extends AgentAttributeDescription {
   role: RuntimeRegister["fields"][number]["role"]
-  title?: LocalizedString
-  description?: LocalizedString
+}
+
+/** What the operation `write` of a register needs beside its `fields`. */
+export interface AgentRegisterWrite {
+  /**
+   * The scope attribute, the only one that must stand in `filter`; `ref` is
+   * the object whose row gives its value. None in a register without a scope.
+   */
+  scope?: AgentColumnDescription
+  /** The attributes that name one record together. */
+  key: string[]
+  /** The attributes of `key` whose empty value the write refuses. */
+  required: string[]
+  /** Only of a periodic register: the form of `period` and how it is stored. */
+  period?: string
 }
 
 /** One `source` of a register read. */
@@ -140,15 +156,24 @@ export interface AgentRegisterSource {
 export interface AgentRegisterDescription {
   register: MetadataRef
   kindLabel: string
+  title?: LocalizedString
   /** Only for an accumulation register. */
   registerType?: RuntimeRegister["registerType"]
+  /** Only for an information register. */
+  periodicity?: RuntimeRegister["periodicity"]
   fields: AgentRegisterField[]
   sources: AgentRegisterSource[]
+  /** Only of a register with the operation `write`. */
+  write?: AgentRegisterWrite
 }
 
 /** A list entry: a register without its fields. */
 export interface AgentRegisterSummary {
   register: MetadataRef
+  title?: LocalizedString
+  /** Only of a register with the operation `write`. */
+  verbs?: AgentVerb[]
+  operations?: ObjectOperation[]
 }
 
 /** What a field, a measure and a variant of a report share. */
@@ -343,6 +368,47 @@ function sourceOf(
   }
 }
 
+/**
+ * Носій скоупу з ціллю — коренем виду скоупу: сама колонка цілі не несе, а
+ * агент шукає `id` скоупу читанням того об'єкта.
+ */
+function scopeColumnOf(
+  catalog: RuntimeCatalog,
+  carrier: RuntimeAttribute,
+  scopeKind: RuntimeRegister["scopeKind"]
+): AgentColumnDescription {
+  const root = catalog.objects.find(
+    (o) => o.scopeKindId === scopeKind && o.rights?.root !== undefined
+  )
+  return {
+    ...columnOf(catalog, carrier),
+    ...(root === undefined ? {} : { ref: refOf(root) }),
+  }
+}
+
+/** Поле `period` словами: форма значення й те, що з ним зробить ядро. */
+const periodRule = (
+  { timezone }: RuntimeCatalog,
+  r: WritableRegister,
+  { name }: RuntimeAttribute
+): string =>
+  `${name} takes a full moment with an offset, such as 2026-03-05T10:00:00Z; a day without a time is refused. The write stores the start of the ${r.periodicity} that holds the moment, in the time zone ${timezone}, so two moments of one ${r.periodicity} are one record. A read returns that start in UTC and compares ${name} exactly: read by a range (gte, lt) or without ${name}, not by eq on another moment.`
+
+function writeOf(
+  catalog: RuntimeCatalog,
+  r: WritableRegister
+): AgentRegisterWrite {
+  const { attributes, carrier, period, required } = recordKeyOf(r)
+  return {
+    ...(carrier === undefined
+      ? {}
+      : { scope: scopeColumnOf(catalog, carrier, r.scopeKind) }),
+    key: attributes.map((a) => a.name),
+    required: required.map((a) => a.name),
+    ...(period === undefined ? {} : { period: periodRule(catalog, r, period) }),
+  }
+}
+
 export function describeRegister(
   catalog: RuntimeCatalog,
   r: RuntimeRegister
@@ -350,12 +416,10 @@ export function describeRegister(
   return {
     register: refOf(r),
     kindLabel: r.kindLabel,
+    ...(r.title === undefined ? {} : { title: r.title }),
     ...(r.registerType === undefined ? {} : { registerType: r.registerType }),
-    fields: r.fields.map((f) => ({
-      ...columnOf(catalog, f),
-      role: f.role,
-      ...labelsOf(f),
-    })),
+    ...(r.periodicity === undefined ? {} : { periodicity: r.periodicity }),
+    fields: r.fields.map((f) => ({ ...attributeOf(catalog, f), role: f.role })),
     sources: [
       ...(["records", "movements"] as const).flatMap((source) => {
         const table = r[source]
@@ -365,12 +429,19 @@ export function describeRegister(
         sourceOf(catalog, { virtualTable: table.kind }, table.parameters, table)
       ),
     ],
+    ...(isWritableRegister(r) ? { write: writeOf(catalog, r) } : {}),
   }
 }
 
 export const summarizeRegister = (
   r: RuntimeRegister
-): AgentRegisterSummary => ({ register: refOf(r) })
+): AgentRegisterSummary => ({
+  register: refOf(r),
+  ...(r.title === undefined ? {} : { title: r.title }),
+  ...(isWritableRegister(r)
+    ? { verbs: registerVerbs(), operations: operationsOf(r) }
+    : {}),
+})
 
 export const summarizeReport = (r: RuntimeReport): AgentReportSummary => ({
   report: reportRef(r),
@@ -384,8 +455,7 @@ export function describeReport(
   const registers = r.sources.map(({ register }) =>
     catalog.registers!.find((x) => x.id === register)!
   )
-  // Форма значення — від колонки джерела; носій скоупу посилається на корінь
-  // виду, і агент шукає його `id` читанням того об'єкта.
+  // Форма значення — від колонки джерела.
   const columnForm = (field: RuntimeReport["fields"][number]) => {
     const [from] = field.from
     const at = r.sources.findIndex(({ id }) => id === from?.source)
@@ -394,18 +464,9 @@ export function describeReport(
       .find(({ kind }) => kind === source?.virtualTable)
       ?.columns.find(({ name }) => name === from?.attribute)
     if (column === undefined) return undefined
-    const root =
-      column.column === source?.scopeColumn
-        ? catalog.objects.find(
-            (o) =>
-              o.scopeKindId === registers[at]!.scopeKind &&
-              o.rights?.root !== undefined
-          )
-        : undefined
-    return {
-      ...columnOf(catalog, column),
-      ...(root === undefined ? {} : { ref: refOf(root) }),
-    }
+    return column.column === source?.scopeColumn
+      ? scopeColumnOf(catalog, column, registers[at]!.scopeKind)
+      : columnOf(catalog, column)
   }
   const element = (e: AgentReportElement): AgentReportElement => ({
     id: e.id,

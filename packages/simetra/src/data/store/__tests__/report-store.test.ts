@@ -580,10 +580,10 @@ describe("the right to read a register", () => {
     expect(core.can("read", STOCK)).toEqual(server)
   })
 
-  // Запис регістра знімок не судить (#1128): відмову дає база.
+  // `write` судять рядки знімка (`register-write.test.ts`), решту — база.
   it("another action is the server's decision, without a row too", async () => {
     const { core } = await loaded()
     expect(core.can("read", STOCK, { scope: S })).toEqual({ answer: false })
-    expect(core.can("write", STOCK, { scope: S })).toEqual(server)
+    expect(core.can("append", STOCK, { scope: S })).toEqual(server)
   })
 })

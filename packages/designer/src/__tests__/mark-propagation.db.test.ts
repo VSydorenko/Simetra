@@ -480,6 +480,7 @@ describe("mark propagation through run", () => {
           expect(await refusal(runtime.run(all(), operations))).toStrictEqual({
             code: "command.conflict",
             reason: "version",
+            object,
             currentVersion: expect.any(Number),
             fate: "not_applied",
           })

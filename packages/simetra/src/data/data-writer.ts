@@ -19,6 +19,7 @@ import type {
   ObjectName,
   PerformPayload,
   PerformTarget,
+  RegisterWriteOperation,
   Values,
 } from "./store/types"
 
@@ -254,6 +255,57 @@ export interface DataWriter {
     payload?: PerformPayload
   ): Mutation
   /**
+   * Writes records of an independent information register: one call is one
+   * mutation, one `run` and one transaction. The modes, the key and
+   * `expected` of an operation: {@link RegisterWriteOperation}.
+   *
+   * - To add a record from a form, use `merge` with `expected: []`: an occupied
+   *   key settles `conflict`, while `keepExisting` passes over it silently.
+   * - To change the key, pass two operations over the register: `replace` of the
+   *   old key with empty `records`, then `merge` of the new one with
+   *   `expected: []`. The second creates a record, so it names every field to keep.
+   *
+   * A record has no id, so the write stands outside the journal and the key
+   * queue: until the answer the views show the previous values, and two writes
+   * of one record do not wait for each other. The status (`mutationStatus`,
+   * `useMutation`) goes `pending`, then by the answer of its `run`:
+   *
+   * - `settled` — `{ ok: true, key: undefined, rows: [undefined, …] }`, one
+   *   `undefined` per operation;
+   * - `conflict` (`cancel`) — a record differs from `expected`, nothing is
+   *   written; `error.operationIndex` names the operation;
+   * - `unknown` (`dismiss`) — the write may stand: the answer is lost;
+   * - `failed` (`cancel`) — any other refusal, nothing is written; a register
+   *   marked stale-client fails so without the transport;
+   * - `dropped` (`dismiss`) — the runtime closed before the answer; a call on a
+   *   closed runtime is `refused`.
+   *
+   * There is no `retry` and no `overwrite`: the form holds what the user typed,
+   * and a repeat is a new call. After `ok`, `conflict` and `unknown` every view
+   * of the register is read again, and by the moment `settled` resolves each is
+   * `isUnconfirmed` (`useResult`) until a read that started later succeeds:
+   * judge a view only when it is `ready` and not `isUnconfirmed`. After
+   * `conflict` and `unknown` show the record re-read so next to what the user
+   * typed, and take the new `expected` from it only when the user saves again:
+   * an automatic repeat would erase the foreign change. A repeat with the old
+   * `expected` does no harm — if the first write reached the database, it
+   * settles `conflict`. The writer itself never repeats a `run`.
+   *
+   * Throws synchronously, before the transport, only for a caller error, as a
+   * `DataError`: `data.unknown-object` for a name that is not a register of the
+   * catalog, `data.perform-not-performable` for a register without the
+   * operation, `data.perform-payload-invalid` for an empty array, an
+   * operation of a wrong form or a record of `expected` whose value of an
+   * attribute of `filter` is another one (the record of another key), `data.unknown-attribute`,
+   * `data.base-values-incomplete` for a field a record changes and `expected` of
+   * the same key does not name, and before them `data.value-not-copyable`, as in
+   * {@link update}.
+   */
+  writeRecords(
+    register: ObjectName,
+    operations: readonly RegisterWriteOperation[]
+  ): Mutation
+  /**
    * The initial values of a new row of the object: the literals and `empty`
    * of its attributes' `defaultValue`, and the attributes that carry the
    * owning user, filled with the current user's id (none before the rights
@@ -269,7 +321,14 @@ export interface DataWriter {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
-type ValueInput = "values" | "baseValues" | "creatorMember" | "tabularSections"
+type ValueInput =
+  | "values"
+  | "baseValues"
+  | "creatorMember"
+  | "tabularSections"
+  | "filter"
+  | "records"
+  | "expected"
 /** `section` — the tabular section of the line or of the array without a copy. */
 type Refuse = (input: ValueInput, field?: string, section?: string) => DataError
 
@@ -349,6 +408,41 @@ function linesOf(sections: unknown, refuse: Refuse): unknown {
   )
 }
 
+/**
+ * Повна копія операцій `writeRecords`: `filter` і кожен запис. `Map` чи
+ * екземпляр класу на місці запису відмовлено тут: копія їхніх власних полів
+ * порожня, і заміна мовчки стерла б записи. Решту хибного виду судить ядро.
+ */
+function operationsOf(operations: unknown, refuse: Refuse): unknown {
+  if (!Array.isArray(operations)) return operations
+  const rowOf = (row: unknown, input: ValueInput): unknown => {
+    if (isRecord(row) && !isPlainObject(row)) throw refuse(input)
+    return valuesOf(row, input, refuse)
+  }
+  const copyOf = (op: Record<string, unknown>, input: ValueInput): unknown => {
+    try {
+      const given = op[input]
+      // `Array.from` проходить і дірки, щоб ядро їх побачило.
+      return Array.isArray(given)
+        ? Array.from(given, (row: unknown) => rowOf(row, input))
+        : rowOf(given, input)
+    } catch (error) {
+      // Кинув геттер самого поля: копії немає.
+      throw error instanceof DataError ? error : refuse(input)
+    }
+  }
+  return Array.from(operations, (op: unknown) =>
+    isPlainObject(op)
+      ? {
+          mode: op.mode,
+          filter: copyOf(op, "filter"),
+          records: copyOf(op, "records"),
+          expected: copyOf(op, "expected"),
+        }
+      : op
+  )
+}
+
 /** Знімок цілі чи `payload` дії `perform`: хибний вид лишається, його відхиляє ядро. */
 const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
   isRecord(input) ? fieldsOf(input, name, refuse) : input
@@ -356,7 +450,8 @@ const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
 /**
  * Builds the writer of a core; `createDataRuntime` calls it once and keeps
  * the writer in the runtime handle. The input of the caller (`values`,
- * `baseValues`, `creatorMember`, `tabularSections`, `payload`, the targets of `perform`) is
+ * `baseValues`, `creatorMember`, `tabularSections`, `payload`, the targets of `perform`,
+ * the operations of `writeRecords`) is
  * copied once here, on the public boundary, each field in full: neither a getter
  * nor a later change by the caller, also inside a `Json` value, changes a
  * queued edit or its base. The copy is frozen, the object of the caller is not. A field that has no full copy is
@@ -365,7 +460,7 @@ const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
  */
 export function createWriter(
   core: CoreSession,
-  index: Pick<CatalogIndex, "byRef" | "byId">
+  index: Pick<CatalogIndex, "byRef" | "byId" | "registerByRef">
 ): DataWriter {
   const perform = core.perform as (
     object: ObjectName,
@@ -409,6 +504,22 @@ export function createWriter(
           : section === undefined
             ? what`${ident(action)} on ${on}: ${at} is not a plain object of fields`
             : what`${ident(action)} on ${on}: ${at} is not an array of lines, each a plain object of fields`
+      )
+    }
+
+  const refusingRecords =
+    (register: ObjectName): Refuse =>
+    (input, field) => {
+      const entry = index.registerByRef.get(register)
+      const on =
+        entry === undefined
+          ? what`a register outside the catalog`
+          : what`${ident(`${entry.kind}.${entry.name}`)}`
+      return new DataError(
+        "data.value-not-copyable",
+        field === undefined
+          ? what`writeRecords on ${on}: ${ident(input)} is not a plain object of fields`
+          : what`writeRecords on ${on}: ${ident(input)} has no full copy of ${knownField(entry?.records?.columns ?? [], field)}`
       )
     }
 
@@ -459,6 +570,14 @@ export function createWriter(
           : (payloadOf(payload) as PerformPayload | undefined)
       )
     }) as DataWriter["perform"],
+    writeRecords: (register, operations) =>
+      core.writeRecords(
+        register,
+        operationsOf(
+          operations,
+          refusingRecords(register)
+        ) as readonly RegisterWriteOperation[]
+      ),
     defaults: (object) => core.defaults(object),
   } satisfies DataWriter)
 }

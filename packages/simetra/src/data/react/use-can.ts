@@ -72,10 +72,15 @@ function useRightsAnswer<T extends string>(judge: (ask: Ask) => T): T {
  * reads the rights after `endHydration`. `"server-decides"` without a live
  * runtime.
  *
- * A register is asked about `"read"`: `"denied"` when no right of the user can
- * open a row of it (in the `scope` of the question, when the register is scoped
- * and a scope is given), otherwise `"server-decides"`, never `"allowed"`. Another
- * action on a register is always `"server-decides"`.
+ * A register is asked about `"read"` and `"write"`. `"denied"` — no grant row of
+ * that action can open a record of it (in the `scope` of the question, when the
+ * register is scoped and a scope is given); `publicRead` counts for `"read"`
+ * only, and a register the client cannot write (`writeRecords` refuses it) is
+ * always `"denied"` for `"write"`. `"awaiting-snapshot"` — as above. Otherwise
+ * `"server-decides"`, never `"allowed"`: a grant for another dimension value
+ * looks the same, and the database refuses it. `"write"` is the right of the
+ * modes `merge` and `replace`; a grant of `"append"` alone is `"denied"` here,
+ * and any other action, `"append"` too, is always `"server-decides"`.
  */
 export function useCan(
   action: string,

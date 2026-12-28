@@ -71,18 +71,20 @@ export function standardColumn<C extends StandardCarrier>(
 
 /**
  * Фізичні колонки запису регістра за частинами; `key` — ключ запису (носій
- * скоупу, виміри, період) у порядку обмеження бази, `fields` — ресурси й
- * реквізити. Одне джерело для контракту регістра й грантів ролі команд. Колонки
- * поза описом (`singleton`, реєстратор, копії) не входять у жодну частину.
+ * скоупу, виміри, період і, де цього вимагає вид, пара реєстратора) у порядку
+ * обмеження бази, `fields` — ресурси й реквізити. Одне джерело для контракту
+ * регістра й грантів ролі команд. Колонки поза описом (`singleton`, копії) не
+ * входять у жодну частину.
  */
 export function recordColumnsOf(
   register: { kind: string; data: unknown },
-  table: { columns: readonly PhysicalColumn[] },
+  table: { name: string; columns: readonly PhysicalColumn[] },
   attributeCase: AttributeCase
 ): Record<
   | "carrier"
   | "dimensions"
   | "period"
+  | "recorder"
   | "resources"
   | "attributes"
   | "key"
@@ -108,15 +110,29 @@ export function recordColumnsOf(
   const dimensions = columnsOf(data.dimensions)
   const periodOf = findStandardColumn(table, periodColumn(), attributeCase)
   const period = periodOf === undefined ? [] : [periodOf]
+  const keys = KIND_REGISTRY[
+    register.kind as keyof typeof KIND_REGISTRY
+  ].registerKeys?.(register.data)
+  const pair =
+    keys?.movementsPrimaryKey === "recorder"
+      ? recorderPairOf(table, attributeCase)
+      : undefined
+  const recorder = pair === undefined ? [] : [pair.type, pair.id]
   const resources = columnsOf(data.resources)
   const attributes = columnsOf(data.attributes)
   return {
     carrier,
     dimensions,
     period,
+    recorder,
     resources,
     attributes,
-    key: [...carrier, ...dimensions, ...period],
+    key: [
+      ...carrier,
+      ...dimensions,
+      ...period,
+      ...(keys?.recordKeyRecorder === true ? recorder : []),
+    ],
     fields: [...resources, ...attributes],
   }
 }

@@ -164,10 +164,11 @@ function registerItemDiagnostics(
   registers: ReadonlySet<string>,
   at: string
 ): Diagnostic[] {
-  const contract = model.contracts.registers.find(
-    (r) => r.registerId === object.id
+  if (
+    registers.has(object.id) ||
+    !model.contracts.registers.some((r) => r.registerId === object.id)
   )
-  if (contract === undefined || registers.has(object.id)) return []
+    return []
   return [
     diagnostic(
       "interface.subsystem-register-unread",
@@ -176,7 +177,6 @@ function registerItemDiagnostics(
       {
         kind: object.kind,
         name: object.name,
-        reason: contract.source === undefined ? "source" : "recorder",
       }
     ),
   ]

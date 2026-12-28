@@ -758,13 +758,15 @@ describe("agent core describe: registers (#1155)", () => {
     const org = { name: "org", type: "UUID" }
     const item = { name: "item", type: "UUID" }
     const quantity = { name: "quantity", type: "Numeric" }
+    // Рухи пише проведення: жодного поля регістра вхід не приймає.
+    const readOnly = { required: false, insert: false, update: false }
     expect(c.describe({ register: STOCK })).toEqual({
       register: STOCK,
       kindLabel: "stock",
       registerType: "Balance",
       fields: [
-        { ...item, role: "dimension" },
-        { ...quantity, role: "resource" },
+        { ...item, ...readOnly, role: "dimension" },
+        { ...quantity, ...readOnly, role: "resource" },
       ],
       sources: [
         {

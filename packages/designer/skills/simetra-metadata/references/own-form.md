@@ -174,8 +174,17 @@ application does not know, such as a new enumeration label: show `value.unknown`
 Resolve every text with `resolveText(key, { locale })` and a title with
 `resolveTitle`. For a refusal ask `applicationReason(error, { locale })` first: it
 is the reason the application gave in `ctx.reject`, ready to show. Without one
-resolve `consequenceText(error).key`. All are from `simetra/ui/model`; a React form
-may render `RefusalText` from `simetra/ui`, which does both.
+resolve `consequenceText(error, entry).key`. All are from `simetra/ui/model`; a
+React form may render `RefusalText` from `simetra/ui` with `object: entry`, which
+does both.
+
+A `command.conflict` whose `state.error.object` is another object or a register is
+not a conflict of this record: a hook of the save or of the posting wrote data
+that someone else had just changed. Nothing was saved, `state` is `"failed"`, not
+`"conflict"`, and the entered values stay, so the user presses "Save" or "Post"
+again. With `entry` the text says "related data"; without it, "someone else
+changed this". Tell the two apart by `state.state`, never by the code of the
+error.
 
 ## After a lost answer
 
