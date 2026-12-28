@@ -139,7 +139,7 @@ person changes an attribute you name. It writes nothing.
 
    ```json
    "events": [
-     { "event": "filling", "whenChanged": ["date", "lines.product"] }
+     { "event": "filling", "whenChanged": ["lines.product"] }
    ]
    ```
 
@@ -163,44 +163,23 @@ const amountOf = (quantity: unknown, price: string | null) =>
 
 export default defineObjectModule<Documents.GoodsIssue>({
   async filling({ ctx, cause, draft }) {
-    const lines = draft.tabularSections?.lines ?? []
-    if (cause.type === "new" || lines.length === 0) return {}
-    const { changed } = cause
-    const products = lines.map(({ product }) => product)
-    const now = await pricesOf(ctx, products, draft.values?.date)
-    const dated = changed.find(
-      (one) => one.section === undefined && one.attribute === "date"
+    if (cause.type === "new") return {}
+    const chosen = new Set(
+      cause.changed.flatMap(({ attribute, rowId }) =>
+        attribute === "product" ? [idOf(rowId)] : []
+      )
     )
-    const before =
-      dated?.previous === undefined
-        ? new Map<string, string>()
-        : await pricesOf(ctx, products, dated.previous)
-    const filled = lines.map(({ ref, product, quantity, price }) => {
-      const placeOf = (attribute: string) =>
-        changed.findIndex(
-          (one) =>
-            one.section !== undefined &&
-            one.rowId === ref &&
-            one.attribute === attribute
-        )
-      const chosen = placeOf("product")
-      // `changed` is in order: a price typed after the product is the person's
-      const another =
-        chosen !== -1 &&
-        idOf(changed[chosen]!.previous) !== idOf(product) &&
-        placeOf("price") < chosen
-      const old = before.get(idOf(product))
-      // The price of the old date follows the date, an agreed one stays
-      const own =
-        dated !== undefined &&
-        (price == null ? old === undefined : Number(price) === Number(old))
-      const next =
-        another || own
-          ? (now.get(idOf(product)) ?? null)
-          : price == null
-            ? null
-            : String(price)
-      return { ref, price: next, amount: amountOf(quantity, next) }
+    const lines = draft.tabularSections?.lines ?? []
+    const isChosen = (line: (typeof lines)[number]) => chosen.has(idOf(line.ref))
+    const prices = await pricesOf(
+      ctx,
+      lines.filter(isChosen).map(({ product }) => product),
+      draft.values?.date
+    )
+    const filled = lines.map((line) => {
+      if (!isChosen(line)) return line
+      const price = prices.get(idOf(line.product)) ?? null
+      return { ...line, price, amount: amountOf(line.quantity, price) }
     })
     return {
       values: {
@@ -212,17 +191,14 @@ export default defineObjectModule<Documents.GoodsIssue>({
 })
 ```
 
-- The rule of the price in the example: another product takes its own price, also over a
-  price typed before the choice; a new date changes only a price equal to the price of the
-  old date.
+- The example prices only the lines whose product was chosen. Another date leaves the prices
+  as they are: whether it should price them again is a decision of the application.
 - `cause` is `{ type: "new" }` or `{ type: "change", changed }`. `changed` lists
   every value changed since the last answer, in the order of the last change, with the key of
   the line (`rowId`).
 - `previous` of a change is what stood there at the last answer. It is a hint of the form,
   not a fact of the database: judge no right, refusal or write by it, and work
-  without it. Absent means unknown or a new line: then a new date
-  leaves a price that is not empty. If the price in the source changed since, the hook takes its own old price for a
-  typed one and leaves it.
+  without it. Absent means unknown or a new line.
 - `draft` is the whole record: for `new` the defaults under what the caller
   gave, for `change` the values of the form over the stored row. An erased value
   is `null`, also on a required attribute. `date` may be a day, a moment or absent.
@@ -235,7 +211,8 @@ export default defineObjectModule<Documents.GoodsIssue>({
   row or a value the write would refuse is an error of the hook
   (`command.internal`, `runtime.hook-error` with `filling-result`).
 - Return a consistent result: the price together with the amounts computed from it. Form code
-  (`<Name>.form.ts`) does not run after the answer. Keep the formula in one file for
+  (`<Name>.form.ts`) does not run after the answer. What the person entered later than
+  the change that asked is kept by the form; do not compare times in the hook. Keep the formula in one file for
   the form, `filling` and `beforeWrite`.
 - No price on that date: decide it in the hook. `null` clears the old price, an
   absent key leaves it.

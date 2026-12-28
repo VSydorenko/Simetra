@@ -870,7 +870,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         under = start
         version++
       },
-      filled: () => runner?.forgetStarts(),
+      filled: (kept) => runner?.filled(hostNow(), kept),
       perform: (action) => void press(action),
       shown:
         phase.stage !== "final" &&
