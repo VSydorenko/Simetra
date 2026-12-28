@@ -3223,13 +3223,10 @@ export function createCore(options: {
       const { verdict } = session
       const isRow = "key" in at
       const entry = isRow ? objects.get(object)?.rows.get(at.key) : undefined
-      // Вилучений і схований рядок сховище позначає в самому записі, а не в
-      // епохах ключа; чи новіша позначка за запит, каже вердикт.
-      if (entry !== undefined) {
-        const lifted = verdict.lifts(entry, start)
-        if (entry.removed !== undefined && !lifted.removed) return true
-        if (entry.stale.hidden !== undefined && !lifted.hidden) return true
-      }
+      // Вилучений рядок сховище позначає в самому записі, а не в епосі ключа, як
+      // схований; чи новіша позначка за запит, каже вердикт.
+      if (entry?.removed !== undefined && !verdict.lifts(entry, start).removed)
+        return true
       return verdict
         .marks(
           object,
