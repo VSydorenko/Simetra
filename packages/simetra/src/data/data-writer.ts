@@ -293,8 +293,9 @@ export interface DataWriter {
    * Throws synchronously, before the transport, only for a caller error, as a
    * `DataError`: `data.unknown-object` for a name that is not a register of the
    * catalog, `data.perform-not-performable` for a register without the
-   * operation, `data.perform-payload-invalid` for an empty array or an
-   * operation of a wrong form, `data.unknown-attribute`,
+   * operation, `data.perform-payload-invalid` for an empty array, an
+   * operation of a wrong form or a record of `expected` whose value of an
+   * attribute of `filter` is another one (the record of another key), `data.unknown-attribute`,
    * `data.base-values-incomplete` for a field a record changes and `expected` of
    * the same key does not name, and before them `data.value-not-copyable`, as in
    * {@link update}.

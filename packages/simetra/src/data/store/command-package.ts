@@ -6,6 +6,7 @@ import {
   isPlainObject,
   keyColumnAttribute,
   markDeletionAction,
+  sameFieldValue,
   sectionLineFields,
   type CatalogEntry,
   type CatalogEntryRegister,
@@ -431,8 +432,8 @@ function keyProblem(
 
 /**
  * The package of `writeRecords`: its caller errors, then one `write` per
- * operation, in order. `expected` goes out without the attributes of `filter`,
- * and for a key of `records` only with the fields that record names: a foreign
+ * operation, in order. `expected` goes out without the attributes of `filter`
+ * (a record that gives one another value is a caller error), and for a key of `records` only with the fields that record names: a foreign
  * change of another field does not refuse the write. A key no record has goes
  * with every field seen, because `replace` deletes that record whole.
  */
@@ -479,7 +480,22 @@ export function registerPackage(
         return key.includes(undefined) ? undefined : canonical(key)
       }
       const changes = new Map(records.map((row) => [keyOf(row), row]))
+      const covering = columns.filter((c) => Object.hasOwn(filter, c.name))
       const seen = expected?.map((row) => {
+        // Реквізити `filter` нижче зникають, тож чужого ключа сервер уже не
+        // побачив би, і бачений запис став би базою іншого. Невідоме каталогу
+        // значення (`undefined`) теж чуже, хоч рівність полів має його за `null`.
+        const foreign = covering.find(
+          (c) =>
+            Object.hasOwn(row, c.name) &&
+            (row[c.name] === undefined ||
+              !sameFieldValue(c, row[c.name], filter[c.name]))
+        )
+        if (foreign !== undefined)
+          throw new DataError(
+            "data.perform-payload-invalid",
+            what`${on}: a record of expected has another ${ident(foreign.name)} than filter`
+          )
         const rest = Object.entries(row).filter(
           ([field]) => !Object.hasOwn(filter, field)
         )

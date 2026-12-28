@@ -1349,6 +1349,19 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
     {
       site: "store/command-package.ts",
+      channels: ["values", "baseValues"],
+      delivery: "thrown",
+      run: (p) =>
+        writeRates([
+          {
+            ...{ mode: "replace", records: [] },
+            filter: { ...FILTER, currency: p.text("values") },
+            expected: [{ currency: `${p.text("baseValues")} b`, rate: "41" }],
+          },
+        ]),
+    },
+    {
+      site: "store/command-package.ts",
       channels: ["rowKey", "payload"],
       delivery: "thrown",
       run: (p) =>

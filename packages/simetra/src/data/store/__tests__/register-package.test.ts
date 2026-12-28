@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest"
+import {
+  catalogEntryAttribute,
+  catalogEntryRecords,
+} from "../../../model/runtime/__tests__/entries"
 import { DataError } from "../../errors"
 import { registerPackage } from "../command-package"
 import type { RegisterWriteOperation, Values } from "../types"
@@ -202,5 +206,106 @@ describe("the caller errors of a register write", () => {
     expect(() => registerPackage(readOnly, [good as never])).toThrow(
       expect.objectContaining({ code: "data.perform-not-performable" })
     )
+  })
+})
+
+// Реквізити `filter` з `expected` прибирає клієнт, тож чужий ключ сервер уже не
+// побачить: мовчазне прибирання зробило б з баченого запису інший.
+describe("an expected record of another key than the filter", () => {
+  const day = { ...FILTER, period: DAY }
+  const eur = { ...FILTER, currency: "EUR" }
+  const subject = (name: string, id = S) => ({ type: `Catalog.${name}`, id })
+  const pairs = catalogEntryRecords({
+    ...rates,
+    records: {
+      columns: [
+        ...rates.records!.columns,
+        catalogEntryAttribute({
+          ...{ name: "subject", column: "subject_id", type: "Ref" },
+          pair: {
+            typeColumn: "subject_type",
+            targets: ["Project", "Region"].map((name) => ({
+              ...{ object: { kind: "Catalog", name }, label: name },
+            })),
+          },
+        }),
+      ],
+      key: [...rates.records!.key, "subject_type", "subject_id"],
+    },
+  })
+  const project = { ...FILTER, subject: subject("Project") }
+
+  it.each<[string, Partial<RegisterWriteOperation>, Values]>([
+    ["merge, a dimension", { filter: eur }, seen],
+    [
+      "replace of nothing, a dimension",
+      { mode: "replace", filter: { ...eur, period: DAY }, records: [] },
+      seen,
+    ],
+    [
+      "replace of nothing, the period",
+      { mode: "replace", filter: day, records: [] },
+      rateRow("41", { period: NEXT_DAY }),
+    ],
+    [
+      "a dimension the filter leaves empty",
+      { filter: { ...FILTER, currency: null } },
+      seen,
+    ],
+    ["an empty dimension of the record", {}, rateRow("41", { currency: null })],
+    // `undefined` у рядку вигляду — значення, якого каталог не знає.
+    [
+      "a value the catalog does not know under an empty filter",
+      { filter: { ...FILTER, currency: null } },
+      rateRow("41", { currency: undefined }),
+    ],
+    [
+      "a pair of another type with the same id",
+      { filter: project },
+      { ...seen, subject: subject("Region") },
+    ],
+    [
+      "a pair of another id",
+      { filter: project },
+      { ...seen, subject: subject("Project", rates.id) },
+    ],
+  ])("is refused: %s", (_, over, expected) => {
+    const op = {
+      ...{ mode: "merge", filter: FILTER, records: [change] },
+      ...{ ...over, expected: [expected] },
+    } as RegisterWriteOperation
+    expect(() => registerPackage(pairs, [op])).toThrow(
+      expect.objectContaining({ code: "data.perform-payload-invalid" })
+    )
+  })
+
+  it("is refused also after a record of the right key", () => {
+    const expected = [seen, rateRow("42", { currency: "EUR" })]
+    expect(() =>
+      sent({ mode: "replace", filter: FILTER, records: [], expected })
+    ).toThrow(expect.objectContaining({ code: "data.perform-payload-invalid" }))
+  })
+
+  it.each<[string, Values]>([
+    ["one moment in another notation", { period: "2026-12-22T00:00:00Z" }],
+    ["an id in another letter case", { org: S.toUpperCase() }],
+    ["the same pair", { subject: { id: S, type: "Catalog.Project" } }],
+  ])("%s is the same key", (_, over) => {
+    const [operation] = registerPackage(pairs, [
+      {
+        ...{ mode: "replace", records: [] },
+        filter: { ...project, period: DAY },
+        expected: [{ ...seen, ...over }],
+      },
+    ])
+    expect(operation).toMatchObject({
+      expected: [{ rate: "41", note: "bank" }],
+    })
+  })
+
+  it("a record that does not name the attribute of the filter is taken", () => {
+    const expected = [{ rate: "41", note: "bank" }]
+    const op = { mode: "replace", filter: day, records: [], expected } as const
+    expect(sent(op).expected).toEqual(expected)
   })
 })

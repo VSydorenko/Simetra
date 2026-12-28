@@ -166,6 +166,32 @@ describe("a register write", () => {
   })
 })
 
+describe("a register write over a record the user has not seen", () => {
+  // Суми збіглися, тож сервер різниці ключів не побачив би.
+  const EUR = rateRow("41", { currency: "EUR" })
+  const filter = { ...FILTER, currency: "EUR" }
+
+  it.each<RegisterWriteOperation>([
+    {
+      ...{ mode: "merge", filter, records: [{ period: DAY, rate: "43" }] },
+      expected: [rateRow("41")],
+    },
+    {
+      ...{ mode: "replace", filter: { ...filter, period: DAY }, records: [] },
+      expected: [rateRow("41")],
+    },
+  ])("$mode throws before the transport and writes nothing", async (op) => {
+    const h = await opened()
+    setRates(h.fake, rateRow("41"), EUR)
+    expect(() => h.core.writeRecords(RATES, [op])).toThrow(
+      expect.objectContaining({ code: "data.perform-payload-invalid" })
+    )
+    await settle()
+    expect(h.sent).toEqual([])
+    expect(h.stored()).toEqual([rateRow("41"), EUR])
+  })
+})
+
 describe("the re-read after a register write", () => {
   it("every view of the register waits for a new answer by the time the write is known", async () => {
     const h = await opened()

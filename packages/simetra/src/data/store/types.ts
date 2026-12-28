@@ -1086,7 +1086,8 @@ export type SectionLines = Readonly<Record<string, readonly Values[]>>
  * records with the keys of `records`, for `replace` every record under
  * `filter`; `[]` states that there were none. The writer takes out what the
  * server does not need: the attributes of `filter`, and of a changed record the
- * fields the write does not name.
+ * fields the write does not name. A record with another value of an attribute of
+ * `filter` is a record of another key: the call throws.
  */
 export type RegisterWriteOperation = {
   readonly filter: Values
