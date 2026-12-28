@@ -186,7 +186,8 @@ export interface VirtualTableContract {
    * `p_at` NULL — без межі. Де ключ запису несе реєстратор
    * (`recordKeyRecorder`), записи одного моменту впорядковує кортеж `(period,
    * recorder_type, recorder_id)`, а межа — та сама, що в `balance`, з іншого
-   * боку: `<` кортежу, з `p_inclusive` — `<=`.
+   * боку: `<` кортежу, з `p_inclusive` — `<=`. Без `p_inclusive` зріз не
+   * бере й старіших записів самого документа.
    *
    * `turnoversByPeriod` — рухи `[p_from, p_to]` за `p_periodicity`
    * (`TURNOVER_PERIODICITIES`); невідома чи `NULL` періодичність — відмова

@@ -590,6 +590,14 @@ const BOUND_SIDES = {
   until: { moment: "<=", inclusive: "<=", exclusive: "<" },
 } as const
 
+/** Мітка виду документа-межі під колляцією колонки, а не того, хто кличе. */
+function recorderLabel(table: VirtualTableContract): string {
+  const collation = table.momentCollation
+  if (collation === undefined)
+    throw new Error(`internal: no moment collation on ${table.function.name}`)
+  return `${parameters(table)("p_recorder_type")} COLLATE pg_catalog.${q(collation)}`
+}
+
 /**
  * Межа за моментом документа (регістри «Віртуальні таблиці»), одна для залишку
  * й зрізу: без реєстратора (хоч один із пари `NULL`) межа — `p_at` включно, з
@@ -604,11 +612,8 @@ function momentBound(
 ): string {
   const $ = parameters(table)
   const is = BOUND_SIDES[side]
-  const collation = table.momentCollation
-  if (collation === undefined)
-    throw new Error(`internal: no moment collation on ${table.function.name}`)
   const tuple = `ROW(${moment.period}, ${moment.recorderType}, ${moment.recorderId})`
-  const bound = `ROW(${$("p_at")}, ${$("p_recorder_type")} COLLATE pg_catalog.${q(collation)}, ${$("p_recorder_id")})`
+  const bound = `ROW(${$("p_at")}, ${recorderLabel(table)}, ${$("p_recorder_id")})`
   return (
     `CASE WHEN ${$("p_recorder_type")} IS NULL OR ${$("p_recorder_id")} IS NULL ` +
     `THEN ${moment.period} ${op(is.moment)} ${$("p_at")} ` +
@@ -629,7 +634,7 @@ function withoutDocument(
   const $ = parameters(table)
   return (
     `(${$("p_inclusive")} IS TRUE OR ` +
-    `(${moment.recorderType} ${op("=")} ${$("p_recorder_type")} AND ${moment.recorderId} ${op("=")} ${$("p_recorder_id")}) IS NOT TRUE)`
+    `(${moment.recorderType} ${op("=")} ${recorderLabel(table)} AND ${moment.recorderId} ${op("=")} ${$("p_recorder_id")}) IS NOT TRUE)`
   )
 }
 
