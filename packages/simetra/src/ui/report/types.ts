@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react"
-import type { ReportKeyPart } from "simetra/model"
+import type { ReportKeyPart, ReportSettings } from "simetra/model"
 import type { ResultCell } from "../result/types"
 
 /** How a rule of the format shows a cell. */
@@ -36,11 +36,13 @@ export interface SheetHead {
 export interface SheetRow {
   /** Its own in the part, and the same for the same row of the next result. */
   readonly key: string
-  /** The length of the chain of groups; `0` — the total of its block. */
+  /** The place of its field in the tree of rows; empty — the total of the part. */
+  readonly node: readonly number[]
+  /** The length of the chain of groups; `0` — the total of the part. */
   readonly level: number
-  /** No groups of its block are deeper. */
+  /** No field stands inside its field. */
   readonly isLeaf: boolean
-  /** The first row of a block after another one: a gap stands before it. */
+  /** The first row of a field beside the first ones: a gap stands before it. */
   readonly startsBlock: boolean
   readonly groups: readonly SheetCell[]
   /** `cells[i]` stands under `columns[i]`. */
@@ -56,11 +58,17 @@ export interface SheetPart {
   /** The place of the part in the settings of the report. */
   readonly key: string
   /**
-   * The name of the part: its groups, when the report has several parts, and the
-   * only measure of a table with columns, which its header does not name.
+   * The name of the part: its own title, else its groups, when the report has
+   * several parts, and the only measure of a table with columns, which its header
+   * does not name.
    */
   readonly caption: string | undefined
-  /** The header of each group column, line by line. */
+  /**
+   * The filters of this part alone: its numbers differ from those of the others,
+   * and only here a person sees why.
+   */
+  readonly filters: NonNullable<ReportSettings["filters"]>
+  /** The header of each group column, line by line: a line for a level. */
   readonly corner: readonly (readonly string[])[]
   readonly head: readonly (readonly SheetHead[])[]
   readonly columns: readonly {
@@ -80,7 +88,7 @@ export interface SheetPart {
   readonly rows: readonly SheetRow[]
   /** The numbers stand under groups of columns. */
   readonly isTable: boolean
-  /** The most groups of a block. */
+  /** The most groups one inside another. */
   readonly depth: number
   /** The declared groups have no rows. */
   readonly isEmpty: boolean

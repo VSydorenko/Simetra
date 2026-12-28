@@ -1,5 +1,6 @@
 import {
   reportName,
+  reportNodes,
   type CatalogEntryReport,
   type Filter,
   type ReportSettings,
@@ -50,8 +51,8 @@ export function useDerivedReport(): (
       groups: [
         ...new Set(
           parts
-            .flatMap(({ rows }) => rows.flatMap(({ groups }) => groups))
-            .map((group) => fieldTitle(report, group, words))
+            .flatMap(({ rows }) => reportNodes(rows))
+            .map(({ chain }) => fieldTitle(report, chain.at(-1)!, words))
         ),
       ].join(", "),
       record: filters

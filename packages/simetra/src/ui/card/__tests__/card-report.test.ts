@@ -56,7 +56,7 @@ const OTHER = id(703)
 const variant = (n: number, name: string, filters?: object[]) => ({
   ...{ id: id(n), name, title: { en: name } },
   period: { named: "thisMonth" as const },
-  parts: [{ rows: [{ groups: [{ field: OTHER }] }] }],
+  parts: [{ rows: [{ field: OTHER }] }],
   ...{ measures: [id(704)], screen: [FIELD, OTHER], format: [] },
   view: { palette: "blue", layout: "steps", total: "bottom" } as const,
   ...(filters && { filters }),
@@ -106,13 +106,13 @@ const formed = ({ settings }: WireReportRequest) => {
     },
     parts: [
       {
-        columns: [{ id: "c", block: 0, measure: id(704), path: [] }],
+        columns: [{ id: "c", node: [], measure: id(704), path: [] }],
         rows: [
           {
-            ...{ block: 0, level: 1, cells: [cell] },
-            key: [{ field: OTHER, value: { type: "value", value: "W" } }],
+            ...{ node: [0], cells: [cell] },
+            key: [{ type: "value", value: "W" }],
           },
-          { block: 0, level: 0, key: [], cells: [cell] },
+          { node: [], key: [], cells: [cell] },
         ],
       },
     ],

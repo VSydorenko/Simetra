@@ -32,7 +32,7 @@ import {
   type OwnVariantLoss,
   type OwnVariants,
 } from "./own-variants"
-import { isChanged, ownLook } from "./screen-filters"
+import { isChanged, ownLook, withoutFilter } from "./screen-filters"
 import {
   sameRule,
   setRule,
@@ -371,13 +371,17 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       return applied
     },
     dropFilter(filter) {
-      const { filters = [], ...rest } = settings
-      // За змістом: сховище судить вибране щоразу наново, і об'єкт уже інший.
+      // За змістом: сховище судить вибране щоразу наново, і об'єкт уже інший. Той
+      // самий відбір може стояти в кількох місцях, і тоді зупиняє в кожному: котрий
+      // з них натиснуто, каже його черга.
+      const { stuck } = report
       const text = JSON.stringify(filter)
-      const left = filters.filter((one) => JSON.stringify(one) !== text)
+      const nth = stuck
+        .slice(0, stuck.indexOf(filter))
+        .filter((one) => JSON.stringify(one) === text).length
       report.choose({
         ...choice,
-        settings: { ...rest, ...(left.length === 0 ? {} : { filters: left }) },
+        settings: withoutFilter(settings, filter, nth),
       })
       form()
     },

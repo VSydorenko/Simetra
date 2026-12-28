@@ -55,6 +55,7 @@ import {
   part,
   runtimeRegister,
 } from "./sheet-examples"
+import { nested } from "../../../model/__tests__/report-tree"
 
 /*
  * Збережений варіант людини у відкритому звіті, над справжнім портом документів і
@@ -67,7 +68,7 @@ type Declared = CatalogEntryReport["variants"][number]
 const declared = (n: number, name: string, groups: string[]): Declared => ({
   ...{ id: id(n), name, title: { en: name } },
   period: { from: "2026-12-01", to: "2026-12-31" },
-  parts: [{ rows: [{ groups: groups.map((field) => ({ field })) }] }],
+  parts: [{ rows: nested(...groups.map((field) => ({ field }))) }],
   ...{ measures: [QUANTITY], screen: [], format: [], view: VIEW },
 })
 const ENTRY: CatalogEntryReport = {
@@ -420,11 +421,11 @@ describe("saving", () => {
   it("columns, several tables and their own measures come back and are saved again", async () => {
     const parts = [
       {
-        rows: [{ groups: [{ field: PRODUCT }] }],
-        cols: [{ groups: [{ field: CLIENT }] }, { groups: [{ field: STORE }] }],
+        rows: [{ field: PRODUCT }],
+        cols: [{ field: CLIENT }, { field: STORE }],
         measures: [SUM],
       },
-      { rows: [{ groups: [{ field: CLIENT }] }, { groups: [] }] },
+      { rows: [{ field: CLIENT }] },
     ]
     const o = await mount([[1, "Mine", bodyOf({ parts })]])
     await o.choose("Mine")
@@ -974,7 +975,7 @@ describe("what the report no longer has", () => {
       where: { attribute: SUM, op: "gt" as const, value: "10" },
     }
     const body = bodyOf({
-      parts: [{ rows: [{ groups: [{ field: THROUGH }] }] }],
+      parts: [{ rows: [{ field: THROUGH }] }],
       filters: [FILTER(THROUGH), more],
       order: [{ by: THROUGH, direction: "asc" }],
     })

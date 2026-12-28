@@ -8,6 +8,7 @@ import {
   type CatalogIndex,
   type ReportCell,
   type ReportKeyPart,
+  type ReportNode,
   type ReportResultPart,
 } from "simetra/model"
 import {
@@ -19,6 +20,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import { OBJECTS } from "../../../data/store/__tests__/core-support"
 import { named } from "../../../data/store/__tests__/result-support"
+import { nested } from "../../../model/__tests__/report-tree"
 import type { PartSettings, SheetContext } from "../sheet-part"
 
 /*
@@ -190,68 +192,69 @@ export const RECORDER = standardElementId(REPORT.id, {
   logicalName: "recorder",
 })
 
-interface Node {
+interface Line {
+  readonly node: readonly number[]
   readonly key: ReportKeyPart[]
   readonly sales: readonly Sale[]
 }
-/** Дерево плоско: батько перед дітьми, підсумок перший — як віддає сервер. */
-function tree(fields: readonly Field[], sales: readonly Sale[]): Node[] {
-  const under = (node: Node, level: number): Node[] => {
-    const of = fields[level]
-    if (of === undefined) return [node]
-    const names = [...new Set(node.sales.map((sale) => sale[PLACE[of]!]))]
-    return [
-      node,
-      ...names.flatMap((name) =>
+/** Обхід дерева: батько перед дітьми, підсумок перший — як віддає сервер. */
+function linesOf(nodes: readonly ReportNode[], sales: readonly Sale[]): Line[] {
+  const under = (line: Line, inside: readonly ReportNode[]): Line[] => [
+    line,
+    ...inside.flatMap(({ field: of, rows = [] }, i) =>
+      [...new Set(line.sales.map((sale) => sale[PLACE[of]!]))].flatMap((name) =>
         under(
           {
-            key: [...node.key, keyPart(of, String(name))],
-            sales: node.sales.filter((sale) => sale[PLACE[of]!] === name),
+            node: [...line.node, i],
+            key: [...line.key, keyPart(of, String(name))],
+            sales: line.sales.filter((sale) => sale[PLACE[of]!] === name),
           },
-          level + 1
+          rows
         )
-      ),
-    ]
-  }
-  return under({ key: [], sales }, 0)
+      )
+    ),
+  ]
+  return under({ node: [], key: [], sales }, nodes)
 }
+
+/** Гілка — поля одне в одному; дерево із сусідами — вузлами. */
+type Side = readonly (readonly Field[] | ReportNode)[]
+const treeOf = (side: Side): ReportNode[] =>
+  side.flatMap((one) =>
+    "field" in one ? [one] : nested(...one.map((field) => ({ field })))
+  )
 
 /** The settings and the result of one part, as the server would answer. */
 export function part(
-  rows: readonly (readonly Field[])[],
-  cols: readonly (readonly Field[])[] = [],
+  rowSide: Side,
+  colSide: Side = [],
   measures: string[] = [QUANTITY, SUM],
   sales: readonly Sale[] = SALES
 ): { settings: PartSettings; result: ReportResultPart } {
-  const blocksOf = (blocks: readonly (readonly Field[])[]) =>
-    blocks.map((fields) => ({ groups: fields.map((of) => ({ field: of })) }))
-  const heads = (cols.length === 0 ? [[]] : cols).flatMap((fields, block) =>
-    tree(fields, sales).map((node) => ({ ...node, block }))
-  )
-  const columns = heads.flatMap(({ key, block, sales: under }) =>
-    measures.map((measure) => ({ key, block, measure, under: new Set(under) }))
+  const [rows, cols] = [treeOf(rowSide), treeOf(colSide)]
+  const valuesOf = (key: readonly ReportKeyPart[]) =>
+    key.map(({ value }) => value)
+  const columns = linesOf(cols, sales).flatMap(({ node, key, sales: under }) =>
+    measures.map((measure) => ({ node, key, measure, under: new Set(under) }))
   )
   return {
     settings: {
-      rows: blocksOf(rows),
-      ...(cols.length === 0 ? {} : { cols: blocksOf(cols) }),
+      ...{ rows, ...(cols.length === 0 ? {} : { cols }) },
       measures,
     },
     result: {
-      columns: columns.map(({ key, block, measure }, i) => ({
-        ...{ id: `c${i}`, measure, block, path: key },
+      columns: columns.map(({ node, key, measure }, i) => ({
+        ...{ id: `c${i}`, measure, node: [...node], path: valuesOf(key) },
       })),
-      rows: rows.flatMap((fields, block) =>
-        tree(fields, sales).map((node) => ({
-          ...{ block, level: node.key.length, key: node.key },
-          cells: columns.map(({ measure, under }): ReportCell => {
-            const both = node.sales.filter((sale) => under.has(sale))
-            return both.length === 0 && under.size > 0
-              ? { missing: "none" }
-              : MEASURE[measure]!(both)
-          }),
-        }))
-      ),
+      rows: linesOf(rows, sales).map((line) => ({
+        ...{ node: [...line.node], key: valuesOf(line.key) },
+        cells: columns.map(({ measure, under }): ReportCell => {
+          const both = line.sales.filter((sale) => under.has(sale))
+          return both.length === 0 && under.size > 0
+            ? { missing: "none" }
+            : MEASURE[measure]!(both)
+        }),
+      })),
     },
   }
 }
