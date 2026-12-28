@@ -1189,7 +1189,7 @@ export function existingForm(
   ): FormAnswer {
     const now = reader.getSnapshot()
     const held = Object.hasOwn(draft.fields, field)
-    const { state: show } = valueShow(factsOf(now, undefined))
+    const { state: show, row } = valueShow(factsOf(now, undefined))
     // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
     // може відповісти `ok`, хоча приймати правку нікуди.
     if (show !== "shown") return unseen(now.fieldWritable(field))
@@ -1206,6 +1206,7 @@ export function existingForm(
       type: "edit",
       field,
       value,
+      shown: entryOf(row?.values ?? {}, field),
       ...(error === undefined ? {} : { error }),
       // Базу розбіжності дає лише згода людини, а не чергова правка.
       base: clash ? undefined : seen,

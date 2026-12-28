@@ -235,6 +235,16 @@ describe("що знімає причину", () => {
     })
   })
 
+  it("перша правка місця, якого чернетка не тримала: те саме значення — не зміна", async () => {
+    const o = opened()
+    expect(o.form.getState().post!()).toBe(true)
+    await o.refuse(refusal("title", "lines.0.qty"))
+    enter(o.form, { field: "title", value: "server" }, cell(A, "qty", 1))
+    expect(placesOf(o.form)).toHaveLength(2)
+    enter(o.form, { field: "title", value: "mine" }, cell(A, "qty", 2))
+    expect(placesOf(o.form)).toEqual([])
+  })
+
   it("причину рядка — будь-яка його клітинка, причину всієї ТЧ — будь-яка зміна рядків", async () => {
     const o = await refused("lines.0", "lines.1", "lines")
     expect(o.form.getState().sections.lines!.error).toMatchObject({
@@ -424,6 +434,20 @@ describe("що причини кажуть формі", () => {
 })
 
 describe("новий запис", () => {
+  it("перша правка поля тим самим значенням, також порожнім, — не зміна", async () => {
+    const o = openedNew()
+    o.form.save()
+    await o.writer.attempts[0]!.refuse("failed", refusal("title", "status"))
+    enter(
+      o.form,
+      { field: "title", value: null },
+      { field: "status", value: "Open" }
+    )
+    expect(placesOf(o.form)).toEqual([{ field: "title" }, { field: "status" }])
+    enter(o.form, { field: "status", value: "Closed" })
+    expect(placesOf(o.form)).toEqual([{ field: "title" }])
+  })
+
   it("рядок сховано правами: ні причин, ні самої відмови", async () => {
     const o = openedNew()
     enter(o.form, { field: "title", value: "mine" })

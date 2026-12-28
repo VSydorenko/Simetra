@@ -809,6 +809,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
       type: "edit",
       field,
       value,
+      // Порожнє поле нового запису — відоме порожнє.
+      shown: entryOf({ ...blank, ...under.values }, field),
       ...(error === undefined ? {} : { error }),
       base: created,
     })

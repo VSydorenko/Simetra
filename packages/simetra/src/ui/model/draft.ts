@@ -143,6 +143,12 @@ export type DraftEvent =
       readonly type: "edit"
       readonly field: string
       readonly value: unknown
+      /**
+       * The value the user sees: what the edit is made over while the draft
+       * does not hold the field yet. `undefined` — not known: the edit is then
+       * a change, whatever it enters.
+       */
+      readonly shown?: unknown
       /** The codec refusal of the input, if any. */
       readonly error?: CommandError
       /** The confirmed row version the user sees: the base of a new draft. */
@@ -396,7 +402,10 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
     case "edit": {
       const revision = draft.revision + 1
       const { field, value, error } = event
-      const held = entryOf(draft.fields, field)
+      const before = entryOf(draft.fields, field) ?? {
+        value: event.shown,
+        changed: 0,
+      }
       return {
         ...draft,
         // База — версія, яку користувач бачив на початку чернетки (#227).
@@ -407,10 +416,9 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
           [field]: {
             value,
             revision,
-            changed:
-              held !== undefined && sameEntry(held, { value, error })
-                ? held.changed
-                : revision,
+            changed: sameEntry(before, { value, error })
+              ? before.changed
+              : revision,
             ...(error === undefined ? {} : { error }),
           },
         },
