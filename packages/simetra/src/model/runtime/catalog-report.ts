@@ -231,10 +231,6 @@ export const reportRef = ({ name }: { name: string }): MetadataRef => ({
   name,
 })
 
-/** The logical name of a report, `"Report.<name>"`: rights and routes use it. */
-export const reportName = (report: { name: string }): string =>
-  `${reportRef(report).kind}.${report.name}`
-
 interface RegisterColumns<A> {
   id: string
   virtualTables: readonly { kind: string; columns: readonly A[] }[]
@@ -313,6 +309,10 @@ export const reportRecorderInCatalog = <A extends CatalogEntryAttribute>(
     reportStandardColumns(register).recorder,
     ({ kind, name }) => objects.some((o) => o.kind === kind && o.name === name)
   )
+
+/** The logical name of a report, `"Report.<name>"`: rights and routes use it. */
+export const reportName = (report: { name: string }): string =>
+  `${reportRef(report).kind}.${report.name}`
 
 /** The full settings of a declared variant: without its name, titles and look. */
 export function reportVariantSettings({
