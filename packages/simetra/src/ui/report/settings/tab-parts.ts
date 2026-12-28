@@ -40,17 +40,11 @@ export function useTableNames(
 ): readonly TableName[] {
   const { message } = useTexts()
   const options = { ...useTextOptions(), timezone: useTimeZone() }
-  const parts = partsOf(settings).map(({ cols = [], ...part }) => ({
-    ...part,
-    cols: cols.filter(({ groups }) => groups.length > 0),
-  }))
+  const parts = partsOf(settings, entry)
   const names = partNames(parts, { report: entry, title: titleOf, options })
   let fresh = 0
-  return settings.parts.map(({ cols }, i) => {
-    const { rows, cols: grouped } = parts[i]!
-    const isNew =
-      cols !== undefined &&
-      [...rows, ...grouped].every(({ groups }) => groups.length === 0)
+  return settings.parts.map(({ rows, cols, title }, i) => {
+    const isNew = !title && cols?.length === 0 && rows.length === 0
     if (isNew) {
       fresh += 1
       const name = `${message("report.newTable")}${fresh === 1 ? "" : ` (${fresh})`}`

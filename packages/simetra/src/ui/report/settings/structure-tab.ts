@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react"
 import {
-  REPORT_BLOCKS_MAX,
+  REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
   REPORT_PERIOD_STEPS,
   reportGroupKey,
@@ -32,6 +32,8 @@ import {
   setGroups,
   setOwnMeasures,
   setParts,
+  withGroups,
+  type Block,
   type BlockPlace,
   type PartSide,
   type SettingsDraft,
@@ -50,11 +52,17 @@ function useAllGroups(entry: CatalogEntryReport): ReportDrillGroup[] {
   )
 }
 
+/** Блок, як його показано: порожнього в дереві немає, доки в ньому немає поля. */
+interface ShownBlock {
+  readonly key: string
+  readonly groups: Block
+}
+
 /**
  * Ключі таблиць і блоків: `id` вони не мають, а дві однакові таблиці за місцем
  * обмінялися б фокусом, щойно одну пересунуто.
  */
-interface TableKeys extends Readonly<Record<PartSide, readonly string[]>> {
+interface TableKeys extends Readonly<Record<PartSide, readonly ShownBlock[]>> {
   readonly key: string
 }
 
@@ -83,19 +91,24 @@ export function StructureTab(
 
   const last = useRef(0)
   const newKey = () => `${(last.current += 1)}`
+  const shown = (part: (typeof parts)[number], side: PartSide) =>
+    blocksOf(part, side).map((groups) => ({ key: newKey(), groups }))
   const [keys, setKeys] = useState<readonly TableKeys[]>(() =>
     parts.map((part) => ({
       key: newKey(),
-      rows: blocksOf(part, "rows").map(newKey),
-      cols: blocksOf(part, "cols").map(newKey),
+      rows: shown(part, "rows"),
+      cols: shown(part, "cols"),
     }))
   )
   const change = (next: SettingsDraft, nextKeys = keys) => {
     onChange(next)
     setKeys(nextKeys)
   }
-  const changeKeys = (at: number, side: PartSide, next: readonly string[]) =>
-    keys.map((one, i) => (i === at ? { ...one, [side]: next } : one))
+  const changeKeys = (
+    at: number,
+    side: PartSide,
+    next: readonly ShownBlock[]
+  ) => keys.map((one, i) => (i === at ? { ...one, [side]: next } : one))
 
   const root = useRef<HTMLDivElement>(null)
   const keepFocus = useRowFocus(root, "arranged")
@@ -158,16 +171,36 @@ export function StructureTab(
     const isTable = part.cols !== undefined
     const { name, title } = names[p]!
 
-    const free = (place: BlockPlace) => freeGroups(part, place, all)
+    const groupsIn = (side: PartSide) =>
+      keys[p]![side].map(({ groups }) => groups)
+    const withBlock = ({ side, block }: BlockPlace, groups: Block) =>
+      changeKeys(
+        p,
+        side,
+        keys[p]![side].map((one, i) => (i === block ? { ...one, groups } : one))
+      )
+    const regroup = (place: BlockPlace, groups: Block) =>
+      change(
+        setGroups(draft, place, groups, groupsIn(place.side)),
+        withBlock(place, groups)
+      )
+    const free = (place: BlockPlace) =>
+      freeGroups(part, place, all, groupsIn(place.side))
     const add = (place: BlockPlace, chosen: string) => {
       const { free: groups } = free(place)
       const group = groups.find((one) => reportGroupKey(one) === chosen)
       if (group === undefined) return
-      const next = addGroup(draft, place, group)
-      const left = freeGroups(next.settings.parts[p]!, place, all)
+      const blocks = groupsIn(place.side)
+      const grown = [...blocks[place.block]!, group]
+      const next = addGroup(draft, place, group, blocks)
+      const left = freeGroups(
+        next.settings.parts[p]!,
+        ...([place, all] as const),
+        withGroups(blocks, place.block, grown)
+      )
       // Вибору, з якого додано, вже немає.
       if (left.free.length === 0) wanted.current = key
-      change(next)
+      change(next, withBlock(place, grown))
     }
     const adding = (place: BlockPlace) => {
       const { free: groups, isFull } = free(place)
@@ -196,28 +229,28 @@ export function StructureTab(
           if (group === undefined) return
           wanted.current = key
           change(
-            addGroup(setBlocks(draft, place, [{ groups: [] }]), place, group),
-            changeKeys(p, "cols", [newKey()])
+            addGroup(setBlocks(draft, place, [[]]), place, group),
+            changeKeys(p, "cols", [{ key: newKey(), groups: [group] }])
           )
         },
       })
     }
 
     const side = (which: PartSide) => {
-      const blocks = blocksOf(part, which)
+      const blocks = keys[p]![which]
       const words = message(SIDES[which].title)
-      const setAll = (
-        next: readonly (typeof blocks)[number][],
-        nextKeys: readonly string[]
-      ) =>
+      const setAll = (next: readonly ShownBlock[]) =>
         change(
-          setBlocks(draft, { part: p, side: which }, next),
-          changeKeys(p, which, nextKeys)
+          setBlocks(
+            ...([draft, { part: p, side: which }] as const),
+            next.map(({ groups }) => groups)
+          ),
+          changeKeys(p, which, next)
         )
       const beside = createElement(
         Fragment,
         null,
-        blocks.length >= REPORT_BLOCKS_MAX
+        blocks.length >= REPORT_LEAVES_MAX
           ? null
           : createElement(
               Button,
@@ -226,13 +259,10 @@ export function StructureTab(
                 onClick: () => {
                   const added = newKey()
                   // Кнопка переїздить у новий блок, а четвертий її забирає.
-                  if (blocks.length + 1 === REPORT_BLOCKS_MAX)
+                  if (blocks.length + 1 === REPORT_LEAVES_MAX)
                     wanted.current = key
                   else keepFocus(added, `[data-action="add-${which}"]`)
-                  setAll(
-                    [...blocks, { groups: [] }],
-                    [...keys[p]![which], added]
-                  )
+                  setAll([...blocks, { key: added, groups: [] }])
                 },
               },
               message(SIDES[which].add)
@@ -240,15 +270,14 @@ export function StructureTab(
         // Останнім: поруч із «+ Група…» «+ Блок рядків» читався б як про колонки.
         isTable ? null : addingColumns()
       )
-      const block = ({ groups }: (typeof blocks)[number], b: number) => {
+      const block = ({ key: blockKey, groups }: ShownBlock, b: number) => {
         const place = { part: p, side: which, block: b }
-        const blockKey = keys[p]![which][b]!
         const blockTitle = `${message("report.block")} ${b + 1}`
         const isOne = blocks.length === 1
         const step = (at: number, by: -1 | 1) =>
           at + by < 0 || at + by >= groups.length
             ? undefined
-            : () => change(setGroups(draft, place, moved(groups, at, by)))
+            : () => regroup(place, moved(groups, at, by))
         return createElement(
           "div",
           { key: blockKey, "data-arranged": blockKey },
@@ -263,7 +292,7 @@ export function StructureTab(
                     ...{ key: blockKey, table: key, at: b },
                     title: `${words}, ${blockTitle}`,
                   },
-                  [blocks, keys[p]![which]],
+                  [blocks, blocks],
                   setAll
                 )
               ),
@@ -275,8 +304,7 @@ export function StructureTab(
             rows: groups.map((group, at) => ({
               ...{ key: reportGroupKey(group), title: titleOf(group) },
               ...{ level: at, onUp: step(at, -1), onDown: step(at, 1) },
-              onRemove: () =>
-                change(setGroups(draft, place, without(groups, at))),
+              onRemove: () => regroup(place, without(groups, at)),
             })),
             children: createElement(
               "div",
@@ -303,7 +331,7 @@ export function StructureTab(
                     ...{ of: words, glyph: X },
                     onClick: () => {
                       wanted.current = key
-                      setAll([], [])
+                      setAll([])
                     },
                   })
             )
@@ -386,12 +414,11 @@ export function StructureTab(
       ...keys,
       {
         key,
-        rows: part.rows.map(newKey),
-        cols: blocksOf(part, "cols").map(newKey),
+        rows: shown(part, "rows"),
+        cols: shown(part, "cols"),
       },
     ])
   }
-  const empty = () => [{ groups: [] }]
   return createElement(
     "div",
     { ref: root },
@@ -411,7 +438,7 @@ export function StructureTab(
             Button,
             {
               "data-action": "add-list",
-              onClick: addTable({ rows: empty() }),
+              onClick: addTable({ rows: [] }),
             },
             message("report.addList")
           ),
@@ -419,7 +446,7 @@ export function StructureTab(
             Button,
             {
               "data-action": "add-table",
-              onClick: addTable({ rows: empty(), cols: empty() }),
+              onClick: addTable({ rows: [], cols: [] }),
             },
             message("report.addTable")
           )
