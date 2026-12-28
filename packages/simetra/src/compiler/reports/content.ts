@@ -477,19 +477,18 @@ function replacesChanges(was: ReportState, now: ReportState): Diagnostic[] {
     })
   )
   const lost = was.items.flatMap((old) => {
-    // Спадкоємця, який стати на це місце не може, відхилено вище.
+    // Хто стати на це місце не може, той і старих `id` не переймає: його
+    // `replaces` відхилено вище, а порада додати їх сюди вела б по колу.
+    const fit = now.items.filter(
+      (item) => mismatch(was, old, now, item) === undefined
+    )
     const heir =
-      now.items.find((item) => item.id === old.id) ??
-      now.items.find(
-        (item) =>
-          item.replaces.includes(old.id!) &&
-          mismatch(was, old, now, item) === undefined
-      )
+      fit.find((item) => item.id === old.id) ??
+      fit.find((item) => item.replaces.includes(old.id!))
     if (heir === undefined) return []
     return old.replaces
       .filter(
-        (id) =>
-          !has(now, id) && !now.items.some((item) => item.replaces.includes(id))
+        (id) => !has(now, id) && !fit.some((item) => item.replaces.includes(id))
       )
       .map((id) =>
         refused(

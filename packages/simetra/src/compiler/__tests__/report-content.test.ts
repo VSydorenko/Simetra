@@ -487,6 +487,7 @@ describe("replaces against the base state", () => {
       )
     ).toEqual([
       replaces("/fields/1/replaces/0", { reason: "collection", id: OLDER }),
+      replaces("/measures/4", { reason: "lost", id: OLDER }),
     ])
   })
 
@@ -593,6 +594,19 @@ describe("replaces against the base state", () => {
       )
     })
 
+    it("a field whose dimension took other values may drop the older id", async () => {
+      const older = (from: Files) =>
+        edited(from, REPORT_FILE, (data) => {
+          ;(data as unknown as Loose).fields[1]!.replaces = [OLDER]
+        })
+      const was = base({}, ref("Organization"))
+      const now = base({}, ref("Receipt", "Document"))
+      expect(await judged(older(was), older(now))).toEqual(
+        value("Ref Catalog.Organization", "Ref Document.Receipt")
+      )
+      expect(await judged(older(was), now)).toEqual([])
+    })
+
     it("is not advised to a field that took another object", async () => {
       const was = base(ref("Receipt", "Document"), ref("Organization"))
       const now = edited(was, REPORT_FILE, (data) => {
@@ -603,6 +617,16 @@ describe("replaces against the base state", () => {
       expect(found!.code).toBe("report.content-changed")
       expect(found!.params).not.toHaveProperty("replaces")
     })
+  })
+
+  it("does not ask a field that took the id of a measure for its older ids", async () => {
+    const found = await refusals(
+      files(withExtra({ replaces: [OLDER] })),
+      files((r) => {
+        r.fields[1]!.id = OLD
+      })
+    )
+    expect(found.map(({ code }) => code)).toEqual(["report.content-changed"])
   })
 
   it("lets another measure take the old id over", async () => {
