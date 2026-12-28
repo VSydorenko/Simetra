@@ -55,12 +55,12 @@ import {
  * лічильник), кроки заповнення перед `NOT NULL`
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
- * з тим, що рахує сторож (`count`), і перевірки правила групи `folders`:
+ * з тим, що рахує сторож (`count`), перевірки правила групи `folders` і ключа запису регістра `registers`:
  * раннер старішого формату не знав би
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 14
+export const PLAN_FORMAT = 15
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -373,6 +373,11 @@ const tableNameSchema = z.strictObject({
   name: z.string(),
 })
 
+const registerTargetSchema = z.strictObject({
+  table: z.string(),
+  show: z.string().optional(),
+})
+
 const stepSchema = z.strictObject({
   id: z.string(),
   origin: z.enum([
@@ -452,6 +457,29 @@ const stepSchema = z.strictObject({
           }),
         ]),
       })
+    )
+    .optional(),
+  registers: z
+    .array(
+      z.discriminatedUnion("count", [
+        z.strictObject({
+          table: tableNameSchema,
+          subordinate: z.boolean(),
+          target: registerTargetSchema,
+          count: z.literal("untruncated"),
+          column: z.string(),
+          expression: z.string(),
+          periodicity: z.string(),
+          timezone: z.string(),
+        }),
+        z.strictObject({
+          table: tableNameSchema,
+          subordinate: z.boolean(),
+          target: registerTargetSchema,
+          count: z.literal("duplicates"),
+          columns: z.array(z.string()),
+        }),
+      ])
     )
     .optional(),
   notNull: z

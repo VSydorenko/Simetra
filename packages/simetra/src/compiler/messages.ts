@@ -155,6 +155,48 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
 
 export type Locale = "en" | "uk"
 
+/** Вихід для рядків, які не пускає обмеження ключа запису регістра. */
+const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
+  p.show === undefined
+    ? {
+        en: `Before the change, set the period of each record to the start of its period in time zone ${p.timezone} and leave one record per key; then plan again.`,
+        uk: `До зміни поставте кожному запису period — початок його періоду в поясі ${p.timezone} — і лишіть один запис на ключ; далі сплануйте знову.`,
+      }[locale]
+    : p.detail === "subordinate"
+      ? {
+          en: `In this order: 1) keep the periodicity and the time zone as they are and cancel the posting of the documents that wrote these records; 2) plan and apply the change; 3) post the documents again. The records: ${p.show}.`,
+          uk: `По порядку: 1) лишіть періодичність і пояс як є та скасуйте проведення документів, що записали ці рядки; 2) сплануйте й застосуйте зміну; 3) проведіть документи знову. Рядки: ${p.show}.`,
+        }[locale]
+      : {
+          en: `In this order: 1) before the change, as the owner of the database, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. If the time zone changes, also together with the periodicity, first apply periodicity "Second", then do step 1, then apply the time zone together with the periodicity you need.`,
+          uk: `По порядку: 1) до зміни, від власника бази, лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Якщо міняється пояс, також разом із періодичністю, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із потрібною періодичністю.`,
+        }[locale]
+
+const registerKeyFix = (p: DiagnosticParams, locale: "en" | "uk") =>
+  p.show === undefined
+    ? {
+        en: `The default of a new field, or of a field that becomes required, writes the key. Make it give one record per key, fill the empty values before the change, or keep the former field in the key.`,
+        uk: `Поле ключа пише типове значення нового поля чи поля, що стає обов'язковим. Нехай воно дає один запис на ключ, заповніть порожні значення до зміни або залиште в ключі попереднє поле.`,
+      }[locale]
+    : p.detail === "subordinate"
+      ? {
+          en: `Cancel the posting of the documents until one record per key is left, or keep the field in the key. The repeated keys: ${p.show}.`,
+          uk: `Скасуйте проведення документів, доки на ключ лишиться один запис, або залиште поле в ключі. Повторені ключі: ${p.show}.`,
+        }[locale]
+      : {
+          en: `As the owner of the database, leave one record per key, or keep the field in the key. The repeated keys: ${p.show}.`,
+          uk: `Від власника бази лишіть на кожен ключ один запис або залиште поле в ключі. Повторені ключі: ${p.show}.`,
+        }[locale]
+
+/** Чому рядки знайшов лише раннер. */
+const registerLate = (p: DiagnosticParams, locale: "en" | "uk") =>
+  p.show === undefined
+    ? { en: "Nothing was written.", uk: "Нічого не записано." }[locale]
+    : {
+        en: "Nothing was written. The records appeared after the plan.",
+        uk: "Нічого не записано. Записи з'явилися після плану.",
+      }[locale]
+
 type Text = (params: DiagnosticParams) => string
 /** Функція, коли підказка залежить від параметрів (наприклад, від ролі посилання). */
 type Hint = string | Text
@@ -6675,6 +6717,28 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не записано. Рядки з'явилися після плану або їх записав попередній крок плану (зміна типу з USING, крок даних промоції: він має дати NULL у групі й значення в елементі). Сплануйте знову: план порахує ці рядки, заповнить дозволене й назве кроки для решти. Якщо план ще й міняє тип цієї колонки, спершу сплануйте й застосуйте саму зміну типу.",
     },
   },
+  "apply.register-period-untruncated": {
+    en: (p) =>
+      `Before plan step ${p.step}, ${p.rows} record(s) of register table ${p.table} have a period that is not the start of a period of periodicity ${p.periodicity} in time zone ${p.timezone}, and the plan did not count them. The transaction was rolled back`,
+    uk: (p) =>
+      `Перед кроком плану ${p.step} записів таблиці регістра ${p.table}, у яких period — не початок періоду (періодичність ${p.periodicity}, пояс ${p.timezone}): ${p.rows}, і план їх не рахував. Транзакцію відкочено`,
+    hint: {
+      en: (p) => `${registerLate(p, "en")} ${registerPeriodFix(p, "en")}`,
+      uk: (p) => `${registerLate(p, "uk")} ${registerPeriodFix(p, "uk")}`,
+    },
+  },
+  "apply.register-key-duplicates": {
+    en: (p) =>
+      `Before plan step ${p.step}, the new record key of register table ${p.table} repeats in ${p.rows} record(s), and the plan did not count them. The transaction was rolled back`,
+    uk: (p) =>
+      `Перед кроком плану ${p.step} новий ключ запису таблиці регістра ${p.table} повторюється в записах: ${p.rows}, і план їх не рахував. Транзакцію відкочено`,
+    hint: {
+      en: (p) =>
+        `${registerLate(p, "en")} ${registerKeyFix(p, "en")} Then plan again.`,
+      uk: (p) =>
+        `${registerLate(p, "uk")} ${registerKeyFix(p, "uk")} Далі сплануйте знову.`,
+    },
+  },
   "apply.backfill-rows-changed": {
     en: (p) =>
       `Backfill step ${p.step} filled ${p.rows} row(s) of column ${p.column} of ${p.table} with the default, but the plan showed ${p.planned}. The transaction was rolled back`,
@@ -7597,36 +7661,48 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) =>
       p.detail === "promotion"
         ? `Column ${p.column} of ${p.table} becomes NOT NULL and has ${p.rows} row(s) with NULL, and the table belongs to the promotion of this plan, so the plan does not fill it with the default: the preservation proof checks its values`
-        : p.detail === "addColumn"
-          ? `Column ${p.column} is added to ${p.table} as NOT NULL without a default, and the table has ${p.rows} row(s), which would get NULL`
-          : p.detail === "generated"
-            ? `Generated column ${p.column} is added to ${p.table} as NOT NULL, and its expression gives NULL for ${p.rows} row(s)`
-            : `Column ${p.column} of ${p.table} becomes NOT NULL and has ${p.rows} row(s) with NULL, and the desired column has no default to fill them with${p.detail === "formerFolders" ? ". The catalog stops having folders, and a folder keeps this attribute empty" : ""}`,
+        : String(p.detail).startsWith("registerPeriod")
+          ? `The register becomes periodic, and its table ${p.table} has ${p.rows} record(s) without a period. A record of a periodic register always has one`
+          : p.detail === "addColumn"
+            ? `Column ${p.column} is added to ${p.table} as NOT NULL without a default, and the table has ${p.rows} row(s), which would get NULL`
+            : p.detail === "generated"
+              ? `Generated column ${p.column} is added to ${p.table} as NOT NULL, and its expression gives NULL for ${p.rows} row(s)`
+              : `Column ${p.column} of ${p.table} becomes NOT NULL and has ${p.rows} row(s) with NULL, and the desired column has no default to fill them with${p.detail === "formerFolders" ? ". The catalog stops having folders, and a folder keeps this attribute empty" : ""}`,
     uk: (p) =>
       p.detail === "promotion"
         ? `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а таблиця належить промоції цього плану, тож план не заповнює її default: її значення звіряє доказ збереження`
-        : p.detail === "addColumn"
-          ? `Колонку ${p.column} додають до ${p.table} як NOT NULL без default, а таблиця має рядків: ${p.rows}, і вони отримали б NULL`
-          : p.detail === "generated"
-            ? `Генеровану колонку ${p.column} додають до ${p.table} як NOT NULL, а її вираз дає NULL для рядків: ${p.rows}`
-            : `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а бажана колонка не має default, яким їх заповнити${p.detail === "formerFolders" ? ". Довідник перестає мати групи, а в групи цей реквізит порожній" : ""}`,
+        : String(p.detail).startsWith("registerPeriod")
+          ? `Регістр стає періодичним, а його таблиця ${p.table} має записів без періоду: ${p.rows}. Запис періодичного регістра завжди має період`
+          : p.detail === "addColumn"
+            ? `Колонку ${p.column} додають до ${p.table} як NOT NULL без default, а таблиця має рядків: ${p.rows}, і вони отримали б NULL`
+            : p.detail === "generated"
+              ? `Генеровану колонку ${p.column} додають до ${p.table} як NOT NULL, а її вираз дає NULL для рядків: ${p.rows}`
+              : `Колонка ${p.column} таблиці ${p.table} стає NOT NULL і має рядків з NULL: ${p.rows}, а бажана колонка не має default, яким їх заповнити${p.detail === "formerFolders" ? ". Довідник перестає мати групи, а в групи цей реквізит порожній" : ""}`,
     hint: {
       en: (p) =>
         p.detail === "promotion"
           ? "No plan was written. Declare a data step or a repair of the promotion for this column, or fill the NULL values before applying."
-          : p.detail === "generated"
-            ? "No plan was written. Change the expression so it gives a value for every row, drop notNull, or fix the data it reads before applying."
-            : p.detail === "formerFolders"
-              ? "No plan was written and no row was changed. The database still keeps the attribute empty in a folder, so the folders cannot be filled yet. Either give the attribute a defaultValue: the plan writes it to the former folders. Or, in this order: 1) remove required from the attribute, plan and apply the change of hierarchyType; 2) fill the attribute in the former folders; 3) put required back, plan and apply."
-              : "No plan was written. Give the attribute a defaultValue, or fill the NULL values before applying.",
+          : p.detail === "registerPeriodSubordinate"
+            ? "No plan was written and no row was changed. In this order: 1) cancel the posting of the documents that write to the register; 2) plan and apply the change; 3) post the documents again."
+            : p.detail === "registerPeriod"
+              ? `No plan was written and no row was changed. In this order: 1) as the owner of the database, save the records: SELECT * FROM ${p.table}, and delete them from the table; 2) plan and apply the change; 3) write them back with a period.`
+              : p.detail === "generated"
+                ? "No plan was written. Change the expression so it gives a value for every row, drop notNull, or fix the data it reads before applying."
+                : p.detail === "formerFolders"
+                  ? "No plan was written and no row was changed. The database still keeps the attribute empty in a folder, so the folders cannot be filled yet. Either give the attribute a defaultValue: the plan writes it to the former folders. Or, in this order: 1) remove required from the attribute, plan and apply the change of hierarchyType; 2) fill the attribute in the former folders; 3) put required back, plan and apply."
+                  : "No plan was written. Give the attribute a defaultValue, or fill the NULL values before applying.",
       uk: (p) =>
         p.detail === "promotion"
           ? "План не записано. Оголосіть для цієї колонки крок даних чи ремонт промоції або заповніть значення NULL до застосування."
-          : p.detail === "generated"
-            ? "План не записано. Змініть вираз так, щоб він давав значення для кожного рядка, зніміть notNull або виправте дані, які він читає, до застосування."
-            : p.detail === "formerFolders"
-              ? "План не записано, жодного рядка не змінено. База ще тримає реквізит у групах порожнім, тож заповнити їх поки не можна. Або дайте реквізиту defaultValue: план запише його колишнім групам. Або по порядку: 1) зніміть required з реквізиту, сплануйте й застосуйте зміну hierarchyType; 2) заповніть реквізит у колишніх групах; 3) поверніть required, сплануйте й застосуйте."
-              : "План не записано. Дайте реквізиту defaultValue або заповніть значення NULL до застосування.",
+          : p.detail === "registerPeriodSubordinate"
+            ? "План не записано, жодного рядка не змінено. По порядку: 1) скасуйте проведення документів, що пишуть у регістр; 2) сплануйте й застосуйте зміну; 3) проведіть документи знову."
+            : p.detail === "registerPeriod"
+              ? `План не записано, жодного рядка не змінено. По порядку: 1) від власника бази збережіть записи: SELECT * FROM ${p.table}, і видаліть їх із таблиці; 2) сплануйте й застосуйте зміну; 3) запишіть їх знову вже з періодом.`
+              : p.detail === "generated"
+                ? "План не записано. Змініть вираз так, щоб він давав значення для кожного рядка, зніміть notNull або виправте дані, які він читає, до застосування."
+                : p.detail === "formerFolders"
+                  ? "План не записано, жодного рядка не змінено. База ще тримає реквізит у групах порожнім, тож заповнити їх поки не можна. Або дайте реквізиту defaultValue: план запише його колишнім групам. Або по порядку: 1) зніміть required з реквізиту, сплануйте й застосуйте зміну hierarchyType; 2) заповніть реквізит у колишніх групах; 3) поверніть required, сплануйте й застосуйте."
+                  : "План не записано. Дайте реквізиту defaultValue або заповніть значення NULL до застосування.",
     },
   },
   "plan.folder-values": {
@@ -7703,6 +7779,40 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `No plan was written and no row was changed. In this order: 1) keep the application on the previous platform version, or put it back; 2) delete the lines of these folders, or move them to an item; all the lines: ${p.show}; 3) update the platform, plan and apply.`,
       uk: (p) =>
         `План не записано, жодного рядка не змінено. По порядку: 1) лишіть застосунок на попередній версії платформи або поверніть її; 2) видаліть рядки цих груп або перенесіть їх до елемента; усі рядки: ${p.show}; 3) оновіть платформу, сплануйте й застосуйте.`,
+    },
+  },
+  "plan.register-period-untruncated": {
+    en: (p) =>
+      `${p.rows} record(s) of register table ${p.table} have a period that is not the start of a period of periodicity ${p.periodicity} in time zone ${p.timezone}. A periodic register keeps the start of the period, so a new record of the same period would stand beside the old one instead of replacing it`,
+    uk: (p) =>
+      `Записів таблиці регістра ${p.table}, у яких period — не початок періоду (періодичність ${p.periodicity}, пояс ${p.timezone}): ${p.rows}. Періодичний регістр зберігає початок періоду, тож новий запис того самого періоду став би поруч зі старим, а не замість нього`,
+    hint: {
+      en: (p) =>
+        `No plan was written and no row was changed. The periodicity became coarser, the time zone of the project changed, or the records were written before the table had this rule. ${registerPeriodFix(p, "en")}`,
+      uk: (p) =>
+        `План не записано, жодного рядка не змінено. Періодичність стала грубішою, змінився пояс проєкту або записи зроблено до того, як таблиця дістала це правило. ${registerPeriodFix(p, "uk")}`,
+    },
+  },
+  "plan.register-key-duplicates": {
+    en: (p) =>
+      `The new record key of register table ${p.table} repeats in ${p.rows} record(s)${p.column === "" ? "" : ` (key columns that exist now: ${p.column})`}. A register keeps one record per key`,
+    uk: (p) =>
+      `Новий ключ запису таблиці регістра ${p.table} повторюється в записах: ${p.rows}${p.column === "" ? "" : ` (колонки ключа, які вже є: ${p.column})`}. Регістр тримає один запис на ключ`,
+    hint: {
+      en: (p) =>
+        `No plan was written and no row was changed. The change takes the period or a dimension out of the key. ${registerKeyFix(p, "en")} Then plan again.`,
+      uk: (p) =>
+        `План не записано, жодного рядка не змінено. Зміна вилучає з ключа період або вимір. ${registerKeyFix(p, "uk")} Далі сплануйте знову.`,
+    },
+  },
+  "plan.register-count-failed": {
+    en: (p) =>
+      `The plan could not count the records of register table ${p.table} against its new constraint: ${p.error} (SQLSTATE ${p.sqlstate})`,
+    uk: (p) =>
+      `План не зміг порахувати записи таблиці регістра ${p.table} проти її нового обмеження: ${p.error} (SQLSTATE ${p.sqlstate})`,
+    hint: {
+      en: "No plan was written. The count reads every record of the table. SQLSTATE 42501: plan with a role that sees all rows (the owner of the table without FORCE ROW LEVEL SECURITY, or a role with BYPASSRLS). 57014: the statement timeout is too short for the table; raise it for the planning connection and plan again.",
+      uk: "План не записано. Підрахунок читає кожен запис таблиці. SQLSTATE 42501: плануйте роллю, що бачить усі рядки (власником таблиці без FORCE ROW LEVEL SECURITY чи роллю з BYPASSRLS). 57014: межа часу оператора закоротка для таблиці; збільште її для підключення плану й сплануйте знову.",
     },
   },
   "plan.backfill-order": {
