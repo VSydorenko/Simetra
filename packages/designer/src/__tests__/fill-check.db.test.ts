@@ -60,6 +60,8 @@ const PART = { kind: "Catalog", name: "Part" } as const
 const RACK = { kind: "Catalog", name: "Rack" } as const
 const REGION = { kind: "Catalog", name: "Region" } as const
 const TAG = { kind: "Catalog", name: "Tag" } as const
+const BIN = { kind: "Catalog", name: "Bin" } as const
+const MEMBER = { kind: "Catalog", name: "OrgMember" } as const
 const required = true
 const label = { type: "String", length: 20, required }
 
@@ -127,6 +129,19 @@ const layer = (): Layer => ({
     numbering: { autonumber: false },
     descriptionRequired: false,
   }),
+  // Обробник міняє найменування, а порожнього база не відкине.
+  "catalogs/Bin/Bin.meta.json": catalog(uuid(99410), "Bin", "bin", {
+    numbering: { autonumber: false },
+  }),
+  "event-subscriptions/BinTrim/BinTrim.meta.json": {
+    id: uuid(99411),
+    kind: "EventSubscription",
+    name: "BinTrim",
+    physicalName: "bin_trim",
+    sources: [BIN],
+    event: "beforeWrite",
+    handler: { schema: "public", name: "bin_trim" },
+  },
   // Обробник заповнює лише порожнє: видно, хто дав значення.
   "event-subscriptions/PartSeal/PartSeal.meta.json": {
     id: uuid(99408),
@@ -142,7 +157,13 @@ const layer = (): Layer => ({
     "EntryKeeper",
     grant(entry, [...drafts, "post", "unpost"], "any"),
     grant(
-      objects(["Catalog", "Part"], ["Catalog", "Rack"], ["Catalog", "Tag"]),
+      objects(
+        ["Catalog", "Part"],
+        ["Catalog", "Rack"],
+        ["Catalog", "Tag"],
+        ["Catalog", "Bin"],
+        ["Catalog", "OrgMember"]
+      ),
       drafts,
       "any"
     )
@@ -157,6 +178,10 @@ const layer = (): Layer => ({
 
 const files = async () => {
   const all = await postingRuntimeFiles(layer())
+  all.set(
+    "sql/public/bin-trim.sql",
+    "CREATE FUNCTION public.bin_trim() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN NEW.description := pg_catalog.btrim(NEW.description); RETURN NEW; END $$;"
+  )
   return all.set(
     "sql/public/part-seal.sql",
     "CREATE FUNCTION public.part_seal() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN IF NEW.seal IS NULL THEN NEW.seal := 'sealed'; END IF; RETURN NEW; END $$;"
@@ -582,6 +607,33 @@ describe("the description a catalog requires", () => {
     expect(
       await commandRefusal(run(make(TAG, { description: null })))
     ).toMatchObject({ code: "command.invalid", path: "description" })
+  })
+
+  it("a SQL handler that trims it frees nobody from it", async () => {
+    for (const over of [{}, { description: null }, { description: " " }])
+      expect(await problemsOf(make(BIN, over))).toEqual(lacking)
+    const bin = make(BIN, { description: " Bolt " }) as { id: string }
+    await run(bin as Operation)
+    const { rows } = await env.owner.query(
+      "SELECT description FROM public.bin WHERE id = $1",
+      [bin.id]
+    )
+    // Стан: обробник справді міняє найменування.
+    expect(rows).toEqual([{ description: "Bolt" }])
+    for (const description of ["", " "])
+      expect(
+        await problemsOf(await change(BIN, bin.id, { description }))
+      ).toEqual(lacking)
+  })
+
+  it("a member is saved without it: the user names the row", async () => {
+    const member = make(MEMBER, {}) as { id: string }
+    await run(member as Operation)
+    const { rows } = await env.owner.query(
+      "SELECT description FROM public.org_member WHERE id = $1",
+      [member.id]
+    )
+    expect(rows).toEqual([{ description: "" }])
   })
 
   it("a stored row without it is saved while nobody touches it", async () => {

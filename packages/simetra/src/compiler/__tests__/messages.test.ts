@@ -542,11 +542,21 @@ describe("messages catalog", () => {
           },
           en: {
             message: ['"description"', "required on create"],
-            hint: ['"descriptionRequired": false', "beforeWrite", "fillCheck"],
+            hint: [
+              '"descriptionRequired": false',
+              "beforeWrite",
+              "SQL handler",
+              "fillCheck",
+            ],
           },
           uk: {
             message: ['"description"', "при створенні"],
-            hint: ['"descriptionRequired": false', "beforeWrite", "fillCheck"],
+            hint: [
+              '"descriptionRequired": false',
+              "beforeWrite",
+              "SQL-обробник",
+              "fillCheck",
+            ],
           },
         })
       ),

@@ -84,7 +84,7 @@ export const catalogSchema = z
     // там мусить відрізнятися від пропущеного. Ефективне рахує реєстр видів.
     descriptionRequired: z.boolean().optional().meta({
       description:
-        "Whether a command must give a non-blank description. Default: true; false for a catalog with storage (the file name identifies the row) and for the role roleAssignments. Set false when beforeWrite composes the description, and check it in fillCheck. No effect with descriptionLength 0. The rule is of commands, not of the database: a row written by direct SQL may have an empty description.",
+        "Whether a command must give a non-blank description. Default: true, unless another field of the role of the catalog already names the record: the file name (storage), the user (membership), the subject and the role (roleAssignments). Set false when code composes the description: a beforeWrite hook (check the result in fillCheck) or a SQL handler (refuse an empty result in the handler, it runs after fillCheck). No effect with descriptionLength 0. The rule is of commands, not of the database: a row written by direct SQL may have an empty description.",
     }),
     hierarchyType: z
       .enum(["None", "FoldersAndItems", "ItemsOnly"])

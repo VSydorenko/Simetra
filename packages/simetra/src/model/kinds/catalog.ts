@@ -177,14 +177,16 @@ function standardColumns(
 }
 
 /**
- * Чи порожнє найменування — нестача. Без налаштування — так, крім довідників,
- * чий рядок упізнають не за ним: файл — за іменем файлу, призначення — за
- * суб'єктом і роллю.
+ * Чи порожнє найменування — нестача. Без налаштування — так, доки запис не
+ * називає вже інше поле його ролі: файл — ім'я файлу, учасника — користувач,
+ * призначення — суб'єкт і роль. Порожня назва там нічого не ховає.
  */
 function descriptionRequired(catalog: Catalog): boolean {
   return (
     catalog.descriptionRequired ??
-    (catalog.storage === undefined && roleOf(catalog).unnamed !== true)
+    (catalog.storage === undefined &&
+      catalog.membership === undefined &&
+      roleOf(catalog).unnamed !== true)
   )
 }
 
@@ -609,7 +611,7 @@ interface CatalogRoleDefinition {
    * тож нормалізована колонка й індекс над назвою нікому не потрібні.
    */
   noSearch?: true
-  /** Рядок упізнають не за найменуванням: типово його не вимагають. */
+  /** Запис називають поля ролі, а не найменування: типово його не вимагають. */
   unnamed?: true
   /** Колонки авторства є, хай що каже `trackAuthor` файлу. */
   authorship?: true

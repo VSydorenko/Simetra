@@ -10,7 +10,9 @@ import {
   policyDomain,
   withSql,
   writeRoles,
+  MEMBER_FILE,
   TASK_REPORT_FILE,
+  type Layer,
 } from "./fixtures/rights"
 import { attribute, uuid } from "./helpers"
 import { postingK3Layer } from "./fixtures/posting-k3"
@@ -239,24 +241,40 @@ describe("filledByHandler and filledByDefault", () => {
 
 describe("a required description", () => {
   const FILE = "catalogs/Ware/Ware.meta.json"
-  const compiled = async (over: Record<string, unknown> = {}) => {
+  const compiled = async (
+    over: Record<string, unknown> = {},
+    member: Record<string, unknown> = {},
+    events: Layer = {},
+    sql: Record<string, string> = {}
+  ) => {
     const { model: found, diagnostics } = await compileRights(
-      policyDomain(writeRoles(), commandCoreLayer(), {
-        [FILE]: catalog(uuid(9930), "Ware", "ware", {
-          numbering: { autonumber: false },
-          ...over,
-        }),
-      })
+      withSql(
+        policyDomain(
+          writeRoles(),
+          commandCoreLayer(),
+          {
+            [FILE]: catalog(uuid(9930), "Ware", "ware", {
+              numbering: { autonumber: false },
+              ...over,
+            }),
+            [MEMBER_FILE]: member,
+          },
+          events
+        ),
+        { layer: {}, sql }
+      )
     )
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
     return found!
   }
   const descriptionOf = (source: CompiledModel, name = "Ware") => {
-    const { required, notNull, filledByDefault, blankIsEmpty } =
-      buildRuntimeCatalog(source)
-        .objects.find((o) => o.name === name)!
-        .attributes.find((a) => a.name === "description")!
-    return { required, notNull, filledByDefault, blankIsEmpty }
+    const { required, notNull, blankIsEmpty, ...rest } = buildRuntimeCatalog(
+      source
+    )
+      .objects.find((o) => o.name === name)!
+      .attributes.find((a) => a.name === "description")!
+    const { filledByDefault, filledByHandler } = rest
+    return { required, notNull, filledByDefault, filledByHandler, blankIsEmpty }
   }
   const asked = { required: true, notNull: true, blankIsEmpty: true }
   // Без вимоги порожнє дає `DEFAULT ''`, а явний `null` відхиляє вхід.
@@ -285,6 +303,39 @@ describe("a required description", () => {
     expect(users).not.toHaveProperty("blankIsEmpty")
     expect(descriptionOf(source, "OrgRoleAssignments")).toEqual(free)
     expect(descriptionOf(source, "OrgRoles")).toEqual(asked)
+  })
+
+  it("is not asked of a member, whom the user names, unless the file says so", async () => {
+    expect(descriptionOf(await compiled(), "OrgMember")).toEqual(free)
+    const on = await compiled({}, { descriptionRequired: true })
+    expect(descriptionOf(on, "OrgMember")).toEqual(asked)
+  })
+
+  // Решту реквізитів, які обробник лишить порожніми, відкине база; цей — ні.
+  it("a handler that assigns it does not free the input from it, unlike a guarded attribute", async () => {
+    const handled = {
+      "event-subscriptions/WareTrim/WareTrim.meta.json": {
+        id: uuid(9931),
+        kind: "EventSubscription",
+        name: "WareTrim",
+        physicalName: "ware_trim",
+        sources: [{ kind: "Catalog", name: "Ware" }],
+        event: "beforeWrite",
+        handler: { schema: "public", name: "ware_trim" },
+      },
+    }
+    const attributes = [
+      attribute("sku", { type: "String", length: 20, required: true }),
+    ]
+    const source = await compiled({ attributes }, {}, handled, {
+      "sql/public/ware-trim.sql":
+        "CREATE FUNCTION public.ware_trim() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN NEW.description := pg_catalog.btrim(NEW.description); NEW.sku := pg_catalog.btrim(NEW.sku); RETURN NEW; END $$;",
+    })
+    expect(descriptionOf(source)).toEqual(asked)
+    const filled = buildRuntimeCatalog(source)
+      .objects.find((o) => o.name === "Ware")!
+      .attributes.filter((a) => a.filledByHandler)
+    expect(filled.map((a) => a.name)).toEqual(["sku"])
   })
 
   // Колонку, що вміщає NULL, дає лише прийнята таблиця, тож знімок тут

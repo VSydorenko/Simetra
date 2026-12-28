@@ -337,10 +337,11 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   pgType: "equal",
   castType: "equal",
   search: "equal",
-  // Хибний факт лише міняє, хто першим назве порожнє: сторож — ядро й CHECK.
+  // Хибний факт лише міняє, хто першим назве порожнє: обидва мають лише
+  // реквізити, чиє порожнє відкине база.
   filledByHandler: "notJudged",
   filledByDefault: "notJudged",
-  // На відміну від двох попередніх, сторожа в базі немає: судить лише T3.
+  // Тут сторожа в базі немає: судить лише T3.
   blankIsEmpty: "equal",
 } as const satisfies Record<keyof RuntimeAttribute, NestedFieldRule>
 

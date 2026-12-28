@@ -1510,6 +1510,9 @@ function attributes(
     // реквізит вимагає ще й налаштування об'єкта (`requiredBy`), хай яка в
     // нього колонка: типове `''` чи NULL прийнятої таблиці — не назва.
     const demanded = field.standard?.requiredBy !== undefined
+    // Вимогу налаштування база не тримає за означенням `requiredBy`; решту
+    // вимог тримають NOT NULL, `CHECK` чи ядро проведення.
+    const guarded = !demanded
     const required =
       insert &&
       !field.generated &&
@@ -1533,7 +1536,10 @@ function attributes(
       ...(notNullForItem ? { notNullForItem: true as const } : {}),
       ...(requiredForItem ? { requiredForItem: true as const } : {}),
       // Пара — істина вже з однією колонкою: зайвий факт лише лишає суд ядру.
+      // Без сторожа в базі судити після обробника нікому: порожнє, яке він
+      // лишить, збереглося б.
       ...((required || requiredOnPost || requiredForItem) &&
+      guarded &&
       field.columns.some((c) => keys.handler?.has(c) === true)
         ? { filledByHandler: true as const }
         : {}),

@@ -268,8 +268,8 @@ describe("standard columns", () => {
     expect(column(numeric, "code")?.unique).toBeUndefined()
   })
 
-  // Факт «порожнє — нестача»: типове знято там, де рядок упізнають не за
-  // найменуванням; явне слово файлу сильніше за типове.
+  // Факт «порожнє — нестача»: типове знято там, де запис уже називає інше поле
+  // його ролі; явне слово файлу сильніше за типове.
   const STORAGE = { maxBytes: 10, mediaTypes: ["image/png"] }
   it.each<[string, Record<string, unknown>, boolean]>([
     ["by default", {}, true],
@@ -287,6 +287,12 @@ describe("standard columns", () => {
     [
       "storage, switched on",
       { storage: STORAGE, descriptionRequired: true },
+      true,
+    ],
+    ["membership", { membership: { user: "user" } }, false],
+    [
+      "membership, switched on",
+      { membership: { user: "user" }, descriptionRequired: true },
       true,
     ],
   ])("catalog description, required: %s", (_, settings, asked) => {
