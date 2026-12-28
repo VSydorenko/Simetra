@@ -2189,6 +2189,12 @@
     text-align: start;
   }
 
+  /* Назва, яку частині дали, не зливається з відбором поруч */
+  .simetra-sheet__part caption strong {
+    color: var(--color-text);
+    font-weight: var(--font-weight-semibold);
+  }
+
   /* Назва частини видна й тоді, коли широку таблицю прогорнуто вбік */
   .simetra-sheet__part caption > span {
     position: sticky;

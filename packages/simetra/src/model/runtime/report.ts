@@ -45,7 +45,15 @@ export const REPORT_PARTS_MAX = 4
 export const REPORT_LEAVES_MAX = 4
 
 /** Fields from the root to a leaf, the rows and the columns of one part together. */
-export const REPORT_DEPTH_MAX = 4
+export const REPORT_DEPTH_MAX = 6
+
+/**
+ * Pairs of a leaf of rows and a leaf of columns in one report, all its parts
+ * together: {@link reportCrossings}. Each is a statement of its own over the
+ * register, so the time of a report grows with their number: over large data the
+ * time of a read ends such a report before this limit does.
+ */
+export const REPORT_CROSSINGS_MAX = 16
 
 /** Characters of the title a person gives a part. */
 export const REPORT_TITLE_MAX = 200
@@ -295,25 +303,47 @@ function measureTree(tree: unknown): { leaves: number; deepest: number[] } {
 }
 
 /**
+ * How many times a report reads its register: the sum over the parts of leaves
+ * of rows by leaves of columns, where a tree without fields counts as one. Exact
+ * while no tree has more leaves than {@link REPORT_LEAVES_MAX}.
+ */
+export const reportCrossings = (
+  parts: readonly { rows?: unknown; cols?: unknown }[]
+): number =>
+  parts.reduce<number>(
+    (sum, { rows, cols }) =>
+      sum +
+      Math.max(1, measureTree(rows).leaves) *
+        Math.max(1, measureTree(cols).leaves),
+    0
+  )
+
+/**
  * Межі дерев частин — до рекурсивного розбору Zod: вороже дерево на тисячі
  * рівнів скінчилось би помилкою стека, а не відмовою зі словами.
  */
 function treesWithinLimits(value: unknown, ctx: z.RefinementCtx): unknown {
   if (!Array.isArray(value)) return value
-  const refuse = (path: Path, message: string, params: object = {}) =>
+  let isBounded = true
+  const refuse = (path: Path, message: string, params: object = {}) => {
+    isBounded = false
     ctx.addIssue({
       code: "custom",
       path,
       message,
       params: { rule: "report.limits", ...params },
     })
+  }
   if (value.length > REPORT_PARTS_MAX) {
     refuse([], `a report takes at most ${REPORT_PARTS_MAX} parts`)
     return value
   }
-  value.forEach((part: unknown, p) => {
-    if (typeof part !== "object" || part === null) return
-    const { rows, cols } = part as { rows?: unknown; cols?: unknown }
+  const parts = value.map((part: unknown) =>
+    typeof part === "object" && part !== null
+      ? (part as { rows?: unknown; cols?: unknown })
+      : {}
+  )
+  parts.forEach(({ rows, cols }, p) => {
     const sides = { rows: measureTree(rows), cols: measureTree(cols) }
     let isWithin = true
     for (const side of ["rows", "cols"] as const) {
@@ -344,6 +374,21 @@ function treesWithinLimits(value: unknown, ctx: z.RefinementCtx): unknown {
       { with: ["rows", ...reportNodePath(row)].join(".") }
     )
   })
+  // Дерево понад свої межі вже відмовлено, і листків його лічено не всі.
+  const beyond = isBounded
+    ? parts.findIndex(
+        (_, p) => reportCrossings(parts.slice(0, p + 1)) > REPORT_CROSSINGS_MAX
+      )
+    : -1
+  if (beyond !== -1)
+    refuse(
+      [beyond],
+      `too many branches: a report takes at most ${REPORT_CROSSINGS_MAX} pairs of a branch of rows and a branch of columns, all its parts together, and each pair reads the register once more. Remove a field that stands beside others, a branch of cols, or a part [${LIMIT_REASONS.reportCrossings}]`,
+      {
+        rule: "report.crossings",
+        reason: LIMIT_REASONS.reportCrossings,
+      }
+    )
   return value
 }
 

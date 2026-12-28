@@ -313,8 +313,23 @@ const measureTitles = ({ report, title }: Words) => {
 }
 
 /**
- * Назви частин звіту: своя, а без неї частину називають її групи. Це й ім'я
- * таблиці для диктора, тож двох однакових не буває: різнять їх показники, а коли
+ * Власна назва частини. Розробник міг не дати її мовою людини: тоді частину
+ * називають її групи.
+ */
+const ownTitle = ({ title }: PartSettings, context: Words) =>
+  typeof title === "string" ? title : localizedText(title, context.options)
+
+const isTable = ({ cols = [] }: PartSettings) => cols.length > 0
+
+/** Єдиний показник таблиці: у шапці з колонками його назви немає. */
+const onlyMeasure = (part: PartSettings, context: Words) =>
+  isTable(part) && part.measures.length === 1
+    ? measureTitles(context)(part.measures[0]!)
+    : undefined
+
+/**
+ * Назви частин звіту: своя, а без неї частину називають її групи. Це ім'я
+ * таблиці для диктора й у вікні налаштувань, тож двох однакових не буває: різнять їх показники, а коли
  * й вони ті самі — номер. Єдину частину без своєї назви називає сам звіт.
  */
 export function partNames(
@@ -323,9 +338,7 @@ export function partNames(
 ): (string | undefined)[] {
   const titleOf = groupTitles(context)
   const measureOf = measureTitles(context)
-  // Назви розробника мовою людини може не бути: тоді частину називають її групи.
-  const titled = ({ title }: PartSettings) =>
-    typeof title === "string" ? title : localizedText(title, context.options)
+  const titled = (part: PartSettings) => ownTitle(part, context)
   // Вкладені групи — через «/», сусідні гілки — через «і»: це різні таблиці.
   const side = (nodes: readonly ReportNode[]) =>
     nodes.length === 0
@@ -335,11 +348,10 @@ export function partNames(
             isLeaf ? [chain.map(titleOf).join(" / ")] : []
           )
           .join(` ${resolveText("report.and", context.options)} `)
-  const isTable = ({ cols = [] }: PartSettings) => cols.length > 0
-  const own = (part: PartSettings) =>
-    isTable(part) && part.measures.length === 1
-      ? [measureOf(part.measures[0]!)]
-      : []
+  const own = (part: PartSettings) => {
+    const measure = onlyMeasure(part, context)
+    return measure === undefined ? [] : [measure]
+  }
   if (parts.length < 2) return parts.map((part) => titled(part) || own(part)[0])
   const bases = parts.map((part) =>
     [part.rows, ...(isTable(part) ? [part.cols!] : [])].map(side).join(" × ")
@@ -372,7 +384,9 @@ export function sheetParts(
   const names = partNames(parts, context)
   return results.map((result, i) => ({
     ...sheetPart(String(i), parts[i]!, result, context),
-    caption: names[i],
+    name: names[i],
+    title: ownTitle(parts[i]!, context) || undefined,
+    onlyMeasure: onlyMeasure(parts[i]!, context),
   }))
 }
 
@@ -382,7 +396,7 @@ function sheetPart(
   settings: PartSettings,
   result: ReportResultPart,
   context: SheetContext
-): Omit<SheetPart, "caption"> {
+): Omit<SheetPart, "name" | "title" | "onlyMeasure"> {
   const { report, options, view } = context
   const { measures } = settings
   const total = resolveText("result.total", options)

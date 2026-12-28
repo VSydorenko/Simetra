@@ -603,6 +603,49 @@ describe("runtime.report", () => {
     })
   })
 
+  // Мутація: кожен оператор дістає весь бюджет — звіт на N перетинів тримав би
+  // з'єднання N бюджетів.
+  describe("the time budget of a report of several crossings", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["performance", "setTimeout"] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("is one for the whole transaction: each statement has what is left, and none goes after the end", async () => {
+      const { runtime, db } = await open(
+        answering({ rows: [total()] }, (text) => {
+          if (isNumbers(text)) vi.advanceTimersByTime(8_000)
+        })
+      )
+      const { rows } = settings().parts[0]!
+      const parts = [{ rows }, { rows }, { rows }]
+      expect(
+        await failureOf(
+          runtime.report(session, {
+            ...request(),
+            settings: settings({ parts }),
+          })
+        )
+      ).toEqual({ code: "command.timeout" })
+      const sent = db.calls.flatMap((c) => {
+        const { text, params } = c as { text?: string; params?: string[] }
+        if (text === undefined) return []
+        if (isNumbers(text)) return ["numbers"]
+        return text.startsWith(
+          "SELECT pg_catalog.set_config('statement_timeout'"
+        )
+          ? [params![0]]
+          : []
+      })
+      // 15 с: перший оператор — під стелею налаштування, другому лишилось 7 с,
+      // третій не йде.
+      expect(sent).toEqual(["numbers", "7000", "numbers"])
+      expect(db.calls.at(-1)).toMatchObject({ release: expect.anything() })
+    })
+  })
+
   describe("the journal", () => {
     const eventOf = async (override: Override) => {
       const log = fullSink()

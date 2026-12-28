@@ -184,10 +184,15 @@ which gives the new `id`:
   not stand twice on the way from the root to a leaf, nor both in `rows` and in
   `cols` of a part; siblings may repeat it (`report.duplicate`).
 - Limits (`report.limits`): 4 parts; in a part 4 leaves (fields without others
-  inside) in `rows` and 4 in `cols`, and 4 fields one inside another, rows and
+  inside) in `rows` and 4 in `cols`, and 6 fields one inside another, rows and
   columns together; 4 order members, 16 measures and, separately, 16 different
   aggregates with the components of formulas. The limits of a condition tree hold
   for the shared filters together with those of a part (`condition.limits`).
+- At most 16 crossings in a report (`report.crossings`): in each part leaves of
+  `rows` by leaves of `cols` (no fields count as one), summed over the parts.
+  Each one reads the register again and costs time: over millions of movements a
+  report near the limit ends in `command.timeout`, so keep them few. Over the limit remove a field
+  that stands beside others, a branch of `cols` or a part, or make another variant.
 
 ## Period and document
 
@@ -509,10 +514,11 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
 | `command.invalid`, `report-filter-mixed` | one filter names a field and a measure: split it into two members of `filters` |
 | `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several branches of columns: keep one branch in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |
+| `command.invalid`, `report-crossings` | more than 16 crossings in all parts together: remove a field beside others, a branch of `cols` or a part |
 | `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder` |
 | `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter by a field (a filter by a measure works after this limit), remove a field of the tree, take a longer step, for cells also remove measures |
 | `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
 | `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
-| `command.timeout` | the time of a read ran out: the same fix |
+| `command.timeout` | the time of a read ran out for the whole report: narrow the period or the filters, remove a part, a branch of `cols` or a field beside others |
 
 A result is whole or refused, never cut.

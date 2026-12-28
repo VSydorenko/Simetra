@@ -160,7 +160,7 @@ describe("період за кроком", () => {
   it.each([
     ["day", "27.12.2026", "2026-12-27"],
     ["month", "грудень 2026", "December 2026"],
-    ["quarter", "IV квартал 2026", "Q4 2026"],
+    ["quarter", "4 квартал 2026", "Q4 2026"],
     ["year", "2026", "2026"],
   ] as const)("%s", (step, uk, en) => {
     expect(periodText("2026-12-27", step, { locale: "uk" })).toBe(uk)

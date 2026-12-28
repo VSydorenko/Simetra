@@ -19,6 +19,7 @@ import {
   LIVE,
   RIGHTS_FUNCTIONS,
   containerHeldBody,
+  expandedProjection,
   hasRightsFunctions,
   hasVisibleUsers,
   liveInputs,
@@ -31,6 +32,7 @@ import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import { unitCalls, unitRelations } from "../sql/dependencies"
 import { executeGrants } from "../sql/execute-grants"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
+import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { withoutLocations, type SqlUnit } from "../sql/units"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import {
@@ -77,6 +79,7 @@ import {
   objects,
   polyColumns,
   polyGrantTable,
+  policyDomain,
   polymorphicGrantsDomain,
   rightsFiles,
   role,
@@ -87,6 +90,8 @@ import {
   unscopedDimension,
   withRoles,
   withoutUsers,
+  writableRegister,
+  writeRoles,
   type Layer,
 } from "./fixtures/rights"
 import { uuid } from "./helpers"
@@ -112,8 +117,9 @@ const BASE: Layer = {
 type Value = string | null
 
 let parse: SqlParser
+let plpgsql: PlpgsqlParser
 beforeAll(async () => {
-  parse = await loadSqlParser()
+  ;[parse, plpgsql] = await Promise.all([loadSqlParser(), loadPlpgsqlParser()])
   await loadShapeParsers()
 })
 
@@ -175,7 +181,7 @@ function nodes(value: unknown, key: string): unknown[] {
   ]
 }
 
-/** Стала `VALUES`: `'x'::тип` чи `NULL::тип`. */
+/** Стала з приведенням: `'x'::тип` чи `NULL::тип`. */
 function constant(node: unknown): Value {
   const cast = (node as { TypeCast?: { arg: unknown } }).TypeCast
   if (cast !== undefined) return constant(cast.arg)
@@ -185,13 +191,24 @@ function constant(node: unknown): Value {
   return value.isnull === true ? null : value.sval!.sval
 }
 
-/** Рядки `VALUES` тіла функції даних як кортежі. */
-function valuesRows(model: CompiledModel, name: string): Value[][] {
-  const lists = nodes(bodyTree(functionUnit(model, name)), "valuesLists")
-  expect(lists).toHaveLength(1)
-  return (lists[0] as { List: { items: unknown[] } }[]).map((row) =>
-    row.List.items.map(constant)
+/** Масив з літерала Postgres: `NULL` без лапок — `null`. */
+const arrayItems = (text: string): Value[] =>
+  [...text.slice(1, -1).matchAll(/"((?:[^"\\]|\\.)*)"|NULL/g)].map(
+    ([, item]) => (item === undefined ? null : item.replace(/\\(.)/g, "$1"))
   )
+
+/** Рядки функції таблиці прав: аргументи `unnest` — колонки. */
+function tableRows(model: CompiledModel, name: string): Value[][] {
+  const body = plpgsql(functionUnit(model, name).sql)
+  const query = body.ok
+    ? body.fn?.author.firstStatement?.expressions[0]?.query
+    : undefined
+  if (query === undefined) throw new Error(`unexpected body of ${name}`)
+  const [call] = nodes(tree(query), "FuncCall") as {
+    args: unknown[]
+  }[]
+  const columns = call!.args.map((arg) => arrayItems(constant(arg)!))
+  return columns[0]!.map((_, i) => columns.map((column) => column[i]!))
 }
 
 /** Порівняння `<колонка> <оператор> '<стала>'` у дереві тіла. */
@@ -280,7 +297,8 @@ const visibleUsersTree = (...members: string[]) =>
 const catalogMembers = (table: string, scope: string, kind: string) =>
   `SELECT m.id AS member, m.user_id AS user_id FROM public.${table} m WHERE o.scope_kind_id = '${kind}'::uuid AND m.${scope} = o.scope AND m.user_id IS NOT NULL`
 
-const DATA = [
+/** Таблиці прав: рядки метаданих сталими масивами. */
+const TABLES = [
   RIGHTS_FUNCTIONS.projection,
   RIGHTS_FUNCTIONS.requires,
   RIGHTS_FUNCTIONS.denials,
@@ -288,7 +306,6 @@ const DATA = [
   RIGHTS_FUNCTIONS.roles,
   RIGHTS_FUNCTIONS.sourceKeys,
   RIGHTS_FUNCTIONS.fullAccessRoles,
-  RIGHTS_FUNCTIONS.projectionVersion,
 ].map((fn) => fn.name)
 
 const SIGNATURES = [
@@ -429,9 +446,10 @@ describe("rights functions", () => {
     for (const unit of rightsUnits(model).filter(
       (u) => u.class === "function"
     )) {
-      const data = DATA.includes(unit.name)
+      const table = TABLES.includes(unit.name)
+      const data = table || unit.name === "rights_projection_version"
       expect(routineLanguage(unit.tree as never), unit.name).toBe(
-        unit.name === "rights_bump" || DISPATCHERS.includes(unit.name)
+        table || unit.name === "rights_bump" || DISPATCHERS.includes(unit.name)
           ? "plpgsql"
           : "sql"
       )
@@ -464,7 +482,7 @@ describe("rights functions", () => {
 
   describe("rights_projection", () => {
     const rowsOf = (role: string) =>
-      valuesRows(model, RIGHTS_FUNCTIONS.projection.name).filter(
+      tableRows(model, RIGHTS_FUNCTIONS.projection.name).filter(
         ([id]) => id === role
       )
 
@@ -507,7 +525,7 @@ describe("rights functions", () => {
   })
 
   it("pins the storage level of every archetype", async () => {
-    const rows = valuesRows(model, RIGHTS_FUNCTIONS.roles.name)
+    const rows = tableRows(model, RIGHTS_FUNCTIONS.roles.name)
     expect(rows).toEqual([
       [ORG_ADMIN_ID, "scope", ORG_KIND_ID, "scope", ORG_KIND_ID],
       [ORG_MEMBER_ROLE_ID, "scope", ORG_KIND_ID, "scope", ORG_KIND_ID],
@@ -524,17 +542,17 @@ describe("rights functions", () => {
       })
     )
     expect(
-      valuesRows(sourced, RIGHTS_FUNCTIONS.roles.name).find(
+      tableRows(sourced, RIGHTS_FUNCTIONS.roles.name).find(
         ([id]) => id === PROJECT_LEAD_ID
       )
     ).toEqual([PROJECT_LEAD_ID, "container", PROJECT_ID, null, null])
   })
 
   it("renders requires and the level domain from the same rules as expandRole", () => {
-    const requires = valuesRows(model, RIGHTS_FUNCTIONS.requires.name)
+    const requires = tableRows(model, RIGHTS_FUNCTIONS.requires.name)
     expect(requires).toContainEqual(["task", "update", "read"])
     expect(requires).toContainEqual(["task", "post", "update"])
-    const domain = valuesRows(model, RIGHTS_FUNCTIONS.domain.name)
+    const domain = tableRows(model, RIGHTS_FUNCTIONS.domain.name)
     const of = (level: string, levelId: Value) =>
       domain
         .filter(([l, id]) => l === level && id === levelId)
@@ -548,6 +566,64 @@ describe("rights functions", () => {
     const everyUser = of("everyUser", null)
     expect(everyUser).not.toEqual([])
     expect(everyUser.filter((r) => r.includes(" any "))).toEqual([])
+  })
+
+  it("renders every row of the projection, the domain and the denials", async () => {
+    // Регістр із ядром набору: лише в нього заборона дії знімає ще й іншу.
+    const { model: found } = await compileRights(
+      policyDomain(writeRoles(), writableRegister())
+    )
+    const { contracts } = found!
+    const rowsOf = (fn: { name: string }) =>
+      tableRows(found!, fn.name).map(String).sort()
+    const labels = new Map(
+      contracts.rights.map((c) => [c.objectId, c.kindLabel])
+    )
+
+    expect(rowsOf(RIGHTS_FUNCTIONS.projection)).toEqual(
+      expandedProjection(contracts)
+        .map(({ roleId, objectId, action, extent }) => [
+          roleId,
+          labels.get(objectId),
+          action,
+          ...(typeof extent === "string"
+            ? [extent, null]
+            : ["dimension", extent.dimensionId]),
+        ])
+        .map(String)
+        .sort()
+    )
+
+    const levels = new Map(
+      tableRows(found!, RIGHTS_FUNCTIONS.roles.name).map(
+        ([role, level, id]) => [role, [level, id]]
+      )
+    )
+    expect(rowsOf(RIGHTS_FUNCTIONS.domain)).toEqual(
+      [
+        ...new Set(
+          rightsDomainRows(contracts).map((r) =>
+            String([
+              ...levels.get(r.roleId)!,
+              r.object,
+              r.action,
+              r.extent,
+              r.dimensionId,
+            ])
+          )
+        ),
+      ].sort()
+    )
+
+    const denials = contracts.rights.flatMap((c) =>
+      c.actions.flatMap((a) =>
+        (a.deniedWith ?? []).map((denied) =>
+          String([c.kindLabel, denied, a.action])
+        )
+      )
+    )
+    expect(denials).not.toEqual([])
+    expect(rowsOf(RIGHTS_FUNCTIONS.denials)).toEqual(denials.sort())
   })
 
   it("closes requires in exactly two passes", () => {
@@ -598,7 +674,7 @@ describe("rights functions", () => {
         }
       }
       if (!result.model!.contracts.roles.length) return
-      expect(valuesRows(result.model!, RIGHTS_FUNCTIONS.requires.name)).toEqual(
+      expect(tableRows(result.model!, RIGHTS_FUNCTIONS.requires.name)).toEqual(
         rights.flatMap((c) =>
           c.actions.flatMap((a) =>
             a.requires.map((required) => [c.kindLabel, a.action, required])
@@ -932,7 +1008,7 @@ describe("root create is explicit only", () => {
     row[at] === "organization" && row[at + 1] === "create"
 
   it("leaves root create out of the expanded projection", () => {
-    const holders = valuesRows(model, RIGHTS_FUNCTIONS.projection.name)
+    const holders = tableRows(model, RIGHTS_FUNCTIONS.projection.name)
       .filter((row) => rootCreate(row, 1))
       .map(([roleId, , , extent]) => [roleId, extent])
     expect(holders).toEqual(
@@ -944,7 +1020,7 @@ describe("root create is explicit only", () => {
     )
     // `fullAccess` рівня скоупу дає решту дій кореня.
     expect(
-      valuesRows(model, RIGHTS_FUNCTIONS.projection.name).filter(
+      tableRows(model, RIGHTS_FUNCTIONS.projection.name).filter(
         ([roleId, object, action]) =>
           roleId === TENANT_OWNER_ID &&
           object === "organization" &&
@@ -954,7 +1030,7 @@ describe("root create is explicit only", () => {
   })
 
   it("keeps root create in the domain of the global and everyUser levels only", () => {
-    const domain = valuesRows(model, RIGHTS_FUNCTIONS.domain.name)
+    const domain = tableRows(model, RIGHTS_FUNCTIONS.domain.name)
       .filter((row) => rootCreate(row, 2))
       .map(([level, , , , extent]) => [level, extent])
     expect(domain).toEqual([
@@ -1034,7 +1110,7 @@ describe("rights functions over adopted sources", () => {
     expect(
       executeGrantees(model).granted.get(RIGHTS_FUNCTIONS.sourceKeys.name)
     ).toBeUndefined()
-    expect(valuesRows(model, RIGHTS_FUNCTIONS.sourceKeys.name)).toEqual([
+    expect(tableRows(model, RIGHTS_FUNCTIONS.sourceKeys.name)).toEqual([
       [GRANTS_SOURCE_ID, ADOPTED_LEAD_KEY, PROJECT_LEAD_ID],
       [GLOBAL_GRANTS_SOURCE_ID, ADOPTED_SUPPORT_KEY, SUPPORT_ID],
     ])
@@ -1291,7 +1367,7 @@ describe("rights administration functions", () => {
     const publicRoles = [PROVIDER_API_ROLES.user, PLATFORM_ROLES.command].sort()
     for (const [name, language, volatility, definer, visible] of [
       ["rights_role_grants", "sql", "stable", false, false],
-      ["rights_full_access_roles", "sql", "immutable", false, false],
+      ["rights_full_access_roles", "plpgsql", "immutable", false, false],
       ["rights_bump", "plpgsql", "volatile", true, false],
       ["rights_versions", "sql", "stable", true, true],
       ["rights_projection_version", "sql", "immutable", false, true],
@@ -1306,7 +1382,7 @@ describe("rights administration functions", () => {
       expect(granted.get(name) ?? []).toEqual(visible ? publicRoles : [])
       expect(revoked.get(name)).toContain("PUBLIC")
     }
-    expect(valuesRows(model, "rights_full_access_roles")).toEqual([
+    expect(tableRows(model, "rights_full_access_roles")).toEqual([
       [ORG_ADMIN_ID, "scope", ORG_KIND_ID],
     ])
   })

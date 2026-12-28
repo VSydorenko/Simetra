@@ -107,7 +107,12 @@ export interface PlpgsqlExpression {
  */
 export type PlpgsqlParse =
   | { readonly ok: true; readonly fn: PlpgsqlFunction }
-  | { readonly ok: false; readonly message: string }
+  | {
+      readonly ok: false
+      readonly message: string
+      /** Postgres тіло прочитав, а сканер — ні: функція справна, не прочитали її ми. */
+      readonly unscanned?: true
+    }
   /** Мова не plpgsql: тіла немає, нічого розбирати. */
   | { readonly ok: true; readonly fn: undefined }
 
@@ -173,10 +178,15 @@ function parseFunction(sql: string): PlpgsqlParse {
   }
   const source = bodySource(sql)
   // Тіло, яке Postgres уже розібрав, сканер теж прочитає; якщо ж ні, —
-  // нерозбірне тіло чесніше за порожній список псевдонімів чи пропущений
+  // непрочитане тіло чесніше за порожній список псевдонімів чи пропущений
   // ініціалізатор запису.
   if (source === undefined) {
-    return { ok: false, message: "PL/pgSQL body does not compile" }
+    return {
+      ok: false,
+      message:
+        "PL/pgSQL body has a string, comment or quoted text too long to scan",
+      unscanned: true,
+    }
   }
   return {
     ok: true,
@@ -185,6 +195,80 @@ function parseFunction(sql: string): PlpgsqlParse {
       aliases: aliasesOf(source.tokens),
     },
   }
+}
+
+const utf8 = new TextEncoder()
+
+/**
+ * Коментар, текст у лапках чи `$тег$`, ім'я. Рядок береться з продовженнями
+ * через перевід рядка (друга група): для сканера це одна лексема. Вираз лише
+ * шукає кандидатів: чи замінений справді рядок, доводить сканер Postgres.
+ * Коментар у продовженні має один кінець (`(?=\n)`), інакше перебір поділів
+ * лінії з дефісів ріс би експоненційно, а незакриті `/*` і `$тег$` беруться до
+ * кінця тексту. Тож пошук лінійний.
+ */
+export const LEXEME =
+  /--[^\n]*|\/\*(?:[\s\S]*?\*\/|[\s\S]*)|"[^"]*"|(\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)(?:[\s\S]*?\1|[\s\S]*)|(?:[eE]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*')((?:[ \t\r\f]|--[^\n]*(?=\n))*\n(?:\s|--[^\n]*\n)*'(?:[^']|'')*')*|[\p{L}_][\p{L}\p{N}_$]*/gu
+
+/** Простий рядок від цієї довжини замінюється ще до сканування. */
+const LONG_LITERAL = 256
+
+/**
+ * Найдовша лексема, яку сканер обгортки читає надійно, у байтах екранованого
+ * JSON. На довшій (~1550) він виходить за межі своєї пам'яті, і це псує розбір
+ * наступних текстів процесу, тож такий текст до сканера не доходить.
+ */
+const SCANNED_TOKEN = 1500
+
+const scannable = (text: string) =>
+  text.length * 6 <= SCANNED_TOKEN ||
+  utf8.encode(JSON.stringify(text)).length <= SCANNED_TOKEN
+
+/**
+ * Лексеми тексту без коментарів. Довгі рядки спершу замінює короткий
+ * заповнювач, якого в тексті немає. Заміна чинна, лише коли сканер віддав
+ * окремою лексемою рівно `'заповнювач'`: тоді там справді був простий рядок, а
+ * не коментар, `$…$`, ім'я, `E'…'` чи частина рядка з продовженням. Без доказу
+ * сканується сам текст, якщо довгої лексеми в ньому немає; інакше він
+ * непрочитаний — `undefined`.
+ */
+function scan(source: string): BodyToken[] | undefined {
+  const tokensOf = (text: string) =>
+    scanSync(text).tokens.filter(
+      (t) => t.tokenName !== "SQL_COMMENT" && t.tokenName !== "C_COMMENT"
+    )
+  let filler = "simetra_long_literal"
+  while (source.includes(filler)) filler += "_"
+  const literals: { text: string; short: string }[] = []
+  let from = 0
+  let shortened = ""
+  for (const match of source.matchAll(LEXEME)) {
+    const text = match[0]
+    const literal = text.startsWith("'") && match[2] === undefined
+    if (!literal || text.length < LONG_LITERAL) {
+      if (!scannable(text)) return undefined
+      continue
+    }
+    const short = `'${filler}${literals.length}'`
+    literals.push({ text, short })
+    shortened += source.slice(from, match.index) + short
+    from = match.index + text.length
+  }
+  let shift = 0
+  let next = 0
+  const tokens = tokensOf(shortened + source.slice(from)).map((token) => {
+    const literal = literals[next]
+    const start = token.start + shift
+    if (literal === undefined || token.text !== literal.short)
+      return { text: token.text, start, end: token.end + shift }
+    next++
+    shift += utf8.encode(literal.text).length - literal.short.length
+    return { text: literal.text, start, end: token.end + shift }
+  })
+  if (next === literals.length) return tokens
+  return literals.every(({ text }) => scannable(text))
+    ? tokensOf(source)
+    : undefined
 }
 
 /** Лексема рядкового тіла: зсуви — у байтах UTF-8, як їх дає сканер. */
@@ -206,10 +290,8 @@ function bodySource(
   try {
     const source = functionBodyText(sql)
     if (source === undefined) return { tokens: [], bytes: new Uint8Array() }
-    const tokens = scanSync(source).tokens.filter(
-      (t) => t.tokenName !== "SQL_COMMENT" && t.tokenName !== "C_COMMENT"
-    )
-    return { tokens, bytes: new TextEncoder().encode(source) }
+    const tokens = scan(source)
+    return tokens && { tokens, bytes: utf8.encode(source) }
   } catch {
     return undefined
   }

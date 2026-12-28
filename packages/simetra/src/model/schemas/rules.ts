@@ -72,6 +72,7 @@ export const SCHEMA_RULES = [
   "report.path-length",
   "report.formula-scale",
   "report.limits",
+  "report.crossings",
   "report.duplicate",
 ] as const
 

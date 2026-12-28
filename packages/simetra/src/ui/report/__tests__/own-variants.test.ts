@@ -515,8 +515,8 @@ describe("saving", () => {
       variants: ENTRY.variants.map((one) => ({ ...one, parts })),
     })
     const captions = (o: Opened) =>
-      [...o.region().querySelectorAll("[data-part] caption")].map(
-        (one) => one.textContent!.split(" · ")[0]
+      [...o.region().querySelectorAll("[data-part]")].map(
+        (one) => one.getAttribute("aria-label")!.split(" · ")[0]
       )
     const first = await mount([], { entry: entryOf(income, expense) })
     await first.settle()

@@ -167,6 +167,24 @@ describe("refusals before the runtime", () => {
   })
 })
 
+it("too many branches come back with the reason the screen has words for", async () => {
+  const { spy, send } = handlerOf()
+  const leaves = Array.from({ length: 4 }, () => ({
+    field: declared().fields[0]!.id,
+  }))
+  const parts = [{ rows: leaves, cols: leaves }, { rows: [] }]
+  expect(await send(request({ settings: settings({ parts }) }))).toMatchObject({
+    ok: false,
+    error: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportCrossings,
+      path: "settings.parts.1",
+      object: declared().id,
+    },
+  })
+  expect(spy).not.toHaveBeenCalled()
+})
+
 describe("settings of a person are judged like a declared variant", () => {
   const OUTSIDE = uuid(98)
   it.each<[string, () => Partial<ReportSettings>, string]>([
