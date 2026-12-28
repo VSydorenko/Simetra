@@ -22,6 +22,7 @@ import {
   SelectedScopeProvider,
   type SelectedScope,
 } from "simetra/ui"
+import type { ObjectForms } from "simetra/ui/model"
 import { defaultForm } from "../../compiler/interface/default-form"
 import {
   createRuntimeHolder,
@@ -53,6 +54,8 @@ export function harness(
     reports?: ClientCatalog["reports"]
     /** `presentation.openMode` of every object. */
     openMode?: CatalogInterfaceObject["openMode"]
+    /** The form code of the objects, which `interface` then declares. */
+    forms?: ObjectForms
     /** The project zone; without it — that of the test catalog. */
     timezone?: string
   } = {}
@@ -87,7 +90,8 @@ export function harness(
           },
         }),
   }
-  const app = simetraApp(catalog)
+  const { forms } = options
+  const app = simetraApp(catalog, forms && { forms })
   // Епоха — умова підтвердження запису: без неї відповідь не має рядка.
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   seed(fake, 1, 3)

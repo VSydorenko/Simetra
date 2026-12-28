@@ -9,7 +9,12 @@ export default defineConfig({
         test: {
           // Лише unit без бази й збірки: його бере кореневий `pnpm test`
           name: "unit",
-          include: ["test/**/*.test.ts", "src/**/*.test.ts"],
+          include: [
+            "test/**/*.test.ts",
+            "src/**/*.test.ts",
+            // Тест коду об'єкта лежить поруч із ним: зникає разом з об'єктом
+            "metadata/**/*.test.ts",
+          ],
           exclude: ["**/node_modules/**", "**/*.db.test.ts"],
         },
       },

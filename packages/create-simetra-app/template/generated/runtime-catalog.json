@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "5c448c3ad6f2b19a31b009307a30d777699f0627a8e2701363c08f97875481b6",
+  "snapshotHash": "14a3dfe4c68a6cb1d1ec5df8c11fae25b248b5165fa19afa0598462db5378109",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -1095,7 +1095,9 @@
             "439f3f91-d7ae-444c-b86a-cd984469751c",
             "1150b214-c419-4608-a8b5-05148f6320f5"
           ],
-          "screen": [],
+          "screen": [
+            "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1129,7 +1131,9 @@
           "measures": [
             "1150b214-c419-4608-a8b5-05148f6320f5"
           ],
-          "screen": [],
+          "screen": [
+            "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1233,7 +1237,10 @@
           "measures": [
             "faec7a57-992e-4800-9a8d-5c1b23139601"
           ],
-          "screen": [],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -1267,7 +1274,10 @@
           "measures": [
             "faec7a57-992e-4800-9a8d-5c1b23139601"
           ],
-          "screen": [],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
           "view": {
             "palette": "blue",
             "layout": "steps",
@@ -4485,6 +4495,23 @@
             "uk": "Коментар",
             "en": "Comment"
           }
+        },
+        {
+          "id": "ebead7ed-4b63-4893-948a-2ec9604c2f3b",
+          "name": "amount",
+          "column": "amount",
+          "pgType": "numeric(15,2)",
+          "castType": "numeric",
+          "type": "Numeric",
+          "required": false,
+          "precision": 15,
+          "scale": 2,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Сума",
+            "en": "Amount"
+          }
         }
       ],
       "tabularSections": [
@@ -4546,6 +4573,44 @@
                 "uk": "Кількість",
                 "en": "Quantity"
               }
+            },
+            {
+              "id": "f2e43706-c537-41fd-9b34-5d89c7ae53ee",
+              "name": "price",
+              "column": "price",
+              "pgType": "numeric(15,2)",
+              "castType": "numeric",
+              "type": "Numeric",
+              "required": false,
+              "requiredOnPost": true,
+              "nonNegative": true,
+              "precision": 15,
+              "scale": 2,
+              "insert": true,
+              "update": true,
+              "title": {
+                "uk": "Ціна",
+                "en": "Price"
+              }
+            },
+            {
+              "id": "ef93b45b-e470-434b-b0fc-cfa94b09f2e3",
+              "name": "amount",
+              "column": "amount",
+              "pgType": "numeric(15,2)",
+              "castType": "numeric",
+              "type": "Numeric",
+              "required": false,
+              "requiredOnPost": true,
+              "total": true,
+              "precision": 15,
+              "scale": 2,
+              "insert": true,
+              "update": true,
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              }
             }
           ],
           "constraints": [
@@ -4554,6 +4619,13 @@
               "kind": "primaryKey",
               "columns": [
                 "id"
+              ]
+            },
+            {
+              "name": "goods_issue_lines_price_bounds",
+              "kind": "check",
+              "columns": [
+                "price"
               ]
             },
             {
