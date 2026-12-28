@@ -208,6 +208,40 @@ describe("the rejoin wave", () => {
     }
   )
 
+  it.each(["version", "rights"] as const)(
+    "a wave due while a %s part flies with a view goes in one request once both settle",
+    async (part) => {
+      const h = await open(full)
+      h.fake.mode = "manual"
+      if (part === "version") h.core.requestVersion()
+      else h.core.requestRights()
+      void h.core.revalidate(TASK, { visibleOnly: true })
+      await settle()
+      h.transport.join(channel, false)
+      await advance(REJOIN_JITTER_MS)
+      expect(requestsSince(h)).toEqual([2])
+      h.fake.mode = "auto"
+      h.fake.take(0).answer()
+      await settle()
+      await advance(1)
+      expect(requestsSince(h)).toEqual([2, 3])
+    }
+  )
+
+  // Такт іншого строку хвилі не бере, а сама вона таймера не крутить.
+  it("a held wave neither fires at the tick of the interval nor spins the timer", async () => {
+    const h = await open(full)
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    h.transport.join(channel, false)
+    await settle()
+    const plans = h.inspect.schedulerPlans()
+    await advance(DEFAULT_CORE_LIMITS.revalidateIntervalMs)
+    expect(requestsSince(h)).toEqual([1, 1])
+    expect(h.inspect.schedulerPlans() - plans).toBeLessThan(10)
+  })
+
   it("a wave held by the service flight waits for the rights tail too, then goes", async () => {
     const h = await open(full)
     h.fake.holdRights = true
