@@ -4,7 +4,7 @@ import { refuseShortage } from "../../../src/server/stock-shortage.ts"
 
 // Прибуткова теж судить залишок: перепроведення з меншою кількістю чи
 // скасування забирає товар, який уже видано
-export const goodsReceipt = defineObjectModule<Documents.GoodsReceipt>({
+export default defineObjectModule<Documents.GoodsReceipt>({
   posting: ({ ctx }) => refuseShortage(ctx),
   undoPosting: ({ ctx }) => refuseShortage(ctx),
 })

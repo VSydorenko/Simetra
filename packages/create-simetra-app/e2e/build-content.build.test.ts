@@ -4,7 +4,13 @@
 // який нічого не знаходить, нічого й не довів би.
 import { join } from "node:path"
 import { randomBytes } from "node:crypto"
-import { appendFile, mkdir, readdir, writeFile } from "node:fs/promises"
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises"
 import { afterAll, describe, expect, it } from "vitest"
 import {
   copyTemplate,
@@ -54,6 +60,7 @@ const MARKERS = [
  * назва внутрішнього заголовка `requestId` (є лише в серверному entry й
  * `request-context.ts`) і два рядки коду журналу: змінна рівня (живе лише в
  * `journal.ts`) та назва події помилки маршруту (лише в `route-error.ts`).
+ * Останній — код відмови з модуля об'єкта (`stock-shortage.ts`).
  */
 const SERVER_MARKERS = [
   "SIMETRA_RUNTIME_DATABASE_URL",
@@ -62,6 +69,7 @@ const SERVER_MARKERS = [
   "BETTER_AUTH_SECRET",
   "SIMETRA_JOURNAL_LEVEL",
   "host.route-error",
+  "stock-shortage",
 ]
 
 /**
@@ -154,6 +162,15 @@ console.log(typeof Centrifuge)
 
   it("the server-in-client check finds a server import in the client graph (negative control)", async () => {
     const dir = await copyTemplate("server-in-client")
+    // Захист імпорту Start спинив би збірку на генерованій мапі модулів
+    // раніше, ніж маркери потрапили б у клієнтські асети
+    const config = join(dir, "vite.config.ts")
+    const text = await readFile(config, "utf8")
+    expect(text).toContain("importProtection: {")
+    await writeFile(
+      config,
+      text.replace("importProtection: {", "importProtection: { enabled: false,")
+    )
     // Клієнтський маршрут тягне серверний модуль із пулом і каталогом рантайму,
     // заголовок `requestId` і назву події журналу. Вираз вживає самі сталі, а не
     // `createServerOnlyFn`: компілятор Start вирізає тіло такої обгортки, і
@@ -177,6 +194,50 @@ export const Route = createFileRoute("/server-leak")({
     expect(
       [...new Set(Object.values(found.serverInClient).flat())].sort()
     ).toEqual([...SERVER_MARKERS].sort())
+  })
+
+  // Код форми лежить поруч із модулем того самого об'єкта, і взяти звідти
+  // функцію — природна помилка: правила сервера пішли б у кожен браузер
+  const MODULE = "metadata/documents/GoodsIssue/GoodsIssue.module.ts"
+  const ROUTE = `import { createFileRoute } from "@tanstack/react-router"
+export const Route = createFileRoute("/modules-leak")({
+  component: () => <p>{typeof leaked}</p>,
+})
+`
+  it.concurrent.each([
+    [
+      "the generated map in a route",
+      "src/routes/modules-leak.tsx",
+      `import { objectModules as leaked } from "../../generated/object-modules.server"\n${ROUTE}`,
+      "generated/object-modules.server",
+    ],
+    [
+      "a module in a route",
+      "src/routes/modules-leak.tsx",
+      `import leaked from "#${MODULE}"\n${ROUTE}`,
+      MODULE,
+    ],
+    [
+      "a module in form code",
+      "metadata/documents/GoodsIssue/GoodsIssue.form.ts",
+      `import leaked from "./GoodsIssue.module.ts"\nconsole.log(leaked)\n`,
+      "GoodsIssue.module",
+    ],
+    [
+      "the generated map in form code",
+      "metadata/documents/GoodsIssue/GoodsIssue.form.ts",
+      `import { objectModules as leaked } from "../../../generated/object-modules.server"\nconsole.log(leaked)\n`,
+      "generated/object-modules.server",
+    ],
+  ])("refuses %s", async (label, file, code, named) => {
+    const dir = await copyTemplate(label.replaceAll(" ", "-"))
+    await appendFile(join(dir, file), code)
+    const failure = await viteBuild(dir, SENTINELS).then(
+      () => "the build passed",
+      (error: unknown) => String(error)
+    )
+    expect(failure).toContain("Import denied in client environment")
+    expect(failure).toContain(named)
   })
 
   it("the check finds a leak (negative control)", async () => {

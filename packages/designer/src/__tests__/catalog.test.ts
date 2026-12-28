@@ -427,6 +427,7 @@ describe("tool catalog", TOOL_PIPELINE, () => {
       "entities.d.ts",
       "interface-names.d.ts",
       "object-forms.ts",
+      "object-modules.server.ts",
       "runtime-catalog.json",
       "client-catalog.json",
     ])

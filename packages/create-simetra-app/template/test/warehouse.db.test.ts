@@ -13,7 +13,7 @@ import catalogJson from "../generated/runtime-catalog.json" with { type: "json" 
 import { authSchemaOptions } from "../scripts/auth-options.mjs"
 import { runSimetra } from "../scripts/run-process.mjs"
 import config from "../simetra.config"
-import { objectModules } from "../src/server/object-modules"
+import { objectModules } from "../generated/object-modules.server"
 import { asAdmin, openRunDatabase } from "./run-database"
 
 // DB-рівень: залишок рахує тригер підсумків, а відмова модуля має відкотити

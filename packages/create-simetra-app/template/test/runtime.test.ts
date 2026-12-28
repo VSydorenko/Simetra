@@ -104,7 +104,7 @@ describe("runtime binding", () => {
   // Без модулів проведення не судить залишок: видаткова мовчки йде в мінус
   it("gives the runtime the object modules of the application", async () => {
     const { getDataHandler } = await load()
-    const { objectModules } = await import("../src/server/object-modules")
+    const { objectModules } = await import("../generated/object-modules.server")
     await getDataHandler()
     expect(created.options[0]?.objectModules).toBe(objectModules)
   })

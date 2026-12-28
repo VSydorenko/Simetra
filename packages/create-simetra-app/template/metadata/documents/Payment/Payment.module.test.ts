@@ -1,6 +1,6 @@
 import type { FillCause } from "simetra/model"
 import { describe, expect, it, vi } from "vitest"
-import { payment } from "./Payment.module.ts"
+import payment from "./Payment.module.ts"
 
 const ISSUE = { kind: "Document", name: "GoodsIssue" } as const
 const NEW: FillCause = { type: "new" }

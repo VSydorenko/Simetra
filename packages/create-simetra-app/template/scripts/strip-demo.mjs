@@ -1,7 +1,6 @@
 // Прибирає демо-об'єкти `Client`, `Contract`, `Country`, `ClientFile` і `ClientStatus` і приклад «Склад» із копії шаблону: метадані,
 // маршрути, seed і розділ `seed` у `package.json`. Код хоста демо не знає —
-// його читають лише `src/demo-config.ts` і `src/server/object-modules.ts`, які
-// скрипт замінює порожньою формою.
+// його читає лише `src/demo-config.ts`, який скрипт замінює порожньою формою.
 // Потім перегенеровує каталоги й дерево маршрутів, тож копія з власними
 // метаданими проходить `generate`, `typecheck` і `build`.
 //
@@ -76,16 +75,6 @@ export const FRAME: FrameOptions<InterfaceCodeNames> = {
 export const REPORT_ITEMS: ReportItems = {}
 `
 
-export const EMPTY_OBJECT_MODULES = `import type { ObjectModule } from "simetra/model"
-
-/**
- * Object modules of the application by the key "<Kind>.<Name>". Write a module
- * next to the metadata of its object (<Name>.module.ts) with defineObjectModule
- * and the entity types of generated/entities.d.ts, then add it here.
- */
-export const objectModules: Readonly<Record<string, ObjectModule<object>>> = {}
-`
-
 // Реєстр Start дописує сам плагін Vite, а не генератор маршрутів: хвіст
 // файла береться зі старого дерева
 const START_TAIL = "\nimport type { getRouter }"
@@ -127,10 +116,6 @@ export async function stripDemo(root) {
   for (const path of DEMO_PATHS)
     rmSync(join(root, path), { recursive: true, force: true })
   writeFileSync(join(root, "src/demo-config.ts"), EMPTY_DEMO_CONFIG)
-  writeFileSync(
-    join(root, "src/server/object-modules.ts"),
-    EMPTY_OBJECT_MODULES
-  )
   const manifestPath = join(root, "package.json")
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
   delete manifest.scripts?.seed

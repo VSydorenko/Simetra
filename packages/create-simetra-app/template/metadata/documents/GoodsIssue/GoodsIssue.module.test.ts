@@ -1,6 +1,6 @@
 import type { HookContext } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { goodsIssue } from "./GoodsIssue.module.ts"
+import goodsIssue from "./GoodsIssue.module.ts"
 
 type Line = Record<string, unknown>
 

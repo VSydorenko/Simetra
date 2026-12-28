@@ -99,7 +99,7 @@ async function refuseIncomplete(
     })
 }
 
-export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
+export default defineObjectModule<Documents.GoodsIssue>({
   // Товар вибрано — ціна на дату документа й суми за нею разом
   async filling({ ctx, cause, draft }) {
     if (cause.type === "new") return {}
