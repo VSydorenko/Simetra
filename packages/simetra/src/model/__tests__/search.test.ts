@@ -64,6 +64,8 @@ describe("search schema", () => {
   })
 })
 
+const storage = { maxBytes: 10, mediaTypes: ["image/png"] }
+
 describe("mainAttribute", () => {
   const of = (input: Record<string, unknown> = {}) =>
     KIND_REGISTRY.Catalog.mainAttribute?.(catalog(input))
@@ -73,6 +75,13 @@ describe("mainAttribute", () => {
     expect(of({ mainPresentation: "Code" })).toBe("code")
     expect(of({ descriptionLength: 0 })).toBeUndefined()
     expect(of({ mainPresentation: "Code", numbering: false })).toBeUndefined()
+  })
+
+  it("catalog of files: the file name, whatever its description; the code wins", () => {
+    expect(of({ storage })).toBe("fileName")
+    expect(of({ storage, mainPresentation: "Description" })).toBe("fileName")
+    expect(of({ storage, descriptionLength: 0 })).toBe("fileName")
+    expect(of({ storage, mainPresentation: "Code" })).toBe("code")
   })
 
   it("document: the number; other kinds: none", () => {
@@ -107,6 +116,21 @@ describe("effectiveSearch", () => {
         catalog({ mainPresentation: "Code", numbering: false })
       )
     ).toBeUndefined()
+  })
+
+  it.each<[string, Record<string, unknown>, string[]]>([
+    ["all three", {}, ["fileName", "code", "description"]],
+    ["no code", { numbering: false }, ["fileName", "description"]],
+    ["no description", { descriptionLength: 0 }, ["fileName", "code"]],
+    [
+      "the code as the main one",
+      { mainPresentation: "Code" },
+      ["code", "description"],
+    ],
+  ])("a catalog of files is searched by: %s", (_, input, fields) => {
+    expect(
+      effectiveSearch("Catalog", catalog({ storage, ...input }))?.fields
+    ).toEqual(fields)
   })
 
   it("document defaults to the number", () => {

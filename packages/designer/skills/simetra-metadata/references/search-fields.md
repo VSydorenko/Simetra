@@ -14,6 +14,11 @@ rule, so there is nothing else to configure.
   (`description`, or `code` with `mainPresentation: "Code"`; none when its
   length is 0) and its `code`, a Document's `number`, a `CustomTable` none. An
   object with no fields has no search. A lazy attribute is not searched.
+- A Catalog with `storage` is presented by `fileName` instead of `description`,
+  also when the row has a description (`mainPresentation: "Description"` has no
+  effect there; `"Code"` does). Its default fields are `fileName`, `code` and
+  `description`, and its list is ordered by the file name. A command gives a
+  file name of at most 1024 bytes (`maxBytes`, measured as JSON).
 - `mode`: `startsWith` or `contains`; `contains` when omitted.
 - A `String` or `Text` field read by its start — the presentation field, or every
   field with `mode: "startsWith"` — gets a stored derived column and an index
