@@ -20,6 +20,7 @@ import { tableRow, type OwnCell } from "../list/table-row"
 import { useTextOptions, useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
+import { Mark } from "../primitives/mark"
 import { useRecordTitles, type RecordTitle } from "../record-title"
 import {
   recorderOf,
@@ -87,6 +88,8 @@ export interface RegisterTableProps extends Pick<
   /** `undefined` — the choice of the person is still being read. */
   columns: readonly FieldColumn[] | undefined
   empty: ReactNode
+  /** The records to mark as in force; without it the rows have no place for it. */
+  isInForce?: ((this: void, row: Row) => boolean) | undefined
 }
 
 /**
@@ -95,7 +98,7 @@ export interface RegisterTableProps extends Pick<
  * record opens nothing.
  */
 export function RegisterTable(props: RegisterTableProps): ReactElement {
-  const { register, view, columns } = props
+  const { register, view, columns, isInForce } = props
   const catalog = useCatalogIndex()
   const options = useTextOptions()
   const timezone = useTimeZone()
@@ -223,7 +226,7 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
     labelledBy: props.labelledBy,
     columns,
     lead: shape.lead,
-    hasEnd: false,
+    hasEnd: isInForce !== undefined,
     hasLines: shape.value !== undefined,
     titleOf: props.titleOf,
     order: props.order,
@@ -252,6 +255,23 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
         lines: registerLines(row.values, shown, shape, cell),
         catalog,
         cell,
+        end:
+          isInForce &&
+          createElement(
+            "span",
+            {
+              role: "gridcell",
+              className: "simetra-list__state",
+              "data-line": 2,
+            },
+            isInForce(row)
+              ? createElement(
+                  Mark,
+                  { tone: "success" },
+                  message("register.acts")
+                )
+              : null
+          ),
         onOpen:
           document &&
           ((_, page) =>
