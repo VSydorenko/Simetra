@@ -105,6 +105,17 @@ export {
   type RefusalPlace,
   type RefusalTarget,
 } from "./refusal-places"
+export {
+  createRecordForm,
+  type RecordAction,
+  type RecordBlock,
+  type RecordFormController,
+  type RecordFormPorts,
+  type RecordFormState,
+  type RecordRights,
+  type RecordTarget,
+  type RecordView,
+} from "./record-form"
 export type {
   CardDraftState,
   CardWriteError,
