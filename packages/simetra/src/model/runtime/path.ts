@@ -1,5 +1,9 @@
 import type { ErrorPathKind } from "./errors"
-import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
+import type {
+  CatalogEntry,
+  CatalogEntryAttribute,
+  CatalogEntryRegister,
+} from "./catalog"
 import type { CatalogIndex } from "./mapping"
 
 /**
@@ -18,7 +22,11 @@ import type { CatalogIndex } from "./mapping"
  * - `expectedValues` — `expectedValues.<реквізит шапки>[.<i>]` ↔
  *   `expectedValues.<колонка>[.<i>]`; голову знімає вид, не рядок;
  * - `creatorMember` — `creatorMember.<реквізит | keyName>` записом довідника
- *   членства; голову знімає вид.
+ *   членства; голову знімає вид;
+ * - `record` — місце в операції `write` регістра: `filter.<реквізит>[.<j>]`,
+ *   `records.<i>[.<реквізит>[.<j>]]`, `expected.<i>[.<реквізит>[.<j>]]` ↔ ті самі
+ *   з колонкою. Єдиний вид, який шукає запис серед регістрів: решта шляхів
+ *   регістра (читання й звіт) відносна джерела й лишається логічною.
  *
  * Імена ТЧ і реквізитів — один простір імен об'єкта (`identity.name-duplicate`),
  * тож збіги всередині `attribute` однозначні. Пошук — лише перебором масивів
@@ -58,6 +66,32 @@ function mapField(
     : fields.find((f) => f.column === segment)?.name
 }
 
+/** Колонки запису чи руху: ними називає реквізити відмова над регістром. */
+const registerFields = (register: CatalogEntryRegister): Field[] =>
+  attributeFields((register.records ?? register.movements)?.columns ?? [])
+
+function mapRecordPath(
+  register: CatalogEntryRegister,
+  path: string,
+  direction: Direction
+): string {
+  const [head = "", ...tail] = path.split(".")
+  // Набір, а не запис, реквізиту не називає: ім'я — одразу після `filter` чи
+  // після індексу запису.
+  const at =
+    head === "filter"
+      ? 0
+      : (head === "records" || head === "expected") &&
+          tail[0] !== undefined &&
+          INDEX.test(tail[0])
+        ? 1
+        : undefined
+  const name = at === undefined ? undefined : tail[at]
+  if (at === undefined || name === undefined) return path
+  tail[at] = mapField(registerFields(register), name, direction) ?? name
+  return [head, ...tail].join(".")
+}
+
 function mapPath(
   index: CatalogIndex,
   objectId: string,
@@ -65,6 +99,12 @@ function mapPath(
   path: string,
   direction: Direction
 ): string {
+  if (kind === "record") {
+    const register = index.registerById.get(objectId)
+    return register === undefined
+      ? path
+      : mapRecordPath(register, path, direction)
+  }
   const entry = index.byId.get(objectId)
   if (entry === undefined || kind === "structural") return path
   const [head = "", ...rest] = path.split(".")
@@ -120,7 +160,8 @@ function mapPath(
  * `kind`: `attribute` sections become section ids, attributes, the key and
  * the version become physical columns; `creatorMember.<name>` maps through the
  * membership catalog; `expectedValues.<name>` maps the attribute to its
- * column; `structural` passes unchanged. Unknown names pass unchanged, so a
+ * column; `record` maps the attribute by the entry of the register `objectId`;
+ * `structural` passes unchanged. Unknown names pass unchanged, so a
  * path is never lost.
  */
 export function pathToWire(
@@ -140,4 +181,40 @@ export function pathFromWire(
   path: string
 ): string {
   return mapPath(index, objectId, kind, path, "fromWire")
+}
+
+const mapAttribute = (
+  index: CatalogIndex,
+  objectId: string,
+  attribute: string,
+  direction: Direction
+): string => {
+  const register = index.registerById.get(objectId)
+  return register === undefined
+    ? mapPath(index, objectId, "attribute", attribute, direction)
+    : (mapField(registerFields(register), attribute, direction) ?? attribute)
+}
+
+/**
+ * Maps one of the constraint `attributes` of an error of the object or
+ * register `objectId` to its column, as {@link pathToWire} maps an
+ * `attribute` path. An unknown name passes unchanged.
+ */
+// Окремо від шляху: `path` виду `attribute` над регістром — шлях читання, він
+// лишається логічним, а `attributes` — реквізити самого регістра.
+export function errorAttributeToWire(
+  index: CatalogIndex,
+  objectId: string,
+  attribute: string
+): string {
+  return mapAttribute(index, objectId, attribute, "toWire")
+}
+
+/** The inverse of {@link errorAttributeToWire}. */
+export function errorAttributeFromWire(
+  index: CatalogIndex,
+  objectId: string,
+  attribute: string
+): string {
+  return mapAttribute(index, objectId, attribute, "fromWire")
 }

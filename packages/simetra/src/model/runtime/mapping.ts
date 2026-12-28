@@ -27,7 +27,12 @@ import type {
 } from "./interface-catalog"
 import type { Shortage } from "./module"
 import type { Operation } from "./operation"
-import { pathFromWire, pathToWire } from "./path"
+import {
+  errorAttributeFromWire,
+  errorAttributeToWire,
+  pathFromWire,
+  pathToWire,
+} from "./path"
 import type {
   Filter,
   FilterCondition,
@@ -106,8 +111,9 @@ interface CatalogReport {
 
 /**
  * Catalog entries by UUID and by `{ kind, name }`; registers (the `registers`
- * section) are indexed apart: a register is read, never written, so no
- * object path takes one by mistake. `targetById` and `targetByName` cover
+ * section) are indexed apart: only a read and the `write` operation look a
+ * target up there, so no object path takes one by mistake. `targetById` and
+ * `targetByName` cover
  * both sections.
  */
 export interface CatalogIndex {
@@ -421,19 +427,65 @@ const memberLevel = (membership: CatalogEntry): Level => ({
 })
 
 /**
+ * `filter`, `records` і `expected` операції `write` в обидва боки: напрям дає
+ * `map`. Чи реквізит належить ключу, судить T3 — тут лише імена й кодування.
+ * Без записів (регістр накопичення) цілі в операції немає.
+ */
+function registerWriteMap(
+  register: CatalogEntryRegister | undefined,
+  unknown: string,
+  op: { filter: unknown; records: unknown; expected?: unknown },
+  map: typeof levelToWire
+): Row {
+  if (register?.records === undefined) return refuseUnknown({ object: unknown })
+  const { columns } = register.records
+  const level = (record: unknown, path: string, containerKind: ErrorPathKind) =>
+    map(
+      {
+        plain: [],
+        attributes: columns,
+        prefix: `${path}.`,
+        pathKind: "record",
+        where: { object: register.id },
+      },
+      record,
+      path,
+      containerKind
+    )
+  const set = (field: "records" | "expected") => {
+    const records = op[field]
+    if (!Array.isArray(records)) return refuseInvalid(field, "structural")
+    return records.map((record: unknown, i) =>
+      level(record, `${field}.${i}`, "record")
+    )
+  }
+  return {
+    filter: level(op.filter, "filter", "structural"),
+    records: set("records"),
+    ...(op.expected === undefined ? {} : { expected: set("expected") }),
+  }
+}
+
+/**
  * Maps a logical operation to its wire form (T4): the object becomes its
  * UUID, names become physical columns and section ids, values go through
  * `encodeItemValue` (a pair becomes two columns, an enumeration its label); a
  * day without a time passes in `values` as it is ({@link encodeWrittenValue}).
  * A name outside the catalog is `unknown`; a value the codec
  * refuses is `invalid` with the logical path. A field absent from the input
- * stays absent.
+ * stays absent. `write` looks its target up only among the registers, every
+ * other action only among the objects.
  */
 export function operationToWire(
   index: CatalogIndex,
   op: Operation
 ): Mapped<WireOperation> {
   return mapped(() => {
+    if (op.action === "write") {
+      const register = index.registerByRef.get(refKey(op.object))
+      const set = registerWriteMap(register, refKey(op.object), op, levelToWire)
+      return { ...op, object: register?.id, ...set } as WireOperation
+    }
     const entry =
       index.byRef.get(refKey(op.object)) ??
       refuseUnknown({ object: refKey(op.object) })
@@ -615,13 +667,24 @@ function sectionsFromWire(entry: CatalogEntry, sections: unknown): Row {
  * section id or physical column is `unknown`, never ignored. Enumeration
  * labels and pairs are translated strictly: an unknown label is `invalid`
  * with the logical path. Other values pass as they are, for `runtime.run`
- * to validate. A field absent from the input stays absent. Never throws.
+ * to validate. A field absent from the input stays absent. `write` looks its
+ * target up only among the registers, every other action only among the
+ * objects. Never throws.
  */
 export function operationFromWire(
   index: CatalogIndex,
   wire: WireOperation
 ): Mapped<Operation> {
   return mapped(() => {
+    if (wire.action === "write") {
+      const register = index.registerById.get(wire.object)
+      const set = registerWriteMap(register, wire.object, wire, levelFromWire)
+      return {
+        ...wire,
+        object: register && { kind: register.kind, name: register.name },
+        ...set,
+      } as Operation
+    }
     const entry =
       index.byId.get(wire.object) ?? refuseUnknown({ object: wire.object })
     const out: Row = {
@@ -677,18 +740,18 @@ export function operationFromWire(
 // ------------------------------------------------------- errors, changes
 
 /**
- * An error in wire form as the mappers see it: the read form plus the `fate`
- * and the
- * `message` of a write, which they keep untouched (`wireCommandErrorSchema`
- * refuses both).
+ * An error in wire form as the mappers see it: the read form plus the `fate`,
+ * the `message` and the `operationIndex` of a write, which they keep untouched
+ * (`wireCommandErrorSchema` refuses them).
  */
 export type WireMappedError = WireCommandError &
-  Partial<Pick<WireWriteError, "fate" | "message">>
+  Partial<Pick<WireWriteError, "fate" | "message" | "operationIndex">>
 
 /**
  * Maps a command error to its wire form: `object` becomes its UUID, `path`
  * maps through that object's entry by its `pathKind`, `attributes` map as
- * `attribute` paths (constraint attributes of the object, never prefixed).
+ * `attribute` paths (constraint attributes of the object, never prefixed), of a
+ * register by its columns.
  * Without a known `object`, `path` and `attributes` stay unchanged (the
  * server sets `object` on every error with either).
  */
@@ -701,12 +764,14 @@ export function errorToWire(
   // старту не має рантайму й дротом не йде.
   delete rest.section
   delete rest.id
-  // Регістр — не об'єкт каталогу: його шлях відносно джерела, а імена
-  // колонок джерел збігаються лише частково, тож шлях лишається логічним.
+  // Шлях читання регістра відносний джерела, а імена колонок джерел збігаються
+  // лише частково, тож він лишається логічним; мапиться лише шлях `record`.
   const entry =
     object === undefined ? undefined : index.targetByName.get(refKey(object))
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathToWire(index, entry.id, kind, p)
+  const constrained = (a: string) =>
+    entry === undefined ? a : errorAttributeToWire(index, entry.id, a)
   // Шлях звіту — у запиті, а не в колонках: на дроті він той самий.
   const id =
     entry?.id ??
@@ -720,7 +785,7 @@ export function errorToWire(
     ...(path === undefined ? {} : { path: map(pathKind, path), pathKind }),
     ...(attributes === undefined
       ? {}
-      : { attributes: attributes.map((a) => map("attribute", a)) }),
+      : { attributes: attributes.map(constrained) }),
     ...(shortage === undefined
       ? {}
       : { shortage: shortageToWire(index, shortage) }),
@@ -741,6 +806,8 @@ export function errorFromWire(
   const entry = object === undefined ? undefined : index.targetById.get(object)
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathFromWire(index, entry.id, kind, p)
+  const constrained = (a: string) =>
+    entry === undefined ? a : errorAttributeFromWire(index, entry.id, a)
   const logical =
     shortage === undefined ? undefined : shortageFromWire(index, shortage)
   const ref =
@@ -755,7 +822,7 @@ export function errorFromWire(
     ...(ref === undefined ? {} : { object: ref }),
     ...(attributes === undefined
       ? {}
-      : { attributes: attributes.map((a) => map("attribute", a)) }),
+      : { attributes: attributes.map(constrained) }),
   }
   // Схема передачі гарантує пару `path` + `pathKind`; половина пари
   // відкидається, а не пропускається далі без виду.

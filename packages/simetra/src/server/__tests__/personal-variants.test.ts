@@ -27,7 +27,7 @@ import {
   AgentWriteRefused,
 } from "../agent"
 import { mapDatabaseError } from "../errors"
-import { encodeItem } from "../values"
+import { encodeItem, type RowOperation } from "../values"
 import { ID } from "./fixtures"
 
 /**
@@ -72,7 +72,7 @@ const body = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
-const operation = (action: "create" | "update"): Operation => ({
+const operation = (action: "create" | "update"): RowOperation => ({
   action,
   object: REF,
   id: ID,
@@ -228,15 +228,30 @@ describe("the agent does not see an object closed to act", () => {
       action: "issueInvitation",
       object: REF,
       id: ID,
-    } as unknown as Operation
+    } as unknown as RowOperation
     await expect(agent().execute(session, [issue])).rejects.toThrow(
       AgentWriteRefused
     )
   })
 
+  // `write` шукає ціль серед регістрів: рантайм відмовляє на закритий об'єкт так
+  // само, як на невідомий, а власна відмова тут іншої форми видала б його.
+  it("leaves a write of a register to the runtime", async () => {
+    calls.length = 0
+    const write: Operation = {
+      action: "write",
+      object: REF,
+      mode: "keepExisting",
+      filter: {},
+      records: [{}],
+    }
+    await agent().execute(session, [write])
+    expect(calls).toHaveLength(1)
+  })
+
   it("refuses a batch with it in any place before the runtime", async () => {
     calls.length = 0
-    const first: Operation = { action: "create", object: ref(), id: ID }
+    const first: RowOperation = { action: "create", object: ref(), id: ID }
     expect(
       await failureOf(agent().execute(session, [first, operation("create")]))
     ).toStrictEqual({

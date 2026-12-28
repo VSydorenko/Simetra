@@ -36,6 +36,7 @@ import {
   type PreparedOperation,
 } from "../phase"
 import type { TransactionHandle } from "../db-transaction"
+import type { RowOperation } from "../values"
 
 /**
  * Версія в пакеті й фази документа (`docs/architecture/posting.md` «Операції й
@@ -153,7 +154,7 @@ const act = (action: "post" | "unpost" | "markDeletion", version?: number) =>
     id: ID,
     ...(action === "markDeletion" ? { mark: true } : {}),
     ...(version === undefined ? {} : { expectedVersion: version }),
-  }) as Operation
+  }) as RowOperation
 
 const run = async (
   w: ReturnType<typeof world>,

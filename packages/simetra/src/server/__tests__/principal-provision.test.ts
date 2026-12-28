@@ -312,7 +312,7 @@ describe("the provision phase", () => {
     )
   })
 
-  it("ctx.run keeps a row type for every operation but provisionPrincipal", () => {
+  it("ctx.run keeps a row type for every operation but provisionPrincipal and write", () => {
     const typed = (ctx: HookContext) => {
       expectTypeOf(ctx.run(create)).resolves.toEqualTypeOf<
         Record<string, unknown>
@@ -321,6 +321,15 @@ describe("the provision phase", () => {
         string,
         unknown
       > | null>()
+      expectTypeOf(
+        ctx.run({
+          action: "write",
+          object: { kind: "InformationRegister", name: "Rates" },
+          mode: "keepExisting",
+          filter: {},
+          records: [{}],
+        })
+      ).resolves.toEqualTypeOf<null>()
     }
     expect(typed).toBeTypeOf("function")
   })

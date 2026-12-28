@@ -52,7 +52,12 @@ import {
   doc,
   otherDoc,
   registerCatalog,
+  PRICES_ID,
+  TAGS_ID,
+  prices,
   stock,
+  tags,
+  writeCatalog,
 } from "./register-fixtures"
 
 // Справжня звірка; кейс «`unknown` після звірки» підміняє один виклик.
@@ -2260,5 +2265,206 @@ describe("createDataHandler: requestId and the data.request event", () => {
     expect(names.indexOf("data.request")).toBeLessThan(
       names.indexOf("runtime.call")
     )
+  })
+})
+
+describe("write of a register through the handler", () => {
+  const SCOPE = { org_id: COMPANY, period_at: "2026-03-05T10:00:00Z" }
+  const wireWrite = (rest: object = {}) => ({
+    action: "write",
+    object: PRICES_ID,
+    mode: "merge",
+    filter: SCOPE,
+    records: [{ channel_code: "web", price_value: "1.50" }],
+    expected: [],
+    ...rest,
+  })
+  // Зміна ключа: `replace` старого й запис нового.
+  const rekey = [wireWrite({ mode: "replace", records: [] }), wireWrite()]
+  const failing = (n: number, fields: object): Override =>
+    (() => {
+      let seen = 0
+      return (text: string) =>
+        !text.includes("prices_write")
+          ? undefined
+          : seen++ === n
+            ? { error: Object.assign(new Error("db"), fields) }
+            : { rows: [{ r: "" }] }
+    })()
+  const WRITE_KERNELS = {
+    [PRICES_ID]: prices.kernelHash,
+    [TAGS_ID]: tags.kernelHash,
+  }
+  const send = async (override: Override, input: object[] | object) => {
+    const { runtime } = await setup(override, { catalog: writeCatalog })
+    return createDataHandler(runtime, {
+      diagnostics: handlerRecorder().diagnostics,
+    })(
+      session,
+      Array.isArray(input)
+        ? batchOf(input as object[], WRITE_KERNELS)
+        : runOf(input, WRITE_KERNELS),
+      HTTP
+    )
+  }
+  const refused = async (fields: object) => {
+    const response = await send(failing(1, fields), rekey)
+    if (response.ok) throw new Error("expected a failure")
+    return response.error
+  }
+
+  it("answers null rows and no changes", async () => {
+    const response = await send(failing(-1, {}), rekey)
+    const empty = { row: null, previousVersion: null, writtenVersion: null }
+    expect(response).toMatchObject({
+      ok: true,
+      value: { operations: [empty, empty], changes: [] },
+    })
+  })
+
+  it("a conflict of the second operation names it and the register", async () => {
+    expect(
+      await refused({
+        code: "P0001",
+        message: "command.conflict",
+        detail: "fields",
+      })
+    ).toStrictEqual({
+      code: "command.conflict",
+      reason: "fields",
+      object: PRICES_ID,
+      operation: "write",
+      operationIndex: 1,
+      fate: "not_applied",
+    })
+  })
+
+  // Форма читає номер завжди, а не лише коли операцій кілька.
+  it("a conflict of a single operation has the index 0", async () => {
+    const response = await send(
+      failing(0, {
+        code: "P0001",
+        message: "command.conflict",
+        detail: "fields",
+      }),
+      wireWrite()
+    )
+    expect(response).toMatchObject({
+      ok: false,
+      error: {
+        code: "command.conflict",
+        object: PRICES_ID,
+        operationIndex: 0,
+      },
+    })
+  })
+
+  // Ці відмови стаються до рантайму: номер операції ставить сам обробник.
+  const many = Array.from({ length: TABULAR_LINES_MAX + 1 }, () => ({}))
+  it.each<[string, object, object]>([
+    [
+      "no expected",
+      { expected: undefined },
+      { reason: "expected-required", path: "expected" },
+    ],
+    ["an unknown mode", { mode: "upsert" }, { path: "mode" }],
+    // `undefined` — поля у відмові немає: винна сама операція.
+    [
+      "a key the operation does not have",
+      { expectedVersion: 1 },
+      { path: undefined, pathKind: undefined },
+    ],
+    [
+      "too many records",
+      { records: many },
+      { reason: "tabular-too-large", path: "records" },
+    ],
+    [
+      "too many expected",
+      { expected: many },
+      { reason: "tabular-too-large", path: "expected" },
+    ],
+    [
+      "an unknown label of a pair",
+      { records: [{ source_type: "nobody", source_id: OTHER }] },
+      { path: "records.0.source_id", pathKind: "record" },
+    ],
+  ])("%s: names the operation, alone and in a batch", async (_, bad, error) => {
+    const errorOf = async (input: object) => {
+      const response = await send(failing(-1, {}), input)
+      if (response.ok) throw new Error("expected a failure")
+      return response.error
+    }
+    const told = {
+      code: "command.invalid",
+      pathKind: "structural",
+      object: PRICES_ID,
+      fate: "not_applied",
+      ...error,
+    }
+    expect(await errorOf(wireWrite(bad))).toEqual({
+      ...told,
+      operationIndex: 0,
+    })
+    expect(await errorOf([rekey[0]!, wireWrite(bad)])).toEqual({
+      ...told,
+      operationIndex: 1,
+    })
+  })
+
+  it("takes an empty record when the key is whole in filter", async () => {
+    const response = await send(
+      (text) =>
+        text.includes("tags_write") ? { rows: [{ r: "" }] } : undefined,
+      {
+        action: "write",
+        object: TAGS_ID,
+        mode: "merge",
+        filter: { org_id: COMPANY, channel_code: "web" },
+        records: [{}],
+        expected: [{}],
+      }
+    )
+    expect(response).toMatchObject({ ok: true })
+  })
+
+  it.each([
+    ["records.0.source_type", "records.0.source_id"],
+    ["records.0.period_at", "filter.period_at"],
+  ])("DETAIL %s goes as the path %s in columns", async (detail, path) => {
+    expect(
+      await refused({ code: "22023", message: "command.invalid", detail })
+    ).toStrictEqual({
+      code: "command.invalid",
+      path,
+      pathKind: "record",
+      object: PRICES_ID,
+      operation: "write",
+      operationIndex: 1,
+      fate: "not_applied",
+    })
+  })
+
+  it.each([
+    [
+      { code: "23502", table: "prices", column: "price_value" },
+      {
+        code: "command.constraint",
+        kind: "notNull",
+        attributes: ["price_value"],
+      },
+    ],
+    [
+      { code: "23503", table: "prices", constraint: "prices_source_fkey" },
+      { code: "command.invalid", attributes: ["source_id"] },
+    ],
+  ])("constraint %j goes in columns, without a path", async (raw, error) => {
+    expect(await refused(raw)).toStrictEqual({
+      ...error,
+      object: PRICES_ID,
+      operation: "write",
+      operationIndex: 1,
+      fate: "not_applied",
+    })
   })
 })

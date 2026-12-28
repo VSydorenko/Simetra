@@ -90,7 +90,7 @@ const attributeShape = {
   }),
   maxBytes: z.int().positive().optional().meta({
     description:
-      "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
+      "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on an attribute of a register that posting writes.",
   }),
   choice: z
     .record(elementNameSchema, elementNameSchema)
@@ -364,10 +364,32 @@ export type DocumentAttribute = z.infer<typeof documentAttributeSchema>
 export type CatalogAttribute = z.infer<typeof catalogAttributeSchema>
 
 /**
- * Реквізити регістра не задають `load`, `maxBytes` і `choice`, бо ті нічого б
- * не робили, а споживач чекав би ефекту: рядок регістра завжди читається
- * повністю, рядків регістра не несе жоден вхід команди, а картки, де значення
- * вибирають, у регістра немає.
+ * `maxBytes` обмежує вхід команди, а рядки регістра накопичення й підлеглого
+ * регістра відомостей пише лише проведення: поле нічого б не робило, а
+ * споживач чекав би ефекту.
+ */
+export function refuseMaxBytes(
+  attributes: readonly { maxBytes?: number | undefined }[],
+  ctx: z.RefinementCtx,
+  path: readonly string[] = []
+): void {
+  attributes.forEach((attribute, index) => {
+    if (attribute.maxBytes === undefined) return
+    ctx.addIssue({
+      code: "custom",
+      message:
+        "An attribute of a register that posting writes cannot set maxBytes: no command input carries its value",
+      path: [...path, index, "maxBytes"],
+      params: { rule: "attribute.max-bytes-not-allowed" satisfies SchemaRule },
+    })
+  })
+}
+
+/**
+ * Реквізити регістра не задають `load` і `choice`, бо ті нічого б не робили, а
+ * споживач чекав би ефекту: рядок регістра завжди читається повністю, а картки,
+ * де значення вибирають, у регістра немає. Чи дозволено `maxBytes`, залежить від
+ * того, хто пише регістр ({@link refuseMaxBytes}).
  */
 export const registerAttributesSchema = z
   .array(attributeSchema)
@@ -381,17 +403,6 @@ export const registerAttributesSchema = z
             "A register attribute cannot set load: a register row is always read whole",
           path: [index, "load"],
           params: { rule: "attribute.load-not-allowed" satisfies SchemaRule },
-        })
-      }
-      if (attribute.maxBytes !== undefined) {
-        ctx.addIssue({
-          code: "custom",
-          message:
-            "A register attribute cannot set maxBytes: no command input carries register rows",
-          path: [index, "maxBytes"],
-          params: {
-            rule: "attribute.max-bytes-not-allowed" satisfies SchemaRule,
-          },
         })
       }
       if (attribute.choice !== undefined) {
