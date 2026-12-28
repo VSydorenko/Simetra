@@ -198,4 +198,34 @@ describe("the write operation of a register in the catalog", () => {
     expect(after.readHash).not.toBe(before.readHash)
     expect(after.kernelHash === before.kernelHash).toBe(same)
   })
+
+  // Форма запису каже межу біля поля до сервера; хеші — про форму читання й
+  // операцію, тож відкрита вкладка межі не помічає.
+  it("carries the bounds of a field a person enters", async () => {
+    const files = domain()
+    const price = JSON.parse(files.get(SUBJECT_PRICE_FILE)!) as {
+      resources: Record<string, unknown>[]
+    }
+    price.resources[0]!.nonNegative = true
+    files.set(SUBJECT_PRICE_FILE, JSON.stringify(price))
+    const bounded = await compiled(files)
+    const runtime = buildRuntimeCatalog(bounded)
+    const before = registerOf("SubjectPrice")
+    const after = registerOf("SubjectPrice", runtime)
+    expect(
+      after.records!.columns.flatMap((c) =>
+        c.nonNegative === true ? [c.name] : []
+      )
+    ).toEqual(["price"])
+    const client = buildClientCatalog(runtime, bounded).registers!.find(
+      (r) => r.name === "SubjectPrice"
+    )!
+    expect(
+      client.records!.columns.find((c) => c.name === "price")
+    ).toMatchObject({ nonNegative: true })
+    expect([after.readHash, after.kernelHash]).toEqual([
+      before.readHash,
+      before.kernelHash,
+    ])
+  })
 })

@@ -38,7 +38,7 @@ import { useNavigation, type NewCardSource } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
-import { useNewRecordScope } from "../selected-scope"
+import { useNewRecordScope, type NewRecordScope } from "../selected-scope"
 import { BackToList } from "./back-to-list"
 import { scopeFrom, SourceLine } from "./based-on"
 import { RecordScreen, cardQuery } from "./card-host"
@@ -252,7 +252,7 @@ function NoForm(props: {
   reason?: CardReaders["reason"]
   denied?: boolean
   /** The object the user has to choose a row of first. */
-  missing?: CatalogEntry | undefined
+  missing?: NewRecordScope["missing"]
 }): ReactElement {
   const { object, entry, status, reason, denied, missing } = props
   const { message, title } = useTexts()

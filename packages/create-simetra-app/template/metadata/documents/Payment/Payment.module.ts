@@ -1,7 +1,7 @@
 import { defineObjectModule } from "simetra/model"
 import type { Documents } from "../../../generated/entities"
 
-export const payment = defineObjectModule<Documents.Payment>({
+export default defineObjectModule<Documents.Payment>({
   // Оплата накладної: клієнт, договір і вся її сума. Дати не бере: оплата має
   // свою. Без джерела заповнювати нема чого
   async filling({ ctx, cause, source }) {

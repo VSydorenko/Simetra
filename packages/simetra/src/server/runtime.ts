@@ -144,9 +144,11 @@ export interface CommandRuntimeOptions {
   /** The runtime catalog object (`runtime-catalog.json`); validated here. */
   catalog: unknown
   /**
-   * Object modules keyed `"<kind>.<name>"`, e.g. `"Catalog.Client"`. The start
-   * refuses when an object declares the event `filling` and its module has no
-   * such function, and the other way round. `"none"` is for a host that has no
+   * Object modules keyed `"<kind>.<name>"`, e.g. `"Catalog.Client"`: pass
+   * `objectModules` of the generated `object-modules.server.ts`. The start
+   * refuses when an object has a module file and no module is given for it, and
+   * when an object declares the event `filling` and its module has no such
+   * function, or the other way round. `"none"` is for a host that has no
    * application code on purpose (a developer tool): it starts, reads and writes
    * without hooks.
    */
@@ -679,7 +681,9 @@ function checkedKind(session: SessionClaims): "user" | "anonymous" {
 }
 
 /**
- * Ключ модуля — `"<kind>.<name>"` об'єкта каталогу. Подія `filling` звіряється
+ * Ключ модуля — `"<kind>.<name>"` об'єкта каталогу. Об'єкт із файлом модуля
+ * мусить мати його в мапі: забутий модуль інакше мовчки не виконувався б.
+ * Зайвий у мапі виконується, тож правила не губить. Подія `filling` звіряється
  * в обидва боки: без функції форма мовчки лишилась би порожньою, а функція без
  * оголошення ніколи не виконалась би.
  */
@@ -692,6 +696,13 @@ function checkModules(
       throw new Error(
         `objectModules: unknown object "${name}". A key is "<kind>.<name>" of an object of the runtime catalog. ` +
           "Correct the key, or generate the catalogs from the current metadata. [object-modules.unknown-object]"
+      )
+    }
+    // Збірка дає `undefined` там, де файл модуля не має `export default`.
+    if (typeof (module as unknown) !== "object" || module === null) {
+      throw new Error(
+        `objectModules: the module of "${name}" is not an object. The generated map takes the default export of the module file. ` +
+          `Write "export default defineObjectModule<…>({ … })" in the module file of "${name}". [object-modules.no-default]`
       )
     }
     for (const [key, hook] of Object.entries(module)) {
@@ -708,6 +719,13 @@ function checkModules(
   }
   for (const object of catalog.objects) {
     const name = `${object.kind}.${object.name}`
+    if (object.hasModule === true && !Object.hasOwn(modules, name)) {
+      throw new Error(
+        `objectModules: "${name}" has a module file, and no module is given for it. ` +
+          "A host runs every hook the application has; without the module its rules would be skipped silently. " +
+          `Pass objectModules of the generated object-modules.server.ts; a host without application code passes objectModules: "none". [object-modules.module-missing]`
+      )
+    }
     const declared = object.filling !== undefined
     if (declared === (modules[name]?.filling !== undefined)) continue
     throw new Error(

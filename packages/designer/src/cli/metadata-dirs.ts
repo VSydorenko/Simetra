@@ -13,9 +13,22 @@ interface GitResult {
   stderr: string
 }
 
+/**
+ * Репозиторій визначає сама тека. Хук у зв'язаному робочому дереві дістає від
+ * Git `GIT_DIR`, і тоді Git вважає коренем поточну теку: шляхи бази не збіглися
+ * б з теками, і порівняння мовчки не було б. `GIT_INDEX_FILE` лишається: хук
+ * `git commit <файли>` перевіряє саме той індекс.
+ */
+function gitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  delete env.GIT_DIR
+  delete env.GIT_WORK_TREE
+  return env
+}
+
 function git(cwd: string, args: string[], input?: string): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", args, { cwd })
+    const child = spawn("git", args, { cwd, env: gitEnv() })
     const out: Buffer[] = []
     const err: Buffer[] = []
     child.stdout.on("data", (c: Buffer) => out.push(c))
@@ -137,7 +150,7 @@ export async function stageMetadataDirs(
  */
 async function readBlobs(cwd: string, shas: string[]): Promise<string[]> {
   const out = await new Promise<Buffer>((res, rej) => {
-    const child = spawn("git", ["cat-file", "--batch"], { cwd })
+    const child = spawn("git", ["cat-file", "--batch"], { cwd, env: gitEnv() })
     const chunks: Buffer[] = []
     child.stdout.on("data", (c: Buffer) => chunks.push(c))
     child.on("error", rej)
@@ -164,15 +177,72 @@ async function readBlobs(cwd: string, shas: string[]): Promise<string[]> {
   return texts
 }
 
+const refusedBase = (problem: string, fix: string) =>
+  new UsageError(
+    `compile.base-unavailable: ${problem} Rule: --base names a commit that shares history with HEAD, and the metadata are compared with their nearest common ancestor. Fix: ${fix}`
+  )
+
 /**
- * Базовий стан теки метаданих — її вміст у коміті `HEAD`: за ним компілятор
- * перевіряє поля, призначені раз. `undefined` — поза git (перевірки немає);
- * порожня мапа — коміту ще немає або теки в ньому немає (усе нове). Ключі —
- * шляхи відносно теки, як у `readMetadataDir`.
+ * Спільний предок названого коміту й `HEAD`: зміни, що з'явились у базовій
+ * гілці пізніше, гілка не робила. Предків кілька (гілки зливали навхрест) — git
+ * дає один із них. Порівняти нема з чим — відмова: без неї прапорець мовчки
+ * нічого не судив би.
  */
-export async function readHeadMetadata(
+async function commonAncestor(at: string, base: string): Promise<string> {
+  const commitOf = async (name: string) => {
+    const found = await git(at, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "--end-of-options",
+      `${name}^{commit}`,
+    ])
+    const sha = found.stdout.trim()
+    // `^main` для git — теж вираз, але не коміт.
+    return found.status === 0 && !sha.startsWith("^") ? sha : undefined
+  }
+  const head = await commitOf("HEAD")
+  if (head === undefined) {
+    throw refusedBase(
+      "The repository has no commits.",
+      "run without --base until the first commit."
+    )
+  }
+  const commit = await commitOf(base)
+  if (commit !== undefined) {
+    const found = await git(at, ["merge-base", commit, head])
+    if (found.status === 0) return found.stdout.trim()
+    if (found.status !== 1) throw new UsageError(found.stderr.trim())
+  }
+  const shallow = await git(at, ["rev-parse", "--is-shallow-repository"])
+  if (shallow.stdout.trim() === "true") {
+    throw refusedBase(
+      `This clone is shallow and has no common ancestor of "${base}" and HEAD.`,
+      "fetch the whole history of every branch: `fetch-depth: 0` of actions/checkout in GitHub Actions, elsewhere `git fetch --unshallow origin '+refs/heads/*:refs/remotes/origin/*'`."
+    )
+  }
+  throw commit === undefined
+    ? refusedBase(
+        `Git knows no commit "${base}".`,
+        "check the name and fetch every branch: `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, then for example `--base origin/main`. A commit that a force push removed cannot be fetched: name the branch instead."
+      )
+    : refusedBase(
+        `"${base}" and HEAD have no common ancestor.`,
+        "name the branch this one started from."
+      )
+}
+
+/**
+ * Базовий стан теки метаданих, з яким компілятор порівнює призначене раз і
+ * зміст звітів: її вміст у `HEAD`, а з `base` — у спільному предку `base` і
+ * `HEAD`. `undefined` — поза git (перевірки немає); порожня мапа — коміту ще
+ * немає або теки в ньому немає (усе нове). Ключі — шляхи відносно теки, як у
+ * `readMetadataDir`.
+ */
+export async function readBaseMetadata(
   cwd: string,
-  dir: string
+  dir: string,
+  base?: string
 ): Promise<ReadonlyMap<string, string> | undefined> {
   // Git запускаємо з самої теки: вона може лежати поза репозиторієм `cwd`
   // (явний шлях), а префікс від кореня репо тоді дає сам git.
@@ -183,13 +253,24 @@ export async function readHeadMetadata(
       () => false
     ))
   ) {
-    return undefined
+    if (base === undefined) return undefined
+    throw refusedBase(
+      `There is no directory ${dir} in the working tree.`,
+      "restore the directory, or name the one that exists."
+    )
   }
   const inGit = await isGitRepo(at).catch((error: unknown) => {
     if (error instanceof UsageError) return false
     throw error
   })
-  if (!inGit) return undefined
+  if (!inGit) {
+    if (base === undefined) return undefined
+    throw refusedBase(
+      `${dir} is not in a Git repository, or git is not on PATH.`,
+      "run in a clone of the repository, or without --base."
+    )
+  }
+  const commit = base === undefined ? "HEAD" : await commonAncestor(at, base)
   const top = await git(at, ["rev-parse", "--show-prefix"])
   if (top.status !== 0) throw new UsageError(top.stderr.trim())
   // `--full-name` дає шляхи від кореня репо, тож префікс теки — той самий.
@@ -199,7 +280,7 @@ export async function readHeadMetadata(
     "-r",
     "-z",
     "--full-name",
-    "HEAD",
+    commit,
     "--",
     ".",
   ])

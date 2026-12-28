@@ -7,24 +7,34 @@ import {
 import {
   Fragment,
   createElement,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   type ReactElement,
   type ReactNode,
 } from "react"
-import type { CatalogInterfaceObject } from "simetra/model"
+import type {
+  CatalogEntryRegister,
+  CatalogInterfaceObject,
+} from "simetra/model"
 import {
   CardWindow,
   NavigationProvider,
   useNavigation,
   type NavigationAdapter,
+  type RegisterRecord,
+  type RegisterRecordPlace,
+  type ReportSettingsPlace,
 } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
 import {
   isSamePath,
   openedFrom,
+  pageLoadOf,
   recordOver,
+  registerRecordOver,
+  reportSettingsOver,
   type RecordOver,
 } from "./navigation"
 
@@ -56,6 +66,160 @@ const fits = (width: number) =>
   !window.matchMedia(`(max-width: ${width - 0.02}px)`).matches
 
 /**
+ * The record open over the page `here`, in the state of its history entry: the
+ * address stays that of the page and «Back» closes the record. `read` — the
+ * record in a state, as a text: equal texts are the same record.
+ */
+function useRecordOver(
+  here: string,
+  read: (state: object) => string | undefined
+) {
+  const router = useRouter()
+  useStillPage(read)
+  const opened = useRouterState({
+    select: ({ location, resolvedLocation }) => {
+      // Доки наступна сторінка вантажиться, на екрані ще ця, з вікном.
+      const shown = isSamePath(location.pathname, here)
+        ? location
+        : resolvedLocation
+      return shown && read(shown.state)
+    },
+  }) as string | undefined
+  const open = useCallback(
+    (text: string, record: NonNullable<RecordOver["simetraRecord"]>) => {
+      const { state, publicHref } = router.latestLocation
+      const current = read(state)
+      if (current === text) return
+      const from = current === undefined ? publicHref : openedFrom(state)
+      void router.navigate({
+        to: ".",
+        search: true,
+        hash: true,
+        // Інший запис на місці відкритого: один «Назад» закриває його, скільки
+        // б записів людина не переглянула.
+        replace: current !== undefined,
+        state: {
+          simetraRecord: {
+            ...record,
+            ...(typeof from === "string" ? { from } : {}),
+          },
+        } satisfies RecordOver,
+      } as never)
+    },
+    [router, read]
+  )
+  // Історія відходить не одразу: друге закриття того самого запису історії
+  // пішло б із самої сторінки.
+  const closed = useRef<string | null | undefined>(null)
+  useEffect(() => {
+    // «Вперед» вертає той самий запис історії, і закрити його треба знову.
+    if (opened === undefined) closed.current = null
+  }, [opened])
+  // Мікрозадачею: перехід, який чекав збереження цього запису, сторожі
+  // відпускають у тому самому такті, і крок назад скасував би його.
+  const close = () => queueMicrotask(closeNow)
+  const closeNow = () => {
+    const { pathname, state, publicHref } = router.latestLocation
+    // Перехід уже почався, і вікно забере він: крок назад скасував би його.
+    if (
+      opened === undefined ||
+      !isSamePath(pathname, here) ||
+      read(state) !== opened
+    )
+      return
+    const { __TSR_key: at } = state
+    if (closed.current === at) return
+    closed.current = at
+    const from = openedFrom(state)
+    if (from === undefined || from === publicHref)
+      return router.history.go(-1, { ignoreBlocker: true })
+    // Сторінку шукали чи відбирали поруч із записом: крок назад забрав би це.
+    void router.navigate({
+      to: ".",
+      search: true,
+      hash: true,
+      state: {},
+      replace: true,
+      ignoreBlocker: true,
+    } as never)
+  }
+  return { opened, open, close }
+}
+
+/**
+ * The record of a register open over its page `here`, for the `record` of
+ * `RegisterHost`. A page load opens none, so the server HTML and the first
+ * frame agree.
+ */
+export function useRegisterRecordOver(
+  register: CatalogEntryRegister,
+  here: string
+): RegisterRecordPlace {
+  const router = useRouter()
+  const page = pageLoadOf(router)
+  const read = useCallback(
+    (state: object) => registerRecordOver(state, register, page),
+    [register, page]
+  )
+  const { opened, open, close } = useRecordOver(here, read)
+  return {
+    opened: useMemo(
+      () =>
+        opened === undefined
+          ? undefined
+          : (JSON.parse(opened) as RegisterRecord),
+      [opened]
+    ),
+    onOpen(record) {
+      const object = `${register.kind}.${register.name}`
+      const simetraRecord = { object, record, page }
+      const text = read({ simetraRecord })
+      // Людина вже йде на іншу сторінку: формі нема над чим стояти.
+      if (
+        text !== undefined &&
+        isSamePath(router.latestLocation.pathname, here)
+      )
+        open(text, simetraRecord)
+    },
+    onClose: close,
+  }
+}
+
+/**
+ * The settings window over the page `here` of the open report `view`, for the
+ * `settingsPlace` of `ReportHost`. Like a record of a register, it does not
+ * outlive a page load.
+ */
+export function useReportSettingsOver(
+  object: string,
+  view: string | undefined,
+  here: string
+): ReportSettingsPlace {
+  const router = useRouter()
+  const page = pageLoadOf(router)
+  const read = useCallback(
+    (state: object) =>
+      view === undefined
+        ? undefined
+        : reportSettingsOver(state, { object, settingsOf: view, page }),
+    [object, view, page]
+  )
+  const { opened, open, close } = useRecordOver(here, read)
+  return {
+    isOpen: opened !== undefined,
+    onOpen() {
+      // Людина вже йде на іншу сторінку: вікну нема над чим стояти.
+      if (
+        view !== undefined &&
+        isSamePath(router.latestLocation.pathname, here)
+      )
+        open(view, { object, settingsOf: view, page })
+    },
+    onClose: close,
+  }
+}
+
+/**
  * The list of a route (`list`) and the record open over it or beside it. The
  * record stands in the state of the history entry, so the address stays that of
  * the list.
@@ -70,7 +234,11 @@ export function RecordsOver(props: {
   const { entity, here } = props
   const router = useRouter()
   const outer = useNavigation()
-  useStillPage(entity.ref)
+  const read = useCallback(
+    (state: object) => recordOver(state, entity.ref),
+    [entity]
+  )
+  const { opened, open, close } = useRecordOver(here, read)
   const declared = useMemo(() => {
     const { entry, catalog } = entryOf(entity)
     return catalog.presentationById.get(entry.id)?.openMode
@@ -87,40 +255,13 @@ export function RecordsOver(props: {
           !isSamePath(router.latestLocation.pathname, here)
         )
           return outer.openCard(object, key, options)
-        const { state, publicHref } = router.latestLocation
-        const open = recordOver(state, object)
-        if (open === key) return
-        const from = open === undefined ? publicHref : openedFrom(state)
-        void router.navigate({
-          to: ".",
-          search: true,
-          hash: true,
-          // Інший рядок поруч із панеллю: один «Назад» закриває її, скільки б
-          // записів людина не переглянула.
-          replace: open !== undefined,
-          state: {
-            simetraRecord: {
-              object,
-              key,
-              ...(typeof from === "string" ? { from } : {}),
-            },
-          } satisfies RecordOver,
-        } as never)
+        open(key, { object, key })
       },
     }),
-    [entity, here, outer, router, declared]
+    [entity, here, outer, router, declared, open]
   )
   // Сервер стану історії не знає: перший кадр сторінки має бути його розміткою.
   const isHydrated = useHydrated()
-  const opened = useRouterState({
-    select: ({ location, resolvedLocation }) => {
-      // Доки наступна сторінка вантажиться, на екрані ще ця, з вікном.
-      const shown = isSamePath(location.pathname, here)
-        ? location
-        : resolvedLocation
-      return shown && recordOver(shown.state, entity.ref)
-    },
-  }) as string | undefined
   const key = isHydrated ? opened : undefined
   return createElement(
     Fragment,
@@ -130,68 +271,43 @@ export function RecordsOver(props: {
       ? null
       : createElement(RecordWindow, {
           entity,
-          here,
           id: key,
           view: declared === "panel" ? "panel" : "window",
+          onClose: close,
         })
   )
 }
 
 function RecordWindow(props: {
   entity: EntityDescriptor
-  here: string
   id: string
   view: "window" | "panel"
+  onClose(this: void): void
 }): ReactElement {
-  const { entity, here, id, view } = props
+  const { entity, id, view, onClose } = props
   const object = entity.ref
-  const router = useRouter()
   const outer = useNavigation()
-  // Історія відходить не одразу: друге закриття того самого запису історії
-  // пішло б із самого списку.
-  const closed = useRef<string | null | undefined>(null)
   return createElement(CardWindow, {
     object,
     id,
     view,
-    onClose() {
-      const { pathname, state, publicHref } = router.latestLocation
-      // Перехід уже почався, і вікно забере він: крок назад скасував би його.
-      if (!isSamePath(pathname, here) || recordOver(state, object) !== id)
-        return
-      const { __TSR_key: at } = state
-      if (closed.current === at) return
-      closed.current = at
-      const from = openedFrom(state)
-      if (from === undefined || from === publicHref)
-        return router.history.go(-1, { ignoreBlocker: true })
-      // Список шукали чи відбирали поруч із записом: крок назад забрав би це.
-      void router.navigate({
-        to: ".",
-        search: true,
-        hash: true,
-        state: {},
-        replace: true,
-        ignoreBlocker: true,
-      } as never)
-    },
+    onClose,
     onOpenPage: () => outer.openCard(object, id, { replace: true }),
     finalFocus: () => placeInList(object, id),
   })
 }
 
 /**
- * Keeps the page where it is when only the record over the list comes or goes:
+ * Keeps the page where it is when only the record over it comes or goes:
  * the router takes the page to the top after every transition, and «Back» and
  * «Forward» cannot tell it not to.
  */
-function useStillPage(object: string): void {
+function useStillPage(read: (state: object) => string | undefined): void {
   const router = useRouter()
   useEffect(() => {
     let place = { left: 0, top: 0 }
     const isRecordOnly = ({ fromLocation: from, toLocation: to }: Move) =>
-      from?.href === to.href &&
-      recordOver(from.state, object) !== recordOver(to.state, object)
+      from?.href === to.href && read(from.state) !== read(to.state)
     const stop = [
       router.subscribe("onBeforeLoad", () => {
         place = { left: window.scrollX, top: window.scrollY }
@@ -206,7 +322,7 @@ function useStillPage(object: string): void {
     return () => {
       for (const off of stop) off()
     }
-  }, [router, object])
+  }, [router, read])
 }
 
 type Move = Pick<RouterEvents["onRendered"], "fromLocation" | "toLocation">

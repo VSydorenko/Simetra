@@ -313,6 +313,45 @@ describe("report checks", () => {
     ).toEqual([at("report.duplicate", "/fields/3/from")])
   })
 
+  it.each<[string, Change, string[]]>([
+    [
+      "an id that still lives in the report",
+      (r) => {
+        const live = [r.sources[0]!, r.fields[0]!, r.variants[0]!]
+        r.measures[0]!.replaces = live.map((e) => (e as unknown as Item).id)
+        r.fields[1] = {
+          ...r.fields[1]!,
+          replaces: [r.measures[1]!.id],
+        } as never
+      },
+      [
+        "/fields/1/replaces/0",
+        "/measures/0/replaces/0",
+        "/measures/0/replaces/1",
+        "/measures/0/replaces/2",
+      ],
+    ],
+    [
+      "the same id twice, in one element and in two",
+      (r) => {
+        r.measures[0]!.replaces = [uuid(700_040), uuid(700_040)]
+        r.measures[1]!.replaces = [uuid(700_040)]
+      },
+      ["/measures/0/replaces/1", "/measures/1/replaces/0"],
+    ],
+    [
+      "nothing when the ids are gone",
+      (r) => {
+        r.measures[0]!.replaces = [uuid(700_040), uuid(700_041)]
+      },
+      [],
+    ],
+  ])("replaces: refuses %s", async (_, change, pointers) => {
+    expect(await refusals(change)).toEqual(
+      pointers.map((pointer) => at("report.replaces", pointer))
+    )
+  })
+
   // Шлях через реквізит і кілька джерел компілятор поки не приймає, тож
   // ключ судиться сам.
   it("the key of a field is its whole from, whatever the order of sources", () => {

@@ -40,7 +40,8 @@
       "type": "Numeric",
       "precision": 15,
       "scale": 2,
-      "required": true
+      "required": true,
+      "nonNegative": true
     }
   ]
 }

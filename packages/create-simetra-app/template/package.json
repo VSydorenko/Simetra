@@ -18,6 +18,7 @@
     "build": "vite build",
     "build:e2e": "vite build --mode e2e",
     "generate": "node scripts/generate-catalogs.mjs",
+    "metadata:check": "simetra compile --all",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
     "test:db": "node --env-file-if-exists=.env.dev node_modules/vitest/vitest.mjs run --project db",

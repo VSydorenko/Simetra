@@ -196,9 +196,9 @@ offending field (for example `target.kind`); nothing is written.
   location are identical in both.
 - Start from the first error: one root cause often produces several follow-ups.
 - Artifacts (`snapshot.json`, `desired-state.sql`, `entities.d.ts`,
-  `interface-names.d.ts`, `object-forms.ts`, `runtime-catalog.json`,
-  `client-catalog.json`) are written only with `compile --out <dir>`, and
-  `--out` takes one metadata directory per run.
+  `interface-names.d.ts`, `object-forms.ts`, `object-modules.server.ts`,
+  `runtime-catalog.json`, `client-catalog.json`) are written only with
+  `compile --out <dir>`, and `--out` takes one metadata directory per run.
 
 ## Mutations are checked, never raw
 
@@ -217,7 +217,7 @@ offending field (for example `target.kind`); nothing is written.
   `physicalName` or `kindLabel` of existing elements by hand: they are assigned
   once (by `fix`, `create`, `add`), and in a Git repository `compile` checks
   them, together with an object's PG schema, against `HEAD`
-  (`identity.assigned-once-changed`). Outside Git that check is skipped with a warning.
+  or the common ancestor of `--base` (`identity.assigned-once-changed`). Outside Git that check is skipped with a warning.
 - Never pass an `id` to `create` or `add`: ids are assigned by the operation, and
   an input carrying one gets `operation.input-invalid` (exit 1, nothing written).
 
@@ -328,7 +328,7 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
 
 Whether a screen offers an action — `useCan` and its answers (`allowed`, `denied`, `awaiting-snapshot`,
 `server-decides`): `references/people-and-rights.md` § "Rights in the client: `useCan`".
-Your own form instead of the standard card, with lines: `references/own-form.md`. Editing register records on a screen (`writeRecords`): `references/information-registers.md`. Totals of an accumulation register for a period (`Report`): `references/reports.md`.
+Your own form instead of the standard card, with lines: `references/own-form.md`. The standard register screen edits the records of an independent information register; your own screen over `writeRecords`: `references/information-registers.md`. Totals of an accumulation register for a period (`Report`): `references/reports.md`.
 Dependent values while a person edits (`presentation.changeHandler`, `<Name>.form.ts`) and a field or column a person only sees (`"readOnly": true` in `presentation.form`; a view, not a protection): `references/form-code.md`.
 
 ```json simetra:add
@@ -487,11 +487,11 @@ What each flag allows, and the data tools over the development database:
 
 Check every metadata directory under the current directory with
 `simetra compile --all`; add `--staged` to compile the Git **index** instead of
-the working tree (what a pre-commit hook wants). Fields assigned once are
-compared with `HEAD` in both modes:
+the working tree (what a pre-commit hook wants). Fields assigned once and reports are
+compared with `HEAD`. In CI the directory equals `HEAD`, so add `--base origin/main`: the
+common ancestor of that commit and `HEAD`.
 
 ```sh
-pnpm exec simetra compile --all
 pnpm exec simetra compile --all --staged
 ```
 

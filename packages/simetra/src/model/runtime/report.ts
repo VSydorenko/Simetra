@@ -682,7 +682,7 @@ export function reportDocumentFilter(
 }
 
 /** Why a report cannot answer settings of a valid form. */
-export type ReportSettingsRefusal =
+export type ReportRefusalReason =
   | typeof LIMIT_REASONS.reportRecorderUnavailable
   | typeof LIMIT_REASONS.reportRecorderBalance
   | typeof LIMIT_REASONS.reportBlocksBalance
@@ -698,7 +698,7 @@ export function refusedReportSettings(
   standardOf: ReportNaming["standardOf"],
   recorderAvailable: boolean,
   measures: ReportMeasureFacts
-): { path: Path; refusal: ReportSettingsRefusal }[] {
+): { path: Path; refusal: ReportRefusalReason }[] {
   if (!recorderAvailable) {
     const named = reportStandardPlaces(body, standardOf).filter(
       ({ standard }) => standard === "recorder"

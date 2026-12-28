@@ -12,6 +12,7 @@ import {
   type CompiledModel,
   type SourceObject,
 } from "../../compile"
+import { isAdoptedTable } from "../../adopted-table"
 import {
   compareStrings,
   diagnostic,
@@ -102,11 +103,6 @@ function suppliedId(
   }
   return undefined
 }
-
-/** Вид описує прийняту таблицю: її промотують. */
-const isAdoptedTable = (object: SourceObject) =>
-  KIND_REGISTRY[object.kind].declared &&
-  KIND_REGISTRY[object.kind].materializes === "table"
 
 /** Таблиця прийнятого об'єкта у знімку моделі до промоції. */
 const adoptedTable = (model: CompiledModel, object: SourceObject) =>
@@ -359,7 +355,7 @@ export async function promoteObject(
 
   // 2. Ціль — прийнята таблиця; ім'я нового об'єкта вільне.
   const adopted = (name: string) =>
-    model.objects.find((x) => isAdoptedTable(x) && x.name === name)
+    model.objects.find((x) => isAdoptedTable(x.kind) && x.name === name)
   const object = adopted(input.target.name)
   if (object === undefined) {
     return refused(files, [
@@ -956,7 +952,7 @@ function unitSections(
         })
       )
     const sectionObject = model.objects.find(
-      (x) => isAdoptedTable(x) && x.name === section.table
+      (x) => isAdoptedTable(x.kind) && x.name === section.table
     )
     if (sectionObject === undefined) {
       unknown(`${section.table} is not an adopted table`)

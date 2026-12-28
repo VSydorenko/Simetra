@@ -128,7 +128,8 @@ describe("the lists of records", () => {
     expect(createDeviceStore(window, B).read("openPages")).toEqual([])
   })
 
-  it("the filters switched off stay beside the settings; broken ones leave alone", () => {
+  it("the filters switched off and the look stay beside the settings; broken ones leave alone", () => {
+    const look = { format: [], screen: [] }
     const id = "00000000-0000-4000-8000-000000000001"
     const settings = {
       ...{ variant: id, period: { from: "2026-12-01", to: null } },
@@ -142,10 +143,14 @@ describe("the lists of records", () => {
     store.write("openPages", () => [
       { ...report, off },
       { ...report, key: "v2", off: [{ where: { op: "in" } }] as never },
+      { ...report, key: "v3", look },
+      { ...report, key: "v4", off, look: { view: "green" } as never },
     ])
     expect(createDeviceStore(window, A).read("openPages")).toEqual([
       { ...report, off },
       { ...report, key: "v2" },
+      { ...report, key: "v3", look },
+      { ...report, key: "v4", off },
     ])
     // Ключі записів у відборі бачить лише та людина, яка їх вибрала.
     expect(createDeviceStore(window, B).read("openPages")).toEqual([])

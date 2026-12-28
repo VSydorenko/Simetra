@@ -149,7 +149,7 @@ test("from the menu to the prices in force and to the document of a movement", a
   }
 })
 
-test("the card of a product shows its own prices and which one is in force", async ({
+test("the card of a product shows its own prices, which one is in force, and takes a new one", async ({
   app,
   browser,
 }) => {
@@ -174,19 +174,22 @@ test("the card of a product shows its own prices and which one is in force", asy
   const context = await contextWithCookie(browser, app, app.users.b.cookie)
   try {
     const page = await context.newPage()
-    for (const width of [1280, 390]) {
+    for (const [width, count, price] of [
+      [1280, 3, "20.00"],
+      [390, 4, "25.00"],
+    ] as const) {
       await page.setViewportSize({ width, height: 844 })
       await open(page, `${app.origin}/products/${product}`)
       await page.getByRole("tab", { name: "Product prices" }).click()
       const prices = page.locator("[data-region=register]")
-      await expect(prices.locator("[data-row-key]")).toHaveCount(3)
+      await expect(prices.locator("[data-row-key]")).toHaveCount(count)
       await expect(prices).not.toContainText("777")
       // Не найновіша: та почне діяти згодом
       const inForce = prices
         .locator("[data-row-key]")
         .filter({ hasText: "In force" })
       await expect(inForce).toHaveCount(1)
-      await expect(inForce).toContainText("20.00")
+      await expect(inForce).toContainText(price)
       // Дві колонки вміщаються: вбік гортати нічого
       const beyond = await prices
         .getByRole("grid")
@@ -198,9 +201,32 @@ test("the card of a product shows its own prices and which one is in force", asy
           )
         )
       expect(beyond).toBeLessThanOrEqual(0)
+
+      // Нова ціна — цього товару: його видно, а вибрати інший нічим
+      const form = page.locator("[data-region=record]")
+      if (width === 1280)
+        await prices.getByRole("button", { name: "Add", exact: true }).click()
+      else await inForce.getByRole("row").click()
+      const goods = form.locator('[data-field-slot="product"]')
+      await expect(goods).toContainText(`Carded ${tag}`)
+      await expect(goods.locator("input")).toHaveCount(0)
+      const next = width === 1280 ? "25.00" : "26.50"
+      await form.locator('[data-field-slot="price"] input').fill(next)
+      await form.getByRole("button", { name: "Save", exact: true }).click()
+      await expect(form).toHaveCount(0)
+      await expect(prices.locator("[data-row-key]")).toHaveCount(4)
+      await expect(inForce).toHaveCount(1)
+      await expect(inForce).toContainText(next)
+      await expect(inForce.getByRole("row")).toBeFocused()
     }
   } finally {
     await context.close()
+    const goods = [[product, other]]
+    await app.query(
+      "DELETE FROM app.product_prices WHERE product_id = ANY($1)",
+      goods
+    )
+    await app.query("DELETE FROM app.product WHERE id = ANY($1)", goods)
   }
 })
 

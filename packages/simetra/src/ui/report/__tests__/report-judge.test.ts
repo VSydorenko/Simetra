@@ -1,0 +1,60 @@
+import { reportSettingsRefusals, type ReportSettings } from "simetra/model"
+import { expect, it } from "vitest"
+import { reportColumns } from "../report-fields"
+import {
+  CLIENT,
+  PRODUCT,
+  QUANTITY,
+  SUM,
+  catalog,
+  REPORT,
+} from "./sheet-examples"
+
+// Суд один на сервер і вікно: сервер бере першу відмову, вікно — всі.
+const GONE = "00000000-0000-4000-8000-000000000999"
+const VARIANT = "00000000-0000-4000-8000-000000000101"
+const report = { ...REPORT, variants: [{ id: VARIANT }] as never }
+const settings: ReportSettings = {
+  ...{ variant: VARIANT, period: { from: null, to: null } },
+  ...{ parts: [{ rows: [{ groups: [{ field: CLIENT }] }] }], measures: [SUM] },
+}
+const paths = (over: Partial<ReportSettings>) =>
+  reportSettingsRefusals(
+    report,
+    { ...settings, ...over },
+    {
+      columns: reportColumns({ report, catalog }),
+      ...{ recorderAvailable: true, sortLanguage: "en" },
+    }
+  ).map(({ path }) => path.join("."))
+
+it("settings the report can form have no refusal", () => {
+  expect(paths({ order: [{ by: SUM, direction: "desc" }] })).toEqual([])
+})
+
+it("every refusal is told, each at its own place, in the order of the request", () => {
+  expect(
+    paths({
+      period: { from: "0000-01-01", to: null },
+      parts: [
+        { rows: [{ groups: [{ field: GONE }] }, { groups: [] }] },
+        { rows: [{ groups: [{ field: PRODUCT }] }], measures: [GONE] },
+      ],
+      measures: [QUANTITY, GONE],
+      order: [{ by: GONE, direction: "asc" }],
+      filters: [
+        { where: { attribute: CLIENT, op: "in", value: [CLIENT] } },
+        {
+          where: { and: [{ attribute: CLIENT, op: "contains", value: "a" }] },
+        },
+      ],
+    })
+  ).toEqual([
+    "period.from",
+    "parts.0.rows.0.groups.0.field",
+    "measures.1",
+    "parts.1.measures.0",
+    "order.0.by",
+    "filters.1.where.and.0.op",
+  ])
+})

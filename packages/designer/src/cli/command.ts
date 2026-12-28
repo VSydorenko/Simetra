@@ -15,7 +15,7 @@ import { invoke } from "../tools/invoke"
 import type { DiffData } from "../tools/database-tools"
 import {
   findMetadataDirs,
-  readHeadMetadata,
+  readBaseMetadata,
   stageMetadataDirs,
 } from "./metadata-dirs"
 import { cliInput, takesJsonInput, type CliArgs } from "./input"
@@ -104,6 +104,13 @@ export async function runTool(
     if (sweep && argv.out !== undefined) {
       throw new UsageError("--all cannot be combined with --out.")
     }
+    const base = tool.name === "compile" ? argv.base : undefined
+    // Змінна події CI буває порожня: повернення до `HEAD` не судило б нічого.
+    if (base !== undefined && base.trim() === "") {
+      throw new UsageError(
+        "compile.base-unavailable: --base has no value. Rule: --base names a commit to compare the metadata with. Fix: pass one, for example --base origin/main; in CI check that the variable is not empty."
+      )
+    }
     const parsed = sweep
       ? { input: {}, dirs: await findMetadataDirs(cwd) }
       : await cliInput(tool, argv, stdin)
@@ -172,14 +179,18 @@ export async function runTool(
       const allJson: unknown[] = []
       let failed = false
       let notGit = false
+      const absent: string[] = []
       for (const [i, dir] of dirs.entries()) {
         // Базовий стан — від справжньої теки, навіть коли `--staged` читає
-        // вміст з тимчасової: HEAD там не існує.
+        // вміст з тимчасової: репозиторію там немає.
         const baseline =
           tool.name === "compile"
-            ? await readHeadMetadata(cwd, shown[i] ?? dir)
+            ? await readBaseMetadata(cwd, shown[i] ?? dir, base)
             : undefined
         if (tool.name === "compile" && baseline === undefined) notGit = true
+        if (base !== undefined && baseline?.size === 0) {
+          absent.push(shown[i] ?? dir)
+        }
         const result = await invoke(tool, input, {
           dir,
           readOnly: false,
@@ -233,9 +244,18 @@ export async function runTool(
           ? `${JSON.stringify(allJson, null, 2)}\n`
           : `${blocks.join("\n")}\n`
       // Одне попередження на прогін, а не на кожну теку.
-      const stderr = notGit
-        ? "warning: not a git repository: assigned-once fields are not checked\n"
-        : ""
+      const stderr = [
+        ...(notGit
+          ? [
+              "warning: not a git repository: assigned-once fields and the content of reports are not checked\n",
+            ]
+          : []),
+        // Перенесена тека виглядає новою: без рядка її не судили б мовчки.
+        ...absent.map(
+          (dir) =>
+            `warning: ${dir} is not in the base commit of --base ${base}: all of it counts as new. If the directory was moved, nothing compared its content\n`
+        ),
+      ].join("")
       return { exitCode: failed ? 1 : 0, stdout, stderr }
     } finally {
       await staged?.dispose()
@@ -265,10 +285,15 @@ function argsFor(tool: Tool): ArgsDef {
       description:
         "With --all: check the Git index instead of the working tree",
     }
+    args.base = {
+      type: "string",
+      description:
+        "Compare with the common ancestor of this commit and HEAD instead of HEAD, e.g. origin/main (for CI)",
+    }
     args.out = {
       type: "string",
       description:
-        "Write snapshot.json, desired-state.sql, entities.d.ts, interface-names.d.ts, object-forms.ts, runtime-catalog.json, client-catalog.json here",
+        "Write snapshot.json, desired-state.sql, entities.d.ts, interface-names.d.ts, object-forms.ts, object-modules.server.ts, runtime-catalog.json, client-catalog.json here",
     }
   } else if (tool.name === "explain") {
     args.target = {
@@ -452,6 +477,8 @@ export function toCliArgs(
     yes: args.yes === true,
     all: args.all === true,
     staged: args.staged === true,
+    // Без значення citty дає не рядок: відмовити має команда, а не змовчати.
+    ...(args.base === undefined ? {} : { base: str(args.base) ?? "" }),
     schemas: str(args.schemas),
     tables: str(args.tables),
     "project-name": str(args["project-name"]),
