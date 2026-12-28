@@ -371,7 +371,10 @@ export const en = {
   "report.gone": "The report no longer has:",
   "report.goneField": "a field it had before",
   "report.moved": "Replaced in the report:",
-  "report.stuck": "This filter does not work any more:",
+  "report.stuck": "does not work any more:",
+  "report.stuckNamed": "The filter",
+  "report.stuckNameless": "One of the filters",
+  "report.stuckMisfit": "its condition does not fit the field now",
   "report.stuckField": "the report no longer has its field",
   "report.stuckWhy":
     "The report is not formed: without the filter the numbers would cover more records.",
@@ -941,7 +944,10 @@ export const uk: Record<MessageKey, string> = {
   "report.gone": "У звіті вже немає:",
   "report.goneField": "поля, яке було раніше",
   "report.moved": "У звіті замінено:",
-  "report.stuck": "Цей відбір більше не діє:",
+  "report.stuck": "більше не діє:",
+  "report.stuckNamed": "Відбір",
+  "report.stuckNameless": "Один із відборів",
+  "report.stuckMisfit": "його умова полю вже не підходить",
   "report.stuckField": "його поля у звіті вже немає",
   "report.stuckWhy":
     "Звіт не формується: без відбору числа охопили б більше записів.",

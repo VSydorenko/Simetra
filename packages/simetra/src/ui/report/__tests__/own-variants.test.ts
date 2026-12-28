@@ -870,7 +870,9 @@ describe("what the report no longer has", () => {
     const o = await mount([[1, "Mine", body]], { entry: without(STORE) })
     await o.choose("Mine")
     expect(o.sent).toHaveLength(0)
-    expect(note(o, "stuck 0")).toContain("«Store»")
+    expect(note(o, "stuck 0")).toBe(
+      "The filter «Store» does not work any more: the report no longer has its field. The report is not formed: without the filter the numbers would cover more records."
+    )
     expect(o.text()).not.toContain("then press")
     expect(o.choice().settings.filters).toEqual([FILTER(STORE)])
     // Збережений із новим періодом, він далі називає зникле поле за назвою.
@@ -885,6 +887,20 @@ describe("what the report no longer has", () => {
     expect(o.sent).toHaveLength(1)
     expect(lastRequest(o)).not.toHaveProperty("filters")
     expect(o.choice().own?.id).toBe(key(1))
+  })
+
+  it("a condition the field no longer takes is said apart from a field that is gone", async () => {
+    // Число в умові поля, яке тепер тримає текст.
+    const day = {
+      ...FILTER(STORE),
+      where: { attribute: STORE, op: "eq" as const, value: 5 },
+    }
+    const o = await mount([[1, "Mine", bodyOf({ filters: [day] as never })]])
+    await o.choose("Mine")
+    expect(o.sent).toHaveLength(0)
+    expect(note(o, "stuck 0")).toContain(
+      "The filter «Store» does not work any more: its condition does not fit the field now."
+    )
   })
 })
 

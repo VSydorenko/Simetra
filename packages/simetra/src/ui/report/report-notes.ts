@@ -1,11 +1,13 @@
 import { createElement, useRef, type ReactElement, type ReactNode } from "react"
 import { filterFields, type Filter } from "simetra/model"
+import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Notice } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { UnreadableText } from "../settings/unreadable-text"
 import type { OwnVariantLoss } from "./own-variants"
+import { reportColumns } from "./report-fields"
 import type { ReportScreen } from "./use-report-screen"
 
 const LOSSES = {
@@ -22,6 +24,8 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
   const { report, own, nameOf, openingLoss, dropFilter, settings, choice } =
     props.screen
   const { message } = useTexts()
+  const catalog = useCatalogIndex()
+  const columns = reportColumns({ report: props.screen.entry, catalog })
   const { opening, error, reading } = own
   const region = useRef<HTMLDivElement>(null)
   const band = (
@@ -43,6 +47,18 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
     return known.length === 0
       ? undefined
       : known.map((name) => `«${name}»`).join(", ")
+  }
+  /** Котрий відбір, чому він не діє й чому без рішення людини звіт стоїть. */
+  const stuckText = (ids: readonly string[]) => {
+    const name = quoted(ids)
+    const which =
+      name === undefined
+        ? message("report.stuckNameless")
+        : `${message("report.stuckNamed")} ${name}`
+    const why = ids.every((id) => columns.has(id))
+      ? message("report.stuckMisfit")
+      : message("report.stuckField")
+    return `${which} ${message("report.stuck")} ${why}. ${message("report.stuckWhy")}`
   }
   const openSettings = createElement(
     Button,
@@ -69,10 +85,7 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
     report.stuck.map((filter, i) =>
       band(
         `stuck ${i}`,
-        `${message("report.stuck")} ${
-          quoted(filterFields(filter.where as Filter)) ??
-          message("report.stuckField")
-        }. ${message("report.stuckWhy")}`,
+        stuckText(filterFields(filter.where as Filter)),
         createElement(
           "span",
           { className: "simetra-report__acts" },
