@@ -558,6 +558,13 @@
     }
   }
 
+  .simetra-select__group {
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2) var(--spacing);
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    font-weight: var(--font-weight-medium);
+  }
+
   .simetra-select__item[data-highlighted] {
     background: var(--color-surface-hover);
   }
@@ -1803,8 +1810,21 @@
   }
 
   .simetra-report__refusal:not(:empty) {
+    display: grid;
     flex: none;
+    gap: calc(var(--spacing) * 2);
     padding: calc(var(--spacing) * 3) var(--spacing-page-x);
+  }
+
+  .simetra-report__acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--spacing) * 2);
+  }
+
+  .simetra-report__opening {
+    margin: 0;
+    color: var(--color-text-secondary);
   }
 
   .simetra-report__state:not(:empty) {
@@ -1834,6 +1854,10 @@
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
     font-weight: var(--font-weight-medium);
+  }
+
+  .simetra-report__choice + .simetra-report__label {
+    margin-top: calc(var(--spacing) * 3);
   }
 
   .simetra-report__choice {
@@ -4079,6 +4103,7 @@
 
   .simetra-settings__actions {
     display: flex;
+    justify-content: flex-end;
     grid-row: 4;
     flex-wrap: wrap;
     align-items: center;
@@ -4224,6 +4249,10 @@
     margin: var(--spacing) 0 0;
     color: var(--color-text-secondary);
     overflow-wrap: anywhere;
+  }
+
+  .simetra-drill .simetra-field {
+    margin-top: calc(var(--spacing) * 3);
   }
 
   .simetra-drill ul {

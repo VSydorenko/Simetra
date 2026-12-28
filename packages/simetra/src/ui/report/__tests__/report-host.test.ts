@@ -31,10 +31,7 @@ import {
   ok,
 } from "../../../data/__tests__/support"
 import { settle } from "../../../data/store/__tests__/core-support"
-import {
-  RECORDER_ID,
-  catalogEntry,
-} from "../../../model/runtime/__tests__/entries"
+import {} from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"

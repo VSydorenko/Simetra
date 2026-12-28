@@ -40,6 +40,11 @@ export {
 } from "./report/report-quick"
 export { ReportMore } from "./report/report-more"
 export type {
+  OwnVariantLoss as ReportOwnLoss,
+  OwnVariantQuestion as ReportOwnQuestion,
+  OwnVariants as ReportOwnVariants,
+} from "./report/own-variants"
+export type {
   LookRule as ReportLookRule,
   SettingsDraft as ReportSettingsDraft,
 } from "./report/settings/settings-draft"

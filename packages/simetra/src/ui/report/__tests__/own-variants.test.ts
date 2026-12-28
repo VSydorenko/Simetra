@@ -469,6 +469,19 @@ describe("an opened variant", () => {
     expect(fresh()).toEqual(["By client*", "By product"])
   })
 
+  it("deleted elsewhere, it leaves what the person changed and says so", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await changePeriod(o)
+    o.fake.edit(OBJECT, key(1), { updatedAt: at(500), deletionMark: true })
+    await o.act("save")
+    await o.press("Open the newer one")
+    expect(o.stored(1).body).toEqual(MINE[2])
+    expect(o.choice().own).toBeUndefined()
+    expect(o.choice().settings.period).toMatchObject({ from: "2026-11-01" })
+    expect(o.text()).toContain("The variant was deleted elsewhere")
+  })
+
   it("while it is read the report stands as it was; a failure is said and repeated", async () => {
     const o = await mount([MINE])
     o.fake.hold = isCard
@@ -476,9 +489,12 @@ describe("an opened variant", () => {
     expect(o.variants()[0]).toBe("By client*")
     expect(o.text()).toContain("Opening «Mine»…")
     await act(async () => {
+      // Перше читання вигляду й свіже читання дії — два запити.
+      while (o.fake.pending.length > 0) {
+        o.fake.take().fail("command.forbidden")
+        await settle(2_000)
+      }
       o.fake.hold = undefined
-      o.fake.take().fail("command.forbidden")
-      await settle(2_000)
     })
     expect(o.variants()[0]).toBe("By client*")
     expect(o.sent).toHaveLength(0)
@@ -561,6 +577,27 @@ describe("the default variant", () => {
       }
     )
     expect(o.sent.map(({ settings }) => settings.measures)).toEqual([[SUM]])
+  })
+
+  it("not read in a second, it no longer holds the report back, and a late answer changes nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const o = await mount([MINE, byDefault(key(1))], { late: true, auto: true })
+    expect(o.sent).toHaveLength(0)
+    await act(async () => {
+      vi.advanceTimersByTime(1_000)
+      await settle(2_000)
+    })
+    expect(o.variants()[0]).toBe("By client*")
+    expect(o.sent).toHaveLength(1)
+    expect(o.text()).toContain("could not be read; the first variant is shown")
+    o.fake.hold = undefined
+    await act(async () => {
+      while (o.fake.pending.length > 0) {
+        o.fake.take().answer()
+        await settle(2_000)
+      }
+    })
+    expect(o.variants()[0]).toBe("By client*")
   })
 
   it("gone, it gives the first variant and says so", async () => {

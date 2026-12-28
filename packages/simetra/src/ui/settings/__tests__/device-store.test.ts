@@ -128,7 +128,7 @@ describe("the lists of records", () => {
     expect(createDeviceStore(window, B).read("openPages")).toEqual([])
   })
 
-  it("the filters switched off and the look stay beside the settings; broken ones leave alone", () => {
+  it("the filters switched off, the look and the saved variant stay beside the settings; broken ones leave alone", () => {
     const look = { format: [], screen: [] }
     const id = "00000000-0000-4000-8000-000000000001"
     const settings = {
@@ -139,18 +139,23 @@ describe("the lists of records", () => {
       { where: { attribute: id, op: "in" as const, value: ["secret"] } },
     ]
     const report = { object: "Report.Sales", key: "v1", used: 1, settings }
+    const base = { version: 3, versionEpoch: "e", bodySeen: true as const }
+    const own = { id: "own", name: "Mine", base }
     const store = createDeviceStore(window, A)
     store.write("openPages", () => [
-      { ...report, off },
+      { ...report, off, own },
       { ...report, key: "v2", off: [{ where: { op: "in" } }] as never },
       { ...report, key: "v3", look },
       { ...report, key: "v4", off, look: { view: "green" } as never },
+      // База без побаченого тіла стерла б чужу зміну.
+      { ...report, key: "v5", own: { ...own, base: { version: 3 } } as never },
     ])
     expect(createDeviceStore(window, A).read("openPages")).toEqual([
-      { ...report, off },
+      { ...report, off, own },
       { ...report, key: "v2" },
       { ...report, key: "v3", look },
       { ...report, key: "v4", off },
+      { ...report, key: "v5" },
     ])
     // Ключі записів у відборі бачить лише та людина, яка їх вибрала.
     expect(createDeviceStore(window, B).read("openPages")).toEqual([])
