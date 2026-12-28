@@ -261,7 +261,7 @@ export const en = {
   "result.next": "Next",
   "result.more": "Show more",
   "result.atLimit":
-    "There are more rows, but the pages end here. Narrow the filter to see the rest.",
+    "{count} records are shown, which is the limit. Narrow the filter.",
   "report.period": "Period",
   "report.filter": "Filter",
   "report.changed":
@@ -669,8 +669,7 @@ export const uk: Record<MessageKey, string> = {
   "result.back": "Назад",
   "result.next": "Далі",
   "result.more": "Показати ще",
-  "result.atLimit":
-    "Рядки ще є, але сторінки тут закінчуються. Звузьте відбір, щоб побачити решту.",
+  "result.atLimit": "Показано {count} записів — це межа, звузьте відбір",
   "report.period": "Період",
   "report.filter": "Відбір",
   "report.changed": "Налаштування змінено, тут попередні числа.",
