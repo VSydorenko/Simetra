@@ -293,7 +293,10 @@ describe("refusals", () => {
     [LIMIT_REASONS.reportRecorderUnavailable, "outside the catalog"],
     [LIMIT_REASONS.reportRecorderBalance, "`eq` of one document"],
     [LIMIT_REASONS.reportBlocksBalance, "one block in `cols`"],
-    [LIMIT_REASONS.reportBlocksBalance, "from `measures`, `order` and `filters`"],
+    [
+      LIMIT_REASONS.reportBlocksBalance,
+      "from `measures`, `order` and `filters`",
+    ],
     [LIMIT_REASONS.reportFilterMixed, "into two"],
     [LIMIT_REASONS.tooManyGroups, "or the block"],
   ])("%s says what to change", async (reason, hint) => {
