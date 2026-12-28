@@ -162,6 +162,15 @@ export function registerDescriptions(
   return registersOf(model, factsOf(model), () => true).registers ?? []
 }
 
+/** Чи є об'єкт записом каталогу рантайму: запис дає контракт ядра команд. */
+export function inCatalogOf(
+  model: CompiledModel
+): (ref: MetadataRef) => boolean {
+  const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
+  const listed = new Set(model.catalogCommands.map((c) => c.objectId))
+  return (ref) => listed.has(byRef.get(refKey(ref))?.id ?? "")
+}
+
 function factsOf(model: CompiledModel): Facts {
   const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
   const byId = new Map(model.objects.map((o) => [o.id, o]))
@@ -220,11 +229,9 @@ function factsOf(model: CompiledModel): Facts {
  */
 export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
   const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
-  const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
   const facts = factsOf(model)
-  const registers = registersOf(model, facts, (ref) =>
-    contracts.has(byRef.get(refKey(ref))?.id ?? "")
-  )
+  const inCatalog = inCatalogOf(model)
+  const registers = registersOf(model, facts, inCatalog)
   return {
     format: 1,
     platformVersion: PLATFORM_VERSION,
@@ -248,6 +255,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       shapeOf: readShapeOf,
       publicReadOf: (objectId, table) =>
         publicReadOf(model, objectId, table).publicRead,
+      inCatalog,
     }),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)

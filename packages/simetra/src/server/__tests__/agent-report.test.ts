@@ -201,6 +201,20 @@ describe("refusals", () => {
     })
   })
 
+  it.each([
+    [LIMIT_REASONS.reportRecorderUnavailable, "outside the catalog"],
+    [LIMIT_REASONS.reportRecorderBalance, "`eq` of one document"],
+  ])("%s says what to change", async (reason, hint) => {
+    const error = { code: "command.invalid", reason } as const
+    const { call } = agent(() =>
+      Promise.reject(new CommandFailure(error as never))
+    )
+    const { settings } = (await describeFlow()).variants[0]!
+    expect(
+      await refused(call("report", { report: FLOW, settings }))
+    ).toMatchObject({ error: { reason }, hint: expect.stringContaining(hint) })
+  })
+
   it("a refusal of the runtime keeps its error and says how to narrow", async () => {
     const error = {
       code: "command.invalid",

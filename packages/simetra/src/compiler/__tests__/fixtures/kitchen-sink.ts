@@ -1376,7 +1376,12 @@ export function kitchenSink(): Map<string, string> {
         id: id(),
         name: "range",
         period: { from: "2026-01-01", to: null },
-        parts: [{ rows: [{ groups: [] }], measures: ["opening"] }],
+        parts: [
+          {
+            rows: [{ groups: [{ field: "period", step: "month" }] }],
+            measures: ["opening"],
+          },
+        ],
         measures: ["opening"],
       },
     ],

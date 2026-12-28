@@ -176,6 +176,20 @@ const EXACT_HINTS: readonly {
     hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields.",
   },
   {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportRecorderUnavailable,
+    },
+    hint: "This report cannot name the document (report-recorder-unavailable): a kind of document that writes its register is outside the catalog of the application. Remove the member named in path and send the call again.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportRecorderBalance,
+    },
+    hint: "The report cannot give a balance for this filter by `recorder` (report-recorder-balance). A balance is taken at the moment of one document: in filters use `eq` of one document, not under `or` or `not`, or remove the opening and closing measures and those computed from them.",
+  },
+  {
     where: { code: "command.invalid", reason: LIMIT_REASONS.reportUnsupported },
     hint: "The report does not form the member named in path yet (report-unsupported). A report now takes one part with one block in `rows`, without `cols`, and only the fields that describe lists: remove the member and send the call again; ask for another breakdown in a separate call.",
   },
