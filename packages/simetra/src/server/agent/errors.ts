@@ -246,6 +246,7 @@ const EXACT_HINTS: readonly {
     hint:
       "Nothing was saved: the records of the register named in `object` are not the ones `expected` states. " +
       "Read them again by the same `filter` and send the write with the new `expected` ([] when there are none); keep the changes another user made unless your task replaces them. " +
+      "For `replace` read every record under `filter`: go on from `continuation.offset` after a `truncated` page, and with `offset` after a page of `limit` rows. An incomplete `expected` is refused every time. " +
       "`error.operationIndex` is the position of the write in your batch. When it is absent, the code of the application wrote the register: repeat your call as it is, and if it is refused again, tell the user.",
   },
   {
@@ -303,16 +304,21 @@ const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент
 // бере з відповіді виклику.
+const READ_BACK =
+  "Read the affected objects by key (for a server-generated id, by distinguishing fields; records of a register have no id: by the attributes of their key)"
+
 const unknownHint = (code: string): string =>
   "The write may or may not have been saved: the connection was lost while the database was confirming it. " +
   "A blind retry may duplicate it. " +
-  "Read the affected objects by key (for a server-generated id, by distinguishing fields) and repeat only what is missing. " +
+  READ_BACK +
+  " and repeat only what is missing. " +
   `If it stays unclear, give the user the code ${code} and the requestId of this call for the operator.`
 
 const appliedHint = (code: string): string =>
   "The write is saved, but its result could not be returned. " +
   "Do not repeat the call: a repeat would write it again. " +
-  "Read the affected objects by key (for a server-generated id, by distinguishing fields) to see them. " +
+  READ_BACK +
+  " to see them. " +
   `If something looks wrong, give the user the code ${code} and the requestId of this call for the operator.`
 
 /**
