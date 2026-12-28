@@ -206,10 +206,13 @@ function fieldSteps(
   targets: Targets
 ): Comparator[] {
   if (reportStandardFieldOf(group.field) === "recorder") {
-    // Місце в часі рахує база тим самим вікном, що й залишок; схований
-    // документ стоїть за ним теж: інакше число не наростало б за рядками.
+    // Місце в часі дає база за тим самим правилом, що й наростання залишку;
+    // схований документ стоїть за ним теж: інакше число не наростало б за
+    // рядками. Побайтово: рядки приходять із різних операторів.
     const sign = direction === "desc" ? -1 : 1
-    return [(a, b) => sign * (a.place! - b.place!)]
+    return [
+      ({ place: a }, { place: b }) => (a === b ? 0 : a! < b! ? -sign : sign),
+    ]
   }
   const column = resolved.columns.get(group.field)!
   const valueOf = ({ key }: Line) => key.at(-1)!.value

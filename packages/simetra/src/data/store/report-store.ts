@@ -442,7 +442,11 @@ function createInstance(
         asked: withFixed(next.settings, fixed),
       }
       if (formed?.settings === text) formed = { ...formed, ...seen }
-      if (run?.settings === text) Object.assign(run, seen)
+      if (run?.settings === text) {
+        run.look = seen.look
+        run.own = seen.own
+        run.asked = seen.asked
+      }
       // Змінився лише варіант, на якому вибране стоїть (збережено як новий чи
       // видалено): числа, хоч би й давніші, стоять на ньому ж.
       const [was, now] = [choice.own?.id, next.own?.id]

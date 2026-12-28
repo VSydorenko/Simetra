@@ -747,6 +747,46 @@ it("chains of one part read a balance with an open end from one source", () => {
   expect(periodicities("2026-01-31")).toEqual(["recorder", "month"])
 })
 
+// Мутація: сусіди поза місяцем теж тягнуть своє джерело — звіт без спільного
+// місяця мусить читати те саме, що й сам-один.
+it("rows share the periods only with siblings inside one period", () => {
+  const month = { field: standard("period"), step: "month" as const }
+  const item = { field: field("item") }
+  const recorder = { field: standard("recorder") }
+  const read = (rows: ReportNode[], to: string | null = null) => {
+    const whole = resolved(
+      run(settings({ period: { from: null, to }, parts: [{ rows }] }))
+    )
+    const part = whole.parts[0]!
+    return part.rows.chains.map((row) => {
+      const { time, sharesPeriods } = reportCrossing(
+        whole,
+        part,
+        row,
+        part.cols.chains[0]!
+      )
+      return [time?.periodicity, sharesPeriods]
+    })
+  }
+  const inside = [{ ...month, rows: [item, recorder] }]
+  expect(read(inside)).toEqual([
+    ["recorder", true],
+    ["recorder", true],
+  ])
+  expect(read(inside, "2026-01-31")).toEqual([
+    ["month", false],
+    ["recorder", false],
+  ])
+  expect(read([{ ...month, rows: [item] }, recorder])).toEqual([
+    ["month", false],
+    ["recorder", false],
+  ])
+  expect(read([{ ...item, rows: [month, recorder] }])).toEqual([
+    ["month", false],
+    ["recorder", false],
+  ])
+})
+
 describe("prepareReport: own measures of the part", () => {
   const part = (measures: string[]) => ({
     parts: [{ rows: groups(field("company")), measures }],
