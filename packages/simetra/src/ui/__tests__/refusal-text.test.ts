@@ -84,6 +84,14 @@ describe("RefusalText поза карткою: перша причина й ск
     )
   })
 
+  it("«обов'язкове» платформи і слова застосунку про те саме місце — одна причина, його словами", () => {
+    const problems = [
+      { code: "fill.required", path: "title" },
+      { code: "contract", path: "title", message: WORDS },
+    ]
+    expect(said(refusal([], { problems }))).toBe("title: Вкажіть договір")
+  })
+
   it("обрізаний перелік не видає прийнятого числа за справжнє", () => {
     const many = Array.from({ length: 100 }, () => undefined)
     expect(

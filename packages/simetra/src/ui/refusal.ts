@@ -49,7 +49,8 @@ export function RefusalText(props: {
       : `${message(own)} ${detail}.`
   }
   const [first = props.error, ...rest] = refusalReasons(props.error)
-  if (rest.length === 0) return textOf(props.error)
+  // Відмові з однією причиною місце називає той, хто її показує.
+  if (first === props.error) return textOf(first)
   const object = first.object ?? props.object
   const entry = object && catalog?.byRef.get(`${object.kind}.${object.name}`)
   const [at] =
@@ -59,6 +60,8 @@ export function RefusalText(props: {
     place === undefined
       ? textOf(toldWithoutPlace(first))
       : `${place}: ${textOf(first)}`
+  // З кількох проблем одного місця лишилась одна причина.
+  if (rest.length === 0) return said
   // Обрізаний перелік справжнього числа не знає.
   const more =
     "problemsTruncated" in first && first.problemsTruncated === true
