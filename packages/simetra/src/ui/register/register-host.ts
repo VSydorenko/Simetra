@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type ReactElement,
 } from "react"
 import { useResult, type UseResultInput } from "simetra/data/react"
@@ -38,6 +39,7 @@ import {
 } from "./register-address"
 import { useInForce } from "./in-force"
 import { useOpenRecord, type RegisterRecordPlace } from "./open-record"
+import { useRegisterRecords } from "./records"
 import { registerColumns } from "./register-columns"
 import {
   RegisterStatus,
@@ -109,10 +111,11 @@ export interface RegisterPart {
 /**
  * The standard screen of a register, on the parts of the standard list: the
  * movements of an accumulation register, or the records of an information
- * register, all of them or those in force on a date. It only reads: the
- * documents write the records they own. The newest stand first; a
+ * register, all of them or those in force on a date. The newest stand first; a
  * filter, a sort and the columns work as in `ListHost`. A press or `Enter` on a
- * movement opens the document that wrote it.
+ * movement opens the document that wrote it. A record of an independent
+ * information register opens in its form, and with the right to write a person
+ * adds, changes and deletes records there; the rest is written by documents.
  * Needs `CatalogProvider`, `NavigationProvider`, `DataRuntimeProvider` and the
  * stylesheet `simetra/ui/styles.css`.
  */
@@ -279,8 +282,17 @@ function RegisterScreen(
   }, [contentKey])
 
   const scope = registerScope(entry, catalog, selectedScope)
+  const root = useRef<HTMLDivElement | null>(null)
   const grid = useRef<HTMLDivElement | null>(null)
-  const onFocus = useTableFocus(grid)
+  const onTableFocus = useTableFocus(grid)
+  const records = useRegisterRecords({
+    ...{ name: object, register: entry, place: props.record },
+    ...{ view, address, date, today, root },
+  })
+  const onFocus = (event: FocusEvent) => {
+    onTableFocus(event)
+    records.onFocus(event)
+  }
   const isFiltered = address.filter.size > 0
   const table: RegisterTableProps = {
     register: entry,
@@ -293,6 +305,7 @@ function RegisterScreen(
     onSort: change.onSort,
     size: part === undefined ? "page" : "content",
     contentKey,
+    ...records.table,
     empty: createElement(NothingFound, {
       title: message(
         date === undefined ? "register.empty" : "register.emptyOnDate"
@@ -306,6 +319,7 @@ function RegisterScreen(
   return createElement(
     "div",
     {
+      ref: root,
       "data-region": "register",
       "data-object": object,
       "data-view-state": viewStateOf(view.status),
@@ -333,8 +347,11 @@ function RegisterScreen(
         createElement(
           "div",
           { "data-region": "panel", className: "simetra-list__panel" },
-          createElement(RegisterStatus, { view, hasFilter: true })
-        )
+          createElement(RegisterStatus, {
+            ...{ view, hasFilter: true, note: records.note },
+          })
+        ),
+        records.add
       ),
       createElement(ListBar, {
         known,
@@ -364,7 +381,8 @@ function RegisterScreen(
     // Лише в картці: на сторінці зріз був би на кожен ключ регістра.
     part === undefined || inForce === undefined
       ? createElement(RegisterTable, table)
-      : createElement(MarkedTable, { ...table, inForce })
+      : createElement(MarkedTable, { ...table, inForce }),
+    records.window
   )
 }
 
