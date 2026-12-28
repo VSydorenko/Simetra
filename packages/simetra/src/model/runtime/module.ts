@@ -385,9 +385,11 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     /** The stored row, as the last writer left it; absent for a new row. */
     stored?: Candidate<E>
     /**
-     * The document is to be posted: the operation is `post`, a `post` of the
-     * same document follows in the batch, or it is an `update` of a posted
-     * document. `false` for a draft: ask then only for what a draft needs.
+     * The document is to be posted: the operation is `post`, or the last
+     * `create` or `update` before a `post` of the same document in the batch, or
+     * the last `update` of a posted document. `false` for a draft and for an
+     * earlier write of the batch, which a later one may complete: ask then only
+     * for what a draft needs.
      */
     forPosting: boolean
   }): readonly Problem[] | Promise<readonly Problem[]>

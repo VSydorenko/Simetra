@@ -481,8 +481,39 @@ describe("forPosting", () => {
       [update({ memo: "x" }), update({ memo: "y" })].map((op, i) =>
         i === 0 ? op : ({ ...op, expectedVersion: undefined } as Operation)
       ),
-      [true, true],
+      [false, true],
       posted,
+    ],
+    // Раннє ще може доповнити наступна зміна.
+    [
+      "create, update, post",
+      [create(), act("update", { values: { contract: "c" } }), thenPost],
+      [false, true],
+    ],
+    [
+      "update, update, post",
+      [
+        update({ memo: "x" }),
+        act("update", { values: { memo: "y" } }),
+        thenPost,
+      ],
+      [false, true],
+    ],
+    [
+      "update, update, post of a posted document",
+      [
+        update({ memo: "x" }),
+        act("update", { values: { memo: "y" } }),
+        thenPost,
+      ],
+      [false, true],
+      posted,
+    ],
+    // Зняття позначки документа не доповнює.
+    [
+      "update, unmark, post",
+      [update({ memo: "x" }), act("markDeletion", { mark: false }), thenPost],
+      [true],
     ],
     [
       "update of a posted document, post",

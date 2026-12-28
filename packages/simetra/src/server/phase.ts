@@ -116,15 +116,7 @@ export type PreparedOperation = PreparedFacts &
         /** Хто проводить документ після `update`. */
         reposting: Reposting
       }
-    | {
-        action: "create"
-        /** Далі в пакеті — `post` цього ключа. */
-        reposting?: "client"
-      }
-    | {
-        action: Exclude<ObjectOperation, "create" | "update">
-        reposting?: never
-      }
+    | { action: Exclude<ObjectOperation, "update">; reposting?: never }
   )
 
 /** Будь-яка операція після {@link prepareInput}. */
@@ -145,6 +137,12 @@ type PreparedFacts = RowOperation & {
    * обчислює лише `prepareInput`.
    */
   reconciliation: Reconciliation
+  /**
+   * `create` чи `update`, після якого пакет проводить документ, не змінюючи його
+   * вдруге: лише він судить документ для проведення. Чого бракує раніше, те ще
+   * може дати наступна зміна.
+   */
+  postsNext?: true
 }
 
 /**
@@ -627,9 +625,12 @@ export function prepareInput(
     const later = prepared.flatMap((next, j) =>
       j > i && next.action !== "write" && keys[j] === keys[i] ? [next] : []
     )
-    const reposting = repostingOf(later)
-    if (op.action === "update") return { ...op, reposting }
-    return reposting === "client" ? { ...op, reposting } : op
+    const next = later.find((o) => o.action === "update" || movesPosting(o))
+    const written =
+      next?.action === "post" ? { ...op, postsNext: true as const } : op
+    return written.action === "update"
+      ? { ...written, reposting: repostingOf(later) }
+      : written
   })
 }
 
@@ -652,18 +653,19 @@ function foldedInput(
   return { ...ids, creatorMember: values }
 }
 
+/** Чи міняє операція проведення; зняття позначки його не чіпає. */
+const movesPosting = (op: RowOperation): boolean =>
+  op.action === "post" ||
+  op.action === "unpost" ||
+  (op.action === "markDeletion" && op.mark)
+
 /**
  * {@link Reposting} за пізнішими операціями того самого ключа. Вирішує перша, що
  * змінює проведення; зняття позначки його не чіпає, тож іде нарівні з
  * відсутньою операцією.
  */
 function repostingOf(later: readonly RowOperation[]): Reposting {
-  const next = later.find(
-    (op) =>
-      op.action === "post" ||
-      op.action === "unpost" ||
-      (op.action === "markDeletion" && op.mark)
-  )
+  const next = later.find(movesPosting)
   if (next !== undefined) return next.action === "post" ? "client" : "refused"
   return later.some((op) => op.action === "update") ? "later" : "now"
 }
@@ -1227,8 +1229,8 @@ async function fillCheck(
 }
 
 /**
- * Чи судить фаза документ як проведений: далі в пакеті є `post`, або проводить
- * сервер, або це й є `post`. `undefined` — перевіряти нічого: стан рядка
+ * Чи судить фаза документ як проведений: це `post` або остання зміна перед
+ * проведенням, яке робить пакет чи сервер. `undefined` — перевіряти нічого: стан рядка
  * скаже ядро, інакше людина заповнила б поля й лише тоді дізналася, що
  * документ уже проведено чи позначено.
  */
@@ -1242,8 +1244,8 @@ function postingOf(
   const marked = mark !== undefined && row?.[mark.name] === true
   if (op.action === "post")
     return row?.posted === true || marked ? undefined : true
-  if (op.reposting === "client") return !marked
-  return chain.owesPosting(keyOf(op))
+  if (op.postsNext === true) return !marked
+  return op.reposting === "now" && chain.owesPosting(keyOf(op))
 }
 
 /** Метод модуля об'єкта за подією після ядра. */
@@ -1557,7 +1559,7 @@ async function runObjectPhase(
     // Без замка й допуску бракувати нічому: про це сказав сам вхід.
     const posting =
       admission === undefined
-        ? op.reposting === "client"
+        ? op.postsNext === true
         : postingOf(object, op, admission, chain)
     if (admission !== undefined && posting !== undefined)
       for (const participant of participants)
@@ -1767,7 +1769,7 @@ function gateOf(
   const lacking = () =>
     steps.fillCheck === true &&
     (op.action === "create" || op.action === "update"
-      ? mayLack(object, op, op.action === "create" && op.reposting === "client")
+      ? mayLack(object, op, op.action === "create" && op.postsNext === true)
       : requiresOnPost(object))
   if (op.action === "create") return coded || lacking() ? "admit" : undefined
   return coded || judgesPosted(object, op, steps) || lacking()

@@ -551,6 +551,30 @@ describe("for posting", () => {
     expect(await stateOf(id)).toMatchObject({ posted: true, movements: 1 })
   })
 
+  it("what a write of the batch leaves empty, a later one may give before the post", async () => {
+    const id = randomUUID()
+    const change = (values: Values) =>
+      ({ action: "update", object: ENTRY, id, values }) as Operation
+    const first = createEntry(id, { label: null, note: null })
+    // Стан: без останньої зміни пакет відмовляє.
+    expect(
+      await problemsOf([first, change({ label: "b" }), thenPost(id)])
+    ).toEqual([onPost("note")])
+    await run([
+      first,
+      change({ label: "b" }),
+      change({ note: "b" }),
+      thenPost(id),
+    ])
+    expect(await stateOf(id)).toMatchObject({ posted: true, movements: 1 })
+    // Проведений документ проводить сервер — теж після останньої зміни.
+    await run([
+      await act("update", id, { values: { label: null } }),
+      change({ label: "c", memo: "x" }),
+    ])
+    expect(await stateOf(id)).toMatchObject({ posted: true, memo: "x" })
+  })
+
   it("an update of a posted document is for posting: the refusal leaves it posted", async () => {
     const id = await draft()
     await run(await act("post", id))
