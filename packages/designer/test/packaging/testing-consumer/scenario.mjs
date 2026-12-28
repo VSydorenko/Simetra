@@ -111,6 +111,7 @@ try {
       const created = await rt.as(a).run({
         action: "create",
         object: ORGANIZATION,
+        values: { description: "Consumer org" },
         creatorMember: {},
       })
       org = created.operations[0].row.ref
