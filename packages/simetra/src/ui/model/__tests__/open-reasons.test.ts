@@ -1,3 +1,4 @@
+import { mutationStatus } from "simetra/data"
 import { frozenValues, type CommandError } from "simetra/model"
 import {
   createFormController,
@@ -447,6 +448,23 @@ describe("новий запис", () => {
     expect(placesOf(o.form)).toEqual([{ field: "title" }, { field: "status" }])
     enter(o.form, { field: "status", value: "Closed" })
     expect(placesOf(o.form)).toEqual([{ field: "title" }])
+  })
+
+  it("відмова, яку вже зняли деінде, — не дія форми: наявний і новий запис", async () => {
+    const existing = await refused("title")
+    const created = openedNew()
+    enter(created.form, { field: "title", value: "mine" })
+    created.form.save()
+    await created.writer.attempts[0]!.refuse("failed", refusal("title"))
+    for (const { form, writer } of [existing, created]) {
+      expect(form.getState()).toMatchObject({ action: "save", carried: true })
+      const status = mutationStatus(writer.attempts[0]!.mutation)
+      if (status.state !== "failed") throw new Error("not refused")
+      status.cancel()
+      expect(form.getState()).toMatchObject({
+        ...{ action: undefined, carried: false, reasons: [] },
+      })
+    }
   })
 
   it("рядок сховано правами: ні причин, ні самої відмови", async () => {
