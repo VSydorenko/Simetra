@@ -875,8 +875,8 @@ for (const width of [1280, 390])
     }
   })
 
-// Ріст результату в браузері: 250 рухів — 200, «Показати ще» — решта.
-test("the movements of a long document are read further by a button, 1280 and 390 px", async ({
+// Ріст результату в браузері: 250 рухів — 200, прокрутка до краю — решта.
+test("the movements of a long document are read further by scrolling, 1280 and 390 px", async ({
   app,
   browser,
 }, testInfo) => {
@@ -918,13 +918,14 @@ test("the movements of a long document are read further by a button, 1280 and 39
       await openCard(page, app, `goods-receipts/${receipt}`)
       await page.getByRole("tab", { name: "Movements" }).click()
       const stock = page.locator('[data-movements$=".Stock"]')
-      // Рядки віртуалізовано: їх число каже сітка, разом із шапкою.
+      // Рядки віртуалізовано: їх число каже сітка, разом із шапкою; `-1` —
+      // рядки ще є.
       const grid = stock.getByRole("grid")
-      const more = stock.getByRole("button", { name: "Show more" })
-      await expect(grid).toHaveAttribute("aria-rowcount", "201")
-      await more.click()
+      await expect(grid).toHaveAttribute("aria-rowcount", "-1")
+      await stock.locator("[data-scroll]").evaluate((area) => {
+        area.scrollTop = area.scrollHeight
+      })
       await expect(grid).toHaveAttribute("aria-rowcount", "251")
-      await expect(more).toHaveCount(0)
       await page.screenshot({
         path: testInfo.outputPath(`movements-${width}.png`),
         fullPage: true,
