@@ -122,8 +122,16 @@ interface RecordChoice {
    * record as it is shown now.
    */
   readonly keepMine: (() => boolean) | undefined
-  /** «Take theirs»: drops the entered values and goes on with the re-read record. */
-  readonly takeTheirs: () => boolean
+  /**
+   * «Take theirs»: drops the entered values and goes on with the re-read
+   * record. None for a deletion: it has not asked about the entered values.
+   */
+  readonly takeTheirs: (() => boolean) | undefined
+  /**
+   * «Do not delete», only for a deletion: goes on with the re-read record, and
+   * the entered values stay over it.
+   */
+  readonly keepRecord: (() => boolean) | undefined
 }
 
 /**
@@ -182,6 +190,7 @@ export type RecordFormState = RecordFormFacts &
         readonly state: "gone"
         readonly keepMine: (() => boolean) | undefined
         readonly takeTheirs: (() => boolean) | undefined
+        readonly keepRecord?: undefined
       }
     | {
         readonly state: "refused"
@@ -694,9 +703,7 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
     touched = true
   }
 
-  function choiceOf(
-    judged: Extract<Phase, { at: "judging" }>
-  ): Pick<RecordChoice, "keepMine"> & { takeTheirs: () => boolean } {
+  function choiceOf(judged: Extract<Phase, { at: "judging" }>): RecordChoice {
     const { attempt, verdict } = judged
     const removes = attempt.action === "remove" && verdict?.is === "foreign"
     const edit = verdict && editOfMine(attempt, verdict)
@@ -708,6 +715,19 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
       rights.write &&
       isWhole &&
       (drop !== undefined || next?.is === "attempt" || next?.is === "nothing")
+    /** Далі — з перечитаним записом; `settle` вирішує, що стає з набраним. */
+    const goOn = (settle: () => void): boolean => {
+      if (phase !== judged) return false
+      settle()
+      initial = NOTHING
+      if (verdict?.is === "foreign") {
+        origin = verdict.key
+        seen = verdict.server
+      } else seen = null
+      open(OPEN)
+      commit()
+      return true
+    }
     return {
       keepMine: offers
         ? () => {
@@ -725,18 +745,11 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
             return true
           }
         : undefined,
-      takeTheirs() {
-        if (phase !== judged) return false
-        clearInput()
-        initial = NOTHING
-        if (verdict?.is === "foreign") {
-          origin = verdict.key
-          seen = verdict.server
-        } else seen = null
-        open(OPEN)
-        commit()
-        return true
-      },
+      takeTheirs: removes ? undefined : () => goOn(clearInput),
+      keepRecord: removes
+        ? // Без набраного форма знову йде за показом.
+          () => goOn(() => (touched = input.size > 0))
+        : undefined,
     }
   }
 
@@ -831,7 +844,8 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
         const { attempt, verdict } = phase
         const { action } = attempt
         if (verdict !== undefined && choice !== undefined) {
-          if (verdict.is === "gone") return { state: "gone", ...choice }
+          if (verdict.is === "gone")
+            return { state: "gone", ...choice, keepRecord: undefined }
           const { server } = verdict
           const { base, sent, from, to } = attempt
           // Послане могло збігтися з чужим; тоді зміну видно лише проти баченого.

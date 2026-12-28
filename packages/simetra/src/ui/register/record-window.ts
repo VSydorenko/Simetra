@@ -614,7 +614,7 @@ function Status(props: {
           button("action.checkAgain", refresh)
         )
       case "foreign": {
-        const { action, keepMine, takeTheirs } = state
+        const { action, keepMine, takeTheirs, keepRecord } = state
         const isRemoval = action === "remove"
         return said(
           "record.foreign",
@@ -629,7 +629,7 @@ function Status(props: {
             : button("action.keepMine", run(keepMine)),
           button(
             isRemoval ? "remove.stay" : "action.takeTheirs",
-            run(takeTheirs)
+            run(isRemoval ? keepRecord : takeTheirs)
           )
         )
       }
