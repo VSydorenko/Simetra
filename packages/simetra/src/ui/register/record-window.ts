@@ -44,7 +44,7 @@ import type { DialogProps } from "../primitives/dialog"
 import { NoticeBand, type NoticeTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
-import { useReturnFocus } from "../return-focus"
+import { isFocusElsewhere, useReturnFocus } from "../return-focus"
 import { registerCarrier, useNewRecordScopes } from "../selected-scope"
 import {
   recordKeyOfValues,
@@ -234,6 +234,8 @@ function Notices(props: Notice): ReactElement {
   )
 }
 
+const NONE: ReadonlySet<string> = new Set()
+
 /** What a question about a deletion shows and what the consent runs: one state. */
 interface Removal {
   readonly values: Values
@@ -295,7 +297,7 @@ function RecordForm(
     form.getState
   )
   const server = state.state === "foreign" ? state.server : undefined
-  const name = useRecordName(entry, columns, [state.seen, server])
+  const name = useRecordName(entry, columns, [state.seen, server, state.values])
 
   const root = useRef<HTMLDivElement | null>(null)
   const refreshes = useRef(new Set<() => void>())
@@ -322,8 +324,15 @@ function RecordForm(
   // Причину недописаного кажуть, коли людина пішла з поля, а не з першої літери.
   const [typing, setTyping] = useState<string>()
   const [removal, setRemoval] = useState<Removal>()
+  // Значення запису не переживають права на нього й тут.
+  if (removal !== undefined && state.state === "purged") setRemoval(undefined)
+  /** Обов'язкові поля, без яких не збережено: їх ще не заповнено. */
+  const [empty, setEmpty] = useState<ReadonlySet<string>>(NONE)
   const errorAt = (field: string): CardWriteError | undefined =>
     (typing === field ? undefined : state.errors[field]) ??
+    (empty.has(field) && (state.values[field] ?? null) === null
+      ? emptyRefusal(field)
+      : undefined) ??
     (state.state === "refused" && state.places.includes(field)
       ? state.error
       : undefined)
@@ -336,8 +345,10 @@ function RecordForm(
       (state.seen !== undefined && state.seen[name] === undefined)
     return isShown ? "view" : state.open ? "edit" : "closed"
   }
+  const foot = useRef<HTMLDivElement | null>(null)
   const askFocus = useRefusedFocus(
     root,
+    foot,
     columns.find(({ name }) => errorAt(name) !== undefined)?.name,
     state
   )
@@ -352,10 +363,10 @@ function RecordForm(
         // Порожнє в наявному записі, якого не чіпали, правці не заважає.
         (state.seen === undefined || state.edited.has(column.name))
     )
-    // Той самий текст, що дав би сервер, але без спроби запису: з відмовою поля
-    // форма не пише.
-    for (const { name } of missing) form.change(name, null, emptyRefusal(name))
-    form.save()
+    // Той самий текст, що дав би сервер, але без спроби запису. Не введенням:
+    // людина нічого не ввела, і вихід про це не питає.
+    setEmpty(new Set(missing.map(({ name }) => name)))
+    if (missing.length === 0) form.save()
   }
   const run = (act: (() => boolean) | undefined) =>
     act && (() => void (leaving || act()))
@@ -366,7 +377,6 @@ function RecordForm(
       : scope.value === undefined
         ? undefined
         : { kind: scope.kind, value: scope.value }
-  const isAsking = removal !== undefined && state.state !== "purged"
   return createElement(
     Frame,
     {
@@ -410,6 +420,7 @@ function RecordForm(
                 ...{ register, column, rowScope },
                 step: column.name === periodName ? step : undefined,
                 values: state.values,
+                nameOf: name.value,
                 mode: modeOf(column),
                 unknown:
                   state.seen !== undefined &&
@@ -431,9 +442,10 @@ function RecordForm(
           ),
     createElement(
       "div",
-      { className: "simetra-record__foot" },
+      { ref: foot, className: "simetra-record__foot" },
       createElement(Status, {
         ...{ state, entry, refresh, columns, run },
+        isNew: "initial" in record,
         onOpen: props.onOpen,
         onRemove: setRemoval,
       }),
@@ -454,7 +466,7 @@ function RecordForm(
           onStay: question.stay,
           onLeave: question.leave,
         })
-      : isAsking
+      : removal !== undefined
         ? createElement(QuestionDialog, {
             about: "remove",
             subject: name.whole(removal.values),
@@ -534,6 +546,8 @@ function RecordFeed(props: {
  */
 function useRefusedFocus(
   root: RefObject<HTMLElement | null>,
+  /** What holds the buttons. */
+  actions: RefObject<HTMLElement | null>,
   refused: string | undefined,
   { state }: RecordFormState
 ): () => void {
@@ -543,7 +557,7 @@ function useRefusedFocus(
     isAsked.current = false
     if (
       refused === undefined ||
-      document.activeElement?.closest("[data-field-slot]") != null
+      isFocusElsewhere(root.current, actions.current)
     )
       return
     ;[
@@ -564,6 +578,8 @@ function Status(props: {
   state: RecordFormState
   entry: CatalogEntryRegister
   columns: readonly FieldColumn[]
+  /** The window was opened to add a record. */
+  isNew: boolean
   refresh(this: void): void
   run(act: (() => boolean) | undefined): (() => void) | undefined
   onOpen(this: void, record: RegisterRecord): void
@@ -590,9 +606,6 @@ function Status(props: {
               refusalActions: button("action.retry", refresh),
             }
       case "editing":
-        // Введене лишається, а записати його вже не можна.
-        if (!state.writable && state.edited.size > 0)
-          return said("outcome.forbidden", "warning")
         return state.notWritten === undefined
           ? {}
           : said(
@@ -638,7 +651,9 @@ function Status(props: {
         return said(
           standardColumn(entry, "period") === undefined
             ? "record.keyTaken"
-            : "record.keyTakenOnDate",
+            : stepOf(entry) === "day"
+              ? "record.keyTakenOnDate"
+              : "record.keyTakenOnPeriod",
           "warning",
           button("action.openIt", key && (() => onOpen({ key })))
         )
@@ -665,8 +680,32 @@ function Status(props: {
         return {}
     }
   }
-  return createElement(Notices, { ...noticeOf(), object: entry })
+  const notice = noticeOf()
+  // Записати вже не можна, а людина прийшла писати: кнопок немає, тож причину
+  // каже текст, хоч би що ще казав стан.
+  const isDenied =
+    !state.writable &&
+    (props.isNew || state.edited.size > 0) &&
+    DECIDED.has(state.state)
+  return createElement(Notices, {
+    ...notice,
+    ...(isDenied
+      ? {
+          tone: "warning" as const,
+          text: [notice.text, message("outcome.forbidden")]
+            .filter((one) => one !== undefined)
+            .join(". "),
+        }
+      : {}),
+    object: entry,
+  })
 }
+
+/** The states that wait for the user, not for an answer. */
+const DECIDED: ReadonlySet<RecordFormState["state"]> = new Set([
+  ...(["editing", "unknown", "foreign"] as const),
+  ...(["keyTaken", "gone", "refused"] as const),
+])
 
 /** «Save» and «Delete»; none without the right to write. */
 function Actions(props: {

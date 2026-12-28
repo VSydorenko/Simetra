@@ -68,7 +68,7 @@ import { Notice, stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
 import { isFolder } from "../folder"
-import { useReturnFocus } from "../return-focus"
+import { isFocusElsewhere, useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { BackToList } from "./back-to-list"
@@ -1014,16 +1014,8 @@ function useRefusalFocus(
     if (!asked.current || draft.state === "saving") return
     asked.current = false
     if (refused === undefined) return
-    // Хто вже пише деінде, місця не втрачає. Сама картка — теж «фокус упав»:
-    // на неї він вертається, коли зникла натиснута дія.
-    const active = document.activeElement
-    if (
-      active !== null &&
-      active !== document.body &&
-      active !== root.current &&
-      actions.current?.contains(active) !== true
-    )
-      return
+    // Хто вже пише деінде, місця не втрачає.
+    if (isFocusElsewhere(root.current, actions.current)) return
     show(refused.tab, () => {
       // Про рядки каже їхня таблиця: місця в них сервер певно не називає.
       if (refused.type === "section") return
