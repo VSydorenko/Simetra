@@ -871,9 +871,47 @@ describe("the choice after a foreign change", () => {
     expect(h.in("deleted").key).toEqual(KEY)
   })
 
+  it("«do not delete» keeps the input over the re-read record", async () => {
+    const h = shown()
+    h.form.change("note", "mine")
+    h.now().remove!()
+    await h.last().refuse("conflict", AT(0))
+    h.read(ready(row({ price: "11" })))
+    expect(h.in("foreign").takeTheirs).toBeUndefined()
+    expect(h.in("foreign").keepRecord!()).toBe(true)
+    expect(h.in("editing")).toMatchObject({
+      ...{ seen: row({ price: "11" }), unsent: true, notWritten: undefined },
+      values: row({ price: "11", note: "mine" }),
+    })
+    // Бачене знову стале: набране стоїть на ньому.
+    h.read(ready(row({ price: "14" })))
+    expect(h.now().seen).toEqual(row({ price: "11" }))
+    h.form.save()
+    expect(h.sent()).toMatchObject([
+      { records: [{ note: "mine" }], expected: [{ note: "bank" }] },
+    ])
+  })
+
+  it("«do not delete» without input follows the view again", async () => {
+    const h = removed()
+    await h.last().refuse("conflict", AT(0))
+    h.read(ready(row({ price: "11" })))
+    const { keepRecord } = h.in("foreign")
+    h.read(ready(row({ price: "13" })))
+    expect(keepRecord!()).toBe(false)
+    expect(h.in("foreign").keepRecord!()).toBe(true)
+    h.read(ready(row({ price: "14" })))
+    expect(h.in("editing").seen).toEqual(row({ price: "14" }))
+  })
+
+  it("«do not delete» is only of a deletion", async () => {
+    const h = await foreign(row({ price: "11" }))
+    expect(h.in("foreign").keepRecord).toBeUndefined()
+  })
+
   it("«take theirs» drops the input and goes on with the re-read record", async () => {
     const h = await foreign(row({ price: "11" }))
-    expect(h.in("foreign").takeTheirs()).toBe(true)
+    expect(h.in("foreign").takeTheirs!()).toBe(true)
     expect(h.in("editing")).toMatchObject({
       ...{ seen: row({ price: "11" }), values: row({ price: "11" }) },
       ...{ unsent: false, notWritten: undefined },
@@ -898,7 +936,7 @@ describe("the choice after a foreign change", () => {
     const { keepMine, takeTheirs } = h.in("foreign")
     h.read(ready(row({ price: "13" })))
     expect(h.in("foreign").server.price).toBe("13")
-    expect([keepMine!(), takeTheirs()]).toEqual([false, false])
+    expect([keepMine!(), takeTheirs!()]).toEqual([false, false])
     expect(h.attempts).toHaveLength(1)
     expect(h.in("foreign").values.price).toBe("12")
   })
@@ -1029,7 +1067,7 @@ describe("rights", () => {
     h.form.setRights({ read: true, write: false })
     expect(h.in("foreign").keepMine).toBeUndefined()
     expect(keepMine!()).toBe(false)
-    expect(h.in("foreign").takeTheirs()).toBe(true)
+    expect(h.in("foreign").takeTheirs!()).toBe(true)
   })
 
   it.each<[string, (h: ReturnType<typeof opened>) => void]>([

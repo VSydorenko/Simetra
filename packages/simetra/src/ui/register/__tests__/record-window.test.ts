@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent } from "@testing-library/react"
+import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CommandError } from "simetra/model"
@@ -164,6 +164,16 @@ describe("новий запис", () => {
     expect(document.activeElement).toBe(input)
   })
 
+  it("позначене порожнє — не введене: вихід не питає, а заповнене зберігається", async () => {
+    const o = await added({ period: at("2026-12-27") })
+    await save(o)
+    expect(o.slot("goods").textContent).toContain(en["outcome.fillIn"])
+    act(() => o.form()!.focus())
+    act(pressEscape)
+    expect(askedQuestion()).toBeNull()
+    expect(o.onClose).toHaveBeenCalledTimes(1)
+  })
+
   it("незакінчена дата не йде на сервер, а стерта каже, що її треба", async () => {
     const o = await added()
     o.type("period", "2026-12-")
@@ -320,6 +330,65 @@ describe("наявний запис", () => {
   })
 })
 
+it("регістр за секундою: час із секундами; та сама секунда — той самий запис", async () => {
+  const stored = { ...STORED, period: "2026-12-22T09:08:07.000000Z" }
+  const bySecond = () =>
+    opened(
+      { record: { key: { ...KEY, period: stored.period } } },
+      { register: pricesOf({ periodicity: "Second" }), rows: [stored] }
+    )
+  const o = await bySecond()
+  const shown = o.input("period")!.value
+  expect(shown).toContain("09:08:07")
+  o.type("period", shown.replace("09:08:07", "10:00:01"))
+  o.type("period", shown)
+  o.type("price", "42")
+  await save(o)
+  expect(o.stored()).toEqual([{ ...stored, price: "42" }])
+  cleanup()
+
+  const moved = await bySecond()
+  moved.type("period", shown.replace("09:08:07", "10:00:01"))
+  await save(moved)
+  expect(moved.stored()).toEqual([
+    { ...stored, period: "2026-12-22T10:00:01Z" },
+  ])
+})
+
+it("порожній вимір — теж запис: відкривається, міняється й зветься словом", async () => {
+  const stored = { ...STORED, goods: null }
+  const o = await opened(
+    { record: { key: { ...KEY, goods: null } } },
+    {
+      register: pricesOf({ goods: { required: false, notNull: undefined } }),
+      rows: [STORED, stored],
+    }
+  )
+  o.type("price", "42")
+  await save(o)
+  expect(o.stored()).toEqual([STORED, { ...stored, price: "42" }])
+})
+
+it("вимір, що посилається на кілька об'єктів, зветься назвою запису", async () => {
+  const goods = { type: "Catalog.Task", id: key(1) }
+  const pair = {
+    typeColumn: "goods_type",
+    targets: [
+      { object: { kind: "Catalog" as const, name: "Task" }, label: "task" },
+    ],
+  }
+  const register = pricesOf({
+    goods: { type: "UUID", ref: undefined, pair },
+  })
+  const o = await opened(
+    { record: { key: { ...KEY, goods } } },
+    { register, rows: [{ ...STORED, goods }] }
+  )
+  expect(o.slot("goods").textContent).toBe("goodsNail 1")
+  await o.give({ pinned: { goods }, record: { initial: {} } })
+  expect(o.slot("goods").textContent).toBe("goodsNail 1")
+})
+
 describe("видалення", () => {
   it("питання називає товар, дату й значення; «Не видаляти» лишає запис", async () => {
     const o = await opened({}, { locale: "uk" })
@@ -367,6 +436,42 @@ describe("видалення", () => {
   it("новий запис видалити нічого", async () => {
     const o = await added()
     expect(o.button(en["action.delete"])).toBeUndefined()
+  })
+})
+
+describe("видалення над набраним", () => {
+  /** Набрано, видалення зустріло чужу зміну ціни. */
+  const refusedOver = async (name: string, value: string) => {
+    const o = await opened()
+    o.type(name, value)
+    o.press(en["action.delete"])
+    o.setRows([{ ...STORED, price: "50.00" }])
+    answer(en["remove.confirm"])
+    await flush()
+    expect(o.status()).toContain(en["record.foreign"])
+    return o
+  }
+
+  it("«Не видаляти» лишає набране, і воно зберігається над чужою зміною", async () => {
+    const o = await refusedOver("note", "mine")
+    expect(o.button(en["action.takeTheirs"])).toBeUndefined()
+    o.press(en["remove.stay"])
+    await flush()
+    expect(o.input("note")!.value).toBe("mine")
+    expect(o.input("price")!.value).toBe("50.00")
+    expect(o.port.runs).toBe(1)
+    await save(o)
+    expect(o.stored()).toEqual([{ ...STORED, price: "50.00", note: "mine" }])
+  })
+
+  it("набране того самого поля лишається, а вихід про нього питає", async () => {
+    const o = await refusedOver("price", "42")
+    o.press(en["remove.stay"])
+    await flush()
+    expect(o.input("price")!.value).toBe("42.00")
+    act(() => o.form()!.focus())
+    act(pressEscape)
+    expect(askedQuestion()).not.toBeNull()
   })
 })
 
@@ -491,6 +596,17 @@ describe("ключ зайнято", () => {
     ])
   })
 
+  it("крок довший за день — «за цей період»", async () => {
+    const month = { ...STORED, period: "2026-12-01T00:00:00.000000Z" }
+    const o = await added(
+      { goods: key(1), period: at("2026-12-01") },
+      { register: pricesOf({ periodicity: "Month" }), rows: [month] }
+    )
+    o.type("price", "42")
+    await save(o)
+    expect(o.status()).toBe("There is already a record for this period")
+  })
+
   it("регістр без періоду про дату не каже", async () => {
     const { period, ...row } = STORED
     void period
@@ -550,7 +666,56 @@ describe("відмова", () => {
   })
 })
 
+it("відмова не забирає фокус у того, хто вже пише поза панеллю", async () => {
+  const outside = document.body.appendChild(document.createElement("input"))
+  const o = await opened()
+  o.type("price", "42")
+  o.port.held = []
+  o.port.refusal = {
+    ...{ code: "command.constraint", fate: "not_applied", operationIndex: 0 },
+    ...{ path: "records.0.price", pathKind: "record" },
+    object: { kind: "InformationRegister", name: "Prices" },
+  } as CommandError
+  o.press(en["action.save"])
+  await flush()
+  act(() => outside.focus())
+  await o.release()
+  expect(o.input("price")!.getAttribute("aria-invalid")).toBe("true")
+  expect(document.activeElement).toBe(outside)
+  outside.remove()
+})
+
 describe("права", () => {
+  it("новий незайманий: `write` зникло — сказано чому", async () => {
+    const o = await added()
+    await o.allow("read")
+    expect(o.button(en["action.save"])).toBeUndefined()
+    expect(o.status()).toContain(en["outcome.forbidden"])
+  })
+
+  it.each([
+    ["чужа зміна", [{ ...STORED, price: "50.00" }], "record.foreign"],
+    ["запису вже немає", [], "record.gone"],
+  ] as const)("%s, а `write` зникло: сказано обидва", async (_, rows, text) => {
+    const o = await opened()
+    o.type("price", "42")
+    o.setRows(rows)
+    await save(o)
+    await o.allow("read")
+    expect(o.status()).toContain(en[text])
+    expect(o.status()).toContain(en["outcome.forbidden"])
+  })
+
+  it("питання про видалення не оживає, коли право повернулось", async () => {
+    const o = await opened()
+    o.press(en["action.delete"])
+    await o.allow()
+    expect(askedQuestion()).toBeNull()
+    await o.allow("read", "write")
+    expect(o.input("price")!.value).toBe("41.50")
+    expect(askedQuestion()).toBeNull()
+  })
+
   it("без `write` — лише читання", async () => {
     const o = await opened({}, { actions: ["read"] })
     expect(o.slot("price").textContent).toContain("41.50")

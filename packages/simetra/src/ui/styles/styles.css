@@ -3715,7 +3715,8 @@
   }
 
   /*
-   * Форма запису регістра: дії стоять унизу панелі, а довгі поля йдуть під них.
+   * Форма запису регістра: прокручуються поля, а назва й дії стоять. Липкий низ
+   * лежав би на полі з фокусом: висота смуги над діями щоразу інша.
    */
   .simetra-dialog__body:has(> .simetra-record) {
     display: flex;
@@ -3725,20 +3726,27 @@
 
   .simetra-record {
     display: flex;
-    flex: 1 0 auto;
+    flex: 1 1 auto;
     flex-direction: column;
+    min-height: 0;
     padding-bottom: 0;
   }
 
+  .simetra-record > .simetra-card__fields {
+    flex: 0 1 auto;
+    /* На зовсім низькому екрані гортається вся форма, а поле лишається видним */
+    min-height: calc(var(--spacing) * 24);
+    padding-block: var(--spacing);
+    overflow-y: auto;
+    scroll-padding-block: calc(var(--spacing) * 7) calc(var(--spacing) * 2);
+  }
+
   .simetra-record__foot {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
     display: grid;
+    flex: none;
     gap: calc(var(--spacing) * 2.5);
     margin-top: auto;
-    padding: calc(var(--spacing) * 4) var(--spacing-page-x)
-      calc(var(--spacing) * 4);
+    padding: calc(var(--spacing) * 4) var(--spacing-page-x);
     background: var(--color-surface);
   }
 

@@ -54,9 +54,32 @@ const step = fc.oneof(
   },
   { weight: 1, arbitrary: fc.record({ do: fc.constant("takeTheirs") }) },
   { weight: 3, arbitrary: fc.record({ do: fc.constant("foreign"), foreign }) },
+  { weight: 1, arbitrary: fc.record({ do: fc.constant("stay") }) },
   { weight: 2, arbitrary: fc.record({ do: fc.constant("refresh") }) }
 )
 type Step = typeof step extends fc.Arbitrary<infer T> ? T : never
+
+/** «Не видаляти» над набраним: випадково ці чотири кроки поспіль не стають. */
+const refusedRemoval = fc
+  .record({ typed: field, theirs: field })
+  .map(({ typed, theirs }): Step[] => [
+    { do: "type", field: typed },
+    {
+      ...{ do: "foreign" as const },
+      foreign: { goods: "tea", field: theirs, how: "set" },
+    },
+    { do: "remove", lost: "no", then: undefined },
+    { do: "stay" },
+  ])
+const steps = fc
+  .array(
+    fc.oneof(
+      { weight: 15, arbitrary: step.map((one): Step[] => [one]) },
+      { weight: 1, arbitrary: refusedRemoval }
+    ),
+    { minLength: 4, maxLength: 14 }
+  )
+  .map((parts) => parts.flat())
 
 const reached: Record<string, number> = {}
 
@@ -192,7 +215,10 @@ async function play(isNew: boolean, steps: readonly Step[]) {
     } else if ("foreign" in one) meddle(one.foreign)
     else if (one.do === "refresh")
       for (const view of views.values()) view.refresh()
-    else if (one.do === "takeTheirs") {
+    else if (one.do === "stay") {
+      if ("keepRecord" in now && now.keepRecord?.() && typed.size > 0)
+        reached.kept = (reached.kept ?? 0) + 1
+    } else if (one.do === "takeTheirs") {
       if ("takeTheirs" in now && now.takeTheirs?.()) typed = new Map()
     } else if ("lost" in one) {
       Object.assign(plan, { lost: one.lost, then: one.then })
@@ -233,14 +259,10 @@ async function play(isNew: boolean, steps: readonly Step[]) {
 
 it("never writes over a value nobody saw and never loses the input", async () => {
   await fc.assert(
-    fc.asyncProperty(
-      fc.boolean(),
-      fc.array(step, { minLength: 4, maxLength: 14 }),
-      play
-    ),
+    fc.asyncProperty(fc.boolean(), steps, play),
     fixedRun(1508, 400)
   )
-  const states = "editing written deleted foreign keyTaken gone".split(" ")
+  const states = "editing written deleted foreign keyTaken gone kept".split(" ")
   for (const state of states)
     expect(reached[state], state).toBeGreaterThanOrEqual(10)
 }, 20_000)

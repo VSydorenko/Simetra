@@ -115,7 +115,10 @@ function useRecordOver(
     // «Вперед» вертає той самий запис історії, і закрити його треба знову.
     if (opened === undefined) closed.current = null
   }, [opened])
-  const close = () => {
+  // Мікрозадачею: перехід, який чекав збереження цього запису, сторожі
+  // відпускають у тому самому такті, і крок назад скасував би його.
+  const close = () => queueMicrotask(closeNow)
+  const closeNow = () => {
     const { pathname, state, publicHref } = router.latestLocation
     // Перехід уже почався, і вікно забере він: крок назад скасував би його.
     if (
