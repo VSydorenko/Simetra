@@ -293,6 +293,7 @@ describe("fill on Postgres", () => {
       (name) => after[name] !== before[name]
     )
     expect(moved).toContain("public.entry")
+    expect(moved).toContain("simetra.signal_outbox")
     expect(moved.some((name) => /number|counter/.test(name))).toBe(true)
   })
 

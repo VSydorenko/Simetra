@@ -5,7 +5,11 @@ import {
   type RuntimeCatalog,
   type RuntimeObject,
 } from "simetra/model"
+import type { Answer } from "./fake-database"
 import {
+  COMPANY,
+  ID,
+  OTHER,
   SUBJECT,
   attributeOf,
   branch,
@@ -116,3 +120,60 @@ export const fillCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...catalog,
   objects: [order, goods, plain, root],
 })
+
+/** Ключ першого рядка ТЧ збереженого документа. */
+export const ROW = "77777777-7777-4777-8777-777777777777"
+
+/** Рядок бази документа: момент із зсувом і цілі текстом, як їх дає ядро. */
+const STORED = {
+  id: ID,
+  version: 3,
+  company_id: COMPANY,
+  date_col: "2026-05-01T12:00:00+00:00",
+  price_col: "10.00",
+  total_col: "9007199254740993",
+  status_col: "closed",
+  subject_type: "region",
+  subject_col: OTHER,
+  note_col: "old",
+  posted_col: true,
+  secret_col: "s",
+}
+const storedLines = [
+  { id: ROW, parent_id: ID, line_number: 1, qty_col: 2, cost_col: "5.00" },
+  { id: OTHER, parent_id: ID, line_number: 2, qty_col: 7, cost_col: null },
+]
+/** Відповідь бази на читання збереженого рядка об'єкта каталогу. */
+export const storedAnswer = (text: string): Answer | undefined =>
+  text.includes('"public"."order" t')
+    ? {
+        rows: [
+          {
+            row: JSON.stringify(STORED),
+            tabular: JSON.stringify({ order_lines: storedLines }),
+          },
+        ],
+      }
+    : text.includes('"public"."goods" t')
+      ? {
+          rows: [
+            {
+              row: JSON.stringify({
+                id: ID,
+                version: 1,
+                code_col: "F",
+                isFolder_col: true,
+              }),
+            },
+          ],
+        }
+      : text.includes('"public"."branch" t')
+        ? {
+            rows: [
+              {
+                row: JSON.stringify({ id: ID, version: 1, code: "B" }),
+                tabular: JSON.stringify({ sample_lines: [] }),
+              },
+            ],
+          }
+        : undefined

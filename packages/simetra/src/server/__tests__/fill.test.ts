@@ -16,7 +16,16 @@ import {
 } from "../runtime"
 import { fullSink, recordsOf } from "./diagnostics-support"
 import { failureOf, type Answer } from "./fake-database"
-import { LINES, fillCatalog, goods, order, plain, root } from "./fill-fixtures"
+import {
+  LINES,
+  ROW,
+  fillCatalog,
+  goods,
+  order,
+  plain,
+  root,
+  storedAnswer,
+} from "./fill-fixtures"
 import { COMPANY, ID, OTHER } from "./fixtures"
 import {
   CURRENT_USER,
@@ -48,7 +57,6 @@ const ORDER = { kind: "Document", name: "Order" } as const
 const GOODS = { kind: "Catalog", name: "Goods" } as const
 const PLAIN = { kind: "Catalog", name: "Plain" } as const
 const BRANCH = { kind: "Catalog", name: "Branch" } as const
-const ROW = "77777777-7777-4777-8777-777777777777"
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 const HTTP = {
@@ -72,59 +80,6 @@ const changedOrder: FillInput = {
   cause: change({ attribute: "date" }),
 }
 
-/** Рядок бази документа: момент із зсувом і цілі текстом, як їх дає ядро. */
-const STORED = {
-  id: ID,
-  version: 3,
-  company_id: COMPANY,
-  date_col: "2026-05-01T12:00:00+00:00",
-  price_col: "10.00",
-  total_col: "9007199254740993",
-  status_col: "closed",
-  subject_type: "region",
-  subject_col: OTHER,
-  note_col: "old",
-  posted_col: true,
-  secret_col: "s",
-}
-const storedLines = [
-  { id: ROW, parent_id: ID, line_number: 1, qty_col: 2, cost_col: "5.00" },
-  { id: OTHER, parent_id: ID, line_number: 2, qty_col: 7, cost_col: null },
-]
-const rows = (text: string): Answer | undefined =>
-  text.includes('"public"."order" t')
-    ? {
-        rows: [
-          {
-            row: JSON.stringify(STORED),
-            tabular: JSON.stringify({ order_lines: storedLines }),
-          },
-        ],
-      }
-    : text.includes('"public"."goods" t')
-      ? {
-          rows: [
-            {
-              row: JSON.stringify({
-                id: ID,
-                version: 1,
-                code_col: "F",
-                isFolder_col: true,
-              }),
-            },
-          ],
-        }
-      : text.includes('"public"."branch" t')
-        ? {
-            rows: [
-              {
-                row: JSON.stringify({ id: ID, version: 1, code: "B" }),
-                tabular: JSON.stringify({ sample_lines: [] }),
-              },
-            ],
-          }
-        : undefined
-
 async function start(
   filling: (args: Args) => unknown = () => ({}),
   options: Partial<CommandRuntimeOptions> = {},
@@ -133,7 +88,7 @@ async function start(
   const hook = vi.fn(filling)
   const module = { filling: hook as unknown as Filling }
   const log = fullSink()
-  const made = await setup((text) => override(text) ?? rows(text), {
+  const made = await setup((text) => override(text) ?? storedAnswer(text), {
     catalog: fillCatalog,
     objectModules: {
       "Document.Order": module,
@@ -1165,6 +1120,21 @@ describe("fill on the wire", () => {
       error: { code: "command.invalid", object: order.id, ...error },
     })
     expect(db.calls).toEqual([])
+  })
+
+  it("the refusal of the admission reaches the client as it is", async () => {
+    const made = await start(undefined, {}, (text) =>
+      text.includes('"order_admit"') ? { error: noRight } : undefined
+    )
+    const response = await createDataHandler(made.runtime, {
+      diagnostics: fullSink(),
+    })(session as never, wire({}), HTTP)
+    expect(response).toMatchObject({ ok: false })
+    expect((response as { error: object }).error).toEqual({
+      code: "command.forbidden",
+      reason: "no-right",
+      operation: "update",
+    })
   })
 
   it("answers over the response budget are refused whole", async () => {
