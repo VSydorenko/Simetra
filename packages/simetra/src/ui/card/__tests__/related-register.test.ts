@@ -53,7 +53,8 @@ import { CardHost } from "../card-host"
 
 /*
  * Картка завдання 1. Вимір `goods` регістрів посилається на завдання; в
- * `RATES` вимірів два, і перший — пара видів.
+ * `RATES` вимірів два, і перший — пара видів. Колонки бази мають інші
+ * імена, ніж поля: ключ каталогу називає колонки.
  */
 const uuid = (n: number) => `00000000-0000-4000-8000-000000000${n}`
 const PRICES_NAME = "InformationRegister.Prices"
@@ -61,7 +62,7 @@ const RATES_NAME = "InformationRegister.Rates"
 const STOCK_NAME = "AccumulationRegister.Stock"
 
 const about = catalogEntryAttribute({
-  ...{ id: uuid(471), name: "about", column: "about", type: "Ref" },
+  ...{ id: uuid(471), name: "about", column: "about_id", type: "Ref" },
   ref: undefined,
   pair: {
     typeColumn: "about_type",
@@ -75,7 +76,7 @@ const about = catalogEntryAttribute({
   },
 })
 const grade = catalogEntryAttribute({
-  ...{ id: uuid(472), name: "grade", column: "grade", type: "Text" },
+  ...{ id: uuid(472), name: "grade", column: "grade_code", type: "Text" },
 })
 const rate = catalogEntryAttribute({
   ...{ id: uuid(473), name: "rate", column: "rate", type: "Integer" },
@@ -94,11 +95,11 @@ const RATES: CatalogEntryRegister = {
     { ...grade, role: "dimension" },
     { ...rate, role: "resource" },
   ],
-  records: { columns, key: ["about", "grade", "period"] },
+  records: { columns, key: ["about_type", "about_id", "grade_code", "period"] },
   virtualTables: [
     {
       ...{ kind: "sliceLast", parameters: ["at"], columns },
-      key: ["about", "grade"],
+      key: ["about_type", "about_id", "grade_code"],
     },
   ],
 }
@@ -189,6 +190,7 @@ async function opened(
     ...{ openCard, list: () => undefined, newCard: () => undefined },
     ...{ useExitGuard: () => {}, leave: (go: () => void) => go() },
     useLeaving: () => false,
+    openReport: () => undefined,
   }
   render(
     createElement(
@@ -318,6 +320,20 @@ it("«Діє» стоїть на записі, чинному сьогодні, 
   // Зріз сам каже, що діє: другого запиту й позначок там немає.
   await o.slice()
   expect(o.acting()).toEqual([])
+})
+
+// Застосунок без сигналів: чинний запис змінив хтось інший.
+it("нове читання записів перечитує й чинний", async () => {
+  const o = await opened(pricesOf)
+  await o.go("Prices")
+  const newer = price(key(1), "2026-03-01", "6")
+  o.fake.setRegisterRows(PRICES_NAME, "records", [
+    newer,
+    price(key(1), "2026-02-01", "5"),
+  ])
+  o.fake.setRegisterRows(PRICES_NAME, "sliceLast", [newer])
+  await o.press("price")
+  expect(o.acting()).toEqual([expect.stringContaining("6.00")])
 })
 
 it("вимір-пара й другий вимір: чинний запис — на кожен ключ", async () => {

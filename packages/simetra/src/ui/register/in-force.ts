@@ -1,7 +1,11 @@
 import { useEffect, useMemo } from "react"
 import { useResult, type UseResultResult } from "simetra/data/react"
 import type { UseResultInput } from "simetra/data/react"
-import { isPlainObject, type CatalogEntryRegister } from "simetra/model"
+import {
+  isPlainObject,
+  keyColumnAttribute,
+  type CatalogEntryRegister,
+} from "simetra/model"
 
 type Row = UseResultResult["rows"][number]
 
@@ -25,13 +29,16 @@ const recordKey = (names: readonly string[], { values }: Row): string =>
 export function useInForce(
   register: CatalogEntryRegister,
   view: UseResultResult,
-  query: UseResultInput["query"]
+  query: UseResultInput["query"],
+  /** Another one reads `view` again, so the slice is read again with it. */
+  contentKey: string
 ): (row: Row) => boolean {
   const slice = useResult({ query })
-  // Утриманий вигляд віддав би чинне за попереднім відвіданням картки.
+  // Утриманий вигляд віддав би чинне за попереднім відвіданням картки, а після
+  // нового відбору чи порядку — старе поруч зі щойно прочитаними записами.
   useEffect(() => {
     if (slice.status !== "loading") slice.refresh()
-  }, [])
+  }, [contentKey])
   // Обидва вигляди перечитує той самий сигнал: доки йдуть обидва, показане —
   // з однієї миті.
   const isWhole =
@@ -39,7 +46,13 @@ export function useInForce(
       (slice.status === "refreshing" && view.status === "refreshing")) &&
     slice.error === undefined &&
     !(slice.isStale || slice.hasMore || slice.atLimit)
-  const names = register.records?.key
+  // Ключ каталогу називає колонки бази, а рядок — поля; пара займає дві колонки.
+  const names = useMemo(() => {
+    const table = register.records
+    return table?.key.map(
+      (column) => keyColumnAttribute(table.columns, column)!.name
+    )
+  }, [register])
   return useMemo(() => {
     if (!isWhole || names === undefined) return (): boolean => false
     const keys = new Set(slice.rows.map((row) => recordKey(names, row)))

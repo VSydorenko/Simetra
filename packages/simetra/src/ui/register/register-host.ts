@@ -361,6 +361,11 @@ function MarkedTable({
   inForce,
   ...props
 }: RegisterTableProps & { inForce: UseResultInput["query"] }): ReactElement {
-  const isInForce = useInForce(props.register, props.view, inForce)
+  const isInForce = useInForce(
+    props.register,
+    props.view,
+    inForce,
+    props.contentKey
+  )
   return createElement(RegisterTable, { ...props, isInForce })
 }
