@@ -138,8 +138,8 @@ interface RecordChoice {
  *   the views of `reads`; no write until then;
  * - `written`, `deleted` — the end; `key` — the key the record has;
  * - `foreign` — someone else changed the record: `server` is the re-read one,
- *   `differs` — the attributes where it is not what the user sent (or, for a
- *   deletion, saw);
+ *   `differs` — the attributes where it is not what the user sent; for a
+ *   deletion and a change of the key also where it is not what the user saw;
  * - `keyTaken` — another record has the entered `key`; input goes on;
  * - `gone` — there is no record of this key any more. After an attempt «keep
  *   mine» creates it anew with every field; otherwise there is nothing to
@@ -358,12 +358,8 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
   let phase: Phase = rights.read ? OPEN : { at: "purged" }
   let reads: readonly Values[] = origin === undefined ? [] : [origin]
   let views: readonly (RecordView | undefined)[] = reads.map(() => undefined)
-  /**
-   * Скільки спроб осіло сумнівом, коли знімок прийшов уперше: про наслідок
-   * пізнішої він не свідчить, навіть якщо хост віддасть його ще раз.
-   */
-  const heardAt = new WeakMap<RecordView, number>()
-  let doubts = 0
+  /** Нові ключі спроб без відповіді: пізній запис під ними може бути своїм. */
+  let lostKeys: readonly Values[] = []
 
   const baseNow = () => (origin === undefined ? initial : (seen ?? NOTHING))
   const editNow = (): Edit => ({ from: origin, base: baseNow(), input })
@@ -472,7 +468,7 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
    *
    * | перечитано | вирок |
    * | --- | --- |
-   * | послане на місці (видалення: запису немає) | done |
+   * | послане на місці (видалення: запису немає) | done; під новим ключем — лише якщо якась спроба на нього лишилась без відповіді |
    * | запис, який бачила людина | repeat |
    * | новий ключ зайнято: конфлікт саме цієї операції | taken |
    * | те саме: відповіді не було, а старого запису немає | foreign на новому ключі |
@@ -481,6 +477,10 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
    *
    * Послане під новим ключем поруч зі старим записом — не «записано»: зміна
    * ключа стирає старий тією самою транзакцією.
+   *
+   * Відомі обмеження, бо версії запис не має: втрачена спроба дійшла, а до
+   * перечитування колега видалив новий запис чи відтворив старий таким самим —
+   * форма каже «не записано», і повтор створить запис знову чи дасть конфлікт.
    */
   function judge(
     { action, from, to, base, sent }: Attempt,
@@ -492,7 +492,11 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
     if (to !== undefined) {
       const there = rows[from === undefined ? 0 : 1] ?? null
       if (there !== null) {
-        if (old === null && same(there, sent, sentNames)) return { is: "done" }
+        // Чесна відмова на ключ, якого форма ще не торкалась: запис там чужий,
+        // хоч би послані поля й збіглися, — решти їх людина не бачила.
+        const mayBeOwn = lostKeys.some((key) => same(key, to, keyNames))
+        if (mayBeOwn && old === null && same(there, sent, sentNames))
+          return { is: "done" }
         if (conflictAt === (from === undefined ? 0 : 1)) return { is: "taken" }
         if (old === null && conflictAt === undefined)
           return { is: "foreign", server: there, key: to }
@@ -510,22 +514,21 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
 
   /** На чому стоїть «Лишити моє»: завжди на перечитаному. */
   function editOfMine(
-    { from, sent }: Attempt,
+    { from }: Attempt,
     verdict: Extract<Verdict, { is: "foreign" | "gone" }>
   ): Edit {
     // Запису немає: новий несе все, що людина бачила, і набране.
     if (verdict.is === "gone")
       return { from: undefined, base: seen ?? NOTHING, input }
     const { server, key } = verdict
-    // У новому записі своє — усе послане, а не лише набране.
-    const mine = from === undefined ? new Map(Object.entries(sent)) : input
-    // Запис уже стоїть під новим ключем: набраний ключ — це він і є.
-    const isMoved = key !== from
+    // Своє — лише набране: початкове чи бачене значення, хоч його й послано,
+    // стерло б чуже. Запис під новим ключем уже має й набраний ключ.
     return {
       ...{ from: key, base: server },
-      input: isMoved
-        ? new Map([...mine].filter(([name]) => fieldNames.includes(name)))
-        : mine,
+      input:
+        key === from
+          ? input
+          : new Map([...input].filter(([name]) => fieldNames.includes(name))),
     }
   }
 
@@ -568,6 +571,7 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
     clearInput()
     seen = undefined
     initial = NOTHING
+    lostKeys = []
     // Спроба несла б набране, а вирок — чужий запис; пізня відповідь упізнає
     // чужу фазу й нічого не поверне.
     phase = { at: "purged" }
@@ -640,8 +644,9 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
       ...{ at: "judging", attempt },
       doubt: { conflictAt },
     }
+    if (conflictAt === undefined && attempt.to !== undefined)
+      lostKeys = [...lostKeys, attempt.to]
     // Показане досі прочитано до відповіді: судити ним не можна.
-    doubts++
     views = reads.map(() => undefined)
     ask([attempt.from, attempt.to])
   }
@@ -834,12 +839,25 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
         if (verdict !== undefined && choice !== undefined) {
           if (verdict.is === "gone") return { state: "gone", ...choice }
           const { server } = verdict
-          const names =
-            action === "remove" ? fieldNames : Object.keys(attempt.sent)
-          const mine = action === "remove" ? attempt.base : attempt.sent
+          const { base, sent, from, to } = attempt
+          // Послане могло збігтися з чужим; тоді зміну видно лише проти баченого.
+          const isOld = verdict.key === from
+          const sides = [
+            ...(action === "save"
+              ? [{ side: sent, names: Object.keys(sent) }]
+              : []),
+            ...(action === "remove" || (isOld && to !== undefined)
+              ? [{ side: base, names: fieldNames }]
+              : []),
+          ]
           return {
             ...{ state: "foreign", action, server, ...choice },
-            differs: names.filter((name) => !same(mine, server, [name])),
+            differs: fieldNames.filter((name) =>
+              sides.some(
+                ({ side, names }) =>
+                  names.includes(name) && !same(side, server, [name])
+              )
+            ),
           }
         }
         // Поки котресь читання ще йде, збій іншого — не кінець.
@@ -911,22 +929,18 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
         return true
       }
       if (next.is !== "attempt") return false
-      // Повернуте до баченого — не правка: інакше «Лишити моє» послало б його
-      // поверх чужої зміни того поля.
-      if (edit.from !== undefined) {
-        const isMoved = next.attempt.to !== undefined
-        const kept = changedNames(edit, [
-          ...fieldNames,
-          ...(isMoved ? keyNames : []),
-        ])
-        input = new Map(kept.map((name) => [name, input.get(name)]))
-      }
+      // Повернуте до баченого чи початкового — не правка: інакше «Лишити моє»
+      // послало б його поверх чужої зміни того поля.
+      const isKeyed = next.attempt.to !== undefined
+      const kept = changedNames(edit, [
+        ...fieldNames,
+        ...(isKeyed ? keyNames : []),
+      ])
+      input = new Map(kept.map((name) => [name, input.get(name)]))
       return start(next.attempt)
     },
     read(key, view) {
       if (!rights.read) return
-      if ((heardAt.get(view) ?? doubts) < doubts) return
-      heardAt.set(view, doubts)
       const at = reads.findIndex(
         (asked) => asked === key || same(asked, key, keyNames)
       )

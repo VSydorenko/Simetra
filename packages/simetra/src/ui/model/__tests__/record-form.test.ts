@@ -23,6 +23,7 @@ import {
 const MOVED = { ...KEY, period: DECEMBER_START }
 /** Той самий ключ, як його віддає база в прочитаному записі. */
 const STORED = { ...KEY, period: DECEMBER }
+const FLAG = { org: S, goods: "tea" }
 const NEW = { target: { initial: { org: S, goods: "tea" } } }
 
 /** Новий запис із набраними періодом і ціною. */
@@ -449,11 +450,51 @@ describe("the judgement by the re-read record", () => {
       "foreign",
     ],
     [
-      "add, a late write of the lost attempt landed before the repeat",
+      "add, a taken key whose sent price is the same, the note is not seen",
       saved(added),
       ["conflict", AT(0)],
-      [row({ period: DECEMBER, price: "12" })],
+      [row({ period: DECEMBER, price: "12", note: "theirs" })],
+      "keyTaken",
+    ],
+    [
+      "add of a note only, a taken key with a price",
+      saved(() => {
+        const h = opened(NEW)
+        h.form.change("period", DECEMBER)
+        h.form.change("note", "bank")
+        return h
+      }),
+      ["conflict", AT(0)],
+      [row({ period: DECEMBER, price: "99" })],
+      "keyTaken",
+    ],
+    [
+      "add without a field, a taken key",
+      saved(() => opened({ target: { initial: MOVED } })),
+      ["conflict", AT(0)],
+      [row({ period: DECEMBER })],
+      "keyTaken",
+    ],
+    [
+      "add in a register without fields, a taken key",
+      saved(() => opened({ register: FLAGS, target: { initial: FLAG } })),
+      ["conflict", AT(0)],
+      [FLAG],
+      "keyTaken",
+    ],
+    [
+      "add in a register without fields, a lost answer",
+      saved(() => opened({ register: FLAGS, target: { initial: FLAG } })),
+      ["unknown"],
+      [FLAG],
       "written",
+    ],
+    [
+      "move, a taken key with a record like mine and the old one is gone",
+      moved,
+      ["conflict", AT(1)],
+      [null, MINE_MOVED],
+      "keyTaken",
     ],
     [
       "add, the key is taken",
@@ -484,6 +525,13 @@ describe("the judgement by the re-read record", () => {
       "foreign",
     ],
     ["move, nothing happened", moved, ["unknown"], [row(), null], "editing"],
+    [
+      "move, a lost answer, a record like mine but the old one stands",
+      moved,
+      ["unknown"],
+      [row(), MINE_MOVED],
+      "editing",
+    ],
     [
       "move, a record like mine but the old one stands",
       moved,
@@ -556,15 +604,11 @@ describe("the judgement by the re-read record", () => {
   it("waits for a view that is confirmed after the answer", async () => {
     const h = shown()
     h.form.change("price", "12")
-    const before = ready(row())
-    h.read(before)
     h.form.save()
     // Відповідь на читання, яке почалося до запису.
     h.read(ready(row()))
     await h.last().refuse("unknown")
     expect(h.in("checking")).toMatchObject({ canSave: false, open: false })
-    // Той самий знімок ще раз: хост віддав його через зміну `reads`.
-    h.read(before)
     h.read(unconfirmed(row()))
     h.read({ ...ready(row()), status: "refreshing" })
     expect(h.now().state).toBe("checking")
@@ -590,6 +634,36 @@ describe("the judgement by the re-read record", () => {
       ...{ notWritten: "save", canSave: true, reads: [KEY] },
       values: { period: "2026-12-15T09:00:00Z", price: "12" },
     })
+  })
+
+  it.each<[string, () => ReturnType<typeof opened>, number]>([
+    ["add", saved(added), 0],
+    ["move", moved, 1],
+  ])(
+    "a late write of the lost %s, found by its repeat, is written",
+    async (_, start, at) => {
+      const h = start()
+      await h.last().refuse("unknown")
+      if (at === 1) h.read(ready(row()), 0)
+      h.read(ready(null), at)
+      expect(h.in("editing").notWritten).toBe("save")
+      h.form.save()
+      await h.last().refuse("conflict", AT(0))
+      if (at === 1) h.read(ready(null), 0)
+      h.read(ready(MINE_MOVED), at)
+      expect(h.now().state).toBe("written")
+    }
+  )
+
+  it("a lost attempt at another key says nothing of a taken one", async () => {
+    const h = saved(added)()
+    await h.last().refuse("unknown")
+    h.read(ready(null))
+    h.form.change("goods", "ham")
+    h.form.save()
+    await h.last().refuse("conflict", AT(0))
+    h.read(ready(row({ goods: "ham", period: DECEMBER, price: "12" })))
+    expect(h.now().state).toBe("keyTaken")
   })
 
   it("a repeat is one more press and sends the same", async () => {
@@ -705,14 +779,15 @@ describe("the choice after a foreign change", () => {
     }
   )
 
-  it("«keep mine» after a lost add changes only what differs", async () => {
-    // Ціну дало початкове значення: послано й її, тож вона теж своя.
-    const h = opened({ target: { initial: { ...KEY, price: "12" } } })
-    h.form.change("period", DECEMBER)
-    h.form.change("note", "same")
+  it("«keep mine» after a lost add changes only what the user entered", async () => {
+    // Примітку дало типове значення: чужа лишається, хоч її й було послано.
+    const h = added({
+      target: { initial: { ...KEY, note: "std" } },
+    })
     h.form.save()
     await h.last().refuse("unknown")
-    h.read(ready(row({ period: DECEMBER, price: "11", note: "same" })))
+    h.read(ready(row({ period: DECEMBER, price: "11", note: "theirs" })))
+    expect(h.in("foreign").differs).toEqual(["price", "note"])
     h.in("foreign").keepMine!()
     expect(h.sent()).toEqual([
       {
@@ -722,6 +797,41 @@ describe("the choice after a foreign change", () => {
     ])
     await h.last().ok()
     expect(h.in("written").key).toEqual(MOVED)
+  })
+
+  it("«keep mine» after a lost add does not send a default typed back", async () => {
+    const h = added({ target: { initial: { ...KEY, note: "std" } } })
+    h.form.change("note", "x")
+    h.form.change("note", "std")
+    h.form.save()
+    await h.last().refuse("unknown")
+    h.read(ready(row({ period: DECEMBER, price: "11", note: "theirs" })))
+    h.in("foreign").keepMine!()
+    expect(h.sent()!.map(({ records }) => records)).toEqual([[{ price: "12" }]])
+  })
+
+  it("«keep mine» of a removed record, its answer lost, leaves a foreign price", async () => {
+    const h = shown()
+    h.form.change("note", "mine")
+    h.form.save()
+    await h.last().refuse("conflict", AT(0))
+    h.read(ready(null))
+    h.in("gone").keepMine!()
+    await h.last().refuse("unknown")
+    h.read(ready(row({ price: "100", note: "mine" })))
+    expect(h.in("foreign").differs).toEqual(["price"])
+    // Ціни людина не вводила: своє вже на місці, писати нема чого.
+    expect(h.in("foreign").keepMine!()).toBe(true)
+    expect(h.in("written").key).toMatchObject({ goods: "tea" })
+    expect(h.attempts).toHaveLength(2)
+  })
+
+  it("a move beside a foreign value equal to mine names what changed", async () => {
+    const h = moved()
+    await h.last().refuse("conflict", AT(0))
+    h.read(ready(row({ price: "12" })), 0)
+    h.read(ready(null), 1)
+    expect(h.in("foreign").differs).toEqual(["price"])
   })
 
   it("«keep mine» after a lost move goes on with the record of the new key", async () => {
