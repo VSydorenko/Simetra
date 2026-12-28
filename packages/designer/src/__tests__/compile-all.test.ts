@@ -445,6 +445,7 @@ describe("compile --all / --staged", TOOL_PIPELINE, () => {
       [
         ["an empty value", "", async () => {}, "has no value"],
         ["an unknown commit", "nope", async () => {}, 'no commit "nope"'],
+        ["a negated commit", "^main", async () => {}, 'no commit "^main"'],
         [
           "a commit of another history",
           "alien",
@@ -491,6 +492,34 @@ describe("compile --all / --staged", TOOL_PIPELINE, () => {
       expect(r.exitCode).toBe(2)
       expect(r.stderr).toContain("compile.base-unavailable")
       expect(r.stderr).toContain(text)
+    })
+
+    it("refuses the index of a directory that is gone from the working tree", async () => {
+      const root = await branched()
+      await rename(join(root, "metadata"), join(root, "aside"))
+      const r = await runAll(root, { staged: true, base: "main" })
+      expect(r.exitCode).toBe(2)
+      expect(r.stderr).toContain("no directory metadata")
+    })
+
+    it("a hook of a linked worktree compares too, though Git sets GIT_DIR there", async () => {
+      const root = await branched()
+      const linked = join(await emptyDir(), "linked")
+      await git(root, "worktree", "add", "-q", "-b", "side", linked)
+      const hook = join(root, ".git/hooks/pre-commit")
+      const seen = join(linked, "seen")
+      await writeFile(
+        hook,
+        `#!/bin/sh\necho "$GIT_DIR" > "${seen}"\nexec node "${BIN}" compile --all --staged\n`,
+        { mode: 0o755 }
+      )
+      await relabel(linked)
+      await git(linked, "add", "metadata")
+      await expect(git(linked, "commit", "-m", "step")).rejects.toMatchObject({
+        stderr: expect.stringContaining("identity.assigned-once-changed"),
+      })
+      // Стан, який судимо: Git справді передав хукові `GIT_DIR`.
+      expect((await readFile(seen, "utf8")).trim()).not.toBe("")
     })
 
     it("the command passes the flag on, also without a value", async () => {

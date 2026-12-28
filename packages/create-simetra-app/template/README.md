@@ -66,9 +66,15 @@ Actions, on `pull_request` and on `push` to the main branch:
   with:
     fetch-depth: 0 # the common ancestor needs the history
 # … install Node, pnpm and the dependencies …
-- run: pnpm metadata:check --base "$BASE"
-  env:
+- env:
     BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+  run: |
+    # All zeros: the first push of a branch, there is no base yet
+    if [[ $BASE =~ ^0+$ ]]; then
+      pnpm metadata:check
+    else
+      pnpm metadata:check --base "$BASE"
+    fi
 ```
 
 What the comparison refuses, and other CI systems:

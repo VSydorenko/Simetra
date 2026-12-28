@@ -217,7 +217,7 @@ offending field (for example `target.kind`); nothing is written.
   `physicalName` or `kindLabel` of existing elements by hand: they are assigned
   once (by `fix`, `create`, `add`), and in a Git repository `compile` checks
   them, together with an object's PG schema, against `HEAD`
-  or the commit of `--base` (`identity.assigned-once-changed`). Outside Git that check is skipped with a warning.
+  or the common ancestor of `--base` (`identity.assigned-once-changed`). Outside Git that check is skipped with a warning.
 - Never pass an `id` to `create` or `add`: ids are assigned by the operation, and
   an input carrying one gets `operation.input-invalid` (exit 1, nothing written).
 

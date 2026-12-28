@@ -13,9 +13,22 @@ interface GitResult {
   stderr: string
 }
 
+/**
+ * Репозиторій визначає сама тека. Хук у зв'язаному робочому дереві дістає від
+ * Git `GIT_DIR`, і тоді Git вважає коренем поточну теку: шляхи бази не збіглися
+ * б з теками, і порівняння мовчки не було б. `GIT_INDEX_FILE` лишається: хук
+ * `git commit <файли>` перевіряє саме той індекс.
+ */
+function gitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  delete env.GIT_DIR
+  delete env.GIT_WORK_TREE
+  return env
+}
+
 function git(cwd: string, args: string[], input?: string): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", args, { cwd })
+    const child = spawn("git", args, { cwd, env: gitEnv() })
     const out: Buffer[] = []
     const err: Buffer[] = []
     child.stdout.on("data", (c: Buffer) => out.push(c))
@@ -137,7 +150,7 @@ export async function stageMetadataDirs(
  */
 async function readBlobs(cwd: string, shas: string[]): Promise<string[]> {
   const out = await new Promise<Buffer>((res, rej) => {
-    const child = spawn("git", ["cat-file", "--batch"], { cwd })
+    const child = spawn("git", ["cat-file", "--batch"], { cwd, env: gitEnv() })
     const chunks: Buffer[] = []
     child.stdout.on("data", (c: Buffer) => chunks.push(c))
     child.on("error", rej)
@@ -184,7 +197,9 @@ async function commonAncestor(at: string, base: string): Promise<string> {
       "--end-of-options",
       `${name}^{commit}`,
     ])
-    return found.status === 0 ? found.stdout.trim() : undefined
+    const sha = found.stdout.trim()
+    // `^main` для git — теж вираз, але не коміт.
+    return found.status === 0 && !sha.startsWith("^") ? sha : undefined
   }
   const head = await commitOf("HEAD")
   if (head === undefined) {
@@ -209,7 +224,7 @@ async function commonAncestor(at: string, base: string): Promise<string> {
   throw commit === undefined
     ? refusedBase(
         `Git knows no commit "${base}".`,
-        "check the name, and fetch the branch first, for example `git fetch origin` and then `--base origin/main`."
+        "check the name and fetch every branch: `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, then for example `--base origin/main`. A commit that a force push removed cannot be fetched: name the branch instead."
       )
     : refusedBase(
         `"${base}" and HEAD have no common ancestor.`,
@@ -238,7 +253,11 @@ export async function readBaseMetadata(
       () => false
     ))
   ) {
-    return undefined
+    if (base === undefined) return undefined
+    throw refusedBase(
+      `There is no directory ${dir} in the working tree.`,
+      "restore the directory, or name the one that exists."
+    )
   }
   const inGit = await isGitRepo(at).catch((error: unknown) => {
     if (error instanceof UsageError) return false

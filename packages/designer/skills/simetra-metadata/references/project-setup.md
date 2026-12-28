@@ -52,10 +52,12 @@ simetra compile --all --base origin/main
 - Run it on every pull request, and on every push to the main branch with the
   commit before the push: that is the only check of a direct push and of two
   branches merged one after another.
+- On the main branch itself `--base origin/main` compares `HEAD` with itself.
 - CI needs the history: a shallow clone, an unknown commit or an empty value is
-  `compile.base-unavailable` with exit code 2, never a silent pass.
+  `compile.base-unavailable` with exit code 2, never a silent pass. After a force
+  push the commit before it may be gone: run the check by hand against another base.
 - A metadata directory that is not in the base commit counts as new, with a
-  warning. Move the directory in a commit of its own, without other changes.
+  warning. Move the directory in a pull request of its own, merged before other changes.
 
 GitHub Actions, on `pull_request` and on `push` to the main branch, with
 `"metadata:check": "simetra compile --all"` in `package.json`:
@@ -65,10 +67,13 @@ GitHub Actions, on `pull_request` and on `push` to the main branch, with
   with:
     fetch-depth: 0 # the common ancestor needs the history
 # … install Node, pnpm and the dependencies …
-- run: pnpm metadata:check --base "$BASE"
-  env:
+- env:
     BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+  run: |
+    # All zeros: the first push of a branch, there is no base yet
+    if [[ $BASE =~ ^0+$ ]]; then
+      pnpm metadata:check
+    else
+      pnpm metadata:check --base "$BASE"
+    fi
 ```
-
-For the first push of a branch `github.event.before` is all zeros: there is no base
-yet, so run the check without `--base` then.
