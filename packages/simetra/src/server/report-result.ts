@@ -110,7 +110,7 @@ async function targetsOf(
     const dated =
       date === undefined
         ? ""
-        : `, to_jsonb(t.${ident(date.column)}) #>> '{}' AS date`
+        : `, pg_catalog.to_jsonb(t.${ident(date.column)}) #>> '{}' AS date`
     const found = await run(
       {
         text: `SELECT t.${ident(object.key)}::text AS id, ${main === undefined ? "NULL" : `t.${ident(main.column)}`}::text AS name${dated} FROM ${tableOf(object)} t WHERE t.${ident(object.key)} = ANY ($1::uuid[])`,
