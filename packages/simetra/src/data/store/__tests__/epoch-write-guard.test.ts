@@ -121,6 +121,8 @@ const ALLOWED: Record<string, string> = {
   // Запис регістра не має ні рядка, ні версії: у відповіді хосту епохи немає.
   "register-write.ts settle row-value attempt.result":
     "the result of a mutation, not state",
+  "register-write.ts statusOf row-value attempt.result":
+    "a refusal: it carries no row",
   "register-write.ts onAnswer epoch-property settle().versionEpoch":
     "a register write leaves no version",
   "mutation-status.ts build row-value return.result":

@@ -464,7 +464,20 @@ describe("a register write without the transport", () => {
     h.core.close("disposed")
     if (status.state !== "conflict") throw new Error("not a conflict")
     expect(status.cancel()).toBe(false)
-    expect(stateOf(m)).toBe("dropped")
+    const dropped = mutationStatus(m)
+    if (dropped.state !== "dropped") throw new Error("not dropped")
+    dropped.dismiss()
+    // Від відмови закритої сесії лишається тільки код, доля й регістр.
+    expect(mutationStatus(m)).toEqual({
+      ...{ id: m.id, state: "settled" },
+      result: {
+        ok: false,
+        error: {
+          ...{ code: "command.conflict", fate: "not_applied" },
+          object: { kind: "InformationRegister", name: "Rates" },
+        },
+      },
+    })
   })
 })
 

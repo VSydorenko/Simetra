@@ -1,5 +1,6 @@
 import type { CatalogEntryRegister, CommandError } from "simetra/model"
 import { DataError, what } from "../errors"
+import { bareRefusal } from "./bare-refusal"
 import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
 import { registerPackage } from "./command-package"
 import {
@@ -34,14 +35,16 @@ import { fateAtClose, fateOf, notSent, type SendTrace } from "./write-fate"
 /** Відмова, яка чекає людини. */
 type RefusedState = "conflict" | "failed" | "unknown"
 
+type Refusal = Extract<MutationStatus, { state: RefusedState }>
+
 interface Attempt {
   readonly id: string
   readonly outside: Outside
   readonly trace: { -readonly [K in keyof SendTrace]: SendTrace[K] }
   readonly resolve: (result: MutationResult) => void
   result: MutationResult | undefined
-  /** Стан відмови з діями; доки його не закрили, він сталий. */
-  refusal: MutationStatus | undefined
+  /** Відмова з діями; доки її не закрили, вона стала. */
+  refusal: Refusal | undefined
 }
 
 export interface RegisterWrites {
@@ -106,6 +109,11 @@ export function createRegisterWrites(deps: {
         state: "dropped",
         error: closeErrorOf(attempt, closedBy),
       })
+      // Текст і шляхи відмови — іншої сесії: після «Прибрати» їх уже не видно.
+      attempt.result = Object.freeze({
+        ok: false,
+        error: bareRefusal(attempt.refusal.error),
+      })
       attempt.refusal = undefined
     }
     return outsideStatus(attempt.outside, attempt.result, notify)
@@ -120,7 +128,7 @@ export function createRegisterWrites(deps: {
     return true
   }
 
-  function refusalOf(attempt: Attempt, error: CommandError): MutationStatus {
+  function refusalOf(attempt: Attempt, error: CommandError): Refusal {
     const base = { id: attempt.id, error }
     const state = stateOf(error)
     // «Повторити» й «Перезаписати» немає: значень модуль не тримає, а базу
