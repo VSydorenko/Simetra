@@ -265,7 +265,7 @@ describe("data tools over a real database", () => {
             action: "create",
             object: GAUGE,
             id,
-            values: { org: env.me.org },
+            values: { description: "Gauge", org: env.me.org },
             tabularSections: { lines: [{ ref: kept }, { ref: dropped }] },
           },
         ])
@@ -316,7 +316,7 @@ describe("data tools over a real database", () => {
         action: "create",
         object: GAUGE,
         id: randomUUID(),
-        values: { org: env.me.org },
+        values: { description: "Gauge", org: env.me.org },
       })
       expect(
         resultOf(
@@ -424,7 +424,11 @@ describe("data tools over a real database", () => {
           _: [
             JSON.stringify({
               operations: [
-                { action: "create", object: GAUGE, values: { reading: 7 } },
+                {
+                  action: "create",
+                  object: GAUGE,
+                  values: { description: "Gauge", reading: 7 },
+                },
               ],
             }),
             env.dir,
@@ -462,7 +466,7 @@ describe("data tools over a real database", () => {
       const create = {
         action: "create",
         object: GAUGE,
-        values: { reading: 1 },
+        values: { description: "Gauge", reading: 1 },
       } satisfies Operation
       const run = async (
         launch: "mcp" | "cli",

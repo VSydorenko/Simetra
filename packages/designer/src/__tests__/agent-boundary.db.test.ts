@@ -270,7 +270,7 @@ describe("a domain whose CHECK reads an adopted table", () => {
       action: "create",
       object: ENTRY,
       id,
-      values: { org: env.users.org, number },
+      values: { description: "Entry", org: env.users.org, number },
     } as unknown as Operation
     let answer: unknown = "done"
     try {
@@ -517,7 +517,11 @@ describe("an author's policy over a column of the row", () => {
         action: "create",
         object: LINK,
         id: randomUUID(),
-        values: { org: env.users.org, [attribute]: rows[0]!.id },
+        values: {
+          description: "Link",
+          org: env.users.org,
+          [attribute]: rows[0]!.id,
+        },
       } as unknown as Operation
       const error = await core.execute(session, [operation]).then(
         () => "done",
@@ -593,10 +597,10 @@ describe("the command core under act does not read an adopted table", () => {
     ...rest,
   })
   const header = (values: object) =>
-    create({ values: { org: env.users.org, ...values } })
+    create({ values: { description: "Link", org: env.users.org, ...values } })
   const lines = (...rows: object[]) =>
     create({
-      values: { org: env.users.org },
+      values: { description: "Link", org: env.users.org },
       tabularSections: {
         lines: rows.map((row) => ({ ref: randomUUID(), ...row })),
       },
@@ -806,7 +810,7 @@ describe("the agent entrance answers for an adopted table as for an unknown obje
             action: "create",
             object: LINK,
             id: randomUUID(),
-            values: { org: env.users.org },
+            values: { description: "Link", org: env.users.org },
           } as unknown as Operation,
         ])
       },

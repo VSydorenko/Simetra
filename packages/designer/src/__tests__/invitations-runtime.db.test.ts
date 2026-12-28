@@ -156,7 +156,7 @@ describe("invitations through the runtime", () => {
                     action: "create",
                     object: MEMBER,
                     id: member,
-                    values: { org: admin.org },
+                    values: { description: "Member", org: admin.org },
                   },
                   {
                     action: "create",
@@ -201,7 +201,7 @@ describe("invitations through the runtime", () => {
                   action: "create",
                   object: PROJECT,
                   id: randomUUID(),
-                  values: { org: admin.org },
+                  values: { description: "Project", org: admin.org },
                 })
 
               const owned = await invite(ORG_ADMIN_ID)

@@ -8,6 +8,7 @@ import {
 } from "simetra/model"
 import {
   commandCoreLayer,
+  TICKET_FILE,
   compileRights,
   policyDomain,
   writeRoles,
@@ -585,14 +586,20 @@ describe("encodeItem", () => {
 
 describe("on the compiled catalog", () => {
   let ticket: RuntimeObject
+  /** Той самий довідник, де найменування не вимагають. */
+  let unnamed: RuntimeObject
   beforeAll(async () => {
-    const { model, diagnostics } = await compileRights(
-      policyDomain(writeRoles(), commandCoreLayer())
-    )
-    expect(diagnostics).toEqual([])
-    ticket = buildRuntimeCatalog(model!).objects.find(
-      (o) => o.name === "Ticket"
-    )!
+    const compiled = async (over: Record<string, unknown>) => {
+      const { model, diagnostics } = await compileRights(
+        policyDomain(writeRoles(), commandCoreLayer(), { [TICKET_FILE]: over })
+      )
+      expect(diagnostics).toEqual([])
+      return buildRuntimeCatalog(model!).objects.find(
+        (o) => o.name === "Ticket"
+      )!
+    }
+    ticket = await compiled({})
+    unnamed = await compiled({ descriptionRequired: false })
   })
 
   it("a result row has the key under ref and the version under version", () => {
@@ -643,9 +650,13 @@ describe("on the compiled catalog", () => {
     ["create", create()],
     ["update", update()],
   ])("refuses an explicit null description on %s", (_, op) => {
-    expect(encodeItem(ticket, op, { values: { description: null } })).toEqual(
+    expect(encodeItem(unnamed, op, { values: { description: null } })).toEqual(
       invalid("description")
     )
+    // Обов'язкове порожнім називає крок перевірки, разом з рештою нестач.
+    expect(
+      encodeItem(ticket, op, { values: { description: null } })
+    ).toMatchObject({ item: { description: null } })
   })
 
   it("leaves a missing description to the database default", () => {

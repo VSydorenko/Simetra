@@ -231,10 +231,11 @@ describe("root create with creatorMember through the data handler", () => {
   it("creatorMember for a root without a creator is command.invalid and writes no row", async () => {
     const operator = sessionOf(env.users.operator!)
     const branch = entryOf(BRANCH)
-    const plain = wireOf({ action: "create", object: BRANCH }) as Extract<
-      WireOperation,
-      { action: "create" }
-    >
+    const plain = wireOf({
+      action: "create",
+      object: BRANCH,
+      values: { description: "Branch" },
+    }) as Extract<WireOperation, { action: "create" }>
     const before = await counts()
     expect(
       await send(operator, { ...plain, creatorMember: { title: "x" } })

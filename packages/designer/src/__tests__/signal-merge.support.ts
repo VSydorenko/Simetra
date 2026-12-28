@@ -159,7 +159,7 @@ export function describeSignalMerge(): void {
         action: "create",
         object: TICKET,
         id: randomUUID(),
-        values: { org: org.id },
+        values: { description: "Ticket", org: org.id },
       }))
 
     /** Сигнали, які дописала команда `work`, у порядку вставки — читає власник. */
@@ -470,6 +470,7 @@ export function describeRootMerge(): void {
       const create = (title: string): Operation => ({
         action: "create",
         object: { kind: "Catalog", name: "Organization" },
+        values: { description: title },
         creatorMember: { title },
       })
       const { keys, signals } = await runRoots(creator, organization.keyName, [
@@ -504,6 +505,7 @@ export function describeRootMerge(): void {
       const create: Operation = {
         action: "create",
         object: { kind: "Catalog", name: "Branch" },
+        values: { description: "Branch" },
       }
       const { keys, signals } = await runRoots(held.operator, branch.keyName, [
         create,

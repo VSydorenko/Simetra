@@ -624,7 +624,7 @@ export function describeSignalReceiver(
         action: "create",
         object: TICKET,
         id,
-        values: { org: org.id },
+        values: { description: "Ticket", org: org.id },
       })
       return { id, version: operations[0]!.row!.version as number }
     }
@@ -1118,7 +1118,11 @@ export function describeSignalReceiver(
             action: "create",
             object: ROLES,
             id,
-            values: { org: c.id, archetype: TASK_VIEWER_ID },
+            values: {
+              description: "Roles",
+              org: c.id,
+              archetype: TASK_VIEWER_ID,
+            },
             tabularSections: { delta: [deltaLine("allow")] },
           })
           role = { id, version: operations[0]!.row!.version as number }

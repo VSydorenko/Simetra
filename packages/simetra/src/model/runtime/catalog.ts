@@ -239,8 +239,11 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
   /**
    * A SQL handler assigns a column of the attribute before the row is stored, so
    * the server does not refuse an empty value of it on `create` and `update`:
-   * the value the handler gives is known only to the database. Only in the
-   * runtime catalog.
+   * the value the handler gives is known only to the database. Only for an
+   * attribute whose empty value the database refuses (NOT NULL, a CHECK, the
+   * kernel of posting): with no such guard (`blankIsEmpty`) the server judges
+   * the input, or an empty value the handler leaves would be stored. Only in
+   * the runtime catalog.
    */
   filledByHandler: z.literal(true).optional(),
   /**
@@ -249,6 +252,13 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    * does not name is not empty in the stored row. Only in the runtime catalog.
    */
   filledByDefault: z.literal(true).optional(),
+  /**
+   * A text of whitespace only is empty in this standard attribute: a setting of
+   * the object asks for a value a person can read. No constraint of the
+   * database holds it. Only in the runtime catalog: the form leaves the verdict
+   * to the server.
+   */
+  blankIsEmpty: z.literal(true).optional(),
 })
 
 export const runtimeConstraintSchema = z

@@ -160,7 +160,7 @@ describe("principal provision through the runtime", () => {
                   action: "create",
                   object: MEMBER,
                   id: member,
-                  values: { org: admin.org },
+                  values: { description: "Member", org: admin.org },
                 },
                 {
                   action: "provisionPrincipal",
@@ -304,7 +304,7 @@ describe("principal provision through the runtime", () => {
                   action: "create",
                   object: MEMBER,
                   id,
-                  values: { org: admin.org },
+                  values: { description: "Member", org: admin.org },
                 },
                 {
                   action: "provisionPrincipal",
@@ -318,7 +318,7 @@ describe("principal provision through the runtime", () => {
                   action: "update",
                   object: MEMBER,
                   id,
-                  values: { title: "batch" },
+                  values: { description: "Member", title: "batch" },
                 },
               ]
               const titleOf = async (id: string) =>
