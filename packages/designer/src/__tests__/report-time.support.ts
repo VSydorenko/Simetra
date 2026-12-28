@@ -676,6 +676,8 @@ const isBefore = (a: string, b: string) => comparePlaces(a, b) < 0
 export interface ExpectedSheet {
   rows: string[][]
   cols: string[][]
+  /** Ключі одного боку деревом, у порядку показу. */
+  inOrder(side: "rows" | "cols", keys: readonly string[][]): string[][]
   /** `isKnown` — рядок і колонку показано, і одна з них — підсумок. */
   cell(
     row: string[],
@@ -843,6 +845,11 @@ export function expectedSheet(
   return {
     rows: treeOf(rowGroups, rows),
     cols: treeOf(colGroups, cols),
+    inOrder: (side, keys) =>
+      treeOf(
+        side === "rows" ? rowGroups : colGroups,
+        new Map(keys.map((key) => [text(key), key]))
+      ),
     cell(row, col, isKnown = false) {
       const fixed = [...fixedOf(rowGroups, row), ...fixedOf(colGroups, col)]
       const under = [
@@ -898,7 +905,7 @@ export function expectedSheet(
 
 /**
  * Частина з кількох блоків: рядки й колонки блоку — усі, які дав хоч один його
- * перетин. Порядку еталон не каже: ключі стоять за текстом.
+ * перетин, у порядку показу. Клітинка стоїть за ключем рядка й колонки.
  */
 export function expectedBlocks(
   movements: readonly Movement[],
@@ -906,45 +913,55 @@ export function expectedBlocks(
   colBlocks: readonly (readonly Group[])[],
   dates: Dates,
   balance: boolean
-): { cols: string[]; rows: Map<string, Record<MeasureName, string>[]> } {
+): {
+  cols: string[]
+  rows: string[]
+  cells: Record<string, Record<string, Record<MeasureName, string>>>
+} {
   const sheets = rowBlocks.map((rows) =>
     colBlocks.map((cols) =>
       expectedSheet(movements, rows, cols, dates, balance)
     )
   )
-  const union = (block: number, of: string[][][]) =>
-    [...new Set(of.flat().map((key) => JSON.stringify([block, key])))].sort()
+  const union = (
+    block: number,
+    side: "rows" | "cols",
+    of: readonly ExpectedSheet[]
+  ) => {
+    const keys = new Map(
+      of.flatMap((sheet) =>
+        sheet[side].map((key) => [JSON.stringify(key), key] as const)
+      )
+    )
+    return of[0]!
+      .inOrder(side, [...keys.values()])
+      .map((key) => ({ block, key, text: JSON.stringify([block, key]) }))
+  }
   const cols = colBlocks.flatMap((_, c) =>
     union(
       c,
-      sheets.map((across) => across[c]!.cols)
+      "cols",
+      sheets.map((across) => across[c]!)
     )
   )
-  const keyIn = (text: string) => JSON.parse(text) as [number, string[]]
+  const rows = rowBlocks.flatMap((_, r) => union(r, "rows", sheets[r]!))
   return {
-    cols,
-    rows: new Map(
-      rowBlocks
-        .flatMap((_, r) =>
-          union(
-            r,
-            sheets[r]!.map(({ rows }) => rows)
-          )
-        )
-        .map((text) => {
-          const [r, row] = keyIn(text)
-          return [
-            text,
-            cols.map((head) => {
-              const [c, col] = keyIn(head)
-              return sheets[r]![c]!.cell(
-                row,
-                col,
-                row.length === 0 || col.length === 0
-              )
-            }),
-          ]
-        })
+    cols: cols.map(({ text }) => text),
+    rows: rows.map(({ text }) => text),
+    cells: Object.fromEntries(
+      rows.map((row) => [
+        row.text,
+        Object.fromEntries(
+          cols.map((col) => [
+            col.text,
+            sheets[row.block]![col.block]!.cell(
+              row.key,
+              col.key,
+              row.key.length === 0 || col.key.length === 0
+            ),
+          ])
+        ),
+      ])
     ),
   }
 }

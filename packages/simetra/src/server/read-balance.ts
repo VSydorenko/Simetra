@@ -482,7 +482,7 @@ export function levelRows(
    * Кожен бік ріжеться до документа окремо: «документ × місяць» має місяці без
    * рухів у підсумковому рядку. У колонках період без рухів лишається завжди, у
    * рядках — лише над нечасовою групою. Глибший рядок періоду показує рух хоч в
-   * одній колонці, а залишок такий рядок має в кожній: сітка `h` дописує його
+   * одній колонці, а залишок такий рядок має в кожній: сітки `h` дописують його
    * пари, рядка не додаючи.
    */
   const rowsAt = beforeDocument(rowSide, recorder)
@@ -492,8 +492,8 @@ export function levelRows(
   const gridKeys = keysOf([...steady, ...colsAt])
   const rowKeys = keysOf(steady)
   const gridStep = finestPeriodStep([...steady, ...colsAt])
-  const isFilled = rowsAt.length > steady.length && colsAt.length > 0
-  const isRanked = isFilled && rowKeys.length > 0
+  const isRanked =
+    rowsAt.length > steady.length && colsAt.length > 0 && rowKeys.length > 0
 
   const partition =
     gridKeys.length === 0 ? "" : `PARTITION BY ${gridKeys.join(", ")} `
@@ -571,37 +571,51 @@ export function levelRows(
       ].join(", ")} FROM ${name} t`
     )
   }
-  if (gridStep !== undefined) {
-    runs("e", gridStep)
+  // Крок → згорнутий за ним залишок: сітки одного кроку мають його спільним.
+  const folds = new Map<ReportPeriodStep, string>()
+  const foldedBy = (by: ReportPeriodStep): string => {
+    let name = folds.get(by)
+    if (name === undefined) {
+      name = by === gridStep ? "e" : `e${folds.size}`
+      folds.set(by, name)
+      runs(name, by)
+    }
+    return name
+  }
+  if (gridStep !== undefined)
     unfold(
       "g",
       gridStep,
-      "e t",
+      `${foldedBy(gridStep)} t`,
       gapOf(gridStep),
       reaching(steady.length, colsAt.length)
     )
-  }
-  if (isFilled) {
-    const rowStep = finestPeriodStep(rowsAt)!
-    const fillStep = finestPeriodStep([...rowsAt, ...colsAt])!
-    const balances = fillStep === gridStep ? "e" : "q"
-    if (fillStep !== gridStep) runs(balances, fillStep)
+  if (colsAt.length === 0) return result()
+  // Кожна глибина рядків має власну сітку зі своїм кроком: рік показано й у
+  // місяцях, де його кварталу немає, а дрібніший крок лічив би пару року в
+  // межу кілька разів.
+  for (let depth = steady.length + 1; depth <= rowsAt.length; depth++) {
+    const own = rowsAt.slice(0, depth)
+    const rowStep = finestPeriodStep(own)!
+    const fillStep = finestPeriodStep([...own, ...colsAt])!
+    const balances = foldedBy(fillStep)
+    const shown = `d${depth}`
     ctes.push(
-      `d AS (SELECT DISTINCT ${[
+      `${shown} AS (SELECT DISTINCT ${[
         ...(isRanked ? ["t.r"] : []),
         `${startMoment("t.p", rowStep)} AS p`,
       ].join(", ")} FROM ${balances} t WHERE t.p IS NOT NULL)`
     )
     const [first, last] = gapOf(fillStep)
     unfold(
-      "h",
+      `h${depth}`,
       fillStep,
-      `${balances} t ${isRanked ? "JOIN d ON d.r = t.r" : "CROSS JOIN d"}`,
+      `${balances} t ${isRanked ? `JOIN ${shown} d ON d.r = t.r` : `CROSS JOIN ${shown} d`}`,
       [
         `greatest(${first}, d.p)`,
         `least(${last}, d.p + ${intervalOf(rowStep)} - ${intervalOf(fillStep)})`,
       ],
-      reaching(rowsAt.length, colsAt.length)
+      reaching(depth, colsAt.length)
     )
   }
   return result()

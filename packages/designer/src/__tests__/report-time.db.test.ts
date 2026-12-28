@@ -70,6 +70,8 @@ let sessions: Record<"full" | "narrow", SessionClaims>
 
 const MIDDLE: Dates = { from: "2025-01-10", to: "2025-05-20" }
 const OPEN: Dates = { from: null, to: null }
+/** Друге півріччя — без рухів: засів закінчується раніше. */
+const LONG: Dates = { from: "2025-01-10", to: "2025-12-31" }
 
 const report = (of = REPORT_ID) =>
   env.catalog.reports!.find((r) => r.id === of)!
@@ -373,6 +375,7 @@ describe("every level of a report cut in time", () => {
     expect(spans((at) => dayOf(at).slice(0, 7))).toBeGreaterThan(2)
     expect(full.some((m) => !m.active)).toBe(true)
     expect(full.some((m) => dayOf(m.at) < MIDDLE.from!)).toBe(true)
+    expect(full.some((m) => dayOf(m.at) >= "2025-10-01")).toBe(false)
     expect(inside.some((m) => m.good === null)).toBe(true)
     expect(narrow.length).toBeLessThan(full.length)
     // Мовна колляція бази ставить мітки видів інакше, ніж `C`.
@@ -639,6 +642,30 @@ describe("a table: rows across columns", () => {
       APART,
     ],
     ["month × quarter", ["month"], ["quarter"], MIDDLE],
+    // Рядок старшого періоду має залишок і там, де молодшого рядка немає.
+    ["year, quarter × month", ["year", "quarter"], ["month"], LONG, APART],
+    ["year, month × quarter", ["year", "month"], ["quarter"], LONG],
+    [
+      "good, year, quarter × month",
+      ["good", "year", "quarter"],
+      ["month"],
+      LONG,
+      APART,
+    ],
+    [
+      "year, good, quarter × month",
+      ["year", "good", "quarter"],
+      ["month"],
+      LONG,
+      APART,
+    ],
+    [
+      "year, quarter, document × month",
+      ["year", "quarter", "recorder"],
+      ["month"],
+      LONG,
+      APART,
+    ],
     ["document × month", ["recorder"], ["month"], MIDDLE],
     ["document × good", ["recorder"], ["good"], MIDDLE],
     ["good × document", ["good"], ["recorder"], MIDDLE, APART],
@@ -957,7 +984,7 @@ describe("several blocks of rows and of columns", () => {
   const partsOf = ([rows, cols]: Blocks) => [
     { rows: rows.map(blockOf), cols: cols.map(blockOf) },
   ]
-  /** Клітинки за ключами, без порядку: його в сусідніх блоків судить unit. */
+  /** Рядки й колонки в порядку показу, клітинки — за ключами. */
   const byKeys = (
     result: ReportResult,
     at = 0,
@@ -965,26 +992,30 @@ describe("several blocks of rows and of columns", () => {
   ) => {
     const part = result.parts[at]
     const heads = part!.columns
-      .map(({ block, path }, i) => ({
+      .map(({ block, path }, at) => ({
         key: JSON.stringify([block, valuesOf(path)]),
-        at: i,
+        at,
       }))
       .filter(({ at }) => at % measures.length === 0)
-      .sort((a, b) => (a.key < b.key ? -1 : 1))
+    const rows = part!.rows.map((row) => ({
+      key: JSON.stringify([row.block, keyOf(row)]),
+      cells: cellsOf(row),
+    }))
     return {
       cols: heads.map(({ key }) => key),
-      rows: new Map(
-        part!.rows.map((row) => {
-          const cells = cellsOf(row)
-          return [
-            JSON.stringify([row.block, keyOf(row)]),
-            heads.map(({ at }) =>
+      rows: rows.map(({ key }) => key),
+      cells: Object.fromEntries(
+        rows.map(({ key, cells }) => [
+          key,
+          Object.fromEntries(
+            heads.map((head) => [
+              head.key,
               Object.fromEntries(
-                measures.map((name, i) => [name, cells[at + i]!])
-              )
-            ),
-          ]
-        })
+                measures.map((name, i) => [name, cells[head.at + i]!])
+              ),
+            ])
+          ),
+        ])
       ),
     }
   }
@@ -1013,12 +1044,15 @@ describe("several blocks of rows and of columns", () => {
       measures.some((name) => BALANCES.includes(name))
     )
     return {
-      cols: expected.cols,
-      rows: new Map(
-        [...expected.rows].map(([key, row]) => [
+      ...expected,
+      cells: Object.fromEntries(
+        Object.entries(expected.cells).map(([key, row]) => [
           key,
-          row.map((cell) =>
-            Object.fromEntries(measures.map((name) => [name, cell[name]]))
+          Object.fromEntries(
+            Object.entries(row).map(([head, cell]) => [
+              head,
+              Object.fromEntries(measures.map((name) => [name, cell[name]])),
+            ])
           ),
         ])
       ),
@@ -1291,8 +1325,14 @@ describe("several blocks of rows and of columns", () => {
     let empty = 0
     for (const [blocks, period] of cases) {
       const result = await formed(session, blocks, period)
-      expect(byKeys(result), JSON.stringify(blocks)).toEqual(
-        oracle(movements, blocks, period)
+      // Місце документа зі сторно в кількох блоках — відоме обмеження спеки.
+      const unordered = ({ cols, rows, cells }: ReturnType<typeof byKeys>) => ({
+        cols: [...cols].sort(),
+        rows: [...rows].sort(),
+        cells,
+      })
+      expect(unordered(byKeys(result)), JSON.stringify(blocks)).toEqual(
+        unordered(oracle(movements, blocks, period))
       )
       const closing = MEASURES.indexOf("closing")
       for (const row of rowsOf(result))
@@ -2020,6 +2060,39 @@ describe("the bound of rows", () => {
     })
     // Решта таких вузлів — функції прав у політиках, по рядку чи два.
     expect(Math.max(...unfolded)).toBe(10_001)
+  })
+
+  // Мутація: пари року розгорнуто за днями, 365 на кожну, і межа їх відтинає.
+  it("a pair of an older period of rows is one pair, however many days it has", async () => {
+    const { org: own, session, movement } = await tenant()
+    await batches(own, 50)
+    const document = randomUUID()
+    await seedMovements(
+      env.owner,
+      Array.from({ length: 50 }, (_, i) =>
+        movement({
+          document,
+          at: "2025-06-10T10:00:00.000Z",
+          batch: i + 1,
+          cents: 100,
+        })
+      )
+    )
+    const rows = await table(session, {
+      period: { from: "2025-01-01", to: "2025-12-31" },
+      groups: ["batch", "year", "day"],
+      cols: ["month"],
+      measures: ["closing"],
+    })
+    const years = rows.filter(([key]) => key!.split("/").length === 2)
+    expect(years).toHaveLength(50)
+    // Разом, п'ять місяців до руху й сім від нього.
+    for (const [, ...cells] of years)
+      expect(cells).toEqual([
+        "2.00",
+        ...Array<string>(5).fill("1.00"),
+        ...Array<string>(7).fill("2.00"),
+      ])
   })
 
   // Мутації: межа й на рядках сусідніх документів; межа на рядках початку, з
