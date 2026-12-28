@@ -180,7 +180,7 @@ const EXACT_HINTS: readonly {
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },
-    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields. In a report `path` names what is too large: `rows` or `cols` of a part — remove a group there or take a longer `step`; the part itself — its rows by its columns give too many cells: remove measures or a group.",
+    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields. In a report `path` names what is too large: `rows` or `cols` of a part — remove a group there or take a longer `step`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.",
   },
   {
     where: {
