@@ -20,7 +20,12 @@ export {
   type UseResultInput,
   type UseResultResult,
 } from "./use-result"
-export { useCloseReport, useReport, type UseReportResult } from "./use-report"
+export {
+  useCloseReport,
+  useIsReportOpen,
+  useReport,
+  type UseReportResult,
+} from "./use-report"
 export { readReportChoice } from "./report-choice"
 export type {
   ReportChoice,

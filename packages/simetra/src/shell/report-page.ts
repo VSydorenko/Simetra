@@ -151,7 +151,8 @@ export function ReportPage({ report }: { report: string }): ReactElement {
     initial:
       start?.choice ??
       (saved?.settings && {
-        ...{ settings: saved.settings, off: saved.off, look: saved.look },
+        ...{ settings: saved.settings, off: saved.off },
+        ...{ look: saved.look, own: saved.own },
       }),
     auto: start?.form ?? false,
     onChoice: keep,

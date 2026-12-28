@@ -785,3 +785,21 @@ describe("права", () => {
     expect(askedQuestion()).toBeNull()
   })
 })
+
+describe("інша людина в тій самій вкладці", () => {
+  it.each([
+    ["новий запис", () => added()],
+    ["наявний запис", () => opened()],
+  ])("%s: набраного попередньою форма не тримає", async (_, open) => {
+    const o = await open()
+    o.type("price", "7777")
+    o.type("note", "secret")
+    expect(o.input("note")!.value).toBe("secret")
+    await o.swap()
+    expect(o.input("note")!.value).not.toBe("secret")
+    expect(document.body.innerHTML).not.toContain("7777")
+    expect(o.stored()).not.toContainEqual(
+      expect.objectContaining({ note: "secret" })
+    )
+  })
+})

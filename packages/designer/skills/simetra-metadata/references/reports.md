@@ -146,6 +146,11 @@ which gives the new `id`:
   the part a table: `"cols": [{ "groups": [{ "field": "period", "step": "month"
   }] }]`; a block of columns needs at least one group. Its own `measures` replace those of
   the variant.
+- A person saves variants of their own when the application has the catalog of
+  personal variants (people-and-rights.md). A saved variant is a whole copy: a
+  measure or a filter you add to a variant later does not reach it. Put a
+  condition without which a number is wrong into the register, or into a
+  right — not into `filters` of a variant.
 - Several blocks of `rows` stand one under another, several blocks of `cols` side
   by side. A group by `period` in the rows, a balance and two blocks of `cols`
   do not go together (`report.blocks-balance`): keep one block of columns, or
@@ -292,7 +297,8 @@ Put the report on the form of the object it is about, in `presentation.form`:
   are of this record only: the filter by `field` goes with every request and cannot
   be taken off. The report forms itself when the tab is first opened.
 - `field` takes a single `Ref` to the object of the form (`form.report-field-target`).
-  `variant` is the one it opens with, by default the first; `title` names the tab.
+  `variant` is the one it opens with; without it, the default variant of the person,
+  then the first; `title` names the tab.
 
 A screen of your own takes the parts of `simetra/ui`; the standard page and the
 card are made of the same:

@@ -30,12 +30,7 @@ import {
   failed,
   ok,
 } from "../../../data/__tests__/support"
-import { OBJECTS, settle } from "../../../data/store/__tests__/core-support"
-import { named } from "../../../data/store/__tests__/result-support"
-import {
-  RECORDER_ID,
-  catalogEntry,
-} from "../../../model/runtime/__tests__/entries"
+import { settle } from "../../../data/store/__tests__/core-support"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"
@@ -59,6 +54,9 @@ import {
   keyPart,
   part,
   registerOf,
+  RUNTIME_OBJECTS,
+  TARGET,
+  runtimeRegister,
 } from "./sheet-examples"
 
 /*
@@ -121,18 +119,6 @@ const answer = (
     parts: [result].flat(),
   })
 
-/** Довідник із представленням: лише такий запис форма вміє вибрати. */
-const TARGET = catalogEntry({
-  ...{ id: id(43), kind: "Catalog", name: "Buyer", kindLabel: "buyer" },
-  presentation: { attribute: "title" },
-})
-const RUNTIME_OBJECTS = [
-  TARGET,
-  ...OBJECTS,
-  catalogEntry({
-    ...{ id: RECORDER_ID, kind: "Document", name: "Doc", kindLabel: "doc" },
-  }),
-]
 let holder: RuntimeHolder
 let sent: {
   settings: ReportSettings
@@ -179,8 +165,13 @@ function open(
   }
   holder.replace(
     createDataRuntime({
-      // Прикладу аркуша бракує колонок, без яких рантайм каталогу не прийме.
-      catalog: { ...whole, objects: RUNTIME_OBJECTS, registers: [named] },
+      catalog: {
+        ...whole,
+        ...{
+          objects: RUNTIME_OBJECTS,
+          registers: registers.map(runtimeRegister),
+        },
+      },
       transport: ({ request }) =>
         new Promise((resolve) => {
           if (request.type !== "report") return resolve(ok(null))
@@ -1288,10 +1279,10 @@ it("each instance of a screen is judged by its own settings", async () => {
   const gone = settings(id(999))
   const o = open(ENTRY, undefined, {}, good)
   await o.show({ instance: "gone", initial: gone, auto: true })
-  expect(o.text()).toContain(en["report.outdated"])
+  expect(o.text()).toContain(en["report.stuck"])
   expect(sent).toEqual([])
   await o.show({ instance: "good", initial: good, auto: true })
-  expect(o.text()).not.toContain(en["report.outdated"])
+  expect(o.text()).not.toContain(en["report.stuck"])
   expect(sent.map((one) => one.settings)).toEqual([good.settings])
 })
 
@@ -1522,7 +1513,9 @@ describe("the settings window", () => {
         .getByRole("tab", { name: /^Measures/ })
         .getAttribute("aria-selected")
     ).toBe("true")
-    expect(inWindow().getByRole("alert").textContent).toBe(
+    // Вкладка каже причину очима, а диктор чує її раз, знизу вікна.
+    expect(inWindow().queryByRole("alert")).toBeNull()
+    expect(inWindow().getByRole("status").textContent).toBe(
       "Choose at least one measure."
     )
   })
@@ -1675,6 +1668,235 @@ describe("the settings window", () => {
     expect(focused()).toBe("Remove: Client")
     await press("Remove: Client")
     expect(document.activeElement?.getAttribute("role")).toBe("combobox")
+  })
+
+  describe("several tables", () => {
+    const tables = () => [
+      ...document.querySelectorAll<HTMLElement>(".simetra-settings__table"),
+    ]
+    const titles = () => tables().map((one) => one.getAttribute("aria-label"))
+    const act_ = async (at: number, action: string) => {
+      fireEvent.click(tables()[at]!.querySelector(`[data-action="${action}"]`)!)
+      await later()
+    }
+    /** Вибір, що додає групу: `label` — його напис, `at` — котрий у таблиці. */
+    const boxes = (at: number, label = "+ Group…") =>
+      [
+        ...tables()[at]!.querySelectorAll<HTMLElement>('[role="combobox"]'),
+      ].filter((one) => one.textContent === label)
+    const offered = async (box: HTMLElement) => {
+      fireEvent.click(box, { detail: 0 })
+      await later()
+      // Список попереднього вибору ще може стояти в DOM.
+      const list = document.getElementById(box.getAttribute("aria-controls")!)!
+      return [...list.querySelectorAll<HTMLElement>('[role="option"]')]
+    }
+    const pick = async (box: HTMLElement, name: string) => {
+      const option = (await offered(box)).find(
+        (one) => one.textContent === name
+      )!
+      fireEvent.keyDown(option, { key: "Enter" })
+      await later()
+    }
+    const inTable = (at: number) => within(tables()[at]!)
+    const opened = async () => {
+      const o = await formed()
+      await settle(o)
+      await tab("Structure")
+      return o
+    }
+
+    it("a table is added, waits for its columns, and goes with the report", async () => {
+      await opened()
+      expect(titles()).toEqual(["List"])
+      await press("+ Table")
+      expect(document.activeElement).toBe(tables()[1])
+      // Чого бракує, сказано раз: на місці порожнього переліку.
+      expect(
+        inTable(1).getAllByText("Add a group to the columns.")
+      ).toHaveLength(1)
+      expect(titles()).toEqual(["List: Client / Product", "New table"])
+      // Щойно додане — ще не помилка.
+      const status = () => inWindow().getByRole("status").textContent
+      const marked = () =>
+        document.querySelector('[data-tab="structure"][data-marked]')
+      expect([status(), marked()]).toEqual(["", null])
+      await press("Form")
+      expect(status()).toBe("«New table»: Add a group to the columns.")
+      expect(marked()).not.toBeNull()
+      await pick(boxes(1)[0]!, "Product")
+      expect(titles()).toEqual(["List: Client / Product", "Table: Product"])
+
+      await tab("Look")
+      await press("Form")
+      expect(sent).toHaveLength(1)
+      // «Form» веде до самої таблиці й називає її.
+      expect(document.activeElement).toBe(tables()[1])
+      expect(inWindow().getByRole("status").textContent).toBe(
+        "«Product»: Add a group to the columns."
+      )
+
+      await pick(boxes(1)[1]!, "Store")
+      expect(titles()[1]).toBe("Table: Product × Store · Quantity")
+      await act_(1, "own-measures")
+      await press("Form")
+      expect(sent[1]!.settings.parts).toEqual([
+        BY_CLIENT.parts[0],
+        {
+          rows: [{ groups: [{ field: PRODUCT }] }],
+          cols: [{ groups: [{ field: STORE }] }],
+          measures: [QUANTITY],
+        },
+      ])
+    })
+
+    it("a list takes columns and gives them back: nothing is changed", async () => {
+      const o = await opened()
+      await pick(boxes(0, "+ Group in the columns…")[0]!, "Store")
+      expect(titles()).toEqual(["Table: Quantity"])
+      await press("Remove: Columns")
+      expect(document.activeElement).toBe(tables()[0])
+      await press("+ List")
+      await press("Remove: List: Total")
+      await press("Cancel")
+      expect(isOpen()).toBe(false)
+      expect(o.variant("By client").getAttribute("aria-pressed")).toBe("true")
+    })
+
+    it("two equal tables: the focus goes with the one that moved, and so do its open measures", async () => {
+      await opened()
+      await press("+ List")
+      await press("+ List")
+      await act_(2, "own-measures")
+      const moving = tables()[2]!
+      const up = moving.querySelector<HTMLElement>('[data-part="up"]')!
+      up.focus()
+      fireEvent.click(up)
+      await later()
+      expect(tables()[1]).toBe(moving)
+      expect(document.activeElement).toBe(up)
+      expect(
+        moving.querySelectorAll('ul [type="checkbox"]').length
+      ).toBeGreaterThan(1)
+      expect(tables()[2]!.querySelectorAll('ul [type="checkbox"]').length).toBe(
+        0
+      )
+    })
+
+    it("the focus stays by what was pressed when its control goes away", async () => {
+      await opened()
+      const press_ = async (at: number, action: string) => {
+        const one = tables()[at]!.querySelector<HTMLElement>(
+          `[data-action="${action}"]`
+        )!
+        one.focus()
+        fireEvent.click(one)
+        await later()
+      }
+      for (let count = 2; count < 4; count++) {
+        await press_(0, "add-rows")
+        expect(document.activeElement).toBe(
+          tables()[0]!.querySelector('[data-action="add-rows"]')
+        )
+      }
+      await press_(0, "add-rows")
+      expect(document.activeElement).toBe(tables()[0])
+      await press("+ List")
+      await press_(0, "own-measures")
+      await press("Remove: List: Total")
+      await press_(0, "own-measures")
+      expect(document.activeElement).toBe(tables()[0])
+    })
+
+    it("a group past the limit is not offered, and that is said", async () => {
+      await opened()
+      await pick(boxes(0)[0]!, "Store")
+      expect(
+        (await offered(boxes(0, "+ Group in the columns…")[0]!)).map(
+          (one) => one.textContent
+        )
+      ).not.toContain("Store")
+      await pick(boxes(0)[0]!, "Month")
+      expect(boxes(0)).toEqual([])
+      expect(
+        inTable(0).getAllByText(
+          "Rows and columns take up to 4 groups together."
+        )
+      ).not.toHaveLength(0)
+      expect(document.activeElement).toBe(tables()[0])
+    })
+
+    it("own measures: a table without any is led to; the tab of the shared ones says whose are apart", async () => {
+      await opened()
+      await press("+ List")
+      await act_(1, "own-measures")
+      fireEvent.click(inTable(1).getByLabelText("Quantity"))
+      await tab("Measures")
+      expect(inWindow().getByText(/^Have measures of their own/)).toBeDefined()
+      await press("Form")
+      expect(document.activeElement).toBe(tables()[1])
+      expect(inWindow().getByRole("status").textContent).toBe(
+        "«Total»: Choose at least one measure."
+      )
+      expect(sent).toHaveLength(1)
+      await act_(1, "own-measures")
+      await press("Form")
+      expect(sent[1]!.settings.parts[1]).not.toHaveProperty("measures")
+    })
+
+    it("a balance by periods beside two blocks of columns is refused at its table", async () => {
+      const measures = ENTRY.measures.map((one) =>
+        one.id === QUANTITY ? { ...one, value: "closing" } : one
+      ) as (typeof ENTRY)["measures"]
+      const month = { field: PERIOD, step: "month" as const }
+      const o = open({
+        ...{ ...ENTRY, measures },
+        variants: [
+          {
+            ...BY_CLIENT,
+            parts: [
+              ...BY_CLIENT.parts,
+              {
+                rows: [{ groups: [month] }],
+                cols: [{ groups: [{ field: STORE }] }],
+              },
+            ],
+          },
+        ],
+      })
+      await settle(o)
+      await tab("Structure")
+      const words = en["report.blocksBalance"]
+      fireEvent.click(tables()[1]!.querySelector('[data-action="add-cols"]')!)
+      await later()
+      // Порожній блок ще не відмова: його заповнюють.
+      expect(inTable(1).queryByText(words)).toBeNull()
+      await pick(boxes(1)[2]!, "Product")
+      expect(inTable(1).getAllByText(words)).toHaveLength(1)
+      // Нова таблиця чужої відмови не ховає.
+      await press("+ Table")
+      expect(inTable(1).getAllByText(words)).toHaveLength(1)
+      expect(inWindow().getByRole("status").textContent).toContain(words)
+      expect(inTable(0).queryByText(words)).toBeNull()
+      await press("Remove: Columns, Block 2")
+      expect(inTable(1).queryByText(words)).toBeNull()
+    })
+
+    it("the order takes a field that only columns are grouped by", async () => {
+      await opened()
+      await pick(boxes(0, "+ Group in the columns…")[0]!, "Store")
+      await tab("Order")
+      const box = [
+        ...document.querySelectorAll<HTMLElement>('[role="combobox"]'),
+      ].filter(
+        (one) =>
+          one.textContent === "+ Field or measure…" &&
+          one.closest("[hidden]") === null
+      )
+      expect((await offered(box[0]!)).map((one) => one.textContent)).toContain(
+        "Store"
+      )
+    })
   })
 
   it("a name is formatted on the numbers seen, not by the variant chosen since", async () => {

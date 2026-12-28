@@ -35,7 +35,6 @@ export {
   reportStandardColumns,
   reportName,
   reportRef,
-  reportSettingsFit,
   reportVariantSettings,
   runtimeReportSchema,
   type CatalogEntryReport,
@@ -43,6 +42,15 @@ export {
   type ReportLook,
   type RuntimeReport,
 } from "./catalog-report"
+export {
+  fittingReportChoice,
+  reportOwnVariantSchema,
+  reportVariantBodySchema,
+  type FittingReportChoice,
+  type KeptReportChoice,
+  type ReportOwnVariant,
+  type ReportVariantBody,
+} from "./report-variant"
 export * from "./client-catalog"
 export * from "./interface-catalog"
 export * from "./values"

@@ -3,6 +3,7 @@ import {
   filterCollator,
   standardElementId,
   type CatalogEntryAttribute,
+  type CatalogEntryRegister,
   type CatalogEntryReport,
   type CatalogIndex,
   type ReportCell,
@@ -10,11 +11,14 @@ import {
   type ReportResultPart,
 } from "simetra/model"
 import {
+  RECORDER_ID,
   catalogEntry,
   catalogEntryAttribute,
   catalogEntryRegister,
   withPeriods,
 } from "../../../model/runtime/__tests__/entries"
+import { OBJECTS } from "../../../data/store/__tests__/core-support"
+import { named } from "../../../data/store/__tests__/result-support"
 import type { PartSettings, SheetContext } from "../sheet-part"
 
 /*
@@ -76,6 +80,37 @@ export const REPORT: CatalogEntryReport = {
     },
   ],
   variants: [],
+}
+
+/** Довідник із представленням: лише такий запис форма вміє вибрати. */
+export const TARGET = catalogEntry({
+  ...{ id: id(43), kind: "Catalog", name: "Buyer", kindLabel: "buyer" },
+  presentation: { attribute: "title" },
+})
+export const RUNTIME_OBJECTS = [
+  TARGET,
+  ...OBJECTS,
+  catalogEntry({
+    ...{ id: RECORDER_ID, kind: "Document", name: "Doc", kindLabel: "doc" },
+  }),
+]
+/**
+ * Прикладу аркуша бракує колонок, без яких рантайм каталогу не прийме; поля звіту
+ * рантайм судить за справжніми.
+ */
+export const runtimeRegister = (
+  sheet: CatalogEntryRegister
+): CatalogEntryRegister => {
+  const base = named.movements!
+  const own = sheet
+    .movements!.columns.filter(
+      ({ name }) => !base.columns.some((one) => one.name === name)
+    )
+    .map((one) => ({ ...one, column: one.name }))
+  return withPeriods({
+    ...named,
+    movements: { ...base, columns: [...base.columns, ...own] },
+  })
 }
 
 const presentation = { attribute: "title" }

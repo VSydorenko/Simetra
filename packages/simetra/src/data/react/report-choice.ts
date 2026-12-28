@@ -1,4 +1,8 @@
-import { reportLookSchema, reportSettingsSchema } from "simetra/model"
+import {
+  reportLookSchema,
+  reportOwnVariantSchema,
+  reportSettingsSchema,
+} from "simetra/model"
 import type { ReportChoice } from "../store/report-store"
 
 /*
@@ -12,16 +16,23 @@ import type { ReportChoice } from "../store/report-store"
  * dropped alone. Whether the report still has what is named, the store judges.
  */
 export function readReportChoice(value: unknown): ReportChoice | undefined {
-  const { settings, off, look } = (value ?? {}) as Record<string, unknown>
+  const {
+    settings,
+    off,
+    look,
+    own: of,
+  } = (value ?? {}) as Record<string, unknown>
   const own = reportSettingsSchema.safeParse(settings)
   if (!own.success) return undefined
   // Вимкнені відбори судить та сама схема: форма в них однакова.
   const aside = reportSettingsSchema.safeParse({ ...own.data, filters: off })
   const filters = aside.success ? aside.data.filters : undefined
+  const variant = reportOwnVariantSchema.safeParse(of)
   const seen = look === undefined ? undefined : reportLookSchema.safeParse(look)
   return {
     settings: own.data,
     ...(filters === undefined ? {} : { off: filters }),
     ...(seen?.success ? { look: seen.data } : {}),
+    ...(variant.success ? { own: variant.data } : {}),
   }
 }

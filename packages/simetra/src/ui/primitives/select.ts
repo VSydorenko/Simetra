@@ -9,6 +9,8 @@ export interface SelectOption {
   label: string
   /** A dot of the tone before the label, in the list and in the chosen value. */
   tone?: Tone | undefined
+  /** The title over the options of a group; they stand next to each other. */
+  group?: string | undefined
 }
 
 const labelOf = ({ label, tone }: Omit<SelectOption, "value">): ReactNode =>
@@ -24,6 +26,34 @@ export interface SelectProps extends FieldControl {
   name?: string
   disabled?: boolean
   "data-field"?: string
+}
+
+type Item = Omit<SelectOption, "value"> & { value: string | null }
+
+/** Пункти однієї групи — під її назвою, решта — як стояли. */
+function grouped(
+  items: readonly Item[],
+  draw: (item: Item) => ReactElement
+): ReactNode[] {
+  const drawn: ReactNode[] = []
+  for (const group of new Set(items.map((item) => item.group))) {
+    const own = items.filter((item) => item.group === group).map(draw)
+    if (group === undefined) drawn.push(...own)
+    else
+      drawn.push(
+        createElement(
+          BaseSelect.Group,
+          { key: `group:${group}` },
+          createElement(
+            BaseSelect.GroupLabel,
+            { className: "simetra-select__group" },
+            group
+          ),
+          own
+        )
+      )
+  }
+  return drawn
 }
 
 // Відступ списку від поля, px: рушій позиції приймає лише число.
@@ -45,7 +75,7 @@ export function Select(props: SelectProps): ReactElement {
     disabled,
     ...trigger
   } = props
-  const items = [
+  const items: Item[] = [
     ...(emptyLabel === undefined ? [] : [{ value: null, label: emptyLabel }]),
     ...options,
   ]
@@ -98,7 +128,7 @@ export function Select(props: SelectProps): ReactElement {
             className: "simetra-select__popup",
             "aria-labelledby": trigger["aria-labelledby"],
           },
-          items.map((item) =>
+          grouped(items, (item) =>
             createElement(
               BaseSelect.Item,
               {

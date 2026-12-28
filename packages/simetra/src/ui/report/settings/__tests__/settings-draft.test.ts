@@ -1,20 +1,24 @@
 import {
+  reportSettingsSchema,
   standardElementId,
-  type ReportDrillGroup,
   type ReportSettings,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { moved } from "../../../primitives/row-focus"
 import {
   addGroup,
-  canAddGroup,
+  blocksOf,
+  freeGroups,
   groupsOf,
   measuresOf,
   orderOf,
   removeFilter,
+  setBlocks,
   setGroups,
   setMeasures,
   setOrder,
+  setOwnMeasures,
+  setParts,
   setScreen,
   withRule,
   type LookRule,
@@ -46,98 +50,127 @@ const draft: SettingsDraft = {
   },
 }
 
+const ROWS = { part: 0, side: "rows", block: 0 } as const
+const COLS = { ...ROWS, side: "cols" } as const
+const year = { field: PERIOD, step: "year" as const }
+const month = { field: PERIOD, step: "month" as const }
+const group = (...fields: string[]) => ({
+  groups: fields.map((field) => ({ field })),
+})
+/** Дві таблиці: клієнти × товари й список товарів. */
+const two = setParts(draft, [
+  { rows: [group(CLIENT)], cols: [group(PRODUCT)] },
+  { rows: [group(PRODUCT)] },
+])
+
 describe("the groups", () => {
   it("one taken away takes its member of the order with it, and only it", () => {
-    const next = setGroups(draft, [{ field: CLIENT }])
-    expect(groupsOf(next)).toEqual([{ field: CLIENT }])
+    const next = setGroups(draft, ROWS, [{ field: CLIENT }])
+    expect(groupsOf(next, ROWS)).toEqual([{ field: CLIENT }])
     expect(orderOf(next)).toEqual([{ by: SUM, direction: "asc" }])
   })
 
-  it("a period without one of its steps still has its order", () => {
-    const year = { field: PERIOD, step: "year" as const }
-    const month = { field: PERIOD, step: "month" as const }
-    const own = setOrder(setGroups(draft, [year, month]), [
-      { by: PERIOD, direction: "desc" },
+  it("the order by a field stays while any table still groups by it", () => {
+    expect(orderOf(two)).toHaveLength(2)
+    const one = setBlocks(two, COLS, [])
+    expect(orderOf(one)).toHaveLength(2)
+    expect(orderOf(setParts(one, one.settings.parts.slice(0, 1)))).toEqual([
+      { by: SUM, direction: "asc" },
     ])
-    expect(orderOf(setGroups(own, [month]))).toHaveLength(1)
-    expect(orderOf(setGroups(own, []))).toEqual([])
   })
 
-  it("a new group goes under the rest; the order does not outlive a time group", () => {
-    const next = addGroup(setGroups(draft, [{ field: CLIENT }]), {
-      field: PERIOD,
-      step: "month",
-    })
-    expect(groupsOf(next)).toEqual([
-      { field: CLIENT },
-      { field: PERIOD, step: "month" },
+  it("a period without one of its steps still has its order", () => {
+    const own = setOrder(setGroups(draft, ROWS, [year, month]), [
+      { by: PERIOD, direction: "desc" },
     ])
+    expect(orderOf(setGroups(own, ROWS, [month]))).toHaveLength(1)
+    expect(orderOf(setGroups(own, ROWS, []))).toEqual([])
+  })
+
+  it("a new group goes under the rest; the order does not outlive a time group of the rows", () => {
+    const one = setGroups(draft, ROWS, [{ field: CLIENT }])
+    const next = addGroup(one, ROWS, month)
+    expect(groupsOf(next, ROWS)).toEqual([{ field: CLIENT }, month])
     expect(next.settings).not.toHaveProperty("order")
   })
 
-  describe("of a report with columns, several blocks and parts", () => {
-    const STORE = id(4)
-    const [client, product, store] = [CLIENT, PRODUCT, STORE].map((field) => ({
-      field,
-    })) as [{ field: string }, { field: string }, { field: string }]
-    const month = { field: PERIOD, step: "month" as const }
-    const year = { field: PERIOD, step: "year" as const }
-    const blocks = (...list: ReportDrillGroup[][]) =>
-      list.map((groups) => ({ groups }))
-    const of = (
-      parts: ReportSettings["parts"],
-      order: ReportSettings["order"] = []
-    ): SettingsDraft => ({ ...draft, settings: { ...settings, parts, order } })
+  it("a time group of the columns leaves the order of every table", () => {
+    const next = addGroup(two, COLS, month)
+    expect(groupsOf(next, COLS)).toEqual([{ field: PRODUCT }, month])
+    expect(orderOf(next)).toEqual(settings.order)
+  })
 
-    it("only the shown block of the rows changes, there and back", () => {
-      const other = { rows: blocks([client]), cols: blocks([month]) }
-      const own = of([{ rows: blocks([client], [product]) }, other])
-      const more = addGroup(own, store)
-      expect(more.settings.parts).toEqual([
-        { rows: blocks([client, store], [product]) },
-        other,
-      ])
-      expect(setGroups(more, [client]).settings.parts).toEqual(
-        own.settings.parts
-      )
-      // Група іншого блоку рядків цьому не заважає.
-      expect(groupsOf(addGroup(own, product))).toEqual([client, product])
-    })
-
-    it("a group that the columns have or that is over the limit cannot be added", () => {
-      const own = of([
-        { rows: blocks([client]), cols: blocks([month], [store]) },
-      ])
-      expect(
-        [client, product, store, month, year].map((one) =>
-          canAddGroup(own, one)
-        )
-      ).toEqual([false, true, false, false, true])
-      const day = { field: PERIOD, step: "day" as const }
-      const full = of([
-        { rows: blocks([client, year]), cols: blocks([month, day]) },
-      ])
-      expect(canAddGroup(full, product)).toBe(false)
-    })
-
-    it("the order goes only with the last group of its field", () => {
-      const order = [{ by: PERIOD, direction: "desc" as const }]
-      const left = (parts: ReportSettings["parts"]) =>
-        orderOf(setGroups(of(parts, order), [client]))
-      const rows = blocks([client, year])
-      expect(left([{ rows, cols: blocks([month]) }])).toEqual(order)
-      expect(left([{ rows: [...rows, ...blocks([month])] }])).toEqual(order)
-      expect(left([{ rows }, { rows: blocks([month]) }])).toEqual(order)
-      expect(
-        left([{ rows }, { rows: blocks([product]), cols: blocks([month]) }])
-      ).toEqual(order)
-      expect(left([{ rows }, { rows: blocks([product]) }])).toEqual([])
-    })
+  it("a change of one table leaves the others as they were", () => {
+    const next = setGroups(two, { ...ROWS, part: 1 }, [{ field: CLIENT }])
+    expect(next.settings.parts[0]).toEqual(two.settings.parts[0])
+    expect(setOwnMeasures(two, 1, [CLIENT]).settings.parts).toEqual([
+      two.settings.parts[0],
+      { ...two.settings.parts[1], measures: [CLIENT] },
+    ])
   })
 
   it("moves one place", () => {
     expect(moved(["a", "b", "c"], 2, -1)).toEqual(["a", "c", "b"])
     expect(moved(["a", "b", "c"], 0, 1)).toEqual(["b", "a", "c"])
+  })
+
+  // Копію рівняють текстом: слід прибраного був би «зміненим» звітом.
+  it("columns and own measures put in and taken away leave no trace", () => {
+    const cols = addGroup(
+      setBlocks(draft, COLS, [{ groups: [] }]),
+      ...([COLS, { field: id(4) }] as const)
+    )
+    const own = setOwnMeasures(cols, 0, [SUM])
+    const back = setBlocks(setOwnMeasures(own, 0, undefined), COLS, [])
+    expect(JSON.stringify(back)).toBe(JSON.stringify(draft))
+    // Ключі частини стоять, як у варіанта, хоч у якому порядку їх дано.
+    expect(Object.keys(own.settings.parts[0]!)).toEqual([
+      ...["rows", "cols", "measures"],
+    ])
+  })
+})
+
+describe("the groups a block may still take", () => {
+  const ALL = [
+    ...[CLIENT, PRODUCT, SUM, id(4)].map((field) => ({ field })),
+    ...[year, month],
+  ]
+  const form = (parts: SettingsDraft["settings"]["parts"]) =>
+    reportSettingsSchema.safeParse({ ...settings, parts, order: [] }).success
+  const parts = {
+    list: { rows: [group(CLIENT)] },
+    table: { rows: [group(CLIENT)], cols: [group(PRODUCT)] },
+    blocks: {
+      rows: [group(CLIENT), group(CLIENT, SUM)],
+      cols: [group(PRODUCT), { groups: [month] }],
+    },
+    full: { rows: [group(CLIENT, SUM)], cols: [group(PRODUCT, id(4))] },
+  }
+
+  it.each(Object.entries(parts))(
+    "are the ones the settings would take, and no more: %s",
+    (_, part) => {
+      const one = setParts(draft, [part])
+      for (const side of ["rows", "cols"] as const)
+        blocksOf(part, side).forEach((_, block) => {
+          const place = { part: 0, side, block }
+          const { free } = freeGroups(part, place, ALL)
+          const taken = ALL.filter((each) =>
+            form(addGroup(one, place, each).settings.parts)
+          )
+          expect(free).toEqual(taken)
+        })
+    }
+  )
+
+  it("are none, and that is said, when a row and a column have four together", () => {
+    const at = { side: "rows", block: 0 } as const
+    expect(freeGroups(parts.full, at, ALL)).toEqual({ free: [], isFull: true })
+    expect(freeGroups(parts.table, at, ALL).isFull).toBe(false)
+    // Межу дає найдовший блок іншого боку.
+    const long = { ...parts.blocks, cols: [group(PRODUCT), group(SUM, id(4))] }
+    expect(freeGroups(long, { ...at, block: 1 }, ALL).isFull).toBe(true)
+    expect(freeGroups(long, at, ALL).isFull).toBe(false)
   })
 })
 
@@ -166,20 +199,14 @@ describe("the filters", () => {
   })
 })
 
-it("the measures are changed where the report takes them from", () => {
-  const next = setMeasures(draft, [CLIENT])
-  expect([next.settings.measures, measuresOf(next)]).toEqual([
+it("the shared measures and those of a table are changed apart", () => {
+  const own = setOwnMeasures(draft, 0, [PRODUCT])
+  const next = setMeasures(own, [CLIENT])
+  expect([next.settings.measures, measuresOf(next, 0)]).toEqual([
     [CLIENT],
-    [CLIENT],
+    [PRODUCT],
   ])
-  const [part] = settings.parts
-  const own = {
-    ...draft,
-    settings: { ...settings, parts: [{ ...part!, measures: [PRODUCT] }] },
-  }
-  const changed = setMeasures(own, [CLIENT])
-  expect(measuresOf(changed)).toEqual([CLIENT])
-  expect(changed.settings.measures).toEqual([SUM])
+  expect(measuresOf(setOwnMeasures(next, 0, undefined), 0)).toEqual([CLIENT])
 })
 
 it("a mark taken off and put back gives the same screen", () => {
