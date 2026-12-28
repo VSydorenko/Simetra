@@ -805,6 +805,40 @@ test("all but one client: the sale without a client stays, in the report and in 
   }
 })
 
+/** Дерево структури у вікні налаштувань; на телефоні дії стоять у меню словами. */
+function structureOf(page: Page) {
+  const window = page.getByRole("dialog", { name: "Налаштування: Продажі" })
+  const choice = page.getByRole("dialog", { name: /^(Додати|Замінити)/ })
+  const item = (name: string) =>
+    window.getByRole("treeitem", { name, exact: true })
+  const press = async (act: string, item: RegExp) => {
+    const menu = window.getByRole("button", { name: "Дії…" })
+    if (!(await menu.isVisible()))
+      return window.locator(`[data-press="${act}"]`).click()
+    await menu.click()
+    await page.getByRole("menuitem", { name: item }).click()
+  }
+  return {
+    ...{ window, choice, item, press },
+    select: (name: string) => item(name).click(),
+    add: () =>
+      window.getByRole("button", { name: "Додати поле" }).first().click(),
+    take: async (name: string) => {
+      await choice.getByRole("treeitem", { name, exact: true }).click()
+      await choice.getByRole("button", { name: "Вибрати" }).click()
+      await expect(choice).toHaveCount(0)
+    },
+    /** Клієнт іде з «клієнт → товар»: спершу вниз, тоді геть. */
+    withoutClient: async () => {
+      await item("Товар").click()
+      await press("swapUp", /^Поміняти місцями з «Клієнт»/)
+      await item("Клієнт").click()
+      await press("remove", /^Вилучити «Клієнт»/)
+      await expect(item("Клієнт")).toHaveCount(0)
+    },
+  }
+}
+
 for (const width of [1280, 390])
   test(`the settings window: groups, a filter, an order and a rule, kept after a reload (${width} px)`, async ({
     app,
@@ -835,9 +869,12 @@ for (const width of [1280, 390])
       }
 
       await open()
-      await tab("Структура")
-      await window.getByRole("button", { name: "Прибрати: Клієнт" }).click()
-      await choose("+ Група…", "Місяць")
+      const structure = structureOf(page)
+      await structure.withoutClient()
+      await structure.select("Товар")
+      await structure.add()
+      await structure.take("Місяць")
+      await structure.select("Увесь звіт")
       await tab("Порядок")
       await choose("+ Поле чи показник…", "Кількість")
       await tab("Відбір")
@@ -880,8 +917,8 @@ for (const width of [1280, 390])
       await expect(window).toHaveCount(0)
       await expect(page).toHaveURL(address)
       await open()
-      await tab("Структура")
-      await window.getByRole("button", { name: "Прибрати: Місяць" }).click()
+      await structure.select("Місяць")
+      await structure.press("remove", /^Вилучити «Місяць»/)
       await page.goBack()
       await page.getByRole("button", { name: "Лишитися", exact: true }).click()
       await expect(window).toBeVisible()
@@ -948,8 +985,7 @@ for (const width of [1280, 390])
       const window = first.getByRole("dialog", {
         name: "Налаштування: Продажі",
       })
-      await window.getByRole("tab", { name: "Структура" }).click()
-      await window.getByRole("button", { name: "Прибрати: Клієнт" }).click()
+      await structureOf(first).withoutClient()
       await window.getByRole("button", { name: "Зберегти як варіант…" }).click()
       await first.getByRole("textbox", { name: "Назва" }).fill(name)
       await first.getByRole("button", { name: "Зберегти", exact: true }).click()
@@ -1031,31 +1067,26 @@ for (const width of [1280, 390])
         await page.getByRole("menuitem", { name: item, exact: true }).click()
       }
       const window = page.getByRole("dialog", { name: "Налаштування: Продажі" })
-      const table = window.getByRole("group", { name: /таблиця/i })
-      const group = async (at: number, name: string) => {
-        await table.getByRole("combobox", { name: "+ Група…" }).nth(at).click()
-        await page.getByRole("option", { name, exact: true }).click()
-        await expect(page.getByRole("option")).toHaveCount(0)
-      }
+      const structure = structureOf(page)
 
       await page.getByRole("button", { name: "Налаштування…" }).click()
-      await window.getByRole("tab", { name: "Структура" }).click()
-      await window.getByRole("button", { name: "Прибрати: Клієнт" }).click()
-      await window.getByRole("button", { name: "+ Таблиця" }).click()
-      // Без колонок таблиці немає: вікно веде до неї й каже, чого бракує.
+      await structure.withoutClient()
+      await structure.press("newTable", /^Нова таблиця/)
+      await structure.take("Товар")
+      // Без колонок таблиці немає: вікно веде до них і каже, чого бракує.
+      await structure.select("Увесь звіт")
       await window.getByRole("tab", { name: "Вигляд" }).click()
       await window.getByRole("button", { name: "Сформувати" }).click()
-      await expect(table).toBeFocused()
-      await expect(window.getByRole("status")).toContainText(
-        "Додайте групу в колонки."
+      await expect(
+        window.getByRole("treeitem", { name: /^Колонки/, selected: true })
+      ).toBeVisible()
+      await expect(window.locator('[data-part="refusal"]')).toContainText(
+        "Додайте поле в колонки."
       )
-      await group(0, "Товар")
-      await group(1, "Місяць")
-      await table
-        .getByRole("button", {
-          name: /^Вище: Таблиця/,
-        })
-        .click()
+      await structure.add()
+      await structure.take("Місяць")
+      await window.getByRole("treeitem", { name: /^Таблиця/ }).click()
+      await structure.press("up", /^Вище/)
       await window.getByRole("button", { name: "Сформувати" }).click()
       await expect(window).toHaveCount(0)
       const LINES = [
