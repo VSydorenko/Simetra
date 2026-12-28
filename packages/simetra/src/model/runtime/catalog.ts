@@ -909,6 +909,12 @@ export const catalogEntrySchema = z.strictObject({
         .optional(),
     })
     .optional(),
+  /**
+   * The ids of the objects a new row of which may be created from a row of this
+   * one (`basedOn` of those objects), in the order of the catalog. Only in the
+   * client catalog: the server judges by `basedOn` of the target.
+   */
+  basisOf: z.array(z.guid()).min(1).optional(),
   recordKeys: z.array(catalogRecordKeySchema).optional(),
   attributes: z.array(catalogEntryAttributeSchema),
   tabularSections: z.array(catalogEntrySectionSchema),
@@ -919,7 +925,13 @@ export const catalogEntrySchema = z.strictObject({
  * constraints, command functions and membership facts.
  */
 export const runtimeObjectSchema = catalogEntrySchema
+  .omit({ basisOf: true })
   .extend({
+    /**
+     * The ids of the objects a new row may be created from, in the order of the
+     * file: a `fill` with any other `source` is refused. Absent — none.
+     */
+    basedOn: z.array(z.guid()).min(1).optional(),
     /**
      * Роль умовного `publicRead`: відкрито лише рядки з `published = true`
      * (Р-D1-12). Поле поруч із `publicRead`, а не замість: клієнт, що читає

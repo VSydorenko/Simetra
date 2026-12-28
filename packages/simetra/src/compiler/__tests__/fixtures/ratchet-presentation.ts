@@ -252,6 +252,20 @@ export function graftPresentation(stage1: FilesStageResult): void {
       file: file.replace(".meta.json", ".form.ts"),
       ownerFile: file,
     })
+    // Подію `filling` оголошує лише об'єкт із модулем, а джерела — лише з нею.
+    if (!stage1.moduleFiles.some(({ ownerFile }) => ownerFile === file))
+      stage1.moduleFiles.push({
+        file: file.replace(".meta.json", ".module.ts"),
+        ownerFile: file,
+      })
+    const declares = data as Json
+    declares.events = [
+      {
+        event: "filling",
+        whenChanged: [data === sale ? "saleOrg" : "itemOrg"],
+      },
+    ]
+    declares.basedOn = [ref("Catalog", "Item")]
   }
   for (const [data, prefix] of [
     [sale, "sale"],

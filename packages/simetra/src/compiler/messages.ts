@@ -1558,6 +1558,35 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Оголошену подію обробляє модуль об'єкта: без нього нічого не виконається. Додайте ${p.file} з defineObjectModule чи приберіть events.`,
     },
   },
+  "based-on.source-kind": {
+    en: (p) =>
+      `basedOn of ${p.kind} "${p.object}" names ${p.sourceKind} "${p.source}", which has no card to create from`,
+    uk: (p) =>
+      `basedOn у ${p.kind} "${p.object}" називає ${p.sourceKind} "${p.source}", а картки, з якої створюють, він не має`,
+    hint: {
+      en: "The source of a new object is a row of a catalog or a document. Name one of them, or remove the entry.",
+      uk: "Джерело нового об'єкта — рядок довідника або документа. Назвіть такий об'єкт або приберіть запис.",
+    },
+  },
+  "based-on.duplicate": {
+    en: (p) =>
+      `basedOn of ${p.kind} "${p.object}" names ${p.sourceKind} "${p.source}" twice`,
+    uk: (p) =>
+      `basedOn у ${p.kind} "${p.object}" називає ${p.sourceKind} "${p.source}" двічі`,
+    hint: {
+      en: "One source gives one command on its card. Remove the repeated entry.",
+      uk: "Одне джерело дає одну команду на своїй картці. Приберіть повторний запис.",
+    },
+  },
+  "based-on.filling-missing": {
+    en: (p) =>
+      `${p.kind} "${p.object}" declares basedOn, but not the event filling`,
+    uk: (p) => `${p.kind} "${p.object}" оголошує basedOn, а події filling — ні`,
+    hint: {
+      en: 'The hook filling copies the values from the source: without it the form opens empty. Add { "event": "filling" } to events and the hook to the object module, or remove basedOn.',
+      uk: 'Значення з джерела переносить хук filling: без нього форма відкриється порожньою. Додайте { "event": "filling" } в events і хук у модуль об\'єкта або приберіть basedOn.',
+    },
+  },
   "events.duplicate": {
     en: (p) => `${p.kind} "${p.object}" declares event "${p.event}" twice`,
     uk: (p) => `${p.kind} "${p.object}" оголошує подію "${p.event}" двічі`,

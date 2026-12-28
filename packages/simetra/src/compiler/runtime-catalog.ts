@@ -70,6 +70,7 @@ import {
   type ValueSource,
 } from "./entity-fields"
 import { present } from "./present"
+import { objectTarget } from "./reference-targets"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
 import { registerKeyContracts } from "./register-keys"
@@ -884,6 +885,7 @@ function runtimeObject(
       object.data as { saveMode?: SaveMode }
     ),
     ...fillingOf(object),
+    ...basedOnOf(object, facts.model),
     ...recordKeysOf(object.id, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
@@ -976,6 +978,20 @@ function runtimeObject(
     operations,
     admit: contract.functions.admit,
     constraints: constraints(table, facts, numbering),
+  }
+}
+
+/** Джерела `basedOn` за id, у порядку файлу. */
+function basedOnOf(
+  { file, data }: SourceObject,
+  { references }: CompiledModel
+): Pick<RuntimeObject, "basedOn"> {
+  const { basedOn } = data as { basedOn?: readonly MetadataRef[] }
+  if (basedOn === undefined) return {}
+  return {
+    basedOn: basedOn.map((_, index) =>
+      objectTarget({ file }, `/basedOn/${index}`, "object.basedOn", references)!
+    ),
   }
 }
 

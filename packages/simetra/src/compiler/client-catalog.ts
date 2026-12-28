@@ -72,7 +72,16 @@ const sectionOf = (s: RuntimeSection): CatalogEntrySection => ({
   attributes: s.attributes.map(attributeOf),
 })
 
-const entryOf = (o: RuntimeObject): CatalogEntry => ({
+/** Цілі, чиє `basedOn` називає об'єкт: зворотний перелік для команди картки. */
+const basisOf = (source: string, objects: readonly RuntimeObject[]) => {
+  const targets = objects.filter((o) => o.basedOn?.includes(source) === true)
+  return targets.length === 0 ? undefined : targets.map(({ id }) => id)
+}
+
+const entryOf = (
+  o: RuntimeObject,
+  objects: readonly RuntimeObject[]
+): CatalogEntry => ({
   id: o.id,
   name: o.name,
   ...present("title", o.title),
@@ -99,6 +108,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("search", o.search),
   saveMode: o.saveMode,
   ...present("filling", o.filling),
+  ...present("basisOf", basisOf(o.id, objects)),
   // Без таблиці й обмеження: вони лише для T3.
   ...present(
     "recordKeys",
@@ -203,7 +213,7 @@ export function buildClientCatalog(
   runtime: RuntimeCatalog,
   model: CompiledModel
 ): ClientCatalog {
-  const objects = runtime.objects.map(entryOf)
+  const objects = runtime.objects.map((o) => entryOf(o, runtime.objects))
   // Каталог бачить кожен браузер: ключ поза схемою — помилка збірки, а не
   // витік, навіть усередині значення, скопійованого цілим.
   return clientCatalogSchema.parse({
