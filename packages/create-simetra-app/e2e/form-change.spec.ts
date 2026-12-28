@@ -19,8 +19,11 @@ test.afterAll(({ app }) => role(app, revokeRole))
 
 const cell = (page: Page, name: string, line: number) =>
   page.getByRole("textbox", { name: `${name} ${line}`, exact: true })
+/** Суми — показ, а не поля: рахує їх код. */
 const total = (page: Page) =>
-  page.locator('[data-field-slot="amount"] input[data-field="amount"]')
+  page.locator('[data-field-slot="amount"] [data-field="amount"]')
+const amountsOf = (page: Page) =>
+  page.locator('tr[data-line-key] [data-field="amount"]')
 const notice = (page: Page) => page.locator("[data-form-code]")
 const save = (page: Page) =>
   page.getByRole("button", { name: "Save", exact: true }).click()
@@ -92,27 +95,28 @@ for (const width of [1280, 390])
             .first()
             .click()
       }
-      /** Сума другого рядка: на вузькій картці він згорнутий, поле лишається. */
-      const amounts = page.locator(
-        'tr[data-line-key] input[data-field="amount"]'
-      )
+      const amounts = amountsOf(page)
+      const amount = amounts.first()
       const neighbour = amounts.nth(1)
       await page.goto(`${app.origin}/goods-issues/${o.issue}`)
       await page.waitForSelector("html[data-hydrated]")
       await openLine()
-      await expect(total(page)).toHaveValue("30.00")
+      await expect(total(page)).toHaveText("30.00")
+      await expect(page.getByRole("textbox", { name: /^Amount/ })).toHaveCount(
+        0
+      )
 
       // Доки набирають, суми стоять; вихід рахує рядок і документ
       await cell(page, "Price", 1).fill("12.5")
-      await expect(cell(page, "Amount", 1)).toHaveValue("20.00")
+      await expect(amount).toHaveText("20.00")
       await cell(page, "Quantity", 1).click()
-      await expect(cell(page, "Amount", 1)).toHaveValue("25.00")
-      await expect(total(page)).toHaveValue("35.00")
+      await expect(amount).toHaveText("25.00")
+      await expect(total(page)).toHaveText("35.00")
       // Перелік, відкритий тим самим натиском, запис коду форми не закриває
       await cell(page, "Quantity", 1).fill("3")
       await page.getByRole("combobox", { name: "Product 1" }).click()
       // За розміткою: відкритий перелік ховає решту сторінки від ролей
-      await expect(amounts.first()).toHaveValue("37.50")
+      await expect(amounts.first()).toHaveText("37.50")
       await expect(
         page.getByRole("option", { name: "Product 2", exact: true })
       ).toBeVisible()
@@ -121,24 +125,19 @@ for (const width of [1280, 390])
 
       await cell(page, "Quantity", 1).fill("4")
       await page.keyboard.press("Tab")
-      await expect(cell(page, "Amount", 1)).toHaveValue("50.00")
-      await expect(total(page)).toHaveValue("60.00")
-      await expect(neighbour).toHaveValue("10.00")
+      await expect(amountsOf(page).first()).toHaveText("50.00")
+      await expect(total(page)).toHaveText("60.00")
+      await expect(neighbour).toHaveText("10.00")
       await expect(cell(page, "Price", 1)).toBeFocused()
 
-      // Вихід веде в саму клітинку, яку пише код: фокус і виділення на місці
+      // `Tab` із ціни минає суму: далі — дії рядка
       await page.keyboard.type("15")
       await page.keyboard.press("Tab")
-      const amount = cell(page, "Amount", 1)
-      await expect(amount).toHaveValue("60.00")
-      await expect(amount).toBeFocused()
-      expect(
-        await amount.evaluate((node: HTMLInputElement) => [
-          node.selectionStart,
-          node.selectionEnd,
-        ])
-      ).toEqual([0, "60.00".length])
-      await expect(total(page)).toHaveValue("70.00")
+      await expect(amount).toHaveText("60.00")
+      await expect(
+        page.getByRole("button", { name: "Actions for line 1", exact: true })
+      ).toBeFocused()
+      await expect(total(page)).toHaveText("70.00")
       await page.screenshot({
         path: testInfo.outputPath(`form-change-${width}.png`),
         fullPage: true,
@@ -153,8 +152,8 @@ for (const width of [1280, 390])
       await expect(
         page.getByRole("button", { name: "Cancel", exact: true })
       ).toHaveCount(0)
-      await expect(amount).toHaveValue("60.00")
-      await expect(total(page)).toHaveValue("70.00")
+      await expect(amount).toHaveText("60.00")
+      await expect(total(page)).toHaveText("70.00")
 
       // Відкрито знову: на широкому екрані — зі списку, без нової сторінки
       if (isNarrow) await page.reload()
@@ -163,14 +162,14 @@ for (const width of [1280, 390])
         await page.locator(`[data-row-key="${o.issue}"]`).click()
       }
       await page.waitForSelector("html[data-hydrated]")
-      await expect(total(page)).toHaveValue("70.00")
+      await expect(total(page)).toHaveText("70.00")
       await openLine()
       // «Зберегти» з фокусом у полі: пораховане йде тим самим натиском
       await cell(page, "Quantity", 1).fill("1")
       await save(page)
-      await expect(cell(page, "Amount", 1)).toHaveValue("15.00")
-      await expect(neighbour).toHaveValue("10.00")
-      await expect(total(page)).toHaveValue("25.00")
+      await expect(amountsOf(page).first()).toHaveText("15.00")
+      await expect(neighbour).toHaveText("10.00")
+      await expect(total(page)).toHaveText("25.00")
       await expect.poll(o.stored).toEqual({
         total: "25.00",
         lines: ["15.00", "10.00"],
@@ -195,9 +194,7 @@ for (const width of [1280, 390])
       await page.goto(`${app.origin}/goods-issues/new`)
       await page.waitForSelector("html[data-hydrated]")
       // Поле рядка за розміткою: на вузькій картці згорнутий рядок ховає його
-      const amounts = page.locator(
-        'tr[data-line-key] input[data-field="amount"]'
-      )
+      const amounts = amountsOf(page)
       const addLine = async (line: number, price: string, quantity: string) => {
         await page.locator('[data-do="addLine"]').click()
         const product = page.getByRole("combobox", { name: `Product ${line}` })
@@ -210,17 +207,17 @@ for (const width of [1280, 390])
       }
       await addLine(1, "12.5", "2")
       // Набір не рахує: сума — ще від доданого порожнього рядка
-      await expect(total(page)).toHaveValue("0.00")
+      await expect(total(page)).toHaveText("0.00")
       await page.keyboard.press("Tab")
-      await expect(amounts.first()).toHaveValue("25.00")
-      await expect(total(page)).toHaveValue("25.00")
+      await expect(amounts.first()).toHaveText("25.00")
+      await expect(total(page)).toHaveText("25.00")
 
       // Наступний рядок сусіднього не міняє; Enter рахує, не виходячи з поля
       await addLine(2, "10", "1")
       await cell(page, "Quantity", 2).press("Enter")
-      await expect(amounts.nth(1)).toHaveValue("10.00")
-      await expect(amounts.first()).toHaveValue("25.00")
-      await expect(total(page)).toHaveValue("35.00")
+      await expect(amounts.nth(1)).toHaveText("10.00")
+      await expect(amounts.first()).toHaveText("25.00")
+      await expect(total(page)).toHaveText("35.00")
       await page.screenshot({
         path: testInfo.outputPath(`form-change-new-${width}.png`),
         fullPage: true,
@@ -231,7 +228,7 @@ for (const width of [1280, 390])
       await lines.nth(2).locator('[data-action="more"]').click()
       await page.locator('[role="menuitem"][data-do="removeLine"]').click()
       await expect(lines).toHaveCount(2)
-      await expect(total(page)).toHaveValue("35.00")
+      await expect(total(page)).toHaveText("35.00")
 
       // «Зберегти» з фокусом у полі: пораховане йде першим же записом
       if (width < 620) await page.locator("[data-line-toggle]").nth(1).click()
@@ -243,9 +240,9 @@ for (const width of [1280, 390])
         total: "55.00",
         lines: ["25.00", "30.00"],
       })
-      await expect(total(page)).toHaveValue("55.00")
-      await expect(amounts.first()).toHaveValue("25.00")
-      await expect(amounts.nth(1)).toHaveValue("30.00")
+      await expect(total(page)).toHaveText("55.00")
+      await expect(amounts.first()).toHaveText("25.00")
+      await expect(amounts.nth(1)).toHaveText("30.00")
       await expect(
         page.getByRole("button", { name: "Cancel", exact: true })
       ).toHaveCount(0)
@@ -273,13 +270,13 @@ test("the form code did not load: what is typed stays, and the retry counts it",
     )
     await cell(page, "Quantity", 1).fill("5")
     await cell(page, "Price", 1).click()
-    await expect(total(page)).toHaveValue("30.00")
+    await expect(total(page)).toHaveText("30.00")
 
     await page.unroute(chunk)
     await notice(page).getByRole("button", { name: "Retry" }).click()
     await expect(notice(page)).toHaveCount(0)
-    await expect(cell(page, "Amount", 1)).toHaveValue("50.00")
-    await expect(total(page)).toHaveValue("60.00")
+    await expect(amountsOf(page).first()).toHaveText("50.00")
+    await expect(total(page)).toHaveText("60.00")
   } finally {
     await context.close()
     await o.remove()

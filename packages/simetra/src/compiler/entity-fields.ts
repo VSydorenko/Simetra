@@ -58,7 +58,7 @@ export interface ElementSource extends ValueSource {
   defaultValue?: DefaultValue
   /** `false` прибирає реквізит з каталогу елементів; лише в шапці. */
   offerToUser?: boolean
-  /** Обов'язковий реквізит заповнює команда чи хук: поля в формі не треба. */
+  /** Обов'язковий реквізит заповнює команда, хук чи код форми: поля в формі не треба. */
   filledByCode?: boolean
 }
 

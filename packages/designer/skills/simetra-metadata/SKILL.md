@@ -232,7 +232,7 @@ Attribute properties (an element of `attributes`):
   matching type, `{ "empty": true }` on an array (`"array": true`), or
   `{ "empty": "object" | "array" }` on a scalar `Json`.
 - `unique`: `true`, or `"ignoreCase"` on a scalar String or Text; never on a field of an independent
-  information register (`register.field-unique`: its record key is the scope, the dimensions and the period; several values per day, a change of `periodicity` over records: `references/information-registers.md`). `uniqueWithin`: `"owner"` or `"parent"`,
+  information register (`register.field-unique`: its record key is the scope, the dimensions and the period; several values per day, a change of `periodicity`, writing records from code (`write`): `references/information-registers.md`). `uniqueWithin`: `"owner"` or `"parent"`,
   only on a catalog's own attributes and only when the catalog has owners or a
   hierarchy. Write no cycle check: the database rejects a `parent` cycle from any writer; a `parent` change needs `READ COMMITTED`.
 - Numbers (scalar only): `nonNegative`, `positive`, `minValue`, `maxValue`. Column totals: `references/section-totals.md`.
@@ -329,7 +329,7 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
 Whether a screen offers an action — `useCan` and its answers (`allowed`, `denied`, `awaiting-snapshot`,
 `server-decides`): `references/people-and-rights.md` § "Rights in the client: `useCan`".
 Your own form instead of the standard card, with lines: `references/own-form.md`. Totals of an accumulation register for a period (`Report`): `references/reports.md`.
-Dependent values while a person edits (`presentation.changeHandler`, `<Name>.form.ts`): `references/form-code.md`.
+Dependent values while a person edits (`presentation.changeHandler`, `<Name>.form.ts`) and a field or column a person only sees (`"readOnly": true` in `presentation.form`; a view, not a protection): `references/form-code.md`.
 
 ```json simetra:add
 {

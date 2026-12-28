@@ -117,7 +117,8 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 | --- | --- | --- | --- |
 | `BATCH_MAX` (`model/runtime/operation.ts`) | операції одного пакета | схема пакета T0, конверт, MCP `data-command`; зменшена `maxBatch` — `runtime.run` на вході пакета | `batch-too-large` |
 | `TABULAR_LINES_MAX` (`model/runtime/read.ts`) | рядки однієї ТЧ операції | схема операції T0, MCP `data-command`; зменшена `maxTabularLines` — `runtime.run` на кожному вході, зокрема у фазі `ctx.run` | `tabular-too-large` з `path` ТЧ |
-| `maxBytes` реквізиту | значення `Text`, `Json`, `RichText`, `Bytes` чи масиву (рахується весь масив): явне чи типове за типом (`effectiveMaxBytes`, `model/schemas/attribute.ts`) | вхід команди: `values`, `expectedValues`, рядки ТЧ, `creatorMember` (`encodeAttributeValue` з `maxBytes`, `model/runtime/values.ts`); читання ним не відмовляє | `too-large` |
+| ті самі `TABULAR_LINES_MAX` і `maxTabularLines` | `records` і `expected` операції `write`, кожен окремо | схема операції T0 і `prepareWrite` (`server/register-write.ts`) | `tabular-too-large` з `path` `records` чи `expected` |
+| `maxBytes` реквізиту | значення `Text`, `Json`, `RichText`, `Bytes` чи масиву (рахується весь масив): явне чи типове за типом (`effectiveMaxBytes`, `model/schemas/attribute.ts`) | вхід команди: `values`, `expectedValues`, рядки ТЧ, `creatorMember`, а в операції `write` — `filter` і `records`, без `expected` (`encodeAttributeValue` з `maxBytes`, `model/runtime/values.ts`); читання ним не відмовляє | `too-large` |
 
 - **`deleteIds`** однієї ТЧ теж має не більше id, ніж `TABULAR_LINES_MAX`, але
   тримає це лише схема операції: відмова — `command.invalid` без `reason`, з
@@ -144,6 +145,12 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 бази. Порушення — `command.invalid`:
 
 - операція проходить схему T0, а об'єкт, дія, реквізити, типи й довжини — каталог;
+- ціль обирає дія: `write` шукає її лише серед регістрів з `operations.write`, решта
+  дій — лише серед об'єктів. Чужа пара — `path` `object`: `write` над об'єктом
+  обійшов би його ядро, хуки й версії;
+- вхід `write` — `prepareWrite` (`packages/simetra/src/server/register-write.ts`);
+  причини — [спека запису
+  регістра](../superpowers/specs/2026-12-22-register-record-write-design.md) §5.3;
 - рядок з `\u0000` чи непарним сурогатом відхилено: `text` і `jsonb` його не
   зберігають;
 - значення `RichText` поза профілем — `reason` `rich-text-profile`; `path`
@@ -210,7 +217,7 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
    викликачу не порівнянний. Звірка одна на транзакцію й стоїть після всіх фаз,
    зокрема фаз цілей позначки, і до `COMMIT`: відкочено і рядок, і цілі,
    `afterCommit` не виконано, сигналу немає. Без опції та для пакета без
-   `expectedVersion` епоха не судиться; версії, які T3 читає сам (ланцюг
+   `expectedVersion` епоха не судиться, а `write` регістра версії не має; версії, які T3 читає сам (ланцюг
    пакета, цілі позначки), епохи викликача не потребують. Коли різняться й
    номери, раніше відмовляє фаза, і її `conflict` несе `currentVersion`
    («Помилки», `command.conflict`).
@@ -235,6 +242,20 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 для контролю»), створення кореня скоупу — свою ([Адміністрування
 прав](rights-administration.md) «Творець кореня»). `delete`, видача запрошення,
 провізія й операції ключів хуків не кличуть.
+
+**Фаза набору записів** (`runRecordSetPhase`, там само) — операція `write`
+регістра. Вона окрема, бо запис регістра не має ні рядка, ні `id`, ні версії:
+
+1. контекст команди: дія — від режиму (`REGISTER_WRITE_MODE_ACTIONS`), об'єкт —
+   мітка регістра, корінь — нульовий UUID;
+2. виклик ядра `operations.write`. Немає `expected` — ядру йде `NULL`, порожній
+   масив — `[]`: «не звіряти» і «тут нічого немає» — різні твердження.
+
+Обидва оператори — одна одиниця черги. Хуків, запису в набір змін і ланцюга версій
+пакета фаза не має, а в злиття сигналів не входить: сигнал шле саме ядро. Гонку
+двох записів ядро віддає як `40001`, і оболонка повторює всю команду
+([server-transaction.md](server-transaction.md)): повтор судить право й `expected`
+заново.
 
 - Контекст і ядро — одна неподільна одиниця черги, перша відмова фази чи хука
   остаточна: [server-transaction.md](server-transaction.md) «Інваріанти
@@ -418,7 +439,8 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 
 `ctx.run(operation)` — фаза в тій самій транзакції: свій контекст, та сама
 перевірка входу, права ядра, хуки об'єкта й сувора перевірка масивів ТЧ
-(`runNested`, `packages/simetra/src/server/phase.ts`). Операції ключів принципала
+(`runNested`, `packages/simetra/src/server/phase.ts`). Операція `write` іде фазою
+набору записів і повертає `null`. Операції ключів принципала
 вона відхиляє — `command.invalid` з `path` `action`: ключ не йде в код хука, а
 виняток хука потрапляє в журнал.
 
@@ -499,7 +521,8 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
   не шукав його окремо.
 - `publish` і `unpublish` стоять у наборі власною операцією. Провізія учасника —
   `update` його рядка. Створення кореня дає один запис, без рядка членства.
-- Видача запрошення, операції ключів і провізія глобального рівня змін не дають.
+- Видача запрошення, операції ключів, провізія глобального рівня й `write`
+  регістра змін не дають; елемент `write` — три `null`.
 - **Вид звірки** операції `update` обчислює лише `prepareInput`
   (`PreparedOperation.reconciliation`); другого обчислення з `objectModules`
   немає. Ні каталог, ні відповідь цього факту не несуть: клієнтові досить
@@ -638,11 +661,30 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 - Для CHECK правила рядка це реквізити колонок, які правило читає, у порядку
   колонок таблиці.
 - Обмеження, якого каталог не знає, чи CHECK без колонок — `command.internal`.
-- `23502` реквізиту шапки несе ще й `path` реквізиту, на збереженні й на
+- `23502` реквізиту шапки об'єкта несе ще й `path` реквізиту, на збереженні й на
   проведенні; реквізиту ТЧ — `path` рядка, лише коли номер рядка назвало ядро
   `post` (`requiredOnPostOf`).
 - `23502` рядка членства у фазі кореня — `command.invalid` з `path`
   `creatorMember.<реквізит>`.
+
+**Відмова `write` регістра** (`RecordSetPhase` і `ofRecordSet`,
+`packages/simetra/src/server/errors.ts`).
+
+- Відмова бази у фазі запису, крім обриву й межі часу, несе `object` регістра й
+  `operation: "write"`, навіть без `path`: інакше конфлікт запису, який почав `ctx.run`, виглядав би конфліктом
+  самого документа. Ще один виняток — обмеження таблиці об'єкта, яку зачепив обробник:
+  `object` лишається тим об'єктом, бо від нього рахуються `attributes`.
+- `operationIndex` — номер операції у вході `run`, від нуля, також коли вона одна:
+  зміна ключа — дві операції над одним регістром. Його немає у відмови `write`
+  через `ctx.run`, у дій над об'єктами й у відмови всього запиту: обрив, межа
+  часу, вичерпані спроби, застарілий клієнт, завеликий пакет.
+- `DETAIL` `22023` стає шляхом `pathKind: "record"`, а сама назва частини операції —
+  `structural` (`recordPlaceOf`). Реквізит, який назвав `filter`, веде на
+  `filter.<реквізит>`, хоч ядро судить складений запис: значення стоїть там.
+  Номер поза входом чи колонка поза каталогом — `reason: "unknown"` без шляху.
+- `23502`, `23514` і `23503` над таблицею записів несуть `attributes` без `path`:
+  номера запису база не каже. Цю таблицю шукає лише фаза запису свого регістра.
+- `command.conflict` — `reason: "fields"` без значень: клієнт перечитує записи.
 
 **Фаза цілі позначки** («Фази цілей позначки»). Кожна відмова відкочує всю
 команду.

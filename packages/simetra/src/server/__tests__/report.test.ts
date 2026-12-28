@@ -407,13 +407,192 @@ describe("prepareReport: refusals before the database", () => {
   })
 })
 
-describe("prepareReport: what the engine does not form yet", () => {
-  const standard = (name: string, report = reportOf(compiled).id) =>
-    `${report}#${name}`
+const standard = (name: string, report = reportOf(compiled).id) =>
+  `${report}#${name}`
+
+// Відмова та сама, що й до поля, якого немає: із ним звіт показав би ширше.
+describe("prepareReport: a standard field of another report", () => {
+  const recorder = () => standard("recorder", UNKNOWN)
+  it.each<[string, () => Partial<ReportSettings>, string]>([
+    [
+      "a group",
+      () => ({ parts: [{ rows: groups(recorder()) }] }),
+      "parts.0.rows.0.groups.0.field",
+    ],
+    [
+      "a group by the period",
+      () => ({
+        parts: [
+          {
+            rows: [
+              { groups: [{ field: standard("period", UNKNOWN), step: "day" }] },
+            ],
+          },
+        ],
+      }),
+      "parts.0.rows.0.groups.0.field",
+    ],
+    [
+      "a filter",
+      () => ({
+        filters: [
+          { where: { not: { attribute: recorder(), op: "isNull" as const } } },
+        ],
+      }),
+      "filters.0.where.not.attribute",
+    ],
+    [
+      "an order",
+      () => ({ order: [{ by: recorder(), direction: "asc" }] }),
+      "order.0.by",
+    ],
+  ])("%s", (_, change, path) => {
+    expect(run(settings(change()))).toEqual(refusal(`settings.${path}`))
+  })
+})
+
+describe("prepareReport: the period and the document", () => {
+  const step = (of: "month" | "year") => ({
+    field: standard("period"),
+    step: of,
+  })
   const recorder = () => ({ field: standard("recorder") })
-  const period = () => ({ field: standard("period"), step: "month" as const })
-  const list = (group: object = { field: field("company") }) =>
-    ({ rows: [{ groups: [group] }] }) as ReportSettings["parts"][number]
+  const list = (...of: object[]) =>
+    ({ parts: [{ rows: [{ groups: of }] }] }) as Partial<ReportSettings>
+  const sale = (id = REF) => ({ type: "Document.Sale", id })
+  /** `receipt` фікстура не має: оборот тут — `opening` з іншим значенням. */
+  const turnovers = () => {
+    const catalog = structuredClone(compiled)
+    for (const m of reportOf(catalog).measures)
+      if ("value" in m) m.value = "receipt"
+    return catalog
+  }
+
+  it("groups by a field with its step, over the turnovers by period", () => {
+    const result = resolved(
+      run(settings(list(step("year"), { field: field("item") }, step("month"))))
+    )
+    expect(result.groups).toEqual([
+      { field: standard("period"), attribute: "period", step: "year" },
+      { field: field("item"), attribute: "item" },
+      { field: standard("period"), attribute: "period", step: "month" },
+    ])
+    expect(result.time).toMatchObject({
+      table: { kind: "turnoversByPeriod" },
+      periodicity: "month",
+      step: "month",
+    })
+    expect(result.table.kind).toBe("balanceAndTurnovers")
+    expect(result.balance).toBe(true)
+  })
+
+  it("the document in a group or a filter asks for the rows by document", () => {
+    const of = (change: Partial<ReportSettings>) =>
+      resolved(run(settings(change), turnovers()))
+    expect(of(list(recorder(), step("year"))).time).toMatchObject({
+      periodicity: "recorder",
+      step: "year",
+    })
+    const filter = {
+      attribute: standard("recorder"),
+      op: "in" as const,
+      value: [sale()],
+    }
+    const filtered = of({ filters: [{ where: { not: filter } }] })
+    expect(filtered.time!.periodicity).toBe("recorder")
+    expect(filtered.time).not.toHaveProperty("step")
+    expect(filtered.balance).toBe(false)
+    expect(filtered).not.toHaveProperty("document")
+    expect(filtered.where).toEqual({
+      not: { ...filter, attribute: "recorder" },
+    })
+    // Порядок за полем поза групами не діє, тож і джерела не міняє.
+    const ordered = of({
+      order: [{ by: standard("recorder"), direction: "asc" }],
+    })
+    expect(ordered).not.toHaveProperty("time")
+  })
+
+  it("a filter by one document stands apart from the rest", () => {
+    const item = eq(field("item"))
+    const held = resolved(
+      run(
+        settings({
+          filters: [
+            { where: { and: [eq(standard("recorder"), sale()), item] } },
+          ],
+        })
+      )
+    )
+    expect(held.document).toEqual({
+      label: "sale",
+      id: REF,
+      rest: { and: [eq("item")] },
+    })
+    expect(held.where).toEqual({ and: [eq("recorder", sale()), eq("item")] })
+    const alone = resolved(
+      run(settings({ filters: [{ where: eq(standard("recorder"), sale()) }] }))
+    )
+    expect(alone.document).toEqual({ label: "sale", id: REF })
+  })
+
+  it.each<[string, () => unknown, string, string?]>([
+    [
+      "a balance without one document",
+      () => ({ attribute: standard("recorder"), op: "isNull" }),
+      "attribute",
+      "report-recorder-balance",
+    ],
+    ["a value that is not a document", () => eq(standard("recorder")), "value"],
+    [
+      "a document that does not write the register",
+      () => eq(standard("recorder"), { type: "Document.Receipt", id: REF }),
+      "value",
+    ],
+  ])("refuses %s", (_, where, path, reason) => {
+    expect(run({ ...settings(), filters: [{ where: where() }] })).toEqual(
+      refusal(`settings.filters.0.where.${path}`, reason)
+    )
+  })
+
+  it("the order over a balance and a formula over one refuse alike", () => {
+    const filters = [
+      { where: { attribute: standard("recorder"), op: "isNull" as const } },
+    ]
+    const at = ["settings.filters.0.where.attribute", "report-recorder-balance"]
+    const catalog = turnovers()
+    const closing = reportOf(catalog).measures.find(
+      (m) => m.name === "closing"
+    )!
+    if ("value" in closing) closing.value = "closing"
+    const refusedWith = (change: Partial<ReportSettings>) =>
+      run(settings({ filters, ...change }), catalog)
+    expect(refusedWith({})).not.toHaveProperty("error")
+    expect(
+      refusedWith({ order: [{ by: measure("closing"), direction: "asc" }] })
+    ).toEqual(refusal(at[0]!, at[1]))
+    expect(refusedWith({ measures: [measure("growth")] })).toEqual(
+      refusal(at[0]!, at[1])
+    )
+  })
+
+  it("refuses the document that the catalog does not have", () => {
+    const catalog = structuredClone(compiled)
+    catalog.objects = catalog.objects.filter((o) => o.name !== "Sale")
+    expect(run(settings(list(recorder())), catalog)).toEqual(
+      refusal(
+        "settings.parts.0.rows.0.groups.0.field",
+        "report-recorder-unavailable"
+      )
+    )
+    const rest = resolved(run(settings(list(step("month"))), catalog))
+    expect(rest.columns.has(standard("period"))).toBe(true)
+    expect(rest.columns.has(standard("recorder"))).toBe(false)
+  })
+})
+
+describe("prepareReport: what the engine does not form yet", () => {
+  const list = () => ({ rows: groups(field("company")) })
   const block = { groups: [] }
 
   it.each<[string, () => Partial<ReportSettings>, string]>([
@@ -427,39 +606,6 @@ describe("prepareReport: what the engine does not form yet", () => {
       "a second block of rows",
       () => ({ parts: [{ rows: [block, block] }] }),
       "parts.0.rows.1",
-    ],
-    [
-      "a group by the document",
-      () => ({ parts: [list(recorder())] }),
-      "parts.0.rows.0.groups.0.field",
-    ],
-    [
-      "a group by the period",
-      () => ({ parts: [list(period())] }),
-      "parts.0.rows.0.groups.0.field",
-    ],
-    [
-      "a filter by the document",
-      () => ({
-        filters: [
-          { where: { not: { attribute: standard("recorder"), op: "isNull" } } },
-        ],
-      }),
-      "filters.0.where.not.attribute",
-    ],
-    [
-      "a filter by the document of another report",
-      () => ({
-        filters: [
-          { where: { attribute: standard("recorder", UNKNOWN), op: "isNull" } },
-        ],
-      }),
-      "filters.0.where.attribute",
-    ],
-    [
-      "an order by the period",
-      () => ({ order: [{ by: standard("period"), direction: "asc" }] }),
-      "order.0.by",
     ],
   ])("%s", (_, change, path) => {
     expect(run(settings(change()))).toEqual(
