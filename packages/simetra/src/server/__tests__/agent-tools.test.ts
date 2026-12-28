@@ -1302,6 +1302,17 @@ describe("write fate", () => {
     expect(exact.hint).toBe(common.hint)
   })
 
+  // Рядок об'єкта має версію: порада запису регістра тут завела б не туди.
+  it("конфлікт об'єкта радить поточну версію рядка", async () => {
+    const r = await writeFailing({
+      code: "command.conflict",
+      reason: "version",
+      fate: "not_applied",
+    })
+    expect(r.hint).toMatch(/current version/)
+    expect(r.hint).not.toMatch(/`expected`/)
+  })
+
   it("підказка проведення не перекриває `verify`", async () => {
     const r = await writeFailing({
       code: "command.rejected",

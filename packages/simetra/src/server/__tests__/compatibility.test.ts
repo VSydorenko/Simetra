@@ -660,7 +660,12 @@ describe("checkCompatibility: write of a register", () => {
       { expected: [{ channel_code: "web", nope: 1 }] },
     ],
     // Регістр без операції хеша не має: неназваний хеш йому не рівня
-    ["a register without the operation", {}, {}, RATES_ID],
+    [
+      "a register without the operation",
+      { filter: { org_id: ID }, records: [{ region_id: ID }] },
+      {},
+      RATES_ID,
+    ],
     ["an unknown register", {}, { [UNKNOWN]: "f".repeat(64) }, UNKNOWN],
     ["an object", {}, KERNELS, writeCatalog.objects[0]!.id],
   ])("%s is stale-client", (_, fields, kernels, object) => {
