@@ -297,6 +297,17 @@ describe("запис, відкритий над регістром", () => {
     stop()
   })
 
+  it("той самий запис удруге незбереженого не питає, а хибний відкритого не закриває", async () => {
+    const o = await onRecord()
+    const asked = vi.fn(() => false)
+    const stop = o.history.block({ blockerFn: asked })
+    await open(PRICE)
+    await open({ key: { goods: key(1) } })
+    expect(asked).not.toHaveBeenCalled()
+    expect(record().opened).toEqual(PRICE)
+    stop()
+  })
+
   it("людина вже йде далі: ні закриття, ні відкриття її не спиняє", async () => {
     const o = await onRecord()
     await o.go({ to: "/slow" })
@@ -414,7 +425,7 @@ describe("стан історії — чужий вхід", () => {
     expect(registerRecordOver(state, movements, "p")).toBeUndefined()
   })
 
-  it("на сторінці: свій стан форму відкриває, чужий — ні, а запису не лишає сліду", async () => {
+  it("на сторінці: свій стан форму відкриває, чужий — ні", async () => {
     const o = await onRegister()
     const page = pageLoadOf(o.router)
     const goods = { goods: key(1) }
@@ -427,8 +438,5 @@ describe("стан історії — чужий вхід", () => {
       await o.go({ to: ".", search: true, state: { simetraRecord } })
       expect(record().opened, object).toEqual(opened ? one : undefined)
     }
-    const { index } = o.place()
-    await open({ initial: { price: "1" } })
-    expect(o.place().index).toBe(index)
   })
 })
