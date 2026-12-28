@@ -1,3 +1,4 @@
+import { KIND_REGISTRY } from "../model"
 import { GENERATED_HEADER } from "./codegen"
 import type { CompiledModel } from "./compile"
 import { compareStrings, diagnostic, type Diagnostic } from "./diagnostics"
@@ -13,7 +14,7 @@ const DECLARATION =
  * `package.json` maps that to its metadata directory.
  */
 // Окремий файл від `object-forms.ts`: той іде в браузер, а модуль — код
-// сервера. Суфікс `.server` не пускає його в клієнтську збірку TanStack Start.
+// сервера. За суфіксом `.server` захист імпорту TanStack Start впізнає файл.
 export function emitObjectModules(model: CompiledModel): string {
   const fileOf = new Map(
     model.moduleFiles.map((m) => [m.ownerObjectId, m.file])
@@ -42,6 +43,7 @@ export function emitObjectModules(model: CompiledModel): string {
     " * The `#metadata/*` paths need this in the application's package.json, with",
     " * your metadata directory on the right:",
     ' * `"imports": { "#metadata/*": "./metadata/*" }`',
+    " * They end in `.ts`: set `allowImportingTsExtensions` in tsconfig.json.",
     " */",
     `${DECLARATION} = {${entries.length === 0 ? "}" : ""}`,
     ...entries.map(
@@ -55,7 +57,8 @@ export function emitObjectModules(model: CompiledModel): string {
 /**
  * Модуль поруч з об'єктом, якого немає в каталозі рантайму: у мапу його не
  * покласти, бо старт відмовив би невідомому об'єктові, а без діагностики код
- * людини мовчки не виконувався б.
+ * людини мовчки не виконувався б. Модуль прийнятої таблиці — виняток: команд
+ * вона не має, а файл чекає промоції, яка переносить його до нового об'єкта.
  */
 export function checkModuleOwners(
   objects: readonly ParsedObject[],
@@ -65,7 +68,9 @@ export function checkModuleOwners(
   const owners = new Map(objects.map((o) => [o.file, o]))
   return moduleFiles.flatMap(({ file, ownerFile }) => {
     const owner = owners.get(ownerFile)
-    return owner === undefined || listed.has(owner.id ?? "")
+    return owner === undefined ||
+      listed.has(owner.id ?? "") ||
+      KIND_REGISTRY[owner.kind].sqlModule === "debt"
       ? []
       : [
           diagnostic("module.object-without-hooks", file, "", {

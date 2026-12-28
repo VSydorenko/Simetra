@@ -166,13 +166,10 @@ console.log(typeof Centrifuge)
     // раніше, ніж маркери потрапили б у клієнтські асети
     const config = join(dir, "vite.config.ts")
     const text = await readFile(config, "utf8")
-    expect(text).toContain("tanstackStart()")
+    expect(text).toContain("importProtection: {")
     await writeFile(
       config,
-      text.replace(
-        "tanstackStart()",
-        "tanstackStart({ importProtection: { enabled: false } })"
-      )
+      text.replace("importProtection: {", "importProtection: { enabled: false,")
     )
     // Клієнтський маршрут тягне серверний модуль із пулом і каталогом рантайму,
     // заголовок `requestId` і назву події журналу. Вираз вживає самі сталі, а не
@@ -199,20 +196,48 @@ export const Route = createFileRoute("/server-leak")({
     ).toEqual([...SERVER_MARKERS].sort())
   })
 
-  it("refuses the generated map of object modules in the client graph", async () => {
-    const dir = await copyTemplate("modules-in-client")
-    await writeFile(
-      join(dir, "src/routes/modules-leak.tsx"),
-      `import { createFileRoute } from "@tanstack/react-router"
-import { objectModules } from "../../generated/object-modules.server"
+  // Код форми лежить поруч із модулем того самого об'єкта, і взяти звідти
+  // функцію — природна помилка: правила сервера пішли б у кожен браузер
+  const MODULE = "metadata/documents/GoodsIssue/GoodsIssue.module.ts"
+  const ROUTE = `import { createFileRoute } from "@tanstack/react-router"
 export const Route = createFileRoute("/modules-leak")({
-  component: () => <p>{Object.keys(objectModules).join()}</p>,
+  component: () => <p>{typeof leaked}</p>,
 })
 `
+  it.concurrent.each([
+    [
+      "the generated map in a route",
+      "src/routes/modules-leak.tsx",
+      `import { objectModules as leaked } from "../../generated/object-modules.server"\n${ROUTE}`,
+      "generated/object-modules.server",
+    ],
+    [
+      "a module in a route",
+      "src/routes/modules-leak.tsx",
+      `import leaked from "#${MODULE}"\n${ROUTE}`,
+      MODULE,
+    ],
+    [
+      "a module in form code",
+      "metadata/documents/GoodsIssue/GoodsIssue.form.ts",
+      `import leaked from "./GoodsIssue.module.ts"\nconsole.log(leaked)\n`,
+      "GoodsIssue.module",
+    ],
+    [
+      "the generated map in form code",
+      "metadata/documents/GoodsIssue/GoodsIssue.form.ts",
+      `import { objectModules as leaked } from "../../../generated/object-modules.server"\nconsole.log(leaked)\n`,
+      "generated/object-modules.server",
+    ],
+  ])("refuses %s", async (label, file, code, named) => {
+    const dir = await copyTemplate(label.replaceAll(" ", "-"))
+    await appendFile(join(dir, file), code)
+    const failure = await viteBuild(dir, SENTINELS).then(
+      () => "the build passed",
+      (error: unknown) => String(error)
     )
-    await expect(viteBuild(dir, SENTINELS)).rejects.toThrow(
-      /object-modules\.server/
-    )
+    expect(failure).toContain("Import denied in client environment")
+    expect(failure).toContain(named)
   })
 
   it("the check finds a leak (negative control)", async () => {

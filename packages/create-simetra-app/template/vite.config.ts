@@ -55,7 +55,14 @@ export default defineConfig(({ mode }) => ({
     ],
   },
   plugins: [
-    tanstackStart(),
+    // Типово захист судить лише імпорти з `src/` і файли `*.server.*`: код форми
+    // лежить у `metadata/`, а поруч з ним — серверний модуль того самого об'єкта
+    tanstackStart({
+      importProtection: {
+        include: ["src/**", "metadata/**", "generated/**"],
+        client: { files: ["**/*.server.*", "**/*.module.ts"] },
+      },
+    }),
     nitro({
       preset: "node-server",
       // Перевірка оточення на старті сервера (src/server/startup-plugin.ts)

@@ -52,7 +52,12 @@ export default defineObjectModule<Catalogs.Client>({
   modules; the host passes its `objectModules` to `createCommandRuntime`
   (`simetra/server`). Do not write the map by hand. Run the generation after you add,
   move or delete a module file: until then neither the catalog nor the map knows it.
-- A module file beside an object the server runs no commands on is refused by the
+  The map imports `#metadata/….module.ts`: map `"#metadata/*"` in `imports` of
+  `package.json` and set `allowImportingTsExtensions` in `tsconfig.json`.
+- Keep modules out of the browser: form code never imports a module file. TanStack Start
+  denies only `*.server.*`, and only to importers in `src/`, so extend it in `vite.config.ts`:
+  `tanstackStart({ importProtection: { include: ["src/**", "metadata/**", "generated/**"], client: { files: ["**/*.server.*", "**/*.module.ts"] } } })`.
+- A module file beside an object without hooks (a register, an enumeration) is refused by the
   compiler (`module.object-without-hooks`).
 - An object with a module file and no module in the map fails runtime creation
   (`object-modules.module-missing`), a module file without a default export too
@@ -260,7 +265,7 @@ new form opens filled. There is no code of the screen to write: the item needs t
 new record (`entityNewRoute`) and the right `create`.
 
 ```ts
-export const payment = defineObjectModule<Documents.Payment>({
+export default defineObjectModule<Documents.Payment>({
   async filling({ ctx, cause, source }) {
     if (cause.type !== "new" || source === undefined) return {}
     const { rows } = await ctx.read({ object: source.object, id: source.id })
@@ -411,7 +416,7 @@ transaction, and a failure rolls back everything, movements included.
   sections to the generated type:
 
   ```ts
-  export const sale = defineObjectModule<Documents.Sale>({
+  export default defineObjectModule<Documents.Sale>({
     async posting({ ctx }) {
       const { rows } = await ctx.read({
         object: ctx.object,

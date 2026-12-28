@@ -7,6 +7,7 @@ import {
 } from "simetra/compiler"
 import {
   catalog,
+  customTable,
   document,
   expectClean,
   metaFiles,
@@ -83,6 +84,14 @@ describe("object-modules.server.ts", () => {
     )
   })
 
+  // Без функцій прав каталог порожній, і компілятор мовчить: мапа з модулем
+  // зупинила б хоста на невідомому об'єкті.
+  it("is an empty map while the project has no rights roles", async () => {
+    const model = await modelOf({ ...OBJECTS, ...MODULES })
+    expect(buildRuntimeCatalog(model).objects).toEqual([])
+    expect(emitObjectModules(model)).toContain("ObjectModule<object>>> = {}\n")
+  })
+
   // Модуль — код хоста: ні база, ні клієнт про нього не знають.
   it("changes no hash and nothing in the client catalog", async () => {
     const plain = await modelOf({ ...RIGHTS, ...OBJECTS })
@@ -119,5 +128,16 @@ describe("object-modules.server.ts", () => {
         file: "enumerations/Size/Size.module.ts",
       }),
     ])
+  })
+
+  // Команд прийнята таблиця не має, а її модуль промоція переносить до нового
+  // об'єкта: відмова тут зупинила б саму промоцію.
+  it("accepts a module beside an adopted table and leaves it out of the map", async () => {
+    const model = await modelOf({
+      ...RIGHTS,
+      "custom-tables/Legacy/Legacy.meta.json": customTable("Legacy"),
+      "custom-tables/Legacy/Legacy.module.ts": MODULE,
+    })
+    expect(emitObjectModules(model)).not.toContain("Legacy")
   })
 })

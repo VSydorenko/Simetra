@@ -1554,19 +1554,19 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) => `${p.kind} "${p.object}" оголошує events і не має файлу модуля`,
     hint: {
       en: (p) =>
-        `A declared event is handled by the object module: nothing would run without it. Add ${p.file} with defineObjectModule, or remove events.`,
+        `A declared event is handled by the object module: nothing would run without it. Add ${p.file} with "export default defineObjectModule<…>({ … })", or remove events.`,
       uk: (p) =>
-        `Оголошену подію обробляє модуль об'єкта: без нього нічого не виконається. Додайте ${p.file} з defineObjectModule чи приберіть events.`,
+        `Оголошену подію обробляє модуль об'єкта: без нього нічого не виконається. Додайте ${p.file} з "export default defineObjectModule<…>({ … })" чи приберіть events.`,
     },
   },
   "module.object-without-hooks": {
     en: (p) =>
-      `${p.kind} "${p.object}" has a module file, but the server runs no commands on this object`,
+      `${p.kind} "${p.object}" has a module file, but the server runs no hooks on this object`,
     uk: (p) =>
-      `${p.kind} "${p.object}" має файл модуля, а сервер команд над цим об'єктом не виконує`,
+      `${p.kind} "${p.object}" має файл модуля, а хуків над цим об'єктом сервер не виконує`,
     hint: {
-      en: "The hooks of a module run in the commands of a catalog or a document that the roles may write, so this module would never run. Move the rule to the module of such an object, or delete the file.",
-      uk: "Хуки модуля виконуються в командах довідника чи документа, який ролі можуть писати, тож цей модуль не виконався б ніколи. Перенесіть правило в модуль такого об'єкта або видаліть файл.",
+      en: "Only a catalog or a document that commands write has hooks, so this module would never run. Move the rule to the module of such an object, or delete the file.",
+      uk: "Хуки має лише довідник або документ, який пишуть команди, тож цей модуль не виконався б ніколи. Перенесіть правило в модуль такого об'єкта або видаліть файл.",
     },
   },
   "based-on.source-kind": {

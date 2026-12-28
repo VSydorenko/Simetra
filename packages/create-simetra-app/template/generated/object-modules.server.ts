@@ -11,6 +11,7 @@ import module2 from "#metadata/documents/Payment/Payment.module.ts"
  * The `#metadata/*` paths need this in the application's package.json, with
  * your metadata directory on the right:
  * `"imports": { "#metadata/*": "./metadata/*" }`
+ * They end in `.ts`: set `allowImportingTsExtensions` in tsconfig.json.
  */
 export const objectModules: Readonly<Record<string, ObjectModule<object>>> = {
   "Document.GoodsIssue": module0,
