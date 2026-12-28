@@ -2211,10 +2211,9 @@
 
   .simetra-sheet__part tbody tr[data-row-key]:hover > * {
     background-image: linear-gradient(
-      var(--color-surface-hover),
-      var(--color-surface-hover)
+      var(--color-sheet-hover),
+      var(--color-sheet-hover)
     );
-    background-blend-mode: multiply;
   }
 
   .simetra-sheet__part [data-place] {
@@ -2376,6 +2375,11 @@
     line-height: 0;
     visibility: hidden;
     font-weight: var(--font-weight-semibold);
+  }
+
+  /* Межа, як у липкої назви: без її 1 px дата переносилась би на другу лінію */
+  .simetra-sheet__part .simetra-sheet__sizer > .simetra-sheet__name {
+    border-left-width: 1px;
   }
 
   .simetra-sheet__part .simetra-sheet__sizer > td > div {
@@ -3854,6 +3858,17 @@
 
   .simetra-select__popup[data-touch] .simetra-menu__item {
     min-height: calc(var(--spacing) * 11);
+  }
+
+  .simetra-drill {
+    padding: 0 calc(var(--spacing) * 4.5) calc(var(--spacing) * 4.5);
+  }
+
+  /* Короткий перелік полів, а не картка: широке вікно тут порожнє */
+  @media (min-width: 620px) {
+    .simetra-dialog--window:has(.simetra-drill) {
+      width: calc(var(--spacing) * 105);
+    }
   }
 
   .simetra-drill h2 {

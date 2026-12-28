@@ -116,6 +116,64 @@ describe("the place", () => {
     expect(again.lines()).toHaveLength(fewer)
     expect(again.c.querySelector("[data-scroll=sheet]")!.scrollTop).toBe(30)
   })
+
+  // Рядок для пальця вищий за очікуваний: таблиця росте сама, без рендера аркуша.
+  it("is reached when a table grows after the last render; a person's scroll stays", () => {
+    const observed = new Map<Element, () => void>()
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(readonly told: () => void) {}
+        observe(node: Element) {
+          observed.set(node, this.told)
+        }
+        unobserve(node: Element) {
+          observed.delete(node)
+        }
+        disconnect() {
+          for (const [node, told] of observed)
+            if (told === this.told) observed.delete(node)
+        }
+      }
+    )
+    let most = 1441
+    const tops = new WeakMap<Element, number>()
+    const top = vi
+      .spyOn(Element.prototype, "scrollTop", "get")
+      .mockImplementation(function (this: Element) {
+        return tops.get(this) ?? 0
+      })
+    const setTop = vi
+      .spyOn(Element.prototype, "scrollTop", "set")
+      .mockImplementation(function (this: Element, to: number) {
+        tops.set(this, Math.min(to, most))
+      })
+    try {
+      const place = { closed: new Set<string>(), top: 1454, left: 0 }
+      const grow = (o: ReturnType<typeof mount>) => {
+        most = 1500
+        act(() => observed.get(o.table("0"))?.())
+      }
+      const o = mount({ place })
+      const area = o.c.querySelector<HTMLElement>("[data-scroll=sheet]")!
+      expect(area.scrollTop).toBe(1441)
+      grow(o)
+      expect(area.scrollTop).toBe(1454)
+      cleanup()
+
+      most = 1441
+      const other = mount({ place })
+      const own = other.c.querySelector<HTMLElement>("[data-scroll=sheet]")!
+      act(() => void fireEvent.wheel(own))
+      own.scrollTop = 100
+      grow(other)
+      expect(own.scrollTop).toBe(100)
+    } finally {
+      top.mockRestore()
+      setTop.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe("the numbers", () => {

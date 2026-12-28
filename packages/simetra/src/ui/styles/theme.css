@@ -277,6 +277,8 @@
     --sheet-pinned: 0px;
 
     /* Рівні аркуша без палітри */
+    /* Домішка тексту, а не колір: рядок під курсором видно на кожному рівні */
+    --color-sheet-hover: color-mix(in oklab, var(--color-text) 6%, transparent);
     --color-sheet-line: var(--color-line);
     --color-sheet-head: var(--color-surface-sunken);
     --color-sheet-head-text: var(--color-text-secondary);
