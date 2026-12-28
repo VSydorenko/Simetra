@@ -469,15 +469,17 @@ function absentPart(column: VirtualTableColumn, part: PeriodPart): string {
 }
 
 /**
- * Тіло функції: один `UNION ALL` гілок, групування за ключем, рядок зникає,
- * лише коли нульові всі слоти (тоді нульові й усі міри). Чим є колонка —
- * ключем, моментом чи мірою, — каже контракт.
+ * Тіла функції й її двійника над одним `UNION ALL` гілок. Функція групує за
+ * ключем, і рядок зникає, лише коли нульові всі слоти (тоді нульові й усі
+ * міри). Двійник (`rows` контракту) віддає рядки гілок як є: міри лінійні над
+ * слотами, тож сума його рядків — те саме число, а групує той, хто кличе. Чим є
+ * колонка — ключем, моментом чи мірою, — каже контракт.
  */
-function renderBody(
+function renderBodies(
   table: VirtualTableContract,
   sources: Sources,
   arms: readonly Arm[]
-): string {
+): { grouped: string; rows: string } {
   const partOf = (arm: Arm, column: VirtualTableColumn, part: PeriodPart) =>
     arm.parts?.[part] ?? absentPart(column, part)
   const keyColumns = table.columns.slice(0, table.key.length)
@@ -535,36 +537,47 @@ function renderBody(
       arm.where.length === 0 ? "" : ` WHERE ${arm.where.join(" AND ")}`
     return `SELECT ${list.join(", ")} FROM ${arm.from}${where}`
   }
-  const total = (index: number, slot: Slot) =>
-    sum(`${ARMS}.${alias(index, slot)}`)
-  const measure = ({ index, measure }: (typeof measured)[number]) => {
+  /** Міра зі слотів: `value` — сума слоту ключа чи слот самого рядка. */
+  const measure = (
+    { index, measure }: (typeof measured)[number],
+    value: (slot: string) => string
+  ) => {
+    const term = (slot: Slot) => value(`${ARMS}.${alias(index, slot)}`)
     const present = MEASURE_SLOTS[measure].filter((slot) =>
       slots.some((s) => s.index === index && s.slot === slot)
     )
     const [first, ...rest] = present
     if (first === undefined) throw new Error(`internal: no slot for ${measure}`)
     return rest.reduce(
-      (value, slot) =>
-        `${value} ${op(slot === "expense" ? "-" : "+")} ${total(index, slot)}`,
-      total(index, first)
+      (terms, slot) =>
+        `${terms} ${op(slot === "expense" ? "-" : "+")} ${term(slot)}`,
+      term(first)
     )
   }
   const keys = keyColumns.map((_, i) => `${ARMS}.${keyAlias(i)}`)
-  const select = [
-    ...keys,
-    ...moments.map((c) => `pg_catalog.min(${ARMS}.${MOMENT}) AS ${q(c.name)}`),
-    ...measured.map(
-      (m) => `(${measure(m)})::${m.column.type} AS ${q(m.column.name)}`
-    ),
-  ]
+  const select = (
+    moment: (value: string) => string,
+    value: (slot: string) => string
+  ) =>
+    [
+      ...keys,
+      ...moments.map((c) => `${moment(`${ARMS}.${MOMENT}`)} AS ${q(c.name)}`),
+      ...measured.map(
+        (m) => `(${measure(m, value)})::${m.column.type} AS ${q(m.column.name)}`
+      ),
+    ].join(", ")
+  const from = `FROM (${arms.map(renderArm).join(" UNION ALL ")}) ${ARMS}`
   const zero = slots
     .map((s, i) => `${sum(`${ARMS}.${valueAlias(i)}`)} ${op("=")} 0`)
     .join(" AND ")
-  return (
-    `SELECT ${select.join(", ")} FROM (${arms.map(renderArm).join(" UNION ALL ")}) ${ARMS}` +
-    (keys.length === 0 ? "" : ` GROUP BY ${keys.join(", ")}`) +
-    ` HAVING NOT (${zero})`
-  )
+  const own = (value: string) => value
+  return {
+    grouped:
+      `SELECT ${select((moment) => `pg_catalog.min(${moment})`, sum)} ${from}` +
+      (keys.length === 0 ? "" : ` GROUP BY ${keys.join(", ")}`) +
+      ` HAVING NOT (${zero})`,
+    rows: `SELECT ${select(own, own)} ${from}`,
+  }
 }
 
 /** Позиційне посилання на параметр контракту. */
@@ -753,7 +766,11 @@ const DEFAULTS: Partial<
  * SECURITY INVOKER`, без `SET` і без `STRICT` — лише таку Postgres інлайнить
  * у запит, тож таблиці регістра читаються під RLS того, хто кличе.
  */
-function renderFunction(table: VirtualTableContract, body: string): string {
+function renderFunction(
+  table: VirtualTableContract,
+  name: QualifiedName,
+  body: string
+): string {
   const tag = dollarTag(body)
   const params = table.parameters.map((p) =>
     [
@@ -766,7 +783,7 @@ function renderFunction(table: VirtualTableContract, body: string): string {
   )
   const columns = table.columns.map((c) => `${q(c.name)} ${c.type}`)
   return (
-    `CREATE OR REPLACE FUNCTION ${qualified(table.function)}(${params.join(", ")})\n` +
+    `CREATE OR REPLACE FUNCTION ${qualified(name)}(${params.join(", ")})\n` +
     `RETURNS TABLE(${columns.join(", ")})\n` +
     `LANGUAGE sql STABLE SECURITY INVOKER\n` +
     `AS ${tag}\n${body}\n${tag};`
@@ -782,12 +799,12 @@ export interface VirtualTableInput {
   parse: SqlParser
 }
 
-/** Тіло функції й таблиці, з яких воно читає. */
-function bodyOf(
+/** Тіла функції й двійника та таблиці, з яких вони читають. */
+function bodiesOf(
   table: VirtualTableContract,
   register: RegisterContract,
   { physical, attributeCase }: VirtualTableInput
-): { body: string; reads: QualifiedName[] } {
+): { grouped: string; rows?: string; reads: QualifiedName[] } {
   const { kind } = table
   if (kind === "sliceLast") {
     const records = tableOf(physical, register.movements)
@@ -798,7 +815,7 @@ function bodyOf(
         ? undefined
         : recorderPairOf(records, attributeCase)
     return {
-      body: renderSlice(table, {
+      grouped: renderSlice(table, {
         table: register.movements,
         period,
         ...(recorder === undefined
@@ -825,7 +842,7 @@ function bodyOf(
   if (own.length !== key.length || own.some((c, i) => c.name !== key[i]))
     throw new Error(`internal: key of ${table.function.name}`)
   return {
-    body: renderBody(table, sources, armsFor(kind, table, sources)),
+    ...renderBodies(table, sources, armsFor(kind, table, sources)),
     reads: [
       register.movements,
       sources.turnovers.table,
@@ -861,15 +878,20 @@ export function buildVirtualTableUnits(input: VirtualTableInput): SqlUnit[] {
     for (const table of register.virtualTables) {
       if (table.key.some((c, i) => c !== table.columns[i]?.name))
         throw new Error(`internal: key of ${table.function.name}`)
-      const { body, reads } = bodyOf(table, register, input)
-      add(renderFunction(table, body), {
-        requires: reads.map((name): CreationNode => ({
-          type: "table",
-          ...name,
-        })),
-      })
-      const signature = `${qualified(table.function)}(${table.parameters.map((p) => p.type).join(", ")})`
-      for (const sql of executeGrants(signature, readers)) add(sql)
+      const { grouped, rows, reads } = bodiesOf(table, register, input)
+      const functions: [QualifiedName, string][] = [[table.function, grouped]]
+      if (table.rows !== undefined)
+        functions.push([table.rows, must(rows, `rows of ${table.kind}`)])
+      for (const [name, body] of functions) {
+        add(renderFunction(table, name, body), {
+          requires: reads.map((name): CreationNode => ({
+            type: "table",
+            ...name,
+          })),
+        })
+        const signature = `${qualified(name)}(${table.parameters.map((p) => p.type).join(", ")})`
+        for (const sql of executeGrants(signature, readers)) add(sql)
+      }
     }
   }
   return units.sort((a, b) => compareStrings(a.identity, b.identity))

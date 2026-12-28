@@ -1,4 +1,8 @@
-import { READ_COUNT_CAP, SOURCE_PARAMETER_UNKNOWN } from "simetra/model"
+import {
+  READ_COUNT_CAP,
+  SOURCE_PARAMETER_UNKNOWN,
+  runtimeCatalogSchema,
+} from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
   executeLevels,
@@ -10,7 +14,11 @@ import {
 import { ID, OTHER } from "./fixtures"
 import {
   DOC,
+  LINE,
+  ORG,
+  ITEM,
   OTHER_DOC,
+  RECORDER,
   RATES,
   STOCK,
   rates,
@@ -826,17 +834,44 @@ describe("groups of a register", () => {
  */
 describe("groups of a register with levels", () => {
   const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
+  // Рівні стоять над двійником без згортання: таблиця з парою й двома мірами.
+  const quantity = stock.virtualTables[0]!.columns.at(-1)!
+  const leveled = runtimeCatalogSchema.parse({
+    ...registerCatalog,
+    registers: [
+      {
+        ...stock,
+        virtualTables: [
+          ...stock.virtualTables,
+          {
+            kind: "turnoversByPeriod",
+            function: { schema: "public", name: "stock_by_period" },
+            rows: { schema: "public", name: "stock_by_period_rows" },
+            parameters: ["from", "to", "periodicity"],
+            columns: [ORG, ITEM, RECORDER, quantity, LINE],
+            key: ["org_id", "item_id", "recorder_type", "recorder_id"],
+          },
+        ],
+      },
+    ],
+  })
   const query: RegisterLevelsQuery = {
     register: STOCK,
-    source: "movements",
+    source: {
+      virtualTable: "turnoversByPeriod",
+      from: null,
+      to: null,
+      periodicity: "recorder",
+    },
     where: { attribute: "item", op: "eq", value: OTHER },
     groupBy: by("recorder", "item"),
     sum: ["quantity", "lineNumber"],
     levels: [["recorder", "item"], ["item"], []],
     max: 3,
+    fold: { measures: ["quantity", "lineNumber"] },
   }
   const planOf = (extra: Partial<RegisterLevelsQuery> = {}) => {
-    const prepared = prepareRegisterLevels(registerCatalog, {
+    const prepared = prepareRegisterLevels(leveled, {
       ...query,
       ...extra,
     })
@@ -863,34 +898,27 @@ describe("groups of a register with levels", () => {
   })
 
   it("one statement groups by every level and names the level of a row, a pair by one bit", () => {
-    expect(planOf().plan.statement).toEqual({
-      text:
-        `SELECT jsonb_build_object('recorder_type', t."recorder_type",` +
-        ` 'recorder_id', t."recorder_id", 'item_id', t."item_id")::text AS key,` +
-        ` count(*) AS n, jsonb_build_object('qty', sum(t."qty")::text,` +
-        ` 'line_number', sum(t."line_number")::text)::text AS sum,` +
-        ` GROUPING(t."recorder_id", t."item_id")::text AS level` +
-        ` ${MOVEMENTS} WHERE t."item_id" = $1::uuid GROUP BY GROUPING SETS` +
-        ` ((t."recorder_id", t."recorder_type", t."item_id"), (t."item_id"), ())` +
-        ` LIMIT $2`,
-      params: [OTHER, "4"],
-    })
+    const { text, params } = planOf().plan.statement
+    const head =
+      `SELECT jsonb_build_object('recorder_type', t."recorder_type",` +
+      ` 'recorder_id', t."recorder_id", 'item_id', t."item_id")::text AS key,` +
+      ` count(*) AS n, jsonb_build_object('qty', sum(t."qty")::text,` +
+      ` 'line_number', sum(t."line_number")::text)::text AS sum,` +
+      ` GROUPING(t."recorder_id", t."item_id")::text AS level FROM (`
+    expect(text.slice(0, head.length)).toBe(head)
+    expect(text).toContain(` WHERE t."item_id" = $4::uuid`)
+    const tail =
+      `) t GROUP BY GROUPING SETS` +
+      ` ((t."recorder_id", t."recorder_type", t."item_id"), (t."item_id"), ())` +
+      ` LIMIT $6`
+    expect(text.slice(-tail.length)).toBe(tail)
+    expect(params).toEqual([null, null, "recorder", OTHER, "4", "4"])
   })
 
-  it("one level is the statement of groupBy", () => {
-    const { register, source, where, groupBy, sum } = query
-    const read = prepareRead(registerCatalog, {
-      register,
-      source,
-      where,
-      groupBy,
-      sum,
-    })
-    if ("error" in read) throw new Error(read.error.code)
-    // Порядок імен рівня не важить: рівень — підмножина, а не перелік.
-    expect(
-      planOf({ levels: [["item", "recorder"]], max: 1000 }).plan.statement
-    ).toEqual(read.plan.statement)
+  it("the order of names in a level does not matter: it is a subset, not a list", () => {
+    expect(planOf({ levels: [["item", "recorder"]] }).plan.statement).toEqual(
+      planOf({ levels: [["recorder", "item"]] }).plan.statement
+    )
   })
 
   it.each([
@@ -907,14 +935,14 @@ describe("groups of a register with levels", () => {
     }
     const { text, params } = planOf({ narrow, where }).plan.statement
     expect(text).toContain(
-      ` WHERE (t."item_id" = $1::uuid OR t."item_id" IS NULL) AND t."org_id" = ANY ($2::uuid[]) GROUP BY`
+      ` WHERE (t."item_id" = $4::uuid OR t."item_id" IS NULL) AND t."org_id" = ANY ($5::uuid[])) t GROUP BY`
     )
-    expect(params).toEqual([OTHER, value, "4"])
+    expect(params.slice(3, 5)).toEqual([OTHER, value])
     const alone = planOf({ narrow, where: undefined }).plan.statement
     expect(alone.text).toContain(
-      ` WHERE t."org_id" = ANY ($1::uuid[]) GROUP BY`
+      ` WHERE t."org_id" = ANY ($4::uuid[])) t GROUP BY`
     )
-    expect(alone.params).toEqual([value, "4"])
+    expect(alone.params[3]).toBe(value)
   })
 
   it("the key of a row holds the attributes of its level: a null there is a value", async () => {
@@ -984,14 +1012,17 @@ describe("groups of a register with levels", () => {
     expect(() => planOf({ levels })).toThrow(message)
   })
 
-  it("refuses like groupBy, naming the register", () => {
-    expect(
-      prepareRegisterLevels(registerCatalog, {
-        ...query,
-        source: { virtualTable: "balance" },
-        groupBy: by("item", "lineNumber"),
-      })
-    ).toEqual(invalid("groupBy.1.attribute"))
+  it("refuses a filter like a read, naming the register; an unknown group is a defect of the caller", () => {
+    const refused = prepareRegisterLevels(leveled, {
+      ...query,
+      where: { attribute: "unknown", op: "eq", value: OTHER },
+    })
+    expect(refused).toMatchObject({
+      error: { code: "command.invalid", object: STOCK },
+    })
+    expect(() =>
+      planOf({ groupBy: by("unknown"), levels: [["unknown"]] })
+    ).toThrow("unknown attribute")
   })
 
   it.each([
@@ -1001,8 +1032,8 @@ describe("groups of a register with levels", () => {
   ])("a request cannot name %s", (_, extra) => {
     const { register, source, groupBy } = query
     const request = { register, source, groupBy }
-    expect(prepareRead(registerCatalog, request)).toHaveProperty("plan")
-    expect(prepareRead(registerCatalog, { ...request, ...extra })).toEqual({
+    expect(prepareRead(leveled, request)).toHaveProperty("plan")
+    expect(prepareRead(leveled, { ...request, ...extra })).toEqual({
       error: { code: "command.invalid" },
     })
   })

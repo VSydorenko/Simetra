@@ -11,7 +11,7 @@ import {
   type SubscriptionSpec,
 } from "simetra/model"
 import type { Node } from "libpg-query"
-import { derivedFunctions } from "../contracts"
+import { derivedFunctions, type DerivedFunction } from "../contracts"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { movementWrapperName } from "../movement-functions"
 import { invitationKinds } from "../rights/invitations"
@@ -160,7 +160,7 @@ export function checkLinks(
     // У голові такий виклик — уже `call` судді голів: одна діагностика.
     ...checkGeneratedCalls(
       units.filter((u) => !heads.has(u.identity)),
-      writingGenerated(objects, references, project, physical),
+      closedGenerated(objects, references, project, physical),
       parse,
       plpgsql
     ),
@@ -308,30 +308,27 @@ function subscriptionTargetDiagnostics(
 }
 
 /**
- * `схема.ім'я` згенерованих функцій схем застосунку, що не лише читають
+ * Згенеровані функції схем застосунку, яких SQL застосунку не кличе
  * (`docs/architecture/application-sql.md` «Виклики функцій платформи»):
  * оболонка проведення, перерахунок підсумків, обгортки рухів, функції носіїв і
- * ефектів. Функція членства лише читає; недійсне членство не генерується, а
- * його помилку вже названо.
+ * ефектів пишуть, а двійник віртуальної таблиці читає доданки замість чисел.
+ * Функція членства лише читає; недійсне членство не генерується, а його помилку
+ * вже названо.
  */
-function writingGenerated(
+function closedGenerated(
   objects: readonly ParsedObject[],
   references: readonly ResolvedReference[],
   project: Project,
   physical: PhysicalSnapshot
-): ReadonlySet<string> {
-  return new Set(
-    derivedFunctions(
-      objects,
-      references,
-      physical,
-      movementWrapperName,
-      project.scopeKinds,
-      project.naming.attributeCase
-    )
-      .filter((fn) => fn.reads !== true && fn.membership !== true)
-      .map((fn) => `${fn.schema}.${fn.name}`)
-  )
+): DerivedFunction[] {
+  return derivedFunctions(
+    objects,
+    references,
+    physical,
+    movementWrapperName,
+    project.scopeKinds,
+    project.naming.attributeCase
+  ).filter((fn) => fn.reads !== true && fn.membership !== true)
 }
 
 /**

@@ -380,6 +380,7 @@ export const REGISTER_TABLE_COMPATIBILITY_RULES = {
 export const VIRTUAL_TABLE_COMPATIBILITY_RULES = {
   kind: "equal",
   function: "equal",
+  rows: "equal",
   parameters: "equal",
   columns: "registerColumns",
   key: "equal",

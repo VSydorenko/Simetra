@@ -34,6 +34,7 @@ vi.mock("simetra/model", async (original) => {
 // повної фікстури: каталог регістрів буває лише з функціями прав.
 
 const REPORT_FILE = "reports/StockFlow/StockFlow.meta.json"
+const SALE_FILE = "documents/Sale/Sale.meta.json"
 const STOCK_FILE = "accumulation-registers/Stock/Stock.meta.json"
 
 type Json = Record<string, unknown>
@@ -47,12 +48,17 @@ interface Stock extends Json {
   dimensions: Json[]
   resources: Json[]
 }
+interface Sale extends Json {
+  posting: { movements: (Json & { fields: Json })[] }
+}
 interface Change {
   report?: (report: Loose) => void
   stock?: (stock: Stock) => void
+  /** Документ, що пише рухи в регістр. */
+  sale?: (sale: Sale) => void
 }
 
-function files({ report, stock }: Change = {}): Map<string, string> {
+function files({ report, stock, sale }: Change = {}): Map<string, string> {
   const found = kitchenSink()
   const edit = <T>(file: string, change: ((data: T) => void) | undefined) => {
     if (change === undefined) return
@@ -62,6 +68,7 @@ function files({ report, stock }: Change = {}): Map<string, string> {
   }
   edit(REPORT_FILE, report)
   edit(STOCK_FILE, stock)
+  edit(SALE_FILE, sale)
   return found
 }
 
@@ -114,6 +121,14 @@ describe("reports section of the runtime catalog", () => {
         virtualTable: "balanceAndTurnovers",
         scopeColumn: "org_id",
         publicRead: true,
+        resources: [
+          {
+            resource: stock().fields.find((f) => f.name === "qty")!.id,
+            balance: "qty",
+            receipt: "qty_receipt",
+            expense: "qty_expense",
+          },
+        ],
       },
     ])
   })
@@ -137,27 +152,77 @@ describe("reports section of the runtime catalog", () => {
     ])
   })
 
-  it("names the columns that cut an aggregate in time", async () => {
-    const balance = {
-      opening: "qty_opening",
-      receipt: "qty_receipt",
-      expense: "qty_expense",
-    }
-    expect(report.measures[0]).toMatchObject({ time: balance })
-    expect(report.measures[1]).toMatchObject({ time: balance })
-    const byPeriod = stock().virtualTables.find(
-      (t) => t.kind === "turnoversByPeriod"
-    )!
-    expect(byPeriod.columns.map((c) => c.column)).toEqual(
-      expect.arrayContaining([balance.receipt, balance.expense])
+  it("names the columns of every resource of the register, also one without a measure", async () => {
+    const cost = uuid(700_500)
+    const { server: wide } = await catalogs(
+      files({
+        stock: (s) => {
+          s.resources.unshift({
+            id: cost,
+            name: "cost",
+            physicalName: "cost",
+            type: "Integer",
+          })
+        },
+        sale: (d) => {
+          d.posting.movements[0]!.fields.cost = "1"
+        },
+      })
     )
-    const turnover = await reportOf({
-      report: (r) => {
-        r.measures[0]!.value = "expense"
+    const [source] = wide.reports![0]!.sources
+    expect(source!.resources).toEqual([
+      {
+        resource: cost,
+        balance: "cost",
+        receipt: "cost_receipt",
+        expense: "cost_expense",
       },
-    })
-    expect(turnover.measures[0]).toMatchObject({
-      time: { turnover: "qty_expense" },
+      report.sources[0]!.resources[0],
+    ])
+    const register = wide.registers!.find((r) => r.id === source!.register)!
+    const columnsIn = (kind: string) =>
+      register.virtualTables
+        .find((t) => t.kind === kind)!
+        .columns.map((c) => c.column)
+    for (const resource of source!.resources) {
+      if ("turnover" in resource) throw new Error("a balance is expected")
+      expect(columnsIn("balance")).toContain(resource.balance)
+      expect(columnsIn("turnoversByPeriod")).toEqual(
+        expect.arrayContaining([resource.receipt, resource.expense])
+      )
+    }
+  })
+
+  it("a resource of a register of turnovers has one column", async () => {
+    const { server: turnover } = await catalogs(
+      files({
+        report: (r) => {
+          r.measures = [{ ...r.measures[0]!, value: "turnover" }]
+          r.variants = [
+            {
+              ...r.variants[0]!,
+              measures: [r.measures[0]!.name],
+              order: undefined,
+              format: undefined,
+            },
+          ]
+        },
+        stock: (s) => {
+          s.registerType = "Turnover"
+        },
+        sale: (d) => {
+          delete d.posting.movements[0]!.movementType
+        },
+      })
+    )
+    expect(turnover.reports![0]!.sources[0]).toMatchObject({
+      virtualTable: "turnovers",
+      resources: [
+        {
+          resource: report.sources[0]!.resources[0]!.resource,
+          turnover: "qty",
+        },
+      ],
     })
   })
 
@@ -297,7 +362,7 @@ describe("reports section of the runtime catalog", () => {
       "virtualTable",
       "publicRead",
       "description",
-      "time",
+      "resources",
     ]) {
       expect(text).not.toContain(`"${key}"`)
     }
