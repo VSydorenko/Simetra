@@ -22,6 +22,7 @@ import {
   keyValueOf,
   recordKeyOfValues,
   type RegisterKeyValue,
+  type RegisterRecord,
   type RegisterRecordPlace,
 } from "./open-record"
 import { RecordWindow, type RecordWindowProps } from "./record-window"
@@ -88,8 +89,10 @@ export function useRecordRow(input: {
   view: UseResultResult
   /** The host: the table and «Add» stand in it. */
   root: RefObject<HTMLElement | null>
+  /** The record open in the window. */
+  opened: RegisterRecord | undefined
 }) {
-  const { register, view, root } = input
+  const { register, view, root, opened } = input
   const { message } = useTexts()
   const [written, setWritten] = useState<Values>()
   /** The record the window was about last. */
@@ -118,7 +121,10 @@ export function useRecordRow(input: {
     root.current?.querySelector<HTMLElement>('[data-action="add"]') ?? null
   const placeOfFocus = (): HTMLElement | null => {
     const own = last.current && elementOf(last.current)
-    if (own != null) return own
+    if (own != null) {
+      bringIntoView(own)
+      return own
+    }
     waits.current = last.current !== undefined
     return (
       addButton() ??
@@ -135,16 +141,26 @@ export function useRecordRow(input: {
     )
       return
     waits.current = false
-    if (last.current !== undefined)
-      elementOf(last.current)?.focus({ preventScroll: true })
+    const own = last.current && elementOf(last.current)
+    if (own == null) return
+    own.focus({ preventScroll: true })
+    bringIntoView(own)
   }
   useEffect(settleFocus)
+  // З відкритого, а не з натиснутого: людина могла лишитись у своїй формі, а
+  // інший запис — стати на місце щойно записаного.
+  const openedText = opened && JSON.stringify(opened)
+  useLayoutEffect(() => {
+    if (openedText === undefined) return
+    const now = JSON.parse(openedText) as RegisterRecord
+    last.current = "key" in now ? now.key : undefined
+    waits.current = false
+    setWritten(undefined)
+  }, [openedText])
   return {
-    /** The window opens over this record; `undefined` — over a new one. */
-    opened(key: Values | undefined) {
-      last.current = key
-      waits.current = false
-      setWritten(undefined)
+    /** The record of the window is deleted: its row is no place any more. */
+    deleted() {
+      last.current = undefined
     },
     written(key: Values) {
       last.current = key
@@ -177,10 +193,17 @@ export function useRecordRow(input: {
 /** What the window of a record tells the rows under it. */
 export interface RecordRows extends Pick<
   RecordWindowProps,
-  "onOpen" | "onWritten" | "onDeleted"
+  "onWritten" | "onDeleted"
 > {
   finalFocus(this: void): HTMLElement | null
 }
+
+/**
+ * Вікно дає фокус без прокрутки, а список тримає на місці той рядок, що був
+ * першим: новий над ним лишився б поза екраном.
+ */
+const bringIntoView = (row: HTMLElement) =>
+  requestAnimationFrame(() => row.scrollIntoView({ block: "nearest" }))
 
 /** What the screen of a register draws of its records. */
 export interface RegisterRecords {
@@ -222,14 +245,10 @@ export function useRegisterRecords(input: {
   const { name, register, place, view, address, date, today, root } = input
   const { apart } = input
   const timezone = useTimeZone()
-  const row = useRecordRow({ register, view, root })
+  const row = useRecordRow({ register, view, root, opened: place?.opened })
   const rows: RecordRows = {
-    onOpen(record) {
-      row.opened("key" in record ? record.key : undefined)
-      place?.onOpen(record)
-    },
     onWritten: row.written,
-    onDeleted: () => row.opened(undefined),
+    onDeleted: row.deleted,
     finalFocus: row.placeOfFocus,
   }
   // Вікно над карткою переживає рядки під ним, тож питає завжди чинні.
@@ -241,8 +260,7 @@ export function useRegisterRecords(input: {
     }
   })
   if (place === undefined || register.records === undefined) return NO_RECORDS
-  const { opened, onClose } = place
-  const open = rows.onOpen
+  const { opened, onOpen, onClose } = place
   const onAdd = () => {
     const period = standardColumn(register, "period")?.name
     // «Сьогодні» — поточна мить: її поставить саме вікно.
@@ -250,7 +268,7 @@ export function useRegisterRecords(input: {
       date === undefined || date === today
         ? undefined
         : zonedDayStart(date, timezone)
-    open({
+    onOpen({
       initial: {
         ...filteredDimensions(register, address),
         ...(period === undefined || start === undefined
@@ -273,13 +291,13 @@ export function useRegisterRecords(input: {
       opened === undefined || apart !== undefined
         ? null
         : createElement(RecordWindow, {
-            ...{ register: name, record: opened, onClose },
+            ...{ register: name, record: opened, onOpen, onClose },
             ...rows,
           }),
     table: {
       onOpenRecord: ({ values }) => {
         const key = recordKeyOfValues(register, values)
-        return key && (() => open({ key }))
+        return key && (() => onOpen({ key }))
       },
       isOpened: ({ values }) =>
         openedKey !== undefined && isRecordOf(register, openedKey, values),

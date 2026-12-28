@@ -4,7 +4,8 @@ import {
   type RegisterWriteOperation,
 } from "simetra/data"
 import {
-  keyColumnAttribute,
+  isAboutAnother,
+  recordKeyColumns,
   sameFieldValue,
   standardElementId,
   type CatalogEntryRegister,
@@ -121,8 +122,16 @@ interface RecordChoice {
    * record as it is shown now.
    */
   readonly keepMine: (() => boolean) | undefined
-  /** «Take theirs»: drops the entered values and goes on with the re-read record. */
-  readonly takeTheirs: () => boolean
+  /**
+   * «Take theirs»: drops the entered values and goes on with the re-read
+   * record. None for a deletion: it has not asked about the entered values.
+   */
+  readonly takeTheirs: (() => boolean) | undefined
+  /**
+   * «Do not delete», only for a deletion: goes on with the re-read record, and
+   * the entered values stay over it.
+   */
+  readonly keepRecord: (() => boolean) | undefined
 }
 
 /**
@@ -181,6 +190,7 @@ export type RecordFormState = RecordFormFacts &
         readonly state: "gone"
         readonly keepMine: (() => boolean) | undefined
         readonly takeTheirs: (() => boolean) | undefined
+        readonly keepRecord?: undefined
       }
     | {
         readonly state: "refused"
@@ -304,14 +314,13 @@ const isKnown = (values: Values, names: readonly string[]): boolean =>
  * nothing of the record: `undefined`, never a guess.
  */
 function conflictIn(
-  { kind, name }: CatalogEntryRegister,
+  register: CatalogEntryRegister,
   error: CardWriteError
 ): number | undefined {
   if (!("object" in error) || error.object === undefined) return undefined
-  const { object } = error
-  return object.kind === kind && object.name === name
-    ? error.operationIndex
-    : undefined
+  return isAboutAnother(error.object, register)
+    ? undefined
+    : error.operationIndex
 }
 
 /** A form of one record of an independent information register. */
@@ -319,13 +328,7 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
   const { register, target, write, periodStart } = ports
   const table = register.records ?? { columns: [], key: [] }
   const columns = new Map(table.columns.map((column) => [column.name, column]))
-  const keyNames = [
-    ...new Set(
-      table.key.flatMap(
-        (column) => keyColumnAttribute(table.columns, column)?.name ?? []
-      )
-    ),
-  ]
+  const keyNames = recordKeyColumns(table).map(({ name }) => name)
   const fieldNames = [...columns.keys()].filter((n) => !keyNames.includes(n))
   const periodId = standardElementId(register.id, { logicalName: "period" })
   const periodName = table.columns.find(
@@ -700,9 +703,7 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
     touched = true
   }
 
-  function choiceOf(
-    judged: Extract<Phase, { at: "judging" }>
-  ): Pick<RecordChoice, "keepMine"> & { takeTheirs: () => boolean } {
+  function choiceOf(judged: Extract<Phase, { at: "judging" }>): RecordChoice {
     const { attempt, verdict } = judged
     const removes = attempt.action === "remove" && verdict?.is === "foreign"
     const edit = verdict && editOfMine(attempt, verdict)
@@ -714,6 +715,19 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
       rights.write &&
       isWhole &&
       (drop !== undefined || next?.is === "attempt" || next?.is === "nothing")
+    /** Далі — з перечитаним записом; `settle` вирішує, що стає з набраним. */
+    const goOn = (settle: () => void): boolean => {
+      if (phase !== judged) return false
+      settle()
+      initial = NOTHING
+      if (verdict?.is === "foreign") {
+        origin = verdict.key
+        seen = verdict.server
+      } else seen = null
+      open(OPEN)
+      commit()
+      return true
+    }
     return {
       keepMine: offers
         ? () => {
@@ -731,18 +745,11 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
             return true
           }
         : undefined,
-      takeTheirs() {
-        if (phase !== judged) return false
-        clearInput()
-        initial = NOTHING
-        if (verdict?.is === "foreign") {
-          origin = verdict.key
-          seen = verdict.server
-        } else seen = null
-        open(OPEN)
-        commit()
-        return true
-      },
+      takeTheirs: removes ? undefined : () => goOn(clearInput),
+      keepRecord: removes
+        ? // Без набраного форма знову йде за показом.
+          () => goOn(() => (touched = input.size > 0))
+        : undefined,
     }
   }
 
@@ -837,7 +844,8 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
         const { attempt, verdict } = phase
         const { action } = attempt
         if (verdict !== undefined && choice !== undefined) {
-          if (verdict.is === "gone") return { state: "gone", ...choice }
+          if (verdict.is === "gone")
+            return { state: "gone", ...choice, keepRecord: undefined }
           const { server } = verdict
           const { base, sent, from, to } = attempt
           // Послане могло збігтися з чужим; тоді зміну видно лише проти баченого.

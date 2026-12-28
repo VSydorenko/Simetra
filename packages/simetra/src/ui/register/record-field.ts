@@ -1,5 +1,6 @@
 import { createElement, useId, type ReactElement } from "react"
 import {
+  isPlainObject,
   periodStart,
   zonedDayStart,
   ZonedTimeError,
@@ -61,6 +62,8 @@ export function RecordField(props: {
   /** `view` — the value is only shown; `closed` — no input is taken now. */
   mode: "edit" | "closed" | "view"
   unknown: boolean
+  /** The words of a reference to one of several objects. */
+  nameOf(this: void, column: FieldColumn, values: Values): string
   error: CardWriteError | undefined
   /** The re-read record, when this field of it is not what the user entered. */
   server: Values | undefined
@@ -91,10 +94,16 @@ export function RecordField(props: {
           { "data-field": name },
           momentPeriodText(from[name], step, { ...options, timezone })
         )
-      : createElement(RefView, {
-          ...{ attribute, unknown, value: from[name] },
-          rowScope: props.rowScope,
-        })
+      : attribute.pair !== undefined && isPlainObject(from[name])
+        ? createElement(
+            "span",
+            { "data-field": name },
+            props.nameOf(column, from)
+          )
+        : createElement(RefView, {
+            ...{ attribute, unknown, value: from[name] },
+            rowScope: props.rowScope,
+          })
   const start =
     step === undefined || typeof value !== "string"
       ? undefined

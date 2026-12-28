@@ -2,9 +2,8 @@ import { useState } from "react"
 import { useNavigation } from "../navigation"
 import {
   isPlainObject,
-  keyColumnAttribute,
+  recordKeyColumns,
   sameFieldValue,
-  type CatalogEntryAttribute,
   type CatalogEntryRegister,
 } from "simetra/model"
 
@@ -30,15 +29,8 @@ export type RegisterRecord =
 
 type Values = Readonly<Record<string, unknown>>
 
-/** The attributes that name one record of the register. */
-export function recordKeyColumns(
-  register: CatalogEntryRegister
-): readonly CatalogEntryAttribute[] {
-  const { columns, key } = register.records ?? { columns: [], key: [] }
-  return columns.filter((column) =>
-    key.some((one) => keyColumnAttribute(columns, one) === column)
-  )
-}
+const keyOf = (register: CatalogEntryRegister) =>
+  register.records === undefined ? [] : recordKeyColumns(register.records)
 
 /** The value as a key carries it; `undefined` — it is not known. */
 export function keyValueOf(value: unknown): RegisterKeyValue | undefined {
@@ -66,7 +58,7 @@ export function recordKeyOfValues(
   values: Values
 ): Readonly<Record<string, RegisterKeyValue>> | undefined {
   const key: Record<string, RegisterKeyValue> = {}
-  for (const { name, service } of recordKeyColumns(register)) {
+  for (const { name, service } of keyOf(register)) {
     const value = keyValueOf(values[name])
     if (value !== undefined) key[name] = value
     // Носія скоупу рядок може не мати: його знає й сам екран.
@@ -84,7 +76,7 @@ export const isRecordOf = (
   key: Values,
   values: Values
 ): boolean =>
-  recordKeyColumns(register).every(
+  keyOf(register).every(
     (column) =>
       key[column.name] === undefined ||
       (values[column.name] === undefined
@@ -97,11 +89,15 @@ export interface RegisterRecordPlace {
   /** The record open in its form; `undefined` — none. */
   readonly opened: RegisterRecord | undefined
   /**
-   * Opens the record, in the place of the one already open: its form is asked
-   * first, as for any exit, and an answer of the user may keep it.
+   * Opens the record, in the place of the one already open. When a record is
+   * already open, ask the exit guards first, e.g. with `leave` of
+   * `useNavigation`: the user may keep it.
    */
   onOpen(this: void, record: RegisterRecord): void
-  /** Closes the form at once: ask about unsaved values before. */
+  /**
+   * The form has already asked about unsaved values: close without asking the
+   * exit guards again.
+   */
   onClose(this: void): void
 }
 

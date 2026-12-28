@@ -99,28 +99,31 @@ export function pricesOf(
     periodicity?: CatalogEntryRegister["periodicity"]
     scoped?: boolean
     price?: Partial<CatalogEntryAttribute>
+    goods?: Partial<CatalogEntryAttribute>
   } = {}
 ): CatalogEntryRegister {
   const { periodicity = "Day", scoped = false } = options
   const price = { ...PRICE, ...options.price }
+  const goods = { ...GOODS, ...options.goods }
   const columns = [
     ...(scoped ? [CARRIER] : []),
     ...(periodicity === "NonPeriodic" ? [] : [PERIOD]),
-    ...[GOODS, price, NOTE],
+    ...[goods, price, NOTE],
   ]
   return catalogEntryRecords({
     ...{ id: ID, name: "Prices", kindLabel: "prices", periodicity },
     title: { en: "Prices", uk: "Ціни" },
     scopeKind: scoped ? SCOPE_KIND_ID : undefined,
     fields: [
-      { ...GOODS, role: "dimension" },
+      { ...goods, role: "dimension" },
       { ...price, role: "resource" },
       { ...NOTE, role: "attribute" },
     ],
     records: {
       columns,
-      key: columns
-        .filter((one) => one !== price && one !== NOTE)
+      // Порядок каталогу: носій, виміри, період.
+      key: [CARRIER, goods, PERIOD]
+        .filter((one) => columns.includes(one))
         .map((one) => one.column),
     },
     virtualTables:

@@ -336,7 +336,7 @@ function RelatedRecord(
       createElement(RecordWindow, {
         ...{ register: name, record, view: "window" },
         pinned: { [pinned.attribute]: pinned.value },
-        onOpen: (next) => (rows.current?.onOpen ?? place.onOpen)(next),
+        onOpen: place.onOpen,
         onWritten: (key) => rows.current?.onWritten(key),
         onDeleted: (key) => rows.current?.onDeleted(key),
         onClose: place.onClose,

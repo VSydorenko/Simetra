@@ -11,6 +11,8 @@ type Values = Readonly<Record<string, unknown>>
 
 /** The words that tell one record of a register from the others. */
 export interface RecordName {
+  /** One value: the title of what it refers to, else its text. */
+  value(this: void, column: FieldColumn, values: Values): string
   /** The dimensions, then the period: «Nail 80 mm, 27.12.2026». */
   key(this: void, values: Values): string
   /** {@link RecordName.key} and the resources: «…, 41.50». */
@@ -108,6 +110,7 @@ export function useRecordName(
   const list = (among: readonly FieldColumn[], values: Values) =>
     among.map((column) => textOf(column, values))
   return {
+    value: textOf,
     key: (values) => list([...dimensions, ...period], values).join(", "),
     whole: (values) =>
       [
