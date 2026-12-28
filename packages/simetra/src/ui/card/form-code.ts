@@ -4,12 +4,14 @@ import {
   loadObjectForm,
   objectFormChange,
   type FormController,
+  type FormFill,
   type ObjectForm,
 } from "simetra/ui/model"
 import { useObjectFormLoader } from "../catalog"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Notice } from "../primitives/notice"
+import { RefusalText } from "../refusal"
 
 /** The ports of the form code for a controller; none for an object without it. */
 export function useFormCodePorts(object: string): {
@@ -124,6 +126,39 @@ export function FormCodeNotice(props: {
                     ),
             },
             `${message(what)} ${message("form.valuesMayBeOld")}`
+          )
+        )
+  )
+}
+
+/**
+ * Says that the server did not fill the values in. While it does, the status of
+ * the card says so. The region stands always, as in {@link FormCodeNotice}.
+ */
+export function FormFillNotice(props: { fill: FormFill }): ReactElement {
+  const { error, opening, retry } = props.fill
+  const { message } = useTexts()
+  return createElement(
+    "div",
+    { "aria-live": "polite" },
+    error === undefined
+      ? null
+      : createElement(
+          "div",
+          { className: "simetra-card__form-code", "data-form-fill": "failed" },
+          createElement(
+            Notice,
+            {
+              tone: "warning",
+              code: error.code,
+              actions: createElement(
+                Button,
+                { onClick: () => void retry?.() },
+                message("action.retry")
+              ),
+            },
+            `${message(opening ? "form.openingFailed" : "form.fillFailed")} `,
+            createElement(RefusalText, { error })
           )
         )
   )

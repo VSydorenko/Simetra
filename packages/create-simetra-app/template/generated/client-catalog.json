@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "d27e50b36e6dafffdbcded8e477fad0942f43b81b63f02ea341999690e315b25",
+  "snapshotHash": "31720ee88bf2a2213428015ecda91938d5db34b46d431add02bc57b5df755ebe",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -3130,6 +3130,22 @@
           "notNull": true,
           "insert": false,
           "update": false
+        },
+        {
+          "id": "f402b909-d394-4911-a449-a84539593859",
+          "name": "price",
+          "title": {
+            "uk": "Ціна",
+            "en": "Price"
+          },
+          "column": "price",
+          "type": "Numeric",
+          "required": false,
+          "nonNegative": true,
+          "precision": 15,
+          "scale": 2,
+          "insert": true,
+          "update": true
         }
       ],
       "tabularSections": []
@@ -4738,6 +4754,11 @@
             },
             {
               "type": "field",
+              "attribute": "f402b909-d394-4911-a449-a84539593859",
+              "movable": true
+            },
+            {
+              "type": "field",
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
               "movable": true
             },
@@ -4806,7 +4827,8 @@
             "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",
             "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
             "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
-            "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder"
+            "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder",
+            "f402b909-d394-4911-a449-a84539593859"
           ],
           "relatedLists": []
         }

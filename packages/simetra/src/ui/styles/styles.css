@@ -2781,6 +2781,11 @@
     text-align: end;
   }
 
+  /* Поле шапки без рамки: число біля правого краю відірвалось би від підпису */
+  .simetra-card__field .simetra-card__value--view[data-numeric] {
+    text-align: start;
+  }
+
   .simetra-card__value--view.simetra-card__value--long {
     align-items: start;
     padding-block: calc(var(--spacing) * 2);

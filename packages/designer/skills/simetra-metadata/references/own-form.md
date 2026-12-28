@@ -142,6 +142,27 @@ without an `error` is refused as `command.invalid` at the cell.
 | `error` | the refusal of the server, above the section; `refusalPlaces(error, entry)` gives its line and attribute |
 | `server` | in `conflict`: the server lines beside the entered ones |
 
+### Values the server fills in
+
+An object that declares the `filling` event needs the port `fill` beside
+`writer`, or `createFormController` throws `ui.form-fill-missing`: without it a
+record would be saved with the values missing. The form asks by itself, when a
+new record opens and when a person completes an edit of a `whenChanged`
+attribute. So call `form.commit()` on blur and on Enter also when the object has
+no form code.
+
+| `state.fill` | What to do |
+| --- | --- |
+| `opening` | the new record is not filled yet: show the fields without inputs (`change` answers `"filling"`) and no save |
+| `status: "asking"` | with `opening` or `waits` say that the values are on the way (`state.filling`) |
+| `waits` | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again |
+| `status: "failed"` | say `error` and offer `retry`; after `opening` it is the only way on, otherwise the next save writes at once |
+
+An answer never overwrites what the person changed after the request: the form
+drops it and asks again. A value that has arrived stays in the form as if it was
+entered, also when the right to read its source is withdrawn later; the server
+judges the save.
+
 The refusal of a section or of a field is the same object as `state.error`: show
 `state.error` on its own only when neither a section nor `state.fieldErrors` has it.
 

@@ -17,7 +17,11 @@ Contents:
 
 ## When to use it
 
-- The person must see the dependent value before saving → form code.
+- The person must see the dependent value before saving, and the form has all it
+  is counted from → form code.
+- The value comes from the database (the price of a product) → the `filling`
+  event of the object module. It returns the price together with the amount:
+  form code does not run after its answer.
 - The value only has to be right in the database → `beforeWrite` alone
   (object modules, `SKILL.md`).
 - A column total under the lines of the card → `total: true` on the column, no
