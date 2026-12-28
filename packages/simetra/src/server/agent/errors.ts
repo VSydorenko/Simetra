@@ -197,8 +197,15 @@ const EXACT_HINTS: readonly {
     hint: "The report cannot give a balance for this filter by `recorder` (report-recorder-balance). A balance is taken at the moment of one document: in filters use `eq` of one document, not under `or` or `not`, or remove the opening and closing measures and those computed from them.",
   },
   {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportBlocksBalance,
+    },
+    hint: "The report cannot give a balance by periods of rows across several blocks of columns (report-blocks-balance): a row of a period is there where something moved, and each block has its own movements. Keep one block in `cols` of the part named in path, or remove the opening and closing measures and those computed from them, or move the group by `period` to `cols`.",
+  },
+  {
     where: { code: "command.invalid", reason: LIMIT_REASONS.reportUnsupported },
-    hint: "The report does not form the member named in path yet (report-unsupported). A report now takes one part with one block in `rows` and one in `cols`, and only the fields that describe lists: remove the member and send the call again; ask for another breakdown in a separate call.",
+    hint: "The report does not form the member named in path yet (report-unsupported). A report now takes one part, and only the fields that describe lists: remove the member and send the call again; ask for another breakdown in a separate call.",
   },
   {
     where: {

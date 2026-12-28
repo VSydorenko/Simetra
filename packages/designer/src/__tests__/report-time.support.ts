@@ -676,7 +676,12 @@ const isBefore = (a: string, b: string) => comparePlaces(a, b) < 0
 export interface ExpectedSheet {
   rows: string[][]
   cols: string[][]
-  cell(row: string[], col: string[]): Record<MeasureName, string>
+  /** `isKnown` — рядок і колонку показано, і одна з них — підсумок. */
+  cell(
+    row: string[],
+    col: string[],
+    isKnown?: boolean
+  ): Record<MeasureName, string>
 }
 
 /**
@@ -838,7 +843,7 @@ export function expectedSheet(
   return {
     rows: treeOf(rowGroups, rows),
     cols: treeOf(colGroups, cols),
-    cell(row, col) {
+    cell(row, col, isKnown = false) {
       const fixed = [...fixedOf(rowGroups, row), ...fixedOf(colGroups, col)]
       const under = [
         ...rowGroups.slice(row.length),
@@ -855,6 +860,7 @@ export function expectedSheet(
       const own = peers.filter(matches(fixed))
       const isEmpty = row.length + col.length === 0
       const isThere =
+        isKnown ||
         isEmpty ||
         moved.some(matches(fixed)) ||
         (span !== null &&
@@ -887,5 +893,58 @@ export function expectedSheet(
       }
       return cells
     },
+  }
+}
+
+/**
+ * Частина з кількох блоків: рядки й колонки блоку — усі, які дав хоч один його
+ * перетин. Порядку еталон не каже: ключі стоять за текстом.
+ */
+export function expectedBlocks(
+  movements: readonly Movement[],
+  rowBlocks: readonly (readonly Group[])[],
+  colBlocks: readonly (readonly Group[])[],
+  dates: Dates,
+  balance: boolean
+): { cols: string[]; rows: Map<string, Record<MeasureName, string>[]> } {
+  const sheets = rowBlocks.map((rows) =>
+    colBlocks.map((cols) =>
+      expectedSheet(movements, rows, cols, dates, balance)
+    )
+  )
+  const union = (block: number, of: string[][][]) =>
+    [...new Set(of.flat().map((key) => JSON.stringify([block, key])))].sort()
+  const cols = colBlocks.flatMap((_, c) =>
+    union(
+      c,
+      sheets.map((across) => across[c]!.cols)
+    )
+  )
+  const keyIn = (text: string) => JSON.parse(text) as [number, string[]]
+  return {
+    cols,
+    rows: new Map(
+      rowBlocks
+        .flatMap((_, r) =>
+          union(
+            r,
+            sheets[r]!.map(({ rows }) => rows)
+          )
+        )
+        .map((text) => {
+          const [r, row] = keyIn(text)
+          return [
+            text,
+            cols.map((head) => {
+              const [c, col] = keyIn(head)
+              return sheets[r]![c]!.cell(
+                row,
+                col,
+                row.length === 0 || col.length === 0
+              )
+            }),
+          ]
+        })
+    ),
   }
 }

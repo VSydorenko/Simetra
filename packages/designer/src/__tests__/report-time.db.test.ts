@@ -21,6 +21,7 @@ import {
   REPORT_ID,
   USER_ROLE_ID,
   dayOf,
+  expectedBlocks,
   expectedRows,
   expectedSheet,
   generator,
@@ -914,6 +915,211 @@ describe("a table: rows across columns", () => {
     expect(new Set(plain(split)[1]!.slice(2))).toEqual(
       new Set(["5.00", "-5.00"])
     )
+  })
+})
+
+describe("several blocks of rows and of columns", () => {
+  type Blocks = [rows: string[][], cols: string[][]]
+  const partsOf = ([rows, cols]: Blocks) => [
+    { rows: rows.map(blockOf), cols: cols.map(blockOf) },
+  ]
+  /** Клітинки за ключами, без порядку: його в сусідніх блоків судить unit. */
+  const byKeys = (result: ReportResult) => {
+    const [part] = result.parts
+    const heads = part!.columns
+      .map(({ block, path }, i) => ({
+        key: JSON.stringify([block, valuesOf(path)]),
+        at: i,
+      }))
+      .filter(({ at }) => at % MEASURES.length === 0)
+      .sort((a, b) => (a.key < b.key ? -1 : 1))
+    return {
+      cols: heads.map(({ key }) => key),
+      rows: new Map(
+        part!.rows.map((row) => {
+          const cells = cellsOf(row)
+          return [
+            JSON.stringify([row.block, keyOf(row)]),
+            heads.map(({ at }) =>
+              Object.fromEntries(
+                MEASURES.map((name, i) => [name, cells[at + i]!])
+              )
+            ),
+          ]
+        })
+      ),
+    }
+  }
+  const formed = (session: SessionClaims, blocks: Blocks, period: Dates) =>
+    run(session, {
+      ...settingsOf({ period, groups: [] }),
+      parts: partsOf(blocks),
+    })
+  const oracle = (
+    of: readonly Movement[],
+    [rows, cols]: Blocks,
+    period: Dates
+  ) =>
+    expectedBlocks(
+      of,
+      rows.map((groups) => groups.map(groupOf)),
+      cols.map((groups) => groups.map(groupOf)),
+      period,
+      true
+    )
+
+  // Мутація: рядки блоку — лише з першого перетину.
+  it.each<[string, Blocks, Dates]>([
+    ["months beside regions", [[["good"]], [["month"], ["region"]]], MIDDLE],
+    [
+      "two by two, open bounds",
+      [
+        [["good"], ["region"]],
+        [["month"], ["batch"]],
+      ],
+      OPEN,
+    ],
+    [
+      "documents of rows",
+      [
+        [["recorder"], ["good", "recorder"]],
+        [["batch"], ["region"]],
+      ],
+      MIDDLE,
+    ],
+    [
+      "documents of columns",
+      [
+        [["good"], ["region"]],
+        [["month", "recorder"], ["batch"]],
+      ],
+      MIDDLE,
+    ],
+  ])("%s equal the movements", async (_, blocks, period) => {
+    for (const reader of READERS)
+      expect(byKeys(await formed(sessions[reader], blocks, period))).toEqual(
+        oracle(seen(reader), blocks, period)
+      )
+  })
+
+  // Рухи, що звелися до нуля лише в одному з блоків: рядок дає інший. Доказ
+  // двічі: еталоном і розшифровкою кожної клітинки, де залишку «немає».
+  it("movements that come to zero in one block only: a balance that is there is never none", async () => {
+    const { org: own, session, movement } = await tenant()
+    const regions = [await newRegion(own), await newRegion(own)]
+    const goods = [await newGood(), await newGood()]
+    const below = generator(1421)
+    const documents = Array.from({ length: 9 }, () => randomUUID())
+    const movements = documents.flatMap((document, d) =>
+      Array.from({ length: 2 + below(3) }, () =>
+        movement({
+          document,
+          at: new Date(Date.UTC(2025, d % 5, 3 + d, 10)).toISOString(),
+          region: regions[below(2)]!,
+          good: goods[below(2)]!,
+          batch: 1 + below(2),
+          // Лише ±1: сторно гаситься за одними ключами й лишається за іншими.
+          cents: below(2) === 0 ? 100 : -100,
+          units: 0,
+        })
+      )
+    )
+    await seedMovements(env.owner, movements)
+    const inOne = (blocks: Blocks, period: Dates) =>
+      blocks[0].some((rows) => {
+        const [first, second] = blocks[1].map(
+          (cols) =>
+            expectedSheet(
+              movements,
+              rows.map(groupOf),
+              cols.map(groupOf),
+              period,
+              true
+            ).rows.length
+        )
+        return first !== second
+      })
+    const cases: [Blocks, Dates][] = [
+      [[[["recorder"]], [["good"], ["region"]]], OPEN],
+      [[[["recorder"]], [["region"], ["month"]]], OPEN],
+      [
+        [[["good", "recorder"]], [["region"], ["batch"]]],
+        { from: "2025-02-01", to: null },
+      ],
+      [
+        [
+          [["good"], ["region"]],
+          [["month"], ["batch"]],
+        ],
+        { from: "2025-02-01", to: null },
+      ],
+    ]
+    // Стан: є рядок, який показує лише один із двох блоків колонок.
+    expect(
+      cases.slice(0, 3).map(([blocks, period]) => inOne(blocks, period))
+    ).toContain(true)
+    let empty = 0
+    for (const [blocks, period] of cases) {
+      const result = await formed(session, blocks, period)
+      expect(byKeys(result), JSON.stringify(blocks)).toEqual(
+        oracle(movements, blocks, period)
+      )
+      const closing = MEASURES.indexOf("closing")
+      for (const row of rowsOf(result))
+        for (const [i, cell] of cellsOf(row).entries()) {
+          if (i % MEASURES.length !== closing || cell !== "?none") continue
+          empty++
+          const { path } = result.parts[0]!.columns[i]!
+          const total = await drilled(
+            session,
+            result,
+            { key: [...row.key, ...path] },
+            { field: "period", step: "year" }
+          )
+          expect(total[closing]).toBe("0.00")
+        }
+    }
+    expect(empty).toBeGreaterThan(0)
+  })
+
+  // Мутації: останній період — лише з рухів свого блоку; блок без документа
+  // читає місячні підсумки, де погашеного за повним ключем руху вже немає.
+  it("an open end: the months of columns are the same for every block of rows", async () => {
+    const { org: own, session, movement } = await tenant()
+    const region = await newRegion(own)
+    const [a, b] = [await newGood(), await newGood()]
+    const at = (month: string) => `2025-${month}-10T10:00:00.000Z`
+    const of = { region, units: 0 }
+    await seedMovements(env.owner, [
+      movement({ ...of, at: at("01"), good: a, cents: 1000 }),
+      // Березень: нуль у регіоні, але не в товарах.
+      movement({ ...of, at: at("03"), good: a, cents: 500 }),
+      movement({ ...of, at: at("03"), good: b, cents: -500 }),
+      // Квітень: нуль за повним ключем, але не в документах.
+      movement({ ...of, at: at("04"), good: a, cents: 500 }),
+      movement({ ...of, at: at("04"), good: a, cents: -500 }),
+    ])
+    const result = await run(session, {
+      ...settingsOf({
+        period: { from: "2025-01-01", to: null },
+        groups: [],
+        measures: ["closing"],
+      }),
+      parts: partsOf([[["region"], ["good"], ["recorder"]], [["month"]]]),
+    })
+    expect(
+      result.parts[0]!.columns.map(({ path }) => valuesOf(path).join())
+    ).toEqual(["", ...["01", "02", "03", "04"].map((m) => `2025-${m}-01`)])
+    const cells = Object.fromEntries(
+      rowsOf(result)
+        .filter(({ block, level }) => block < 2 && level === 1)
+        .map((row) => [keyOf(row)[0], cellsOf(row)])
+    )
+    expect(cells).toEqual({
+      [region]: ["10.00", "10.00", "10.00", "10.00", "10.00"],
+      [a]: ["15.00", "10.00", "10.00", "15.00", "15.00"],
+      [b]: ["-5.00", "?none", "?none", "-5.00", "-5.00"],
+    })
   })
 })
 

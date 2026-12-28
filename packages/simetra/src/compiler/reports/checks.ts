@@ -22,7 +22,7 @@ import {
   type MetadataRef,
   type ReferenceRole,
   type Report,
-  type ReportRecorderRefusal,
+  type ReportSettingsRefusal,
   type RuntimeRegister,
 } from "simetra/model"
 import { referencesByFile, type FileReferences } from "../canonical"
@@ -182,16 +182,17 @@ function unsupportedDiagnostics(file: string, report: Report): Diagnostic[] {
   )
 }
 
-const RECORDER_CODES: Record<ReportRecorderRefusal, Diagnostic["code"]> = {
+const REFUSAL_CODES: Record<ReportSettingsRefusal, Diagnostic["code"]> = {
   "report-recorder-unavailable": "report.recorder-unavailable",
   "report-recorder-balance": "report.recorder-balance",
+  "report-blocks-balance": "report.blocks-balance",
 }
 
 /**
- * Документ там, де звіт його не дасть: та сама відмова й той самий порядок, що
- * в запиті, — спершу те, чого рушій ще не формує.
+ * Документ чи залишок там, де звіт їх не дасть: та сама відмова й той самий
+ * порядок, що в запиті, — спершу те, чого рушій ще не формує.
  */
-function recorderDiagnostics(
+function refusedDiagnostics(
   file: string,
   report: Report,
   components: ReadonlyMap<string, readonly string[]>,
@@ -214,7 +215,7 @@ function recorderDiagnostics(
       },
     }).map(({ path, refusal }) =>
       diagnostic(
-        RECORDER_CODES[refusal],
+        REFUSAL_CODES[refusal],
         file,
         toPointer(["variants", v, ...path])
       )
@@ -526,7 +527,7 @@ function reportOf(
     !hasRightsFunctions(model.contracts) ||
     reportRecorderAvailable(reportStandardColumns(register).recorder, inCatalog)
   found.push(
-    ...recorderDiagnostics(file, report, components, available),
+    ...refusedDiagnostics(file, report, components, available),
     ...componentScaleDiagnostics(file, report, targets, components, register),
     ...fieldDiagnostics(
       object,

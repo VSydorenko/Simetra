@@ -287,13 +287,14 @@ describe("refusals", () => {
     ).toMatchObject({
       code: "command.invalid",
       error: { path: "settings.parts.1", reason: "report-unsupported" },
-      hint: expect.stringContaining("one in `cols`"),
+      hint: expect.stringContaining("one part"),
     })
   })
 
   it.each([
     [LIMIT_REASONS.reportRecorderUnavailable, "outside the catalog"],
     [LIMIT_REASONS.reportRecorderBalance, "`eq` of one document"],
+    [LIMIT_REASONS.reportBlocksBalance, "one block in `cols`"],
   ])("%s says what to change", async (reason, hint) => {
     const error = { code: "command.invalid", reason } as const
     const { call } = agent(() =>

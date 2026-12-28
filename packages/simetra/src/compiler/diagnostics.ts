@@ -99,6 +99,7 @@ export const COMPILER_RULES = [
   "report.unsupported",
   "report.recorder-unavailable",
   "report.recorder-balance",
+  "report.blocks-balance",
   "report.formula-syntax",
   "report.formula-operation",
   "report.formula-cycle",

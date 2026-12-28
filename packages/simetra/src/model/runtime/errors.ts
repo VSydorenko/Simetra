@@ -81,6 +81,13 @@ export const LIMIT_REASONS = {
    * moment of one document: filter by one, or remove the balance.
    */
   reportRecorderBalance: "report-recorder-balance",
+  /**
+   * An opening or closing balance in a part with several blocks of columns and
+   * a group of rows by `period`. A period stands in the rows where something
+   * moved in its own block, so a balance of the other block would be missing.
+   * Keep one block of columns, or remove the balances.
+   */
+  reportBlocksBalance: "report-blocks-balance",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

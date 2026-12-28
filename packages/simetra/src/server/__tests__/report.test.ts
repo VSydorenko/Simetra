@@ -583,6 +583,19 @@ describe("prepareReport: the period and the document", () => {
     )
   })
 
+  it("refuses a balance by periods of rows across two blocks of columns", () => {
+    const parts = [
+      {
+        rows: [{ groups: [step("month")] }],
+        cols: [...groups(field("item")), ...groups(field("company"))],
+      },
+    ]
+    expect(run(settings({ parts }))).toEqual(
+      refusal("settings.parts.0.cols.1", "report-blocks-balance")
+    )
+    expect(run(settings({ parts }), turnovers())).not.toHaveProperty("error")
+  })
+
   it("refuses the document that the catalog does not have", () => {
     const catalog = structuredClone(compiled)
     catalog.objects = catalog.objects.filter((o) => o.name !== "Sale")
@@ -600,24 +613,9 @@ describe("prepareReport: the period and the document", () => {
 
 describe("prepareReport: what the engine does not form yet", () => {
   const list = () => ({ rows: groups(field("company")) })
-  const block = { groups: [] }
 
   it.each<[string, () => Partial<ReportSettings>, string]>([
     ["a second part", () => ({ parts: [list(), list()] }), "parts.1"],
-    [
-      "a second block of columns",
-      () => ({
-        parts: [
-          { rows: [block], cols: [...list().rows, ...groups(field("item"))] },
-        ],
-      }),
-      "parts.0.cols.1",
-    ],
-    [
-      "a second block of rows",
-      () => ({ parts: [{ rows: [block, block] }] }),
-      "parts.0.rows.1",
-    ],
   ])("%s", (_, change, path) => {
     expect(run(settings(change()))).toEqual(
       refusal(`settings.${path}`, "report-unsupported")

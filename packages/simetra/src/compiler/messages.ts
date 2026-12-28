@@ -1282,11 +1282,9 @@ const UNSUPPORTED: Readonly<
 > = {
   en: {
     parts: "a second part",
-    blocks: "a second block of rows or of columns",
   },
   uk: {
     parts: "другої частини",
-    blocks: "другого блоку рядків чи колонок",
   },
 }
 
@@ -1892,8 +1890,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Звіт ще не формує ${UNSUPPORTED.uk[String(p.feature)] ?? "цього"}`,
     hint: {
-      en: "A report now forms one part with one block of rows and one of columns: remove this member; declare a second variant or report for another breakdown.",
-      uk: "Зараз звіт формує одну частину з одним блоком рядків і одним блоком колонок: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
+      en: "A report now forms one part: remove this member; declare a second variant or report for another breakdown.",
+      uk: "Зараз звіт формує одну частину: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
     },
   },
   "report.recorder-unavailable": {
@@ -1911,6 +1909,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: 'The balance is taken at the moment of one document: write { "attribute": "recorder", "op": "eq", "value": … }, not under "or" or "not", or remove the measures with "opening" and "closing" and the formulas and order over them.',
       uk: 'Залишок береться на момент одного документа: пишіть { "attribute": "recorder", "op": "eq", "value": … } не під "or" чи "not" або приберіть показники з "opening" і "closing" та формули й порядок над ними.',
+    },
+  },
+  "report.blocks-balance": {
+    en: () =>
+      "A balance by periods of rows does not stand across several blocks of columns",
+    uk: () =>
+      "Залишок за періодами в рядках не стоїть у кількох блоках колонок",
+    hint: {
+      en: 'A row of a period is there where something moved, and each block of columns has its own movements: keep one block in "cols" of this part, or remove the measures with "opening" and "closing" and the formulas and order over them, or move the group by "period" to "cols".',
+      uk: 'Рядок періоду є там, де був рух, а рухи в кожного блоку колонок свої: лишіть у "cols" цієї частини один блок, або приберіть показники з "opening" і "closing" та формули й порядок над ними, або перенесіть групу за "period" до "cols".',
     },
   },
   "report.variant-empty": {

@@ -130,20 +130,29 @@ export interface ReportCrossing
 /** The crossing of two blocks of a part; a list has no block of columns. */
 export function reportCrossing(
   resolved: Omit<ResolvedReport, "parts">,
-  { shown, measures, balance }: ReportPart,
+  part: ReportPart,
   rows: ReportGroup[],
   cols: ReportGroup[] = []
 ): ReportCrossing {
   const { register, settings } = resolved
+  const { shown, measures, balance } = part
   const groups = [...rows, ...cols]
+  // За відкритого кінця місяці колонок ідуть до останнього руху, тож сусідні
+  // блоки рядків мусять читати той самий перелік рухів: з місячних підсумків
+  // рух, погашений за повним ключем, зникає.
+  const isOpen = !("named" in settings.period) && settings.period.to === null
+  const read =
+    balance && isOpen && cols.length > 0
+      ? [...part.rows.flat(), ...cols]
+      : groups
   const byRecorder =
-    groups.some(({ field }) => reportStandardFieldOf(field) === "recorder") ||
+    read.some(({ field }) => reportStandardFieldOf(field) === "recorder") ||
     reportStandardPlaces(
       { parts: [], filters: settings.filters },
       reportStandardFieldOf
     ).length > 0
   const step = finestPeriodStep(groups)
-  const periodicity = byRecorder ? "recorder" : step
+  const periodicity = byRecorder ? "recorder" : finestPeriodStep(read)
   return {
     ...resolved,
     ...{ shown, measures, balance, groups, rowGroups: rows.length },

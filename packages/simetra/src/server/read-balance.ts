@@ -507,7 +507,11 @@ export function levelRows(
         ...gridKeys,
         "t.p",
         "pg_catalog.lead(t.p) OVER w AS next",
-        "pg_catalog.max(t.p) OVER () AS last",
+        // З колонками останній період — з усіх рухів, також тих, що звелися до
+        // нуля: він спільний сусіднім блокам, а нуль у кожного свій.
+        colSide.length === 0
+          ? "pg_catalog.max(t.p) OVER () AS last"
+          : `(SELECT ${periodStart("pg_catalog.max(t.p)", by)} FROM f t) AS last`,
         ...each((_, i) => `pg_catalog.sum(t.n${i}) OVER w AS n${i}`),
         // Номер замість ключів: порожній ключ рівний порожньому, а за
         // `IS NOT DISTINCT FROM` база хешем не з'єднує.
