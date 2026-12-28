@@ -1218,7 +1218,9 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
   }
   // Одна послідовна черга й злив до долі з'єднання (кроки 2, 6).
   for (const [index, count] of Object.entries(o.unanswered)) {
-    if (count > 0) {
+    // Обірваний дедлайном `trial` знищує з'єднання, не чекаючи відповіді.
+    const abandoned = x.row === "В11" && o.calls[+index] === "destroy"
+    if (count > 0 && !abandoned) {
       flag(
         "verdict",
         `${o.calls[+index]} while ${count} statement(s) unanswered`
@@ -1551,6 +1553,7 @@ describe("the end of a transaction: every combination of the product", () => {
       "В8",
       "В9",
       "В10",
+      "В11",
     ] as const) {
       reached(row, (r) => r.x.row === row)
     }

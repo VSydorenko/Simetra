@@ -193,7 +193,7 @@ export const HOOK_ENTRY_MESSAGE = "hook context used outside its hook"
 // --- вирок -------------------------------------------------------------------
 
 export type Row =
-  "В1" | "В2" | "В3" | "В4" | "В5" | "В6" | "В7" | "В8" | "В9" | "В10"
+  "В1" | "В2" | "В3" | "В4" | "В5" | "В6" | "В7" | "В8" | "В9" | "В10" | "В11"
 
 /** Запис, якого вирок вимагає: значення (чи мітка запису) і номер спроби. */
 export interface Wanted {
@@ -385,15 +385,22 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   // Пізня дія: відмовлені дії тіла після виходу — щонайбільше
   // один запис оболонки на чергу, коли тіло не кинуло (повернулось чи
   // `abort` ручкою), до межі й після; тіло кинуло — без запису.
-  if ((e.exit === "returned" || e.exit === "abort") && seen.lateActions > 0) {
+  // Обірване дедлайном тіло нічого не кинуло: його кінець уже не спостерігають.
+  // Тіло без жодного `await` (`none`) закінчилось раніше, ніж таймер міг спрацювати.
+  const cut =
+    e.mode === "trial" && e.clock === "exhausted" && e.state !== "none"
+  if (
+    (cut || e.exit === "returned" || e.exit === "abort") &&
+    seen.lateActions > 0
+  ) {
     logs.push(SHELL_ENTRY)
   }
   // Діагностика `misuse` — безумовно, за кожен пізній виклик `ctx`.
   for (let i = 0; i < seen.hookEntries; i++) logs.push(HOOK_ENTRY)
   // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку, не
   // лише в В3: і тоді, коли пам'ять уже вирішила відмову.
-  if (e.exit === "threw-other") logs.push(BODY_ERROR)
-  if (e.exit === "threw-undefined") logs.push(undefined)
+  if (!cut && e.exit === "threw-other") logs.push(BODY_ERROR)
+  if (!cut && e.exit === "threw-undefined") logs.push(undefined)
   // Частково витрачений бюджет: нижча межа перед першим оператором після
   // виходу тіла; у `write` — і перед `COMMIT`, якщо оператора не було.
   const lowered = e.clock === "partial"
@@ -479,6 +486,15 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   const xAnswer = () => {
     calls.push("x")
     if (fails("body")) refused(kind as Exclude<Kind, "ok">)
+  }
+  // В11: дедлайн `trial` настав, поки тіло виконувалось. Перша відмова лишається
+  // кодом; оператор без відповіді — знищення одразу, без `ROLLBACK`.
+  if (cut) {
+    const waiting = e.state !== "done"
+    if (!waiting) xAnswer()
+    else calls.push(e.state === "in-flight" ? "x" : "y")
+    record({ code: "command.timeout", destroy: waiting })
+    return end("В11", memory!)
   }
   switch (e.state) {
     case "none":

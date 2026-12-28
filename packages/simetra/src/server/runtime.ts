@@ -181,8 +181,9 @@ export interface CommandRuntimeOptions {
   commandBudgetMs?: number
   /**
    * Time budget of one call that runs application code and always rolls back
-   * (`filling`), in milliseconds (integer ≥ 1000); default 5 000. A call past
-   * it rejects with `command.timeout`.
+   * (`filling`), in milliseconds (integer ≥ 1000); default 5 000. At its
+   * end the call rejects with `command.timeout` without waiting for the
+   * application code, whose `ctx` is closed from then on.
    */
   trialBudgetMs?: number
   /**

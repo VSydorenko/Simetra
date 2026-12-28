@@ -185,8 +185,9 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   const { object, op } = phase
   // Метод `ctx` діє, лише поки виконується його хук, і лише в асинхронному
   // контексті своєї спроби: збережений `ctx` інакше виконав би
-  // запит у чужій транзакції з чужими claims.
-  const valid = () => scope.live && frames.getStore()?.tx === tx
+  // запит у чужій транзакції з чужими claims. Хук, якого транзакція не
+  // дочекалась, ще живий, але його `ctx` закрито разом із нею.
+  const valid = () => scope.live && !tx.ended && frames.getStore()?.tx === tx
   const misuse = (what = "hook context used outside its hook") => {
     // Відмова закриває чергу команди, у чиєму контексті стався виклик,
     // перехопивши її, хук не закомітить команду без цієї дії.

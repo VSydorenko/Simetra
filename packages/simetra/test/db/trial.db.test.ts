@@ -32,7 +32,7 @@ import {
   runTrial,
   type RuntimeState,
 } from "../../src/server/transaction"
-import { claimsFor } from "./connection"
+import { claimsFor, superuserClient } from "./connection"
 import { deploy, profileLayer, seedCommandCore, type Seed } from "./rights-seed"
 import { taggedModelDatabase } from "./tagged-model-database"
 
@@ -55,12 +55,12 @@ let catalog: RuntimeCatalog
 let pool: pg.Pool
 let records: DiagnosticRecord[]
 
-const state = () =>
+const state = (trialBudgetMs = 5_000) =>
   ({
     database: fromPgPool(pool),
     catalog,
     budgetMs: 60_000,
-    trialBudgetMs: 5_000,
+    trialBudgetMs,
     trialLimit: callLimit(4),
     lockTimeoutMs: 5_000,
     maxAttempts: 1,
@@ -71,12 +71,13 @@ const session = (user: string) =>
 
 function trial<T>(
   user: string,
-  body: (tx: TransactionHandle) => Promise<T>
+  body: (tx: TransactionHandle) => Promise<T>,
+  runtime = state()
 ): Promise<T> {
   records = []
   return inCall(
     (batch) => void records.push(...batch),
-    () => runTrial(state(), claimsText(session(user), "schema"), body)
+    () => runTrial(runtime, claimsText(session(user), "schema"), body)
   )
 }
 
@@ -218,6 +219,52 @@ describe("a trial transaction on Postgres", () => {
       expect(heard).toEqual(["written"])
     } finally {
       await listener.end()
+    }
+  })
+
+  // Чи лишиться сеанс у транзакції, коли тіло кинули, каже лише сервер.
+  it("a body cut at the deadline leaves no session in a transaction", async () => {
+    // Своя роль входу бази тестів — суперкористувач: стан його сеансів видно
+    // лише йому.
+    const observer = await superuserClient(db.database)
+    const sessions = async () =>
+      (
+        await observer.query<{ state: string }>(
+          "SELECT state FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'"
+        )
+      ).rows.map((r) => r.state)
+    try {
+      const hung = trial(
+        "tw",
+        async (tx) => {
+          await tx.send(admit("update", ids.K1!, null))
+          return new Promise(() => {})
+        },
+        state(1_000)
+      )
+      expect(await refusal(hung)).toEqual({ code: "command.timeout" })
+      // Відкочено: з'єднання вільне в пулі.
+      expect(pool.totalCount).toBeGreaterThan(0)
+      expect(pool.idleCount).toBe(pool.totalCount)
+      expect(new Set(await sessions())).toEqual(new Set(["idle"]))
+
+      const sleeping = trial(
+        "tw",
+        (tx) => tx.send({ text: "SELECT pg_sleep(60)", params: [] }),
+        state(1_000)
+      )
+      expect(await refusal(sleeping)).toEqual({ code: "command.timeout" })
+      // Межа оператора на сервері й дедлайн настають разом: встигла відповідь
+      // `57014` — відкочено, ні — з'єднання знищено, а сервер сам закриває
+      // сеанс. Зайнятого з'єднання в пулі немає за обох.
+      expect(pool.idleCount).toBe(pool.totalCount)
+      await expect
+        .poll(async () => (await sessions()).filter((s) => s !== "idle"), {
+          timeout: 10_000,
+        })
+        .toEqual([])
+    } finally {
+      await observer.end()
     }
   })
 

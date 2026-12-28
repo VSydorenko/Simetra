@@ -1,3 +1,4 @@
+import type { CommandFailure, HookContext } from "simetra/model"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { inCall } from "../call-scope"
 import { callLimit } from "../call-limit"
@@ -8,6 +9,7 @@ import { databaseError, recordingSink, shapesOf } from "./diagnostics-support"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
 import { catalog } from "./fixtures"
 import {
+  CLIENT,
   COMMIT,
   HARNESS_NOW,
   ROLE,
@@ -152,6 +154,122 @@ describe("mode trial", () => {
     expect(
       await trial(state, (tx) => callHook(tx, phase, (ctx) => ctx.at()))
     ).toBe(HARNESS_NOW)
+  })
+
+  describe("the deadline while the body still runs", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({
+        toFake: ["performance", "setTimeout", "clearTimeout"],
+      })
+    })
+    const phase = {
+      object: catalog.objects[0]!,
+      op: { action: "create", id: "00000000-0000-4000-8000-000000000001" },
+      ordinal: 0,
+      additionalProperties: new Map(),
+      runNested: async () => null,
+    } as unknown as HookPhase
+    const after = (ms: number) =>
+      new Promise<void>((resolve) => setTimeout(resolve, ms))
+    /** Відмова виклику на цю мить: завислий виклик — «pending», а не завислий тест. */
+    const refusedNow = (result: Promise<unknown>) =>
+      Promise.race([
+        failureOf(result),
+        new Promise((resolve) => setImmediate(() => resolve("pending"))),
+      ])
+    /** Виклик із хуком `act`; час доводить тест. */
+    const hooked = <T>(
+      state: RuntimeState,
+      act: (ctx: HookContext) => Promise<T>
+    ) => {
+      const result = trial(state, (tx) => callHook(tx, phase, act))
+      result.catch(() => undefined)
+      return result
+    }
+
+    it("a hook that never settles gives command.timeout, its connection and its place", async () => {
+      const { db, state } = stateOf()
+      // Більше за межу: місце, якого не звільнено, дало б `command.busy`.
+      for (let i = 0; i < 6; i++) {
+        const result = hooked(state, () => new Promise(() => {}))
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(await refusedNow(result), `call ${i}`).toEqual({
+          code: "command.timeout",
+        })
+        expect(db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
+      }
+      for (let i = 0; i < 5; i++)
+        expect(await hooked(state, async () => "value")).toBe("value")
+    })
+
+    it.each(["settles", "throws"])(
+      "a hook that %s after the deadline finds its ctx closed and changes nothing",
+      async (how) => {
+        const unhandled: unknown[] = []
+        const listen = (reason: unknown) => unhandled.push(reason)
+        process.on("unhandledRejection", listen)
+        try {
+          const { db, state } = stateOf()
+          const late: unknown[] = []
+          const attempt = async (act: () => unknown) => {
+            try {
+              await act()
+              late.push("worked")
+            } catch (error) {
+              late.push((error as CommandFailure).error)
+            }
+          }
+          let done = false
+          const result = hooked(state, async (ctx) => {
+            await after(8_000)
+            await attempt(() => ctx.at())
+            await attempt(() =>
+              ctx.diagnose({ name: "app.x", severity: "info" })
+            )
+            await attempt(() => ctx.read({ object: CLIENT, id: "x" } as never))
+            void ctx.read({ object: CLIENT, id: "x" } as never)
+            done = true
+            if (how === "throws") throw new Error("late")
+            return "late"
+          })
+          await vi.advanceTimersByTimeAsync(5_000)
+          expect(await refusedNow(result)).toEqual({ code: "command.timeout" })
+          const calls = db.calls.length
+          await vi.advanceTimersByTimeAsync(5_000)
+          expect(done).toBe(true)
+          const closed = { code: "command.internal" }
+          expect(late).toEqual([closed, closed, closed])
+          expect(db.calls).toHaveLength(calls)
+          await new Promise((resolve) => setImmediate(resolve))
+          expect(unhandled).toEqual([])
+        } finally {
+          process.off("unhandledRejection", listen)
+        }
+      }
+    )
+
+    it("a statement without an answer at the deadline: the connection is destroyed, nothing waits for it", async () => {
+      const db = fakeDatabase({
+        query: (text) => (text === SELECT.text ? undefined : answer(text)),
+      })
+      const { state } = stateOf(undefined, { database: db.database })
+      const result = trial(state, (tx) => tx.send(SELECT))
+      result.catch(() => undefined)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(await refusedNow(result)).toEqual({ code: "command.timeout" })
+      expect(db.calls.slice(-2)).toEqual([SELECT, { release: true }])
+    })
+
+    it("a hook that ends just in time keeps its value and leaves no timer", async () => {
+      const { state } = stateOf()
+      const result = hooked(state, async () => {
+        await after(4_990)
+        return "value"
+      })
+      await vi.advanceTimersByTimeAsync(4_990)
+      expect(await result).toBe("value")
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 
   it("a trial inside a trial is command.nested", async () => {

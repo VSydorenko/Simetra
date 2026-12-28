@@ -604,6 +604,12 @@ interface ModeRow<C> {
    */
   end: "commit" | "rollback"
   /**
+   * Дедлайн обриває тіло, що ще виконується, а не лише відмовляє наступний
+   * оператор: хук, який не закінчиться ніколи, не тримає з'єднання. Лише там,
+   * де ефекту немає: команду, яку тіло ще веде, кинути не можна.
+   */
+  cutsBody: boolean
+  /**
    * Збій `COMMIT`: `judge` — відмова за мапером із `commitSent`; `stands` —
    * транзакція лише читала, значення стоїть, доля з'єднання — від мапера.
    */
@@ -677,6 +683,8 @@ export interface TransactionHandle {
    * or `BATCH_MAX`.
    */
   countTargets(count: number): boolean
+  /** The body has left: nothing it started may act through the handle or `ctx`. */
+  readonly ended: boolean
   /** Targets {@link countTargets} still accepts. */
   readonly targetsLeft: number
   /** Phases started in this attempt: the next phase takes this number (`phase` of an event). */
@@ -727,6 +735,8 @@ class Transaction implements TransactionHandle {
    * `finally` кінця знищує з'єднання, лише коли кінець кинув раніше за неї.
    */
   #fated = false
+  /** Оператор у порту, відповіді ще немає. */
+  #inFlight = false
   /** Стан транзакції виклику вже вирішено (`committed`, `rolled_back`, `unknown`). */
   #settled = false
   /** `BEGIN` ушов до порту: без нього кінець лишає `none`. */
@@ -812,6 +822,10 @@ class Transaction implements TransactionHandle {
    */
   get terminal(): Readonly<Terminal> | undefined {
     return this.#terminal === undefined ? undefined : { ...this.#terminal }
+  }
+
+  get ended(): boolean {
+    return this.#exit !== undefined
   }
 
   get state(): RuntimeState {
@@ -933,11 +947,37 @@ class Transaction implements TransactionHandle {
     }
     let outcome: BodyOutcome<T>
     try {
-      outcome = { exit: "end", value: await body() }
+      const running = body()
+      outcome = {
+        exit: "end",
+        value: await (queue.row.cutsBody ? queue.#untilCut(running) : running),
+      }
     } catch (error) {
       outcome = { exit: "body", error }
     }
     return queue.#finish(outcome)
+  }
+
+  /**
+   * Тіло або дедлайн — що раніше. Пізній кінець тіла вже нічого не вирішує, а
+   * його відмова має обробник (`race`), тож не стає `unhandledRejection`.
+   */
+  async #untilCut<T>(running: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // Оператор без відповіді не дає відкотити: чекати його — чекати порту
+        // без межі, тож з'єднання знищується.
+        const failure = this.fail(refusal(TIMEOUT, this.#inFlight))
+        this.#requested.add(failure)
+        reject(failure)
+      }, this.deadline - performance.now())
+    })
+    try {
+      return await Promise.race([running, cut])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /**
@@ -989,7 +1029,9 @@ class Transaction implements TransactionHandle {
       // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку вироку.
       if (failure === undefined) this.record(thrownDetail(outcome.error))
     }
-    await this.tail
+    // Знищуване з'єднання обірваного тіла відповіді не чекає: оператор у польоті
+    // є лише тоді, коли дедлайн настав раніше за неї.
+    if (!(this.row.cutsBody && this.#doomed && this.#inFlight)) await this.tail
     if (outcome.exit === "end") {
       if (await this.#commit()) return { value: outcome.value }
     } else {
@@ -1318,11 +1360,14 @@ class Transaction implements TransactionHandle {
     params: readonly (string | null)[],
     phase: ErrorPhase | undefined
   ): Promise<QueryResult> {
+    this.#inFlight = true
     try {
       return await this.client.query(text, params)
     } catch (raw) {
       // `COMMIT` черга шле повз цей метод: оператор тут — завжди до межі.
       throw this.refused(this.map(raw, phase, false))
+    } finally {
+      this.#inFlight = false
     }
   }
 }
@@ -1443,6 +1488,7 @@ const READ_ROW = {
   retry: false,
   frame: false,
   end: "commit",
+  cutsBody: false,
   commitFailure: "stands",
   handle: (queue) => queue.body(),
 } satisfies Omit<ModeRow<ReadConfig>, "begin">
@@ -1468,6 +1514,7 @@ const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
     retry: true,
     frame: true,
     end: "commit",
+    cutsBody: false,
     commitFailure: "judge",
     handle: (queue) => queue,
   },
@@ -1495,6 +1542,7 @@ const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
     retry: false,
     frame: true,
     end: "rollback",
+    cutsBody: true,
     commitFailure: "stands",
     handle: (queue) => queue,
   },
@@ -1509,6 +1557,7 @@ const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
     retry: false,
     frame: false,
     end: "commit",
+    cutsBody: false,
     commitFailure: "stands",
     handle: (queue) => queue.body(),
   },
