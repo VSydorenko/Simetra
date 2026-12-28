@@ -59,6 +59,7 @@ const DRAFTER_ID = uuid(99403)
 const PART = { kind: "Catalog", name: "Part" } as const
 const RACK = { kind: "Catalog", name: "Rack" } as const
 const REGION = { kind: "Catalog", name: "Region" } as const
+const TAG = { kind: "Catalog", name: "Tag" } as const
 const required = true
 const label = { type: "String", length: 20, required }
 
@@ -122,6 +123,10 @@ const layer = (): Layer => ({
     hierarchyType: "FoldersAndItems",
     attributes: [attribute("sku", label)],
   }),
+  "catalogs/Tag/Tag.meta.json": catalog(uuid(99409), "Tag", "tag", {
+    numbering: { autonumber: false },
+    descriptionRequired: false,
+  }),
   // Обробник заповнює лише порожнє: видно, хто дав значення.
   "event-subscriptions/PartSeal/PartSeal.meta.json": {
     id: uuid(99408),
@@ -136,7 +141,11 @@ const layer = (): Layer => ({
     KEEPER_ID,
     "EntryKeeper",
     grant(entry, [...drafts, "post", "unpost"], "any"),
-    grant(objects(["Catalog", "Part"], ["Catalog", "Rack"]), drafts, "any")
+    grant(
+      objects(["Catalog", "Part"], ["Catalog", "Rack"], ["Catalog", "Tag"]),
+      drafts,
+      "any"
+    )
   ),
   ...roleOf(
     POSTER_ID,
@@ -494,6 +503,130 @@ describe("what the database fills", () => {
       }) as Operation
     await run(await erase(folder))
     expect(await problemsOf(await erase(item))).toEqual([lacks("sku")])
+  })
+})
+
+// За цим правилом бази немає: колонка має `DEFAULT ''`, тож і рядок без назви, і
+// відмова — лише справа сервера.
+describe("the description a catalog requires", () => {
+  const change = async (
+    object: Operation["object"],
+    id: string,
+    values: Values
+  ) =>
+    ({
+      ...{ action: "update", object, id, values },
+      expectedVersion: await versionOf(id, object.name.toLowerCase()),
+    }) as Operation
+  const make = (object: Operation["object"], values: Values) =>
+    ({
+      ...{ action: "create", object, id: randomUUID() },
+      values: { org: env.users.org, ...values },
+    }) as Operation
+  /** Рядок без назви, як його лишили прямий SQL чи час до цього правила. */
+  const nameless = async (description = "") => {
+    const id = randomUUID()
+    await env.owner.query(
+      "INSERT INTO public.part (id, org_id, label, seal, description) VALUES ($1, $2, 'a', 's', $3)",
+      [id, env.users.org, description]
+    )
+    return id
+  }
+  const partOf = async (id: string) =>
+    (
+      await env.owner.query(
+        "SELECT description, memo FROM public.part WHERE id = $1",
+        [id]
+      )
+    ).rows[0]
+  const part = (module: Module) => ({ "Catalog.Part": module })
+  const checkOnly = part({ fillCheck: () => [] })
+  const lacking = [lacks("description")]
+
+  it("a new row without it, null or blank, an item and a folder", async () => {
+    for (const over of [{}, { description: null }, { description: " \n" }]) {
+      const item = make(PART, { label: "a", ...over })
+      expect(await problemsOf(item)).toEqual(lacking)
+      expect(await problemsOf(item, checkOnly)).toEqual(lacking)
+      expect(await problemsOf(make(RACK, { isFolder: true, ...over }))).toEqual(
+        lacking
+      )
+    }
+  })
+
+  it("an agent gets the same answer", async () => {
+    const agent = {
+      ...sessionOf(env.users.keeper!),
+      act: { sub: "fill-agent" },
+    }
+    const { code, problems } = await commandRefusal(
+      (await runtime(env, fromPgPool(env.direct))).run(
+        agent,
+        make(PART, { label: "a" })
+      )
+    )
+    expect({ code, problems }).toEqual({
+      code: "command.rejected",
+      problems: lacking,
+    })
+  })
+
+  it("not required: absent is stored empty, null is no input", async () => {
+    const bare = make(TAG, {})
+    await run(bare)
+    const { rows } = await env.owner.query(
+      "SELECT description FROM public.tag WHERE id = $1",
+      [(bare as { id: string }).id]
+    )
+    expect(rows).toEqual([{ description: "" }])
+    expect(
+      await commandRefusal(run(make(TAG, { description: null })))
+    ).toMatchObject({ code: "command.invalid", path: "description" })
+  })
+
+  it("a stored row without it is saved while nobody touches it", async () => {
+    // Хук, що повертає й те, чого не міняв, старого запису не блокує.
+    const whole = part({
+      beforeWrite: ({ draft, candidate }) => {
+        const { memo, label, description } = candidate.values as Values
+        return { ...draft, values: { memo, label, description } }
+      },
+    })
+    for (const stored of ["", "  "]) {
+      const id = await nameless(stored)
+      for (const [memo, modules] of [
+        ["bare", {}],
+        ["checked", checkOnly],
+        ["hooked", whole],
+      ] as const) {
+        await run(await change(PART, id, { memo }), modules)
+        expect(await partOf(id)).toEqual({ description: stored, memo })
+      }
+      expect(
+        await problemsOf(await change(PART, id, { description: "" }), whole)
+      ).toEqual(lacking)
+    }
+  })
+
+  it("an update that erases it, by the input or by a hook", async () => {
+    const id = await nameless("Bolt")
+    for (const description of ["", null, " "]) {
+      expect(await problemsOf(await change(PART, id, { description }))).toEqual(
+        lacking
+      )
+      expect(
+        await problemsOf(
+          await change(PART, id, { memo: "x" }),
+          part({
+            beforeWrite: ({ draft }) => ({
+              ...draft,
+              values: { ...draft.values, description },
+            }),
+          })
+        )
+      ).toEqual(lacking)
+    }
+    expect(await partOf(id)).toEqual({ description: "Bolt", memo: null })
   })
 })
 

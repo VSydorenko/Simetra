@@ -200,11 +200,12 @@ async function ran(
   input: Operation | Operation[],
   state?: State,
   objectModules: Record<string, ObjectModule<object>> = {},
-  answer = baseOf(state)
+  answer = baseOf(state),
+  source = world
 ) {
   const sink = fullSink()
   const { db, runtime } = await setup(answer, {
-    catalog: world,
+    catalog: source,
     objectModules,
     diagnostics: sink,
   })
@@ -448,6 +449,102 @@ describe("what the platform names", () => {
       object: DOC,
       fate: "not_applied",
     })
+  })
+})
+
+// Порожнє обов'язкове, яке вже лежить у базі: за нього відповідає той запис, що
+// його дав, а не кожен наступний.
+describe("an update answers for what it gives", () => {
+  const description = {
+    ...text("description", { required: true, notNull: true }),
+    ...{ id: `${WARE_ID}#description`, blankIsEmpty: true },
+  }
+  const source = runtimeCatalogSchema.parse({
+    ...world,
+    objects: world.objects.map((one) =>
+      one.id === WARE_ID
+        ? { ...one, attributes: [...one.attributes, description] }
+        : one.id === DOC_ID
+          ? {
+              ...one,
+              // Компілятор такої пари не дає: без неї мовчання перед
+              // проведенням не видно.
+              attributes: one.attributes.map((a) =>
+                a.name === "title" ? { ...a, requiredOnPost: true } : a
+              ),
+            }
+          : one
+    ),
+  })
+  const judged = (
+    input: Operation | Operation[],
+    row: object,
+    modules: Record<string, ObjectModule<object>> = {}
+  ) => ran(input, undefined, modules, baseOf({ row }), source)
+  const ofWare = (values: object) => update(values, undefined, WARE)
+  // Усе, що запис бере: решту кандидата (скоуп, ознаки) вхід відхилив би.
+  const whole: ObjectModule<object> = {
+    beforeWrite: ({ draft, candidate }) => {
+      const { title, sku, fileName, description } = candidate.values as Record<
+        string,
+        unknown
+      >
+      return { ...draft, values: { title, sku, fileName, description } }
+    },
+  }
+  const erasing = (given: unknown): ObjectModule<object> => ({
+    beforeWrite: ({ draft }) => ({
+      ...draft,
+      values: { ...draft.values, description: given },
+    }),
+  })
+  const checkOnly: ObjectModule<object> = { fillCheck: () => [] }
+  const lacking = [required("description")]
+
+  it.each<
+    [string, object, string, ObjectModule<object> | undefined, Problem[]?]
+  >([
+    ["another attribute", { title: "x" }, "", undefined],
+    ["another attribute, under a lock", { title: "x" }, "", checkOnly],
+    ["a hook that returns the whole candidate", { title: "x" }, "", whole],
+    ["the same over blanks", { title: "x" }, "  ", whole],
+    ["the empty one, named", { description: "" }, "", undefined, lacking],
+    ["the same through the hook", { description: "" }, "", whole, lacking],
+    ["null", { description: null }, "a", undefined, lacking],
+    ["blanks", { description: " \t" }, "a", undefined, lacking],
+    ["what a hook erased", { title: "x" }, "a", erasing(""), lacking],
+    ["what a hook filled", { description: "" }, "", erasing("b")],
+  ])("%s", async (_, values, stored, module, problems) => {
+    const o = await judged(
+      ofWare(values),
+      { description: stored },
+      module === undefined ? {} : { "Catalog.Ware": module }
+    )
+    expect(o.problems).toEqual(problems)
+    if (problems === undefined) expect(o.error).toBeUndefined()
+  })
+
+  it("a new row answers for everything", async () => {
+    for (const over of [{}, { description: null }, { description: " " }])
+      expect((await judged(wareNew(over), {})).problems).toEqual(lacking)
+    expect(
+      (await judged(wareNew({ description: "a" }), {})).error
+    ).toBeUndefined()
+  })
+
+  it.each<[string, Operation | Operation[], Problem[]?]>([
+    ["a draft keeps it", update({ memo: "x" })],
+    ["named, the write refuses", update({ title: null }), [required("title")]],
+    [
+      "posting judges it, though the update did not touch it",
+      [update({ memo: "x" }), thenPost],
+      [onPost("title")],
+    ],
+    ["and so does a separate post", post, [onPost("title")]],
+  ])("required both ways: %s", async (_, input, problems) => {
+    const o = await judged(input, { title: null })
+    expect(o.problems).toEqual(problems)
+    if (problems === undefined) expect(o.error).toBeUndefined()
   })
 })
 
