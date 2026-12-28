@@ -585,7 +585,7 @@ export const groupName = ({ attribute, step }: GroupBy): string =>
  * Values computed over the sums of one row: a SQL expression and the attribute
  * that names it in the answer and gives the type of its text. `sumOf` gives the
  * aggregate of an attribute in `sum`, zero without rows; with `balance` it gives
- * the balance of the resource that `balance` of a {@link LevelsResource} names. `bind` takes a
+ * the balance of the resource whose `balance` column it names. `bind` takes a
  * value as a parameter.
  */
 export type GroupValues = (
