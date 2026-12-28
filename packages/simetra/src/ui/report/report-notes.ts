@@ -71,7 +71,7 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
         `stuck ${i}`,
         `${message("report.stuck")} ${
           quoted(filterFields(filter.where as Filter)) ??
-          message("report.goneField")
+          message("report.stuckField")
         }. ${message("report.stuckWhy")}`,
         createElement(
           "span",

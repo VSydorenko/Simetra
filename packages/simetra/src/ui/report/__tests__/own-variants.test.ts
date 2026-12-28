@@ -871,6 +871,7 @@ describe("what the report no longer has", () => {
     await o.choose("Mine")
     expect(o.sent).toHaveLength(0)
     expect(note(o, "stuck 0")).toContain("«Store»")
+    expect(o.text()).not.toContain("then press")
     expect(o.choice().settings.filters).toEqual([FILTER(STORE)])
     // Збережений із новим періодом, він далі називає зникле поле за назвою.
     await changePeriod(o)

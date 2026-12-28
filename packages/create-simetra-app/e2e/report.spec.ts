@@ -879,6 +879,14 @@ for (const width of [1280, 390])
       await second.waitForSelector("html[data-hydrated]")
       await choosePeriod(first, "01.05.2025", "31.12.2025")
       await more(first, "Зберегти")
+      // Збережено — пункту вже немає: другий пристрій має бути пізнішим.
+      await expect(async () => {
+        await first.getByRole("button", { name: "Інші дії зі звітом" }).click()
+        const items = await first.getByRole("menuitem").allTextContents()
+        await first.keyboard.press("Escape")
+        expect(items).toContain("Перейменувати…")
+        expect(items).not.toContain("Зберегти")
+      }).toPass()
       await more(second, "Зберегти")
       await second.getByRole("button", { name: "Відкрити новіший" }).click()
       // Травень і далі: березневих семи вже немає.

@@ -196,7 +196,11 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const about = useAbout(applied, context)
 
   const hasSheet = parts !== undefined
-  const [heading, hint] = hasSheet ? [] : (WORDS[status] ?? [])
+  const [heading, hint] = hasSheet
+    ? [] // Поки рішення за людиною, порада «Сформувати» нічого не дала б.
+    : report.stuck.length > 0 || report.isEmpty
+      ? (["report.idle"] as const)
+      : (WORDS[status] ?? [])
   const { menuOf, window } = useCellMenu(
     ...([applied, context, report.resultLook, props.screen.fixed] as const),
     {
