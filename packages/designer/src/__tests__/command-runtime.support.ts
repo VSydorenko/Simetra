@@ -187,5 +187,5 @@ export const gaugeCreate = (
     action: "create",
     object: GAUGE,
     id,
-    values: { org: env.me.org, ...extra },
+    values: { description: "Gauge", org: env.me.org, ...extra },
   }) satisfies Operation

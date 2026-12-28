@@ -343,7 +343,7 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
         action: "create",
         object: TICKET,
         id,
-        values: { org: org.id, ...values },
+        values: { description: "Ticket", org: org.id, ...values },
       })
       return { id, version: operations[0]!.row!.version as number }
     }
@@ -848,7 +848,7 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
               action: "create",
               object: TICKET,
               id: lost,
-              values: { org: a.id },
+              values: { description: "Ticket", org: a.id },
             },
             {
               action: "update",
@@ -879,7 +879,7 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
             action: "create",
             object: TICKET,
             id: refused,
-            values: { org: a.id },
+            values: { description: "Ticket", org: a.id },
           })
         ).rejects.toBeInstanceOf(CommandFailure)
         const sentinel = (await createTicket(writer, a)).id

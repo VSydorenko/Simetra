@@ -428,7 +428,7 @@ describe("what the database fills", () => {
   const createPart = (id: string, values: Values, lines?: Values[]) =>
     ({
       ...{ action: "create", object: PART, id },
-      values: { org: env.users.org, ...values },
+      values: { description: "Part", org: env.users.org, ...values },
       ...(lines === undefined ? {} : { tabularSections: { lines } }),
     }) as Operation
   const sealOf = async (id: string) =>
@@ -482,7 +482,7 @@ describe("what the database fills", () => {
     const rack = (id: string, values: Values) =>
       ({
         ...{ action: "create", object: RACK, id },
-        values: { org: env.users.org, ...values },
+        values: { description: "Rack", org: env.users.org, ...values },
       }) as Operation
     await run(rack(folder, { isFolder: true, sku: null }))
     expect(await problemsOf(rack(item, { sku: null }))).toEqual([lacks("sku")])

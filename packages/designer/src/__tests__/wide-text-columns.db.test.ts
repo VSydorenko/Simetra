@@ -63,7 +63,12 @@ describe("command core with more than 50 text columns", () => {
                 action: "create",
                 object: GAUGE,
                 id,
-                values: { org: actor.org, counter: BIG, ...valuesOf(0n) },
+                values: {
+                  description: "Gauge",
+                  org: actor.org,
+                  counter: BIG,
+                  ...valuesOf(0n),
+                },
               })
               const row = created.operations[0]!.row
               expect(row).toMatchObject({ counter: BIG, ...valuesOf(0n) })

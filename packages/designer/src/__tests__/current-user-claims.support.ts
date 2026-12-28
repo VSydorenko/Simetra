@@ -115,7 +115,7 @@ export function describeBetterAuthClaims() {
         action: "create",
         object: GAUGE,
         id,
-        values: { org: env.org },
+        values: { description: "Gauge", org: env.org },
       })
       const { rows } = await runtime.read(claims, { object: GAUGE, limit: 10 })
       expect({
