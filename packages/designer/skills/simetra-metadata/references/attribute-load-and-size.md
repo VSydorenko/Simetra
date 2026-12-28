@@ -33,7 +33,7 @@ writes, and what to do when the compiler or a command refuses a size.
   Standard attributes get the default of their type and cannot set their own.
 - A command whose value is over the limit is refused with `command.invalid`,
   `reason: "too-large"`, `path` — the attribute (in a `write` of a register its
-  place, `records.<i>.<attribute>`). Only command input is
+  place, `records.<i>.<attribute>`; its `expected` is not checked). Only command input is
   checked: a stored value over the limit still reads.
 
 To store a long `Text` (an article body, a long description), raise its

@@ -139,9 +139,9 @@ deletes with all their fields. `keepExisting` takes no `expected`.
 Code of the application may omit it in `merge` and `replace`, for example an
 import whose source is the only truth. The price: the last writer wins. A
 `merge` silently overwrites a value a person has just changed, and a `replace`
-also deletes a record added after your read. Over the wire and in `data-command`
-these modes without it are refused: `command.invalid`,
-`reason: "expected-required"`.
+also deletes a record added after your read. Over the wire these modes without
+it are refused with `command.invalid`, `reason: "expected-required"`, and
+`data-command` refuses such an input with the same code in its text.
 
 ## Refusals of a write
 
