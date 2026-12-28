@@ -959,6 +959,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
         "public.ticket_mark_deletion(uuid, bigint, boolean)",
         "public.ticket_mark_targets(uuid, boolean, integer)",
         "public.ticket_admit(text, uuid, uuid)",
+        "public.ticket_lock(text, uuid, bigint, jsonb, text[])",
       ]
         .flatMap((fn) => executeGrants(fn, ["command"]))
         .map((sql) => JSON.stringify(tree(sql)))

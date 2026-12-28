@@ -670,9 +670,12 @@ const IN_PROGRESS = {
 }
 /** Скільки разів рантайм звертався до ядра замка `update` документа `id`. */
 const locksOf = (statements: readonly RecordedStatement[], id: string) => {
-  const lock = report().operations!.update!.lock!.function.name
+  const lock = report().lock!.name
   return statements.filter(
-    (s) => s.text.includes(`"${lock}"(`) && s.params[0] === id
+    (s) =>
+      s.text.includes(`"${lock}"(`) &&
+      s.params[0] === "update" &&
+      s.params[1] === id
   ).length
 }
 
@@ -985,7 +988,7 @@ describe("update of a posted document posts it again itself (#1449)", () => {
     expect(await snapshot()).toEqual(before)
   })
 
-  it("posted since the client read the draft, by fields: an untouched field is saved and posted again; a changed one is a conflict and the reopening rolls back", async () => {
+  it("posted since the client read the draft, by fields: an untouched field is saved and posted again; a changed one is a conflict before the reopening", async () => {
     const { read, before, snapshot } = await postedSince()
     const { calls, modules } = spy()
     const commands = await rt(modules)
@@ -1017,10 +1020,11 @@ describe("update of a posted document posts it again itself (#1449)", () => {
       reason: "fields",
       fate: "not_applied",
     })
-    // Відмовляє `save`, уже після відкриття: стан нижче — справа відкату
+    // Відмовляє замок, ще до відкриття: відкочувати нічого
     const reopen = report().operations!.unpost!.reopen!.function.name
+    expect(locksOf(rec.statements, read.id)).toBe(1)
     expect(rec.statements.some((s) => s.text.includes(`"${reopen}"(`))).toBe(
-      true
+      false
     )
     expect(calls).toEqual({ posting: 1, undoPosting: 0 })
     expect(await snapshot()).toEqual(saved)

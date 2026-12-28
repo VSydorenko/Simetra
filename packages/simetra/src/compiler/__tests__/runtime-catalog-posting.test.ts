@@ -40,7 +40,7 @@ import { attribute, uuid } from "./helpers"
 
 // Запис регістра й операції проведення в серверному каталозі рантайму
 // (`docs/architecture/posting.md` «Ядро документа»): розділ `registers`,
-// `operations.post/unpost`, `update.lock`, `unpost.reopen`; клієнтський каталог
+// `operations.post/unpost`, `unpost.reopen`; клієнтський каталог
 // їх не несе.
 
 let model: CompiledModel
@@ -931,21 +931,10 @@ describe("запис документа: операції проведення",
     })
   })
 
-  it("update.lock — ядро замка в контексті update; unpost.reopen — у контексті unpost", () => {
-    expect(ops().update?.lock).toEqual({
-      function: { schema: "public", name: "task_report_lock" },
-      context: "update",
-    })
+  it("unpost.reopen — ядро повторного відкриття в контексті unpost", () => {
     expect(ops().unpost?.reopen).toEqual({
       function: { schema: "public", name: "task_report_reopen" },
       context: "unpost",
-    })
-  })
-
-  it("markDeletion.lock — власне ядро замка в контексті markDeletion", () => {
-    expect(ops().markDeletion?.lock).toEqual({
-      function: { schema: "public", name: "task_report_mark_lock" },
-      context: "markDeletion",
     })
   })
 
@@ -975,13 +964,10 @@ describe("запис документа: операції проведення",
     ])
   })
 
-  it("довідник без рухів операцій проведення й lock не має", () => {
+  it("довідник без рухів операцій проведення не має", () => {
     const task = catalog.objects.find((o) => o.kind === "Catalog")!
     expect(task.operations).not.toHaveProperty("post")
     expect(task.operations).not.toHaveProperty("unpost")
-    expect(task.operations?.update).not.toHaveProperty("lock")
-    expect(task.operations?.markDeletion).toBeDefined()
-    expect(task.operations?.markDeletion).not.toHaveProperty("lock")
   })
 })
 
@@ -1014,18 +1000,6 @@ describe("kernelHash покриває нові поля", () => {
       "ім'я FK реєстратора",
       (o: ReturnType<typeof base>) => {
         o.post!.recorderForeignKeys[0]!.name = "other"
-      },
-    ],
-    [
-      "update.lock",
-      (o: ReturnType<typeof base>) => {
-        delete o.update!.lock
-      },
-    ],
-    [
-      "markDeletion.lock",
-      (o: ReturnType<typeof base>) => {
-        delete o.markDeletion!.lock
       },
     ],
     [

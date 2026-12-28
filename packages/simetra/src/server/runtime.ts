@@ -85,6 +85,7 @@ import {
   executeRead,
   ident,
   prepareRead,
+  textArray,
   type ReadPlan,
   type ReadStatementRunner,
 } from "./read"
@@ -760,11 +761,6 @@ const LOGIN_FACT_REASONS = [
   ["database_owner", PRIVILEGED_LOGIN_REASONS.databaseOwner],
   ["provider_login", PRIVILEGED_LOGIN_REASONS.providerLogin],
 ] as const
-
-// Порт передає лише текстові параметри, тож перелік ролей — літералом масиву
-// Postgres; кожен елемент у лапках, щоб кома чи дужка в імені не розірвали його.
-const textArray = (values: readonly string[]): string =>
-  `{${values.map((v) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(",")}}`
 
 const LOGIN_FACTS_PARAMS = [
   PLATFORM_SCHEMA,

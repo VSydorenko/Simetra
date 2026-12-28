@@ -66,6 +66,7 @@ import {
   issueReason,
   literal,
   operationRefusalPath,
+  textArray,
 } from "./read"
 import { MARK_TARGET_UNKNOWN, SAVE_SHAPE_MISMATCH } from "./call-scope"
 import type { TransactionHandle } from "./db-transaction"
@@ -665,10 +666,11 @@ type PhaseCall = Statement & Pick<PhaseSettings, "documentDay">
 
 /**
  * Виклик функції ядра фази зі зв'язаними параметрами. CAS за полями — лише
- * для `reconciliation: "fields"` (спека П4 §6.9 «Хуки й CAS за полями»): хук `beforeWrite`
- * виконується до замка рядка й може читати застарілий стан чи дописати в
- * чернетку поле без бази, тож для такого об'єкта ядру йде `NULL` і
- * перевіряється версія — суворіше, без тихого перезапису. `version` — з
+ * для `byFields`: операція виду `fields` (спека П4 §6.9 «Хуки й CAS за
+ * полями»), якої ще не звірив замок. Хук `beforeWrite` виконується до замка
+ * рядка й може читати застарілий стан чи дописати в чернетку поле без бази,
+ * тож для такого об'єкта ядру йде `NULL` і перевіряється версія — суворіше, без
+ * тихого перезапису. `version` — з
  * носія версій, `null` — лише в `create` і фазі цілі позначки. День документа
  * береться з чернетки після хука: хук міг поставити, змінити чи прибрати дату.
  */
@@ -676,9 +678,9 @@ function callOf(
   { object, target }: Target,
   op: ObjectPhaseOperation,
   draft: Draft<object>,
-  version: number | null
+  version: number | null,
+  byFields: boolean
 ): PhaseCall | { error: CommandError } {
-  const byFields = op.reconciliation === "fields"
   switch (op.action) {
     case "create":
     case "update": {
@@ -1360,9 +1362,12 @@ async function runObjectPhase(
       participant.draft = await beforeWrite(tx, participant)
     }
   }
+  // Під замком поля вже звірено, а рядок відтоді тримає ця транзакція: ядру йде
+  // версія замка чи повторного відкриття.
+  const byFields = op.reconciliation === "fields" && locked === undefined
   const built =
     creation === undefined
-      ? callOf(found, op, main.draft, version)
+      ? callOf(found, op, main.draft, version, byFields)
       : rootCallOf(found, op, main.draft, member)
   if ("error" in built) tx.abort(built.error)
   const { documentDay, ...call } = built
@@ -1378,9 +1383,7 @@ async function runObjectPhase(
   // Форму відповіді визначають лише аргументи виклику (`callOf`): `save` —
   // `p_expected_values`, позначка — `NULL` у версії.
   const saved =
-    op.reconciliation === "fields" || role === "target"
-      ? unwrapPrevious(tx, found, text)
-      : undefined
+    byFields || role === "target" ? unwrapPrevious(tx, found, text) : undefined
   let memberAnswer: unknown
   const row = await settleRow(tx, object, op, merged, () => {
     if (saved !== undefined) return saved.row
@@ -1511,20 +1514,16 @@ const sameRow = (a: Change, b: Change): boolean =>
 
 /**
  * Ядро замка чи повторного відкриття: крок фази без хуків і без запису в набір
- * змін, `(p_id, p_expected_version)` → рядок.
+ * змін; відповідь — рядок.
  */
 async function kernelPhase(
   tx: TransactionHandle,
   found: Target,
   op: PreparedOperation,
-  version: number | null,
+  call: Statement,
   signals: boolean
 ): Promise<Record<string, unknown>> {
   const { object } = found
-  const call: Statement = {
-    text: `SELECT ${fn(found.target)}($1::uuid, $2::bigint) AS r`,
-    params: [op.id, version === null ? null : String(version)],
-  }
   const { text, merged } = await callCore(tx, found, op, call, signals)
   const { row } = await settleRow(
     tx,
@@ -1537,25 +1536,63 @@ async function kernelPhase(
 }
 
 /**
- * Ядро замка операції, якщо він у неї є. Зняття позначки його не має:
- * проведення воно не чіпає (`docs/architecture/posting.md` «Операції й пакет»).
+ * Ядро замка з контекстом операції — лише в документа з рухами: його
+ * проведеність судять під замком. Зняття позначки замка не бере: проведення
+ * воно не чіпає (`docs/architecture/posting.md` «Операції й пакет»).
  */
 function lockOf(
-  { operations }: RuntimeObject,
+  { operations, lock }: RuntimeObject,
   op: ObjectPhaseOperation,
   { whenPosted }: PhaseSteps
 ): RuntimeOperationTarget | undefined {
   if (whenPosted === undefined || ("mark" in op && !op.mark)) return undefined
   const target = operations?.[op.action]
-  return target !== undefined && "lock" in target ? target.lock : undefined
+  // Умова — рухи, а не наявність функції: вона є в кожного об'єкта.
+  if (operations?.post === undefined || target === undefined) return undefined
+  // Схема каталогу гарантує функцію поряд з операцією (`runtimeObjectSchema`).
+  if (lock === undefined) throw new Error("internal: no lock function")
+  return { function: lock, context: target.context }
+}
+
+/**
+ * Виклик `<t>_lock`: звірка — або версія, або поля, а `p_keys` — колонки входу
+ * до хука. За ними ядро бачить зміну батька й поле без очікуваного значення.
+ */
+function lockCallOf(
+  { object, target }: Target,
+  op: ObjectPhaseOperation,
+  version: number
+): Statement | { error: CommandError } {
+  let expected: Record<string, unknown> | null = null
+  let keys: string[] | undefined
+  if (op.action === "update") {
+    const encoded = encodeItem(object, op, draftOf(op))
+    if ("error" in encoded) return encoded
+    keys = Object.keys(encoded.item)
+    if (op.reconciliation === "fields") {
+      const base = encodeExpected(object, op)
+      if ("error" in base) return base
+      expected = base.columns
+    }
+  }
+  return {
+    text: `SELECT ${fn(target)}($1::text, $2::uuid, $3::bigint, $4::jsonb, $5::text[]) AS r`,
+    params: [
+      op.action,
+      op.id,
+      expected === null ? String(version) : null,
+      expected === null ? null : JSON.stringify(expected),
+      keys === undefined ? null : textArray(keys),
+    ],
+  }
 }
 
 /**
  * Фаза замка документа (проведення «Операції й пакет»): замок з контекстом
  * операції, а для проведеного рядка — крок `whenPosted`. Проведеність — з
  * відповіді замка: прочитана до нього, вона могла б уже змінитися. Версію кожної
- * фази дає носій: замок — власну чи ефективну (операція виду `fields` версії не
- * звіряє), дальший крок — з результату замка. Повертає версію рядка під
+ * фази дає носій: замок — власну чи ефективну (операція виду `fields` звіряє
+ * поля), дальший крок — з результату замка. Повертає версію рядка під
  * замком — «до» операції.
  */
 async function runLockPhases(
@@ -1569,13 +1606,10 @@ async function runLockPhases(
   const ov = run.ov!
   const first = ov.next()
   if (first === undefined) tx.abort(withObject(invalid(), object))
-  const row = await kernelPhase(
-    tx,
-    { object, target: lock },
-    op,
-    op.reconciliation === "fields" ? null : first,
-    false
-  )
+  const found = { object, target: lock }
+  const call = lockCallOf(found, op, first)
+  if ("error" in call) tx.abort(withObject(call.error, object))
+  const row = await kernelPhase(tx, found, op, call, false)
   const lockedVersion = row[object.versionName] as number
   ov.record(lockedVersion)
   if (typeof row.posted !== "boolean") coreAnomaly(tx, object)
@@ -1626,7 +1660,10 @@ async function reopenPosted(
     tx,
     { object, target: reopen },
     stepOf(op, "unpost"),
-    version,
+    {
+      text: `SELECT ${fn(reopen)}($1::uuid, $2::bigint) AS r`,
+      params: [op.id, String(version)],
+    },
     object.signal
   )
   ov.record(reopened[object.versionName] as number)

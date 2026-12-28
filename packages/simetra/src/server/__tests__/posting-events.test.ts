@@ -32,7 +32,7 @@ const target = (fn: string, ctx: StandardAction) => ({
 })
 const operations: RuntimeObject["operations"] = {
   create: target("save", "create"),
-  update: { ...target("save", "update"), lock: target("lock", "update") },
+  update: target("save", "update"),
   markDeletion: target("mark_deletion", "markDeletion"),
   post: {
     ...target("post", "post"),
@@ -373,7 +373,8 @@ describe("ctx.balances", () => {
         action: "markDeletion",
         object: DOC,
         id: OTHER,
-        mark: true,
+        // Зняття замка не бере: фаза `ctx.run` — одна пара операторів.
+        mark: false,
         expectedVersion: 3,
       })
       return ctx.balances("Stock")

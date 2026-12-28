@@ -276,18 +276,29 @@ describe("buildRuntimeCatalog", () => {
     )
   })
 
-  it("every object names its admission function outside the operations", () => {
-    for (const object of catalog.objects) {
-      expect(object.admit, object.name).toEqual({
-        schema: object.table.schema,
-        name: `${object.table.name}_admit`,
-      })
-      // Поза операціями: поява функції не робить стару вкладку застарілою.
-      expect(JSON.stringify(object.operations)).not.toContain("_admit")
+  it.each(["admit", "lock"] as const)(
+    "every object names its %s function outside the operations",
+    (name) => {
+      for (const object of catalog.objects) {
+        expect(object[name], object.name).toEqual({
+          schema: object.table.schema,
+          name: `${object.table.name}_${name}`,
+        })
+        // Поза операціями: поява функції не робить стару вкладку застарілою.
+        expect(JSON.stringify(object.operations)).not.toContain(`_${name}"`)
+      }
+      // У клієнта імен функцій немає.
+      expect(JSON.stringify(buildClientCatalog(catalog, model))).not.toContain(
+        `_${name}"`
+      )
     }
-    // У клієнта імен функцій немає.
-    expect(JSON.stringify(buildClientCatalog(catalog, model))).not.toContain(
-      "_admit"
+  )
+
+  // Літерал обчислено до появи `<t>_lock` у довідника: хеш ядер не зрушив, тож
+  // відкрита вкладка з довідником лишається чинною.
+  it("the lock kernel does not move the kernelHash of a catalog", () => {
+    expect(objectOf("Region").kernelHash).toBe(
+      "41ffc67d0dec5e8a41b2825cb0629bdf65105e3a7e0f81fca9702f4ee9ef9a0c"
     )
   })
 
@@ -1437,7 +1448,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "e648bb78bb1bdaf7fe8e1600bdeb61ccb0f04db0285694c35571c0fa65ee0145"
+      "bbed808a56a50c44b459bf9c513c7fc6fcfe0b878e6c20ce8763fa5a0655ddea"
     )
   })
 })

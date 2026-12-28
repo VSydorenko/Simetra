@@ -745,10 +745,7 @@ export const runtimeOperationsSchema = z.strictObject({
   create: runtimeCommandTargetSchema
     .extend({ root: runtimeRootCreateSchema.optional() })
     .optional(),
-  // `lock` — ядро фази замка документа (проведення «Ядра проведення»).
-  update: runtimeCommandTargetSchema
-    .extend({ lock: runtimeCommandTargetSchema.optional() })
-    .optional(),
+  update: runtimeCommandTargetSchema.optional(),
   // Лише в документа з рухами (`post`/`unpost` разом).
   post: runtimePostTargetSchema.optional(),
   // `reopen` — ядро повторного відкриття проведеного документа.
@@ -757,13 +754,8 @@ export const runtimeOperationsSchema = z.strictObject({
     .optional(),
   // `targets` — функція переліку підлеглих рядків, чию позначку ще треба
   // змінити; лише в довідника, що має підлеглі. Без поля позначка не поширюється.
-  // `lock` — ядро фази замка документа з рухами: під ним судять, чи скасовувати
-  // проведення.
   markDeletion: runtimeCommandTargetSchema
-    .extend({
-      targets: qualifiedNameSchema.optional(),
-      lock: runtimeCommandTargetSchema.optional(),
-    })
+    .extend({ targets: qualifiedNameSchema.optional() })
     .optional(),
   delete: runtimeCommandTargetSchema.optional(),
   // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
@@ -781,6 +773,14 @@ export const runtimeOperationsSchema = z.strictObject({
   issuePrincipalKey: runtimeOperationTargetSchema.optional(),
   revokePrincipalKey: runtimeOperationTargetSchema.optional(),
 })
+
+/** The operations that change an existing row through a lock kernel. */
+const LOCKED_OPERATIONS = [
+  "update",
+  "markDeletion",
+  "publish",
+  "unpublish",
+] as const satisfies readonly (keyof z.infer<typeof runtimeOperationsSchema>)[]
 
 const operationFactSchema = z.strictObject({
   /** The action the rights context of the operation names. */
@@ -994,6 +994,15 @@ export const runtimeObjectSchema = catalogEntrySchema
      * T3 refuses a call that needs it.
      */
     admit: qualifiedNameSchema.optional(),
+    /**
+     * The function that locks an existing row and judges the version, the right
+     * and the fields before any application code (`<t>_lock(p_action, p_id,
+     * p_expected_version, p_expected_values, p_keys)`). Outside `operations`, as
+     * `admit`: one function serves every operation of `LOCKED_OPERATIONS`, and
+     * its rights context is the context of that operation. Present exactly when
+     * the object has one of them.
+     */
+    lock: qualifiedNameSchema.optional(),
     constraints: z.array(runtimeConstraintSchema),
   })
   .superRefine((object, ctx) => {
@@ -1029,6 +1038,19 @@ export const runtimeObjectSchema = catalogEntrySchema
         code: "custom",
         path: ["rootCreate"],
         message: "rootCreate differs from operations.create.root",
+      })
+    }
+    // Без функції T3 виконав би код застосунку до замка, а зайва без операцій
+    // означала б каталог від іншої збірки компілятора.
+    const { operations } = object
+    const locked = LOCKED_OPERATIONS.some((o) => operations?.[o] !== undefined)
+    if (locked !== (object.lock !== undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["lock"],
+        message: locked
+          ? "catalog.lock-missing: the object has an operation that changes an existing row, but no lock function. Every object with update, markDeletion, publish or unpublish carries lock. Rebuild both catalogs with `simetra compile --out <dir>`."
+          : "catalog.lock-unused: the object has a lock function, but no operation that changes an existing row. lock comes only with update, markDeletion, publish or unpublish. Rebuild both catalogs with `simetra compile --out <dir>`.",
       })
     }
     // Клієнт судить про команди за фактами, а ядро — за `operations`.

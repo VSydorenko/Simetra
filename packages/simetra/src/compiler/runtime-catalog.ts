@@ -980,6 +980,7 @@ function runtimeObject(
     kernelHash: kernelHashOf(operations),
     operations,
     admit: contract.functions.admit,
+    lock: contract.functions.lock,
     constraints: constraints(table, facts, numbering),
   }
 }
@@ -1181,12 +1182,7 @@ function operationsOf(
             root: rootCreate(objectId, model),
           },
         }),
-    update: {
-      ...target(functions.save, actions.update),
-      ...(contract.posting === undefined
-        ? {}
-        : { lock: target(contract.posting.functions.lock, actions.update) }),
-    },
+    update: target(functions.save, actions.update),
     ...postingOperations(contract, model),
     ...(functions.markDeletion === undefined ||
     actions.markDeletion === undefined
@@ -1199,14 +1195,6 @@ function operationsOf(
             ...(functions.markTargets === undefined
               ? {}
               : { targets: functions.markTargets }),
-            ...(contract.posting === undefined
-              ? {}
-              : {
-                  lock: target(
-                    contract.posting.functions.markLock,
-                    actions.markDeletion
-                  ),
-                }),
           },
         }),
     ...(functions.delete === undefined || actions.delete === undefined

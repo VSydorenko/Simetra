@@ -567,12 +567,13 @@ describe("stage 4: integrity", () => {
     ).toEqual([
       "shared_admit",
       "shared_create_root",
+      "shared_lock",
       "shared_mark_deletion",
       "shared_save",
       "shared_simetra_effects",
     ])
     expect(result.diagnostics).toEqual([
-      ...Array.from({ length: 5 }, () =>
+      ...Array.from({ length: 6 }, () =>
         expect.objectContaining({
           code: "physical.function-duplicate",
           severity: "error",

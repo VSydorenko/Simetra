@@ -458,9 +458,7 @@ describe("posting and register contracts", () => {
     expect(posting[0]).toMatchObject({
       post: { schema: "public", name: "sale_post" },
       unpost: { schema: "public", name: "sale_unpost" },
-      lock: { schema: "public", name: "sale_lock" },
       reopen: { schema: "public", name: "sale_reopen" },
-      markLock: { schema: "public", name: "sale_mark_lock" },
       postMovements: { schema: "public", name: "sale_post_movements" },
       unpostMovements: { schema: "public", name: "sale_unpost_movements" },
     })
@@ -1132,9 +1130,7 @@ describe("posting and register contracts", () => {
     const names = [
       posting!.post.name,
       posting!.unpost.name,
-      posting!.lock.name,
       posting!.reopen.name,
-      posting!.markLock.name,
       posting!.postMovements.name,
       posting!.unpostMovements.name,
       posting!.movements[0]!.balanceCheck!.name,

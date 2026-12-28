@@ -8,6 +8,7 @@ import {
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
+  type RuntimeOperations,
   type StandardAction,
 } from "simetra/model"
 import { kernelHashOf } from "simetra/compiler"
@@ -149,6 +150,15 @@ const target = (table: string, fn: string, context: StandardAction) => ({
   context,
 })
 
+/** Ядро замка — рівно поряд з операцією, що змінює наявний рядок. */
+export const lockOf = (table: string, operations: RuntimeOperations) =>
+  operations.update !== undefined ||
+  operations.markDeletion !== undefined ||
+  operations.publish !== undefined ||
+  operations.unpublish !== undefined
+    ? { schema: "public", name: `${table}_lock` }
+    : undefined
+
 /**
  * Об'єкт каталогу з командами: скоуплений довідник із ключем `ref` і
  * реквізитами `code`, `company` (колонка скоупу). Перевизначення — лише те,
@@ -195,6 +205,7 @@ export function commandObject(
     ...rest,
     table: { schema: "public", name: table },
     // Після `rest`: розгорнутий запис несе факти своїх старих операцій.
+    lock: lockOf(table, operations),
     operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
   })
