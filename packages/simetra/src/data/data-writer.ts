@@ -283,13 +283,12 @@ export interface DataWriter {
    *
    * There is no `retry` and no `overwrite`: the form holds what the user typed,
    * and a repeat is a new call. After `ok`, `conflict` and `unknown` every view
-   * of the register is read again, and by the moment `settled` resolves no
-   * visible one is `ready` with the composition it had before. On a hidden tab
-   * the read waits for the tab, and an answer that was already on its way may
-   * still show as `ready` once before the new read starts. After `conflict`
-   * and `unknown` take the new `expected` from the re-read view; a repeat with
-   * the old one does no harm — if the first write reached the database, it
-   * settles `conflict`. The writer itself never repeats a `run`.
+   * of the register is read again, and by the moment `settled` resolves each is
+   * `isUnconfirmed` (`useResult`) until a read that started later succeeds:
+   * judge a view only when it is `ready` and not `isUnconfirmed`. After
+   * `conflict` and `unknown` take the new `expected` from the view re-read so;
+   * a repeat with the old one does no harm — if the first write reached the
+   * database, it settles `conflict`. The writer itself never repeats a `run`.
    *
    * Throws synchronously, before the transport, only for a caller error, as a
    * `DataError`: `data.unknown-object` for a name that is not a register of the

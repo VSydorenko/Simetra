@@ -235,6 +235,80 @@ describe("the re-read after a register write", () => {
   })
 })
 
+// Форма бере нову базу з вигляду: склад, прочитаний до запису, вона мусить
+// відрізнити й тоді, коли він показаний як готовий.
+describe("`isUnconfirmed` of a view", () => {
+  /** Кожен почутий знімок: стан, ознака й показані значення. */
+  const heardOf = ({
+    seen,
+  }: Pick<Awaited<ReturnType<typeof opened>>, "seen">) =>
+    seen.map(({ status, isUnconfirmed, rows }) => [
+      ...[status, isUnconfirmed],
+      ...rows.map((row) => row.values.rate),
+    ])
+  const write = (h: Awaited<ReturnType<typeof opened>>) =>
+    h.core.writeRecords(RATES, [mergeRate("43", rateRow("41"))]).settled
+
+  it("a hidden tab: ready and unconfirmed until the read after it returns", async () => {
+    const h = await opened()
+    h.core.suspend()
+    h.seen.length = 0
+    const before = h.reads()
+    await write(h)
+    expect(heardOf(h)).toEqual([["ready", true, "41"]])
+    await settle()
+    expect(heardOf(h)).toEqual([["ready", true, "41"]])
+    expect(h.reads()).toBe(before)
+    h.core.resume()
+    await settle()
+    expect(h.reads()).toBe(before + 1)
+    expect(heardOf(h).at(-1)).toEqual(["ready", false, "43"])
+  })
+
+  it("an older read lands as ready and unconfirmed; the newer one confirms", async () => {
+    const h = await opened()
+    h.fake.hold = (read) => read.register !== undefined
+    h.view.refresh()
+    await settle()
+    const old = h.fake.take()
+    const before = h.fake.clock
+    await write(h)
+    h.seen.length = 0
+    old.answer(before)
+    await settle()
+    expect(heardOf(h)).toEqual([
+      ["ready", true, "41"],
+      ["refreshing", true, "41"],
+    ])
+    h.fake.take().answer()
+    await settle()
+    expect(heardOf(h).at(-1)).toEqual(["ready", false, "43"])
+  })
+
+  it("a failed read leaves it, the next successful one lifts it", async () => {
+    const h = await opened()
+    h.fake.hold = (read) => read.register !== undefined
+    await write(h)
+    await settle()
+    h.fake.take().fail("command.unavailable")
+    await settle()
+    expect(heardOf(h).at(-1)).toEqual(["error", true, "41"])
+    h.fake.hold = undefined
+    h.view.refresh()
+    await settle()
+    expect(heardOf(h).at(-1)).toEqual(["ready", false, "43"])
+  })
+
+  it("a read of the user without a change never sets it", async () => {
+    const h = await opened()
+    h.view.refresh()
+    await settle()
+    expect(h.seen.map((x) => x.status)).toContain("refreshing")
+    expect(h.seen.map((x) => x.isUnconfirmed)).not.toContain(true)
+    expect(h.view.getSnapshot().isUnconfirmed).toBe(false)
+  })
+})
+
 /** Осідання й дія, яка прибирає відмову. */
 async function refused(m: Mutation) {
   const result = await m.settled

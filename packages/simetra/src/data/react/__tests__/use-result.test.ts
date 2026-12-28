@@ -5,14 +5,18 @@ import { renderToString } from "react-dom/server"
 import type { SourceAdapter } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
+  KERNEL_HASH,
   RECORDER_ID,
   catalogEntry,
+  catalogEntryRecords,
 } from "../../../model/runtime/__tests__/entries"
 import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
+import { runtimeHandleOf } from "../../runtime/handle"
 import { createRuntimeHolder } from "../../runtime/holder"
 import { createDataRuntime, type DataRuntime } from "../../runtime/runtime"
 import {
   OBJECTS,
+  S,
   key,
   registerReads,
   seed,
@@ -36,6 +40,8 @@ import {
 // `createDataRuntime` → тримач → хук.
 
 // Параметр `recorder` регістра вимагає документа-реєстратора в каталозі.
+/** Регістр, у який пишуть: відповіді на запис транспорт тут не має. */
+const rates = catalogEntryRecords({ kernelHash: KERNEL_HASH })
 const objects = [
   ...OBJECTS,
   catalogEntry({
@@ -52,7 +58,7 @@ afterEach(() => {
 const flush = () => act(async () => void (await settle()))
 
 function setup() {
-  const fake = createFakeSource({ objects, registers: [named] })
+  const fake = createFakeSource({ objects, registers: [named, rates] })
   fake.setRegisterRows(
     STOCK,
     "movements",
@@ -63,7 +69,7 @@ function setup() {
   )
   seed(fake, 1, 2)
   const runtime = createDataRuntime({
-    catalog: { ...clientCatalog(), objects, registers: [named] },
+    catalog: { ...clientCatalog(), objects, registers: [named, rates] },
     transport: async (body) => {
       if (body.request.type !== "read") return ok(null)
       return ok(
@@ -161,6 +167,7 @@ describe("useResult", () => {
     const { runtime } = setup()
     const view = mount(undefined, input())
     expect(view.last()).toMatchObject({ status: "loading", rows: [] })
+    expect(view.last().isUnconfirmed).toBe(false)
     act(() => view.holder.replace(runtime))
     await flush()
     expect(hours(view.last()).slice(0, 2)).toEqual(["1", "2"])
@@ -170,6 +177,38 @@ describe("useResult", () => {
       ...{ hasMore: false, atLimit: false },
     })
     act(() => view.last().loadMore())
+  })
+
+  it("a write with a lost answer renders the rows as unconfirmed until they are read", async () => {
+    const { fake, runtime } = setup()
+    const row = { org: S, region: S, rate: "41" }
+    fake.setRegisterRows("InformationRegister.Rates", "records", [row])
+    const register = { kind: "InformationRegister", name: "Rates" } as const
+    const view = mount(runtime, { query: { register, source: "records" } })
+    await flush()
+    const shown = (from = 0) =>
+      view.frames
+        .slice(from)
+        .map((frame) => [
+          frame.status,
+          frame.isUnconfirmed,
+          frame.rows[0]?.values.rate,
+        ])
+    expect(shown().at(-1)).toEqual(["ready", false, "41"])
+    const from = view.frames.length
+    fake.hold = (read) => read.register !== undefined
+    runtimeHandleOf(runtime).writer.writeRecords("InformationRegister.Rates", [
+      {
+        ...{ mode: "merge", filter: { org: S, region: S } },
+        ...{ records: [{ rate: "43" }], expected: [row] },
+      },
+    ])
+    await flush()
+    expect(shown(from).at(-1)).toEqual(["refreshing", true, "41"])
+    fake.hold = undefined
+    act(() => fake.deliverAll())
+    await flush()
+    expect(shown().at(-1)).toEqual(["ready", false, "41"])
   })
 
   it("renders on the server as loading and sends nothing", () => {
