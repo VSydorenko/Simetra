@@ -350,7 +350,9 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     },
     dropFilter(filter) {
       const { filters = [], ...rest } = settings
-      const left = filters.filter((one) => one !== filter)
+      // За змістом: сховище судить вибране щоразу наново, і об'єкт уже інший.
+      const text = JSON.stringify(filter)
+      const left = filters.filter((one) => JSON.stringify(one) !== text)
       report.choose({
         ...choice,
         settings: { ...rest, ...(left.length === 0 ? {} : { filters: left }) },

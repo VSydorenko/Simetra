@@ -318,7 +318,7 @@ describe("saving", () => {
     expect(o.variants()).toEqual(["By client", "By product", "Mine*"])
     const { own } = o.choice()
     expect(own).toMatchObject({ name: "Mine", base: { bodySeen: true } })
-    const { body } = o.fake.row(OBJECT, own!.id)!.values as {
+    const { body } = o.fake.row(OBJECT, own!.id)!.values as unknown as {
       body: ReportVariantBody
     }
     // Повна копія: варіант розробника може змінитись чи зникнути.
@@ -469,11 +469,34 @@ describe("an opened variant", () => {
     expect(fresh()).toEqual(["By client*", "By product"])
   })
 
-  it("a refusal of the server keeps what stands and offers a repeat", async () => {
+  it("while it is read the report stands as it was; a failure is said and repeated", async () => {
     const o = await mount([MINE])
-    o.fake.server.failNext = "command.unavailable"
+    o.fake.hold = isCard
     await o.choose("Mine")
     expect(o.variants()[0]).toBe("By client*")
+    expect(o.text()).toContain("Opening «Mine»…")
+    await act(async () => {
+      o.fake.hold = undefined
+      o.fake.take().fail("command.forbidden")
+      await settle(2_000)
+    })
+    expect(o.variants()[0]).toBe("By client*")
+    expect(o.sent).toHaveLength(0)
+    await o.press("Retry")
+    expect(o.variants().at(-1)).toBe("Mine*")
+  })
+
+  it("the last press is the one that acts", async () => {
+    const o = await mount([MINE])
+    o.fake.hold = isCard
+    await o.choose("Mine")
+    await o.choose("By product")
+    o.fake.hold = undefined
+    await act(async () => {
+      for (const read of [...o.fake.pending]) read.answer()
+      await settle(2_000)
+    })
+    expect(o.variants()[1]).toBe("By product*")
   })
 })
 
