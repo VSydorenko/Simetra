@@ -246,6 +246,17 @@ export interface CoreSession {
    * default. A host picks `full` or `window` forms by it.
    */
   residencyOf(object: ObjectName): "full" | "window"
+  /**
+   * Whether the store learned after `start` that the row of `key` — or, without
+   * a key, the scope — may not be shown any more: it was removed, hidden or
+   * purged. For an answer the store does not keep (`fill`); a denied right alone
+   * is not a change since `start`, see {@link rightsLosses}.
+   */
+  movedSince(
+    object: ObjectName,
+    at: { readonly key: Key } | { readonly scope: Key | null },
+    start: number
+  ): boolean
   /** The session token: invalid after `close`. */
   token(): GenerationToken
   /** The current session epoch: a read started now carries it. */
@@ -3240,6 +3251,31 @@ export function createCore(options: {
     residencyOf: (object) =>
       options.residency?.get(objectOf(object).entry.id) ?? "window",
     token: () => session.token(),
+    movedSince(object, at, start) {
+      const { verdict } = session
+      const isRow = "key" in at
+      const entry = isRow ? objects.get(object)?.rows.get(at.key) : undefined
+      // Вилучений рядок і рядок, що переїхав у заборонену чи поховану пару,
+      // сховище позначає лише в самому записі: в епохах ключа їх не видно. Чи
+      // новіша позначка за запит, каже вердикт.
+      if (entry !== undefined) {
+        const lifted = verdict.lifts(entry, start)
+        if (entry.removed !== undefined && !lifted.removed) return true
+        if (entry.stale.hidden !== undefined && !lifted.hidden) return true
+      }
+      return verdict
+        .marks(
+          object,
+          // Ключа нового запису ще ніхто не знає: судить лише його пара.
+          isRow ? at.key : "",
+          entry,
+          // Пари рядка, якого сховище не тримає, не знає ніхто: краще спитати
+          // зайвий раз, ніж показати вміст похованого скоупу.
+          isRow ? (entry === undefined ? "unknown" : undefined) : at.scope,
+          start
+        )
+        .some(({ kind }) => kind !== "denied")
+    },
     readEpoch: () => session.epochs.now(),
     commit(fn, token) {
       return session.commit(

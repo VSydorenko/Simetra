@@ -15,6 +15,20 @@ import type { CompiledModel, SourceObject } from "./compile"
 import { registerSingletonOf } from "./stages/model"
 
 /**
+ * Чи лінивий реквізит шапки: явний `load`, інакше типове за типом — великі
+ * значення не читаються разом із рядком.
+ */
+export function loadsLazily(
+  load: "eager" | "lazy" | undefined,
+  type: string | undefined
+): boolean {
+  return (
+    load === "lazy" ||
+    (load === undefined && (type === "Bytes" || type === "RichText"))
+  )
+}
+
+/**
  * Типи значення колонки: логічні плюс дві форми `CustomTable`. Закритий
  * перелік, щоб відображення в TS було вичерпним на етапі компіляції, а не
  * мовчазним запасним варіантом.

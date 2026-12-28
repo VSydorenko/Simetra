@@ -46,6 +46,7 @@ import {
   type StandardTabularSectionDef,
   choiceReferences,
   customActionReferences,
+  objectEventReferences,
   numeratorReferences,
   accessDimensionReferences,
   accessReferences,
@@ -870,6 +871,7 @@ export const catalogKind: KindDefinition = {
   tabularSectionColumns: () => tabularRowColumns(false),
   elementReferences: (obj) => [
     ...presentationElementReferences(obj),
+    ...objectEventReferences(obj as Catalog),
     ...customActionReferences(obj as Catalog),
     ...choiceReferences(obj as Catalog),
     ...(roleOf(obj).ownership === undefined

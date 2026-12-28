@@ -12,6 +12,7 @@ import {
   type EnumValue,
   type LocalizedString,
   type MetadataRef,
+  type ObjectEvent,
   type PhysicalTable,
   type SaveMode,
   type CatalogRightsCarrier,
@@ -62,6 +63,7 @@ import type {
 } from "./contracts"
 import {
   entityFields,
+  loadsLazily,
   objectEntity,
   type EntityContext,
   type EntityField,
@@ -887,6 +889,7 @@ function runtimeObject(
       object.kind,
       object.data as { saveMode?: SaveMode }
     ),
+    ...fillingOf(object),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {
@@ -976,8 +979,24 @@ function runtimeObject(
     operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
     operations,
+    admit: contract.functions.admit,
     constraints: constraints(table, facts, numbering),
   }
+}
+
+/** Оголошення `filling`: ті самі частини шляху, що в `changed` причини. */
+function fillingOf(object: SourceObject): Pick<RuntimeObject, "filling"> {
+  const entry = (object.data as { events?: ObjectEvent[] }).events?.find(
+    (e) => e.event === "filling"
+  )
+  if (entry === undefined) return {}
+  const whenChanged = entry.whenChanged?.map((path) => {
+    const dot = path.indexOf(".")
+    return dot === -1
+      ? { attribute: path }
+      : { section: path.slice(0, dot), attribute: path.slice(dot + 1) }
+  })
+  return { filling: whenChanged === undefined ? {} : { whenChanged } }
 }
 
 /**
@@ -1438,10 +1457,7 @@ function attributes(
     const lazy =
       keys.header &&
       (field.standard?.load === "lazy" ||
-        (field.element !== undefined &&
-          (load === "lazy" ||
-            (load === undefined &&
-              (value?.type === "Bytes" || value?.type === "RichText")))))
+        (field.element !== undefined && loadsLazily(load, value?.type)))
     // Межа входу — і стандартному атрибуту: його `Text` теж пише команда.
     // Без явної межі визначення діє типова за типом (П1).
     const maxBytes =

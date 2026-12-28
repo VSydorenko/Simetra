@@ -215,7 +215,7 @@ export function checkCall(
   else if (action !== "unpost" && payload.tabularSections !== undefined)
     checkLines(
       entry,
-      action,
+      what`perform of ${ident(action)}`,
       payload.tabularSections,
       isRecord(target) && "new" in target
     )
@@ -362,13 +362,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * also takes the owner and the line number, which the server refuses.
  */
 // Текст не несе ні номера рядка, ні ключа, ні чужого імені: помилку показує хост.
-function checkLines(
+export function checkLines(
   entry: CatalogEntry,
-  action: PerformableAction,
+  /** What the caller called, for the text of the error. */
+  call: What,
   sections: unknown,
   creates: boolean
 ): void {
-  const on = what`perform of ${ident(action)} on ${ident(`${entry.kind}.${entry.name}`)}`
+  const on = what`${call} on ${ident(`${entry.kind}.${entry.name}`)}`
   if (creates && entry.rootCreate === true)
     throw new DataError(
       "data.perform-root-tabular-sections",

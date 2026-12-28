@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { catalogIndex, type CatalogEntry } from "simetra/model"
 import { createWriter, writerOf } from "../data-writer"
 import type { CoreSession } from "../store/core"
+import type { FillCall } from "../store/fill-call"
 import { mutationStatus } from "../store/mutation-status"
 import { runtimeHandleOf } from "../runtime/handle"
 import type { DataRuntime } from "../runtime/runtime"
@@ -80,7 +81,11 @@ const stub = () => {
     perform: record,
     defaults: record,
   } as unknown as CoreSession
-  return { writer: createWriter(core, catalogIndex(ROOT_OBJECTS)), got }
+  const fill: FillCall = (...args) => {
+    got.push(args)
+    return Promise.resolve({ status: "stale" })
+  }
+  return { writer: createWriter(core, catalogIndex(ROOT_OBJECTS), fill), got }
 }
 
 describe("the input of the writer is judged and journaled as one snapshot", () => {
@@ -1139,5 +1144,24 @@ describe("the lines of perform are a full copy", () => {
       expect.objectContaining({ code: "data.perform-payload-invalid" })
     )
     expect(h.sent()).toBe("[]")
+  })
+
+  it("content of fill: values and lines", async () => {
+    const h = stub()
+    const values = flip({}, "title")
+    const line = { ref: key(2), qty: 1 }
+    void h.writer.fill({
+      ...{ object: TASK, target: { new: true }, cause: { type: "new" } },
+      content: { values, tabularSections: { lines: [line] } },
+    })
+    // Форма живе далі, доки запит чекає знімка прав.
+    line.qty = 2
+    await settle()
+    expect(h.got[0]![0]).toMatchObject({
+      content: {
+        values: { title: "first-read" },
+        tabularSections: { lines: [{ qty: 1 }] },
+      },
+    })
   })
 })

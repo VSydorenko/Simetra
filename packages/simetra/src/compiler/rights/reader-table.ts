@@ -90,6 +90,11 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
   },
   {
     reader:
+      "catalogCommand:function:public.<globalAssignments>_admit(text,uuid,uuid)",
+    verdicts: { serviceLevel: { class: "writeJudged" } },
+  },
+  {
+    reader:
       "catalogCommand:function:public.<globalAssignments>_delete(uuid,int8)",
     verdicts: { serviceLevel: { class: "writeJudged" } },
   },
@@ -102,6 +107,10 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
     reader:
       "catalogCommand:function:public.<globalAssignments>_save(jsonb,int8,jsonb)",
     verdicts: { serviceLevel: { class: "writeJudged" } },
+  },
+  {
+    reader: "catalogCommand:function:public.<membership>_admit(text,uuid,uuid)",
+    verdicts: { serviceLevel: { class: "readJudged" } },
   },
   {
     reader: "catalogCommand:function:public.<membership>_delete(uuid,int8)",
@@ -129,6 +138,13 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
   },
   {
     reader:
+      "catalogCommand:function:public.<scopeAssignments>_admit(text,uuid,uuid)",
+    verdicts: {
+      serviceLevel: { class: "readJudged", relations: ["rowUnderCheck"] },
+    },
+  },
+  {
+    reader:
       "catalogCommand:function:public.<scopeAssignments>_delete(uuid,int8)",
     verdicts: {
       serviceLevel: { class: "writeJudged", relations: ["rowUnderCheck"] },
@@ -150,6 +166,10 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
         relations: ["referenceUnderRls", "rowUnderCheck"],
       },
     },
+  },
+  {
+    reader: "catalogCommand:function:public.<table>_admit(text,uuid,uuid)",
+    verdicts: { serviceLevel: { class: "readJudged" } },
   },
   {
     reader: "catalogCommand:function:public.<table>_save(jsonb,int8,jsonb)",

@@ -27,6 +27,7 @@ import {
 import { createWriter } from "../data-writer"
 import { DataError, count, ident, namesOf, what } from "../errors"
 import { createCore, limitsOf } from "../store/core"
+import { createFillCall } from "../store/fill-call"
 import { createReportStore } from "../store/report-store"
 import { createCoreSource, createReadLimiter } from "../store/source"
 import { notSent } from "../store/write-fate"
@@ -582,11 +583,13 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       seen()
       // UUID поза каталогом клієнта нічого не називає (`errorFromWire` його
       // відкинув): судять частини запиту, як і без UUID.
-      if (request.type === "read" && error.code === "command.stale-client")
-        markRefused(
-          request.items,
+      if (request.type !== "run" && error.code === "command.stale-client") {
+        const refused =
           error.object === undefined ? undefined : response.error.object
-        )
+        if (request.type === "read") markRefused(request.items, refused)
+        else if (request.type === "fill")
+          markRefused([{ query: { object: request.object } }], refused)
+      }
     }
     throw new CommandFailure(error)
   }
@@ -767,7 +770,11 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   bindRuntimeHandle(runtime, {
     send,
     core,
-    writer: createWriter(core, index),
+    writer: createWriter(
+      core,
+      index,
+      createFillCall({ core, index, send, timeoutMs: limits.fillTimeoutMs })
+    ),
     logFormCode: ({ object, phase, error }) =>
       log({ kind: "form-handler-failed", object, phase, error }),
     reports: createReportStore({
