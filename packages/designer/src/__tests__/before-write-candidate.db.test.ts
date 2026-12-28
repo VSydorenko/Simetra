@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import type { ObjectModule, Operation } from "simetra/model"
+import {
+  PLATFORM_ROLES,
+  type ObjectModule,
+  type Operation,
+} from "simetra/model"
 import { fromPgPool } from "simetra/server"
 import {
   ROLE_FILE,
@@ -288,6 +292,35 @@ describe("шапка", () => {
     ).toMatchObject({ code: "command.conflict" })
     expect(await versionOf(id)).toBe(before)
   })
+})
+
+it("рядки збереженого й кандидата читає роль людини: схованого від неї хук не дістає", async () => {
+  const [shown, hidden] = [line(places[0]!), line(places[1]!)]
+  const id = await created([shown, hidden])
+  // Політика лише для ролі команд: власник схеми бачить обидва рядки
+  await env.owner.query(
+    `CREATE POLICY zz_hidden ON public.entry_lines AS RESTRICTIVE FOR SELECT
+       TO ${PLATFORM_ROLES.command} USING (place_id <> '${hidden.place}')`
+  )
+  const seen: unknown[][] = []
+  try {
+    expect(await linesOf(id)).toHaveLength(2)
+    await run(
+      await update(id, { values: { place: places[2] } }),
+      async (args) => {
+        const { stored, candidate } = args as unknown as Record<
+          "stored" | "candidate",
+          { rows(name: string): Promise<Values[]> }
+        >
+        for (const state of [stored, candidate])
+          seen.push((await state.rows("lines")).map(({ ref }) => ref))
+        return args.draft
+      }
+    )
+  } finally {
+    await env.owner.query("DROP POLICY zz_hidden ON public.entry_lines")
+  }
+  expect(seen).toEqual([[shown.ref], [shown.ref]])
 })
 
 it("документ на 5 000 рядків: рядки, товари й відповідь — усі", async () => {
