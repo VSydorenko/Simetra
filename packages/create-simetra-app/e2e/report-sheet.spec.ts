@@ -74,49 +74,50 @@ async function open(page: Page, width: number) {
   return area
 }
 
-test("the widths hold, the header goes with the rows, the names stay, no gap opens while the sheet scrolls", async ({
-  page,
-}) => {
-  const area = await open(page, 700)
-  const look = () =>
-    area.evaluate((node) => {
-      const box = node.getBoundingClientRect()
-      const tables = [...node.querySelectorAll("table")]
-      const mid = box.top + box.height / 2
-      const under = document.elementFromPoint(box.left + 200, mid)
-      const own = under?.closest("table")
-      const head = own?.tHead?.getBoundingClientRect()
-      const name = under
-        ?.closest("tr")
-        ?.querySelector(".simetra-sheet__name")
-        ?.getBoundingClientRect()
-      return {
-        widths: tables.map((table) => table.offsetWidth),
-        onRow: under?.closest("[data-row-key]") != null,
-        isHeadGone: head && head.bottom <= box.top,
-        name: name && Math.round(name.left - box.left),
-      }
+for (const width of [390, 1280])
+  test(`the widths hold, the header goes with the rows, the names stay, no gap opens while the sheet scrolls (${width} px)`, async ({
+    page,
+  }) => {
+    const area = await open(page, width)
+    const look = () =>
+      area.evaluate((node) => {
+        const box = node.getBoundingClientRect()
+        const tables = [...node.querySelectorAll("table")]
+        const mid = box.top + box.height / 2
+        const under = document.elementFromPoint(box.left + 200, mid)
+        const own = under?.closest("table")
+        const head = own?.tHead?.getBoundingClientRect()
+        const name = under
+          ?.closest("tr")
+          ?.querySelector(".simetra-sheet__name")
+          ?.getBoundingClientRect()
+        return {
+          widths: tables.map((table) => table.offsetWidth),
+          onRow: under?.closest("[data-row-key]") != null,
+          isHeadGone: head && head.bottom <= box.top,
+          name: name && Math.round(name.left - box.left),
+        }
+      })
+    const { widths } = await look()
+    for (const part of [0.1, 0.35, 0.5, 0.75]) {
+      await area.evaluate((node, to) => {
+        node.scrollTop = to * node.scrollHeight
+      }, part)
+      // Подія прокрутки приходить наступним кадром.
+      await expect
+        .poll(look, { message: `at ${part}` })
+        .toMatchObject({ widths, onRow: true, isHeadGone: true })
+    }
+    // Друга частина: назва стоїть, коли числа їдуть убік.
+    await area.evaluate((node) => {
+      node.scrollTop = node.scrollHeight
+      node.scrollLeft = node.scrollWidth
     })
-  const { widths } = await look()
-  for (const part of [0.1, 0.35, 0.5, 0.75]) {
-    await area.evaluate((node, to) => {
-      node.scrollTop = to * node.scrollHeight
-    }, part)
-    // Подія прокрутки приходить наступним кадром.
+    expect(await area.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0)
     await expect
-      .poll(look, { message: `at ${part}` })
-      .toMatchObject({ widths, onRow: true, isHeadGone: true })
-  }
-  // Друга частина: назва стоїть, коли числа їдуть убік.
-  await area.evaluate((node) => {
-    node.scrollTop = node.scrollHeight
-    node.scrollLeft = node.scrollWidth
+      .poll(look)
+      .toMatchObject({ widths, onRow: true, isHeadGone: true, name: 0 })
   })
-  expect(await area.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0)
-  await expect
-    .poll(look)
-    .toMatchObject({ widths, onRow: true, isHeadGone: true, name: 0 })
-})
 
 test("an empty part stays in sight beside a wide one; a color keeps the weight of a total", async ({
   page,
