@@ -280,7 +280,7 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 «Вхід лишає обов'язкове порожнім» (`mayLack`,
 `packages/simetra/src/server/fill-check.ts`) — `required` чи `requiredForItem`, порожні
 в названому значенні чи в клітинці надісланого рядка ТЧ, яких база не заповнить; у
-`create` — також не названі, а перед `post` — ще й `requiredOnPost`. Вдалий запис із
+`create` — також не названі, а в `create` перед `post` — ще й `requiredOnPost`. Вдалий запис із
 форми під це не потрапляє.
 
 - Обидві функції — [Ядро запису](write-core.md) «Допуск» і «Замок до коду
