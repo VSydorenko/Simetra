@@ -412,8 +412,17 @@ function partOf(
   targets: Targets,
   collator: FilterCollator
 ): ReportResultPart {
+  // Те саме десяткове число база пише на різних рівнях і в різних перетинах
+  // по-різному, а екран зводить дерево колонок за рівністю ключів: запис на
+  // всю частину один, перший.
+  const written = new Map<string, ReportKeyValue>()
   const naming = (key: readonly ReportKeyPart[]) =>
-    key.map((one) => ({ ...one, value: named(one.value, targets) }))
+    key.map((one) => {
+      const id = `${one.field} ${pathOf(resolved, [one])}`
+      const value = written.get(id) ?? named(one.value, targets)
+      written.set(id, value)
+      return { ...one, value }
+    })
   const isTable = part.cols.length > 0
   // Колонка списку — підсумок рядка: вона є, хоч би що дала база.
   const heads = isTable

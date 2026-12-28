@@ -365,17 +365,25 @@ it("children stay under their parent, each level in the same order", async () =>
   ).toEqual(["", "2", "2/1.00", "2/2.00", "1", "1/2.00", "1/1.00"])
 })
 
-it("one decimal key with another number of zeros is the same parent", async () => {
+// Екран зводить шапку за рівністю ключів, тож запис одного ключа — один.
+it("one decimal key with another number of zeros is one parent, written one way", async () => {
+  const rows: Row[] = [
+    [{ place_amount: "1.0", place_rating: 1 }],
+    [{ place_amount: "1.000", place_rating: 2 }],
+    [{ place_amount: "1.00" }],
+    [{}],
+  ]
+  const groups: Field[] = ["amount", "rating"]
+  const paths = ["", "1.0", "1.0/1", "1.0/2"]
+  expect(await orderOf(groups, rows)).toEqual(paths)
+  const { result } = await formed(groups, rows, [], {}, "closing", 2)
   expect(
-    await orderOf(
-      ["amount", "rating"],
-      [
-        [{ place_amount: "1.0", place_rating: 1 }],
-        [{ place_amount: "1.00" }],
-        [{}],
-      ]
+    result.parts[0]!.columns.map(({ path }) =>
+      path
+        .map(({ value }) => (value.type === "value" ? value.value : "?"))
+        .join("/")
     )
-  ).toEqual(["", "1.00", "1.0/1"])
+  ).toEqual(paths)
 })
 
 it("a field the report does not group by has no effect", async () => {
