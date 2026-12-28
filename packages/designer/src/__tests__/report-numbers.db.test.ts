@@ -680,7 +680,11 @@ describe("names of references and the order of rows", () => {
       }))
     )
     const query = { groups: ["document"], measures: ["closing"] }
-    const visible = named("Document", "Settlement")
+    // Документ зветься номером, тож несе й дату; схований — ні того, ні того.
+    const visible = (id: string, number: string) => ({
+      ...named("Document", "Settlement")(id, number),
+      date: "2025-02-01T10:00:00+00:00",
+    })
     const hidden = (id: string) => ({
       type: "hiddenRef",
       ref: { kind: "Document", name: "Settlement" },

@@ -136,7 +136,7 @@ describe("the rows of the screen", () => {
   const FIELDS = [field(REF), field(REF, G)]
   const UNKNOWN = leaf("ne", B)
   const variant = {
-    ...{ parts: [], measures: [] },
+    ...{ parts: [], measures: [], screen: [F, G] },
     filters: [leaf("in", [A], G), UNKNOWN, leaf("eq", A)],
   } as unknown as CatalogEntryReport["variants"][number]
   /** Ті самі відбори: навпаки й з ключами в іншому порядку. */
@@ -208,8 +208,9 @@ describe("the rows of the screen", () => {
   // Два відбори одного поля: рядок веде перший, а зміна не робить ним другого.
   it("a second filter of the same field stays in force beside the row", () => {
     const two = {
+      screen: [F, G],
       filters: [leaf("in", [A, B]), leaf("in", [A])],
-    } as typeof variant
+    } as unknown as typeof variant
     const of = { settings: { ...settings, filters: two.filters! } }
     const read = (choice: typeof of) => screenRows(FIELDS, two, choice, KYIV)
     const off = withRow(read(of), two, of, KYIV, F, {

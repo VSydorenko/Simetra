@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  lastOf,
   neighbour,
   opened,
   shownPages,
@@ -75,6 +76,25 @@ it("the recent records: the last visited first, once, at most 20", () => {
   expect(keys(all).slice(0, 3)).toEqual(["p5", "p20", "p19"])
   expect(keys(all)).not.toContain("p0")
   expect(visited(all, ref("p5"))).toBe(all)
+})
+
+it("a drill leaves first, though it was used last, and stays a drill", () => {
+  const drill = (pages: readonly OpenPage[], name: string) =>
+    opened(pages, ref(name), undefined, true)
+  const full = drill(drill(open(...names(18)), "d1"), "d2")
+  const next = opened(full, ref("new"))
+  expect(keys(next)).toEqual([...names(18), "d2", "new"])
+  // Щойно відкрита не йде сама; повернення й новий вибір ознаки не знімають.
+  const shown = opened(drill(next, "d3"), ref("d3"))
+  expect(keys(shown)).toEqual([...names(18), "new", "d3"])
+  const settings = { variant: "v" } as unknown as OpenPage["settings"]
+  const [last] = withChoice(opened(shown, ref("p0")), ref("d3"), {
+    settings,
+  }).slice(-1)
+  expect(last).toMatchObject({ key: "d3", derived: true, settings })
+  expect(lastOf(shown, "Catalog.Task")?.key).toBe("new")
+  // Без розшифровок — як завжди.
+  expect(keys(opened(open(...names(20)), ref("new")))[0]).toBe("p1")
 })
 
 describe("what is chosen in an open report", () => {

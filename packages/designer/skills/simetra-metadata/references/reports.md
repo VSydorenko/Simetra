@@ -1,7 +1,7 @@
 # Reports: `Report`
 
 Contents: when to declare one; the file; fields and measures; formulas;
-variants; period and document; the look of a variant; on a card and on your own screen; scope and rights; the request and the answer; refusals.
+variants; period and document; the look of a variant; on a card and on your own screen; the menu of a number; scope and rights; the request and the answer; refusals.
 
 A report declares how to total an accumulation register: fields to group and
 filter by, measures, and ready settings. The platform counts the numbers under
@@ -237,6 +237,48 @@ return (
   `initial` is read once, for a new instance; another `fixed` is another report.
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
+- `fixedNote` says beside a fixed filter where it comes from.
+
+## The menu of a number, and opening a report from code
+
+A press on a number opens its menu: break down by a field, filter, order, group, open
+the record, copy. Break down, filter, order and group open the same report again as a page
+of its own, formed at once, so they need a page of the report made with `reportRoute`: a
+report that stands only in a card has none of them. Nothing else is declared. Add items of
+your own by the name of the report:
+
+```ts
+export const app = simetraApp(clientCatalog, {
+  reportItems: {
+    StockFlow: ({ keys, period }, { openReport }) => {
+      const { product } = keys
+      if (product?.type !== "ref") return []
+      return [
+        {
+          id: "sales",
+          label: "Sales of the product",
+          onSelect: () =>
+            openReport("Report.Sales", { filters: { product: product.key }, period, form: true }),
+        },
+      ]
+    },
+  },
+})
+```
+
+- The items show on the page of the report, in a card and on a screen of your own. A name
+  outside the catalog throws when the application starts (`shell.report-items-unknown`).
+- The function runs when the menu opens, at once: return no item where it has no sense. The
+  items stand first, so a double press on a number runs the first one. If the function or an
+  `onSelect` throws, the menu of the platform stays, and the runtime log gets
+  `form-handler-failed`.
+- `keys` has the groups of the pressed cell by the name of the field; the document is
+  `recorder`. `hiddenRef` is a record the person may not read: do not open its card.
+- `useOpenReport()` of `simetra/ui` gives the same `openReport` to any component: `variant`,
+  `period`, `filters` (a value, a list, or `null` for empty; a document is
+  `{ type: "Document.Sale", id }`) and `form`. A value stands instead of the conditions the
+  variant has by the field. An unknown name or a value of a wrong type throws a `TypeError`.
+- The settings do not go into the address, so such a page cannot be sent as a link.
 
 ## Scope and rights
 
@@ -293,9 +335,9 @@ started from (required):
 - A key is a list of `{ "field": "<field id>", "value": … }`. The value is one of:
   `{ "type": "value", "value": "10" }` (a boolean is `true` or `false`; an enumeration gives the name of its
   value, the same for every reader); `{ "type": "empty" }`;
-  `{ "type": "ref", "ref": { "kind", "name" }, "id", "presentation" }`;
+  `{ "type": "ref", "ref": { "kind", "name" }, "id", "presentation", "date" }`;
   `{ "type": "hiddenRef", "ref", "id" }`. `presentation` is `null` when the target
-  has no name, `ref` is `null` when the scope root is a table outside the
+  has no name; `date` is there only for a document called by its number, `ref` is `null` when the scope root is a table outside the
   metadata. `hiddenRef` is a row the reader may not see. Its name
   is not given; its numbers and the totals are right, and every hidden row stays
   a row of its own.

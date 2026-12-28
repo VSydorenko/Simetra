@@ -89,7 +89,12 @@ async function opened(
   runtimes.push(runtime)
   const openCard = vi.fn()
   const adapter = {
-    ...{ openCard, list: () => undefined, newCard: () => undefined },
+    ...{
+      openCard,
+      list: () => undefined,
+      newCard: () => undefined,
+      openReport: () => undefined,
+    },
     ...{ useExitGuard: () => {}, leave: (go: () => void) => go() },
     useLeaving: () => false,
   }
