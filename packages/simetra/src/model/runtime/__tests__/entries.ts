@@ -229,6 +229,19 @@ const runtimeSection = (): RuntimeSection => ({
   ],
 })
 
+/**
+ * Ядро замка є рівно поряд з операцією, що змінює наявний рядок: схема
+ * відхиляє обидві розбіжності.
+ */
+export const lockEntry = (
+  operations: RuntimeObject["operations"] = {}
+): Pick<RuntimeObject, "lock"> =>
+  (["update", "markDeletion", "publish", "unpublish"] as const).some(
+    (o) => operations[o] !== undefined
+  )
+    ? { lock: { schema: "public", name: "task_lock" } }
+    : {}
+
 /** A runtime catalog object: the shared part plus its runtime extensions. */
 export const runtimeObject = (
   overrides: Partial<RuntimeObject> = {}
@@ -251,7 +264,11 @@ export const runtimeObject = (
     ...overrides,
   }
   // Факти — з підсумкових `operations`, а не типових: схема звіряє їх.
-  return { operationFacts: operationFactsOf(object.operations), ...object }
+  return {
+    operationFacts: operationFactsOf(object.operations),
+    ...lockEntry(object.operations),
+    ...object,
+  }
 }
 
 export const REGISTER_ID = "00000000-0000-4000-8000-000000000108"

@@ -22,8 +22,7 @@ import {
 } from "./fixtures/sql-shape"
 
 // Ядра оболонки проведення документа (`docs/architecture/posting.md` «Ядра
-// проведення», «Операції й пакет»): `post`, `unpost`, `lock`, `reopen`,
-// `mark_lock`. Форму
+// проведення», «Операції й пакет»): `post`, `unpost`, `reopen`. Форму
 // тіла перевіряє дерево операторів, а не рядок; поведінку на базі доводить
 // DB-набір.
 
@@ -101,7 +100,7 @@ function expectOrder(order: number[]) {
 }
 
 describe("ядра оболонки проведення: форма одиниць", () => {
-  it.each(["post", "unpost", "lock", "reopen", "mark_lock"])(
+  it.each(["post", "unpost", "reopen"])(
     "<doc>_%s: SECURITY INVOKER, закриті налаштування, EXECUTE лише для ролі команд",
     (name) => {
       const unit = model.sqlUnits.find(
@@ -126,7 +125,7 @@ describe("ядра оболонки проведення: форма одини�
   )
 
   it("ядра є рівно в документів, а довідник їх не має", () => {
-    for (const name of ["post", "unpost", "lock", "reopen", "mark_lock"]) {
+    for (const name of ["post", "unpost", "reopen"]) {
       expect(
         model.sqlUnits.some(
           (u) => u.identity === `function:public.ticket_${name}${ARGS}`
@@ -259,76 +258,6 @@ describe("<doc>_unpost", () => {
     expect(
       at(s, "perform", "SELECT public.task_report_post_movements($1)")
     ).toBe(-1)
-  })
-})
-
-describe("<doc>_lock", () => {
-  const shape = () => bodyShape(sqlOf("lock"))
-
-  it("контекст update, FOR NO KEY UPDATE, версія лише коли її задано, право update", () => {
-    const s = shape()
-    const locked = at(s, "execsql", lockedRow("NO KEY UPDATE"))
-    expectOrder([
-      ifAt(s, context("update")),
-      locked,
-      ifAt(s, `$2 IS NOT NULL AND ${VERSION}`),
-      ifAt(s, rightsIf("task_report", "update", "v_old")),
-    ])
-    expect(lockStrengths(s[locked]!.expressions[0]!.tree)).toEqual([
-      "LCS_FORNOKEYUPDATE",
-    ])
-    // Версію не вимагає: `p_expected_version IS NULL` не відмова.
-    expect(ifAt(s, "$2 IS NULL")).toBe(-1)
-  })
-
-  it("рядок повертає без змін: ні UPDATE, ні рухів, ні сигналу", () => {
-    const s = shape()
-    expect(
-      s.some((x) =>
-        x.expressions.some((e) => nodes(e.tree, "UpdateStmt").length > 0)
-      )
-    ).toBe(false)
-    expect(s.some((x) => x.type === "perform")).toBe(false)
-    expect(hasDelete(s)).toBe(false)
-  })
-})
-
-describe("<doc>_mark_lock", () => {
-  const shape = () => bodyShape(sqlOf("mark_lock"))
-
-  it("версія обов'язкова → контекст markDeletion → FOR NO KEY UPDATE → версія без винятку → право markDeletion", () => {
-    const s = shape()
-    const missing = ifAt(s, "$2 IS NULL")
-    const locked = at(s, "execsql", lockedRow("NO KEY UPDATE"))
-    expectOrder([
-      missing,
-      ifAt(s, context("markDeletion")),
-      locked,
-      ifAt(s, VERSION),
-      ifAt(s, rightsIf("task_report", "markDeletion", "v_old")),
-    ])
-    expect(lockStrengths(s[locked]!.expressions[0]!.tree)).toEqual([
-      "LCS_FORNOKEYUPDATE",
-    ])
-    // Та сама відмова, що й у ядрі позначки.
-    expect(raiseValues(s[missing + 1]!)).toEqual(
-      expect.arrayContaining([
-        E.invalid.errcode,
-        E.invalid.message,
-        E.invalid.expectedVersion,
-      ])
-    )
-  })
-
-  it("рядок повертає без змін: ні UPDATE, ні рухів, ні сигналу", () => {
-    const s = shape()
-    expect(
-      s.some((x) =>
-        x.expressions.some((e) => nodes(e.tree, "UpdateStmt").length > 0)
-      )
-    ).toBe(false)
-    expect(s.some((x) => x.type === "perform")).toBe(false)
-    expect(hasDelete(s)).toBe(false)
   })
 })
 

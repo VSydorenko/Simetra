@@ -255,17 +255,16 @@ describe("command runtime over the engine target", () => {
   // Контекст кожної фази ставиться окремим оператором безпосередньо перед її
   // ядром: зовнішня фаза під контекстом фази `ctx.run` дістала б відмову ядра
   // (`docs/architecture/rights.md` «Політики запису й ядро команди»).
-  it("beforeWrite with ctx.run writes both rows, each under its own phase context", async () => {
+  it("onWrite with ctx.run writes both rows, each under its own phase context", async () => {
     const log = randomUUID()
     const module = defineObjectModule({
-      beforeWrite: async ({ ctx, draft }) => {
+      onWrite: async ({ ctx }) => {
         await ctx.run({
           action: "create",
           object: GAUGE_LOG,
           id: log,
           values: { org: env.me.org, note: "from hook" },
         })
-        return draft
       },
     })
     const rt = await runtime(fromPgPool(env.direct), {
@@ -276,23 +275,26 @@ describe("command runtime over the engine target", () => {
     expect(
       result.changes.map((c) => [c.object.name, c.id, c.operation])
     ).toEqual([
-      ["GaugeLog", log, "create"],
       ["Gauge", id, "create"],
+      ["GaugeLog", log, "create"],
     ])
     expect(await exists(GAUGE_TABLE, id)).toBe(true)
     expect(await exists("gauge_log", log)).toBe(true)
   })
 
-  // CAS за полями й хук `beforeWrite` (ADR-0096): хук виконується до замка
-  // рядка, тож для його об'єкта рантайм не передає ядру базу полів і ядро
-  // звіряє версію. Та сама зміна з тією самою базою після чужої правки іншого
-  // поля без модуля проходить — різницю дає лише модуль.
-  it("expectedValues on an object with beforeWrite: a concurrent change of another field is conflict version", async () => {
+  // Звірка — факт входу (ADR-0204): поля судить замок, тож правка іншого поля
+  // проходить і з хуком, а хук читає вже чужу зміну.
+  it("expectedValues on an object with beforeWrite: a concurrent change of another field passes, and the hook reads it; the same field is conflict fields", async () => {
+    const seen: unknown[] = []
     const plain = await runtime(fromPgPool(env.direct))
     const hooked = await runtime(fromPgPool(env.direct), {
       objectModules: {
         [MODULE_KEY]: defineObjectModule({
-          beforeWrite: ({ draft }) => draft,
+          beforeWrite: async ({ ctx, draft }) => {
+            const { rows } = await ctx.read({ object: GAUGE, id: ctx.id })
+            seen.push(rows[0]?.reading)
+            return draft
+          },
         }) as ObjectModule<object>,
       },
     })
@@ -318,19 +320,20 @@ describe("command runtime over the engine target", () => {
       values: { amount: "2" },
       expectedValues: { amount: "1" },
     }
-    expect(await refusal(hooked.run(env.me.session, change))).toEqual({
-      fate: "not_applied",
-      code: "command.conflict",
-      reason: "version",
-      object: GAUGE,
-      currentVersion: other.version,
-    })
-    expect(
-      (await plain.run(env.me.session, change)).operations[0]!.row
-    ).toMatchObject({
-      amount: "2.0000000000",
-      reading: 7,
-    })
+    const done = (await hooked.run(env.me.session, change)).operations[0]!
+    expect(done.row).toMatchObject({ amount: "2.0000000000", reading: 7 })
+    expect(done.previousVersion).toBe(other.version)
+    expect(seen).toEqual([7])
+    // Та сама база вдруге: поле вже інше, і хук не йде.
+    for (const rt of [hooked, plain])
+      expect(await refusal(rt.run(env.me.session, change))).toEqual({
+        fate: "not_applied",
+        code: "command.conflict",
+        reason: "fields",
+        object: GAUGE,
+        currentVersion: done.writtenVersion,
+      })
+    expect(seen).toEqual([7])
   })
 
   // «До» — версія рядка під замком (`docs/architecture/posting.md` «Версія
@@ -366,13 +369,20 @@ describe("command runtime over the engine target", () => {
     {
       name: "update with expectedValues on an object with beforeWrite",
       hooked: true,
-      judgedBy: "version",
+      judgedBy: "fields",
       write: {
         action: "update",
         values: { amount: "2" },
         expectedValues: { amount: "1" },
       },
       outcome: { amount: "2.0000000000", reading: 7 },
+    },
+    {
+      name: "markDeletion on an object with beforeWrite",
+      hooked: true,
+      judgedBy: "version",
+      write: { action: "markDeletion", mark: true },
+      outcome: { deletionMark: true, amount: "1.0000000000", reading: 7 },
     },
     {
       name: "markDeletion",
@@ -521,7 +531,7 @@ describe("command runtime over the engine target", () => {
     const rt = await runtime(fromPgPool(env.direct), {
       objectModules: {
         [MODULE_KEY]: defineObjectModule({
-          beforeWrite: async ({ ctx, draft }) => {
+          onWrite: async ({ ctx }) => {
             await ctx.run({
               action: "update",
               object: GAUGE_LOG,
@@ -529,7 +539,6 @@ describe("command runtime over the engine target", () => {
               expectedVersion: version + 1,
               values: { note: "stale" },
             })
-            return draft
           },
         }) as ObjectModule<object>,
       },
@@ -552,7 +561,7 @@ describe("command runtime over the engine target", () => {
     let afterCommit = false
     let caught: unknown
     const module = defineObjectModule({
-      beforeWrite: async ({ ctx, draft }) => {
+      onWrite: async ({ ctx }) => {
         ctx.afterCommit(() => {
           afterCommit = true
         })
@@ -567,7 +576,6 @@ describe("command runtime over the engine target", () => {
         } catch (error) {
           caught = error
         }
-        return draft
       },
     })
     const rt = await runtime(fromPgPool(env.direct), {

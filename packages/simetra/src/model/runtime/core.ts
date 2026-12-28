@@ -17,6 +17,9 @@ export const COMMAND_CORE_ERRORS = {
     expectedVersion: "p_expected_version",
     expectedValues: "p_expected_values",
     mark: "p_mark",
+    // `<t>_lock`: дія, якої об'єкт не має, і зміна без переліку колонок входу.
+    action: "p_action",
+    keys: "p_keys",
     predefined: "predefined",
     // `publish` позначеного рядка (Р-D1-10): позначений не публікується.
     marked: "marked",

@@ -14,6 +14,7 @@ import {
 import {
   CLIENT,
   OPEN,
+  admitCreate,
   SAVE,
   TICKET,
   call,
@@ -67,10 +68,14 @@ describe("the number prefix in a phase", () => {
         key === undefined ? {} : withPrefix(key)
       )
       await attempt()
-      const statement = db.calls[OPEN.length]
+      // Допуск перед хуком префікса не ставить: чернетки ще немає.
+      const hooked = key !== undefined
+      if (hooked) expect(db.calls[OPEN.length]).toEqual(admitCreate("client"))
+      const at = OPEN.length + (hooked ? 1 : 0)
+      const statement = db.calls[at]
       expect(statement).toEqual(context("create", "client", ID, expected))
       // Один оператор: префікс не залежить від того, чи дійшов черга до ядра.
-      expect(db.calls[OPEN.length + 1]).toEqual(
+      expect(db.calls[at + 1]).toEqual(
         call("client_save", SAVE, [
           JSON.stringify({ id: ID, code: "A", company_id: COMPANY }),
           null,
@@ -78,23 +83,21 @@ describe("the number prefix in a phase", () => {
         ])
       )
       // Ключ `numberPrefix` не потрапляє в `p_item`.
-      expect(JSON.stringify(db.calls[OPEN.length + 1])).not.toContain(
-        "numberPrefix"
-      )
+      expect(JSON.stringify(db.calls[at + 1])).not.toContain("numberPrefix")
     }
   )
 
   it("does not leak into the next phase", async () => {
     const { db, attempt } = await run({
       "Catalog.Client": {
-        async beforeWrite({ ctx, draft }) {
+        beforeWrite: ({ draft }) => ({ ...draft, numberPrefix: "AB-" }),
+        async onWrite({ ctx }) {
           await ctx.run({
             action: "create",
             object: TICKET,
             id: OTHER,
-            values: { code: "R" },
+            values: { code: "R", company: COMPANY },
           })
-          return { ...draft, numberPrefix: "AB-" }
         },
       },
     })
@@ -102,9 +105,8 @@ describe("the number prefix in a phase", () => {
     const prefixes = db.calls
       .filter((c) => "text" in c && c.text.includes("simetra.number_prefix"))
       .map((c) => ("params" in c ? c.params?.[1] : undefined))
-    // Вкладена фаза без префікса йде першою й ставить порожній, потім —
-    // фаза клієнта зі своїм.
-    expect(prefixes).toEqual(["", "AB-"])
+    // Вкладена фаза без префікса ставить порожній, а не лишає префікс клієнта.
+    expect(prefixes).toEqual(["AB-", ""])
   })
 
   it("accepts an update of an object with numbering", async () => {
@@ -135,10 +137,7 @@ describe("the number prefix in a phase", () => {
         action: "create",
         object: target,
         id: ID,
-        values: {
-          code: "A",
-          ...(target === CLIENT ? { company: COMPANY } : {}),
-        },
+        values: { code: "A", company: COMPANY },
       })
     )
     expect(error).toMatchObject({

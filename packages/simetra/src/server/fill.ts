@@ -31,8 +31,16 @@ import type { TransactionHandle } from "./db-transaction"
 import { decodeCoreRow } from "./decode"
 import { refOf, withObject, type ErrorPhase } from "./errors"
 import { callFilling, hookError } from "./hook-context"
-import { schemaRefusal, tabularOverLimit } from "./phase"
-import { executeRead, ident, prepareRead } from "./read"
+import {
+  admissionCall,
+  createsRoot,
+  isScoped,
+  lacksScope,
+  schemaRefusal,
+  scopeAttributeOf,
+  tabularOverLimit,
+} from "./phase"
+import { executeRead, prepareRead } from "./read"
 import {
   CURRENT_USER,
   claimsText,
@@ -140,19 +148,6 @@ const invalid = (
 ): CommandError => ({ code: "command.invalid", path, pathKind })
 
 const nameOf = (object: RuntimeObject) => `${object.kind}.${object.name}`
-
-/** Чи створення називає скоуп рядка: корінь — сам собі скоуп. */
-const isScoped = (object: RuntimeObject) =>
-  object.scopeColumn !== undefined && object.scopeColumn !== object.key
-
-/** Реквізит, що несе скоуп рядка. */
-const scopeAttributeOf = (object: RuntimeObject) =>
-  isScoped(object)
-    ? object.attributes.find((a) => a.column === object.scopeColumn)
-    : undefined
-
-const createsRoot = (object: RuntimeObject, op: RowOperation) =>
-  op.action === "create" && object.operations?.create?.root !== undefined
 
 /** Реквізити шапки рядка: без ключа, версії й ТЧ. */
 const headerOf = (object: RuntimeObject, row: LogicalRow): LogicalRow =>
@@ -275,7 +270,10 @@ function prepareFill(state: RuntimeState, raw: unknown): PreparedFill {
   // Наявний рядок новим не буває: типові значення лягли б поверх записаних.
   if (cause.type === "new" && !isNew) refuse(invalid("cause"))
   const scope = isNew ? (target.scope ?? null) : null
-  if (isNew && isScoped(object) !== (scope !== null))
+  if (
+    isNew &&
+    (lacksScope(object, scope) || (scope !== null && !isScoped(object)))
+  )
     refuse(invalid("target.scope"))
   const op: FillOperation = {
     ...(isNew
@@ -334,28 +332,6 @@ function prepareFill(state: RuntimeState, raw: unknown): PreparedFill {
       ? {}
       : { source: { target: source, id: input.source!.id } }),
     content,
-  }
-}
-
-/** Допуск: відмова — помилкою бази, успіх — без даних. */
-function admission(
-  object: RuntimeObject,
-  action: "create" | "update" | "read",
-  id: string | null,
-  scope: string | null
-) {
-  const { admit } = object
-  // Каталог без функції допуску — від іншої збірки: пропустити крок означало б
-  // виконати код застосунку для людини без права.
-  if (admit === undefined)
-    throw new Error(
-      `fill.admit-missing: ${nameOf(object)} has no admission function in the runtime catalog. ` +
-        "Application code runs only after the database admits the person. " +
-        "Generate the catalogs and apply the metadata with this version of simetra."
-    )
-  return {
-    text: `SELECT ${ident(admit.schema)}.${ident(admit.name)}($1::text, $2::uuid, $3::uuid)`,
-    params: [action, id, scope],
   }
 }
 
@@ -710,7 +686,7 @@ export async function runFill(
   const { object, op, scope, source } = fill
   const id = op.action === "update" ? op.id : null
   const target = {
-    call: admission(object, op.action, id, scope),
+    call: admissionCall(object, op.action, { id, scope }),
     phase: {
       kind: "write",
       object,
@@ -723,7 +699,7 @@ export async function runFill(
       ? []
       : [
           {
-            call: admission(source.target, "read", source.id, null),
+            call: admissionCall(source.target, "read", { id: source.id }),
             phase: {
               kind: "read",
               object: source.target,

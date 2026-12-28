@@ -1,5 +1,6 @@
 import {
   defineObjectModule,
+  type BeforeWriteContext,
   type FillResult,
   type HookContext,
   type PostingContext,
@@ -50,7 +51,7 @@ async function withPrices(
 }
 
 /** Збережені дата й рядки: чого операція не назвала, те лишається таким. */
-async function storedIssue(ctx: HookContext) {
+async function storedIssue(ctx: BeforeWriteContext) {
   if (ctx.isNew) return { lines: new Map<string, Line>() }
   const { rows } = await ctx.read({
     object: ctx.object,

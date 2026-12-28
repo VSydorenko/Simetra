@@ -82,6 +82,10 @@ const VERSION_CAST: BaseCastType = "bigint"
 export const ident = (name: string) => `"${name.replaceAll('"', '""')}"`
 /** A string literal quoted for SQL text. */
 export const literal = (text: string) => `'${text.replaceAll("'", "''")}'`
+/** A `text[]` parameter: the port passes parameters as text only. */
+// Кожен елемент у лапках, щоб кома чи дужка в імені не розірвали його.
+export const textArray = (values: readonly string[]): string =>
+  `{${values.map((v) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(",")}}`
 /** The SQL text of a moment: fixed-width UTC with microseconds, as `normalDateTime`. */
 // Текст не залежить від поясу й `DateStyle` сесії. Функції — зі схемою: точніше
 // за типами перевантаження в `public` інакше підмінило б відповідь.

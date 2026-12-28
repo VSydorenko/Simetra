@@ -162,7 +162,7 @@ count with the stored one:
 
 ```ts
 // metadata/documents/GoodsIssue/GoodsIssue.module.ts
-import { defineObjectModule, type HookContext } from "simetra/model"
+import { defineObjectModule, type BeforeWriteContext } from "simetra/model"
 import type { Documents } from "../../../generated/entities"
 import { documentAmount, lineAmount } from "./goods-issue-amounts.ts"
 
@@ -171,7 +171,7 @@ type Line = Record<string, unknown>
 // The server compares line ids without regard to letter case.
 const keyOf = (line: Line) => String(line.ref).toLowerCase()
 
-async function storedLines(ctx: HookContext) {
+async function storedLines(ctx: BeforeWriteContext) {
   if (ctx.isNew) return new Map<string, Line>()
   const { rows } = await ctx.read({
     object: ctx.object,
@@ -207,11 +207,6 @@ export default defineObjectModule<Documents.GoodsIssue>({
   },
 })
 ```
-
-An object whose module has `beforeWrite` is checked by the row version, also
-when an `update` carries `expectedValues` (a data writer edit with
-`baseValues`, an agent's command): two people who changed different fields get
-`conflict`, not a merge. Read the row again and repeat the edit.
 
 ## The form code
 

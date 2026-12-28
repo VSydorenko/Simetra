@@ -642,6 +642,37 @@ export function throughCases(target: Targets, port: Port): void {
 
   // Хук членства пише командою в межах прав творця, що діють у тій самій
   // транзакції; ⊆ на COMMIT судить призначення як дію творця (`command`).
+  // Модель Б: корінь створює лише засновник. Право судять раз, за корінь, тож
+  // не йде жоден із двох хуків.
+  it("a creator without the right: no hook of the root or of the membership runs", async () => {
+    const seen: string[] = []
+    const watch = (key: string) =>
+      defineObjectModule({
+        beforeWrite: ({ draft }) => {
+          seen.push(key)
+          return draft
+        },
+      }) as ObjectModule<object>
+    const rt = await runtime(b, fromPgPool(port(b)), {
+      objectModules: {
+        [ORGANIZATION_KEY]: watch("root"),
+        [MEMBER_KEY]: watch("member"),
+      },
+    })
+    expect(
+      await refusal(rt.run(sessionOf(await user(b)), createOrganization({})))
+    ).toEqual({
+      code: "command.forbidden",
+      reason: "no-right",
+      operation: "create",
+      fate: "not_applied",
+    })
+    expect(seen).toEqual([])
+    // Контроль: хто має право, запускає обидва.
+    await rt.run(sessionOf(b.users.founder!), createOrganization({}))
+    expect(seen).toEqual(["root", "member"])
+  })
+
   it("membership hook assigns a role: TenantReader commits with journal command, TenantAuditor is escalation", async () => {
     const founder = b.users.founder!
     const member = objectOf(b, { kind: "Catalog", name: "OrgMember" })

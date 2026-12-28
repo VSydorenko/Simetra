@@ -1,7 +1,7 @@
 import {
   CommandFailure,
   fileObjectKey,
-  type HookContext,
+  type BeforeWriteContext,
   PLATFORM_ROLES,
   runtimeCatalogSchema,
   type RuntimeCatalog,
@@ -312,7 +312,7 @@ describe("attachFile", () => {
   // Пізня відмова не займає `terminal`: обрив з'єднання лишається невідомим
   // результатом, а байти файлу видаляти не можна.
   it("keeps fate unknown when a late ctx call fails while the lost COMMIT is answered", async () => {
-    let kept: HookContext | undefined
+    let kept: BeforeWriteContext | undefined
     const late: unknown[] = []
     // Два COMMIT старту: перевірка рантайму й ensure рядка прив'язки
     let commits = 0

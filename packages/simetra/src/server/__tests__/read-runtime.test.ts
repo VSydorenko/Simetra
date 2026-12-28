@@ -36,6 +36,7 @@ import {
 import {
   EPOCH,
   OPEN,
+  admitCreate,
   READ_BEGIN,
   RIGHTS,
   ROLLBACK,
@@ -657,7 +658,12 @@ describe("CommandRuntime.read", () => {
         code: "command.nested",
       })
       expect(inner).toEqual([{ code: "command.nested" }])
-      expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
+      expect(db.calls).toEqual([
+        ...OPEN,
+        admitCreate("client"),
+        ROLLBACK,
+        { release: false },
+      ])
       expect(otherDb.calls).toEqual([])
     }
   )
