@@ -183,7 +183,7 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await open(`goods-issues/${issue}`)
     await press("Post")
     await expect(shortage).toHaveText(
-      "Not enough left: Product — Bolt (Stock movements, Quantity)."
+      "Not enough left: Product — Bolt (Goods in stock, Quantity)."
     )
     expect(await stock()).toEqual([])
 

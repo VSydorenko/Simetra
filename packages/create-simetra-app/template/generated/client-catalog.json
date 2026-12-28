@@ -63,8 +63,8 @@
       "name": "Stock",
       "kindLabel": "stock",
       "title": {
-        "uk": "Рухи товарів",
-        "en": "Stock movements"
+        "uk": "Товари на складі",
+        "en": "Goods in stock"
       },
       "registerType": "Balance",
       "fields": [

@@ -457,7 +457,7 @@ export declare namespace AccumulationRegisters {
     quantity: string
   }
 
-  /** Stock movements */
+  /** Goods in stock */
   export interface Stock {
     /** Period */
     period: string
