@@ -58,17 +58,15 @@ function RegisterMovements(props: {
     },
     include,
   })
-  // Утриманий вигляд віддав би рухи попереднього проведення. Перше читання вже
-  // в дорозі — друге поруч із ним зайве.
-  const opened = useRef(false)
-  useEffect(() => {
-    if (view.status !== "loading") view.refresh()
-    return () => {
-      opened.current = false
-    }
-  }, [])
   // Власна команда вигляду регістра не зачіпає, а сигналів застосунок може не
-  // мати: перечитує нова версія документа.
+  // мати: перечитує нова версія документа. Показ вигляд читає сам.
+  const opened = useRef(false)
+  useEffect(
+    () => () => {
+      opened.current = false
+    },
+    []
+  )
   useEffect(() => {
     if (opened.current) view.refresh()
     opened.current = true

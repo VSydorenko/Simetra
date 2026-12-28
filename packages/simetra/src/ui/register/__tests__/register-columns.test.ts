@@ -69,11 +69,11 @@ describe("адреса регістра", () => {
   const newestFirst = [{ attribute: "period", direction: "desc" }]
 
   it("без адреси — усі записи, новіші згори", () => {
-    expect(read(PRICES, {}).query).toEqual({
+    expect(read(PRICES, {}).input.query).toEqual({
       register: { kind: "InformationRegister", name: "Prices" },
       ...{ source: "records", orderBy: newestFirst },
     })
-    expect(read(STOCK, {}).query).toMatchObject({
+    expect(read(STOCK, {}).input.query).toMatchObject({
       ...{ source: "movements", orderBy: newestFirst },
     })
   })
@@ -81,12 +81,14 @@ describe("адреса регістра", () => {
   it("чинні на дату — кінець дня в поясі проєкту, порядок той самий", () => {
     expect(read(PRICES, { at: "today" }, "Europe/Kyiv")).toMatchObject({
       date: "2026-12-28",
-      query: {
-        source: {
-          virtualTable: "sliceLast",
-          at: "2026-12-28T21:59:59.999999Z",
+      input: {
+        query: {
+          source: {
+            virtualTable: "sliceLast",
+            at: "2026-12-28T21:59:59.999999Z",
+          },
+          orderBy: newestFirst,
         },
-        orderBy: newestFirst,
       },
     })
     expect(read(PRICES, { at: "2026-01-02" }).date).toBe("2026-01-02")
@@ -96,8 +98,8 @@ describe("адреса регістра", () => {
     ["не дата", PRICES, "2026-02-30"],
     ["регістр без зрізу", STOCK, "today"],
   ])("хибне відпадає з назвою: %s", (_, register, at) => {
-    const { query, address, date } = read(register, { at })
-    expect(typeof query.source).toBe("string")
+    const { input, address, date } = read(register, { at })
+    expect(typeof input.query.source).toBe("string")
     expect(date).toBeUndefined()
     expect(address.dropped).toEqual(["at"])
   })
@@ -135,7 +137,7 @@ describe("вибраний скоуп", () => {
         resolveRegister(register, catalog, registerColumns(register), {
           ...{ search: {}, timezone: "UTC", today: "2026-12-28" },
           selectedScope,
-        }).query.where
+        }).input.query.where
       expect(conditionOf({ [kind]: "chosen" }), register.name).toEqual({
         ...{ attribute: expect.any(String) as string },
         ...{ op: "eq", value: "chosen" },

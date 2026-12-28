@@ -99,7 +99,7 @@ import type {
   SiteCode,
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
-import type { ResultSpec } from "./result-view"
+import type { PreloadedResult, ResultSpec } from "./result-view"
 import {
   createRightsLosses,
   type RightsLoss,
@@ -240,6 +240,10 @@ export interface CoreSession {
    * synchronously, before the promise.
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
+  preload(
+    spec: ResultSpec,
+    options?: { ttlMs?: number }
+  ): Promise<PreloadedResult>
   /**
    * The list strategy of an object (`docs/architecture/data-read.md`
    * «Адаптер джерела»): what the runtime settings say, `window` by
@@ -3236,7 +3240,7 @@ export function createCore(options: {
       },
     },
     reread,
-    preload: (spec, preloadOptions) => registry.preload(spec, preloadOptions),
+    preload: registry.preload,
     residencyOf: (object) =>
       options.residency?.get(objectOf(object).entry.id) ?? "window",
     token: () => session.token(),
@@ -3406,6 +3410,19 @@ export function createCore(options: {
       // утримання не продовжує.
       const fromSnapshot = new Set(
         [...registry.subsets()].filter((s) => s.hydrated)
+      )
+      // Результат зі знімка не читало ще жодне завантаження: рядка в сховищі
+      // він не має, тож довіру міряє його вимога. Читає її такт, якого просить
+      // цей `commit`; він до звірки, тож рядки їдуть її пакетом.
+      const results = resultViews(registry).filter(
+        ({ settled, targetState }) => settled && targetState.gen === 0
+      )
+      session.commit(
+        () => {
+          for (const s of results) requireConfirmation(s, session.epochs.next())
+        },
+        session.token(),
+        "hydration"
       )
       registry.endHydration()
       // Читання прав, заплановане гідратацією, — з новим бюджетом (`docs/architecture/client-data.md` «Кеш прав клієнта»):
