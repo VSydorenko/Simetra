@@ -567,6 +567,8 @@ export type SyncDeferral =
     >
   /** A page of the view is in flight: it lifts no requirement, so it is not `promised`. */
   | "page-in-flight"
+  /** The rejoin wave waits for the `version` or `rights` part in flight. */
+  | "service-in-flight"
 /** A condition under which `main` reads nothing of the target. */
 export type SyncRefusal = Extract<
   AdmissionCondition,
@@ -1194,6 +1196,7 @@ export function createCore(options: {
         })
         // Успіх, збій і закриття сходяться тут; хвоста чи повтору `preloadRights` не чекає.
         for (const settled of rightsWaiters.splice(0)) settled()
+        releaseWave()
         // Відповідь без заміни знімка нічого не комітить: строк, що повернувся
         // після польоту, планувальнику треба показати самому.
         if (!defects.has("scheduler-no-reschedule")) scheduler.request()
@@ -2373,6 +2376,21 @@ export function createCore(options: {
     scheduler.request()
   }
 
+  // Поки летить службова частина, хвиля стала б її хвостом, а хвости однієї
+  // відповіді звільняються в різних мікрозадачах — кожен пішов би власним
+  // запитом. Тож хвиля чекає осідання, як вимога знімка (`rightsRequirementDue`).
+  const waveHeld = () =>
+    inFlight(services.version.targetState) ||
+    inFlight(services.rights.targetState)
+
+  // Службовий політ осів. Вигляди тієї самої відповіді осідають пізнішими
+  // мікрозадачами, тож хвилю бере таймер, а не негайне перепланування.
+  function releaseWave() {
+    if (wave === undefined) return
+    wave.at = Math.max(wave.at, now() + 1)
+    scheduler.request()
+  }
+
   // Спрацювання хвилі виглядів не читає: кожному вигляду об'єкта — видимому й
   // невидимому — вимога «склад не підтверджено з миті спрацювання»
   // (`realtime.md` «Обробка пачки об'єкта», п. 7), а коли читати, вирішує її
@@ -2702,7 +2720,7 @@ export function createCore(options: {
     if (timerReads(RIGHTS_UNCONFIRMED, RIGHTS_TARGET, "S2"))
       take(rightsRequirementDue())
     if (timerReads(INTERVAL, RIGHTS_TARGET, "S2")) take(rightsDueAt(true))
-    if (wave !== undefined && waveReads()) take(wave.at)
+    if (wave !== undefined && !waveHeld() && waveReads()) take(wave.at)
     return due
   }
 
@@ -2815,7 +2833,8 @@ export function createCore(options: {
           registry.load(s, { reason: "retry", site: "M7" })
       }
       if (runDue()) read = true
-      if (wave !== undefined && wave.at <= now() && waveReads()) fireWave()
+      if (wave !== undefined && wave.at <= now() && !waveHeld() && waveReads())
+        fireWave()
       // Вимоги — після хвилі, яка їх ставить: той самий хід, той самий пакет.
       for (const s of registry.subsets())
         if (requirementDue(writerContext, s) && readRequirement(s)) read = true
@@ -3055,6 +3074,7 @@ export function createCore(options: {
           services.version.targetState,
           { kind: "freed", alive: true }
         )
+        releaseWave()
         if (tail === undefined) return
         core.requestVersion()
       })
@@ -3682,7 +3702,10 @@ export function createCore(options: {
       viewDue(writerContext, s),
       byTick ? scheduled.get(object) : undefined,
       // Вимога, яку поставить хвиля, чекає кінця паузи: його вже дає `viewDue`.
-      byTick && wave?.objects.has(object) === true && !inPause(s.targetState)
+      byTick &&
+        wave?.objects.has(object) === true &&
+        !waveHeld() &&
+        !inPause(s.targetState)
         ? wave.at
         : undefined
     )
@@ -3779,6 +3802,8 @@ export function createCore(options: {
           return "tab-hidden"
         if (!readable && VISIBILITY_GATED.has(r.kind)) return "target-invisible"
         if (promised([r], flights, queued)) return "promised"
+        if (r.kind === "channel-rejoin" && waveHeld())
+          return "service-in-flight"
         return inRetry ? "paused" : undefined
       }
       record(

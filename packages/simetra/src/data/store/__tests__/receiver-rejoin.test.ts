@@ -177,6 +177,55 @@ describe("the rejoin wave", () => {
     expect(states(h)).toEqual(["synced", "synced", "synced"])
   })
 
+  // Хвиля, чий строк настав під час службового запиту, чекає його осідання:
+  // три хвости однієї відповіді пішли б трьома запитами.
+  it.each(["answered", "failed"] as const)(
+    "a wave due while the reconcile request is in flight reads once, in one request, after it is %s",
+    async (outcome) => {
+      const h = await open(full, 3, undefined, "a".repeat(64))
+      await advance(DEFAULT_CORE_LIMITS.resumeMinIntervalMs)
+      h.fake.mode = "manual"
+      h.core.suspend()
+      h.core.resume()
+      await settle()
+      expect(requestsSince(h)).toEqual([3])
+      h.transport.join(channel, false)
+      await advance(REJOIN_JITTER_MS)
+      expect(requestsSince(h)).toEqual([3])
+      h.fake.mode = "auto"
+      for (const read of [...h.fake.pending])
+        if (outcome === "answered") read.answer()
+        else read.fail("command.unavailable")
+      await settle()
+      await advance(1)
+      const wave = requestsSince(h).slice(1)
+      expect(wave).toEqual([outcome === "answered" ? 3 : 2])
+      await advance(REJOIN_JITTER_MS)
+      expect(requestsSince(h).slice(1)).toEqual(wave)
+      expect(h.handle.getSnapshot().staleComposition).toBe(
+        outcome === "answered" ? undefined : true
+      )
+    }
+  )
+
+  it("a wave held by the service flight waits for the rights tail too, then goes", async () => {
+    const h = await open(full)
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    h.transport.join(channel, false)
+    await advance(REJOIN_JITTER_MS)
+    // Запит під час польоту: хвіст стартує тим самим ходом, що й осідання.
+    h.core.requestRights()
+    h.fake.releaseRights()
+    await advance(1)
+    expect(requestsSince(h)).toEqual([1, 1])
+    h.fake.holdRights = false
+    h.fake.releaseRights()
+    await advance(1)
+    expect(requestsSince(h)).toEqual([1, 1, 3])
+  })
+
   // `client-data.md` «Ціль і вимога»: вимогу «склад не підтверджено» хвиля ставить кожному
   // вигляду, і видимому; хвіст, якого не взято, бо вигляд тим часом сховали,
   // її просто не знімає.
