@@ -54,8 +54,10 @@ date of the document, or `period` of the movement.
   of the same period with the same key is refused.
 - `Second`: like `Day`, but the value may change during the day.
 
-With `Day` or `Second` a document that is posted again can read its own old record.
-If it needs the state before itself, use `Recorder`.
+With `Day` or `Second` only the movement query reads the state before its
+document. Server events can read the record of the document itself: `beforeWrite`
+and `onWrite` the old one, `posting` the new one. If an event needs the state
+before the document, use `Recorder`.
 
 An independent register has no document: `Recorder` there is
 `register.recorder-periodicity`, use `Second`.
@@ -66,14 +68,14 @@ An independent register has no document: `Recorder` there is
 others `recorder` is refused with `register.source-parameter`.
 
 - In the movement query: `<register>_slice_last(d.date, '<kind label>', d.id)`.
-  It runs without the rights of the user.
-- In the `posting` event: `ctx.read` with `source: { virtualTable: "sliceLast",
+  It runs without the rights of the user, so name the scope column yourself. Take
+  the value in `CROSS JOIN LATERAL (SELECT … WHERE <scope and dimensions> LIMIT 1)`:
+  a plain join on the keys reads the whole history of the register each time.
+- In a server event (`beforeWrite`, `onWrite`, `posting`): `ctx.read` with `source: { virtualTable: "sliceLast",
   at: <date of the document>, recorder: { object, id } }`. It runs with the rights
-  of the user: a hidden record looks absent. `inclusive: true` adds the record of
-  the document itself.
-- In `filling` and `beforeWrite` of a new document `at` alone is enough. Do not
-  read the state before the document there when it is already posted: after a
-  change of its date it still sees its old record.
+  of the user: a hidden record looks absent. No record of the document itself is
+  in the result, whatever date it had; `inclusive: true` adds them.
+- In `filling` and `beforeWrite` of a new document `at` alone is enough.
 
 The read takes no lock: two documents posted at the same time can read the same
 previous value.
@@ -210,7 +212,7 @@ periodicity is too coarse: use `Recorder`.
 
 A finer periodicity (`Month` to `Day` to `Second` to `Recorder`) always passes. After
 a change to `Recorder` post the documents of the register again: old records stay at
-the start of the old period, so a document can read its own or a later one. The rest depends
+the start of the old period, so a document can read the value of a later one. The rest depends
 on the records, and the refusal carries their count and the query that shows them:
 
 - `plan.register-period-untruncated`: a coarser periodicity, or another time zone
@@ -222,7 +224,7 @@ on the records, and the refusal carries their count and the query that shows the
   period, with every field to keep. Records older than this rule are changed only with SQL.
   For another time zone, also together with the periodicity, first apply
   `"Second"`, move the records, then apply the zone and the periodicity you need.
-- `plan.register-key-duplicates`: the change takes the period or a dimension out of
+- `plan.register-key-duplicates`: the change takes the period, a dimension or (from `Recorder`) the document out of
   the key, and records would repeat. Leave one record per key, or keep the field.
   A `replace` that removes a record names its whole key, `period` included.
 - `plan.not-null-violation` on a register that becomes periodic: its records have
