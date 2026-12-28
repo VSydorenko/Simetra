@@ -219,5 +219,7 @@ it("ріст лишає ту саму область прокрутки; меж�
   }
   expect(area()).toBe(first)
   expect(count()).toBe("2001")
-  expect(screen.text()).toContain(`${en["result.shown"]}: 2,000.`)
+  expect(screen.text()).toContain(
+    "2,000 records are shown, which is the limit."
+  )
 })

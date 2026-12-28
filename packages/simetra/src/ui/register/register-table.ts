@@ -61,7 +61,9 @@ export function RegisterStatus({
         ? createElement(
             "span",
             { "data-hint": "at-limit" },
-            `${message("result.shown")}: ${numberText({ type: "Integer" }, count, options)}. ${message("result.atLimit")}`
+            message("result.atLimit", {
+              count: numberText({ type: "Integer" }, count, options),
+            })
           )
         : null,
   })

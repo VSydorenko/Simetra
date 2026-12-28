@@ -139,6 +139,21 @@ describe("a result grows", () => {
     }
   )
 
+  it("an answer the budget did not cut the next time lifts the limit", async () => {
+    const h = await opened({}, 1_000)
+    h.fake.responseRows = 150
+    await act(() => h.handle.refresh())
+    expect(shownOf(h)).toMatchObject({
+      ...{ count: 150, hasMore: false, atLimit: true },
+    })
+    h.fake.responseRows = Infinity
+    await act(() => h.handle.refresh())
+    expect(shownOf(h)).toEqual({
+      ...{ status: "ready", count: 200, hasMore: true, atLimit: false },
+    })
+    expect(limitsOf(h.fake)).toEqual([201, 201, 201])
+  })
+
   it("leaves the shown rows until the answer comes, and asks once", async () => {
     const h = await opened({}, 1_000)
     const { fake, handle } = h
