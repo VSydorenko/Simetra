@@ -33,16 +33,22 @@ export function useRecordName(
   const { message, title } = useTexts()
   const options = useTextOptions()
   const timezone = useTimeZone()
-  const { period, dimensions, resources } = useMemo(() => {
+  const { period, dimensions, resources, named } = useMemo(() => {
     const role = new Map(register.fields.map(({ id, role }) => [id, role]))
     const of = (one: string) =>
       columns.filter(({ attribute: { id } }) => role.get(id) === one)
+    const [dimensions, resources] = [of("dimension"), of("resource")]
     return {
+      ...{ dimensions, resources },
       period: columns.filter(
         ({ name }) => name === standardColumn(register, "period")?.name
       ),
-      dimensions: of("dimension"),
-      resources: of("resource"),
+      // Пару поле форми теж називає звідси, хоч вона й не в назві запису.
+      named: new Set([
+        ...dimensions,
+        ...resources,
+        ...columns.filter(({ attribute }) => attribute.pair !== undefined),
+      ]),
     }
   }, [register, columns])
 
@@ -61,7 +67,7 @@ export function useRecordName(
   }
   const keys = new Map<string, Set<string>>()
   for (const values of shown)
-    for (const column of [...dimensions, ...resources]) {
+    for (const column of named) {
       const target = values && targetOf(column, values)
       if (target !== undefined)
         keys.set(

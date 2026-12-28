@@ -5,7 +5,8 @@ commands of an object; the router is `SKILL.md`. The typed contract is
 `ObjectModule`, `HookContext` and `PostingContext`, exported by
 `simetra/model`.
 
-Contents: shape; the context; filling a form (`filling`); the price on the date of
+Contents: shape; the context; filling a form (`filling`); a document created from
+another (`basedOn`); the price on the date of
 the document (`ctx.at`); posting documents; no external I/O in a hook.
 
 ## Shape
@@ -227,8 +228,8 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   absent key leaves it.
 - The save does not call `filling`. A value that must be right in the database is counted
   in `beforeWrite` too: an import or your own server code may never ask for `fill`.
-- `source` is the row the new record is filled from. Read it with `ctx.read`.
-  Do not copy its `date`: the new document has its own.
+- `source` is the row the new record is created from, `undefined` for a plain new record;
+  see «A document created from another».
 - `ctx` has only `object`, `user`, `act`, `read`, `at` and `diagnose`. The call
   runs in a transaction that reads one snapshot and always rolls back; a write or
   a call of the runtime from the hook refuses. The right is checked before the hook: `create`
@@ -236,6 +237,47 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
 - Keep it short: the call has its own budget (`trialBudgetMs`, 5 s), and one user runs
   at most `maxConcurrentTrials` (4) of them at once; the next one gets `command.busy`.
 - A folder of a catalog is never filled.
+
+## A document created from another: `basedOn`
+
+Name the sources in the `.meta.json` of the document to create, beside its `filling`:
+
+```json
+"basedOn": [{ "kind": "Document", "name": "GoodsIssue" }],
+"events": [{ "event": "filling" }]
+```
+
+The card of a goods issue then offers «Create: Payment» in its menu, the palette too, and the
+new form opens filled. There is no code of the screen to write: the item needs the route of a
+new record (`entityNewRoute`) and the right `create`.
+
+```ts
+export const payment = defineObjectModule<Documents.Payment>({
+  async filling({ ctx, cause, source }) {
+    if (cause.type !== "new" || source === undefined) return {}
+    const { rows } = await ctx.read({ object: source.object, id: source.id })
+    const { client, contract, amount } = rows[0] as Partial<Documents.GoodsIssue>
+    return {
+      values: {
+        client: client ?? null,
+        contract: contract ?? null,
+        amount: amount ?? null,
+      },
+    }
+  },
+})
+```
+
+- A source is a catalog or a document (`based-on.source-kind`), each once
+  (`based-on.duplicate`), and `filling` must be declared (`based-on.filling-missing`). With
+  several sources branch on `source.object.name`.
+- The right `read` of the source is checked before the hook, and the read inside it has the
+  rights of the user. A `source` that `basedOn` does not name is `command.invalid`.
+- Do not carry the `date` of the source over: the new document has its own.
+- The new record is filled from the saved source; with unsaved edits the item is disabled.
+- Nothing links the two records and a second payment of one issue is allowed. When you need
+  the link, add a reference attribute and fill it from `source.id`; refuse what must not
+  repeat in `beforeWrite`.
 
 ## The price on the date of the document: `ctx.at`
 

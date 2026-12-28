@@ -100,15 +100,17 @@ export function pricesOf(
     scoped?: boolean
     price?: Partial<CatalogEntryAttribute>
     goods?: Partial<CatalogEntryAttribute>
+    note?: Partial<CatalogEntryAttribute>
   } = {}
 ): CatalogEntryRegister {
   const { periodicity = "Day", scoped = false } = options
   const price = { ...PRICE, ...options.price }
   const goods = { ...GOODS, ...options.goods }
+  const note = { ...NOTE, ...options.note }
   const columns = [
     ...(scoped ? [CARRIER] : []),
     ...(periodicity === "NonPeriodic" ? [] : [PERIOD]),
-    ...[goods, price, NOTE],
+    ...[goods, price, note],
   ]
   return catalogEntryRecords({
     ...{ id: ID, name: "Prices", kindLabel: "prices", periodicity },
@@ -117,7 +119,7 @@ export function pricesOf(
     fields: [
       { ...goods, role: "dimension" },
       { ...price, role: "resource" },
-      { ...NOTE, role: "attribute" },
+      { ...note, role: "attribute" },
     ],
     records: {
       columns,

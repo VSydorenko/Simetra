@@ -27,13 +27,13 @@ import {
   type RegisterLevelsQuery,
   type ReadStatementRunner,
 } from "./read"
-import type { LevelsResource } from "./read-balance"
+import type { LevelsFold } from "./read-balance"
 import {
   reportSource,
   type ReportAccess,
   type ReportMoments,
 } from "./report-access"
-import { componentsOf, type ResolvedReport } from "./report"
+import { componentsOf, turnoversOf, type ResolvedReport } from "./report"
 
 /**
  * Числа звіту (спека звітів §5.4 «Один оператор», §5.5): один оператор плану
@@ -61,31 +61,41 @@ export interface NumbersRow {
 type Measure = RuntimeReport["measures"][number]
 type Aggregate = Extract<Measure, { column: string }>
 type Derived = Exclude<Measure, Aggregate>
-type Balance = Extract<Aggregate["time"], { opening: string }>
+type Resource = RuntimeReport["sources"][number]["resources"][number]
+type Balance = Extract<Resource, { balance: string }>
 type SourceColumn = ResolvedReport["table"]["columns"][number]
 
 const measureOf = ({ measures }: ResolvedReport, id: string): Measure =>
   measures.find((measure) => measure.id === id)!
 
-/** Реквізит функції джерела з підсумком агрегата; без залишку в часі. */
-const attributeOf = (
-  { table, time }: ResolvedReport,
-  measure: Aggregate
-): string => {
-  const from = time === undefined ? table : time.table
-  const column =
-    time !== undefined && "turnover" in measure.time
-      ? measure.time.turnover
-      : measure.column
-  return from.columns.find((c) => c.column === column)!.name
+/** Реквізит таблиці оборотів за колонкою. */
+const nameOf = (resolved: ResolvedReport, column: string): string =>
+  turnoversOf(resolved).table.columns.find((c) => c.column === column)!.name
+
+/** Колонки ресурсу агрегата. */
+const columnsOf = (
+  { source }: ResolvedReport,
+  { resource }: Aggregate
+): Resource => source.resources.find((r) => r.resource === resource)!
+
+/** Чи є агрегат залишком. */
+const isBalance = ({ value }: Aggregate): boolean =>
+  value === "opening" || value === "closing"
+
+/** Реквізит, підсумок якого — оборот агрегата. */
+function attributeOf(resolved: ResolvedReport, measure: Aggregate): string {
+  const columns = columnsOf(resolved, measure)
+  return nameOf(
+    resolved,
+    "turnover" in columns
+      ? columns.turnover
+      : columns[measure.value as "receipt" | "expense"]
+  )
 }
 
-/** З чого складається залишок звіту, порізаного часом. */
-const balanceOf = (
-  { time }: ResolvedReport,
-  measure: Aggregate
-): Balance | undefined =>
-  time !== undefined && "opening" in measure.time ? measure.time : undefined
+/** Колонки, з яких складається залишок: їх має лише регістр залишків. */
+const balanceOf = (resolved: ResolvedReport, measure: Aggregate): Balance =>
+  columnsOf(resolved, measure) as Balance
 
 const resourceOf = ({ register }: ResolvedReport, { resource }: Aggregate) =>
   register.fields.find((field) => field.id === resource)!
@@ -197,11 +207,11 @@ function fractionOf(
   }
   const measure = measureOf(resolved, id)
   if ("formula" in measure) return render(measure.formula)
-  const balance = balanceOf(resolved, measure)
+  const { value } = measure
   const sum =
-    balance === undefined
-      ? sumOf(attributeOf(resolved, measure))
-      : sumOf(balance.opening, measure.value as "opening" | "closing")
+    value === "opening" || value === "closing"
+      ? sumOf(balanceOf(resolved, measure).balance, value)
+      : sumOf(attributeOf(resolved, measure))
   // Складник — `numeric` до операції: ділення цілих відкинуло б дріб.
   return { over: `${sum}::numeric` }
 }
@@ -263,72 +273,78 @@ const aggregatesOf = (
     return "formula" in measure ? [] : [measure]
   })
 
-/** Реквізити, які сумує оператор, кожен раз, і залишки, що наростають. */
-function sumsOf(resolved: ResolvedReport): {
-  sum: string[]
-  resources: LevelsResource[]
-} {
-  const resources = new Map<string, LevelsResource>()
-  const nameOf = (column: string) =>
-    resolved.time!.table.columns.find((c) => c.column === column)!.name
-  const sum = aggregatesOf(resolved, measuresOf(resolved)).flatMap(
-    (measure) => {
-      const balance = balanceOf(resolved, measure)
-      if (balance === undefined) return [attributeOf(resolved, measure)]
-      const { opening } = balance
-      const receipt = nameOf(balance.receipt)
-      const expense = nameOf(balance.expense)
-      resources.set(opening, { opening, receipt, expense })
-      return [receipt, expense]
-    }
-  )
-  return { sum: [...new Set(sum)], resources: [...resources.values()] }
-}
+/** Реквізити, які сумує оператор, кожен раз. */
+const sumsOf = (resolved: ResolvedReport): string[] => [
+  ...new Set(
+    aggregatesOf(resolved, measuresOf(resolved)).flatMap((measure) => {
+      if (!isBalance(measure)) return [attributeOf(resolved, measure)]
+      const { receipt, expense } = balanceOf(resolved, measure)
+      return [nameOf(resolved, receipt), nameOf(resolved, expense)]
+    })
+  ),
+]
 
-/** Чим звіт, порізаний часом, доповнює план груп. */
-function timeOf(
-  catalog: RuntimeCatalog,
-  resolved: ResolvedReport,
-  access: ReportAccess,
-  resources: readonly LevelsResource[],
-  opening: ReturnType<typeof reportSource>["opening"]
-): Pick<RegisterLevelsQuery, "recorder" | "balance"> {
-  const { time, balance, document, register, settings } = resolved
-  if (time === undefined) return {}
+/** Реквізити документа в рядках за документом. */
+function recorderOf({
+  time,
+  register,
+}: ResolvedReport): Pick<RegisterLevelsQuery, "recorder"> {
+  if (time?.periodicity !== "recorder") return {}
   // За `id`: ім'я колонки міняє стиль імен проєкту.
   const column = (logicalName: string) => {
     const id = standardElementId(register.id, { logicalName })
     return time.table.columns.find((c) => c.id === id)!
   }
   return {
-    ...(time.periodicity === "recorder"
-      ? {
-          recorder: {
-            attribute: column("recorder").name,
-            moment: column("recorderMoment").column,
-          },
-        }
-      : {}),
-    ...(balance
-      ? {
+    recorder: {
+      attribute: column("recorder").name,
+      moment: column("recorderMoment").column,
+    },
+  }
+}
+
+/** Згортання рядків джерела: усі ресурси регістра, а не лише показані. */
+function foldOf(
+  catalog: RuntimeCatalog,
+  resolved: ResolvedReport,
+  access: ReportAccess,
+  closing: ReturnType<typeof reportSource>["closing"]
+): LevelsFold {
+  const { document, settings } = resolved
+  const { resources } = resolved.source
+  const name = (column: string) => nameOf(resolved, column)
+  return {
+    measures: resources.flatMap((r) =>
+      "turnover" in r ? [name(r.turnover)] : [name(r.receipt), name(r.expense)]
+    ),
+    ...(closing === undefined
+      ? {}
+      : {
           balance: {
-            resources,
-            ...(opening === undefined ? {} : { source: opening }),
+            resources: resources.flatMap((r) =>
+              "turnover" in r
+                ? []
+                : [
+                    {
+                      balance: r.balance,
+                      receipt: name(r.receipt),
+                      expense: name(r.expense),
+                    },
+                  ]
+            ),
+            source: closing,
             dates: periodDates(settings.period, catalog.timezone, access.now),
             ...(document === undefined
               ? {}
               : { document: { label: document.label, id: document.id } }),
           },
-        }
-      : {}),
+        }),
   }
 }
 
 /** Чи складається показник із залишку. */
 const hasBalance = (resolved: ResolvedReport, id: string): boolean =>
-  aggregatesOf(resolved, [id]).some(
-    ({ value }) => value === "opening" || value === "closing"
-  )
+  aggregatesOf(resolved, [id]).some(isBalance)
 
 /**
  * Поля, без яких показник не має змісту: свої й кожного складника. Поле,
@@ -468,19 +484,19 @@ export async function reportNumbers(
   moments: ReportMoments,
   run: ReadStatementRunner
 ): Promise<NumbersRow[] | { error: CommandError }> {
-  const { opening, ...source } = reportSource(resolved, access, moments)
-  const { sum, resources } = sumsOf(resolved)
+  const { closing, ...source } = reportSource(resolved, access, moments)
   const prepared = prepareRegisterLevels(catalog, {
     ...source,
     groupBy: resolved.groups.map(({ attribute, step }) => ({
       attribute,
       ...(step === undefined ? {} : { step }),
     })),
-    sum,
+    sum: sumsOf(resolved),
     levels: levelsOf(resolved.groups.map(groupName)),
     max: REPORT_ROWS_MAX,
     values: valuesOf(resolved),
-    ...timeOf(catalog, resolved, access, resources, opening),
+    ...recorderOf(resolved),
+    fold: foldOf(catalog, resolved, access, closing),
   })
   // Поля, показники й відбори вже звірено з каталогом до бази.
   if ("error" in prepared) {

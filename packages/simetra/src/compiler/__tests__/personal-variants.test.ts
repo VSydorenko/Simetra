@@ -230,6 +230,7 @@ const REFUSED: Record<string, unknown> = {
   indexes: [],
   search: {},
   events: [],
+  basedOn: [{ kind: "Catalog", name: "Comment" }],
   saveMode: "autosave",
   presentation: {},
 }

@@ -228,7 +228,7 @@ function useReportItems(
 type ShownRecord = RecordRef & { page: boolean }
 
 /** Показаний запис: сторінка картки чи вікно над своїм списком. */
-function useShownRecord(): ShownRecord | undefined {
+export function useShownRecord(): ShownRecord | undefined {
   const found = useRouterState({
     select: ({ matches, location, resolvedLocation }) => {
       // Показана сторінка, а не та, куди йдуть: перехід ще можуть скасувати.

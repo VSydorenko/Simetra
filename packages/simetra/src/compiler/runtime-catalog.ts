@@ -70,6 +70,7 @@ import {
   type ValueSource,
 } from "./entity-fields"
 import { present } from "./present"
+import { objectTarget } from "./reference-targets"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
@@ -532,6 +533,7 @@ function registersOf(
       return {
         kind: vt.kind,
         function: { schema: vt.function.schema, name: vt.function.name },
+        ...present("rows", vt.rows),
         parameters: vt.parameters.flatMap((p) => {
           const name = REGISTER_PARAMETERS[p.name]
           return name === undefined ? [] : [name]
@@ -893,6 +895,7 @@ function runtimeObject(
       object.data as { saveMode?: SaveMode }
     ),
     ...fillingOf(object),
+    ...basedOnOf(object, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {
@@ -984,6 +987,20 @@ function runtimeObject(
     operations,
     admit: contract.functions.admit,
     constraints: constraints(table, facts, numbering),
+  }
+}
+
+/** Джерела `basedOn` за id, у порядку файлу. */
+function basedOnOf(
+  { file, data }: SourceObject,
+  { references }: CompiledModel
+): Pick<RuntimeObject, "basedOn"> {
+  const { basedOn } = data as { basedOn?: readonly MetadataRef[] }
+  if (basedOn === undefined) return {}
+  return {
+    basedOn: basedOn.map((_, index) =>
+      objectTarget({ file }, `/basedOn/${index}`, "object.basedOn", references)!
+    ),
   }
 }
 

@@ -852,9 +852,26 @@ describe("RETURN expr is judged as the SELECT of the same body", () => {
   })
 })
 
-describe("sql.platform-function-call: generated functions that write", () => {
-  // Документ з проведенням дає оболонку проведення, довідник із
-  // предвизначеними — функцію пошуку, що лише читає.
+describe("sql.platform-function-call: generated functions closed to application SQL", () => {
+  // Документ з проведенням дає оболонку проведення й віртуальні таблиці регістра,
+  // довідник із предвизначеними — функцію пошуку, що лише читає. Двійник
+  // віртуальної таблиці закритий, і відмова називає функцію зі згортанням —
+  // також для виклику без схеми.
+  const twin = (call: string, name: string) => ({
+    call,
+    expected: [
+      {
+        code: "sql.platform-function-call",
+        file: EXTRA,
+        params: {
+          unit: "function:public.f()",
+          function: `public.${name}_rows`,
+          line: 1,
+          grouped: `public.${name}`,
+        },
+      },
+    ],
+  })
   const generated = (call: string) =>
     metaFiles({
       "project.meta.json": project(),
@@ -865,7 +882,7 @@ describe("sql.platform-function-call: generated functions that write", () => {
           { id: uuid(7121), name: "Main", physicalName: "main" },
         ],
       }),
-      [EXTRA]: `CREATE FUNCTION public.f() RETURNS void LANGUAGE sql AS $$ SELECT ${call} $$`,
+      [EXTRA]: `CREATE FUNCTION public.f() RETURNS void LANGUAGE sql SET search_path = '' AS $$ SELECT ${call} $$`,
     })
 
   it.each([
@@ -884,6 +901,19 @@ describe("sql.platform-function-call: generated functions that write", () => {
       ],
     },
     { call: "public.warehouse_predefined('main')", expected: [] },
+    twin(
+      "qty FROM public.stock_balance_rows(NULL, NULL, NULL)",
+      "stock_balance"
+    ),
+    twin(
+      "qty_receipt FROM public.stock_turnovers_by_period_rows(NULL, NULL, 'day')",
+      "stock_turnovers_by_period"
+    ),
+    twin("qty FROM stock_balance_rows(NULL, NULL, NULL)", "stock_balance"),
+    {
+      call: "qty FROM public.stock_balance(NULL, NULL, NULL)",
+      expected: [],
+    },
   ])("$call", async ({ call, expected }) => {
     const result = await compile(await acceptDebt(generated(call)))
     expect(

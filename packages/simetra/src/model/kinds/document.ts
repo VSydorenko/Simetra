@@ -30,6 +30,7 @@ import {
   numeratorReferences,
   accessDimensionReferences,
   accessReferences,
+  basedOnReferences,
   bindingReferences,
   ownershipReferences,
 } from "./standard"
@@ -159,6 +160,7 @@ export const documentKind: KindDefinition = {
     return [
       ...objectFieldReferences(document),
       ...presentationReferences(obj),
+      ...basedOnReferences(document),
       ...numeratorReferences(document),
       ...refListReferences(
         document.registerMovements,
