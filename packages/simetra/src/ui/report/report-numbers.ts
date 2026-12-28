@@ -8,6 +8,7 @@ import {
   type Filter,
   type MetadataRef,
   type ReportApplied,
+  type ReportSettings,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useCatalogReport, useTimeZone } from "../catalog"
@@ -27,7 +28,12 @@ import {
 } from "./record-names"
 import { fieldTitle } from "./report-fields"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
-import { sheetPart, type SheetContext } from "./sheet-part"
+import {
+  partNames,
+  sheetParts,
+  type PartSettings,
+  type SheetContext,
+} from "./sheet-part"
 import type { SheetPlace } from "./types"
 import type { ReportScreen } from "./use-report-screen"
 
@@ -37,13 +43,43 @@ const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
 }
 const TOO_MUCH = new Set<unknown>(["too-many-groups", "response-too-large"])
 
+/** Частини з показниками, які вони показують, також коли ті спільні. */
+const partsOf = ({ parts, measures }: ReportSettings): PartSettings[] =>
+  parts.map((part) => ({ ...part, measures: part.measures ?? measures }))
+
+/** Що завелике, каже шлях відмови: `settings.parts.<i>`, `.rows` чи `.cols`. */
+const TOO_BIG = {
+  rows: "report.tooManyRows",
+  cols: "report.tooManyColumns",
+  part: "report.tooBigTable",
+} as const satisfies Record<string, MessageKey>
+
+function tooBig({
+  code,
+  reason,
+  path,
+}: CommandError): { key: MessageKey; part: number } | undefined {
+  const found = /(?:^|\.)parts\.(\d+)(?:\.(rows|cols))?$/.exec(path ?? "")
+  return code !== "command.invalid" ||
+    reason !== "too-many-groups" ||
+    found === null
+    ? undefined
+    : {
+        key: TOO_BIG[(found[2] as "rows" | "cols" | undefined) ?? "part"],
+        part: Number(found[1]),
+      }
+}
+
 const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
   code === "command.invalid" && TOO_MUCH.has(reason)
     ? "report.tooMuch"
     : REFUSALS[code]
 
 /** Чому звіт не сформовано й що зробити. */
-function Refusal(props: { screen: ReportScreen }): ReactElement {
+function Refusal(props: {
+  screen: ReportScreen
+  context: Omit<SheetContext, "format" | "view">
+}): ReactElement {
   const { report, entry, name } = props.screen
   const { error, result } = report
   const { message, title } = useTexts()
@@ -56,7 +92,14 @@ function Refusal(props: { screen: ReportScreen }): ReactElement {
     const register = catalog.registerByRef.get(path)
     return title(`catalog.${path}`, register?.title, object.name)
   }
-  const key = error && refusalKey(error)
+  const big = error && tooBig(error)
+  const key = big?.key ?? (error && refusalKey(error))
+  const { parts } = report.settings
+  // Котра з кількох таблиць завелика: єдину називає сам звіт.
+  const part =
+    big === undefined || parts.length < 2
+      ? undefined
+      : partNames(partsOf(report.settings), props.context)[big.part]
   return createElement(
     "div",
     { className: "simetra-report__refusal", role: "alert" },
@@ -79,6 +122,7 @@ function Refusal(props: { screen: ReportScreen }): ReactElement {
           createElement(
             "span",
             { "data-error": error.code },
+            part === undefined ? null : `${part}: `,
             key === undefined
               ? createElement(RefusalText, { error })
               : message(key),
@@ -146,15 +190,9 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     () =>
       result === undefined || variant === undefined
         ? undefined
-        : result.parts.map((part, i) => {
-            const { settings } = result.applied
-            const own = settings.parts[i]!
-            return sheetPart(
-              String(i),
-              { ...own, measures: own.measures ?? settings.measures },
-              part,
-              { ...context, format: variant.format, view: variant.view }
-            )
+        : sheetParts(partsOf(result.applied.settings), result.parts, {
+            ...context,
+            ...{ format: variant.format, view: variant.view },
           }),
     [result, variant, context]
   )
@@ -170,7 +208,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   return createElement(
     "div",
     { className: "simetra-report__out" },
-    createElement(Refusal, { screen: props.screen }),
+    createElement(Refusal, { screen: props.screen, context }),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(
       "div",

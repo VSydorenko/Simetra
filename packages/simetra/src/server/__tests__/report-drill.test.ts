@@ -442,15 +442,20 @@ describe("reportCellSettings and reportGroupSettings", () => {
     const rows = (group: object) => [
       { ...part, rows: [{ groups: [{ field: field("count") }, group] }] },
     ]
-    expect(reportGroupSettings(settings(), item)).toEqual({
+    expect(reportGroupSettings(settings(), item, 0)).toEqual({
       settings: { ...settings(), parts: rows(item) },
     })
+    // Решта частин лишається, якою була.
+    const two = { ...settings(), parts: [part!, part!] }
+    expect(reportGroupSettings(two, item, 1)).toEqual({
+      settings: { ...two, parts: [part, ...rows(item)] },
+    })
     const period = { field: field("period"), step: "month" as const }
-    expect(reportGroupSettings(settings(), period)).toEqual({
+    expect(reportGroupSettings(settings(), period, 0)).toEqual({
       settings: { ...settings(), order: undefined, parts: rows(period) },
     })
     expect(
-      reportGroupSettings(settings(), { field: field("count") })
+      reportGroupSettings(settings(), { field: field("count") }, 0)
     ).toMatchObject({ refused: { code: "report.drill-group" } })
   })
 })
