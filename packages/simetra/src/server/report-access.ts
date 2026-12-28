@@ -17,13 +17,20 @@ import { refOf } from "./errors"
 import {
   ident,
   literal,
+  prepareEarliestMoment,
   utcText,
   type ReadStatementRunner,
   type RegisterLevelsQuery,
   type SourceNarrowing,
 } from "./read"
 import type { LevelsBalance } from "./read-balance"
-import { turnoversOf, type ReportCrossing, type ResolvedReport } from "./report"
+import {
+  recorderColumns,
+  turnoversOf,
+  type ReportCrossing,
+  type ReportPart,
+  type ResolvedReport,
+} from "./report"
 
 /**
  * Суд і межі звіту в його транзакції, до чисел (спека звітів §5.4 «Період»,
@@ -151,6 +158,85 @@ export async function reportMoments(
   return rows[0] as unknown as ReportMoments
 }
 
+type HeldDocument = Pick<NonNullable<ReportPart["document"]>, "label" | "id">
+
+/**
+ * Where the documents the parts are held to stand in time, by the document:
+ * the earliest movement in the period among those the reader sees, whatever
+ * else the report filters by; `null` — there is none. The moments stay on the
+ * server: a cell shows only what follows from them.
+ */
+export type DocumentMoments = ReadonlyMap<string, string | null>
+
+const documentKey = ({ label, id }: HeldDocument) =>
+  `${label} ${id.toLowerCase()}`
+
+/** The moment of a document {@link documentMoments} has read. */
+export function momentOf(
+  documents: DocumentMoments,
+  document: HeldDocument
+): string | null {
+  const moment = documents.get(documentKey(document))
+  // Без моменту залишок мовчки рахувався б, ніби документа у відрізку немає.
+  if (moment === undefined) throw new Error("the moment of a document not read")
+  return moment
+}
+
+/** Звуження джерела до охоплених скоупів: одне для кожного читання звіту. */
+const narrowOf = (
+  { source }: Pick<ResolvedReport, "source">,
+  { scopes }: ReportAccess
+): { narrow?: SourceNarrowing } =>
+  scopes === undefined
+    ? {}
+    : { narrow: { column: source.scopeColumn!, ids: scopes } }
+
+/**
+ * Reads the moment of each document that holds a part with a balance, once a
+ * document: at most one short statement a part, before the numbers. Only the
+ * document itself is filtered by: a filter of a cell, added by a drill down,
+ * would move the document and give another balance.
+ */
+export async function documentMoments(
+  catalog: RuntimeCatalog,
+  resolved: ResolvedReport,
+  access: ReportAccess,
+  { from, to }: ReportMoments,
+  run: ReadStatementRunner
+): Promise<DocumentMoments> {
+  const { register, parts } = resolved
+  const documents = new Map(
+    parts.flatMap(({ balance, document }) =>
+      balance && document !== undefined
+        ? [[documentKey(document), document] as const]
+        : []
+    )
+  )
+  const out = new Map<string, string | null>()
+  if (documents.size === 0) return out
+  const { attribute, moment } = recorderColumns(resolved)
+  for (const [key, { type, id }] of documents) {
+    const prepared = prepareEarliestMoment(catalog, {
+      register: refOf(register),
+      source: {
+        virtualTable: "turnoversByPeriod",
+        from,
+        to,
+        periodicity: "recorder",
+      },
+      where: { attribute, op: "eq", value: { type, id } },
+      ...narrowOf(resolved, access),
+      moment,
+    })
+    // Документ і регістр уже звірено з каталогом до бази.
+    if ("error" in prepared)
+      throw new Error("the read of the moment of a document was refused")
+    const [row] = await run(prepared.statement, prepared.object)
+    out.set(key, (row as { moment: string | null }).moment)
+  }
+  return out
+}
+
 /**
  * The source of the report numbers for `prepareRegisterLevels`: the turnovers
  * over the moments, the filters of the person and, beside them, the covered
@@ -159,21 +245,17 @@ export async function reportMoments(
  */
 export function reportSource(
   resolved: ReportCrossing,
-  { scopes }: ReportAccess,
+  access: ReportAccess,
   { from, to }: ReportMoments
 ): Pick<RegisterLevelsQuery, "register" | "source" | "where" | "narrow"> & {
   closing?: LevelsBalance["source"]
 } {
-  const { register, source, where: filters, balance, document } = resolved
+  const { register, where: filters, balance, document } = resolved
   const { table, periodicity } = turnoversOf(resolved)
   // Документ, за яким звужено залишок, рядків не відсіває: рухи до нього —
   // залишок на початок, а рухи після нього треба відняти від залишку на
   // кінець. Самі обороти відсіває, як кожен відбір.
   const where = balance && document !== undefined ? document.rest : filters
-  const narrow: SourceNarrowing | undefined =
-    scopes === undefined
-      ? undefined
-      : { column: source.scopeColumn!, ids: scopes }
   return {
     register: refOf(register),
     source: {
@@ -186,6 +268,6 @@ export function reportSource(
       ? { closing: { virtualTable: "balance" as const, at: to, start: from } }
       : {}),
     ...(where === undefined ? {} : { where }),
-    ...(narrow === undefined ? {} : { narrow }),
+    ...narrowOf(resolved, access),
   }
 }

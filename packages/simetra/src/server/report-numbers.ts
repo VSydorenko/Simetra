@@ -6,7 +6,6 @@ import {
   reportHeldFields,
   reportRef,
   reportStandardFieldOf,
-  standardElementId,
   type CatalogReportFormula,
   type CommandError,
   type MetadataRef,
@@ -28,13 +27,16 @@ import {
 } from "./read"
 import type { LevelsFold } from "./read-balance"
 import {
+  momentOf,
   reportSource,
+  type DocumentMoments,
   type ReportAccess,
   type ReportMoments,
 } from "./report-access"
 import {
   componentsOf,
   isWithin,
+  recorderColumns,
   turnoversOf,
   type ReportCrossing,
   type ReportPart,
@@ -62,13 +64,6 @@ export interface NumbersPair {
   place?: string
   /** What the database counted, by the `id` of a measure. */
   values: Readonly<Record<string, string | null>>
-}
-
-/** The numbers of one chain of rows across one chain of columns. */
-export interface CrossingNumbers {
-  pairs: NumbersPair[]
-  /** The period has no movements of the document the balance is held to. */
-  isDocumentAbsent: boolean
 }
 
 /**
@@ -317,30 +312,20 @@ const sumsOf = (resolved: ReportCrossing): string[] => [
 ]
 
 /** Реквізити документа в рядках за документом. */
-function recorderOf({
-  time,
-  register,
-}: ReportCrossing): Pick<RegisterLevelsQuery, "recorder"> {
-  if (time?.periodicity !== "recorder") return {}
-  // За `id`: ім'я колонки міняє стиль імен проєкту.
-  const column = (logicalName: string) => {
-    const id = standardElementId(register.id, { logicalName })
-    return time.table.columns.find((c) => c.id === id)!
-  }
-  return {
-    recorder: {
-      attribute: column("recorder").name,
-      moment: column("recorderMoment").column,
-    },
-  }
-}
+const recorderOf = (
+  resolved: ReportCrossing
+): Pick<RegisterLevelsQuery, "recorder"> =>
+  resolved.time?.periodicity === "recorder"
+    ? { recorder: recorderColumns(resolved) }
+    : {}
 
 /** Згортання рядків джерела: усі ресурси регістра, а не лише показані. */
 function foldOf(
   catalog: RuntimeCatalog,
   resolved: ReportCrossing,
   access: ReportAccess,
-  closing: ReturnType<typeof reportSource>["closing"]
+  closing: ReturnType<typeof reportSource>["closing"],
+  documents: DocumentMoments
 ): LevelsFold {
   const { document, settings } = resolved
   const { resources } = resolved.source
@@ -369,7 +354,13 @@ function foldOf(
             ...(resolved.sharesPeriods ? { sharesPeriods: true } : {}),
             ...(document === undefined
               ? {}
-              : { document: { label: document.label, id: document.id } }),
+              : {
+                  document: {
+                    label: document.label,
+                    id: document.id,
+                    moment: momentOf(documents, document),
+                  },
+                }),
           },
         }),
   }
@@ -562,10 +553,11 @@ export async function reportNumbers(
   resolved: ReportCrossing,
   access: ReportAccess,
   moments: ReportMoments,
+  documents: DocumentMoments,
   run: ReadStatementRunner,
   /** The place of the part in the settings and the pairs the statement may give. */
   { part, max }: { part: number; max: number }
-): Promise<CrossingNumbers | { error: CommandError }> {
+): Promise<NumbersPair[] | { error: CommandError }> {
   const { closing, ...source } = reportSource(resolved, access, moments)
   const prepared = prepareRegisterLevels(catalog, {
     ...source,
@@ -580,7 +572,7 @@ export async function reportNumbers(
     values: valuesOf(resolved),
     ...recorderOf(resolved),
     through: resolved.through,
-    fold: foldOf(catalog, resolved, access, closing),
+    fold: foldOf(catalog, resolved, access, closing, documents),
   })
   // Поля, показники й відбори вже звірено з каталогом до бази.
   if ("error" in prepared) {
@@ -599,11 +591,5 @@ export async function reportNumbers(
       } as CommandError,
     }
   }
-  return {
-    pairs: groups.map((group) => pairOf(catalog, resolved, group)),
-    isDocumentAbsent:
-      resolved.balance &&
-      resolved.document !== undefined &&
-      groups.some(({ level, count }) => level.length === 0 && count === 0),
-  }
+  return groups.map((group) => pairOf(catalog, resolved, group))
 }

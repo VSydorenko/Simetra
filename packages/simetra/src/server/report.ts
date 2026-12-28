@@ -36,7 +36,7 @@ import {
 } from "simetra/model"
 import { z } from "zod"
 import { decidingIssue, issueReason, tableOf } from "./read"
-import type { LevelsThrough } from "./read-balance"
+import type { LevelsRecorder, LevelsThrough } from "./read-balance"
 
 /**
  * Звірка запиту звіту з каталогом, до бази (спека звітів §5.3): варіант за
@@ -110,6 +110,8 @@ export interface ReportPart {
   }
   /** The one document the filters hold the part to. */
   document?: {
+    /** `Document.<name>`, as a filter names it. */
+    type: string
     /** Kind label: the value of the type column of the pair. */
     label: string
     id: string
@@ -231,6 +233,24 @@ export function turnoversOf({ time, table, register }: ReportCrossing): {
   return {
     table: register.virtualTables.find((t) => t.kind === "turnoversByPeriod")!,
     periodicity: "month",
+  }
+}
+
+/** The document and its moment in the rows of `turnoversByPeriod`. */
+export function recorderColumns({
+  register,
+}: Pick<ResolvedReport, "register">): LevelsRecorder {
+  const table = register.virtualTables.find(
+    (t) => t.kind === "turnoversByPeriod"
+  )!
+  // За `id`: ім'я колонки міняє стиль імен проєкту.
+  const column = (logicalName: string) => {
+    const id = standardElementId(register.id, { logicalName })
+    return table.columns.find((c) => c.id === id)!
+  }
+  return {
+    attribute: column("recorder").name,
+    moment: column("recorderMoment").column,
   }
 }
 
@@ -409,6 +429,7 @@ function resolve(
         ? {}
         : {
             document: {
+              type: document.type,
               label: recorder.pair!.targets.find(
                 ({ object }) =>
                   `${object.kind}.${object.name}` === document.type

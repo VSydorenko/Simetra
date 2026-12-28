@@ -392,6 +392,7 @@ function numbersOf(
     reportCrossing(resolved, part, part.rows.chains[0]!, part.cols.chains[0]!),
     access,
     moments,
+    new Map(),
     send,
     { part: 0, max: 100 }
   )
@@ -412,7 +413,7 @@ async function form(
     const numbers = await numbersOf(resolved, access, moments)
     if ("error" in numbers) throw new Error(JSON.stringify(numbers.error))
     const sums: Record<string, string> = {}
-    for (const { raw, values } of numbers.pairs) {
+    for (const { raw, values } of numbers) {
       const [value] = raw.values()
       const [cell] = Object.values(values)
       if (typeof cell !== "string") throw new Error("a value is expected")

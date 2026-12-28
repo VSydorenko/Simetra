@@ -23,6 +23,7 @@ import {
   REPORT_ID,
   USER_ROLE_ID,
   dayOf,
+  expectedHeld,
   expectedRows,
   expectedSheet,
   expectedTree,
@@ -30,6 +31,7 @@ import {
   heldFlowTarget,
   placeText,
   seedMovements,
+  valueOf,
   type Dates,
   type ExpectedRow,
   type Field,
@@ -71,6 +73,8 @@ let regions: [string, string] = ["", ""]
 /** Рухи, які бачить повний і вузький читач засіву. */
 let full: Movement[] = []
 let narrow: Movement[] = []
+/** Рухи скоупу, який повний читач читає, а звіту в ньому не відкриває. */
+let unused: Movement[] = []
 let sessions: Record<"full" | "narrow", SessionClaims>
 
 const MIDDLE: Dates = { from: "2025-01-10", to: "2025-05-20" }
@@ -350,6 +354,7 @@ beforeAll(async () => {
   sessions = { full: reader.session, narrow: region.session }
   full = movements.filter((m) => m.org === org)
   narrow = full.filter((m) => m.region === regions[0])
+  unused = movements.filter((m) => m.org === other)
 }, 120_000)
 afterAll(async () => {
   try {
@@ -499,10 +504,66 @@ async function drilled(
   return cellsOf(total!)
 }
 
+/**
+ * Розшифровка клітинки з документом у ключі — звіт за цим документом: її числа
+ * за еталоном і чи мусять вони дорівнювати клітинці. Рядок ставить документ у
+ * часі за рухами групи, а звіт за документом — за всіма його рухами, тож
+ * рівність обіцяно, лише коли рухи документа стоять в один момент, а рухи
+ * жодного сусіда — по обидва боки від нього (спека звітів §5.4).
+ */
+function heldTotal(
+  of: readonly Movement[],
+  key: readonly ReportKeyPart[],
+  period: Dates
+) {
+  const values = valuesOf(key as Row["key"])
+  const fixed = key.map(({ field, step }, i) => ({
+    group: {
+      field:
+        (["period", "recorder"] as const).find(
+          (name) => field === fieldId(name)
+        ) ?? (report().fields.find(({ id }) => id === field)!.name as Field),
+      ...(step === undefined ? {} : { step: step as Step }),
+    },
+    value: values[i]!,
+  }))
+  const document = fixed.find(({ group }) => group.field === "recorder")
+  if (document === undefined) return undefined
+  const rest = fixed.filter((one) => one !== document)
+  const cells = expectedHeld(of, rest, document.value, period)
+  const inside = of.filter(
+    (m) =>
+      m.active &&
+      (period.from === null || dayOf(m.at) >= period.from) &&
+      (period.to === null || dayOf(m.at) <= period.to)
+  )
+  const beside = inside.filter((m) =>
+    rest.every(
+      ({ group, value }) =>
+        group.field === "period" || valueOf(group, m) === value
+    )
+  )
+  const [moment, ...more] = momentsOf(inside, document.value)
+  return {
+    cells: MEASURES.map((name) => cells[name]),
+    isBound:
+      more.length === 0 &&
+      beside.every(({ document: id }) => {
+        const moments = momentsOf(inside, id)
+        return (
+          moments.length === 1 ||
+          moments.every((at) => at < moment!) ||
+          moments.every((at) => at > moment!)
+        )
+      }),
+  }
+}
+
 describe("the total of a drill down is the cell", () => {
   // Клітинка — рядок звіту разом з усіма показниками: один запит судить усі.
   it.each(REPORTS)("%s", async (_, groups, period) => {
     const byDocument = groups.includes("recorder")
+    const bound = new Set<boolean>()
     for (const reader of READERS) {
       const session = sessions[reader]
       const result = await run(session, settingsOf({ period, groups }))
@@ -517,6 +578,12 @@ describe("the total of a drill down is the cell", () => {
           const by: Group = { field: inDocument ? "good" : "recorder" }
           const cells = cellsOf(row)
           const total = await drilled(session, result, row, by)
+          const held = heldTotal(seen(reader), row.key, period)
+          if (held !== undefined) {
+            expect(total, keyOf(row).join("/")).toEqual(held.cells)
+            bound.add(held.isBound)
+            if (!held.isBound) continue
+          }
           // Залишку документа над товарами звіт не показує, а розшифровка має.
           const compared = MEASURES.map((name, i) =>
             cells[i] === "?notApplicable" ? "?" : total[i]
@@ -533,6 +600,7 @@ describe("the total of a drill down is the cell", () => {
       await Promise.all(Array.from({ length: 8 }, work))
       expect(wrong).toEqual([])
     }
+    if (byDocument) expect(bound).toEqual(new Set([true, false]))
   })
 
   it("a filter by a document whose neighbour stands on both sides of it takes the neighbour whole", async () => {
@@ -580,9 +648,9 @@ describe("the total of a drill down is the cell", () => {
     }
   })
 
-  // Відоме обмеження: відбір за товаром міняє момент документа, тож залишок
-  // другої розшифровки не обіцяно; обороти лишаються ті самі.
-  it("a second drill from a report held to one document keeps the turnovers", async () => {
+  // Відоме обмеження: відбір за товаром міняє місце сусіда, чиї рухи стоять у
+  // різні моменти, тож рівності залишку не обіцяно; обороти лишаються ті самі.
+  it("a second drill from a report held to one document keeps the turnovers and the moment of the document", async () => {
     const { document, kind } = full.find(
       (m) => m.active && momentsOf(full, m.document).length > 2
     )!
@@ -601,6 +669,13 @@ describe("the total of a drill down is the cell", () => {
         field: "region",
       })
       expect(turnovers(total)).toEqual(turnovers(cellsOf(row)))
+      const held = expectedHeld(
+        full,
+        keyOf(row).map((value) => ({ group: { field: "good" }, value })),
+        document,
+        OPEN
+      )
+      expect(total).toEqual(MEASURES.map((name) => held[name]))
     }
   })
 
@@ -828,6 +903,11 @@ describe("a table: rows across columns", () => {
               field: "batch",
             }
           )
+          const held = heldTotal(seen(reader), key, MIDDLE)
+          if (held !== undefined) {
+            expect(total, valuesOf(key).join("/")).toEqual(held.cells)
+            if (!held.isBound) continue
+          }
           const same = cells.every((cell, i) =>
             cell === "?none"
               ? // Немає пари — немає ні руху, ні залишку.
@@ -1219,6 +1299,13 @@ describe("several blocks of rows and of columns", () => {
             at
           )
           compared.add(at)
+          const held = heldTotal(seen(reader), key, MIDDLE)
+          if (held !== undefined) {
+            expect(total, valuesOf(key).join("/")).toEqual(
+              parts[at]![1].map((name) => held.cells[MEASURES.indexOf(name)])
+            )
+            if (!held.isBound) continue
+          }
           if (
             total.length !== cells.length ||
             !cells.every((cell, i) => /^\?no/.test(cell) || cell === total[i])
@@ -1423,6 +1510,7 @@ describe("several blocks of rows and of columns", () => {
 describe("a report held to one document", () => {
   const FEBRUARY: Dates = { from: "2025-02-01", to: "2025-02-28" }
   const at = (day: string) => `2025-02-${day}T10:00:00.000Z`
+  const inMarch = (day: string) => `2025-03-${day}T10:00:00.000Z`
 
   it("a row that the documents before it brought to zero is not shown", async () => {
     const { session, movement } = await tenant()
@@ -1453,6 +1541,215 @@ describe("a report held to one document", () => {
       await table(session, { ...query, measures: ["closing", "unitsClosing"] })
     ).map(([key]) => key)
     expect(new Set(keys)).toEqual(new Set(["", zero, own]))
+  })
+
+  // Момент документа — з усіх його видимих рухів періоду: відбір клітинки, що
+  // їх прибирає, місця документа не міняє (спека звітів §5.4).
+  it.each<
+    [string, Record<"held" | "neighbour", [string, number, number][]>, string[]]
+  >([
+    [
+      "the document did not touch the goods of the row",
+      {
+        held: [[inMarch("05"), 0, 200]],
+        neighbour: [[inMarch("01"), 1, 1_000]],
+      },
+      ["10.00", "0.00", "10.00"],
+    ],
+    [
+      "the filter of the row takes its first movement away",
+      {
+        held: [
+          [inMarch("01"), 0, 100],
+          [inMarch("10"), 1, 200],
+        ],
+        neighbour: [[inMarch("05"), 1, 1_000]],
+      },
+      ["0.00", "2.00", "2.00"],
+    ],
+    [
+      "a neighbour one microsecond earlier stands before it",
+      {
+        held: [["2025-03-05T10:00:00.000002Z", 0, 200]],
+        neighbour: [["2025-03-05T10:00:00.000001Z", 1, 1_000]],
+      },
+      ["10.00", "0.00", "10.00"],
+    ],
+  ])(
+    "the balance of a row is its drill down: %s",
+    async (_, moves, expected) => {
+      const { session, movement } = await tenant()
+      const goods = [await newGood(), await newGood()]
+      const [held, neighbour] = [randomUUID(), randomUUID()]
+      const of = (document: string, list: [string, number, number][]) =>
+        list.map(([at, good, cents]) =>
+          movement({ document, at, good: goods[good]!, cents })
+        )
+      await seedMovements(env.owner, [
+        ...of(held, moves.held),
+        ...of(neighbour, moves.neighbour),
+      ])
+      const result = await run(
+        session,
+        settingsOf({
+          period: OPEN,
+          groups: ["good"],
+          measures: ["opening", "receipt", "closing"],
+          where: documentFilter("Intake", held),
+        })
+      )
+      const row = rowsOf(result).find((one) => keyOf(one)[0] === goods[1])!
+      expect(cellsOf(row)).toEqual(expected)
+      expect(await drilled(session, result, row, { field: "region" })).toEqual(
+        expected
+      )
+    }
+  )
+
+  // Відоме обмеження: у рядку «товар → документ» місце документа — за рухами
+  // товару, а його розшифровка — звіт за документом, де він стоїть за всіма.
+  it("a row of a document in a group stands by the movements of the group, its drill down by all of them", async () => {
+    const { session, movement } = await tenant()
+    const goods = [await newGood(), await newGood()]
+    const document = randomUUID()
+    await seedMovements(env.owner, [
+      movement({ document, at: inMarch("05"), good: goods[1]!, cents: 200 }),
+      movement({ document, at: inMarch("10"), good: goods[0]!, cents: 300 }),
+      movement({ at: inMarch("07"), good: goods[0]!, cents: 1_000 }),
+    ])
+    const result = await run(
+      session,
+      settingsOf({
+        period: OPEN,
+        groups: ["good", "recorder"],
+        measures: ["opening", "receipt", "closing"],
+      })
+    )
+    const row = rowsOf(result).find(
+      (one) => keyOf(one).join() === [goods[0], document].join()
+    )!
+    expect(cellsOf(row)).toEqual(["10.00", "3.00", "13.00"])
+    expect(await drilled(session, result, row, { field: "region" })).toEqual([
+      "0.00",
+      "3.00",
+      "3.00",
+    ])
+  })
+
+  // Мутація: межі відрізка не дійшли до читання моменту.
+  it("a cell of a period is its drill down when the document has one moment, also at the edge of a month", async () => {
+    const { session, movement } = await tenant()
+    const goods = [await newGood(), await newGood()]
+    const document = randomUUID()
+    // За поясом проєкту — перше березня.
+    const edge = "2025-02-28T22:30:00.000Z"
+    await seedMovements(env.owner, [
+      movement({ document, at: edge, good: goods[0]!, cents: 200 }),
+      movement({ document, at: edge, good: goods[1]!, cents: 300 }),
+      movement({
+        at: "2025-02-28T21:30:00.000Z",
+        good: goods[0]!,
+        cents: 1_000,
+      }),
+      movement({ at: inMarch("20"), good: goods[0]!, cents: 5_000 }),
+    ])
+    const measures = ["opening", "receipt", "closing"] as const
+    const cut: string[] = []
+    for (const [groups, cols] of [
+      [["good", "month"], undefined],
+      [["month"], undefined],
+      [["good"], ["month"]],
+    ] as const) {
+      const result = await run(
+        session,
+        settingsOf({
+          period: OPEN,
+          groups: [...groups],
+          ...(cols === undefined ? {} : { cols: [...cols] }),
+          measures,
+          where: documentFilter("Intake", document),
+        })
+      )
+      for (const row of rowsOf(result))
+        for (const [i, { path }] of columnsOf(result).entries()) {
+          if (i % measures.length > 0) continue
+          const key = [...row.key, ...path]
+          const cells = cellsOf(row).slice(i, i + measures.length)
+          if (cells[0]!.startsWith("?")) continue
+          expect(
+            await drilled(session, result, { key }, { field: "region" })
+          ).toEqual(cells)
+          if (key.some(({ step }) => step !== undefined))
+            cut.push([...valuesOf(key), ...cells].join(" "))
+        }
+    }
+    const [first, second] = goods as [string, string]
+    expect(cut.sort()).toEqual(
+      [
+        ...[0, 1].flatMap(() => [
+          `${first} 2025-03-01 10.00 2.00 12.00`,
+          `${second} 2025-03-01 0.00 3.00 3.00`,
+        ]),
+        "2025-03-01 10.00 5.00 15.00",
+      ].sort()
+    )
+  })
+
+  // Мутації: момент без звуження за скоупом; читання ширшою роллю.
+  it("the moment is of the movements the reader and the report have, not of the hidden ones", async () => {
+    const { org: own, session: whole, movement } = await tenant()
+    const [closed, open] = [await newRegion(own), await newRegion(own)]
+    const reader = await member([own], [USER_ROLE_ID, REGION_READER_ROLE_ID])
+    await env.owner.query(
+      "INSERT INTO public.member_region (org_id, member_id, region_id) VALUES ($1, $2, $3)",
+      [own, reader.member, open]
+    )
+    const [document, hidden] = [randomUUID(), randomUUID()]
+    await seedMovements(env.owner, [
+      movement({ document, at: inMarch("01"), region: closed, cents: 100 }),
+      movement({ document, at: inMarch("10"), region: open, cents: 200 }),
+      movement({ at: inMarch("05"), region: open, cents: 1_000 }),
+      movement({ document: hidden, at: inMarch("20"), region: closed }),
+    ])
+    const totalOf = async (session: SessionClaims, id: string) =>
+      (
+        await table(session, {
+          period: OPEN,
+          groups: [],
+          measures: ["opening", "receipt", "closing"],
+          where: documentFilter("Intake", id),
+        })
+      )[0]!.slice(1)
+    expect(await totalOf(whole, document)).toEqual(["0.00", "3.00", "3.00"])
+    expect(await totalOf(reader.session, document)).toEqual([
+      "10.00",
+      "2.00",
+      "12.00",
+    ])
+    expect(await totalOf(whole, hidden)).toEqual(["13.00", "1.00", "14.00"])
+    const none = ["?notApplicable", "0.00", "?notApplicable"]
+    expect(await totalOf(reader.session, hidden)).toEqual(none)
+
+    // Скоуп, який людина читає без `use`: рух відкриває RLS, ховає — звуження.
+    const { document: apart, kind } = unused.find((m) => m.active)!
+    await env.owner.query("BEGIN")
+    try {
+      await asRole(env.owner, "user", sessions.full)
+      const { rows } = await env.owner.query(
+        "SELECT 1 FROM public.flow WHERE recorder_id = $1",
+        [apart]
+      )
+      expect(rows.length).toBeGreaterThan(0)
+    } finally {
+      await env.owner.query("ROLLBACK")
+    }
+    const [total] = await table(sessions.full, {
+      period: OPEN,
+      groups: [],
+      measures: ["opening", "receipt", "closing"],
+      where: documentFilter(kind, apart),
+    })
+    expect(total!.slice(1)).toEqual(none)
   })
 
   // Рядок показує залишок лише тоді, коли рядки під ним складаються в нього:

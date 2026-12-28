@@ -89,6 +89,7 @@ async function formed(
     resolved,
     { now: NOW, scopes: [ORG] },
     { from: null, to: null },
+    new Map(),
     (statement) => {
       if (!statement.text.includes("count(*)")) return Promise.resolve([])
       sent.push(statement)
