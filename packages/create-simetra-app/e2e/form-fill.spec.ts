@@ -59,21 +59,18 @@ async function goods(app: App) {
       id,
       values: { description, price },
     })
-  await runtime.run(claims, {
-    action: "create",
-    object: RECEIPT,
-    id: receipt,
-    values: { date: "2026-12-25T09:00:00Z" },
-    tabularSections: {
-      lines: [{ ref: randomUUID(), product: bolt, quantity: "10" }],
+  await runtime.run(claims, [
+    {
+      action: "create",
+      object: RECEIPT,
+      id: receipt,
+      values: { date: "2026-12-25T09:00:00Z" },
+      tabularSections: {
+        lines: [{ ref: randomUUID(), product: bolt, quantity: "10" }],
+      },
     },
-  })
-  await runtime.run(claims, {
-    action: "post",
-    object: RECEIPT,
-    id: receipt,
-    expectedVersion: 1,
-  })
+    { action: "post", object: RECEIPT, id: receipt },
+  ])
   const linesOf = () =>
     app.query<{ parent: string; price: string; amount: string }>(
       "SELECT parent_id AS parent, price::text, amount::text FROM app.goods_issue_lines WHERE product_id = ANY($1)",
