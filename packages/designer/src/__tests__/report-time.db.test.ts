@@ -447,9 +447,11 @@ async function drilled(
   session: SessionClaims,
   result: ReportResult,
   row: Pick<Row, "key">,
-  by: Group
+  by: Group,
+  part = 0
 ) {
   const drill = reportDrillSettings({
+    part,
     applied: result.applied,
     timezone: env.catalog.timezone,
     columns: columns(result.applied.report),
@@ -1093,6 +1095,74 @@ describe("several blocks of rows and of columns", () => {
         expect(byKeys(result, i, measures), `part ${i}`).toEqual(
           oracle(seen(reader), blocks, MIDDLE, measures)
         )
+    }
+  })
+
+  it("the total of a drill down is the cell in every part and block", async () => {
+    const parts: [Blocks, readonly MeasureName[]][] = [
+      [[[["month"]], []], ["receipt"]],
+      [
+        [
+          [["good"], ["region"]],
+          [["month"], ["batch"]],
+        ],
+        ["closing", "unitsIn"],
+      ],
+      [
+        [[["recorder"]], [["region"], ["good"]]],
+        ["opening", "price"],
+      ],
+    ]
+    for (const reader of READERS) {
+      const session = sessions[reader]
+      const result = await run(session, {
+        ...settingsOf({ period: MIDDLE, groups: [] }),
+        parts: parts.map(([[rows, cols], measures]) => ({
+          rows: rows.map(blockOf),
+          ...(cols.length === 0 ? {} : { cols: cols.map(blockOf) }),
+          measures: measures.map((name) => measureId(name)),
+        })),
+      })
+      const places = result.parts.flatMap(({ columns, rows }, at) => {
+        const size = parts[at]![1].length
+        return rows.flatMap((row) =>
+          columns.flatMap(({ path }, i) =>
+            i % size === 0
+              ? [
+                  {
+                    at,
+                    key: [...row.key, ...path],
+                    cells: cellsOf(row).slice(i, i + size),
+                  },
+                ]
+              : []
+          )
+        )
+      })
+      const wrong: unknown[] = []
+      const compared = new Set<number>()
+      const work = async () => {
+        for (let place = places.pop(); place; place = places.pop()) {
+          const { at, key, cells } = place
+          if (cells.every((cell) => /^\?no/.test(cell))) continue
+          const total = await drilled(
+            session,
+            result,
+            { key },
+            { field: "period", step: "year" },
+            at
+          )
+          compared.add(at)
+          if (
+            total.length !== cells.length ||
+            !cells.every((cell, i) => /^\?no/.test(cell) || cell === total[i])
+          )
+            wrong.push({ at, key: valuesOf(key), cells, total })
+        }
+      }
+      await Promise.all(Array.from({ length: 8 }, work))
+      expect(wrong).toEqual([])
+      expect(compared).toEqual(new Set([0, 1, 2]))
     }
   })
 

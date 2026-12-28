@@ -140,13 +140,21 @@ export function useCellMenu(
   })
   const heldBy = (settings: ReportSettings) =>
     reportHeldFields(settings.filters)
-  const drillsOf = ({ path }: SheetPress) =>
+  /** Ключ частини — її місце в налаштуваннях. */
+  const partAt = ({ part }: SheetPress) => Number(part.key)
+  const drillsOf = (press: SheetPress) =>
     groupsLeft(
       [...parts!.columns.keys()],
-      path,
+      press.path,
       heldBy(applied!.settings)
     ).filter(
-      (group) => "settings" in reportDrillSettings({ ...place(path), group })
+      (group) =>
+        "settings" in
+        reportDrillSettings({
+          ...place(press.path),
+          part: partAt(press),
+          group,
+        })
     )
 
   /** Пункт, що відкриває звіт із цими налаштуваннями; без них пункту немає. */
@@ -180,8 +188,7 @@ export function useCellMenu(
           ? ""
           : titleOf(path.at(-1)!)
         : part.columns[column]!.title
-    // Ключ частини — її місце в налаштуваннях.
-    const own = Number(part.key)
+    const own = partAt(press)
     const { rows, cols = [] } = applied!.settings.parts[own]!
     const groups = [...rows, ...cols].flatMap((one) => one.groups)
     return [
@@ -337,6 +344,7 @@ export function useCellMenu(
             open: () => {
               const result = reportDrillSettings({
                 ...place(drilled.path),
+                part: partAt(drilled),
                 group,
               })
               setAsked(undefined)

@@ -693,9 +693,11 @@ describe("the menu of a cell", () => {
 
   it("on a crossing both the row and the column become filters; a total adds none", async () => {
     const table = part([[CLIENT]], [[STORE]], [QUANTITY])
-    const list = part([[PRODUCT]], [], [QUANTITY])
-    const parts = [table, list].map(({ settings: { rows, cols } }) => ({
+    const list = part([[PRODUCT]], [], [SUM])
+    const parts = [table, list].map(({ settings: { rows, cols } }, i) => ({
       ...{ rows, ...(cols && { cols }) },
+      // Показники другої частини — свої.
+      ...(i === 0 ? {} : { measures: [SUM] }),
     }))
     const o = await withMenu({}, [table.result, list.result], {
       ...ENTRY,
@@ -736,6 +738,17 @@ describe("the menu of a cell", () => {
       '[data-part="0"] [data-level="0"]'
     )[0]!
     expect((await drill(total, 3))[2]).toBeUndefined()
+    const measures = () => o.started.at(-1)!.choice.settings.measures
+    expect(measures()).toEqual([QUANTITY])
+    const lower = o.region.querySelector('[data-part="1"] [data-level="0"]')!
+    fireEvent.click(lower.querySelector("[data-place]")!, { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    fireEvent.click(
+      document.querySelector('[data-region="report-drill"] button')!
+    )
+    await later()
+    expect(measures()).toEqual([SUM])
 
     // Нова група стає в натиснутій частині, і поля її колонок серед них немає.
     const grouped = async (row: Element) => {
@@ -761,7 +774,10 @@ describe("the menu of a cell", () => {
     ])
     expect(await grouped(second)).toEqual([
       ["Client", "Store"],
-      [parts[0], { rows: [{ groups: [field(PRODUCT), field(CLIENT)] }] }],
+      [
+        parts[0],
+        { ...parts[1], rows: [{ groups: [field(PRODUCT), field(CLIENT)] }] },
+      ],
     ])
   })
 

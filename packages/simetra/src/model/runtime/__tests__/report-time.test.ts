@@ -147,6 +147,17 @@ describe("refusedReportSettings: a balance by periods of rows across blocks of c
     ],
     ["turnovers", { parts: [part(["period"], "a", "b")] }, true, []],
     [
+      "turnovers beside a balance of another part",
+      {
+        parts: [
+          part(["period"], "a", "b"),
+          { rows: [block()], measures: ["closing"] },
+        ],
+      },
+      true,
+      [],
+    ],
+    [
       "one block of columns",
       { ...balance, parts: [part(["period"], "a")] },
       true,
