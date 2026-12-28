@@ -1,7 +1,7 @@
 import type { FillCause, FillChange, HookContext } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import type { Line } from "./goods-issue-prices.ts"
-import { goodsIssue } from "./GoodsIssue.module.ts"
+import goodsIssue from "./GoodsIssue.module.ts"
 
 /** Ціна товару в регістрі: день, з якого діє, і значення. */
 const PRICES: Record<string, readonly (readonly [string, string])[]> = {

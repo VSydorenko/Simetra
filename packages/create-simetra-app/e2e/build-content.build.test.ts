@@ -4,7 +4,13 @@
 // який нічого не знаходить, нічого й не довів би.
 import { join } from "node:path"
 import { randomBytes } from "node:crypto"
-import { appendFile, mkdir, readdir, writeFile } from "node:fs/promises"
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises"
 import { afterAll, describe, expect, it } from "vitest"
 import {
   copyTemplate,
@@ -54,6 +60,7 @@ const MARKERS = [
  * назва внутрішнього заголовка `requestId` (є лише в серверному entry й
  * `request-context.ts`) і два рядки коду журналу: змінна рівня (живе лише в
  * `journal.ts`) та назва події помилки маршруту (лише в `route-error.ts`).
+ * Останній — код відмови з модуля об'єкта (`stock-shortage.ts`).
  */
 const SERVER_MARKERS = [
   "SIMETRA_RUNTIME_DATABASE_URL",
@@ -62,6 +69,7 @@ const SERVER_MARKERS = [
   "BETTER_AUTH_SECRET",
   "SIMETRA_JOURNAL_LEVEL",
   "host.route-error",
+  "stock-shortage",
 ]
 
 /**
@@ -154,6 +162,18 @@ console.log(typeof Centrifuge)
 
   it("the server-in-client check finds a server import in the client graph (negative control)", async () => {
     const dir = await copyTemplate("server-in-client")
+    // Захист імпорту Start спинив би збірку на генерованій мапі модулів
+    // раніше, ніж маркери потрапили б у клієнтські асети
+    const config = join(dir, "vite.config.ts")
+    const text = await readFile(config, "utf8")
+    expect(text).toContain("tanstackStart()")
+    await writeFile(
+      config,
+      text.replace(
+        "tanstackStart()",
+        "tanstackStart({ importProtection: { enabled: false } })"
+      )
+    )
     // Клієнтський маршрут тягне серверний модуль із пулом і каталогом рантайму,
     // заголовок `requestId` і назву події журналу. Вираз вживає самі сталі, а не
     // `createServerOnlyFn`: компілятор Start вирізає тіло такої обгортки, і
@@ -177,6 +197,22 @@ export const Route = createFileRoute("/server-leak")({
     expect(
       [...new Set(Object.values(found.serverInClient).flat())].sort()
     ).toEqual([...SERVER_MARKERS].sort())
+  })
+
+  it("refuses the generated map of object modules in the client graph", async () => {
+    const dir = await copyTemplate("modules-in-client")
+    await writeFile(
+      join(dir, "src/routes/modules-leak.tsx"),
+      `import { createFileRoute } from "@tanstack/react-router"
+import { objectModules } from "../../generated/object-modules.server"
+export const Route = createFileRoute("/modules-leak")({
+  component: () => <p>{Object.keys(objectModules).join()}</p>,
+})
+`
+    )
+    await expect(viteBuild(dir, SENTINELS)).rejects.toThrow(
+      /object-modules\.server/
+    )
   })
 
   it("the check finds a leak (negative control)", async () => {
