@@ -441,7 +441,9 @@ describe("an author column", () => {
       ...options,
       list: { include: ["client"] },
     })
-    expect(cells(o, "createdBy")).toEqual(Array(4).fill("Untitled"))
+    expect(cells(o, "createdBy")).toEqual(
+      Array(4).fill(en["record.unreadable"])
+    )
     expect(readsOf(o.fake, PEOPLE)).toHaveLength(0)
   })
 

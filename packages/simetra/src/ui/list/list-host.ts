@@ -106,7 +106,8 @@ export interface ListHostProps {
    * `Ref` attributes whose targets come with the rows; by default the
    * single-target ones among the fields a person fills and the declared
    * columns (`list.columns`). Another shown reference, such as the author, is
-   * read apart by the list; with `include` given, it shows no name.
+   * read apart by the list; with `include` given nothing is read apart, and
+   * the cell says that the name could not be read.
    */
   include?: readonly string[]
   /** The key of the row whose record is open beside the list: it is shown as selected. */

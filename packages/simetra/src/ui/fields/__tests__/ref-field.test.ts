@@ -454,6 +454,51 @@ describe("RefField — a record without a name", () => {
     expect([o.input.value, o.input.placeholder]).toEqual(["", ""])
   })
 
+  it("a character typed and erased clears the choice without a refusal", async () => {
+    const o = await unnamed()
+    await type(o, "x")
+    await type(o, "")
+    const next = document.body.appendChild(document.createElement("button"))
+    await act(async () => next.focus())
+    await flush()
+    next.remove()
+    expect(o.changes).toEqual([null])
+    expect(o.completed).toEqual([true])
+    expect([o.input.value, o.input.placeholder]).toEqual(["", ""])
+  })
+
+  it("Escape after a typed character gives the choice back", async () => {
+    const o = await unnamed()
+    await type(o, "x")
+    expect([o.input.value, o.input.placeholder]).toEqual(["x", ""])
+    await press(o, "Escape")
+    expect([o.input.value, o.input.placeholder]).toEqual(["", "Untitled"])
+    expect(o.changes).toEqual([])
+  })
+
+  it.each<[string, (o: Mounted) => Promise<void>]>([
+    ["Backspace", (o) => press(o, "Backspace")],
+    ["Delete", (o) => press(o, "Delete")],
+    [
+      "a character typed and erased",
+      async (o) => {
+        await type(o, "x")
+        await type(o, "")
+        await press(o, "Escape")
+      },
+    ],
+  ])("%s does not clear a field that is never empty", async (_, erase) => {
+    const o = await mount({
+      value: key(5),
+      seed,
+      target: client(UNSCOPED),
+      attribute: reference({ notNull: true }),
+    })
+    await erase(o)
+    expect(o.changes).toEqual([])
+    expect(o.input.placeholder).toBe("Untitled")
+  })
+
   it("a match without a name is told by its code", async () => {
     const o = await mount({
       seed,
@@ -719,7 +764,7 @@ describe("RefField — choosing", () => {
     })
     expect(o.input).toBeNull()
     expect(document.querySelector('[data-field="client"]')!.textContent).toBe(
-      "Untitled"
+      "The name could not be read"
     )
     expect(o.reads()).toEqual([])
   })

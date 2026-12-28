@@ -20,6 +20,7 @@ import {
   resolveText,
   valueText,
   type FieldKind,
+  type MessageKey,
   type TextOptions,
 } from "simetra/ui/model"
 import { useCatalogIndex, useKnownCatalog, useTimeZone } from "../catalog"
@@ -95,8 +96,8 @@ export interface FieldViewProps {
    * The target of a `Ref` to an object: its row (from `refs`) and catalog entry.
    * A row without a name shows «Untitled», a missing or removed one (`null` or
    * its state) «no access», a hidden one nothing. The key is never shown: without
-   * `target` the view says «Untitled», or «no access» for an object out of the
-   * client catalog.
+   * `target` nobody has read the name, and the view says so; «Untitled» then is an
+   * object that has no main attribute, «no access» — one out of the client catalog.
    */
   target?: { row: RowView | null; entry: CatalogEntry }
 }
@@ -119,6 +120,19 @@ const isFilled = (value: unknown) =>
 
 type ValueProps = Pick<FieldViewProps, "attribute" | "value" | "unknown">
 
+/** Чому в посилання немає назви, коли цілі тут ніхто не читав. */
+function untold(
+  catalog: CatalogIndex | null,
+  { ref }: CatalogEntryAttribute
+): MessageKey {
+  if (catalog === null) return "record.unreadable"
+  const target = catalog.byId.get(ref?.object ?? "")
+  if (target === undefined) return "value.missing.unavailable"
+  return target.presentation === undefined
+    ? "card.unnamed"
+    : "record.unreadable"
+}
+
 /** Порожнє в списку й картці — порожнє місце, решта — слова платформи. */
 function ValueText(props: ValueProps & { timezone?: string }): string {
   const { attribute, value, unknown, timezone = "UTC" } = props
@@ -127,18 +141,16 @@ function ValueText(props: ValueProps & { timezone?: string }): string {
   const shown = valueText(attribute, value, { ...options, timezone, unknown })
   switch (shown.type) {
     case "text":
-      return shown.text
+      // Носій скоупу, чий корінь — чужа таблиця: це теж ключ поза каталогом.
+      return attribute.service === true && attribute.type === "UUID"
+        ? resolveText("value.missing.unavailable", options)
+        : shown.text
     case "empty":
       return ""
     case "object":
       if (shown.key === "") return ""
-      // Ключ людині нічого не каже, а назви цілі тут ніхто не прочитав.
-      return resolveText(
-        catalog?.byId.has(attribute.ref?.object ?? "") === true
-          ? "card.unnamed"
-          : "value.missing.unavailable",
-        options
-      )
+      // Ключ людині нічого не каже.
+      return resolveText(untold(catalog, attribute), options)
     case "unknown":
     case "notInSlice":
       return resolveText(`value.${shown.type}`, options)
@@ -311,7 +323,8 @@ export interface FieldEditorProps extends FieldControl {
   /**
    * For a reference to an object: the row of the target read with `include`,
    * which gives the label without a read of its own. A host of many rows
-   * passes it always.
+   * passes it always. A target that is only shown is not read without it: the
+   * field says that the name could not be read.
    */
   target?: RowView | null
 }
@@ -339,7 +352,9 @@ function read(kind: FieldKind, text: string): unknown {
 
 /**
  * Edits a value by the logical type; types the slice does not edit render
- * {@link FieldView}. A reference to one object with a text presentation is
+ * {@link FieldView}. The input of a reference whose target has no name to show
+ * stays without a text and says why in its placeholder; `Backspace` and `Delete`
+ * clear it. A reference to one object with a text presentation is
  * picked by typing and needs `CatalogProvider` and `DataRuntimeProvider`
  * above it, with `record` also `NavigationProvider`. A `DateTime` is entered in the time zone of the project and needs
  * `CatalogProvider`. Validation is the T0 codec `encodeItemValue`, the same as

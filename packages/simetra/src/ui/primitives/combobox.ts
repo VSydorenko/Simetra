@@ -26,7 +26,8 @@ export interface ComboboxProps extends FieldControl {
   /** What the input shows: the typed text or the label of the choice. */
   text: string
   /**
-   * Words that stand for a choice without a text: they are never typed over.
+   * Words that stand for a choice without a text: they look like a text, for the
+   * field is filled, and are never typed over.
    * `Backspace` and `Delete` then erase the choice, as no text is there to erase.
    */
   placeholder?: string | undefined

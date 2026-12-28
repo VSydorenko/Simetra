@@ -162,6 +162,10 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
   })
 
   const entry = catalogEntry({ presentation: { attribute: "description" } })
+  const NAMELESS = catalogEntry({
+    ...{ id: "00000000-0000-4000-8000-0000000009fe", name: "Nameless" },
+    presentation: undefined,
+  })
   const closed = { key: "k", values: {} }
   it.each<[string, RowView | null, string]>([
     ["рядка немає", null, "no access"],
@@ -197,7 +201,8 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
   })
 
   it.each([
-    ["ціль у каталозі", entry.id, "Untitled"],
+    ["ціль у каталозі", entry.id, "The name could not be read"],
+    ["ціль без головного реквізиту", NAMELESS.id, "Untitled"],
     [
       "цілі в каталозі немає",
       "00000000-0000-4000-8000-0000000009ff",
@@ -209,7 +214,7 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
       const { container } = render(
         createElement(
           CatalogProvider,
-          { catalog: testCatalog([entry]) },
+          { catalog: testCatalog([entry, NAMELESS]) },
           createElement(FieldView, {
             attribute: attr({ type: "Ref", ref: { object, constraint: "c" } }),
             value: "k",
@@ -219,6 +224,17 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
       expect(container.textContent).toBe(expected)
     }
   )
+
+  it("носій скоупу без кореня в каталозі — «немає доступу», звичайний UUID — як є", () => {
+    const shown = (service?: true) =>
+      render(
+        createElement(FieldView, {
+          attribute: attr({ type: "UUID", ...(service && { service }) }),
+          value: "k",
+        })
+      ).container.textContent
+    expect([shown(true), shown()]).toEqual(["no access", "k"])
+  })
 
   it("Ref на об'єкт, ціль ще читається — нічого", () => {
     const { container } = render(

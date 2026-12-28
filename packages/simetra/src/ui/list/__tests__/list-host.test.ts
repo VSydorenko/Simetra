@@ -1329,7 +1329,7 @@ describe("межі include списку", () => {
     const cell = (name: string) => cells[columns.indexOf(name)]!.textContent
     expect(cell("r01")).toBe("Alpha")
     expect(cell("r16")).toBe("Alpha")
-    expect(cell("r17")).toBe("Untitled")
+    expect(cell("r17")).toBe("The name could not be read")
     expect(cell("assignee")).toBe("no access")
     // Список цілей сам не читає.
     expect(harness.events.viewRequests(CLIENT)).toHaveLength(0)

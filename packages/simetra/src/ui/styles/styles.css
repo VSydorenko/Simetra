@@ -169,6 +169,11 @@
     opacity: 1;
   }
 
+  /* Слова замість назви обраного: поле заповнене й порожнім не виглядає. */
+  .simetra-combobox > .simetra-input::placeholder {
+    color: var(--color-text);
+  }
+
   .simetra-input[data-numeric] {
     font-variant-numeric: tabular-nums;
     text-align: end;
