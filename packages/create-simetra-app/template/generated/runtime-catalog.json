@@ -4890,8 +4890,8 @@
             "constraint": "product_parent_id_fkey"
           },
           "title": {
-            "uk": "Батьківський елемент",
-            "en": "Parent item"
+            "uk": "Група",
+            "en": "Folder"
           }
         },
         {
