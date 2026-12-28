@@ -1,67 +1,41 @@
 import {
   defineObjectModule,
   type BeforeWriteContext,
-  type FillResult,
+  type Candidate,
   type PostingContext,
 } from "simetra/model"
 import type { Documents } from "../../../generated/entities"
 import { refuseShortage } from "../../../src/server/stock-shortage.ts"
 import { documentAmount, lineAmount } from "./goods-issue-amounts.ts"
 
-type Line = Record<string, unknown>
+type Line = Awaited<ReturnType<Candidate<Documents.GoodsIssue>["rows"]>>[number]
 
-/** Стільки товарів бере одне читання: довший перелік рантайм відхиляє. */
-const BATCH = 200
-
-// Id сервер порівнює без огляду на регістр літер
-const idOf = (value: unknown) => String(value).toLowerCase()
-
-/** Рядкам, які просить `asks`, — ціни товарів із регістра на дату документа. */
+/** Рядки `asked` — з ціною товару на дату документа й сумою за нею. */
 async function withPrices(
   ctx: Pick<BeforeWriteContext, "read" | "at">,
   date: string | null | undefined,
   lines: readonly Line[],
-  asks: (line: Line) => boolean
+  asked: ReadonlySet<Line>
 ): Promise<Line[]> {
-  const asked = new Set(lines.filter(asks))
-  const products = [...asked].flatMap(({ product }) =>
-    product == null ? [] : [idOf(product)]
+  const products = [...asked].flatMap(({ product }) => product ?? [])
+  const { rows } =
+    products.length === 0
+      ? { rows: [] }
+      : await ctx.read({
+          register: { kind: "InformationRegister", name: "ProductPrices" },
+          source: { virtualTable: "sliceLast", at: ctx.at(date) },
+          where: { attribute: "product", op: "in", value: products },
+          limit: products.length,
+        })
+  const prices = new Map(
+    rows.map(({ product, price }) => [product, price as string])
   )
-  const prices = new Map<string, unknown>()
-  for (let from = 0; from < products.length; from += BATCH) {
-    const { rows } = await ctx.read({
-      register: { kind: "InformationRegister", name: "ProductPrices" },
-      source: { virtualTable: "sliceLast", at: ctx.at(date) },
-      where: {
-        attribute: "product",
-        op: "in",
-        value: products.slice(from, from + BATCH),
-      },
-      limit: BATCH,
-    })
-    for (const { product, price } of rows) prices.set(idOf(product), price)
-  }
-  // `null`, а не пропуск: інакше лишилась би ціна попереднього товару
-  return lines.map((line) =>
-    asked.has(line)
-      ? { ...line, price: prices.get(idOf(line.product)) ?? null }
-      : line
-  )
-}
-
-/** Збережені дата й рядки: чого операція не назвала, те лишається таким. */
-async function storedIssue(ctx: BeforeWriteContext) {
-  if (ctx.isNew) return { lines: new Map<string, Line>() }
-  const { rows } = await ctx.read({
-    object: ctx.object,
-    id: ctx.id,
-    tabularSections: ["lines"],
+  return lines.map((line) => {
+    if (!asked.has(line)) return line
+    // `null`, а не пропуск: інакше лишилась би ціна попереднього товару
+    const price = prices.get(line.product) ?? null
+    return { ...line, price, amount: lineAmount(line.quantity, price) }
   })
-  const { lines } = rows[0]!.tabularSections as { lines: Line[] }
-  return {
-    date: rows[0]!.date as string,
-    lines: new Map(lines.map((line) => [idOf(line.ref), line])),
-  }
 }
 
 /**
@@ -87,7 +61,8 @@ async function refuseIncomplete(
     id: ctx.id,
     tabularSections: ["lines"],
   })
-  const sections = rows[0]?.tabularSections as { lines: Line[] } | undefined
+  const sections = rows[0]?.tabularSections as
+    { lines: { price: unknown }[] } | undefined
   const free = sections?.lines.findIndex(({ price }) => Number(price) === 0)
   if (free !== undefined && free !== -1)
     ctx.reject("price-missing", {
@@ -105,25 +80,20 @@ export default defineObjectModule<Documents.GoodsIssue>({
     if (cause.type === "new") return {}
     const chosen = new Set(
       cause.changed.flatMap(({ attribute, rowId }) =>
-        attribute === "product" ? [idOf(rowId)] : []
+        attribute === "product" ? rowId : []
       )
     )
-    const isChosen = ({ ref }: Line) => chosen.has(idOf(ref))
-    const lines: readonly Line[] = draft.tabularSections?.lines ?? []
-    const priced = await withPrices(ctx, draft.values?.date, lines, isChosen)
-    const filled = priced.map((line) =>
-      isChosen(line)
-        ? { ...line, amount: lineAmount(line.quantity, line.price) }
-        : line
-    )
+    const shown: readonly Line[] = draft.tabularSections?.lines ?? []
+    const asked = new Set(shown.filter(({ ref }) => chosen.has(ref!)))
+    const lines = await withPrices(ctx, draft.values?.date, shown, asked)
     return {
-      values: { amount: documentAmount(filled.map(({ amount }) => amount)) },
-      tabularSections: { lines: filled },
-    } as FillResult<Documents.GoodsIssue>
+      values: { amount: documentAmount(lines.map((l) => l.amount ?? null)) },
+      tabularSections: { lines },
+    }
   },
   // Суми рахує сервер: надіслані клієнтом, агентом чи імпортом не важать.
   // Запис, що ціни не назвав, дістає ту саму, що й форма
-  async beforeWrite({ ctx, draft }) {
+  async beforeWrite({ ctx, draft, candidate, stored }) {
     const sent = draft.tabularSections?.lines
     if (sent === undefined) {
       // Рядків в операції немає, тож рахувати нема з чого: діє збережена сума
@@ -131,19 +101,22 @@ export default defineObjectModule<Documents.GoodsIssue>({
       const { amount: _sent, ...values } = draft.values
       return { ...draft, values }
     }
-    const stored = await storedIssue(ctx)
-    const date = draft.values?.date ?? stored.date
-    const priced = await withPrices(ctx, date, sent, (line) => {
-      if (Object.hasOwn(line, "price")) return false
-      // Збережена ціна належить збереженому товару
-      const before = stored.lines.get(idOf(line.ref))
-      const { product } = { ...before, ...line }
-      return before === undefined || idOf(product) !== idOf(before.product)
-    })
-    const lines = priced.map((line) => {
-      const { quantity, price } = { ...stored.lines.get(idOf(line.ref)), ...line }
-      return { ...line, amount: lineAmount(quantity, price) }
-    })
+    const before = new Map(
+      (await stored?.rows("lines"))?.map(({ ref, product }) => [ref, product])
+    )
+    const full = await candidate.rows("lines")
+    // Збережена ціна належить збереженому товару
+    const asked = new Set(
+      full.filter(
+        ({ ref, product }, i) =>
+          !Object.hasOwn(sent[i]!, "price") && product !== before.get(ref)
+      )
+    )
+    const priced = await withPrices(ctx, candidate.values.date, full, asked)
+    const lines = priced.map((line) => ({
+      ...line,
+      amount: lineAmount(line.quantity, line.price),
+    }))
     return {
       ...draft,
       values: {
