@@ -8,6 +8,7 @@ import {
   CommandFailure,
   type CatalogEntry,
   type ClientCatalog,
+  type FillChange,
 } from "simetra/model"
 import {
   DATA_ERROR_TEXT,
@@ -18,6 +19,7 @@ import {
   type DataCallerCode,
   type DataErrorCode,
 } from "../errors"
+import type { FillRequest } from "../fill"
 import { useRows } from "../react/use-rows"
 import { createRuntimeHolder } from "../runtime/holder"
 import { createDataRuntime } from "../runtime/runtime"
@@ -25,12 +27,14 @@ import { writerOf } from "../data-writer"
 import { failureOf } from "../store/attempts"
 import { createBatcher } from "../store/batcher"
 import { createCore } from "../store/core"
+import { createFillCall } from "../store/fill-call"
 import { mutationStatus, onMutationStatus } from "../store/mutation-status"
 import { type CoreSource } from "../store/source"
 import { errorOf } from "../store/subsets"
 import { createFakeSource } from "../store/testing/fake-source"
 import type { Mutation, MutationResult } from "../store/types"
 import {
+  noFill,
   OBJECTS,
   ROOT_OBJECTS,
   ORG,
@@ -306,6 +310,38 @@ async function staleLazy(k: string) {
   return { h, list, current: shown(rowOf(list)).version }
 }
 
+/** Заповнення рядка `rowKey` з набраним `payload`; решту хибить випадок. */
+const fillWith = (
+  p: Probe,
+  more: {
+    readonly object?: string
+    readonly changed?: FillChange
+    readonly target?: FillRequest["target"]
+    readonly values?: unknown
+  }
+) => {
+  const { core, fake } = setup({ strict: true })
+  const fill = createFillCall({
+    core,
+    index: fake.index,
+    send: noFill,
+    timeoutMs: 1_000,
+  })
+  return fill({
+    object: more.object ?? TASK,
+    target: more.target ?? { id: p.key("rowKey") },
+    cause: {
+      type: "change",
+      changed: [more.changed ?? { attribute: "title" }],
+    },
+    content: {
+      values: (more.values ?? {
+        title: p.text("payload"),
+      }) as FillRequest["content"]["values"],
+    },
+  })
+}
+
 const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   "data.version-required": [
     {
@@ -578,6 +614,12 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   ),
   "data.unknown-object": [
     {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { object: p.text("name") }),
+    },
+    {
       site: "store/result-view.ts",
       channels: ["name"],
       delivery: "thrown",
@@ -629,6 +671,13 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   ],
   "data.unknown-section": [
     {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        fillWith(p, { changed: { section: p.text("name"), attribute: "qty" } }),
+    },
+    {
       site: "store/forms.ts",
       channels: ["name", "rowKey"],
       delivery: "thrown",
@@ -677,6 +726,12 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
   ],
   "data.unknown-attribute": [
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { changed: { attribute: p.text("name") } }),
+    },
     {
       site: "store/overlay.ts",
       channels: ["name", "values", "rowKey"],
@@ -1308,7 +1363,30 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
   ],
   // Випадки: ключа немає, не UUID малими літерами, повтор у ТЧ.
+  "data.fill-request-invalid": [
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "payload"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { target: { new: true, scope: p.text("name") } }),
+    },
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { values: [p.text("name")] }),
+    },
+  ],
   "data.line-key-invalid": [
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        fillWith(p, {
+          changed: { section: "lines", attribute: p.text("name") },
+        }),
+    },
     {
       site: "store/command-package.ts",
       channels: ["rowKey", "payload"],

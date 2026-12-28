@@ -27,9 +27,11 @@ export function serverTransport(fake: FakeSource) {
     if (reply instanceof Error) throw reply
     if (reply !== undefined) return reply
     const { request } = body
-    // Звіту фейк не рахує: його відповідь тест кладе в `replies`.
-    if (request.type === "report")
-      throw new Error("the fake server forms no reports: put a reply first")
+    // Звіту й заповнення фейк не рахує: їхню відповідь тест кладе в `replies`.
+    if (request.type === "report" || request.type === "fill")
+      throw new Error(
+        `the fake server answers no ${request.type}: put a reply first`
+      )
     try {
       const value =
         request.type === "run"

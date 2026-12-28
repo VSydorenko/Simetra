@@ -275,13 +275,18 @@ export const DATA_ERROR_TEXT = {
   },
   "data.perform-payload-invalid": {
     channel: "caller",
-    rule: "The payload of perform is an object or undefined, and tabularSections in it is a plain object of arrays of lines.",
+    rule: "The payload of perform is an object or undefined, and tabularSections in it, as in the content of fill, is a plain object of arrays of lines.",
     fix: "Pass payload { values }, { values, tabularSections: { <section>: [{ <key>, <attribute> }] } } or { mark }, or omit it; not null, a string or an array.",
   },
   "data.perform-root-tabular-sections": {
     channel: "caller",
     rule: "A new scope kind root takes no lines: the server creates it from its values and creatorMember only.",
     fix: 'Drop tabularSections from the payload of this create; after it settles, pass them to perform("update") of the created row.',
+  },
+  "data.fill-request-invalid": {
+    channel: "caller",
+    rule: "A fill names one record and its working values: the target is { new: true }, with the scope key of an object that belongs to a scope, or { id }; content.values is an object of attributes.",
+    fix: "Pass target { new: true, scope } for a record not saved yet, or { id } with the lowercase UUID of the row, and content { values, tabularSections? }.",
   },
   "data.line-key-invalid": {
     channel: "caller",

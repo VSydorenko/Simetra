@@ -629,6 +629,85 @@ export const wireReportRequestSchema = z.strictObject({
 
 export type WireReportRequest = z.infer<typeof wireReportRequestSchema>
 
+/**
+ * How many changed places one `fill` may name: four cells of every line of the
+ * longest tabular section.
+ */
+export const FILL_CHANGED_MAX = 4 * TABULAR_LINES_MAX
+
+/**
+ * A request to the `filling` hook of an object: the working values of a form
+ * go, the changes come back, nothing is written. `values`, `tabularSections` and
+ * the names in `changed` are in the wire form of a `run` operation: a section by
+ * its id, an attribute by its physical column (a polymorphic reference by the
+ * first of its two). `null` is an erased value, also where a `run` demands one.
+ * There is no version: the call checks nothing against the stored row. It is not
+ * a part of a `read`: a slow hook must not hold back the lists. The value of the
+ * response is {@link wireFillResultSchema}.
+ */
+export const wireFillRequestSchema = z.strictObject({
+  type: z.literal("fill"),
+  object: wireObjectSchema,
+  target: z.union([
+    z.strictObject({
+      new: z.literal(true),
+      /** The scope the new row will belong to; none for an object without one. */
+      scope: z.guid().optional(),
+    }),
+    z.strictObject({ id: z.guid() }),
+  ]),
+  cause: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("new") }),
+    z.strictObject({
+      type: z.literal("change"),
+      /**
+       * In the order of the last change; `rowId` comes with `section`.
+       * `previous` — the columns of the attribute (two of a polymorphic
+       * reference) as in `values`; a hint, see `FillChange`.
+       */
+      changed: lengthLimited(
+        z
+          .array(
+            z.union([
+              z.strictObject({
+                attribute: z.string(),
+                previous: wireRowSchema.optional(),
+              }),
+              z.strictObject({
+                section: elementIdSchema,
+                rowId: z.guid(),
+                attribute: z.string(),
+                previous: wireRowSchema.optional(),
+              }),
+            ])
+          )
+          .min(1),
+        FILL_CHANGED_MAX,
+        LIMIT_REASONS.payloadTooLarge
+      ),
+    }),
+  ]),
+  /** The row the new one is filled from. */
+  source: z.strictObject({ object: wireObjectSchema, id: z.guid() }).optional(),
+  values: createSchema.shape.values,
+  tabularSections: wireTabularSectionsSchema.optional(),
+  kernels: kernelsSchema,
+})
+
+export type WireFillRequest = z.infer<typeof wireFillRequestSchema>
+
+/**
+ * The value of a `fill` response: the changes in wire form. An absent name
+ * leaves the value, `null` erases it; a section is its whole array of lines, each
+ * with its key.
+ */
+export const wireFillResultSchema = z.strictObject({
+  values: wireRowSchema.optional(),
+  tabularSections: wireTabularSectionsSchema.optional(),
+})
+
+export type WireFillResult = z.infer<typeof wireFillResultSchema>
+
 /** A request to the data transport: the session subject and one request. */
 // Частини конверт бере будь-якими: кожну перевіряє `wireReadPartSchema` в
 // обробнику, тож хибна чи невідома частина відмовляє лише собі, а новіший
@@ -645,6 +724,7 @@ export const dataRequestSchema = z.strictObject({
       ).superRefine(onePerBatch),
     }),
     wireReportRequestSchema,
+    wireFillRequestSchema,
     runRequestSchema,
   ]),
 })

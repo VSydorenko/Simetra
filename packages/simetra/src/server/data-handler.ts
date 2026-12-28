@@ -701,6 +701,9 @@ export function createDataHandler(
           return await read(runtime, claims, request)
         case "report":
           return await report(runtime, claims, request)
+        case "fill":
+          // Обробник додає задача T3 #1258; доти запит — дефект, а не відмова.
+          throw new Defect("fill has no handler yet")
         case "run":
           return await run(runtime, stage, claims, request)
       }
