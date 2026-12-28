@@ -112,11 +112,17 @@ describe("wire schemas", () => {
     expectTypeOf<keyof WireWriteError>().toEqualTypeOf<
       Exclude<keyof CommandError, "section" | "id">
     >()
-    // Читання долі запису не знає, а хуків, що дають `message`, не має.
+    // Читання долі запису не знає, а хуків і перевірок запису не має.
     expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
       Exclude<
         keyof CommandError,
-        "section" | "id" | "fate" | "message" | "operationIndex"
+        | "section"
+        | "id"
+        | "fate"
+        | "message"
+        | "operationIndex"
+        | "problems"
+        | "problemsTruncated"
       >
     >()
     expectTypeOf<keyof WireChange>().toEqualTypeOf<keyof Change>()
@@ -424,17 +430,60 @@ describe("wire schemas", () => {
     expect(wireWriteErrorSchema.safeParse(value).success).toBe(ok)
   })
 
-  it.each([{ fate: "unknown" }, { operationIndex: 0 }])(
-    "refuses %j in the error of a read",
-    (field) => {
-      expect(
-        wireCommandErrorSchema.safeParse({
-          code: "command.unavailable",
-          ...field,
-        }).success
-      ).toBe(false)
-    }
-  )
+  it.each([
+    { fate: "unknown" },
+    { operationIndex: 0 },
+    { problems: [{ code: "app.price" }] },
+    { problemsTruncated: true },
+  ])("refuses %j in the error of a read", (field) => {
+    expect(
+      wireCommandErrorSchema.safeParse({
+        code: "command.unavailable",
+        ...field,
+      }).success
+    ).toBe(false)
+  })
+
+  const problem = { code: "fill.required" }
+  it.each<[string, boolean, object]>([
+    [
+      "a code, a path and a text",
+      true,
+      { problems: [{ ...problem, path: "title_col", message: { uk: "а" } }] },
+    ],
+    ["100 problems", true, { problems: Array(100).fill(problem) }],
+    ["101 problems", false, { problems: Array(101).fill(problem) }],
+    ["a cut list", true, { problems: [problem], problemsTruncated: true }],
+    [
+      "a cut list told by false",
+      false,
+      { problems: [problem], problemsTruncated: false },
+    ],
+    ["a code of 64 characters", true, { problems: [{ code: "a".repeat(64) }] }],
+    [
+      "a code of 65 characters",
+      false,
+      { problems: [{ code: "a".repeat(65) }] },
+    ],
+    ["an empty code", false, { problems: [{ code: "" }] }],
+    ["a code with a capital", false, { problems: [{ code: "app.Price" }] }],
+    ["a code with a space", false, { problems: [{ code: "app price" }] }],
+    ["a code with a line break", false, { problems: [{ code: "app\n" }] }],
+    ["a foreign key", false, { problems: [{ ...problem, value: 1 }] }],
+    [
+      "a blank text",
+      false,
+      { problems: [{ ...problem, message: { uk: " " } }] },
+    ],
+  ])("problems of a write: %s", (_, ok, fields) => {
+    expect(
+      wireWriteErrorSchema.safeParse({
+        code: "command.rejected",
+        fate: "not_applied",
+        ...fields,
+      }).success
+    ).toBe(ok)
+  })
 
   // Правило `expected` судить дріт: без нього екран стер би чужу правку мовчки.
   describe("write", () => {

@@ -181,7 +181,7 @@ describe("personal document body through the command runtime", () => {
     ).toStrictEqual(invalidBody(reason, detail))
   })
 
-  it("leaves a body of another kind to the CHECK and a missing body to NOT NULL", async () => {
+  it("leaves a body of another kind to the CHECK and names a missing body", async () => {
     const runtime = await runtimeOf()
     expect(
       await refusalOf(
@@ -196,9 +196,8 @@ describe("personal document body through the command runtime", () => {
     const withoutBody = create(randomUUID())
     delete (withoutBody as { values: Record<string, unknown> }).values.body
     expect(await refusalOf(runtime, withoutBody)).toMatchObject({
-      code: "command.constraint",
-      kind: "notNull",
-      attributes: ["body"],
+      code: "command.rejected",
+      problems: [{ code: "fill.required", path: "body" }],
     })
   })
 

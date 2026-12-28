@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "f141bb826c0f3ba61fdf05570872d0754354bf4dc691a6f83113cc09104a3fce",
+  "snapshotHash": "a727162d0b1de95aae1bd4a5217b2739b6c52a9bffc01b74a323ecb55112692b",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2418,6 +2418,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -2725,6 +2726,10 @@
         "schema": "app",
         "name": "client_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "client_pkey",
@@ -2890,6 +2895,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -3056,6 +3062,10 @@
         "schema": "app",
         "name": "client_file_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "client_file_pkey",
@@ -3186,6 +3196,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -3323,6 +3334,10 @@
         "schema": "app",
         "name": "contract_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "contract_pkey",
@@ -3464,6 +3479,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -3582,6 +3598,10 @@
         "schema": "app",
         "name": "country_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "country_pkey",
@@ -3688,6 +3708,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -3885,6 +3906,10 @@
         "schema": "app",
         "name": "global_role_assignments_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "global_role_assignments_pkey",
@@ -4018,6 +4043,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -4307,6 +4333,10 @@
         "schema": "app",
         "name": "global_roles_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "global_roles_pkey",
@@ -4424,6 +4454,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -4658,6 +4689,10 @@
         "schema": "app",
         "name": "personal_variants_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "personal_variants_pkey",
@@ -4816,6 +4851,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -4869,6 +4905,7 @@
           "type": "Boolean",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "insert": true,
           "update": false,
           "title": {
@@ -4974,6 +5011,10 @@
         "schema": "app",
         "name": "product_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "product_pkey",
@@ -5246,6 +5287,9 @@
         "schema": "app",
         "name": "users_lock"
       },
+      "lockActions": [
+        "update"
+      ],
       "constraints": [
         {
           "name": "users_pkey",
@@ -5848,6 +5892,11 @@
         "schema": "app",
         "name": "goods_issue_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "goods_issue_pkey",
@@ -6356,6 +6405,11 @@
         "schema": "app",
         "name": "goods_receipt_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "goods_receipt_pkey",
@@ -6806,6 +6860,11 @@
         "schema": "app",
         "name": "payment_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "payment_pkey",

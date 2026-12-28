@@ -76,6 +76,11 @@ export interface PhaseSteps {
    * right is judged before application code.
    */
   readonly beforeWrite?: true
+  /**
+   * The check before the kernel: the required attributes and the module's
+   * `fillCheck`, whose problems refuse the operation all at once.
+   */
+  readonly fillCheck?: true
   /** The event of the object module after the kernel. */
   readonly event?: "write" | "posting" | "undoPosting"
   /** Spread the deletion mark to the subordinate rows. */
@@ -93,11 +98,12 @@ export interface PhaseSteps {
 // `administerRights` і для запису, і для видалення. Нова операція без рядка не
 // компілюється, а не мовчки лишається без кроку.
 export const PHASE_STEPS = {
-  create: { beforeWrite: true, event: "write" },
+  create: { beforeWrite: true, fillCheck: true, event: "write" },
   update: {
     whenPosted: "reopen",
     checkTabularRows: true,
     beforeWrite: true,
+    fillCheck: true,
     event: "write",
     postReopened: true,
   },
@@ -112,7 +118,7 @@ export const PHASE_STEPS = {
   unpublish: { beforeWrite: true, event: "write" },
   // Хуки довідника членства видача не виконує (спека запрошень §4).
   issueInvitation: undefined,
-  post: { event: "posting" },
+  post: { fillCheck: true, event: "posting" },
   unpost: { event: "undoPosting" },
   // Хуків об'єкта провізія не виконує: вона не пише значень клієнта.
   provisionPrincipal: undefined,

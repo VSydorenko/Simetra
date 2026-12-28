@@ -1,9 +1,11 @@
 import type { DataErrorCode, DataStateCode } from "simetra/data"
 import {
+  FILL_REQUIRED,
+  FILL_REQUIRED_ON_POST,
   isAboutAnother,
   type CommandErrorCode,
-  type LocalizedString,
   type MetadataRef,
+  type Problem,
   type WriteFate,
 } from "simetra/model"
 import type { MessageKey } from "./messages"
@@ -122,8 +124,12 @@ const STATE_OUTCOMES = new Map<string | undefined, OutcomeKey>([
   ["folder.attribute", "outcome.folderAttribute"],
 ])
 
-// Правило платформи, а не застосунку: порада коду «бізнес-правило» хибна.
-const CHOICE_MISMATCH = "choice.mismatch"
+// Правила платформи, а не застосунку: порада коду «бізнес-правило» хибна.
+const PLATFORM_RULE_OUTCOMES = new Map<string | undefined, OutcomeKey>([
+  ["choice.mismatch", "outcome.choiceMismatch"],
+  [FILL_REQUIRED, "outcome.fillIn"],
+  [FILL_REQUIRED_ON_POST, "outcome.fillIn"],
+])
 
 function codeOutcome(error: {
   readonly code: CommandErrorCode | DataErrorCode
@@ -136,8 +142,8 @@ function codeOutcome(error: {
       ? STATE_OUTCOMES.get(error.reason)
       : error.code === "command.constraint" && error.kind === "notNull"
         ? "outcome.fillIn"
-        : error.code === "command.rejected" && error.reason === CHOICE_MISMATCH
-          ? "outcome.choiceMismatch"
+        : error.code === "command.rejected"
+          ? PLATFORM_RULE_OUTCOMES.get(error.reason)
           : // Права бракує не на цей запис, а на підлеглий.
             error.code === "command.forbidden" && error.reason === "subordinate"
             ? "outcome.subordinateForbidden"
@@ -187,10 +193,10 @@ export function consequenceText(
 }
 
 /**
- * The reason of a refusal in the words of the application (`message` of
- * `ctx.reject`), in the interface language, else in the one there is;
- * `undefined` — it gave none, or the fate of the write is not `not_applied`
- * and matters more.
+ * The first reason of a refusal in the words of the application (`message` of
+ * `ctx.reject` or `fillCheck`), in the interface language, else in the one
+ * there is; `undefined` — it gave none, or the fate of the write is not
+ * `not_applied` and matters more.
  */
 export function applicationReason(
   error: { readonly code: string; readonly fate?: WriteFate },
@@ -198,8 +204,8 @@ export function applicationReason(
 ): string | undefined {
   if (error.code !== "command.rejected" || error.fate !== "not_applied")
     return undefined
-  const reason =
-    "message" in error ? (error.message as LocalizedString) : undefined
+  const [first] = "problems" in error ? (error.problems as Problem[]) : []
+  const reason = first?.message
   // Єдина мова причини краща за загальний текст мовою людини.
   return localizedText(reason, options) ?? reason?.uk
 }

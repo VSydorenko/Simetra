@@ -92,8 +92,7 @@ describe("message of ctx.reject", () => {
         reason: "client-closed",
         fate: "not_applied",
         object: clientId,
-        pathKind: "attribute",
-        message,
+        problems: [{ code: "client-closed", path: "code", message }],
       },
     })
     const recorded = JSON.stringify([events(), log.events()])
@@ -121,7 +120,12 @@ describe("message of ctx.reject", () => {
     )
     const error = await errorOf(runtime.run(session, create))
     if (sent !== undefined) {
-      expect(error).toMatchObject({ code: "command.rejected", message: sent })
+      expect(error).toMatchObject({
+        code: "command.rejected",
+        problems: [{ code: "client-closed", message: sent }],
+      })
+      // Другого шляху показу, повз перелік, немає.
+      expect(error).not.toHaveProperty("message")
       return
     }
     expect(error).toEqual({ code: "command.internal", fate: "not_applied" })
@@ -147,10 +151,29 @@ describe("message of ctx.reject", () => {
       )
     )
     expect(await errorOf(runtime.run(session, create))).toMatchObject({
-      message: { uk: "Перше" },
+      problems: [{ message: { uk: "Перше" } }],
     })
     expect(reads).toBe(1)
   })
+})
+
+it.each([
+  ["Ромашка", "reject-code"],
+  ["Client-Closed", "reject-code"],
+  ["a".repeat(65), "reject-code"],
+  ["value.mine", "reject-code"],
+])("a code %s is an anomaly of the hook", async (code, said) => {
+  const { runtime, events, causes } = await world(
+    refusing((ctx) => ctx.reject(code))
+  )
+  expect(await errorOf(runtime.run(session, create))).toEqual({
+    code: "command.internal",
+    fate: "not_applied",
+  })
+  const cause = inspect(causes(), { depth: 6 })
+  expect(cause).toContain(said)
+  expect(cause).not.toContain(code)
+  expect(JSON.stringify(events())).toContain("runtime.hook-error")
 })
 
 describe("a refusal of a phase started by ctx.run", () => {
@@ -176,7 +199,7 @@ describe("a refusal of a phase started by ctx.run", () => {
       reason: "client-closed",
       operation: "create",
       object: CLIENT,
-      message,
+      problems: [{ code: "client-closed", message }],
       fate: "not_applied",
     })
   })
@@ -200,8 +223,7 @@ it("a refusal of the second operation of a batch keeps its path", async () => {
     )
   ).toMatchObject({
     reason: "client-closed",
-    path: "code",
-    pathKind: "attribute",
+    problems: [{ code: "client-closed", path: "code" }],
     object: CLIENT,
   })
 })

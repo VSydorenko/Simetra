@@ -784,6 +784,7 @@ describe("an object without operations", () => {
       operations: undefined,
       operationFacts: undefined,
       lock: undefined,
+      lockActions: undefined,
     }
     const readOnlyCatalog = runtimeCatalogSchema.parse({
       ...catalog,

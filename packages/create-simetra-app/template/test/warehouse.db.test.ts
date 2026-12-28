@@ -360,7 +360,13 @@ describe("warehouse sample", () => {
           expectedVersion: await versionOf(id),
         })
       ).rejects.toMatchObject({
-        error: { attributes: ["lines.price"], path: "lines.0.price" },
+        error: {
+          // Сума без ціни теж порожня: обидві причини разом.
+          problems: [
+            { code: "fill.required-on-post", path: "lines.0.price" },
+            { code: "fill.required-on-post", path: "lines.0.amount" },
+          ],
+        },
       })
     }, 60_000)
   })
@@ -410,10 +416,14 @@ describe("warehouse sample", () => {
         error: {
           code: "command.rejected",
           reason: "contract-missing",
-          path: "contract",
-          message: {
-            uk: "Вкажіть договір: без нього накладну цьому контрагентові не провести",
-          },
+          problems: [
+            {
+              path: "contract",
+              message: {
+                uk: "Вкажіть договір: без нього накладну цьому контрагентові не провести",
+              },
+            },
+          ],
         },
       })
       expect(await movementsOf(without.item)).toHaveLength(1)
@@ -428,8 +438,12 @@ describe("warehouse sample", () => {
         error: {
           code: "command.rejected",
           reason: "price-missing",
-          path: "lines.1.price",
-          message: { uk: "Вкажіть ціну: без неї товар не продати" },
+          problems: [
+            {
+              path: "lines.1.price",
+              message: { uk: "Вкажіть ціну: без неї товар не продати" },
+            },
+          ],
         },
       })
       expect(await movementsOf(item)).toHaveLength(1)

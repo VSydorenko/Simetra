@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import {
+  LOCK_ACTIONS,
   BATCH_MAX,
   TABULAR_LINES_MAX,
   operationFactsOf,
@@ -151,13 +152,15 @@ const target = (table: string, fn: string, context: StandardAction) => ({
 })
 
 /** Ядро замка — рівно поряд з операцією, що змінює наявний рядок. */
-export const lockOf = (table: string, operations: RuntimeOperations) =>
-  operations.update !== undefined ||
-  operations.markDeletion !== undefined ||
-  operations.publish !== undefined ||
-  operations.unpublish !== undefined
-    ? { schema: "public", name: `${table}_lock` }
-    : undefined
+export const lockOf = (
+  table: string,
+  operations: RuntimeOperations
+): Pick<RuntimeObject, "lock" | "lockActions"> => {
+  const lockActions = LOCK_ACTIONS.filter((o) => operations[o] !== undefined)
+  return lockActions.some((o) => o !== "post")
+    ? { lock: { schema: "public", name: `${table}_lock` }, lockActions }
+    : { lock: undefined, lockActions: undefined }
+}
 
 /**
  * Об'єкт каталогу з командами: скоуплений довідник із ключем `ref` і
@@ -205,7 +208,7 @@ export function commandObject(
     ...rest,
     table: { schema: "public", name: table },
     // Після `rest`: розгорнутий запис несе факти своїх старих операцій.
-    lock: lockOf(table, operations),
+    ...lockOf(table, operations),
     admit: rest.admit ?? { schema: "public", name: `${table}_admit` },
     operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),

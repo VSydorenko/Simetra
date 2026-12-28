@@ -6,6 +6,7 @@ import {
   castTypeSchema,
   ERROR_PATH_KINDS,
   defineObjectModule,
+  OBJECT_MODULE_KEYS,
   operationSchema,
   PHASE_STEPS,
   readQuerySchema,
@@ -18,6 +19,7 @@ import {
   type CommandError,
   type FillResult,
   type ObjectModule,
+  type Problem,
 } from "../runtime"
 
 const object = { kind: "Catalog", name: "Client" } as const
@@ -762,6 +764,30 @@ describe("object module", () => {
     expectTypeOf<
       Parameters<Candidate<object>["rows"]>[0]
     >().toEqualTypeOf<string>()
+  })
+})
+
+describe("fillCheck", () => {
+  type Check = NonNullable<ObjectModule<{ code: string }>["fillCheck"]>
+  type Ctx = Parameters<Check>[0]["ctx"]
+
+  it("is a key of a module and returns a list, also through a promise", () => {
+    expect(OBJECT_MODULE_KEYS).toContain("fillCheck")
+    const typed = defineObjectModule<{ code: string }>({
+      fillCheck: ({ candidate, forPosting }) =>
+        forPosting && candidate.values.code == null
+          ? [{ code: "client.code", path: "code" }]
+          : [],
+    })
+    expectTypeOf(typed).toExtend<ObjectModule<object>>()
+    expectTypeOf<Promise<Problem[]>>().toExtend<ReturnType<Check>>()
+  })
+
+  it("only reads: its context neither refuses nor writes", () => {
+    expectTypeOf<Ctx>().toHaveProperty("read")
+    expectTypeOf<Ctx>().not.toHaveProperty("reject")
+    expectTypeOf<Ctx>().not.toHaveProperty("run")
+    expectTypeOf<Ctx>().not.toHaveProperty("afterCommit")
   })
 })
 

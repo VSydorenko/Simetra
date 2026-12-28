@@ -1207,35 +1207,101 @@ describe("write fate", () => {
     expect(r.fate).toBeUndefined()
   })
 
-  // Текст застосунку: підказка дії лишається, а речення про текст додається.
+  // Перелік — цілим, а підказка каже виправити все разом: інакше агент
+  // дізнавався б про причини по одній за виклик.
+  const message = { uk: "Клієнт закритий", en: "The client is closed" }
   it.each<[string, CommandError, RegExp[], RegExp[]]>([
     [
-      "with a path",
-      { code: "command.rejected", path: "code", pathKind: "attribute" },
-      [/rule of the application/, /`error\.message`/, /`error\.path`/],
-      [],
+      "with places and a text",
+      {
+        code: "command.rejected",
+        problems: [
+          { code: "fill.required", path: "code" },
+          { code: "client-closed", path: "lines.2.qty", message },
+        ],
+      },
+      [
+        /rule of the application/,
+        /lists the reasons found: correct every one of them together/,
+        /`path` is an attribute/,
+        /counts from zero/,
+        /`message` is the text of the application/,
+      ],
+      [/the first of the reasons/],
     ],
     [
-      "without a path, of a posting",
-      { code: "command.rejected", operation: "post" },
-      [/\[unpost, update\]/, /`error\.message`/],
-      [/`error\.path`/],
+      "without a place, of a posting",
+      {
+        code: "command.rejected",
+        operation: "post",
+        problems: [{ code: "period-closed" }],
+      },
+      [/\[unpost, update\]/, /correct every one of them together/],
+      [/`path`/, /`message`/],
     ],
-  ])("the text of the application %s", (_, error, said, unsaid) => {
-    const message = { uk: "Клієнт закритий", en: "The client is closed" }
-    const r = failureError(
-      new CommandFailure({ ...error, message }),
-      "not_applied"
-    )
-    expect(r.error).toMatchObject({ message })
+    [
+      "cut",
+      {
+        code: "command.rejected",
+        problems: [{ code: "fill.required", path: "code" }],
+        problemsTruncated: true,
+      },
+      [/lists the first of the reasons, there are more/],
+      [/the reasons found/],
+    ],
+    ["without a list", { code: "command.rejected" }, [], [/error\.problems/]],
+  ])("the problems of a refusal %s", (_, error, said, unsaid) => {
+    const r = failureError(new CommandFailure(error), "not_applied")
+    expect(r.error).toEqual(error)
     for (const pattern of said) expect(r.hint).toMatch(pattern)
     for (const pattern of unsaid) expect(r.hint).not.toMatch(pattern)
-    const plain = failureError(new CommandFailure(error), "not_applied")
-    expect(plain.hint).not.toMatch(/error\.message/)
+  })
+
+  // Межа розміру відповіді — для читань: обрізаний перелік агент узяв би за повний.
+  it("the longest list of problems reaches the agent whole", async () => {
+    const long = { uk: "я".repeat(500), en: "a".repeat(500) }
+    const problems = Array.from({ length: 100 }, (_, i) => ({
+      code: "price-missing",
+      path: `lines.${i}.qty`,
+      message: long,
+    }))
+    const { error } = await writeFailing({
+      code: "command.rejected",
+      reason: "price-missing",
+      problems,
+      problemsTruncated: true,
+      fate: "not_applied",
+    })
+    expect(error).toMatchObject({ problems, problemsTruncated: true })
   })
 
   // Код сам не каже, що робити: рядок таблиці обирає `reason` чи `operation`.
   it.each<[CommandError, RegExp[]]>([
+    [
+      {
+        code: "command.rejected",
+        reason: "fill.required",
+        problems: [{ code: "fill.required", path: "code" }],
+      },
+      [
+        /a required attribute is empty \(fill\.required\)/,
+        /text of spaces counts as empty/,
+        /Give each attribute named in `error\.problems` a value/,
+      ],
+    ],
+    [
+      {
+        code: "command.rejected",
+        reason: "fill.required-on-post",
+        operation: "post",
+        problems: [{ code: "fill.required-on-post", path: "contract" }],
+      },
+      [
+        /posting requires is empty \(fill\.required-on-post\)/,
+        /save the document without posting it/,
+        /\[unpost, update\]/,
+      ],
+    ],
     [
       { code: "command.rejected", reason: "shortage", operation: "post" },
       [/could not be posted/, /reason is in the error/, /\[unpost, update\]/],

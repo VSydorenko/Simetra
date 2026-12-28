@@ -308,11 +308,11 @@ async function plant(
   return id
 }
 
-const mismatch = (path: string) => ({
+const mismatch = (path: string, operation: "create" | "update" = "update") => ({
   code: "command.rejected",
   reason: "choice.mismatch",
-  path,
-  pathKind: "attribute",
+  problems: [{ code: "choice.mismatch", path }],
+  operation,
   object: SALE,
   fate: "not_applied",
 })
@@ -376,7 +376,7 @@ describe("choice on the server (#1262)", () => {
   ])("create: %s", async (_, values, sections, path) => {
     const work = run(create(values, sections))
     if (path === undefined) await work
-    else expect(await refusal(work)).toEqual(mismatch(path))
+    else expect(await refusal(work)).toEqual(mismatch(path, "create"))
   })
 
   it("update of the reference takes the condition from the stored row", async () => {

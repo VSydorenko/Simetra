@@ -1,6 +1,7 @@
 import type { LocalizedString } from "../schemas/localized-string"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { ObjectOperation, Operation } from "./operation"
+import type { Problem } from "./problem"
 import type { ReadResultOf, ServerReadQuery } from "./read"
 
 /** The attributes of a generated entity type, without its tabular sections. */
@@ -79,7 +80,7 @@ export interface HookContext {
    * for the whole attempt from the database clock; any other day gives the last
    * instant of that day in the project time zone. An invalid value is refused.
    * The application passes the date itself: `ctx.at(draft.values?.date)`.
-   * Works in `filling` and `beforeWrite`.
+   * Works in `filling`, `beforeWrite` and `fillCheck`.
    */
   at(value?: string | null): string
   /**
@@ -123,11 +124,16 @@ export interface HookContext {
    * the table, with values of their types. Any other `shortage` is a hook
    * anomaly (`command.internal`).
    *
+   * The refusal has the same form as that of `fillCheck`: `problems` with this
+   * one reason, its `path` and `message` inside.
+   *
    * `message` is the reason in the words of the application: the form shows it
    * at the place `path` names, an agent gets it too. One short sentence, at
    * most 500 characters in each given language; a longer or a blank one is a
    * hook anomaly. It must hold no data that the author of the request may not
-   * see. `code` is a constant without values: it goes to the journal.
+   * see. `code` is a constant without values: it goes to the journal. It has 1
+   * to 64 characters of a-z, 0-9, `.` and `-` and no prefix of
+   * `PLATFORM_PROBLEM_PREFIXES`; any other code is a hook anomaly.
    *
    * In a phase started by `ctx.run` the refusal carries no `path`: the form of
    * the outer command would put it at its own field. In a phase of a row a
@@ -245,6 +251,13 @@ export type FillingContext = Pick<
   "object" | "user" | "act" | "read" | "at" | "diagnose"
 >
 
+/**
+ * The context of `fillCheck`: the reading part of `HookContext`, as in
+ * `filling`. The check returns its problems, so it has no `reject`, and it
+ * writes nothing.
+ */
+export type FillCheckContext = FillingContext
+
 /** A row of a tabular section in `filling`: any of its cells, each may be `null`. */
 type FillRow<R> = { [K in keyof R]?: R[K] | null }
 
@@ -341,6 +354,45 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     /** The stored row, or the defaults of a new one, under the draft. */
     candidate: Candidate<E>
   }): Draft<E> | Promise<Draft<E>>
+  /**
+   * Returns everything the object lacks, at once; an empty list lets the write
+   * go on. Runs on `create`, `update` and `post`, after `beforeWrite` and before
+   * the row is stored or posted, once the database admitted the person. The
+   * platform puts the empty required attributes into the same refusal
+   * (`command.rejected` with `problems`).
+   *
+   * `code` is a constant without values: it goes to the journal. `path` names
+   * an attribute (`contract`), a cell (`lines.2.price`, where the number is the
+   * position from zero in `candidate.rows("lines")`) or a section (`lines`).
+   *
+   * It runs also when the platform already found an empty required attribute:
+   * any value of `candidate` may be `null` or absent, and the check must not
+   * throw on it. The empty attributes of the platform come first, then the list
+   * in its order, up to `PROBLEMS_MAX` problems; a `message` at a cell replaces
+   * the word of the platform about the same cell. A row that `beforeWrite` added
+   * has no place on the screen, so its problem names the whole section.
+   *
+   * A wrong answer (no array, a code outside the rule, an unknown `path`, a row
+   * beyond the candidate, a longer `message`) fails the command with
+   * `command.internal`: it never counts as "nothing is missing". In the creation
+   * of a scope root the root is checked first, then the membership of its
+   * creator, whose empty required attributes the database names one by one.
+   */
+  fillCheck?(args: {
+    ctx: FillCheckContext
+    /** The row as it is to be stored: the stored one under the draft. */
+    candidate: Candidate<E>
+    /** The stored row, as the last writer left it; absent for a new row. */
+    stored?: Candidate<E>
+    /**
+     * The document is to be posted: the operation is `post`, or the last
+     * `create` or `update` before a `post` of the same document in the batch, or
+     * the last `update` of a posted document. `false` for a draft and for an
+     * earlier write of the batch, which a later one may complete: ask then only
+     * for what a draft needs.
+     */
+    forPosting: boolean
+  }): readonly Problem[] | Promise<readonly Problem[]>
   onWrite?(args: { ctx: HookContext; row: WrittenRow<E> }): void | Promise<void>
   /**
    * After the core `post` wrote the movements, also when an `update` of a posted
@@ -362,6 +414,7 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
 export const OBJECT_MODULE_KEYS = [
   "filling",
   "beforeWrite",
+  "fillCheck",
   "onWrite",
   "posting",
   "undoPosting",
