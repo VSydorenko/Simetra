@@ -16,7 +16,7 @@ import type { FillOptions, FillRequest } from "../../fill"
 import { createFillCall } from "../fill-call"
 import { S, TASK, key, org, seed, settle, task } from "./core-support"
 import { harness, loseRows, rightsOf, stockRow } from "./result-support"
-import { T, grant, readRow } from "./rights-support"
+import { T, grant, readRow, snapshotOf } from "./rights-support"
 
 /*
  * Виклик `fill`: що йде на дріт, у чому відповідь різниться від відмови, і коли
@@ -363,6 +363,9 @@ describe("the content nobody may see any more", () => {
         : asked
     const shown = async () => {
       const h = await opened()
+      // Скоуп `T` заборонено ще до запиту: втрати прав у дорозі немає.
+      grant(h.fake, snapshotOf([readRow(S), stockRow()]))
+      h.core.requestRights()
       seed(h.fake, 1, 2)
       const view = h.core.view({ kind: "card", object: TASK, key: key(1) })
       view.subscribe(() => {})
@@ -395,6 +398,16 @@ describe("the content nobody may see any more", () => {
         "stale",
       ],
       ["lost its scope", (h) => purgeScope(h, TASK, S), "stale"],
+      [
+        "moved into a scope the person may not read",
+        async (h) => {
+          h.fake.edit(TASK, key(1), { org: T })
+          h.view.refresh()
+          await settle()
+          expect(h.view.getSnapshot().rows[0]?.state).toBe("hidden")
+        },
+        "stale",
+      ],
       [
         "is read again",
         async (h) => {
