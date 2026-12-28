@@ -98,7 +98,7 @@ it("умова меж реквізиту не судить", () => {
   expect(onApply).toHaveBeenCalledWith("f", { from: "-5" })
 })
 
-it("вибране лишається, коли «одне з» міняють на «крім»", async () => {
+it("чинне «крім» форма відкриває з вибраним, а зміна виду його не губить", async () => {
   const onApply = vi.fn()
   const status = column({
     type: "Ref",
@@ -111,15 +111,18 @@ it("вибране лишається, коли «одне з» міняють �
     createElement(ConditionForm, {
       columns: [status],
       titleOf: () => "Стан",
-      filter: new Map([["f", { in: ["Open"] }]]),
+      filter: new Map([["f", { except: ["Open"] }]]),
       rowScope: null,
       onApply,
     })
   )
+  const form = container.querySelector("form")!
+  fireEvent.submit(form)
+  expect(onApply).toHaveBeenLastCalledWith("f", { except: ["Open"] })
   fireEvent.click(screen.getByRole("combobox", { name: "Умова" }))
-  const option = await screen.findByRole("option", { name: "крім" })
+  const option = await screen.findByRole("option", { name: "одне з" })
   fireEvent.pointerDown(option, { pointerType: "mouse" })
   fireEvent.click(option)
-  fireEvent.submit(container.querySelector("form")!)
-  expect(onApply).toHaveBeenCalledWith("f", { except: ["Open"] })
+  fireEvent.submit(form)
+  expect(onApply).toHaveBeenLastCalledWith("f", { in: ["Open"] })
 })
