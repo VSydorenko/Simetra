@@ -11,6 +11,7 @@ import {
   isWithinType,
   metadataRefSchema,
   operationSchema,
+  standardAttribute,
   type ActRefusedAction,
   type Change,
   type CommandContext,
@@ -53,7 +54,8 @@ import {
   momentOf,
   targetOf as balanceTargetOf,
 } from "./balance-check"
-import { candidateOf, storedState } from "./candidate"
+import { candidateOf, storedState, type ObjectState } from "./candidate"
+import { checkFilled, mayLack, requiresOnPost } from "./fill-check"
 import {
   callBeforeWrite,
   callHook,
@@ -114,7 +116,15 @@ export type PreparedOperation = PreparedFacts &
         /** Хто проводить документ після `update`. */
         reposting: Reposting
       }
-    | { action: Exclude<ObjectOperation, "update">; reposting?: never }
+    | {
+        action: "create"
+        /** Далі в пакеті — `post` цього ключа. */
+        reposting?: "client"
+      }
+    | {
+        action: Exclude<ObjectOperation, "create" | "update">
+        reposting?: never
+      }
   )
 
 /** Будь-яка операція після {@link prepareInput}. */
@@ -613,11 +623,13 @@ export function prepareInput(
     return foldedInput(found.object, prepared, membership)
   })
   return prepared.map((op, i): PreparedInput => {
-    if (op.action !== "update") return op
+    if (op.action !== "create" && op.action !== "update") return op
     const later = prepared.flatMap((next, j) =>
       j > i && next.action !== "write" && keys[j] === keys[i] ? [next] : []
     )
-    return { ...op, reposting: repostingOf(later) }
+    const reposting = repostingOf(later)
+    if (op.action === "update") return { ...op, reposting }
+    return reposting === "client" ? { ...op, reposting } : op
   })
 }
 
@@ -1085,6 +1097,8 @@ interface Participant {
   /** Одна на обидва хуки: `additionalProperties` переходить від «до» до «після». */
   phase: HookPhase
   draft: Draft<object>
+  /** Збережене під замком: одне на хук і перевірку, тож рядки читають раз. */
+  stored?: ObjectState
   /** Лише в членства — корінь: відмова чернетки належить його операції. */
   root?: RuntimeObject
 }
@@ -1147,14 +1161,12 @@ interface Admission {
  */
 async function beforeWrite(
   tx: TransactionHandle,
-  { row }: Admission,
-  { module, phase, draft, root }: Participant
+  _admission: Admission,
+  { module, phase, draft, stored, root }: Participant
 ): Promise<Draft<object>> {
   if (module?.beforeWrite === undefined) return draft
   const hook = module.beforeWrite.bind(module)
   const { object, op } = phase
-  const stored =
-    row === undefined ? undefined : storedState(tx, object, op.id, row)
   const candidate = candidateOf(object, op, stored, draft)
   // Чернетку вже судив вхід тими самими правилами
   if ("error" in candidate)
@@ -1182,6 +1194,56 @@ async function beforeWrite(
         : withObject(invalid(MEMBER, "structural"), root),
     root !== undefined
   )
+}
+
+/**
+ * Крок перевірки учасника: чернетку вже судив виклик ядра, тож кандидат від неї
+ * є завжди. Допуск — обов'язковий аргумент, як у {@link beforeWrite}: у кроці
+ * йде код застосунку.
+ */
+async function fillCheck(
+  tx: TransactionHandle,
+  { version }: Admission,
+  { module, phase, draft, stored, root }: Participant,
+  forPosting: boolean
+): Promise<void> {
+  const { object, op } = phase
+  const candidate = candidateOf(object, op, stored, draft)
+  if ("error" in candidate)
+    throw new Error("internal: a judged draft without a candidate")
+  await checkFilled(tx, {
+    module,
+    phase,
+    draft,
+    candidate,
+    stored,
+    forPosting,
+    sameVersion:
+      "expectedVersion" in op &&
+      op.expectedVersion !== undefined &&
+      op.expectedVersion === version,
+    platform: root === undefined,
+  })
+}
+
+/**
+ * Чи судить фаза документ як проведений: далі в пакеті є `post`, або проводить
+ * сервер, або це й є `post`. `undefined` — перевіряти нічого: стан рядка
+ * скаже ядро, інакше людина заповнила б поля й лише тоді дізналася, що
+ * документ уже проведено чи позначено.
+ */
+function postingOf(
+  object: RuntimeObject,
+  op: ObjectPhaseOperation,
+  { row }: Admission,
+  chain: Chain
+): boolean | undefined {
+  const mark = standardAttribute(object, "deletionMark")
+  const marked = mark !== undefined && row?.[mark.name] === true
+  if (op.action === "post")
+    return row?.posted === true || marked ? undefined : true
+  if (op.reposting === "client") return !marked
+  return chain.owesPosting(keyOf(op))
 }
 
 /** Метод модуля об'єкта за подією після ядра. */
@@ -1453,7 +1515,21 @@ async function runObjectPhase(
     run.ordinal
   )
   const [main, member] = participants
-  const admission = await admitPhase(tx, object, op, steps, participants, run)
+  // Крок `post` іншої операції перевірила вона сама.
+  const checks =
+    steps.fillCheck === true &&
+    role === "operation" &&
+    !(op.action === "post" && chain.takeChecked(keyOf(op)))
+  const admission = await admitPhase(
+    tx,
+    object,
+    op,
+    { ...steps, fillCheck: checks || undefined },
+    participants,
+    run
+  )
+  if (admission?.row !== undefined)
+    main.stored = storedState(tx, object, op.id, admission.row)
   const next = versionOf(op, run, admission)
   if (steps.checkTabularRows && !run.fullTabularArrays) {
     await checkTabularRows(tx, found, op, next, admission)
@@ -1477,6 +1553,17 @@ async function runObjectPhase(
       ? callOf(found, op, main.draft, version, byFields)
       : rootCallOf(found, op, main.draft, member)
   if ("error" in built) tx.abort(built.error)
+  if (checks) {
+    // Без замка й допуску бракувати нічому: про це сказав сам вхід.
+    const posting =
+      admission === undefined
+        ? op.reposting === "client"
+        : postingOf(object, op, admission, chain)
+    if (admission !== undefined && posting !== undefined)
+      for (const participant of participants)
+        await fillCheck(tx, admission, participant, posting)
+    if (posting === true && op.action !== "post") chain.recordChecked(keyOf(op))
+  }
   const { documentDay, withPrevious, ...call } = built
   const { text, merged } = await callCore(
     tx,
@@ -1658,7 +1745,9 @@ const judgesPosted = (
  * Чим починається фаза — єдине місце рішення (ADR-0204): код застосунку до
  * ядра виконується лише після суду права, тож наявний рядок спершу замикають, а
  * новий — допускають. Документ із рухами замикають і без хука: проведеність
- * судять під замком. Решта фаз іде просто в ядро — воно саме замикає й судить,
+ * судять під замком. Так само, коли вхід сам може лишити обов'язкове порожнім
+ * або документ проводять окремо: перелік того, чого бракує, рахують від
+ * збереженого рядка, а право судять раніше за перелік. Решта фаз іде просто в ядро — воно саме замикає й судить,
  * а окремий крок коштував би їй зайвого оператора.
  */
 function gateOf(
@@ -1667,11 +1756,22 @@ function gateOf(
   steps: PhaseSteps,
   participants: readonly Participant[]
 ): "lock" | "admit" | undefined {
-  const hooked =
-    steps.beforeWrite === true &&
-    participants.some(({ module }) => module?.beforeWrite !== undefined)
-  if (op.action === "create") return hooked ? "admit" : undefined
-  return hooked || judgesPosted(object, op, steps) ? "lock" : undefined
+  const coded = participants.some(
+    ({ module }) =>
+      (steps.beforeWrite === true && module?.beforeWrite !== undefined) ||
+      (steps.fillCheck === true && module?.fillCheck !== undefined)
+  )
+  // Чи є що назвати незаповненим; для зміни документа з рухами це видно з рядка
+  // під замком, який вона й так бере.
+  const lacking = () =>
+    steps.fillCheck === true &&
+    (op.action === "create" || op.action === "update"
+      ? mayLack(object, op, op.action === "create" && op.reposting === "client")
+      : requiresOnPost(object))
+  if (op.action === "create") return coded || lacking() ? "admit" : undefined
+  return coded || judgesPosted(object, op, steps) || lacking()
+    ? "lock"
+    : undefined
 }
 
 /** Перша дія фази за {@link gateOf}; `undefined` — фаза йде просто в ядро. */
