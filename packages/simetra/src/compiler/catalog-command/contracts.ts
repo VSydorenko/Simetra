@@ -161,6 +161,12 @@ export interface CatalogCommandContract {
   folders?: Pick<FolderContract, "folder" | "attributes">
   /** `lockAlways` — обробник `beforeWrite` може присвоїти батька (спека П4 §6.6). */
   hierarchy?: { parent: string; lockAlways: boolean }
+  /**
+   * Ключі створення, які може присвоїти обробник `beforeWrite`; є, лише коли
+   * такі є. ТЧ поля не має: джерело підписки — завжди основна таблиця, а
+   * дослівний тригер на таблиці виду заборонено.
+   */
+  handlerColumns?: string[]
 }
 
 /** Місце довідника в поширенні позначки. */
@@ -336,6 +342,8 @@ export function catalogCommandContracts(input: {
       )?.name
       const sections = (object.data as Catalog).tabularSections
       const createKeys = command.insert.filter((c) => !excluded.has(c))
+      const assigned = handlerAssignment(table, input)
+      const handlerColumns = createKeys.filter(assigned)
       // Ядро створення кореня не залежить від грантів: право судить
       // `has_right` під час виклику, а `create` кореня може дати й дельта
       // глобальної кастомної ролі (`docs/architecture/rights-administration.md`
@@ -474,9 +482,10 @@ export function catalogCommandContracts(input: {
             : {
                 hierarchy: {
                   parent,
-                  lockAlways: assignsParent(table, parent, input),
+                  lockAlways: assigned(parent),
                 },
               }),
+          ...(handlerColumns.length === 0 ? {} : { handlerColumns }),
         },
       ]
     })
@@ -887,41 +896,43 @@ function targetKeyOf(table: PhysicalTable): string {
 }
 
 /**
- * Чи присвоює батька хоч один обробник `beforeWrite` таблиці (спека П4 §6.6).
+ * Чи присвоює колонку хоч один обробник `beforeWrite` таблиці (спека П4 §6.6).
  * Обробника без одиниці модель без помилок не має; якщо так сталося —
  * «присвоює» (fail-closed), як і нерозбірне тіло.
  */
-function assignsParent(
+function handlerAssignment(
   table: PhysicalTable,
-  parent: string,
   input: {
     subscriptions: readonly EventSubscriptionContract[]
     units: readonly Pick<SqlUnit, "identity" | "sql">[]
     parse: SqlParser
     plpgsql: PlpgsqlParser
   }
-): boolean {
-  const columns = new Set([parent.toLowerCase()])
-  return input.subscriptions.some((subscription) => {
-    if (subscription.event !== "beforeWrite") return false
+): (column: string) => boolean {
+  const handlers = input.subscriptions.flatMap((subscription) => {
+    if (subscription.event !== "beforeWrite") return []
     if (
       !subscription.sources.some(
         (s) => s.schema === table.schema && s.table === table.name
       )
     ) {
-      return false
+      return []
     }
     const identity = functionIdentity(
       subscription.handler.schema,
       subscription.handler.name,
       []
     )
-    const unit = input.units.find((u) => u.identity === identity)
-    return (
-      unit === undefined ||
-      handlerAssigns(unit.sql, columns, input.parse, input.plpgsql)
-    )
+    return [input.units.find((u) => u.identity === identity)]
   })
+  return (column) => {
+    const columns = new Set([column.toLowerCase()])
+    return handlers.some(
+      (unit) =>
+        unit === undefined ||
+        handlerAssigns(unit.sql, columns, input.parse, input.plpgsql)
+    )
+  }
 }
 
 /** Колонка батька ієрархії: стандартна колонка реєстру виду з ціллю `self`. */

@@ -60,6 +60,7 @@ type FilledFacts = Pick<
   | "autonumber"
   | "autotime"
   | "filledByHandler"
+  | "filledByDefault"
 >
 
 /**
@@ -67,7 +68,8 @@ type FilledFacts = Pick<
  * the empty value is no problem:
  *
  * - `create` — a number, the date of a document, a column a SQL handler
- *   assigns, a generated column; a default only when the input does not name
+ *   assigns, a generated column; a default, also one only the database computes
+ *   (`filledByDefault`), only when the input does not name
  *   the attribute (`named: false`), because an explicit `null` stays empty;
  * - `update` — a number, the date and the column of a handler, no default;
  * - `post` — nothing: what is empty in the row is empty.
@@ -76,8 +78,8 @@ type FilledFacts = Pick<
  * also when its document is updated.
  */
 // Саме `required: false` нічого не каже: таким він є і в реквізиту, який
-// вимагає проведення чи елемент. Типове значення видно з колонки, що не вміщає
-// NULL і все ж не обов'язкова: сам `fill` (`now`, `newUuid`) каталог не несе.
+// вимагає проведення чи елемент. Колонка, що не вміщає NULL і все ж не
+// обов'язкова, має типове значення або її пише платформа (копія, скоуп).
 export function isFilledByDatabase(
   attribute: FilledFacts,
   action: "create" | "update" | "post",
@@ -95,6 +97,7 @@ export function isFilledByDatabase(
   return (
     !named &&
     (attribute.defaultValue !== undefined ||
+      attribute.filledByDefault === true ||
       (attribute.notNull === true && !attribute.required) ||
       (attribute.notNullForItem === true && attribute.requiredForItem !== true))
   )

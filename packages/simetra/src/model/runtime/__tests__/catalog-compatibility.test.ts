@@ -1299,18 +1299,18 @@ describe("every equal rule judges its field", () => {
     }
   )
 
-  it("a handler that fills an attribute is not judged", () => {
-    const handled = withObject((o) => ({
-      ...o,
-      attributes: o.attributes.map((a) => ({
-        ...a,
-        filledByHandler: true as const,
-      })),
-    }))
-    expect(judgeCatalogCompatibility(handled, base)).toEqual({
-      status: "compatible",
-    })
-  })
+  it.each(["filledByHandler", "filledByDefault"] as const)(
+    "%s of an attribute is not judged",
+    (fact) => {
+      const filled = withObject((o) => ({
+        ...o,
+        attributes: o.attributes.map((a) => ({ ...a, [fact]: true as const })),
+      }))
+      expect(judgeCatalogCompatibility(filled, base)).toEqual({
+        status: "compatible",
+      })
+    }
+  )
 
   it("the fixtures change optional attributes", () => {
     expect(optional("status")?.required).toBe(false)

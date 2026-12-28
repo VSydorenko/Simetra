@@ -243,6 +243,12 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    * runtime catalog.
    */
   filledByHandler: z.literal(true).optional(),
+  /**
+   * The column has a default of the database that `defaultValue` does not carry
+   * (`fill`: `now`, `today`, `newUuid`), so an attribute the input of `create`
+   * does not name is not empty in the stored row. Only in the runtime catalog.
+   */
+  filledByDefault: z.literal(true).optional(),
 })
 
 export const runtimeConstraintSchema = z

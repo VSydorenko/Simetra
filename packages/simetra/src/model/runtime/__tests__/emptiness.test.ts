@@ -39,6 +39,13 @@ describe("isFilledByDatabase", () => {
       "absent",
       "",
     ],
+    // `fill` (`now`, `today`, `newUuid`): кандидат його не несе.
+    [
+      "a default of the database, required on post",
+      { ...facts, requiredOnPost: true, filledByDefault: true },
+      "absent",
+      "",
+    ],
     ["generated", { ...facts, generated: true }, "create", ""],
     ["a number", { ...facts, autonumber: true }, "create", "update"],
     ["a document date", { ...facts, autotime: true }, "create", "update"],

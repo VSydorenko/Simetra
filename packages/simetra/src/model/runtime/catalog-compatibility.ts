@@ -339,6 +339,7 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   search: "equal",
   // Хибний факт лише міняє, хто першим назве порожнє: сторож — ядро й CHECK.
   filledByHandler: "notJudged",
+  filledByDefault: "notJudged",
 } as const satisfies Record<keyof RuntimeAttribute, NestedFieldRule>
 
 type VirtualTable = RuntimeRegister["virtualTables"][number]
