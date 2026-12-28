@@ -32,7 +32,7 @@ const part = (key, clients, columns) => {
   }
   row("total", 0, [])
   return {
-    key, caption: undefined, depth: 3, isEmpty: false, rows,
+    key, caption: undefined, isTable: key === "table", depth: 3, isEmpty: false, rows,
     // Однорядкова шапка нижча за смугу над старими числами.
     corner: [key === "0" ? ["Client"] : ["Client", "Product", "Document"]],
     head: [Array.from({ length: columns }, (_, i) => ({
@@ -45,16 +45,19 @@ const adapter = {
   leave: (proceed) => proceed(), useLeaving: () => false,
 }
 const root = createRoot(document.getElementById("sheet"))
-window.show = (state) => root.render(
+window.show = (state, parts = [part("0", 100, 3), part("1", 2, 12)]) => root.render(
   createElement(NavigationProvider, { adapter },
     createElement(ReportSheet, {
       label: "Sales", about: [{ id: "period", label: "Period", value: "December" }], state, onForm() {},
-      parts: [part("0", 100, 3), part("1", 2, 12)],
+      parts,
       view: { palette: "blue", layout: "steps", total: "bottom" },
     })
   )
 )
 window.show("ready")
+window.table = () => window.show("ready", [part("table", 2, 12), part("1", 2, 3)])
+window.empty = () => window.show("ready", [part("0", 2, 30),
+  { ...part("1", 0, 1), caption: "Empty one " + "with a long name ".repeat(6), isEmpty: true, rows: [] }, part("2", 2, 3)])
 `
 
 let script: Promise<string> | undefined
@@ -113,6 +116,34 @@ test("the widths hold, the header and the names stay, no gap opens while the she
   await expect
     .poll(look)
     .toMatchObject({ widths, onRow: true, headTop: 0, name: 0 })
+})
+
+test("an empty part stays in sight beside a wide one; a color keeps the weight of a total", async ({
+  page,
+}) => {
+  const area = await open(page, 700)
+  await page.evaluate(() => {
+    ;(window as unknown as { empty(): void }).empty()
+  })
+  await expect(area.locator('[data-part="1"]')).toBeVisible()
+  await area.evaluate((node) => {
+    node.scrollTop = 0
+    node.scrollLeft = node.scrollWidth / 2
+    node.querySelector('[data-part="1"]')!.scrollIntoView({ inline: "nearest" })
+    node.scrollLeft = node.scrollWidth / 2
+  })
+  await expect(area.getByText("Empty one")).toBeInViewport({ ratio: 1 })
+  await expect(area.getByText("No movements")).toBeInViewport()
+  const weights = await area.evaluate((node) =>
+    ["0", "1"].map((level) => [
+      ...new Set(
+        [
+          ...node.querySelectorAll(`[data-level="${level}"] > td[data-place]`),
+        ].map((cell) => getComputedStyle(cell).fontWeight)
+      ),
+    ])
+  )
+  expect(weights.map((one) => one.length)).toEqual([1, 1])
 })
 
 test("a row that scrolls away leaves its focus to the sheet", async ({
@@ -240,5 +271,31 @@ test.describe("a finger", () => {
     expect(await size()).toEqual({ row: 40, lines: 2, cut: false })
     await put("Goods issue number 00044 ".repeat(4))
     expect(await size()).toEqual({ row: 40, lines: 2, cut: true })
+  })
+
+  test("the names of a table leave room for the numbers; a list keeps its width", async ({
+    page,
+  }) => {
+    await open(page, 390)
+    const widths = () =>
+      page.evaluate(() => {
+        const [table, list] = [...document.querySelectorAll("table")]
+        const of = (one: Element | undefined, at: string) =>
+          one!.querySelector<HTMLElement>(at)!.getBoundingClientRect()
+        return {
+          table: of(table, "thead [data-pinned]").width,
+          list: of(list, "thead [data-pinned]").width,
+        }
+      })
+    await page.evaluate(() => {
+      ;(window as unknown as { table(): void }).table()
+      for (const name of document.querySelectorAll("[data-pinned]"))
+        name.textContent = "A very long name of a product ".repeat(3)
+    })
+    const { table, list } = await widths()
+    expect(table).toBeLessThanOrEqual(140)
+    expect(list).toBeGreaterThan(140)
+    // Назва й дві сходинки: відступ глибокої групи дати документа не ріже.
+    expect(list).toBeLessThanOrEqual(208 + 2 * 12)
   })
 })

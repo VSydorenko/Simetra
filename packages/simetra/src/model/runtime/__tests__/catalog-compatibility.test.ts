@@ -1114,6 +1114,7 @@ const VIRTUAL_TABLE_CHANGES: {
 } = {
   kind: { kind: "balanceAndTurnovers" },
   function: { function: { schema: "public", name: "stock_balance_v2" } },
+  rows: { rows: { schema: "public", name: "stock_balance_rows" } },
   parameters: { parameters: [] },
   key: { key: [] },
 }
@@ -1132,6 +1133,14 @@ const report: RuntimeReport = {
       name: "stock",
       register: REGISTER_ID,
       virtualTable: "balanceAndTurnovers",
+      resources: [
+        {
+          resource: OTHER_ID,
+          balance: "qty",
+          receipt: "qty_receipt",
+          expense: "qty_expense",
+        },
+      ],
     },
   ],
   fields: [],

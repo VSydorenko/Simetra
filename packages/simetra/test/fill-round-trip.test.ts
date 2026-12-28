@@ -13,7 +13,7 @@ import {
   fillCatalog,
   storedAnswer,
 } from "../src/server/__tests__/fill-fixtures"
-import { ID, OTHER } from "../src/server/__tests__/fixtures"
+import { COMPANY, ID, OTHER } from "../src/server/__tests__/fixtures"
 import { session, setup } from "../src/server/__tests__/harness"
 
 /**
@@ -24,6 +24,7 @@ import { session, setup } from "../src/server/__tests__/harness"
 
 interface Args {
   cause: unknown
+  source?: unknown
   draft: {
     values: Record<string, unknown>
     tabularSections: Record<string, Record<string, unknown>[]>
@@ -96,7 +97,6 @@ describe("fill asked by the client", () => {
         object: "Document.Order",
         target: { id: ID },
         cause: { type: "change", changed },
-        source: { object: { kind: "Catalog", name: "Plain" }, id: OTHER },
         content: {
           values: { date: "2026-05-02", subject: null, total: 6n },
           tabularSections: { lines: [{ ref: ROW, cost: "1.00" }] },
@@ -114,6 +114,53 @@ describe("fill asked by the client", () => {
       subject: null,
       total: 6n,
     })
+  })
+
+  const PLAIN = { kind: "Catalog", name: "Plain" } as const
+  const GOODS = { kind: "Catalog", name: "Goods" } as const
+  const opening = {
+    target: { new: true, scope: COMPANY },
+    cause: { type: "new" },
+  } as const
+
+  it("the source of a new record comes to the hook by its name", async () => {
+    const { call, hook } = await client(() => ({ values: { total: 7n } }))
+    expect(
+      await call({
+        ...opening,
+        object: "Document.Order",
+        source: { object: PLAIN, id: OTHER },
+        content: { values: {} },
+      })
+    ).toMatchObject({ status: "filled", values: { total: 7n } })
+    expect(hook.mock.calls[0]![0].source).toEqual({ object: PLAIN, id: OTHER })
+  })
+
+  // Джерелом є лише оголошене в `basedOn` і лише для нового запису
+  it.each([
+    ["the target does not declare", { ...opening, source: GOODS }],
+    [
+      "of a change",
+      {
+        target: { id: ID },
+        cause: { type: "change", changed: [{ attribute: "date" }] },
+        source: PLAIN,
+      },
+    ],
+  ] as const)("a source %s is refused", async (_, { source, ...ask }) => {
+    const { call, hook } = await client()
+    expect(
+      await call({
+        ...ask,
+        object: "Document.Order",
+        source: { object: source, id: OTHER },
+        content: { values: {} },
+      })
+    ).toMatchObject({
+      status: "refused",
+      error: { code: "command.invalid", path: "source" },
+    })
+    expect(hook).not.toHaveBeenCalled()
   })
 
   it("a value the update does not write marks the client stale, as in run", async () => {

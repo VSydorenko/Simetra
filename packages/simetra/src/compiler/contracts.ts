@@ -169,6 +169,14 @@ export interface VirtualTableContract {
   kind: VirtualTableKind
   function: QualifiedName
   /**
+   * Двійник функції без згортання — там, де його має вид: ті самі параметри й
+   * колонки, але рядок на рядок гілки, без групування й правила нуля
+   * (`recorder_moment` — момент руху). Міра рядка — доданок, а не число ключа:
+   * згортає, відбирає за мірою й відкидає нулі той, хто кличе. Поле, а не окремий
+   * вид: читання й опис регістра перелічують види й двійника не мають.
+   */
+  rows?: QualifiedName
+  /**
    * `balance` (формула B, `docs/architecture/registers.md` «Віртуальні
    * таблиці»): `totals` мінус `turnovers_month` місяців після місяця моменту
    * мінус активні рухи місяця моменту після межі. Межа (регістри «Віртуальні
@@ -955,6 +963,11 @@ export interface DerivedFunction extends QualifiedName {
    */
   reads?: true
   /**
+   * Двійник віртуальної таблиці без згортання: SQL застосунку його не кличе, а
+   * відмова радить цю функцію — саму віртуальну таблицю.
+   */
+  grouped?: QualifiedName
+  /**
    * Функція членства: вона лише читає, але довіра — тільки дійсному
    * членству (`validMembershipFunctions` конвеєра), тож окремий факт.
    */
@@ -963,13 +976,23 @@ export interface DerivedFunction extends QualifiedName {
 
 const TIMESTAMP = "timestamp with time zone"
 
-/** Мітки імен віртуальних таблиць і їхні параметри (спека §7). */
+/**
+ * Мітки імен віртуальних таблиць і їхні параметри (спека §7). `rowsLabel` —
+ * двійник без згортання: його читає звіт, який згортає рухи сам, за своїми
+ * групами. `balanceAndTurnovers` його не має, бо звіт складає її з двох інших,
+ * а `sliceLast` нічого не згортає.
+ */
 const VIRTUAL_TABLES: Record<
   VirtualTableKind,
-  { label: string; parameters: VirtualTableContract["parameters"] }
+  {
+    label: string
+    rowsLabel?: string
+    parameters: VirtualTableContract["parameters"]
+  }
 > = {
   balance: {
     label: "balance",
+    rowsLabel: "balance_rows",
     // Реєстратор межує залишок кортежем `(period, recorder_type,
     // recorder_id)`: без `p_inclusive` — до документа без його рухів (так
     // читає проведення), з ним — разом із ними (регістри «Віртуальні таблиці»).
@@ -989,6 +1012,7 @@ const VIRTUAL_TABLES: Record<
   },
   turnovers: {
     label: "turnovers",
+    rowsLabel: "turnovers_rows",
     parameters: [
       { name: "p_from", type: TIMESTAMP },
       { name: "p_to", type: TIMESTAMP },
@@ -996,6 +1020,7 @@ const VIRTUAL_TABLES: Record<
   },
   turnoversByPeriod: {
     label: "turnovers_by_period",
+    rowsLabel: "turnovers_by_period_rows",
     parameters: [
       { name: "p_from", type: TIMESTAMP },
       { name: "p_to", type: TIMESTAMP },
@@ -1181,12 +1206,16 @@ function predefinedItemsOf(
   )
 }
 
-/** Функція віртуальної таблиці регістра; одне джерело, як вище. */
-function virtualTableFunction(
+/** Функції віртуальної таблиці регістра; одне джерело, як вище. */
+function virtualTableFunctions(
   table: PhysicalTable,
   kind: VirtualTableKind
-): QualifiedName {
-  return derived(table, VIRTUAL_TABLES[kind].label)
+): Pick<VirtualTableContract, "function" | "rows"> {
+  const { label, rowsLabel } = VIRTUAL_TABLES[kind]
+  return {
+    function: derived(table, label),
+    ...(rowsLabel === undefined ? {} : { rows: derived(table, rowsLabel) }),
+  }
 }
 
 function isRegister(object: ParsedObject): boolean {
@@ -1202,8 +1231,8 @@ function isRegister(object: ParsedObject): boolean {
  */
 export function derivedFunctionLabels(
   object: Pick<ParsedObject, "kind" | "data">
-): { label: string; description: string }[] {
-  const labels: { label: string; description: string }[] = []
+): { label: string; description: string; groupedLabel?: string }[] {
+  const labels: ReturnType<typeof derivedFunctionLabels> = []
   if (predefinedItemsOf(object).length > 0) {
     labels.push({ label: PREDEFINED_LABEL, description: "predefined lookup" })
   }
@@ -1273,10 +1302,15 @@ export function derivedFunctionLabels(
   const keys = KIND_REGISTRY[object.kind].registerKeys?.(object.data)
   if (keys === undefined) return labels
   for (const kind of keys.virtualTables) {
-    labels.push({
-      label: VIRTUAL_TABLES[kind].label,
-      description: `${kind} virtual table`,
-    })
+    const { label, rowsLabel } = VIRTUAL_TABLES[kind]
+    labels.push({ label, description: `${kind} virtual table` })
+    if (rowsLabel !== undefined) {
+      labels.push({
+        label: rowsLabel,
+        description: `ungrouped rows of the ${kind} virtual table`,
+        groupedLabel: label,
+      })
+    }
   }
   if (maintainsDerivedTables(keys)) {
     labels.push(
@@ -1314,9 +1348,11 @@ export function derivedFunctions(
     name: QualifiedName,
     description: string,
     pointer = "/physicalName",
-    fact: { reads?: true; membership?: true } = {}
+    fact: Pick<DerivedFunction, "reads" | "membership" | "grouped"> = {}
   ) =>
     result.push({ ...name, file: object.file, pointer, description, ...fact })
+  // Двійника віртуальної таблиці тут немає, хоч він і читає: міра його рядка —
+  // доданок, тож SQL застосунку кличе саму таблицю.
   const readLabels = new Set([
     PREDEFINED_LABEL,
     ...Object.values(VIRTUAL_TABLES).map((t) => t.label),
@@ -1443,13 +1479,20 @@ export function derivedFunctions(
   for (const object of objects) {
     const table = mainTableOf(physical, object.id ?? "")
     if (table === undefined) continue
-    for (const { label, description } of derivedFunctionLabels(object)) {
+    for (const { label, description, groupedLabel } of derivedFunctionLabels(
+      object
+    )) {
       add(
         object,
         derived(table, label),
         `${description} of ${object.name}`,
         undefined,
-        readLabels.has(label) ? { reads: true } : {}
+        {
+          ...(readLabels.has(label) ? { reads: true } : {}),
+          ...(groupedLabel === undefined
+            ? {}
+            : { grouped: derived(table, groupedLabel) }),
+        }
       )
     }
     // Функції членства — згенеровані одиниці, але RPC кличе їх за іменем,
@@ -2372,7 +2415,7 @@ function registerContract(
           : VIRTUAL_TABLES[kind].parameters
       return {
         kind,
-        function: virtualTableFunction(table, kind),
+        ...virtualTableFunctions(table, kind),
         parameters,
         ...(parameters.some((p) => p.name === "p_recorder_type")
           ? { momentCollation: PAIR_LABEL_COLLATION.name }

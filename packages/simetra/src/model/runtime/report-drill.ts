@@ -7,7 +7,7 @@ import {
   periodStepDates,
   type PeriodDates,
 } from "./period-selection"
-import { filterWithinLimits, type Filter } from "./read"
+import { filterWithinLimits, type Filter, type FilterCondition } from "./read"
 import {
   reportSettingsSchema,
   reportStandardFieldOf,
@@ -92,11 +92,11 @@ const refuse = (
   },
 })
 
-/** Умова «поле = значення ключа»; `undefined` — у відбір не складається. */
-function conditionOf(
+/** «The field has the value of the key»; `undefined` — no condition says it. */
+export function reportKeyCondition(
   { field, value }: ReportKeyPart,
   column: CatalogEntryAttribute
-): Filter | undefined {
+): FilterCondition | undefined {
   if (value.type === "empty") return { attribute: field, op: "isNull" }
   const operands = (): unknown[] => {
     if (value.type !== "value") {
@@ -160,7 +160,7 @@ export function reportCellSettings({
     const column = columns.get(field)
     if (column === undefined) return refuse("report.drill-field", field)
     if (reportStandardFieldOf(field) !== "period") {
-      const where = conditionOf(part, column)
+      const where = reportKeyCondition(part, column)
       if (where === undefined) return refuse("report.drill-value", field)
       if (holds(filters, where)) continue
       // Рядок звіту вже пройшов попередню умову, тож число те саме.
@@ -242,21 +242,27 @@ export function reportDrillSettings({
   )
 }
 
-/** The settings of the same report with one more group under its rows. */
+/** The settings of the same report with one more group under the rows of one part. */
 export function reportGroupSettings(
   settings: ReportSettings,
-  group: ReportDrillGroup
+  group: ReportDrillGroup,
+  /** The place of the part in `settings.parts`. */
+  at: number
 ): ReportDrillResult {
   return grouped(
     {
       ...settings,
-      parts: settings.parts.map((part) => ({
-        ...part,
-        rows: part.rows.map((block) => ({
-          ...block,
-          groups: [...block.groups, group],
-        })),
-      })),
+      parts: settings.parts.map((part, i) =>
+        i !== at
+          ? part
+          : {
+              ...part,
+              rows: part.rows.map((block) => ({
+                ...block,
+                groups: [...block.groups, group],
+              })),
+            }
+      ),
     },
     group
   )

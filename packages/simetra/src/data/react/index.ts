@@ -15,18 +15,20 @@ export {
   type UseRowsResult,
 } from "./use-rows"
 export {
+  resultSpecOf,
   useResult,
   type UseResultInput,
   type UseResultResult,
 } from "./use-result"
 export { useCloseReport, useReport, type UseReportResult } from "./use-report"
+export { readReportChoice } from "./report-choice"
 export type {
   ReportChoice,
   ReportSnapshot,
   ReportStart,
   ReportStatus,
 } from "../store/report-store"
-export type { ResultRow } from "../store/result-view"
+export type { ResultRow, ResultSpec } from "../store/result-view"
 export {
   useTargets,
   useTargetStates,

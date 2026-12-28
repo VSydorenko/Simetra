@@ -85,6 +85,7 @@ export {
   type LinesSide,
   type ServerLines,
 } from "./form-controller"
+export type { FillAsk, FillError, FillPorts, FormFill } from "./form-fill"
 export {
   rowWriter,
   type NewRecordPorts,
@@ -103,8 +104,20 @@ export { loadObjectForm, objectFormChange } from "./object-form-load"
 export {
   refusalPlaces,
   type RefusalPlace,
+  type RefusalRegister,
   type RefusalTarget,
 } from "./refusal-places"
+export {
+  createRecordForm,
+  type RecordAction,
+  type RecordBlock,
+  type RecordFormController,
+  type RecordFormPorts,
+  type RecordFormState,
+  type RecordRights,
+  type RecordTarget,
+  type RecordView,
+} from "./record-form"
 export type {
   CardDraftState,
   CardWriteError,

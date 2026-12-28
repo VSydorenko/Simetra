@@ -1,6 +1,7 @@
 # Reports: `Report`
 
 Contents: when to declare one; the file; fields and measures; formulas;
+changing a report in use;
 variants; period and document; the look of a variant; on a card and on your own screen; the menu of a number; scope and rights; the request and the answer; refusals.
 
 A report declares how to total an accumulation register: fields to group and
@@ -83,6 +84,34 @@ SQL, view or totals in application code for it.
 - A measure may not be called `sum`, `count`, `doc`, `row`, `true`, `false`,
   `null`, `and`, `or` or `not` (`report.name-reserved`).
 
+## Changing a report in use
+
+A saved variant of a person names fields and measures by `id`, so the content
+under an `id` never changes: another number would show under the old title.
+`simetra compile` compares the file with the last commit and refuses with
+`report.content-changed`. Compile before you commit: after that nothing
+compares the change.
+
+- Fixed: `object` of a source; every value in `from` of a field; `source`,
+  `resource` and `value` of an aggregate; the formula of a computed measure.
+- Free: names, titles, order, `scale`, `onlyBy`, the variants; a rename with
+  `simetra rename`, also of the register, its dimensions and resources.
+
+To fix a wrong formula, make it a new measure in the same place: remove its
+`id`, write the old one in `replaces`, change the formula, and run `simetra fix`,
+which gives the new `id`:
+
+```json
+{ "name": "growth", "replaces": ["<old id>"], "formula": "(closing - opening) / opening * 100", "scale": 1 }
+```
+
+- A computed measure over a measure with a new `id` needs a new `id` too.
+- Only a field and a measure have `replaces`. A source over another register
+  gets a new `id` without it, and so do all its fields and measures, with it.
+- `replaces` names ids that no element of the report has, each once, a field
+  for a field and a measure for a measure. Keep the ids that are there: a
+  replacement passes them to the next one (`report.replaces`).
+
 ## Variants
 
 - At least one with at least one measure; the first is the default
@@ -126,8 +155,14 @@ movements) without declaring them, so no field or measure may take their names
 - A group by `recorder` splits by document. Documents stand in time (moment,
   kind, id), periods by date.
 - A balance over time runs along the rows: `opening` of a period or a document
-  is the balance before it, `closing` after it. A period without movements still
-  has its row while a balance is not zero.
+  is the balance before it, `closing` after it.
+- A period without movements has a row only when a field that is not time follows
+  it in the groups, before `recorder` (by month, then by product): while a balance
+  is not zero.
+  Otherwise (product, then by day; year, then by month; month, then by document)
+  only periods with movements have rows. A day without a row had no movements,
+  or they came to zero; its balance is the one of the row before it. With a
+  filter by one document no period without movements has a row.
 - A row shows a balance only when the rows below it add up to it. A row of a
   document with groups by other fields below it has none (`notApplicable`), and
   with a filter by one document neither has such a row of a period: read the
@@ -224,7 +259,9 @@ const screen = useReportScreen({
 })
 return (
   <ReportFrame screen={screen} quick="strip" part>
-    <ReportBar screen={screen} />
+    <ReportBar screen={screen}>
+      <ReportMore screen={screen} />
+    </ReportBar>
     <ReportBody>
       <ReportQuick screen={screen} />
       <ReportNumbers screen={screen} />
@@ -238,10 +275,17 @@ return (
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
 - `fixedNote` says beside a fixed filter where it comes from.
+- `ReportMore` is the «…» with the settings window: a person changes the period, groups,
+  measures, filters, order, rules of look and palette. `ReportFrame` draws the window. What
+  the person changes stays with the open report and never touches your declaration; `view`,
+  `format` and `screen` of the variant are only where the person starts. A button of your
+  own opens the same window with `screen.settings.open()`. `settingsPlace` of
+  `useReportScreen` lets your route keep it open, so that «Back» closes the window; without
+  it «Back» leaves the page.
 
 ## The menu of a number, and opening a report from code
 
-A press on a number opens its menu: break down by a field, filter, order, group, open
+A press on a number opens its menu: break down by a field, filter, order, group, format, open
 the record, copy. Break down, filter, order and group open the same report again as a page
 of its own, formed at once, so they need a page of the report made with `reportRoute`: a
 report that stands only in a card has none of them. Nothing else is declared. Add items of
@@ -332,6 +376,13 @@ started from (required):
   number of the block in the part. `rows` is a tree laid flat: the grand total first, a parent before its
   children. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
   do not add or round it.
+- A row where every resource of the register, shown or not, has zero movements
+  and, in a report that shows a balance, zero balance is left out. So a row of
+  zeros can appear (received 5, spent 5), and a balance measure, also one used
+  only by `order` or a formula, adds the rows of products that have a balance
+  and no movements (for periods see "Period and document"). In a register of
+  turnovers sold 5 and returned 5 come to a turnover of zero: there is no row,
+  although there were movements.
 - A key is a list of `{ "field": "<field id>", "value": … }`. The value is one of:
   `{ "type": "value", "value": "10" }` (a boolean is `true` or `false`; an enumeration gives the name of its
   value, the same for every reader); `{ "type": "empty" }`;

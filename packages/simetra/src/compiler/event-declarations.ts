@@ -5,6 +5,7 @@ import {
   keyColumn,
   standardLogicalName,
   type AttributeCase,
+  type MetadataRef,
   type ObjectEvent,
   type PhysicalTable,
   type SaveMode,
@@ -138,4 +139,54 @@ function writablePaths(
     }
   }
   return paths
+}
+
+/**
+ * Оголошення `basedOn` (спека життєвого циклу §5.5): джерело має картку, назване раз,
+ * а значення з нього переносить `filling`.
+ */
+export function checkBasedOn(objects: readonly ParsedObject[]): Diagnostic[] {
+  return objects.flatMap((object) => {
+    const { basedOn, events } = object.data as {
+      basedOn?: readonly MetadataRef[]
+      events?: readonly ObjectEvent[]
+    }
+    if (basedOn === undefined) return []
+    const params = { kind: object.kind, object: object.name }
+    // «Користувачів» створює провізія, а не форма: оголошувати їм нічого.
+    if (KIND_REGISTRY[object.kind].catalogRole?.(object.data) === "users")
+      return [
+        diagnostic("file.unknown-key", object.file, "/basedOn", {
+          key: "basedOn",
+          kind: object.kind,
+        }),
+      ]
+    const seen = new Set<string>()
+    const found = basedOn.flatMap(({ kind, name }, index) => {
+      const ref = `${kind}.${name}`
+      const repeated = seen.has(ref)
+      seen.add(ref)
+      const at = (code: "based-on.duplicate" | "based-on.source-kind") =>
+        diagnostic(code, object.file, `/basedOn/${index}`, {
+          ...params,
+          sourceKind: kind,
+          source: name,
+        })
+      if (repeated) return [at("based-on.duplicate")]
+      return KIND_REGISTRY[kind].presentation === true
+        ? []
+        : [at("based-on.source-kind")]
+    })
+    return events?.some(({ event }) => event === "filling") === true
+      ? found
+      : [
+          ...found,
+          diagnostic(
+            "based-on.filling-missing",
+            object.file,
+            "/basedOn",
+            params
+          ),
+        ]
+  })
 }

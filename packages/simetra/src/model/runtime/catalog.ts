@@ -551,6 +551,11 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
     z.strictObject({
       kind: registerVirtualTableKindSchema,
       function: qualifiedNameSchema,
+      /**
+       * Двійник без згортання, де він є: ті самі параметри й колонки, рядок на
+       * доданок. Читає його лише звіт, який згортає сам; у `readHash` не входить.
+       */
+      rows: qualifiedNameSchema.optional(),
       parameters: z.array(registerParameterSchema),
       columns: z.array(runtimeAttributeSchema),
       key: z.array(z.string()),
@@ -598,6 +603,18 @@ export function keyColumnAttribute<
   )
 }
 
+/** The attributes a record key is made of, in the order of the table. */
+export const recordKeyColumns = <A extends CatalogEntryAttribute>({
+  columns,
+  key,
+}: {
+  readonly columns: readonly A[]
+  readonly key: readonly string[]
+}): A[] =>
+  columns.filter((attribute) =>
+    columnsOf(attribute).some((column) => key.includes(column))
+  )
+
 /** A register that has the operation `write`. */
 export type WritableRegister = RuntimeRegister &
   Required<Pick<RuntimeRegister, "operations" | "records">>
@@ -625,10 +642,10 @@ export interface RecordKey {
 // У T0, а не поруч із перевіркою входу: тека агента з T3 вище себе не
 // імпортує, а друге правило в описі розійшлося б з відмовою.
 export function recordKeyOf(register: WritableRegister): RecordKey {
-  const physical = new Set(register.operations.write.key)
-  const attributes = register.records.columns.filter((a) =>
-    columnsOf(a).some((c) => physical.has(c))
-  )
+  const attributes = recordKeyColumns({
+    columns: register.records.columns,
+    key: register.operations.write.key,
+  })
   const dimensions = new Set(
     register.fields.flatMap((f) => (f.role === "dimension" ? [f.name] : []))
   )
@@ -947,6 +964,12 @@ export const catalogEntrySchema = z.strictObject({
         .optional(),
     })
     .optional(),
+  /**
+   * The ids of the objects a new row of which may be created from a row of this
+   * one (`basedOn` of those objects), in the order of the catalog. Only in the
+   * client catalog: the server judges by `basedOn` of the target.
+   */
+  basisOf: z.array(z.guid()).min(1).optional(),
   attributes: z.array(catalogEntryAttributeSchema),
   tabularSections: z.array(catalogEntrySectionSchema),
 })
@@ -956,7 +979,13 @@ export const catalogEntrySchema = z.strictObject({
  * constraints, command functions and membership facts.
  */
 export const runtimeObjectSchema = catalogEntrySchema
+  .omit({ basisOf: true })
   .extend({
+    /**
+     * The ids of the objects a new row may be created from, in the order of the
+     * file: a `fill` with any other `source` is refused. Absent — none.
+     */
+    basedOn: z.array(z.guid()).min(1).optional(),
     /**
      * Роль умовного `publicRead`: відкрито лише рядки з `published = true`
      * (Р-D1-12). Поле поруч із `publicRead`, а не замість: клієнт, що читає

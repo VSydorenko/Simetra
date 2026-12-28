@@ -5,6 +5,8 @@
  * any key with `translate` of `resolveText`.
  */
 export const en = {
+  "state.filling": "Filling in the values…",
+  "state.notSaved": "Nothing is saved yet. Press the button again.",
   "state.pending": "Saving…",
   "state.unknown": "Checking the result…",
   "state.failed": "Not saved",
@@ -50,6 +52,8 @@ export const en = {
     "This record is unavailable: it was deleted or you have no access to it",
   "card.main": "Main",
   "card.more": "More actions",
+  "card.saveFirst": "Save the changes first",
+  "card.basedOn": "Based on:",
   "card.number": "No.",
   "card.noNumber": "Without a number",
   "card.dated": "dated",
@@ -59,6 +63,13 @@ export const en = {
   "card.tabUndecided": "needs your decision",
   "form.codeNotLoaded": "The code of this form did not load.",
   "form.codeFailed": "The code of this form failed.",
+  "form.fillFailed":
+    "The dependent values were not filled in. Check them yourself.",
+  "form.openingFailed":
+    "The new record was not filled in, so nothing can be entered yet.",
+  "form.sourceUnavailable":
+    "The record you create from is unavailable. Create the new record without filling it in.",
+  "form.withoutSource": "Create without filling in",
   "form.valuesMayBeOld":
     "The dependent values may not have been recomputed. Check them.",
   "state.problemRows": "Rows with a problem",
@@ -101,6 +112,7 @@ export const en = {
   "lines.actions": "Actions for line",
   "lines.empty": "No lines yet",
   "lines.root": "Save the new record first: it takes no lines before that.",
+  "lines.filling": "The new record is not filled in yet.",
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
   "lines.unread":
@@ -209,6 +221,13 @@ export const en = {
   "action.reloadPage": "Reload the page",
   "action.copy": "Copy",
   "action.copyCode": "Copy code",
+  "action.add": "Add",
+  "action.delete": "Delete",
+  "action.checkAgain": "Check again",
+  "action.keepMine": "Keep mine",
+  "action.takeTheirs": "Take theirs",
+  "action.createAgain": "Create it again",
+  "action.openIt": "Open it",
   "exit.title": "Leave without saving?",
   "exit.text":
     "The changes are not saved yet. If you leave now, they may be lost.",
@@ -227,6 +246,10 @@ export const en = {
     "The mark will also be removed from all subordinate records, if any, including those marked separately.",
   "unmark.stay": "Keep the mark",
   "unmark.confirm": "Remove the mark",
+  "remove.title": "Delete the record?",
+  "remove.text": "It cannot be brought back.",
+  "remove.stay": "Do not delete",
+  "remove.confirm": "Delete",
   "discard.title": "Discard your changes?",
   "discard.text":
     "Everything you entered and have not saved will be lost. It cannot be brought back.",
@@ -277,6 +300,19 @@ export const en = {
   "register.document": "Document",
   "register.empty": "There is nothing here yet",
   "register.emptyOnDate": "Nothing is in force on this date",
+  "record.writesFor": "Will be saved for {period}",
+  "record.deleting": "Deleting…",
+  "record.checking": "Checking the record",
+  "record.notWritten": "Not saved. Save it again",
+  "record.notDeleted": "Not deleted. Delete it again",
+  "record.unknown": "The record could not be checked",
+  "record.foreign": "Someone else changed the record",
+  "record.gone": "The record no longer exists",
+  "record.keyTakenOnDate": "There is already a record for this date",
+  "record.keyTakenOnPeriod": "There is already a record for this period",
+  "record.keyTaken": "There is already such a record",
+  "record.unknownValue":
+    "The record has a value this version does not know, so it cannot be deleted or moved to another key. Reload the page.",
   "report.period": "Period",
   "report.recorder": "Document",
   "report.drill": "Break down…",
@@ -310,10 +346,72 @@ export const en = {
   "report.releasedHint":
     "Newer reports took their place in memory. Form the report again: its settings are kept.",
   "report.openAgain": "Open once more",
+  "report.settings": "Settings…",
+  "report.settingsTitle": "Settings",
+  "report.structure": "Structure",
+  "report.measures": "Measures",
+  "report.order": "Order",
+  "report.look": "Look",
+  "report.structureNote":
+    "The groups of the rows, each inside the one above it.",
+  "report.noGroups": "No groups: the report is one total.",
+  "report.addGroup": "+ Group…",
+  "report.noMeasures": "Choose at least one measure.",
+  "report.orderNote":
+    "Without an order of their own the groups go by name, periods and documents by time.",
+  "report.addOrder": "+ Field or measure…",
+  "report.direction": "Direction",
+  "report.palette": "Colours of the levels",
+  "report.paletteBlue": "Blue",
+  "report.paletteGreen": "Green",
+  "report.paletteWarm": "Warm",
+  "report.paletteMixed": "Different levels",
+  "report.paletteNone": "Without colour",
+  "report.layout": "Groups of the rows",
+  "report.layoutSteps": "in steps, in one column",
+  "report.layoutColumns": "each in a column of its own",
+  "report.total": "Grand total",
+  "report.totalBottom": "at the bottom",
+  "report.totalTop": "at the top",
+  "report.mainTab": "Main",
+  "report.rules": "Formatting",
+  "report.mainNote":
+    "The period and the filters that stand on the screen of the report. Choose which ones on the tab “Filter”.",
+  "report.filtersNote":
+    "A filter narrows the numbers. One marked “on the screen” stands beside the report.",
+  "report.measuresNote":
+    "Mark the measures to show; the arrows set the order of their columns.",
+  "report.rulesNote":
+    "A rule colours the numbers its condition holds for. The last such rule wins.",
+  "report.onScreen": "on the screen",
+  "report.addFilter": "+ Filter by a field…",
+  "report.measure": "Measure",
+  "report.bound": "Value",
+  "report.style": "Style",
+  "report.addRule": "Add a rule",
+  "report.styleBy": "Format",
+  "report.styleRed": "in red",
+  "report.styleGreen": "in green",
+  "report.styleHighlight": "highlight the row",
+  "report.refused": "The report does not take this setting.",
+  "report.refusedUnsupported":
+    "The report cannot be formed with such a structure yet.",
+  "report.refusedRecorder":
+    "The report cannot name documents: one of their kinds is not available.",
+  "report.refusedBalance":
+    "A balance is counted for one document only: leave one condition “equals” on the document.",
+  "report.unapplied":
+    "You changed the settings, but the report does not use them yet.",
   "report.more": "More actions of the report",
   "report.one": "Report",
   "report.tooMuch":
     "There is too much data for one report. Narrow the period or the filters.",
+  "report.tooManyColumns":
+    "There are too many columns. Remove a group of the columns or take a longer step of the period.",
+  "report.tooManyRows":
+    "There are too many rows. Remove a group of the rows or narrow the period or the filters.",
+  "report.tooBigTable":
+    "The table is too big. Remove a group of its rows or columns.",
   "report.timeout":
     "The report takes too long to form. Narrow the period or the filters.",
   "report.forbidden": "You have no right to form this report. No access to",
@@ -413,6 +511,7 @@ export const en = {
     "A folder does not have this field. Leave it empty.",
   "outcome.subordinateForbidden":
     "You have no right to do this with one of the subordinate records.",
+  "outcome.recordSkipped": "The record has just changed. Open it again.",
   "outcome.fillIn": "Fill in this field.",
   "outcome.choiceMismatch":
     "This record does not match the other fields. Choose another one.",
@@ -453,6 +552,8 @@ export type MessageKey = keyof typeof en
 
 /** Platform UI texts in Ukrainian. */
 export const uk: Record<MessageKey, string> = {
+  "state.filling": "Значення заповнюються…",
+  "state.notSaved": "Ще нічого не збережено. Натисніть кнопку ще раз.",
   "state.pending": "Зберігається…",
   "state.unknown": "Перевіряємо результат…",
   "state.failed": "Не збережено",
@@ -498,6 +599,8 @@ export const uk: Record<MessageKey, string> = {
     "Запис недоступний: його видалено або до нього немає доступу",
   "card.main": "Основне",
   "card.more": "Інші дії",
+  "card.saveFirst": "Спершу збережіть зміни",
+  "card.basedOn": "На підставі:",
   "card.number": "№",
   "card.noNumber": "Без номера",
   "card.dated": "від",
@@ -507,6 +610,11 @@ export const uk: Record<MessageKey, string> = {
   "card.tabUndecided": "чекає вашого рішення",
   "form.codeNotLoaded": "Код форми не завантажився.",
   "form.codeFailed": "Код форми не спрацював.",
+  "form.fillFailed": "Залежні значення не заповнено. Перевірте їх самі.",
+  "form.openingFailed": "Новий запис не заповнено, тож вводити ще не можна.",
+  "form.sourceUnavailable":
+    "Запис, з якого створюєте, недоступний. Новий запис можна створити без заповнення.",
+  "form.withoutSource": "Створити без заповнення",
   "form.valuesMayBeOld":
     "Залежні значення могли не перерахуватись. Перевірте їх.",
   "state.problemRows": "Рядки з проблемою",
@@ -547,6 +655,7 @@ export const uk: Record<MessageKey, string> = {
   "lines.actions": "Дії з рядком",
   "lines.empty": "Рядків ще немає",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
+  "lines.filling": "Новий запис ще не заповнено.",
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
   "lines.unread": "Рядки ще не прочитано. Правити їх можна після читання.",
@@ -653,6 +762,13 @@ export const uk: Record<MessageKey, string> = {
   "action.reloadPage": "Оновити сторінку",
   "action.copy": "Копіювати",
   "action.copyCode": "Скопіювати код",
+  "action.add": "Додати",
+  "action.delete": "Видалити",
+  "action.checkAgain": "Перевірити ще раз",
+  "action.keepMine": "Лишити моє",
+  "action.takeTheirs": "Взяти їхнє",
+  "action.createAgain": "Створити знову",
+  "action.openIt": "Відкрити його",
   "exit.title": "Вийти без збереження?",
   "exit.text": "Зміни ще не збережено. Якщо вийти зараз, їх можна втратити.",
   "exit.stay": "Лишитися",
@@ -670,6 +786,10 @@ export const uk: Record<MessageKey, string> = {
     "Її буде знято й з підлеглих записів, якщо вони є, зокрема з позначених раніше окремо.",
   "unmark.stay": "Лишити позначку",
   "unmark.confirm": "Зняти",
+  "remove.title": "Видалити запис?",
+  "remove.text": "Відновити його не можна.",
+  "remove.stay": "Не видаляти",
+  "remove.confirm": "Видалити",
   "discard.title": "Відкинути ваші зміни?",
   "discard.text":
     "Усе, що ви ввели й не зберегли, зникне. Повернути його не можна.",
@@ -718,6 +838,19 @@ export const uk: Record<MessageKey, string> = {
   "register.document": "Документ",
   "register.empty": "Тут ще нічого немає",
   "register.emptyOnDate": "На цю дату нічого не діє",
+  "record.writesFor": "Запишеться за {period}",
+  "record.deleting": "Видаляємо…",
+  "record.checking": "Перевіряємо запис",
+  "record.notWritten": "Не записано. Збережіть ще раз",
+  "record.notDeleted": "Не видалено. Видаліть ще раз",
+  "record.unknown": "Не вдалося перевірити запис",
+  "record.foreign": "Запис змінив хтось інший",
+  "record.gone": "Запису вже немає",
+  "record.keyTakenOnDate": "Запис на цю дату вже є",
+  "record.keyTakenOnPeriod": "Запис за цей період уже є",
+  "record.keyTaken": "Такий запис уже є",
+  "record.unknownValue":
+    "У записі є значення, невідоме цій версії, тож видалити його чи змінити його ключ не можна. Оновіть сторінку.",
   "report.period": "Період",
   "report.recorder": "Документ",
   "report.drill": "Розшифрувати…",
@@ -750,10 +883,69 @@ export const uk: Record<MessageKey, string> = {
   "report.releasedHint":
     "Їхнє місце в пам'яті зайняли новіші звіти. Сформуйте звіт знову: його налаштування збережено.",
   "report.openAgain": "Відкрити ще раз",
+  "report.settings": "Налаштування…",
+  "report.settingsTitle": "Налаштування",
+  "report.structure": "Структура",
+  "report.measures": "Показники",
+  "report.order": "Порядок",
+  "report.look": "Вигляд",
+  "report.structureNote": "Групи рядків: кожна стоїть усередині вищої.",
+  "report.noGroups": "Груп немає: звіт — один підсумок.",
+  "report.addGroup": "+ Група…",
+  "report.noMeasures": "Виберіть хоч один показник.",
+  "report.orderNote":
+    "Без власного порядку групи стоять за назвою, а періоди й документи — за часом.",
+  "report.addOrder": "+ Поле чи показник…",
+  "report.direction": "Напрям",
+  "report.palette": "Палітра рівнів",
+  "report.paletteBlue": "Синя",
+  "report.paletteGreen": "Зелена",
+  "report.paletteWarm": "Тепла",
+  "report.paletteMixed": "Різні рівні",
+  "report.paletteNone": "Без кольору",
+  "report.layout": "Групи рядків",
+  "report.layoutSteps": "сходинками в одній колонці",
+  "report.layoutColumns": "кожна у своїй колонці",
+  "report.total": "Загальний підсумок",
+  "report.totalBottom": "знизу",
+  "report.totalTop": "згори",
+  "report.mainTab": "Основні",
+  "report.rules": "Оформлення",
+  "report.mainNote":
+    "Період і відбори, що стоять на екрані звіту. Які саме — вибирають на вкладці «Відбір».",
+  "report.filtersNote":
+    "Відбір звужує числа. Позначений «на екрані» стоїть поруч зі звітом.",
+  "report.measuresNote":
+    "Позначте показники, які показувати; стрілки задають порядок колонок.",
+  "report.rulesNote":
+    "Правило фарбує числа, для яких виконано умову. З кількох діє останнє.",
+  "report.onScreen": "на екрані",
+  "report.addFilter": "+ Відбір за полем…",
+  "report.measure": "Показник",
+  "report.bound": "Значення",
+  "report.style": "Стиль",
+  "report.addRule": "Додати правило",
+  "report.styleBy": "Оформити",
+  "report.styleRed": "червоним",
+  "report.styleGreen": "зеленим",
+  "report.styleHighlight": "виділити рядок",
+  "report.refused": "Звіт не приймає цього налаштування.",
+  "report.refusedUnsupported": "З такою структурою звіт іще не формується.",
+  "report.refusedRecorder":
+    "Звіт не може назвати документи: одного з їхніх видів немає.",
+  "report.refusedBalance":
+    "Залишок рахується лише за одним документом: лишіть одну умову «дорівнює» на документ.",
+  "report.unapplied": "Налаштування змінено, але звіт їх ще не застосував.",
   "report.more": "Інші дії зі звітом",
   "report.one": "Звіт",
   "report.tooMuch":
     "Забагато даних для одного звіту. Звузьте період або відбори.",
+  "report.tooManyColumns":
+    "Забагато колонок. Приберіть групу з колонок або візьміть довший крок періоду.",
+  "report.tooManyRows":
+    "Забагато рядків. Приберіть групу з рядків або звузьте період чи відбір.",
+  "report.tooBigTable":
+    "Завелика таблиця. Приберіть групу з її рядків чи колонок.",
   "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousKept": "Нижче попередні числа.",
@@ -850,6 +1042,7 @@ export const uk: Record<MessageKey, string> = {
   "outcome.folderAttribute": "Група не має цього поля. Лишіть його порожнім.",
   "outcome.subordinateForbidden":
     "Немає права зробити це з одним із підлеглих записів.",
+  "outcome.recordSkipped": "Запис щойно змінився. Відкрийте його знову.",
   "outcome.fillIn": "Заповніть це поле.",
   "outcome.choiceMismatch":
     "Цей запис не відповідає іншим полям. Виберіть інший.",

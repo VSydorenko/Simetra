@@ -132,31 +132,43 @@ beforeEach(() => {
 })
 
 describe("fill: the order of the steps", () => {
-  it("admits the target and the source before the user, the row and the hook, then rolls back", async () => {
+  it("a source is admitted right after the target", async () => {
+    const { db, runtime, hook } = await start()
+    await runtime.fill(session, {
+      ...newOrder,
+      source: { object: PLAIN, id: OTHER },
+    })
+    expect(db.calls.slice(4)).toEqual([
+      admit("order", "create", null, COMPANY),
+      admit("plain", "read", OTHER, null),
+      CURRENT_USER,
+      ROLLBACK,
+      { release: false },
+    ])
+    expect(hook).toHaveBeenCalledTimes(1)
+  })
+
+  it("admits the target before the user, the row and the hook, then rolls back", async () => {
     const seen: number[] = []
     const { db, runtime } = await start(() => {
       seen.push(db.calls.length)
       return {}
     })
-    await runtime.fill(session, {
-      ...changedOrder,
-      source: { object: PLAIN, id: OTHER },
-    })
+    await runtime.fill(session, changedOrder)
     const { calls } = db
-    expect(calls.slice(0, 7)).toEqual([
+    expect(calls.slice(0, 6)).toEqual([
       { connect: true },
       READ_BEGIN,
       commandClaims("5000", "5000", "6000"),
       ROLE,
       admit("order", "update", ID, null),
-      admit("plain", "read", OTHER, null),
       CURRENT_USER,
     ])
-    expect(calls[7]).toMatchObject({
+    expect(calls[6]).toMatchObject({
       text: expect.stringContaining('"public"."order" t') as string,
     })
-    expect(calls.slice(8)).toEqual([ROLLBACK, { release: false }])
-    expect(seen).toEqual([8])
+    expect(calls.slice(7)).toEqual([ROLLBACK, { release: false }])
+    expect(seen).toEqual([7])
   })
 
   it.each<[string, FillInput, string, string]>([
@@ -496,7 +508,17 @@ describe("fill: the input before the database", () => {
         ...newOrder,
         source: { object: { kind: "Catalog", name: "Ghost" }, id: ID },
       },
-      { path: "source.object" },
+      { path: "source" },
+    ],
+    [
+      "a source the object does not declare",
+      { ...newOrder, source: { object: GOODS, id: ID } },
+      { path: "source" },
+    ],
+    [
+      "a source of a change",
+      { ...changedOrder, source: { object: PLAIN, id: OTHER } },
+      { path: "source" },
     ],
     ["an unknown key", { ...newOrder, numberPrefix: "A" }, {}],
   ])("refuses %s", async (_, input, error) => {
@@ -1090,7 +1112,6 @@ describe("fill on the wire", () => {
             { attribute: "note_col" },
           ],
         },
-        source: { object: plain.id, id: OTHER },
         values: { date_col: "2026-05-02", status_col: "open" },
         tabularSections: { [LINES]: [{ id: ROW, qty_col: 3 }] },
       },
@@ -1104,7 +1125,7 @@ describe("fill on the wire", () => {
         tabularSections: draft.tabularSections,
       })
     )
-    const { cause, source, draft } = hook.mock.calls[0]![0]
+    const { cause, draft } = hook.mock.calls[0]![0]
     expect(cause).toStrictEqual({
       type: "change",
       changed: [
@@ -1115,7 +1136,6 @@ describe("fill on the wire", () => {
         { attribute: "note" },
       ],
     })
-    expect(source).toEqual({ object: PLAIN, id: OTHER })
     expect(draft.values).toMatchObject({ date: "2026-05-02", status: "Open" })
     expect(response).toMatchObject({
       ok: true,
@@ -1132,6 +1152,16 @@ describe("fill on the wire", () => {
         },
       },
     })
+  })
+
+  it("the source reaches the hook by its name", async () => {
+    const { response, hook } = await ask({
+      target: { new: true, scope: COMPANY },
+      cause: { type: "new" },
+      source: { object: plain.id, id: OTHER },
+    })
+    expect(response).toMatchObject({ ok: true })
+    expect(hook.mock.calls[0]![0].source).toEqual({ object: PLAIN, id: OTHER })
   })
 
   const GHOST = "00000000-0000-4000-8000-0000000000ee"

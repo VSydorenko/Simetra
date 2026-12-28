@@ -107,6 +107,26 @@ export function selectedScopeOf(
   return scopeFieldOf(entry) === entry.keyName ? undefined : selected[kind]
 }
 
+/** The kind of scope of a register and the attribute of its records that carries it. */
+export function registerCarrier(
+  register: CatalogEntryRegister,
+  catalog: Pick<CatalogIndex, "byId">
+): { readonly attribute: string; readonly kind: string } | undefined {
+  const { scopeKind } = register
+  if (scopeKind === undefined) return undefined
+  // Назву виду знає кожен його об'єкт: кореня в каталозі може не бути.
+  const kind = [...catalog.byId.values()].find(
+    (one) => one.scopeKindId === scopeKind
+  )?.scopeKindName
+  // Носій у записі регістра посилання не має; копія прав — теж службова.
+  const carrier = (register.records ?? register.movements)?.columns.find(
+    ({ service, copy }) => service === true && copy !== true
+  )
+  return kind === undefined || carrier === undefined
+    ? undefined
+    : { attribute: carrier.name, kind }
+}
+
 /** The scope a person selected, for the rows of a scoped register. */
 export function registerScope(
   register: CatalogEntryRegister,
@@ -119,21 +139,10 @@ export function registerScope(
       readonly value: string
     }
   | undefined {
-  const { scopeKind } = register
-  if (scopeKind === undefined) return undefined
-  // Назву виду знає кожен його об'єкт: кореня в каталозі може не бути.
-  const kind = [...catalog.byId.values()].find(
-    (one) => one.scopeKindId === scopeKind
-  )?.scopeKindName
-  // Носій у записі регістра посилання не має; копія прав — теж службова.
-  const carrier = (register.records ?? register.movements)?.columns.find(
-    ({ service, copy }) => service === true && copy !== true
-  )
-  return kind === undefined ||
-    carrier === undefined ||
-    !Object.hasOwn(selected, kind)
+  const carrier = registerCarrier(register, catalog)
+  return carrier === undefined || !Object.hasOwn(selected, carrier.kind)
     ? undefined
-    : { attribute: carrier.name, kind, value: selected[kind]! }
+    : { ...carrier, value: selected[carrier.kind]! }
 }
 
 /**
@@ -161,7 +170,7 @@ export interface NewRecordScope {
   /** The selected scope; `undefined` — not selected, or the object has none. */
   readonly scope: string | undefined
   /** The object to choose a row of first, when a scope is needed but none is selected. */
-  readonly missing: CatalogEntry | undefined
+  readonly missing: Pick<CatalogEntry, "kind" | "name" | "title"> | undefined
 }
 
 /**
@@ -176,17 +185,27 @@ export function useNewRecordScope(
   return useMemo(() => scopeOf(entry, given), [scopeOf, entry, given])
 }
 
-/** {@link useNewRecordScope} as a function, for many objects at once. */
+/**
+ * {@link useNewRecordScope} as a function, for many objects at once. A new
+ * record of a register follows the same rule.
+ */
 export function useNewRecordScopes(): (
-  entry: CatalogEntry,
+  entry: CatalogEntry | CatalogEntryRegister,
   given?: string
 ) => NewRecordScope {
   const selected = useSelectedScope()
-  const { byRef } = useCatalogIndex()
+  const { byId, byRef } = useCatalogIndex()
   return useCallback(
     (entry, given) => {
-      const { scopeKindId, scopeKindName: kind } = entry
-      if (scopeKindId === undefined || scopeFieldOf(entry) === entry.keyName)
+      const isRegister = "virtualTables" in entry
+      const scopeKindId = isRegister ? entry.scopeKind : entry.scopeKindId
+      const kind = isRegister
+        ? registerCarrier(entry, { byId })?.kind
+        : entry.scopeKindName
+      if (
+        scopeKindId === undefined ||
+        (!isRegister && scopeFieldOf(entry) === entry.keyName)
+      )
         return { scope: undefined, missing: undefined }
       if (given !== undefined) return { scope: given, missing: undefined }
       // Власний ключ: `constructor` — допустиме ім'я виду.
@@ -202,6 +221,6 @@ export function useNewRecordScopes(): (
       // Кореня немає в каталозі клієнта: називаємо сам об'єкт, а не мовчимо.
       return { scope: undefined, missing: root ?? entry }
     },
-    [selected, byRef]
+    [selected, byId, byRef]
   )
 }

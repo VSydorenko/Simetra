@@ -70,6 +70,7 @@ import {
   type ValueSource,
 } from "./entity-fields"
 import { present } from "./present"
+import { objectTarget } from "./reference-targets"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
@@ -436,6 +437,9 @@ function registersOf(
         header: false,
         // Регістр не має обов'язковості при проведенні: вона лише в документа.
         requiredOnPost: new Set(),
+        ...(write === undefined
+          ? {}
+          : { hints: { numbered: undefined, timed: undefined } }),
         overrides: model.presentation.objects.find(
           (p) => p.objectId === object.id
         )?.standardAttributes,
@@ -529,6 +533,7 @@ function registersOf(
       return {
         kind: vt.kind,
         function: { schema: vt.function.schema, name: vt.function.name },
+        ...present("rows", vt.rows),
         parameters: vt.parameters.flatMap((p) => {
           const name = REGISTER_PARAMETERS[p.name]
           return name === undefined ? [] : [name]
@@ -890,6 +895,7 @@ function runtimeObject(
       object.data as { saveMode?: SaveMode }
     ),
     ...fillingOf(object),
+    ...basedOnOf(object, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {
@@ -982,6 +988,20 @@ function runtimeObject(
     admit: contract.functions.admit,
     lock: contract.functions.lock,
     constraints: constraints(table, facts, numbering),
+  }
+}
+
+/** Джерела `basedOn` за id, у порядку файлу. */
+function basedOnOf(
+  { file, data }: SourceObject,
+  { references }: CompiledModel
+): Pick<RuntimeObject, "basedOn"> {
+  const { basedOn } = data as { basedOn?: readonly MetadataRef[] }
+  if (basedOn === undefined) return {}
+  return {
+    basedOn: basedOn.map((_, index) =>
+      objectTarget({ file }, `/basedOn/${index}`, "object.basedOn", references)!
+    ),
   }
 }
 
@@ -1386,7 +1406,8 @@ function attributes(
     /** Колонки реквізитів, обов'язкових для елемента довідника з групами. */
     notNullForItem?: ReadonlySet<string>
     /**
-     * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
+     * Підказки вводу (межі числа, автонумерація) — реквізитам об'єкта й полям
+     * регістра з операцією запису: їх вводить людина. Рухи пише проведення, а
      * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
      * система, `timed` — колонка дати, якій система дає час.
      */

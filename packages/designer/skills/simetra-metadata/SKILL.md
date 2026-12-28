@@ -286,7 +286,7 @@ a listed column (`IS DISTINCT FROM`), `<physicalName>_insert` on every `INSERT`;
 on a table with carrier copies (below) a subscription without `whenChanged`
 gets the same pair, its `UPDATE` trigger firing on a content change only.
 No event is insert-only; `TG_OP` tells insert from update. The same events as
-TypeScript hooks of a command (object modules), values the server fills into a form (`filling`) and the price on the date of a document (`ctx.at`): `references/object-modules.md`.
+TypeScript hooks of a command (object modules), values the server fills into a form (`filling`), a document created from another (`basedOn`) and the price on the date of a document (`ctx.at`): `references/object-modules.md`.
 
 Catalogs and Documents get the row mechanics trigger `<table>_simetra_touch`
 (the single platform function `simetra.touch()`): `version` comes from the
@@ -328,7 +328,7 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
 
 Whether a screen offers an action — `useCan` and its answers (`allowed`, `denied`, `awaiting-snapshot`,
 `server-decides`): `references/people-and-rights.md` § "Rights in the client: `useCan`".
-Your own form instead of the standard card, with lines: `references/own-form.md`. Editing register records on a screen (`writeRecords`): `references/information-registers.md`. Totals of an accumulation register for a period (`Report`): `references/reports.md`.
+Your own form instead of the standard card, with lines: `references/own-form.md`. The standard register screen edits the records of an independent information register; your own screen over `writeRecords`: `references/information-registers.md`. Totals of an accumulation register for a period (`Report`): `references/reports.md`.
 Dependent values while a person edits (`presentation.changeHandler`, `<Name>.form.ts`) and a field or column a person only sees (`"readOnly": true` in `presentation.form`; a view, not a protection): `references/form-code.md`.
 
 ```json simetra:add

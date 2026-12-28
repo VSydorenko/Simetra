@@ -1559,6 +1559,35 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Оголошену подію обробляє модуль об'єкта: без нього нічого не виконається. Додайте ${p.file} з defineObjectModule чи приберіть events.`,
     },
   },
+  "based-on.source-kind": {
+    en: (p) =>
+      `basedOn of ${p.kind} "${p.object}" names ${p.sourceKind} "${p.source}", which has no card to create from`,
+    uk: (p) =>
+      `basedOn у ${p.kind} "${p.object}" називає ${p.sourceKind} "${p.source}", а картки, з якої створюють, він не має`,
+    hint: {
+      en: "The source of a new object is a row of a catalog or a document. Name one of them, or remove the entry.",
+      uk: "Джерело нового об'єкта — рядок довідника або документа. Назвіть такий об'єкт або приберіть запис.",
+    },
+  },
+  "based-on.duplicate": {
+    en: (p) =>
+      `basedOn of ${p.kind} "${p.object}" names ${p.sourceKind} "${p.source}" twice`,
+    uk: (p) =>
+      `basedOn у ${p.kind} "${p.object}" називає ${p.sourceKind} "${p.source}" двічі`,
+    hint: {
+      en: "One source gives one command on its card. Remove the repeated entry.",
+      uk: "Одне джерело дає одну команду на своїй картці. Приберіть повторний запис.",
+    },
+  },
+  "based-on.filling-missing": {
+    en: (p) =>
+      `${p.kind} "${p.object}" declares basedOn, but not the event filling`,
+    uk: (p) => `${p.kind} "${p.object}" оголошує basedOn, а події filling — ні`,
+    hint: {
+      en: 'The hook filling copies the values from the source: without it the form opens empty. Add { "event": "filling" } to events and the hook to the object module, or remove basedOn.',
+      uk: 'Значення з джерела переносить хук filling: без нього форма відкриється порожньою. Додайте { "event": "filling" } в events і хук у модуль об\'єкта або приберіть basedOn.',
+    },
+  },
   "events.duplicate": {
     en: (p) => `${p.kind} "${p.object}" declares event "${p.event}" twice`,
     uk: (p) => `${p.kind} "${p.object}" оголошує подію "${p.event}" двічі`,
@@ -1796,6 +1825,68 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "A formula is computed from measures that are already computed: remove the name that leads back to this measure.",
       uk: "Формула рахується з уже порахованих показників: приберіть ім'я, яке веде назад до цього показника.",
+    },
+  },
+  "report.replaces": {
+    // `reason`: `live` і `repeated` — у самому файлі, решта — проти бази.
+    en: (p) =>
+      p.reason === "live"
+        ? `"replaces" names ${p.id}, and "${p.name}" of this report still has that id`
+        : p.reason === "repeated"
+          ? `"replaces" names ${p.id}, and "${p.name}" already replaces it`
+          : p.reason === "collection"
+            ? `"replaces" of an element of ${p.now} names ${p.id}, which was "${p.name}" of ${p.was}`
+            : `No element replaces ${p.id} any more; it was in "replaces" of "${p.name}" or of the element "${p.name}" replaced`,
+    uk: (p) =>
+      p.reason === "live"
+        ? `"replaces" називає ${p.id}, а цей id досі має "${p.name}" цього звіту`
+        : p.reason === "repeated"
+          ? `"replaces" називає ${p.id}, а його вже замінює "${p.name}"`
+          : p.reason === "collection"
+            ? `"replaces" елемента з ${p.now} називає ${p.id}, а це був "${p.name}" з ${p.was}`
+            : `${p.id} більше ніхто не замінює; він стояв у "replaces" елемента "${p.name}" або того, що "${p.name}" замінив`,
+    hint: {
+      en: (p) =>
+        p.reason === "live"
+          ? `An element replaces only a removed one: remove ${p.id} from "replaces", or remove "${p.name}".`
+          : p.reason === "repeated"
+            ? `One element takes the place of a removed one, and names it once: keep ${p.id} in "replaces" of one element.`
+            : p.reason === "collection"
+              ? `A field replaces a field, a measure replaces a measure: remove ${p.id} from "replaces".`
+              : `A variant a person saved may still name the oldest id, so an element keeps every id it replaced and passes them to its successor: add "${p.id}" to "replaces" of "${p.name}".`,
+      uk: (p) =>
+        p.reason === "live"
+          ? `Елемент замінює лише прибраний: приберіть ${p.id} з "replaces" або приберіть "${p.name}".`
+          : p.reason === "repeated"
+            ? `Місце прибраного елемента бере один елемент і називає його раз: лишіть ${p.id} у "replaces" одного елемента.`
+            : p.reason === "collection"
+              ? `Поле замінює поле, показник — показник: приберіть ${p.id} з "replaces".`
+              : `Збережений варіант людини може називати найперший id, тож елемент тримає кожен id, який замінив, і передає їх наступникові: додайте "${p.id}" у "replaces" елемента "${p.name}".`,
+    },
+  },
+  "report.content-changed": {
+    // Однакові тексти — та сама назва тепер належить іншому елементові.
+    en: (p) =>
+      p.component !== undefined
+        ? `"${p.name}" changed under the same id: its ${p.property} names "${p.component}", which has a new id`
+        : p.after === undefined
+          ? `"${p.name}" changed under the same id: ${p.property} no longer has "${p.before}"`
+          : p.after === p.before
+            ? `"${p.name}" changed under the same id: "${p.before}" in ${p.property} is now another element`
+            : `"${p.name}" changed under the same id: ${p.property} was "${p.before}" and is now "${p.after}"`,
+    uk: (p) =>
+      p.component !== undefined
+        ? `"${p.name}" змінився під тим самим id: його ${p.property} називає "${p.component}", а той елемент має новий id`
+        : p.after === undefined
+          ? `"${p.name}" змінився під тим самим id: ${p.property} більше не має "${p.before}"`
+          : p.after === p.before
+            ? `"${p.name}" змінився під тим самим id: "${p.before}" у ${p.property} — тепер інший елемент`
+            : `"${p.name}" змінився під тим самим id: ${p.property} було "${p.before}", стало "${p.after}"`,
+    hint: {
+      en: (p) =>
+        `A saved variant names elements by id and would show another number under the old title, so other content needs a new id: ${p.component === undefined ? "restore the content" : `restore the id of "${p.component}"`}, or remove "id" of "${p.name}"${p.replaces === undefined ? "" : `, write "replaces": ${p.replaces} in it`} and run \`simetra fix\`.`,
+      uk: (p) =>
+        `Збережений варіант називає елементи за id і показав би інше число під старою назвою, тож інший зміст потребує нового id: ${p.component === undefined ? "поверніть зміст" : `поверніть id елемента "${p.component}"`} або приберіть "id" в "${p.name}"${p.replaces === undefined ? "" : `, запишіть у ньому "replaces": ${p.replaces}`} і запустіть \`simetra fix\`.`,
     },
   },
   "report.formula-scale": {
@@ -2432,9 +2523,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function} — функцію платформи чи згенеровану, якої SQL застосунку кликати не можна`,
     hint: {
       en: (p) =>
-        `${calledAttribute.en(p.attribute)}Application SQL calls only the platform functions that read, such as simetra.current_user_id(), and only the generated functions that read: lookups of predefined items, virtual tables of registers and membership functions. The other platform functions write the platform's tables and identities, and the other generated functions (save, post and unpost of a document, totals recalculation, movement wrappers, trigger functions) write tables of kinds: called from application SQL they would act past the commands and the rights.`,
+        p.grouped !== undefined
+          ? `${p.function} returns the ungrouped rows of a virtual table, for reports of the platform only: a measure in its row is one term of a sum, not a balance or a turnover. Application SQL reads the grouped function: call ${p.grouped} instead, with the same arguments; it returns the same columns, one row per key.`
+          : `${calledAttribute.en(p.attribute)}Application SQL calls only the platform functions that read, such as simetra.current_user_id(), and only the generated functions that read: lookups of predefined items, virtual tables of registers and membership functions. The other platform functions write the platform's tables and identities, and the other generated functions (save, post and unpost of a document, totals recalculation, movement wrappers, trigger functions) write tables of kinds: called from application SQL they would act past the commands and the rights.`,
       uk: (p) =>
-        `${calledAttribute.uk(p.attribute)}SQL застосунку кличе лише функції платформи, що читають, як-от simetra.current_user_id(), і лише згенеровані функції, що читають: пошук предвизначених, віртуальні таблиці регістрів і функції членства. Решта функцій платформи пишуть її таблиці й ідентичності, а решта згенерованих (save, post і unpost документа, перерахунок підсумків, обгортки рухів, тригерні функції) пишуть таблиці видів: викликані з SQL застосунку, вони діяли б повз команди й права.`,
+        p.grouped !== undefined
+          ? `${p.function} повертає незгорнуті рядки віртуальної таблиці, лише для звітів платформи: міра її рядка — доданок суми, а не залишок чи оборот. SQL застосунку читає функцію зі згортанням: кличте ${p.grouped} з тими самими аргументами; вона має ті самі колонки, по одному рядку на ключ.`
+          : `${calledAttribute.uk(p.attribute)}SQL застосунку кличе лише функції платформи, що читають, як-от simetra.current_user_id(), і лише згенеровані функції, що читають: пошук предвизначених, віртуальні таблиці регістрів і функції членства. Решта функцій платформи пишуть її таблиці й ідентичності, а решта згенерованих (save, post і unpost документа, перерахунок підсумків, обгортки рухів, тригерні функції) пишуть таблиці видів: викликані з SQL застосунку, вони діяли б повз команди й права.`,
     },
   },
   "sql.expression-call-not-allowed": {

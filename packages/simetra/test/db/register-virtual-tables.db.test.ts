@@ -842,6 +842,19 @@ describe("register virtual tables: K-7 turnovers by period", () => {
       await expectPeriod(client, STOCK, stock, null, null)
       await expectPeriod(client, SALES, sales, null, null)
 
+      // Двійник не згортає: рядок на рух, з моментом самого руху.
+      const { rows: ungrouped } = await client.query<Row>(
+        `SELECT ((extract(epoch FROM recorder_moment) * 1000)::bigint)::text AS moment, qty_receipt::text AS qty
+           FROM public.stock_turnovers_by_period_rows(NULL, NULL, 'recorder')
+          WHERE label = 'd' AND recorder_id = $1 ORDER BY recorder_moment`,
+        [doc]
+      )
+      expect(ungrouped.map((r) => [r.moment, r.qty])).toEqual([
+        [String(ms("2026-02-10T09:00:00Z")), qty(2)],
+        [String(ms("2026-02-10T15:00:00Z")), qty(1)],
+        [String(ms("2026-02-11T09:00:00Z")), qty(4)],
+      ])
+
       const rows = await turnoversByPeriod(
         client,
         STOCK,
@@ -928,7 +941,12 @@ describe("register virtual tables: K-7 turnovers by period", () => {
       const forms = [
         "($1, $2, $3)",
         `($1, $2, $3) WHERE recorder_type = 'sale' AND recorder_id = '${recorderId(1)}'`,
-      ].map((tail) => `SELECT * FROM public.stock_turnovers_by_period${tail}`)
+      ].flatMap((tail) =>
+        ["", "_rows"].map(
+          (twin) =>
+            `SELECT * FROM public.stock_turnovers_by_period${twin}${tail}`
+        )
+      )
       const empty = ["2020-01-01T00:00:00Z", "2020-02-01T00:00:00Z"]
       for (const mode of ["force_custom_plan", "force_generic_plan"]) {
         await client.query(`SET LOCAL plan_cache_mode = ${mode}`)

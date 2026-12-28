@@ -8,6 +8,7 @@ import {
   type Filter,
   type MetadataRef,
   type ReportApplied,
+  type ReportSettings,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useCatalogReport, useTimeZone } from "../catalog"
@@ -27,7 +28,12 @@ import {
 } from "./record-names"
 import { fieldTitle } from "./report-fields"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
-import { sheetPart, type SheetContext } from "./sheet-part"
+import {
+  partNames,
+  sheetParts,
+  type PartSettings,
+  type SheetContext,
+} from "./sheet-part"
 import type { SheetPlace } from "./types"
 import type { ReportScreen } from "./use-report-screen"
 
@@ -37,13 +43,43 @@ const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
 }
 const TOO_MUCH = new Set<unknown>(["too-many-groups", "response-too-large"])
 
+/** Частини з показниками, які вони показують, також коли ті спільні. */
+const partsOf = ({ parts, measures }: ReportSettings): PartSettings[] =>
+  parts.map((part) => ({ ...part, measures: part.measures ?? measures }))
+
+/** Що завелике, каже шлях відмови: `settings.parts.<i>`, `.rows` чи `.cols`. */
+const TOO_BIG = {
+  rows: "report.tooManyRows",
+  cols: "report.tooManyColumns",
+  part: "report.tooBigTable",
+} as const satisfies Record<string, MessageKey>
+
+function tooBig({
+  code,
+  reason,
+  path,
+}: CommandError): { key: MessageKey; part: number } | undefined {
+  const found = /(?:^|\.)parts\.(\d+)(?:\.(rows|cols))?$/.exec(path ?? "")
+  return code !== "command.invalid" ||
+    reason !== "too-many-groups" ||
+    found === null
+    ? undefined
+    : {
+        key: TOO_BIG[(found[2] as "rows" | "cols" | undefined) ?? "part"],
+        part: Number(found[1]),
+      }
+}
+
 const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
   code === "command.invalid" && TOO_MUCH.has(reason)
     ? "report.tooMuch"
     : REFUSALS[code]
 
 /** Чому звіт не сформовано й що зробити. */
-function Refusal(props: { screen: ReportScreen }): ReactElement {
+function Refusal(props: {
+  screen: ReportScreen
+  context: Omit<SheetContext, "format" | "view">
+}): ReactElement {
   const { report, entry, name } = props.screen
   const { error, result } = report
   const { message, title } = useTexts()
@@ -56,7 +92,14 @@ function Refusal(props: { screen: ReportScreen }): ReactElement {
     const register = catalog.registerByRef.get(path)
     return title(`catalog.${path}`, register?.title, object.name)
   }
-  const key = error && refusalKey(error)
+  const big = error && tooBig(error)
+  const key = big?.key ?? (error && refusalKey(error))
+  const { parts } = report.settings
+  // Котра з кількох таблиць завелика: єдину називає сам звіт.
+  const part =
+    big === undefined || parts.length < 2
+      ? undefined
+      : partNames(partsOf(report.settings), props.context)[big.part]
   return createElement(
     "div",
     { className: "simetra-report__refusal", role: "alert" },
@@ -79,6 +122,7 @@ function Refusal(props: { screen: ReportScreen }): ReactElement {
           createElement(
             "span",
             { "data-error": error.code },
+            part === undefined ? null : `${part}: `,
             key === undefined
               ? createElement(RefusalText, { error })
               : message(key),
@@ -117,19 +161,15 @@ const WORDS: Partial<
  * were formed with, the fixed filters too, stands over them.
  */
 export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
-  const { report, entry, name, form: onForm } = props.screen
+  const { report, entry, name, form: onForm, resultLook } = props.screen
   const { status, result } = report
   const { message, title } = useTexts()
   const options = useTextOptions()
   const timezone = useTimeZone()
   const catalog = useCatalogIndex()
   const { collator } = useCatalogReport(reportName(entry))
-  // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
-  // інакше під старими числами стояла б чужа шапка.
   const applied = result?.applied
-  const variant = entry.variants.find(
-    ({ id }) => id === applied?.settings.variant
-  )
+  const { format, view } = resultLook
   const recordName = useReportRecordName()
   const context = useMemo(
     (): Omit<SheetContext, "format" | "view"> => ({
@@ -144,33 +184,33 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   // результат. Прибраний результат міняє залежність, і чисел тут не лишається.
   const parts = useMemo(
     () =>
-      result === undefined || variant === undefined
+      result === undefined
         ? undefined
-        : result.parts.map((part, i) => {
-            const { settings } = result.applied
-            const own = settings.parts[i]!
-            return sheetPart(
-              String(i),
-              { ...own, measures: own.measures ?? settings.measures },
-              part,
-              { ...context, format: variant.format, view: variant.view }
-            )
+        : sheetParts(partsOf(result.applied.settings), result.parts, {
+            ...context,
+            ...{ format, view },
           }),
-    [result, variant, context]
+    [result, format, view, context]
   )
   const about = useAbout(applied, context)
 
-  const hasSheet = parts !== undefined && variant !== undefined
+  const hasSheet = parts !== undefined
   const [heading, hint] = hasSheet
     ? []
     : status === "idle" && props.screen.isOutdated
       ? (["report.idle", "report.outdated"] as const)
       : (WORDS[status] ?? [])
-  const { menuOf, window } = useCellMenu(applied, context)
+  const { menuOf, window } = useCellMenu(
+    ...([applied, context, report.resultLook, props.screen.fixed] as const),
+    {
+      toggle: props.screen.toggleRule,
+      ask: (rule) => props.screen.settings.open({ rule }),
+    }
+  )
   return createElement(
     "div",
     { className: "simetra-report__out" },
-    createElement(Refusal, { screen: props.screen }),
+    createElement(Refusal, { screen: props.screen, context }),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(
       "div",
@@ -183,7 +223,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     hasSheet
       ? createElement(ReportSheet, {
           label: name,
-          ...{ about, parts, view: variant.view, onForm, menuOf },
+          ...{ about, parts, view, onForm, menuOf },
           place: report.kept() as SheetPlace | undefined,
           onPlace: report.keep,
           state: SHEET_STATE[status],

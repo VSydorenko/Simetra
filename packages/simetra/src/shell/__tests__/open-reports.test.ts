@@ -379,6 +379,81 @@ describe("a report opened from a cell", () => {
   })
 })
 
+describe("the settings window over a report", () => {
+  const isOpen = () =>
+    document.querySelector('[data-region="report-settings"]') !== null
+  const settings = async (o: Framed) => {
+    await press(o, '[data-region="report"] [data-action="more"]')
+    const item = document.querySelector('[data-do="settings"]')!
+    await step(() => fireEvent.click(item))
+    await step(() => new Promise((done) => setTimeout(done)))
+  }
+  const back = async (o: Framed) => {
+    await step(() => o.router.history.back())
+    await step(() => new Promise((done) => setTimeout(done)))
+  }
+  const inWindow = (name: string) => {
+    const window = document.querySelector('[data-region="report-settings"]')!
+    return [...window.querySelectorAll("button")].find(
+      (one) => one.textContent === name || one.ariaLabel === name
+    )!
+  }
+  const change = async () => {
+    await step(() => fireEvent.click(inWindow(en["report.look"])))
+    await step(() =>
+      fireEvent.click(
+        document.querySelector('.simetra-settings input[value="green"]')!
+      )
+    )
+  }
+  it("«Back» closes the window, the report and its address stay", async () => {
+    const o = await start("/")
+    await o.go("/hours")
+    const view = viewOf(o)
+    await settings(o)
+    expect(isOpen()).toBe(true)
+    expect(viewOf(o)).toBe(view)
+    await back(o)
+    expect(isOpen()).toBe(false)
+    expect(viewOf(o)).toBe(view)
+    await back(o)
+    expect(o.router.state.location.pathname).toBe("/")
+  })
+
+  // Питання про зміни на «Назад» — у e2e `report.spec`: історія в пам'яті
+  // сторожів тут не питає.
+  it("after «Form» one «Back» leaves the report, and the look is kept for the next visit", async () => {
+    const o = await start("/")
+    await o.go("/hours")
+    const view = viewOf(o)!
+    await settings(o)
+    await change()
+    o.wire.replies.push(answer(reportVariantSettings(REPORT.variants[0]!)))
+    await step(() => fireEvent.click(inWindow(en["report.form"])))
+    expect(isOpen()).toBe(false)
+    expect(status(o)).toBe("ready")
+    await back(o)
+    expect(o.router.state.location.pathname).toBe("/")
+    cleanup()
+    const again = await start(`/hours?view=${view}`)
+    expect(pressed(again)).toBe(en["report.changedVariant"])
+  })
+
+  it("a page load opens no window, whatever the history says", async () => {
+    const o = await start("/hours")
+    await settings(o)
+    const { state, href } = o.router.state.location
+    cleanup()
+    const again = await start("/")
+    await step(
+      () =>
+        void again.router.navigate({ to: href, state: { ...state } } as never)
+    )
+    expect(status(again)).toBe("idle")
+    expect(isOpen()).toBe(false)
+  })
+})
+
 it("a report without the right leaves no trace", async () => {
   const o = await framed({ initial: "/hours", report: true })
   expect(o.one('[data-region="report"] [data-action="more"]')).toBeNull()

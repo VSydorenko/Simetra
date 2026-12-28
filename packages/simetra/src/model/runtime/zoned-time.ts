@@ -8,6 +8,10 @@
  * мікросекунди.
  */
 import { isDate, normalDateTime } from "../schemas/value-type"
+import type { ReportPeriodStep } from "./report"
+
+/** What the `period` of an information register is truncated to. */
+export type RegisterStep = ReportPeriodStep | "second"
 
 /** A moment as the wall clock of a time zone shows it. */
 export interface ZonedTime {
@@ -208,6 +212,23 @@ export function zonedTimeToMoment(local: string, zone: string): ZonedMoment {
 }
 
 /**
+ * Мить, яку Postgres дає півночі `wall` (`AT TIME ZONE`, `date_trunc`): зсув
+ * після переходу, коли він дає саме північ (з двох півночей — друга), інакше
+ * зсув до нього (півночі немає).
+ */
+function databaseMidnight(wall: number, format: Intl.DateTimeFormat): number {
+  const offsetAt = (ms: number) => wallMs(ms, format) - ms
+  const after = wall - offsetAt(wall + DAY_MS)
+  return wallMs(after, format) === wall ? after : wall - offsetAt(wall - DAY_MS)
+}
+
+/** Момент цілої секунди `ms`; `undefined` поза роками 1–9999. */
+function momentText(ms: number): string | undefined {
+  const year = new Date(ms).getUTCFullYear()
+  return year >= 1 && year <= 9999 ? `${clockText(ms, "")}Z` : undefined
+}
+
+/**
  * The first instant of a calendar day (`YYYY-MM-DD`) of an IANA zone, `later`
  * days after `date`; `undefined` outside years 1–9999. The same instant as
  * `firstInstantOf` gives in SQL: midnight may be skipped or come twice.
@@ -227,20 +248,11 @@ export function zonedDayStart(
     number,
   ]
   const wall = clockMs(year, month, day + later, 0, 0, 0)
-  const offsetAt = (ms: number) => wallMs(ms, format) - ms
-  // `AT TIME ZONE` Postgres: зсув після переходу, коли він дає саме північ (з
-  // двох півночей — друга), інакше зсув до нього (півночі немає).
-  const after = wall - offsetAt(wall + DAY_MS)
-  const midnight =
-    wallMs(after, format) === wall ? after : wall - offsetAt(wall - DAY_MS)
+  const midnight = databaseMidnight(wall, format)
   // Що годинник дня вже показав перед північчю: північ, що повторилась,
   // відступає на це до першої миті дня.
   const passed = wallMs(midnight - 1_000, format) + 1_000 - wall
-  const start = midnight - Math.max(passed, 0)
-  const utcYear = new Date(start).getUTCFullYear()
-  return utcYear >= 1 && utcYear <= 9999
-    ? `${clockText(start, "")}Z`
-    : undefined
+  return momentText(midnight - Math.max(passed, 0))
 }
 
 /**
@@ -264,4 +276,41 @@ export function zonedDayEnd(date: string, zone: string): string | undefined {
  */
 export function dayInZone(moment: string, zone: string): string {
   return momentToZonedTime(moment, zone).local.slice(0, 10)
+}
+
+/**
+ * The moment the database stores as the `period` of a register record written at
+ * `moment`: the start of its `step` in an IANA zone, without a fraction;
+ * `undefined` outside years 1–9999. The same moment as `date_trunc(step,
+ * moment, zone)` gives, which is not {@link zonedDayStart}: of two midnights it
+ * is the second one, so the start may come after `moment`.
+ *
+ * @throws ZonedTimeError as {@link momentToZonedTime}.
+ */
+export function periodStart(
+  moment: string,
+  step: RegisterStep,
+  zone: string
+): string | undefined {
+  const format = formatOf(zone)
+  const utc = normalDateTime(moment)
+  if (utc === undefined) throw new ZonedTimeError("zoned-time.invalid-moment")
+  const seconds = `${utc.slice(0, 19)}Z`
+  // Без місцевого часу: година, що повторилась, має дві миті на той самий час.
+  if (step === "second") return seconds
+  const local = new Date(wallMs(Date.parse(seconds), format))
+  const month = local.getUTCMonth()
+  const first = {
+    day: [month, local.getUTCDate()],
+    month: [month, 1],
+    quarter: [month - (month % 3), 1],
+    year: [0, 1],
+  } as const satisfies Record<ReportPeriodStep, readonly [number, number]>
+  const [startMonth, startDay] = first[step]
+  return momentText(
+    databaseMidnight(
+      clockMs(local.getUTCFullYear(), startMonth + 1, startDay, 0, 0, 0),
+      format
+    )
+  )
 }

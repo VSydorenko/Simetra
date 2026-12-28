@@ -35,6 +35,14 @@ const captionShape = {
   }),
 }
 
+// Лише поле й показник: інших елементів збережений варіант людини не замінює.
+const replacesShape = {
+  replaces: z.array(metadataIdSchema).min(1).optional().meta({
+    description:
+      "Ids of the removed elements whose place this one takes: a saved variant that names one of them moves here.",
+  }),
+}
+
 export const reportSourceSchema = z.strictObject({
   ...elementShape,
   object: metadataRefSchema.meta({
@@ -58,6 +66,7 @@ const fromSchema = z
 export const reportFieldSchema = z.strictObject({
   ...elementShape,
   ...captionShape,
+  ...replacesShape,
   from: z.record(elementNameSchema, fromSchema).meta({
     description:
       "For each source (by name): the dimension or the scope carrier the field takes.",
@@ -75,6 +84,7 @@ export const REPORT_FORMULA_FORMS: ReadonlySet<ExprForm> = new Set([
 export const reportAggregateMeasureSchema = z.strictObject({
   ...elementShape,
   ...captionShape,
+  ...replacesShape,
   source: elementNameSchema.meta({ description: "Name of the source." }),
   resource: elementNameSchema.meta({ description: "Resource of the source." }),
   value: z.string().min(1).meta({
@@ -90,6 +100,7 @@ export const reportAggregateMeasureSchema = z.strictObject({
 export const reportDerivedMeasureSchema = z.strictObject({
   ...elementShape,
   ...captionShape,
+  ...replacesShape,
   formula: z.string().min(1).meta({
     description: "Arithmetic over the names of measures of this report.",
   }),

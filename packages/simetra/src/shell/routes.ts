@@ -4,9 +4,19 @@ import {
   useNavigate,
   useParams,
   useRouter,
+  useRouterState,
   useSearch,
+  type AnyRouter,
 } from "@tanstack/react-router"
-import { createElement, useCallback, type ReactElement } from "react"
+import {
+  createElement,
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react"
+import { useDataRuntime } from "simetra/data/react"
 import { dayInZone, type Filter, type OrderBy } from "simetra/model"
 import {
   CardHost,
@@ -17,6 +27,7 @@ import {
   listQuery,
   preloadListColumns,
   preloadRegisterColumns,
+  registerQuery,
   type ListSearch,
   type RegisterSearch,
 } from "simetra/ui"
@@ -29,8 +40,15 @@ import {
   type ReportDescriptor,
 } from "./app"
 import type { SimetraRouterContext } from "./context"
-import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
-import { RecordsOver } from "./record-window"
+import {
+  isSamePath,
+  newSourceOf,
+  pageLoadOf,
+  recordOver,
+  registerRecordOver,
+  type NewRecordSearch,
+} from "./navigation"
+import { RecordsOver, useRegisterRecordOver } from "./record-window"
 import { ReportPage as ReportPageHost } from "./report-page"
 
 declare module "@tanstack/react-router" {
@@ -98,6 +116,54 @@ const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
 })
 
 /**
+ * Адреса сторінки, доки екран живий: `pick` — частина, якою він володіє.
+ * `isOver` — чи стоїть над сторінкою запис зі стану запису історії.
+ */
+function usePageSearch<Search extends object>(
+  pick: (search: Search) => Search,
+  isOver: (state: object, router: AnyRouter) => boolean
+) {
+  // Окремо: під `as` вивід бере `Search`, і з типами роутера застосунку виклик
+  // не збирається.
+  const found: object = useSearch({ strict: false })
+  const search = found as Search
+  const navigate = useNavigate()
+  const router = useRouter()
+  const here = useMatch({ strict: false }).pathname
+  const onSearch = useCallback(
+    async (
+      change: (latest: Search) => Search,
+      { replace }: { replace: boolean }
+    ): Promise<Search> => {
+      const settled = () => pick(router.latestLocation.search as Search)
+      // Людина вже йде на іншу сторінку, а ця ще на екрані, доки та
+      // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
+      if (!isSamePath(router.latestLocation.pathname, here)) return settled()
+      const over = isOver(router.latestLocation.state, router)
+      await navigate({
+        to: ".",
+        search: (all: Search) => {
+          const own = pick(all)
+          const gone = Object.keys(own).map((name) => [name, undefined])
+          // Параметри застосунку лишаються; `undefined` з адреси зникає.
+          return { ...all, ...Object.fromEntries(gone), ...change(own) }
+        },
+        // Поруч із відкритим записом сторінка жива: нова адреса без стану
+        // закрила б його. Запис лишається, тож це не вихід, і сторож картки
+        // не питає; а новий запис історії «Назад» проходив би, не
+        // закриваючи запису.
+        state: true,
+        ignoreBlocker: over,
+        replace: replace || over,
+      } as never)
+      return settled()
+    },
+    [navigate, router, here, pick, isOver]
+  )
+  return { here, search, onSearch }
+}
+
+/**
  * The route options of the standard list of an object: the filter, the sort and
  * the searched text in the page address (`filter`, `sort`, `q`), a loader that preloads the list view
  * (narrowed to `selectedScope` of the router context), the `ListHost`
@@ -113,6 +179,7 @@ export function entityListRoute(
 ) {
   // Дескриптор звіряється на рівні модуля: хибний маршрут падає на імпорті.
   const { entry, catalog, timezone } = entryOf(entity)
+  const isOver = (state: object) => recordOver(state, entity.ref) !== undefined
   return {
     // Лише бере своє: хибне судить `ListHost`, бо людина має про нього дізнатись.
     validateSearch: (search: Record<string, unknown>): ListSearch =>
@@ -147,45 +214,7 @@ export function entityListRoute(
       ])
     },
     component: function EntityList(): ReactElement {
-      const search = useSearch({ strict: false }) as ListSearch
-      const navigate = useNavigate()
-      const router = useRouter()
-      const here = useMatch({ strict: false }).pathname
-      const onSearch = useCallback(
-        async (
-          change: (latest: ListSearch) => ListSearch,
-          { replace }: { replace: boolean }
-        ): Promise<ListSearch> => {
-          const settled = () =>
-            listSearch(router.latestLocation.search as ListSearch)
-          // Людина вже йде на іншу сторінку, а ця ще на екрані, доки та
-          // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
-          if (!isSamePath(router.latestLocation.pathname, here))
-            return settled()
-          const isOver =
-            recordOver(router.latestLocation.state, entity.ref) !== undefined
-          await navigate({
-            to: ".",
-            search: (all: ListSearch) => ({
-              // Параметри застосунку лишаються; `undefined` з адреси зникає.
-              ...all,
-              sort: undefined,
-              filter: undefined,
-              q: undefined,
-              ...change(listSearch(all)),
-            }),
-            // Поруч із відкритим записом список живий: нова адреса без стану
-            // закрила б його. Запис лишається, тож це не вихід, і сторож картки
-            // не питає; а новий запис історії «Назад» проходив би, не
-            // закриваючи запису.
-            state: true,
-            ignoreBlocker: isOver,
-            replace: replace || isOver,
-          } as never)
-          return settled()
-        },
-        [navigate, router, here]
-      )
+      const { here, search, onSearch } = usePageSearch(listSearch, isOver)
       return createElement(RecordsOver, {
         entity,
         here,
@@ -270,8 +299,11 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * the form code of the object.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
-  const { timezone, loadForm } = entryOf(entity)
+  const { timezone, loadForm, catalog } = entryOf(entity)
   const object = entity.ref
+  const hasSources = [...catalog.byRef.values()].some((one) =>
+    one.basisOf?.includes(entity.id)
+  )
   return {
     // День читається тут, а не під час рендера: сервер і перший кадр браузера
     // по різні боки півночі дали б різний.
@@ -292,7 +324,10 @@ export function entityNewRoute(entity: EntityDescriptor) {
       const { folder, parent } = newRecordSearch(useSearch({ strict: false }))
       const loaded = useLoaderData({ strict: false }) as
         { today?: string } | undefined
+      const { source, waits } = useNewSource(hasSources)
       return createElement(NewCardHost, {
+        source,
+        waits,
         object,
         page: true,
         folder,
@@ -303,6 +338,38 @@ export function entityNewRoute(entity: EntityDescriptor) {
     ssr: true as const,
     staticData: { simetraNew: entity.id, simetraObject: object },
   }
+}
+
+const never = () => () => {}
+
+/**
+ * З якого запису відкрито форму. Стану переходу сервер не має, тож форма об'єкта,
+ * який узагалі має джерела, чекає першого кадру браузера: запит на заповнення
+ * один, і він уже з джерелом.
+ */
+function useNewSource(hasSources: boolean) {
+  const isKnown = useSyncExternalStore(
+    never,
+    () => true,
+    () => false
+  )
+  const subject = useDataRuntime()?.subject
+  const here = useMatch({ strict: false }).pathname
+  const state = useRouterState({
+    select: ({ location }) =>
+      // Людина вже йде далі: стан — чужої сторінки, а форма ще стоїть.
+      isSamePath(location.pathname, here) ? location.state : undefined,
+  })
+  const [held, setHeld] = useState(state)
+  if (state !== undefined && state !== held) setHeld(state)
+  const now = state ?? held
+  const source = useMemo(
+    () => (now === undefined ? undefined : newSourceOf(now, subject)),
+    [now, subject]
+  )
+  return hasSources && isKnown
+    ? { source, waits: false }
+    : { source: undefined, waits: hasSources }
 }
 
 /**
@@ -322,6 +389,18 @@ export function reportRoute(report: ReportDescriptor) {
   }
 }
 
+/**
+ * Скільки сторінка чекає читань регістра. Відбір за колонкою без індексу база
+ * рахує й секунди: далі екран стає без рядків, а хост бере те саме читання.
+ */
+const ROWS_WAIT_MS = 1_000
+
+async function noLongerThan(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, ms)))
+  await Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
+
 /** Частина адреси, якою володіє регістр. */
 const registerSearch = ({
   sort,
@@ -336,65 +415,71 @@ const registerSearch = ({
 /**
  * The route options of the standard screen of a register: the filter, the sort
  * and the date of the records in force in the page address (`filter`, `sort`,
- * `at`), a loader that reads the columns the person chose and the day of the
+ * `at`), a loader that preloads the first rows (narrowed to `selectedScope` of
+ * the router context) and the columns the person chose and reads the day of the
  * project, the `RegisterHost` component and the `staticData` by which the menu
- * and the bar find the route. The rows are read by the browser. Use it as
+ * and the bar find the route. The records in force on a date (`at`) are read by
+ * the browser: that read may take seconds, and the page would wait for it. The
+ * server HTML waits for the rows, a second at most; in the browser the screen
+ * opens at once and takes the read that is already on its way. Use it as
  * `createFileRoute("/registers/stock")(registerRoute(Stock))`.
  */
 export function registerRoute(register: RegisterDescriptor) {
   // Дескриптор звіряється на рівні модуля: хибний маршрут падає на імпорті.
   const { entry, catalog, timezone } = registerOf(register)
+  const isOver = (state: object, router: AnyRouter) =>
+    registerRecordOver(state, entry, pageLoadOf(router)) !== undefined
   return {
     // Лише бере своє: хибне судить `RegisterHost`, бо людина має про нього дізнатись.
     validateSearch: (search: Record<string, unknown>): RegisterSearch =>
       registerSearch(search),
+    loaderDeps: ({ search }: { search: RegisterSearch }): RegisterSearch =>
+      registerSearch(search),
     loader: {
       handler: async ({
         context,
+        deps,
       }: {
         context: SimetraRouterContext
+        deps: RegisterSearch
       }): Promise<{ today: string }> => {
-        const runtime = context.data?.current()
-        if (runtime !== undefined)
-          await preloadRegisterColumns(runtime, entry, catalog)
         // День читається тут, а не під час рендера: сервер і перший кадр
         // браузера по різні боки півночі дали б різний.
-        return { today: dayInZone(new Date().toISOString(), timezone) }
+        const today = dayInZone(new Date().toISOString(), timezone)
+        const runtime = context.data?.current()
+        if (runtime === undefined) return { today }
+        const { selectedScope } = context
+        const rows = registerQuery(entry, catalog, {
+          ...{ search: deps, timezone, today, selectedScope },
+        })
+        // Зріз буває повільним, а пакет один: чекали б і вибір колонок, і
+        // права, тобто вся сторінка.
+        const first =
+          typeof rows.source === "string" ? runtime.preload(rows) : undefined
+        const page = Promise.all([
+          // У браузері перехід рядків не чекає: екран стає одразу, а хост бере
+          // читання, що вже летить. Розмітка сервера без них була б порожня.
+          typeof window === "undefined" ? first : undefined,
+          preloadRegisterColumns(runtime, entry, catalog),
+        ])
+        await noLongerThan(page, ROWS_WAIT_MS)
+        return { today }
       },
       staleReloadMode: "blocking" as const,
     },
     component: function RegisterPage(): ReactElement {
-      const search = useSearch({ strict: false }) as RegisterSearch
+      const { here, search, onSearch } = usePageSearch(registerSearch, isOver)
+      const record = useRegisterRecordOver(entry, here)
       const { today } = useLoaderData({ strict: false }) as { today: string }
-      const router = useRouter()
-      const navigate = useNavigate()
-      const here = useMatch({ strict: false }).pathname
-      const onSearch = useCallback(
-        async (
-          change: (latest: RegisterSearch) => RegisterSearch,
-          { replace }: { replace: boolean }
-        ): Promise<RegisterSearch> => {
-          const settled = () =>
-            registerSearch(router.latestLocation.search as RegisterSearch)
-          // Людина вже йде на іншу сторінку: її адреса — не цього регістра.
-          if (!isSamePath(router.latestLocation.pathname, here))
-            return settled()
-          await navigate({
-            to: ".",
-            search: (all: RegisterSearch) => ({
-              // Параметри застосунку лишаються; `undefined` з адреси зникає.
-              ...all,
-              ...{ sort: undefined, filter: undefined, at: undefined },
-              ...change(registerSearch(all)),
-            }),
-            replace,
-          } as never)
-          return settled()
-        },
-        [navigate, router, here]
-      )
       return createElement(RegisterHost, {
-        ...{ register: register.ref, page: true, today, search, onSearch },
+        ...{
+          register: register.ref,
+          page: true,
+          today,
+          search,
+          onSearch,
+          record,
+        },
       })
     },
     ssr: true as const,

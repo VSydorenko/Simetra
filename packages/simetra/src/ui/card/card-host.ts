@@ -68,7 +68,7 @@ import { Notice, stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
 import { isFolder } from "../folder"
-import { useReturnFocus } from "../return-focus"
+import { isFocusElsewhere, useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { BackToList } from "./back-to-list"
@@ -76,7 +76,7 @@ import { useCardForm } from "./use-card-form"
 import { CardMenu } from "./mark-deletion"
 import { QuestionDialog } from "./question-dialog"
 import { takeFocus } from "./focus-handover"
-import { FormCodeNotice, useFormCode } from "./form-code"
+import { FormCodeNotice, FormFillNotice, useFormCode } from "./form-code"
 import { useOpenTab } from "./open-tab"
 import {
   FormBody,
@@ -164,6 +164,8 @@ const hasNewEditor = (
 ) =>
   draft.stage !== "final" &&
   draft.state !== "hidden" &&
+  // Введене раніше за відповідь сервера вона затерла б.
+  !draft.fill.opening &&
   attribute.insert &&
   (attribute.update || (draft.stage === "new" && draft.state !== "saving")) &&
   isEditableType(attribute, catalog)
@@ -643,7 +645,9 @@ const ITEMS = {
       ? null
       : item("action.save", {
           ...(offersPost(props) ? {} : { variant: "primary" as const }),
-          busy: draft.state === "saving" && action === "save",
+          busy:
+            (draft.state === "saving" && action === "save") ||
+            draft.fill.waits === "save",
           onClick: acts.save,
           disabled: !draft.canSave,
         })
@@ -661,7 +665,9 @@ const ITEMS = {
             : "action.post",
           {
             variant: "primary",
-            busy: draft.state === "saving" && draft.action === "post",
+            busy:
+              (draft.state === "saving" && draft.action === "post") ||
+              draft.fill.waits === "post",
             onClick: acts.post,
             disabled:
               acts.post === undefined || posting?.post === "awaiting-snapshot",
@@ -788,7 +794,8 @@ const offersMenu = ({
   card.row !== undefined &&
   card.row.state !== "removed" &&
   !card.isStale &&
-  entry.operationFacts?.markDeletion !== undefined &&
+  (entry.operationFacts?.markDeletion !== undefined ||
+    entry.basisOf !== undefined) &&
   (CARD_STATES[draft.state] as CardStateEntry).menu === true
 
 function Actions(
@@ -826,14 +833,26 @@ function Actions(
   )
 }
 
+/** The person waits for the values of the server: the form is closed, a save is kept, or a retry works. */
+const isFilling = ({ fill }: FormState): boolean =>
+  fill.status === "asking" &&
+  (fill.opening || fill.waits !== undefined || fill.retrying)
+
+/** A kept save was dropped; after a failure the notice of the fill says it. */
+const notSavedKey = ({ state, fill }: FormState): MessageKey | undefined =>
+  state === "idle" && fill.dropped && fill.status !== "failed"
+    ? "state.notSaved"
+    : undefined
+
 /** What the status of a new record says before its row is read. */
 function newRecordKey(draft: FormState): MessageKey | undefined {
   if (draft.state === "purged") return undefined
   if (draft.state === "hidden") return "state.hidden"
   if (draft.state === "saving")
     return ACTION_TEXTS[draft.action ?? "save"] ?? "state.pending"
+  if (isFilling(draft)) return "state.filling"
   if (draft.stage === "new")
-    return draft.state === "failed" ? "state.failed" : undefined
+    return draft.state === "failed" ? "state.failed" : notSavedKey(draft)
   if (draft.stage === "final") {
     if (draft.created) return "state.createdUnseen"
     // Доки відмову не знято, те саме каже вона сама.
@@ -886,9 +905,11 @@ function Status(
       : row === undefined
         ? undefined
         : (unreadKey ??
+          (isFilling(draft) ? "state.filling" : null) ??
           (draft.state === "saving"
             ? ACTION_TEXTS[draft.action ?? "save"]
             : null) ??
+          notSavedKey(draft) ??
           stateMessageKey(state.label ?? row.state))
   const place = useRefusalPlace(props.object, entry, refusal)
   const shortage = useShortage(refusal, props.rowScope)
@@ -1014,16 +1035,8 @@ function useRefusalFocus(
     if (!asked.current || draft.state === "saving") return
     asked.current = false
     if (refused === undefined) return
-    // Хто вже пише деінде, місця не втрачає. Сама картка — теж «фокус упав»:
-    // на неї він вертається, коли зникла натиснута дія.
-    const active = document.activeElement
-    if (
-      active !== null &&
-      active !== document.body &&
-      active !== root.current &&
-      actions.current?.contains(active) !== true
-    )
-      return
+    // Хто вже пише деінде, місця не втрачає.
+    if (isFocusElsewhere(root.current, actions.current)) return
     show(refused.tab, () => {
       // Про рядки каже їхня таблиця: місця в них сервер певно не називає.
       if (refused.type === "section") return
@@ -1183,8 +1196,10 @@ export function CardScreen(props: {
   card: UseRowResult
   draft: FormState
   form: FormController
-  /** What stands under the heading: the scope of a new record. */
+  /** What stands under the heading: the scope and the source of a new record. */
   scope?: ReactElement
+  /** Of a new record with a source: the way on when that is unavailable. */
+  onWithoutSource?: (() => void) | undefined
   /** The card is the page: it names the browser tab and offers the way to the list. */
   page?: boolean | undefined
   /** Gets the element of the card. */
@@ -1398,6 +1413,7 @@ export function CardScreen(props: {
             ...{ entry, draft, rowScope },
             // Відкрите меню — теж портал, а дія йде повз `change`.
             onRun: leaving ? () => {} : acts.mark,
+            leaving,
           })
         : null,
     }),
@@ -1456,6 +1472,12 @@ export function CardScreen(props: {
       ? createElement(FormCodeNotice, {
           load: loadFailure,
           handlerFailed: draft.handlerFailed,
+        })
+      : null,
+    withFields
+      ? createElement(FormFillNotice, {
+          fill: draft.fill,
+          onWithoutSource: props.onWithoutSource,
         })
       : null,
     !withFields

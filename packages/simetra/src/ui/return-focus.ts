@@ -3,6 +3,25 @@ import { useCallback, useLayoutEffect, useRef, type FocusEvent } from "react"
 type Target = HTMLElement | null | undefined
 
 /**
+ * Whether the user works in another place than the pressed action: a refusal
+ * that comes then does not take the focus from them. The host region itself is
+ * no such place: the focus returns there when the action is gone.
+ */
+export function isFocusElsewhere(
+  root: HTMLElement | null,
+  /** What holds the actions of the host. */
+  actions: HTMLElement | null
+): boolean {
+  const active = document.activeElement
+  return (
+    active !== null &&
+    active !== document.body &&
+    active !== root &&
+    actions?.contains(active) !== true
+  )
+}
+
+/**
  * Puts the focus back when a commit of the host takes the focused element out
  * of the page: on the first of the targets that is still there. Returns the
  * `onFocus` of the host region; an element of the region in a portal counts too.

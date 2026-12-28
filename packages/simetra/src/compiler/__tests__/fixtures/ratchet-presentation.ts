@@ -252,18 +252,20 @@ export function graftPresentation(stage1: FilesStageResult): void {
       file: file.replace(".meta.json", ".form.ts"),
       ownerFile: file,
     })
-    // Подію `filling` оголошує лише об'єкт із модулем.
+    // Подію `filling` оголошує лише об'єкт із модулем, а джерела — лише з нею.
     if (!stage1.moduleFiles.some(({ ownerFile }) => ownerFile === file))
       stage1.moduleFiles.push({
         file: file.replace(".meta.json", ".module.ts"),
         ownerFile: file,
       })
-    ;(data as Json).events = [
+    const declares = data as Json
+    declares.events = [
       {
         event: "filling",
         whenChanged: [data === sale ? "saleOrg" : "itemOrg"],
       },
     ]
+    declares.basedOn = [ref("Catalog", "Item")]
   }
   for (const [data, prefix] of [
     [sale, "sale"],
@@ -304,8 +306,15 @@ export function graftPresentation(stage1: FilesStageResult): void {
     ...{ id: id(), name: "stockSale", physicalName: "stock_sale_id" },
     ref: ref("Document", "Sale"),
   })
-  const { fields } = find("Report", "StockFlow") as { fields: Json[] }
-  fields.push({ id: id(), name: "sale", from: { stock: "stockSale" } })
+  const { fields, measures } = find("Report", "StockFlow") as {
+    fields: Json[]
+    measures: Json[]
+  }
+  fields.push({
+    ...{ id: id(), name: "sale", from: { stock: "stockSale" } },
+    replaces: [id()],
+  })
+  for (const measure of measures) measure.replaces = [id()]
   sale.presentation = unshared(
     presentationFor(
       "sale",

@@ -19,7 +19,7 @@ import {
 import { metadataRefSchema } from "./metadata-ref"
 import { storageSchema } from "./storage"
 import { presentationSchema } from "./presentation"
-import { objectEventsSchema } from "./object-events"
+import { basedOnSchema, objectEventsSchema } from "./object-events"
 import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { numberingSettingsSchema } from "./numerator"
@@ -148,6 +148,7 @@ export const catalogSchema = z
     publicRead: publicReadSchema,
     customActions: customActionsSchema,
     events: objectEventsSchema,
+    basedOn: basedOnSchema,
     access: accessSchema.optional(),
     ownership: ownershipSchema.optional().meta({
       description:
@@ -219,6 +220,8 @@ export const catalogSchema = z
       catalog.containerBinding !== undefined && "containerBinding",
       catalog.predefinedItems.length > 0 && "predefinedItems",
       catalog.hierarchyType === "FoldersAndItems" && "hierarchyType",
+      // Файл створює завантаження, а не форма: заповнювати нічого.
+      catalog.basedOn !== undefined && "basedOn",
     ].filter((name): name is string => name !== false)
     for (const name of conflicts) {
       ctx.addIssue({

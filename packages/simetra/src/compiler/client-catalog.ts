@@ -72,7 +72,16 @@ const sectionOf = (s: RuntimeSection): CatalogEntrySection => ({
   attributes: s.attributes.map(attributeOf),
 })
 
-const entryOf = (o: RuntimeObject): CatalogEntry => ({
+/** Цілі, чиє `basedOn` називає об'єкт: зворотний перелік для команди картки. */
+const basisOf = (source: string, objects: readonly RuntimeObject[]) => {
+  const targets = objects.filter((o) => o.basedOn?.includes(source) === true)
+  return targets.length === 0 ? undefined : targets.map(({ id }) => id)
+}
+
+const entryOf = (
+  o: RuntimeObject,
+  objects: readonly RuntimeObject[]
+): CatalogEntry => ({
   id: o.id,
   name: o.name,
   ...present("title", o.title),
@@ -99,6 +108,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("search", o.search),
   saveMode: o.saveMode,
   ...present("filling", o.filling),
+  ...present("basisOf", basisOf(o.id, objects)),
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
 })
@@ -153,6 +163,7 @@ const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
     id: f.id,
     name: f.name,
     ...present("title", f.title),
+    ...present("replaces", f.replaces),
     from: f.from.map((x) => ({ source: x.source, attribute: x.attribute })),
   })),
   measures: r.measures.map((m) =>
@@ -161,6 +172,7 @@ const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
           id: m.id,
           name: m.name,
           ...present("title", m.title),
+          ...present("replaces", m.replaces),
           formula: m.formula,
           ...present("scale", m.scale),
         }
@@ -168,6 +180,7 @@ const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
           id: m.id,
           name: m.name,
           ...present("title", m.title),
+          ...present("replaces", m.replaces),
           source: m.source,
           resource: m.resource,
           value: m.value,
@@ -199,7 +212,7 @@ export function buildClientCatalog(
   runtime: RuntimeCatalog,
   model: CompiledModel
 ): ClientCatalog {
-  const objects = runtime.objects.map(entryOf)
+  const objects = runtime.objects.map((o) => entryOf(o, runtime.objects))
   // Каталог бачить кожен браузер: ключ поза схемою — помилка збірки, а не
   // витік, навіть усередині значення, скопійованого цілим.
   return clientCatalogSchema.parse({

@@ -50,6 +50,7 @@ import {
   numeratorReferences,
   accessDimensionReferences,
   accessReferences,
+  basedOnReferences,
   bindingReferences,
   ownershipReferences,
   roleOwnershipReferences,
@@ -887,6 +888,7 @@ export const catalogKind: KindDefinition = {
     return [
       ...objectFieldReferences(catalog),
       ...presentationReferences(obj),
+      ...basedOnReferences(catalog),
       ...numeratorReferences(catalog),
       ...standardRefReferences(
         standardColumns(catalog, undefined),

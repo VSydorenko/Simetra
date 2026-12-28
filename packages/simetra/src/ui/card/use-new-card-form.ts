@@ -5,6 +5,7 @@ import {
   encodeAttributeValue,
   dayInZone,
   type CatalogEntry,
+  type FillSource,
 } from "simetra/model"
 import { createFormController } from "simetra/ui/model"
 import { useTimeZone } from "../catalog"
@@ -56,14 +57,16 @@ export function useNewCardForm(input: {
    * the day of the project zone now.
    */
   readonly today?: string | undefined
+  /** The record the server fills this one from; read once. */
+  readonly source?: FillSource | undefined
   /** What the card of the row reads: that of the `useRow` beside it. */
   readonly query: Omit<CardInput, "object" | "id">
   readonly open: NonNullable<CardReaders["open"]>
 }): CardForm {
-  const { object, entry, scope, initial, today, query, open } = input
+  const { object, entry, scope, initial, today, source, query, open } = input
   const writer = useWriter()
   const timezone = useTimeZone()
-  const formCode = useFormCodePorts(object)
+  const formCode = useFormCodePorts(object, scope, source)
   const [form] = useState(() =>
     createFormController({
       target: {

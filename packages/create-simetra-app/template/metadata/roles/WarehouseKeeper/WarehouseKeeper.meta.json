@@ -15,6 +15,10 @@
           {
             "kind": "Document",
             "name": "GoodsIssue"
+          },
+          {
+            "kind": "Document",
+            "name": "Payment"
           }
         ],
         "actions": [
@@ -73,6 +77,10 @@
           {
             "kind": "AccumulationRegister",
             "name": "Sales"
+          },
+          {
+            "kind": "AccumulationRegister",
+            "name": "Settlements"
           }
         ],
         "actions": [

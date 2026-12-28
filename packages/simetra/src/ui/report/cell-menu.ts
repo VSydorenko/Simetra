@@ -3,23 +3,29 @@ import {
   ChartColumn,
   Filter as FilterIcon,
   Layers,
+  Palette,
   SquareArrowOutUpRight,
 } from "lucide-react"
 import { createElement, useMemo, useState, type ReactElement } from "react"
 import { useDataRuntime, useFormCodeLog } from "simetra/data/react"
 import {
   REPORT_PERIOD_STEPS,
+  REPORT_STYLES,
+  filterFields,
   finestPeriodStep,
   reportCellSettings,
   reportDrillSettings,
   reportGroupSettings,
   reportHeldFields,
+  reportKeyCondition,
   reportName,
   reportStandardFieldOf,
+  type Filter,
   type ReportApplied,
   type ReportDrillGroup,
   type ReportDrillResult,
   type ReportKeyPart,
+  type ReportLook,
   type ReportSettings,
 } from "simetra/model"
 import { useReportItems, useTimeZone } from "../catalog"
@@ -33,7 +39,10 @@ import { actionColumns, fieldTitle } from "./report-fields"
 import type { ReportCellInfo, ReportCellKey } from "./report-items"
 import type { ReportSheetProps } from "./report-sheet"
 import { shownRows } from "./screen-filters"
+import { STYLE_WORDS, type RuleStart } from "./settings/rules-tab"
+import type { LookRule } from "./settings/settings-draft"
 import { groupWords, type SheetContext } from "./sheet-part"
+import { columnTitle } from "./report-sheet"
 import type { SheetAction, SheetMenuItem, SheetPress } from "./types"
 
 /*
@@ -80,7 +89,15 @@ export function useCellMenu(
   context: Pick<
     SheetContext,
     "report" | "catalog" | "options" | "title" | "recordName"
-  >
+  >,
+  look?: ReportLook,
+  fixed: NonNullable<ReportSettings["filters"]> = [],
+  format?: {
+    /** Adds the rule, or takes the same one away. */
+    toggle(this: void, rule: LookRule): void
+    /** Opens the settings with a rule about a number. */
+    ask(this: void, rule: RuleStart): void
+  }
 ): {
   readonly menuOf: ReportSheetProps["menuOf"]
   readonly window: ReactElement | null
@@ -108,10 +125,28 @@ export function useCellMenu(
     const open = openReport(name)
     if (applied === undefined || open === undefined || subject === undefined)
       return undefined
-    const start = (settings: ReportSettings) =>
-      open({ subject, choice: { settings }, form: true, derived: true })
+    const start = (settings: ReportSettings) => {
+      // Новий звіт виглядає як ці числа. Що стоїть на екрані, каже людина, коли
+      // вже вибирала: відбір дії стає поруч, інакше його було б не зняти.
+      const held = fixed.map((one) => JSON.stringify(one))
+      const had = (applied.settings.filters ?? []).map((one) =>
+        JSON.stringify(one)
+      )
+      const added = (settings.filters ?? [])
+        // Закріплене карткою на новій сторінці стає звичайним відбором.
+        .filter(
+          (one) =>
+            !had.includes(JSON.stringify(one)) ||
+            held.includes(JSON.stringify(one))
+        )
+        .flatMap(({ where }) => filterFields(where as Filter))
+      const screen = look?.screen && [...new Set([...look.screen, ...added])]
+      const seen = screen === undefined ? look : { ...look, screen }
+      const choice = { settings, ...(seen === undefined ? {} : { look: seen }) }
+      open({ subject, choice, form: true, derived: true })
+    }
     return { columns, start }
-  }, [applied, columns, name, openReport, subject])
+  }, [applied, columns, fixed, look, name, openReport, subject])
 
   const fieldOf = useScreenField(report)
   /** Відбори, що їх показують рядки: їх умова клітинки замінює. */
@@ -124,10 +159,10 @@ export function useCellMenu(
       : shownRows(
           fieldOf,
           variant,
-          { settings: applied.settings },
+          { settings: applied.settings, look },
           timezone
         ).flatMap(({ isOn, chosen }) => (isOn && chosen ? [chosen.filter] : []))
-  }, [applied, report, timezone])
+  }, [applied, look, report, timezone])
 
   const { nameOf } = groupWords(context)
   const titleOf = (group: ReportDrillGroup) =>
@@ -179,7 +214,10 @@ export function useCellMenu(
           ? ""
           : titleOf(path.at(-1)!)
         : part.columns[column]!.title
-    const groups = applied!.settings.parts[0]!.rows.flatMap((one) => one.groups)
+    // Ключ частини — її місце в налаштуваннях.
+    const own = Number(part.key)
+    const { rows, cols = [] } = applied!.settings.parts[own]!
+    const groups = [...rows, ...cols].flatMap((one) => one.groups)
     return [
       ...branch(
         "filter",
@@ -221,11 +259,49 @@ export function useCellMenu(
           opening(
             `group:${i}`,
             titleOf(group),
-            reportGroupSettings(base.settings, group)
+            reportGroupSettings(base.settings, group, own)
           )
         )
       ),
     ]
+  }
+
+  /** «Оформити»: число — правилом із межею, назва групи — правилом «дорівнює». */
+  const stylesOf = (press: SheetPress): SheetMenuItem[] => {
+    const { path, column, part, row } = press
+    if (format === undefined || press.cell?.type === "missing") return []
+    const last = path.at(-1)
+    const value = column === undefined ? undefined : row.valueAt(column)
+    const own = last && columns.get(last.field)
+    // Група періоду умови не має: кроку умова не знає.
+    const when =
+      column !== undefined || own === undefined || last?.step !== undefined
+        ? undefined
+        : (reportKeyCondition(last!, own) as LookRule["when"] | undefined)
+    return branch(
+      "style",
+      message("report.styleBy"),
+      Palette,
+      REPORT_STYLES.flatMap((style) => {
+        const onSelect =
+          value !== undefined
+            ? () =>
+                format.ask({
+                  ...{ measure: part.columns[column!]!.measure, value, style },
+                })
+            : when !== undefined
+              ? () => format.toggle({ when, style })
+              : undefined
+        return onSelect === undefined
+          ? []
+          : [
+              {
+                ...{ id: `style:${style}`, label: message(STYLE_WORDS[style]) },
+                onSelect,
+              },
+            ]
+      })
+    )
   }
 
   /** Пункти застосунку: його помилка не забирає меню платформи. */
@@ -309,9 +385,11 @@ export function useCellMenu(
             },
           ]),
     ]
-    const groups = [own, main, actionsOf(press)].filter(
-      (items) => items.length > 0
-    )
+    const groups = [
+      own,
+      main,
+      [...actionsOf(press), ...stylesOf(press)],
+    ].filter((items) => items.length > 0)
     return groups.flatMap((items, g) =>
       items.map((item, i) =>
         g > 0 && i === 0 ? { ...item, starts: true } : item
@@ -326,7 +404,7 @@ export function useCellMenu(
           about:
             drilled.column === undefined || drilled.cell === undefined
               ? undefined
-              : `${drilled.part.columns[drilled.column]!.title}: ${cellText(drilled.cell)}`,
+              : `${columnTitle(drilled.part.columns[drilled.column]!)}: ${cellText(drilled.cell)}`,
           filters: drilled.path.map(textOf),
           options: drillsOf(drilled).map((group) => ({
             title: titleOf(group),

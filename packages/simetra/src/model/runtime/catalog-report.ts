@@ -4,6 +4,9 @@ import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
+import { CommandFailure } from "./errors"
+import { compileFilter, filterCollator } from "./filter-evaluator"
+import { reportCellAttribute } from "./report-cell"
 import {
   FILTER_OPERATORS,
   VIRTUAL_TABLE_KINDS,
@@ -84,6 +87,11 @@ const sourceShape = {
   register: z.guid(),
 }
 
+/** Ids of the removed elements whose place this one takes. */
+const replacesShape = { replaces: z.array(z.guid()).optional() }
+
+const fieldShape = { ...elementShape, ...replacesShape }
+
 const fromShape = {
   source: z.guid(),
   /** Logical name of the column of the source the field takes. */
@@ -92,6 +100,7 @@ const fromShape = {
 
 const aggregateShape = {
   ...elementShape,
+  ...replacesShape,
   source: z.guid(),
   resource: z.guid(),
   value: z.string(),
@@ -100,6 +109,7 @@ const aggregateShape = {
 
 const derivedShape = {
   ...elementShape,
+  ...replacesShape,
   formula: formulaSchema,
   scale: z.int().nonnegative().optional(),
 }
@@ -137,6 +147,27 @@ const variantShape = {
   order: body.order,
 }
 
+/**
+ * The look a person gave a report: only what differs from the variant, the rest
+ * is of the variant. It stays on the client, as the look of a variant does.
+ */
+export const reportLookSchema = z.strictObject({
+  screen: variantShape.screen.optional(),
+  view: variantShape.view.optional(),
+  format: variantShape.format.optional(),
+})
+export type ReportLook = z.infer<typeof reportLookSchema>
+
+/** The whole look of a variant with what the person changed in it. */
+export const reportLookOf = (
+  { screen, view, format }: Required<ReportLook>,
+  look: ReportLook = {}
+): Required<ReportLook> => ({
+  screen: look.screen ?? screen,
+  view: look.view ?? view,
+  format: look.format ?? format,
+})
+
 const reportShape = {
   id: z.guid(),
   name: z.string(),
@@ -156,7 +187,7 @@ export const catalogEntryReportSchema = z.strictObject({
   sources: z.array(z.strictObject(sourceShape)),
   fields: z.array(
     z.strictObject({
-      ...elementShape,
+      ...fieldShape,
       from: z.array(z.strictObject(fromShape)),
     })
   ),
@@ -168,6 +199,22 @@ export const catalogEntryReportSchema = z.strictObject({
 })
 
 const description = localizedStringSchema.optional()
+
+/**
+ * The columns of one resource that the numbers of a report are computed from.
+ * A register of balances: `balance` of the virtual table `balance`, `receipt`
+ * and `expense` of `turnoversByPeriod`; a register of turnovers: `turnover` of
+ * `turnovers` and `turnoversByPeriod` alike.
+ */
+const reportResourceSchema = z.union([
+  z.strictObject({
+    resource: z.guid(),
+    balance: z.string(),
+    receipt: z.string(),
+    expense: z.string(),
+  }),
+  z.strictObject({ resource: z.guid(), turnover: z.string() }),
+])
 
 /**
  * A report of the server catalog: the shared part plus what only the engine
@@ -184,11 +231,13 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
       scopeColumn: z.string().optional(),
       /** Public read of the register opens the source to any signed-in user. */
       publicRead: z.literal(true).optional(),
+      /** Every resource of the register, also one that no measure takes. */
+      resources: z.array(reportResourceSchema),
     })
   ),
   fields: z.array(
     z.strictObject({
-      ...elementShape,
+      ...fieldShape,
       description,
       from: z.array(z.strictObject({ ...fromShape, column: z.string() })),
     })
@@ -200,20 +249,6 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
         description,
         /** Column of the function of the virtual table. */
         column: z.string(),
-        /**
-         * Columns that give the value when the report is cut by `period` or
-         * `recorder`. A turnover has its own column of `turnoversByPeriod`; a
-         * balance is `opening` of `balanceAndTurnovers` plus `receipt` minus
-         * `expense` of `turnoversByPeriod`.
-         */
-        time: z.union([
-          z.strictObject({ turnover: z.string() }),
-          z.strictObject({
-            opening: z.string(),
-            receipt: z.string(),
-            expense: z.string(),
-          }),
-        ]),
       }),
       z.strictObject({ ...derivedShape, description }),
     ])
@@ -376,6 +411,47 @@ export function reportSettingsFit(
     ) &&
     order.every(({ by }) => isField(by) || isMeasure(by))
   )
+}
+
+// Мова не впливає на те, чи прийме умову обчислювач, — лише на його відповідь.
+const JUDGE = filterCollator("en")
+
+/**
+ * The look without what the report no longer has. A look kept on a device
+ * outlives the declaration: a rule for a field of another type now would throw
+ * while the sheet is drawn. `columns` — of `reportFieldColumns`.
+ */
+export function fittingReportLook(
+  report: Pick<CatalogEntryReport, "measures">,
+  columns: ReadonlyMap<string, CatalogEntryAttribute>,
+  { screen, view, format }: ReportLook
+): ReportLook {
+  const typeOf = (id: string) =>
+    report.measures.some((one) => one.id === id)
+      ? reportCellAttribute(id)
+      : columns.get(id)
+  const holds = ({ when }: NonNullable<ReportLook["format"]>[number]) => {
+    const attribute = typeOf(when.attribute)
+    if (attribute === undefined) return false
+    try {
+      compileFilter(
+        when,
+        new Map([[when.attribute, { type: attribute.type, attribute }]]),
+        JUDGE
+      )
+      return true
+    } catch (error) {
+      if (error instanceof CommandFailure) return false
+      throw error
+    }
+  }
+  return {
+    ...(screen === undefined
+      ? {}
+      : { screen: screen.filter((id) => columns.has(id)) }),
+    ...(view === undefined ? {} : { view }),
+    ...(format === undefined ? {} : { format: format.filter(holds) }),
+  }
 }
 
 export type RuntimeReport = z.infer<typeof runtimeReportSchema>
