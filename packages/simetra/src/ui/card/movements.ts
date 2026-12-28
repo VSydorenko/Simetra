@@ -17,6 +17,7 @@ import {
   TABLE_HEAD_HEIGHT,
 } from "../list/geometry"
 import { useTextOptions, useTexts } from "../messages"
+import { Button } from "../primitives/button"
 import {
   movementColumn,
   movementRows,
@@ -29,9 +30,6 @@ import {
 import { ResultTable } from "../result/result-table"
 import type { ResultColumn } from "../result/types"
 import { postingColumns } from "./posting"
-
-/** Рядків на сторінку; рухів документа — стільки, скільки в нього рядків. */
-const PAGE = 50
 
 /** The movements of one document in one register. */
 function RegisterMovements(props: {
@@ -58,7 +56,6 @@ function RegisterMovements(props: {
       },
     },
     include,
-    limit: PAGE,
   })
   // Утриманий вигляд віддав би рухи попереднього проведення. Перше читання вже
   // в дорозі — друге поруч із ним зайве.
@@ -76,12 +73,6 @@ function RegisterMovements(props: {
     opened.current = true
     // `refresh` новий на кожен знімок: залежність від нього читала б без кінця.
   }, [version])
-  // Рухів поменшало, і сторінка спорожніла: «рухів немає» було б неправдою.
-  const beyond =
-    view.status === "ready" && view.rows.length === 0 && view.hasPrevious
-  useEffect(() => {
-    if (beyond) view.previousPage()
-  }, [beyond])
   const path = `catalog.${register.kind}.${register.name}`
   const name = title(path, register.title, register.name)
   const state = resultState(view, message)
@@ -111,18 +102,14 @@ function RegisterMovements(props: {
       state,
       emptyText: message("movements.empty"),
       height: TABLE_HEAD_HEIGHT + lines * ROW_HEIGHT,
-      ...(view.hasNext || view.hasPrevious
-        ? {
-            paging: {
-              hasNext: view.hasNext,
-              hasPrevious: view.hasPrevious,
-              atLimit: view.atOffsetLimit,
-              onNext: view.nextPage,
-              onPrevious: view.previousPage,
-            },
-          }
-        : {}),
-    })
+    }),
+    !view.hasMore
+      ? null
+      : createElement(
+          Button,
+          { onClick: view.loadMore },
+          message("result.more")
+        )
   )
 }
 

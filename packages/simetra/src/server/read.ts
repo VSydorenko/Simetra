@@ -1120,7 +1120,7 @@ function sourceArguments(
   return args
 }
 
-/** Колонки результату функції; мітка пари — з колляцією своєї колонки. */
+/** Фізичні колонки джерела; мітка пари — з колляцією своєї колонки. */
 const resultColumns = (
   columns: readonly RuntimeAttribute[]
 ): VirtualTableSourceColumn[] =>
@@ -1232,10 +1232,19 @@ function buildRegisterPlan(
   }
   const order = sourceOrder(key, filterColumns, query.orderBy, bind)
   if ("error" in order) return order
-  let text = `SELECT ${sourceRowProjection(columns)} AS row FROM ${from}${where}${order.sql} LIMIT ${bind(String(query.limit))}`
+  // JSON рядка — над готовою сторінкою: поруч із сортуванням база рахувала б
+  // його для кожного рядка джерела. Колонки — поіменно: `t.*` вимагав би права
+  // й на ті, що поза каталогом. Перелік проєкції вже несе й колонки порядку: ключ
+  // джерела й члени `orderBy` — лише з його колонок (`registerIssues`,
+  // `orderTerm`).
+  const list = resultColumns(columns).map(({ name }) => `t.${ident(name)}`)
+  let page = `SELECT ${list.join(", ")} FROM ${from}${where}${order.sql} LIMIT ${bind(String(query.limit))}`
   if (query.offset !== undefined) {
-    text += ` OFFSET ${bind(String(query.offset))}`
+    page += ` OFFSET ${bind(String(query.offset))}`
   }
+  // Порядок підзапиту Postgres назовні не обіцяє, тож він стоїть і тут — тим
+  // самим рядком: другий виклик `sourceOrder` зв'язав би параметри вдруге.
+  const text = `SELECT ${sourceRowProjection(columns)} AS row FROM (${page}) t${order.sql}`
   return { statement: { text, params }, result: "rows", columns }
 }
 

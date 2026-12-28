@@ -254,6 +254,7 @@ export const en = {
   "result.collapse": "Collapse",
   "result.back": "Back",
   "result.next": "Next",
+  "result.more": "Show more",
   "result.atLimit":
     "There are more rows, but the pages end here. Narrow the filter to see the rest.",
   "report.period": "Period",
@@ -656,6 +657,7 @@ export const uk: Record<MessageKey, string> = {
   "result.collapse": "Згорнути",
   "result.back": "Назад",
   "result.next": "Далі",
+  "result.more": "Показати ще",
   "result.atLimit":
     "Рядки ще є, але сторінки тут закінчуються. Звузьте відбір, щоб побачити решту.",
   "report.period": "Період",

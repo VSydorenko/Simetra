@@ -1773,7 +1773,7 @@ describe("the stale mark of a register (client-command-batch §5.5)", () => {
     const h = overRegisters()
     const [one, other] = [STOCK, HOURS].map((object) => {
       const handle = h.core.result({
-        ...{ kind: "result", object, limit: 5 },
+        ...{ kind: "result", object },
         source: { virtualTable: "balance" },
       })
       handle.subscribe(() => {})
