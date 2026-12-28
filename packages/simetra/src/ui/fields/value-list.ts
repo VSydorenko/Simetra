@@ -1,7 +1,7 @@
 import { createElement, Fragment, type ReactElement } from "react"
 import type { CatalogEntryAttribute } from "simetra/model"
 import { useTexts } from "../messages"
-import { RefView } from "./field"
+import { RecordWords } from "./record-words"
 import type { RowScope } from "./ref-search"
 
 /** Скільки назв показує перелік; решту каже число. */
@@ -26,7 +26,7 @@ export function ValueList(props: {
           Fragment,
           { key: i },
           i === 0 ? null : ", ",
-          createElement(RefView, { attribute, value, rowScope })
+          createElement(RecordWords, { attribute, value, rowScope })
         )
       ),
     rest > 0 ? `, ${message("filter.more")} ${rest}` : null

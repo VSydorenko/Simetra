@@ -1,0 +1,244 @@
+import type { ReportChoice } from "simetra/data/react"
+import {
+  isDateTime,
+  momentToZonedTime,
+  type CatalogEntryReport,
+  type Filter,
+  type FilterCondition,
+  type ReportSettings,
+} from "simetra/model"
+import type { FieldColumn } from "../fields"
+import {
+  conditionKind,
+  readListAddress,
+  type ConditionKind,
+  type ListCondition,
+} from "../list/list-address"
+
+/*
+ * Відбори на екрані звіту: умова форми ↔ відбір налаштувань і що з них змінює
+ * людина. Чисті функції без React. Умову в дерево перекладає й судить той самий
+ * код, що й в адресі списку; тут лише зворотний бік.
+ */
+
+export type ReportFilter = NonNullable<ReportSettings["filters"]>[number]
+type Variant = CatalogEntryReport["variants"][number]
+
+/** A field that stands among the quick settings. */
+export interface ScreenField {
+  /** The field as a column of the form; its name is the `id` of the field. */
+  readonly column: FieldColumn
+  /** The kinds of condition the form can enter for it, never empty. */
+  readonly kinds: readonly ConditionKind[]
+}
+
+/** The filter of one screen field: in force, switched off or not chosen yet. */
+export interface ScreenRow extends ScreenField {
+  readonly isOn: boolean
+  readonly chosen?: {
+    readonly filter: ReportFilter
+    readonly condition: ListCondition
+  }
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** The filter of a condition; `undefined` — the field does not take it. */
+export function filterOf(
+  { column }: Pick<ScreenField, "column">,
+  condition: ListCondition,
+  timezone: string
+): ReportFilter | undefined {
+  const { conditions, dropped } = readListAddress(
+    [column],
+    { filter: { [column.name]: condition } },
+    { timezone }
+  )
+  const [first, ...rest] = conditions
+  if (first === undefined || dropped.length > 0) return undefined
+  return { where: rest.length === 0 ? first : { and: [first, ...rest] } }
+}
+
+const leavesOf = (node: Filter): readonly FilterCondition[] | undefined => {
+  if ("attribute" in node) return [node]
+  if (!("and" in node)) return undefined
+  return node.and.every((one) => "attribute" in one) ? node.and : undefined
+}
+
+/** День, якому належить момент; `before` — мить перед ним. */
+function dayOf(
+  value: unknown,
+  timezone: string,
+  before: 0 | 1
+): string | undefined {
+  if (typeof value !== "string" || !isDateTime(value)) return undefined
+  const moment = new Date(Date.parse(value) - before).toISOString()
+  return momentToZonedTime(moment, timezone).local.slice(0, 10)
+}
+
+/** Умови, якими листи могли б бути; яка з них справжня, каже переклад назад. */
+function candidates(
+  leaves: readonly FilterCondition[],
+  timezone: string
+): ListCondition[] {
+  const [first] = leaves
+  const { op, value } = first!
+  if (leaves.length === 1) {
+    if (op === "isNull") return [{ empty: true }]
+    if (op === "eq") return [{ eq: value }]
+    if (op === "in") return [{ in: value as readonly unknown[] }]
+    if (op === "contains") return [{ contains: value as string }]
+    if (op === "startsWith") return [{ starts: value as string }]
+  }
+  const bound = (...ops: string[]) => leaves.find((one) => ops.includes(one.op))
+  const from = bound("gte")
+  const to = bound("lte", "lt")
+  const range = (start: unknown, end: unknown): ListCondition => ({
+    ...(from === undefined ? {} : { from: start }),
+    ...(to === undefined ? {} : { to: end }),
+  })
+  return [
+    range(from?.value, to?.value),
+    // Межі дати з часом — дні: до першої миті наступного дня.
+    range(dayOf(from?.value, timezone, 0), dayOf(to?.value, timezone, 1)),
+  ]
+}
+
+/**
+ * The condition a filter says; `undefined` — the form cannot say it, or the
+ * filter names another field.
+ */
+export function conditionOf(
+  { column, kinds }: ScreenField,
+  { where }: ReportFilter,
+  timezone: string
+): ListCondition | undefined {
+  const leaves = leavesOf(where as Filter)?.map((leaf) =>
+    // Для посилання форма знає лише перелік; рівність — перелік з одного.
+    leaf.op === "eq" && !kinds.includes("eq")
+      ? { ...leaf, op: "in" as const, value: [leaf.value] }
+      : leaf
+  )
+  if (leaves === undefined || leaves.length === 0) return undefined
+  if (leaves.some(({ attribute }) => attribute !== column.name))
+    return undefined
+  return candidates(leaves, timezone).find((condition) => {
+    if (!kinds.includes(conditionKind(condition))) return false
+    const back = filterOf({ column }, condition, timezone)
+    return (
+      back !== undefined && same(leavesOf(back.where as Filter), [...leaves])
+    )
+  })
+}
+
+/** Перелік без одного рівного `filter`. */
+function without(
+  filters: readonly ReportFilter[],
+  filter: ReportFilter | undefined
+): readonly ReportFilter[] {
+  const at = filters.findIndex((one) => same(one, filter))
+  return at < 0 ? filters : filters.filter((_, i) => i !== at)
+}
+
+/** Чи рядок екрана цього поля показує відбір варіанта, і який. */
+const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
+  variant.filters?.find(
+    (one) => conditionOf(field, one, timezone) !== undefined
+  )
+
+/**
+ * The rows of the screen fields. A filter of the variant that no row starts
+ * with stays in force and belongs to no row.
+ */
+export function screenRows(
+  fields: readonly ScreenField[],
+  variant: Variant,
+  { settings, off = [] }: ReportChoice,
+  timezone: string
+): ScreenRow[] {
+  const starts = fields.map((field) => startOf(field, variant, timezone))
+  const fixed = (variant.filters ?? []).filter((one) => !starts.includes(one))
+  const own = fixed.reduce(without, settings.filters ?? [])
+  return fields.map((field) => {
+    const find = (filters: readonly ReportFilter[]) => {
+      for (const filter of filters) {
+        const condition = conditionOf(field, filter, timezone)
+        if (condition !== undefined) return { filter, condition }
+      }
+      return undefined
+    }
+    const on = find(own)
+    const chosen = on ?? find(off)
+    return {
+      ...field,
+      isOn: on !== undefined,
+      ...(chosen === undefined ? {} : { chosen }),
+    }
+  })
+}
+
+/**
+ * The choice with another state of one row: `filter` in force or, without
+ * `isOn`, switched off. The other filters stay as they are.
+ */
+export function withRow(
+  rows: readonly ScreenRow[],
+  variant: Variant,
+  { settings, off = [] }: ReportChoice,
+  timezone: string,
+  field: string,
+  { filter, isOn }: { readonly filter: ReportFilter; readonly isOn: boolean }
+): ReportChoice {
+  const row = rows.find(({ column }) => column.name === field)!
+  const { filters: current = [], order, ...body } = settings
+  const kept = row.isOn ? without(current, row.chosen!.filter) : current
+  // Місце відбору — від його змісту: вимкнений і ввімкнений знову дає ті самі
+  // налаштування, а не «змінені».
+  const place = (one: ReportFilter) => {
+    const declared = variant.filters?.findIndex((own) => same(own, one)) ?? -1
+    if (declared >= 0) return declared
+    const at = rows.findIndex(
+      (of) => conditionOf(of, one, timezone) !== undefined
+    )
+    return (variant.filters?.length ?? 0) + (at < 0 ? rows.length : at)
+  }
+  const filters = (isOn ? [...kept, filter] : [...kept]).sort(
+    (a, b) => place(a) - place(b)
+  )
+  return {
+    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
+    settings: {
+      ...body,
+      ...(filters.length === 0 ? {} : { filters }),
+      ...(order === undefined ? {} : { order }),
+    },
+    off: [
+      ...off.filter((one) => conditionOf(row, one, timezone) === undefined),
+      ...(isOn ? [] : [filter]),
+    ],
+  }
+}
+
+/** The filter to store for a condition entered in the form of `field`. */
+export function enteredFilter(
+  field: ScreenField,
+  variant: Variant,
+  condition: ListCondition,
+  timezone: string
+): ReportFilter | undefined {
+  // Те саме, що в варіанта, — його ж відбір: інший запис був би «Змінений».
+  const start = startOf(field, variant, timezone)
+  return start !== undefined &&
+    same(conditionOf(field, start, timezone), condition)
+    ? start
+    : filterOf(field, condition, timezone)
+}
+
+/** Whether the filters in force are not those of the variant. */
+export function isChanged(variant: Variant, settings: ReportSettings): boolean {
+  const own = settings.filters ?? []
+  const declared = variant.filters ?? []
+  return (
+    own.length !== declared.length || declared.reduce(without, own).length > 0
+  )
+}

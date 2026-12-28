@@ -94,24 +94,31 @@ export function declaredOrder(
   return order.length === 0 ? undefined : order
 }
 
+/** The columns a person chooses from. */
+export interface OfferedColumns {
+  /** Every column that may be shown. */
+  readonly available: readonly FieldColumn[]
+  /** The columns shown until the person chooses. */
+  readonly usual: readonly FieldColumn[]
+}
+
 /**
  * The columns a person chose, in their order, and the ids this build does not
  * offer: a gone attribute is not shown and not forgotten. None of them known —
  * the usual columns.
  */
 export function chosenColumns(
-  entry: CatalogEntry,
-  presentation: CatalogInterfaceObject | undefined,
+  { available, usual }: OfferedColumns,
   ids: readonly string[]
 ): {
   readonly shown: readonly FieldColumn[]
   readonly unknown: readonly string[]
 } {
   // Колонку, якої застосунок більше не пропонує, людина б і не вимкнула.
-  const shown = byIds(availableColumns(entry, presentation), ids)
+  const shown = byIds(available, ids)
   const known = new Set(shown.map(({ attribute }) => attribute.id))
   return {
-    shown: shown.length > 0 ? shown : usualColumns(entry, presentation),
+    shown: shown.length > 0 ? shown : usual,
     unknown: ids.filter((id) => !known.has(id)),
   }
 }
