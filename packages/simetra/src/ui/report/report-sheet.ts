@@ -323,12 +323,42 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     if (cell === undefined) returning.current = menuPlace
     return cell ?? area
   }
+  const cellOf = (event: { target: EventTarget }) =>
+    (event.target as HTMLElement).closest<HTMLElement>("[data-place]")
   const pressedAt = (event: { target: EventTarget }) => {
-    const key = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-place]"
-    )?.dataset.place
+    const key = cellOf(event)?.dataset.place
     return key === undefined ? undefined : placeOf(key)
   }
+  /**
+   * Чи відкриє натиск меню. Те саме питає наведення: підкреслення не обіцяє дії,
+   * якої немає. Де значення немає, натискати нічого; меню рядка там дають права
+   * кнопка й `Enter`.
+   */
+  const isPressable = (place: Place): boolean => {
+    const press = pressOf(place)
+    return (
+      press !== undefined &&
+      press.cell?.type !== "missing" &&
+      itemsOf(place).length > 0
+    )
+  }
+  // Позначку ставимо на саму клітинку, а не через стан: наведення не малює рядків,
+  // а меню питають лише про клітинку під вказівником.
+  const hovered = useRef<HTMLElement | null>(null)
+  const unmark = () => {
+    hovered.current?.removeAttribute("data-pressable")
+    hovered.current = null
+  }
+  const onMouseOver = (event: MouseEvent) => {
+    const cell = cellOf(event)
+    if (cell === hovered.current) return
+    unmark()
+    hovered.current = cell
+    if (cell !== null && isPressable(placeOf(cell.dataset.place!)))
+      cell.setAttribute("data-pressable", "")
+  }
+  // Новий результат — інші клітинки під тим самим вказівником.
+  useLayoutEffect(unmark, [parts])
   const onClick = (event: MouseEvent) => {
     const place = pressedAt(event)
     // Кнопка в клітинці — назва, що відкриває картку, чи згортання.
@@ -337,6 +367,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       (event.target as HTMLElement).closest("button") !== null
     )
       return
+    if (!isPressable(place)) return
     if (event.detail > 1) {
       if (event.detail > 2) return
       // Перший натиск меню вже відкрив, другий вибирає в ньому перше.
@@ -465,6 +496,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         "data-scroll": "sheet",
         tabIndex: 0,
         ...{ onKeyDown, onFocus, onClick, onContextMenu, onCopy },
+        ...{ onMouseOver, onMouseLeave: unmark },
       },
       state !== "previous"
         ? null

@@ -610,4 +610,48 @@ describe("the menu of a cell", () => {
     act(() => void fireEvent.click(place(o, 1, 1), { detail: 1 }))
     expect(menu()).toBeNull()
   })
+
+  // Мутації: наведення не питає меню; позначка лишається на попередній клітинці.
+  it("the pointer marks exactly the cells a press opens a menu for, one at a time", async () => {
+    const [row, ...rest] = made("0", part([[CLIENT]], [], [QUANTITY, SUM])).rows
+    const none = { type: "missing" as const, reason: "none" as const }
+    const sheet = {
+      ...made("0", part([[CLIENT]], [], [QUANTITY, SUM])),
+      rows: [{ ...row!, cells: [row!.cells[0]!, none] }, ...rest],
+    }
+    const marked = (o: ReturnType<typeof mount>) =>
+      [...o.c.querySelectorAll<HTMLElement>("[data-pressable]")].map(
+        (one) => one.dataset.place
+      )
+    const asked = vi.fn(menuOf)
+    const o = mount({ menuOf: asked, parts: [sheet] })
+    const total = o.c.querySelectorAll("[data-row-key]").length - 1
+    for (const [at, column] of [
+      [0, 1],
+      [0, 2],
+      [total, 1],
+    ] as const) {
+      const cell = place(o, at, column)
+      fireEvent.mouseOver(cell.firstElementChild!)
+      const isMarked = marked(o).length > 0
+      expect(marked(o)).toEqual(isMarked ? [cell.dataset.place] : [])
+      act(() => void fireEvent.click(cell, { detail: 1 }))
+      await later()
+      expect(menu() !== null, `${at} ${column}`).toBe(isMarked)
+      if (menu() !== null) fireEvent.keyDown(menu()!, { key: "Escape" })
+      await later()
+      expect(isMarked).toBe(column !== 2)
+    }
+    // Рух у межах клітинки меню наново не питає.
+    asked.mockClear()
+    fireEvent.mouseOver(place(o, total, 1))
+    fireEvent.mouseOver(place(o, total, 1).firstElementChild!)
+    expect(asked).not.toHaveBeenCalled()
+    fireEvent.mouseLeave(o.c.querySelector("[data-scroll=sheet]")!)
+    expect(marked(o)).toEqual([])
+    cleanup()
+    const bare = mount({ parts: [sheet] })
+    fireEvent.mouseOver(place(bare, 0, 1))
+    expect(marked(bare)).toEqual([])
+  })
 })

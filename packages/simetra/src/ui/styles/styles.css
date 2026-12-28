@@ -2379,11 +2379,14 @@
     font-weight: var(--font-weight-normal);
   }
 
-  .simetra-sheet__text:is(button) {
+  /* Число з меню поводиться, як назва з карткою: позначку ставить аркуш */
+  .simetra-sheet__text:is(button),
+  .simetra-sheet__part [data-pressable] {
     cursor: pointer;
   }
 
-  .simetra-sheet__text:is(button):hover {
+  .simetra-sheet__text:is(button):hover,
+  .simetra-sheet__part [data-pressable] > .simetra-sheet__text:not(button) {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
