@@ -330,6 +330,8 @@ for (const width of WIDTHS) {
         await expect(priceOf(page)).toHaveValue(/^-5(\.00)?$/)
         await expect(priceOf(page)).toHaveAttribute("aria-invalid", "true")
         expect(await stored(app, product)).toEqual([])
+        // Саме причина, а не загальне «порушено правило даних»
+        await expect(reason).toContainText("Must be zero or greater.")
       })
     })
   })
