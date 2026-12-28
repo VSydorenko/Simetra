@@ -1122,14 +1122,13 @@ describe("createDataHandler: steps 4–6", () => {
   it("does not reconcile ctx.run phases: a hook writes an object outside kernels", async () => {
     const modules = {
       "Catalog.Client": {
-        async beforeWrite({ ctx, draft }) {
+        async onWrite({ ctx }) {
           await ctx.run({
             action: "create",
             object: REGION,
             id: OTHER,
             values: { code: "R" },
           })
-          return draft
         },
       } satisfies ObjectModule<object>,
     }
@@ -1149,8 +1148,8 @@ describe("createDataHandler: steps 4–6", () => {
       )
     ) as { changes: { object: string }[] }
     expect(value.changes.map((c) => c.object)).toStrictEqual([
-      region.id,
       client.id,
+      region.id,
     ])
   })
 

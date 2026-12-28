@@ -87,6 +87,67 @@ function keysOf(
   return keys
 }
 
+const lowerId = (value: unknown): unknown =>
+  typeof value === "string" ? value.toLowerCase() : value
+
+/**
+ * Значення реквізиту з id малими літерами, як їх друкує база: `Map` за id у коді
+ * застосунку інакше мовчки не знайшла б рядка. Судить тип реквізиту, а не
+ * вигляд тексту: текст, схожий на UUID, лишається, як є.
+ */
+export function foldId(attribute: RuntimeAttribute, value: unknown): unknown {
+  const { type, pair, enumValues } = attribute
+  const fold =
+    pair !== undefined
+      ? (one: unknown) =>
+          isPlainObject(one) ? { ...one, id: lowerId(one.id) } : one
+      : type === "UUID" || (type === "Ref" && enumValues === undefined)
+        ? lowerId
+        : undefined
+  if (fold === undefined) return value
+  return Array.isArray(value) ? value.map(fold) : fold(value)
+}
+
+const foldRow = (
+  attributes: readonly RuntimeAttribute[],
+  row: Record<string, unknown>
+): Record<string, unknown> => {
+  const out = { ...row }
+  for (const attribute of attributes)
+    if (Object.hasOwn(out, attribute.name))
+      out[attribute.name] = foldId(attribute, out[attribute.name])
+  return out
+}
+
+/** Id у значеннях і рядках входу {@link foldId}; вхід уже перевірено. */
+export function foldIds<T extends Draft<object>>(
+  object: RuntimeObject,
+  draft: T
+): T {
+  const { values, tabularSections } = draft
+  return {
+    ...draft,
+    ...(values === undefined
+      ? {}
+      : { values: foldRow(object.attributes, values) }),
+    ...(tabularSections === undefined
+      ? {}
+      : {
+          tabularSections: Object.fromEntries(
+            object.tabularSections
+              .filter(({ name }) => Object.hasOwn(tabularSections, name))
+              .map((section) => [
+                section.name,
+                tabularSections[section.name]!.map((line) => ({
+                  ...foldRow(section.attributes, line),
+                  [section.keyName]: lowerId(line[section.keyName]),
+                })),
+              ])
+          ),
+        }),
+  }
+}
+
 /** Вхід запису для ядра; `documentDay` — лише коли дату дано днем. */
 export interface EncodedItem {
   item: Record<string, unknown>

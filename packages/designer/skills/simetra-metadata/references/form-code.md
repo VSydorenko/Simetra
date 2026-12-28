@@ -145,57 +145,40 @@ export function lineAmount(quantity: unknown, price: unknown): string | null {
   return multiplyDecimals(quantity, price, 2) ?? null
 }
 
-export function documentAmount(amounts: readonly unknown[]): string | null {
-  const sum = sumDecimals(amounts.filter(isNumber))
-  return sum === undefined ? null : lineAmount(sum, 1)
-}
+export const documentAmount = (
+  amounts: readonly (string | null | undefined)[]
+): string | null => sumDecimals(amounts, 2) ?? null
 ```
 
 Never multiply or add money with `Number`. `multiplyDecimals(a, b, scale)`
-rounds half away from zero, as Postgres `numeric` does, and `sumDecimals(values)`
-is exact. Both take and return decimal text and give `undefined` for a value
-that is not a number.
+rounds half away from zero, as Postgres `numeric` does. `sumDecimals(values, scale)`
+adds exactly and rounds the sum once; without `scale` it does not round. Both take
+and return decimal text and give `undefined` for a value that is not a number. A sum
+skips `null`, an empty amount, but not `undefined`: a line the person has not finished
+would otherwise leave a total that looks right.
 
-The server counts again and ignores the amounts it was sent. A line of an
-`update` may leave a key out; the stored value of that attribute then stays, so
-count with the stored one:
+The server counts again and ignores the amounts it was sent. An operation may name one
+cell of a line, so `beforeWrite` counts from `candidate`, which has every line with all its
+cells:
 
 ```ts
 // metadata/documents/GoodsIssue/GoodsIssue.module.ts
-import { defineObjectModule, type HookContext } from "simetra/model"
+import { defineObjectModule } from "simetra/model"
 import type { Documents } from "../../../generated/entities"
 import { documentAmount, lineAmount } from "./goods-issue-amounts.ts"
 
-type Line = Record<string, unknown>
-
-// The server compares line ids without regard to letter case.
-const keyOf = (line: Line) => String(line.ref).toLowerCase()
-
-async function storedLines(ctx: HookContext) {
-  if (ctx.isNew) return new Map<string, Line>()
-  const { rows } = await ctx.read({
-    object: ctx.object,
-    id: ctx.id,
-    tabularSections: ["lines"],
-  })
-  const sections = rows[0]?.tabularSections as { lines: Line[] } | undefined
-  return new Map(sections?.lines.map((line) => [keyOf(line), line]))
-}
-
 export default defineObjectModule<Documents.GoodsIssue>({
-  async beforeWrite({ ctx, draft }) {
-    const sent = draft.tabularSections?.lines
-    if (sent === undefined) {
+  async beforeWrite({ draft, candidate }) {
+    if (draft.tabularSections?.lines === undefined) {
       // No lines in the operation: the stored amount stays.
       if (draft.values === undefined) return draft
       const { amount: _sent, ...values } = draft.values
       return { ...draft, values }
     }
-    const stored = await storedLines(ctx)
-    const lines = sent.map((line) => {
-      const { quantity, price } = { ...stored.get(keyOf(line)), ...line }
-      return { ...line, amount: lineAmount(quantity, price) }
-    })
+    const lines = (await candidate.rows("lines")).map((line) => ({
+      ...line,
+      amount: lineAmount(line.quantity, line.price),
+    }))
     return {
       ...draft,
       values: {
@@ -207,11 +190,6 @@ export default defineObjectModule<Documents.GoodsIssue>({
   },
 })
 ```
-
-An object whose module has `beforeWrite` is checked by the row version, also
-when an `update` carries `expectedValues` (a data writer edit with
-`baseValues`, an agent's command): two people who changed different fields get
-`conflict`, not a merge. Read the row again and repeat the edit.
 
 ## The form code
 

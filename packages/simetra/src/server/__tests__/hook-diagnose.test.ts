@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  type BeforeWriteContext,
   type HookContext,
   type ObjectModule,
 } from "simetra/model"
@@ -151,7 +152,7 @@ describe("ctx.diagnose", () => {
   })
 
   it("refuses outside its hook", async () => {
-    let kept: HookContext | undefined
+    let kept: BeforeWriteContext | undefined
     const { events } = await run({
       "Catalog.Client": {
         beforeWrite({ ctx, draft }) {
@@ -171,9 +172,8 @@ describe("ctx in an afterCommit action", () => {
   it("a misused ctx writes into the afterCommit packet of its own call", async () => {
     const { events, batches } = await run({
       "Catalog.Client": {
-        beforeWrite({ ctx, draft }) {
+        onWrite({ ctx }) {
           ctx.afterCommit(() => ctx.reject("late"))
-          return draft
         },
       },
     })
@@ -203,10 +203,9 @@ describe("ctx in an afterCommit action", () => {
     const { runtime } = await setup(core, {
       objectModules: {
         "Catalog.Client": {
-          beforeWrite({ ctx, draft }) {
+          onWrite({ ctx }) {
             if (saved === undefined) saved = ctx
             else ctx.afterCommit(() => saved!.reject("foreign"))
-            return draft
           },
         },
       },

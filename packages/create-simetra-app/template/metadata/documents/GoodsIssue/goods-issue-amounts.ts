@@ -15,10 +15,7 @@ export function lineAmount(quantity: unknown, price: unknown): string | null {
   return multiplyDecimals(quantity, price, SCALE) ?? null
 }
 
-/** Сума документа: порожні суми рядків пропущено; `null` — є не число. */
-export function documentAmount(amounts: readonly unknown[]): string | null {
-  const filled = amounts.filter((amount) => amount != null)
-  if (!filled.every(isNumber)) return null
-  // Множення на 1 дає сталі знаки після коми, як у значення з бази
-  return lineAmount(sumDecimals(filled), 1)
-}
+/** Сума документа: порожню суму рядка пропущено; `null` — якась невідома. */
+export const documentAmount = (
+  amounts: readonly (string | null | undefined)[]
+): string | null => sumDecimals(amounts, SCALE) ?? null

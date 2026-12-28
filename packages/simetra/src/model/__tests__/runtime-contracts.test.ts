@@ -14,6 +14,7 @@ import {
   runtimeCatalogSchema,
   serviceClaimsRefusal,
   sessionClaimsSchema,
+  type Candidate,
   type CommandError,
   type FillResult,
   type ObjectModule,
@@ -739,6 +740,28 @@ describe("object module", () => {
       { values: { title: "x" } },
     ]
     expect(wrong).toHaveLength(3)
+  })
+
+  it("a candidate gives its lines on demand, by the sections of the entity", () => {
+    type Rows = Awaited<ReturnType<Candidate<Order>["rows"]>>
+    expectTypeOf<
+      Parameters<Candidate<Order>["rows"]>[0]
+    >().toEqualTypeOf<"lines">()
+    expectTypeOf<Rows[number]["qty"]>().toEqualTypeOf<
+      number | null | undefined
+    >()
+    // Рядків без запиту немає: у шапці їх не видно.
+    expectTypeOf<Candidate<Order>["values"]>().not.toHaveProperty(
+      "tabularSections"
+    )
+    // Рядки кандидата йдуть назад у відповідь, як є.
+    expectTypeOf<{ tabularSections: { lines: Rows } }>().toExtend<
+      FillResult<Order>
+    >()
+    // Сутність без згенерованого типу: назва будь-яка.
+    expectTypeOf<
+      Parameters<Candidate<object>["rows"]>[0]
+    >().toEqualTypeOf<string>()
   })
 })
 

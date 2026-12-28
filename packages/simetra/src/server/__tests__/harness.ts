@@ -155,6 +155,14 @@ export const call = (fn: string, args: string, params: (string | null)[]) => ({
 })
 export const SAVE = "$1::jsonb, $2::bigint, $3::jsonb"
 
+/** Допуск нового рядка: перша дія `create` об'єкта з `beforeWrite`. */
+export const admitCreate = (table: string, scope: string | null = COMPANY) => ({
+  text: `SELECT "public"."${table}_admit"($1::text, $2::uuid, $3::uuid)`,
+  params: ["create", null, scope],
+})
+/** Аргументи `<t>_lock` — першої дії зміни рядка об'єкта з `beforeWrite`. */
+export const LOCK = "$1::text, $2::uuid, $3::bigint, $4::jsonb, $5::text[]"
+
 /** Рядок ядра клієнта: `version` — числом, як `to_jsonb` дає `integer`. */
 export const coreRow = (id = ID, version = 1) =>
   JSON.stringify({ id, version, code: "A", company_id: COMPANY })

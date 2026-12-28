@@ -739,15 +739,23 @@ export function compareDecimals(
 /**
  * The exact sum of decimal numbers as decimal text without an exponent, with
  * as many fraction digits as the longest fraction among them; no values give
- * `"0"`. `undefined` — a value is not a finite number: unlike a comparison, a
- * sum never reads such a text as zero, or a wrong total would look right.
+ * `"0"`. With `scale` the exact sum is rounded once, by the rules of
+ * {@link multiplyDecimals}, and always has `scale` fraction digits: no values
+ * at scale 2 give `"0.00"`.
+ *
+ * `null` is an empty cell and adds nothing. `undefined` — a value is not a
+ * finite number or is not known yet (`undefined`, a line the person has not
+ * finished): unlike a comparison, a sum never reads such a value as zero, or a
+ * wrong total would look right.
  */
 export function sumDecimals(
-  values: readonly (number | string)[]
+  values: readonly (number | string | null | undefined)[],
+  scale?: number
 ): string | undefined {
   let sum: DecimalParts = { int: 0n, exp: 0 }
   for (const value of values) {
-    const next = readDecimal(value)
+    if (value === null) continue
+    const next = value === undefined ? undefined : readDecimal(value)
     if (next === undefined) return undefined
     const exp = Math.min(sum.exp, next.exp)
     sum = {
@@ -757,7 +765,8 @@ export function sumDecimals(
       exp,
     }
   }
-  return partsText(sum)
+  const text = partsText(sum)
+  return scale === undefined ? text : multiplyDecimals(text, 1, scale)
 }
 
 /**

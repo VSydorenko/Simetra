@@ -62,15 +62,19 @@ export const isActRefused = (
 /** The steps an operation turns on in the write phase of an object. */
 export interface PhaseSteps {
   /**
-   * Lock the row first and, when the document is posted, do this: `reopen` —
-   * clear the posted mark without an event, `unpost` — a full `unpost` phase
-   * with its event. Only an object whose catalog entry of the operation has a
-   * `lock` runs it, and a `markDeletion` only with `mark: true`.
+   * For a posted document, under the lock of its row: `reopen` — clear the
+   * posted mark without an event, `unpost` — a full `unpost` phase with its
+   * event. Only an object with `post` runs it, and a `markDeletion` only with
+   * `mark: true`.
    */
   readonly whenPosted?: "reopen" | "unpost"
   /** Refuse a tabular section array that leaves out an existing row. */
   readonly checkTabularRows?: true
-  /** The module's `beforeWrite`, before the kernel. */
+  /**
+   * The module's `beforeWrite`, before the kernel. With such a hook the phase
+   * starts with the lock of the row, or with the admission of a new one: the
+   * right is judged before application code.
+   */
   readonly beforeWrite?: true
   /** The event of the object module after the kernel. */
   readonly event?: "write" | "posting" | "undoPosting"

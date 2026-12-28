@@ -84,8 +84,8 @@ previous value.
 ## Write records from code: the operation `write`
 
 The records of an independent register have no `id` and no version. Code writes
-them as a set with `runtime.run`, or with `ctx.run` in a hook (it returns `null`
-for a `write`). `filter` names a part of the key by equality, `records` the rest
+them as a set with `runtime.run`, or with `ctx.run` in a hook other than
+`beforeWrite` (it returns `null` for a `write`). `filter` names a part of the key by equality, `records` the rest
 of the key and the fields, `mode` what happens to the records that exist:
 
 - `merge` changes or inserts the records you name and leaves the others alone;
@@ -175,8 +175,8 @@ not change it.
 
 - One function serves the `filling` hook and `beforeWrite`, so an agent or an
   import that names no price gets the same one as a person. It reads `sliceLast`
-  with `at: ctx.at(date)` and the products in `where` with `in`, at most 200 at
-  a time.
+  with `at: ctx.at(date)` and the products in `where` with `in`, all of them in
+  one read: a hook takes up to 5000 values; set `limit` to as many.
 - Name the product in `whenChanged`: `["lines.product"]`. A chosen product takes its
   price on the date of the document; another date then leaves the prices as they are.
   Whether a new date should price the lines again is a decision of the application.

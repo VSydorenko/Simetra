@@ -345,12 +345,14 @@ describe("data handler: the epoch of expectedVersion", () => {
   async function handlerWithHook() {
     const ran = { beforeWrite: 0, afterCommit: 0 }
     const module = defineObjectModule({
-      beforeWrite: ({ ctx, draft }) => {
+      beforeWrite: ({ draft }) => {
         ran.beforeWrite++
+        return draft
+      },
+      onWrite: ({ ctx }) => {
         ctx.afterCommit(() => {
           ran.afterCommit++
         })
-        return draft
       },
     })
     const runtime = await createCommandRuntime({
@@ -507,7 +509,8 @@ describe("data handler: the epoch of expectedVersion", () => {
         { versionEpoch: epoch }
       )
       expect(await stored(id)).toEqual({ reading: 77, version })
-      expect(ran).toEqual({ beforeWrite: 1, afterCommit: 0 })
+      // Чужу версію судить замок, ще до хука.
+      expect(ran).toEqual({ beforeWrite: 0, afterCommit: 0 })
       expect(refusalOf(refused)).toEqual({
         code: "command.conflict",
         reason: "version",

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "9b89332fe6f4bb8e50af1759f0fb2b1a119ab3b920851407b209337f3be2ec3e",
+  "snapshotHash": "f141bb826c0f3ba61fdf05570872d0754354bf4dc691a6f83113cc09104a3fce",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2721,6 +2721,10 @@
         "schema": "app",
         "name": "client_admit"
       },
+      "lock": {
+        "schema": "app",
+        "name": "client_lock"
+      },
       "constraints": [
         {
           "name": "client_pkey",
@@ -3048,6 +3052,10 @@
         "schema": "app",
         "name": "client_file_admit"
       },
+      "lock": {
+        "schema": "app",
+        "name": "client_file_lock"
+      },
       "constraints": [
         {
           "name": "client_file_pkey",
@@ -3311,6 +3319,10 @@
         "schema": "app",
         "name": "contract_admit"
       },
+      "lock": {
+        "schema": "app",
+        "name": "contract_lock"
+      },
       "constraints": [
         {
           "name": "contract_pkey",
@@ -3565,6 +3577,10 @@
       "admit": {
         "schema": "app",
         "name": "country_admit"
+      },
+      "lock": {
+        "schema": "app",
+        "name": "country_lock"
       },
       "constraints": [
         {
@@ -3864,6 +3880,10 @@
       "admit": {
         "schema": "app",
         "name": "global_role_assignments_admit"
+      },
+      "lock": {
+        "schema": "app",
+        "name": "global_role_assignments_lock"
       },
       "constraints": [
         {
@@ -4283,6 +4303,10 @@
         "schema": "app",
         "name": "global_roles_admit"
       },
+      "lock": {
+        "schema": "app",
+        "name": "global_roles_lock"
+      },
       "constraints": [
         {
           "name": "global_roles_pkey",
@@ -4630,6 +4654,10 @@
         "schema": "app",
         "name": "personal_variants_admit"
       },
+      "lock": {
+        "schema": "app",
+        "name": "personal_variants_lock"
+      },
       "constraints": [
         {
           "name": "personal_variants_pkey",
@@ -4942,6 +4970,10 @@
         "schema": "app",
         "name": "product_admit"
       },
+      "lock": {
+        "schema": "app",
+        "name": "product_lock"
+      },
       "constraints": [
         {
           "name": "product_pkey",
@@ -5209,6 +5241,10 @@
       "admit": {
         "schema": "app",
         "name": "users_admit"
+      },
+      "lock": {
+        "schema": "app",
+        "name": "users_lock"
       },
       "constraints": [
         {
@@ -5717,7 +5753,7 @@
           "right": "unpost"
         }
       },
-      "kernelHash": "dd7d09082ee3cdf3ca17378621d69d1c1e5085ed03be64c1fa2dc265cb9b687a",
+      "kernelHash": "9ac43c4ceb74892ec37e9ae456cb4e5f88ac94773f901d47f8920eef05abbd38",
       "operations": {
         "create": {
           "function": {
@@ -5731,14 +5767,7 @@
             "schema": "app",
             "name": "goods_issue_save"
           },
-          "context": "update",
-          "lock": {
-            "function": {
-              "schema": "app",
-              "name": "goods_issue_lock"
-            },
-            "context": "update"
-          }
+          "context": "update"
         },
         "post": {
           "function": {
@@ -5808,19 +5837,16 @@
             "schema": "app",
             "name": "goods_issue_mark_deletion"
           },
-          "context": "markDeletion",
-          "lock": {
-            "function": {
-              "schema": "app",
-              "name": "goods_issue_mark_lock"
-            },
-            "context": "markDeletion"
-          }
+          "context": "markDeletion"
         }
       },
       "admit": {
         "schema": "app",
         "name": "goods_issue_admit"
+      },
+      "lock": {
+        "schema": "app",
+        "name": "goods_issue_lock"
       },
       "constraints": [
         {
@@ -6258,7 +6284,7 @@
           "right": "unpost"
         }
       },
-      "kernelHash": "c1666b78e605b58f0370f535cb6f6ef483c10e246639abdef3eb6a073547c96c",
+      "kernelHash": "c29875d410e6f9b219b86beedd11e7e0fea7871b9053b13a0aefce8df4e66bb5",
       "operations": {
         "create": {
           "function": {
@@ -6272,14 +6298,7 @@
             "schema": "app",
             "name": "goods_receipt_save"
           },
-          "context": "update",
-          "lock": {
-            "function": {
-              "schema": "app",
-              "name": "goods_receipt_lock"
-            },
-            "context": "update"
-          }
+          "context": "update"
         },
         "post": {
           "function": {
@@ -6326,19 +6345,16 @@
             "schema": "app",
             "name": "goods_receipt_mark_deletion"
           },
-          "context": "markDeletion",
-          "lock": {
-            "function": {
-              "schema": "app",
-              "name": "goods_receipt_mark_lock"
-            },
-            "context": "markDeletion"
-          }
+          "context": "markDeletion"
         }
       },
       "admit": {
         "schema": "app",
         "name": "goods_receipt_admit"
+      },
+      "lock": {
+        "schema": "app",
+        "name": "goods_receipt_lock"
       },
       "constraints": [
         {
@@ -6718,7 +6734,7 @@
           "right": "unpost"
         }
       },
-      "kernelHash": "88da12c82b3b86108e1ce1e56d3b16c3c6780185b6ff041a53b2bce98387b6ea",
+      "kernelHash": "7241cdfe22c290c41b65087fb5c56875ef10bb2dd7d2f90236b575e398b22821",
       "operations": {
         "create": {
           "function": {
@@ -6732,14 +6748,7 @@
             "schema": "app",
             "name": "payment_save"
           },
-          "context": "update",
-          "lock": {
-            "function": {
-              "schema": "app",
-              "name": "payment_lock"
-            },
-            "context": "update"
-          }
+          "context": "update"
         },
         "post": {
           "function": {
@@ -6786,19 +6795,16 @@
             "schema": "app",
             "name": "payment_mark_deletion"
           },
-          "context": "markDeletion",
-          "lock": {
-            "function": {
-              "schema": "app",
-              "name": "payment_mark_lock"
-            },
-            "context": "markDeletion"
-          }
+          "context": "markDeletion"
         }
       },
       "admit": {
         "schema": "app",
         "name": "payment_admit"
+      },
+      "lock": {
+        "schema": "app",
+        "name": "payment_lock"
       },
       "constraints": [
         {

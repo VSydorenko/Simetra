@@ -22,6 +22,7 @@ import {
   markRuntimeLayer,
   policyDomain,
   profileLayer,
+  type Layer,
 } from "../../../simetra/test/support"
 import { REQUEST_ROLE } from "./command-runtime.support"
 import {
@@ -57,10 +58,15 @@ export interface MarkEnv {
   own: SeededMember
 }
 
-export const heldMarkEnv = () =>
+export const heldMarkEnv = (...layers: Layer[]) =>
   heldResource<MarkEnv>(async (use) => {
     const { model, diagnostics } = await compile(
-      policyDomain(markPropagationLayer(), markRuntimeLayer(), profileLayer())
+      policyDomain(
+        markPropagationLayer(),
+        markRuntimeLayer(),
+        ...layers,
+        profileLayer()
+      )
     )
     expect(diagnostics).toEqual([])
     const runtimeCatalog = buildRuntimeCatalog(model!)

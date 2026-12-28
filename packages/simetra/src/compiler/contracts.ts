@@ -105,10 +105,7 @@ export interface PostingContract {
    */
   post: QualifiedName
   unpost: QualifiedName
-  lock: QualifiedName
   reopen: QualifiedName
-  /** Замок позначки видалення: проведеність судять під ним, а не до нього. */
-  markLock: QualifiedName
   /**
    * Привілейовані функції рухів: ядро `post` кличе `postMovements`, яка
    * бере попередні замки ключів, видаляє старі рухи й пише нові; `unpost` —
@@ -1143,9 +1140,7 @@ export function derived(table: PhysicalTable, label: string): QualifiedName {
 const POSTING_LABELS = {
   post: "post",
   unpost: "unpost",
-  lock: "lock",
   reopen: "reopen",
-  markLock: "mark_lock",
   postMovements: "post_movements",
   unpostMovements: "unpost_movements",
 } as const
@@ -1165,9 +1160,7 @@ export function postingFunctions(table: PhysicalTable): {
   return {
     post: derived(table, POSTING_LABELS.post),
     unpost: derived(table, POSTING_LABELS.unpost),
-    lock: derived(table, POSTING_LABELS.lock),
     reopen: derived(table, POSTING_LABELS.reopen),
-    markLock: derived(table, POSTING_LABELS.markLock),
     postMovements: derived(table, POSTING_LABELS.postMovements),
     unpostMovements: derived(table, POSTING_LABELS.unpostMovements),
   }
@@ -1247,9 +1240,7 @@ export function derivedFunctionLabels(
     labels.push(
       { label: POSTING_LABELS.post, description: "post" },
       { label: POSTING_LABELS.unpost, description: "unpost" },
-      { label: POSTING_LABELS.lock, description: "lock" },
       { label: POSTING_LABELS.reopen, description: "reopen" },
-      { label: POSTING_LABELS.markLock, description: "mark lock" },
       {
         label: POSTING_LABELS.postMovements,
         description: "post movements",
@@ -1295,7 +1286,8 @@ export function derivedFunctionLabels(
         label: CATALOG_COMMAND_LABELS.createRoot,
         description: "command create root",
       },
-      { label: CATALOG_COMMAND_LABELS.admit, description: "command admission" }
+      { label: CATALOG_COMMAND_LABELS.admit, description: "command admission" },
+      { label: CATALOG_COMMAND_LABELS.lock, description: "command lock" }
     )
     if (
       KIND_REGISTRY[object.kind].rightsSystem?.(object.data) ===
