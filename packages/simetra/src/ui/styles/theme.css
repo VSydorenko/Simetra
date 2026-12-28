@@ -225,7 +225,7 @@
     /* Чотири з половиною рядки переліку причин: половина каже, що він довший */
     --spacing-reasons: calc(4.5 * (1lh + var(--spacing)));
     --spacing-state: 160px;
-    --spacing-state-narrow: 168px;
+    --spacing-state-narrow: 208px;
 
     /*
      * Таблиця результату. Ширина колонок стала: шапка й рядки — різні

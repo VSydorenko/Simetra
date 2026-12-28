@@ -951,6 +951,71 @@ for (const width of [1280, 390])
     }
   })
 
+test("a refused save and post stands in the list beside the state of the document, uncut", async ({
+  app,
+  browser,
+}, testInfo) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const [client, issue] = [randomUUID(), randomUUID()]
+  await runtime.run(claims, [
+    {
+      action: "create",
+      object: { kind: "Catalog", name: "Client" },
+      id: client,
+      values: { description: "Buyer without a contract" },
+    },
+    {
+      action: "create",
+      object: { kind: "Document", name: "GoodsIssue" },
+      id: issue,
+      values: { date: "2026-12-25T09:00:00Z", client },
+    },
+  ])
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    for (const width of [1280, 390]) {
+      const page = await context.newPage()
+      await page.setViewportSize({ width, height: 844 })
+      await openCard(page, app, `goods-issues/${issue}`)
+      await page.getByRole("textbox", { name: "Comment" }).fill("later")
+      await press(page, "Save and post")
+      await expect(page.locator("[data-reasons]")).toHaveText(
+        "Not saved and not posted. Reasons: 1"
+      )
+      await placeLink(page).click()
+      await page.getByRole("button", { name: "Leave" }).click()
+
+      const row = page.locator(`[data-row-key="${issue}"]`)
+      const state = row.locator(".simetra-list__state-name")
+      await expect(state).toHaveText("Not saved and not posted")
+      // Стан документа каже своє: на телефоні — над цими словами
+      await expect(
+        row.getByText("Not posted", { exact: true }).filter({ visible: true })
+      ).toHaveCount(1)
+      await state.scrollIntoViewIfNeeded()
+      expect(
+        await state.evaluate((node) => {
+          const [text, slot] = [node, node.parentElement!].map((one) =>
+            one.getBoundingClientRect()
+          )
+          return [
+            node.scrollWidth - node.clientWidth,
+            Math.max(0, text!.bottom - slot!.bottom),
+          ]
+        })
+      ).toEqual([0, 0])
+      await page.screenshot({
+        path: testInfo.outputPath(`list-refused-${width}.png`),
+      })
+      await page.close()
+    }
+  } finally {
+    await context.close()
+    await app.query("DELETE FROM app.goods_issue WHERE id = $1", [issue])
+    await app.query("DELETE FROM app.client WHERE id = $1", [client])
+  }
+})
+
 // Ріст результату в браузері: 250 рухів — 200, прокрутка до краю — решта.
 test("the movements of a long document are read further by scrolling, 1280 and 390 px", async ({
   app,
