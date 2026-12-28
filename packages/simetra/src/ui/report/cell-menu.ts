@@ -184,6 +184,7 @@ export function useCellMenu(
     return applied === undefined || variant === undefined
       ? []
       : shownRows(
+          report,
           fieldOf,
           variant,
           { settings: applied.settings, look },

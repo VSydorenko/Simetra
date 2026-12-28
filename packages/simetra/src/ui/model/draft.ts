@@ -9,7 +9,11 @@ import {
 import type { CommandError } from "simetra/model"
 import { valueShow, type ShowFacts, type ShownRow } from "./basis"
 import type { Line } from "./lines"
-import { refusalPlaces, type RefusalTarget } from "./refusal-places"
+import {
+  refusalPlaces,
+  refusalReasons,
+  type RefusalTarget,
+} from "./refusal-places"
 
 /**
  * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
@@ -588,9 +592,15 @@ export function problemsOf(
     )
   const { refused } = draft
   const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
-  // Про кілька місць разом каже картка, а не котресь із них.
+  // Про кілька місць чи причин разом каже картка, а не котресь із них: друга
+  // причина може місця й не мати.
   const [place, second] = refusalPlaces(failure, entry)
-  if (failure === undefined || place === undefined || second !== undefined)
+  if (
+    failure === undefined ||
+    place === undefined ||
+    second !== undefined ||
+    refusalReasons(failure).length > 1
+  )
     return { ...none, error: failure }
   if (place.section !== undefined) {
     const { section } = place

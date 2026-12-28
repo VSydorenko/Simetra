@@ -960,6 +960,7 @@ const OBJECT_CHANGES: {
   documentBody: { documentBody: { attribute: "title" } },
   admit: { admit: { schema: "public", name: "other_admit" } },
   lock: { lock: { schema: "public", name: "other_lock" } },
+  lockActions: { lockActions: ["update", "post"] },
   // `update` лишається: без нього схема відхилила б `lock`, і зміну побачило б
   // уже правило `lock`.
   operations: {
@@ -1274,6 +1275,42 @@ describe("every equal rule judges its field", () => {
       )
     ).toEqual(incompatible("objects", OBJECT_ID))
   })
+
+  // Новий хост на старій базі почав би «Провести» із замка, якого вона не має.
+  // Каталог бази попередньої версії переліку не має взагалі.
+  it.each([
+    [["update"] as const, incompatible("objects", OBJECT_ID)],
+    [undefined, incompatible("format")],
+  ])(
+    "a database whose lock takes %j does not fit a host that locks a post",
+    (applied, verdict) => {
+      const locking = (
+        lockActions: readonly ("update" | "post")[] | undefined
+      ) =>
+        withObject((o) => ({
+          ...o,
+          lockActions: lockActions === undefined ? undefined : [...lockActions],
+        }))
+      const host = locking(["update", "post"])
+      expect(judgeCatalogCompatibility(host, locking(applied))).toEqual(verdict)
+      expect(
+        judgeCatalogCompatibility(host, locking(["update", "post"]))
+      ).toEqual({ status: "compatible" })
+    }
+  )
+
+  it.each(["filledByHandler", "filledByDefault"] as const)(
+    "%s of an attribute is not judged",
+    (fact) => {
+      const filled = withObject((o) => ({
+        ...o,
+        attributes: o.attributes.map((a) => ({ ...a, [fact]: true as const })),
+      }))
+      expect(judgeCatalogCompatibility(filled, base)).toEqual({
+        status: "compatible",
+      })
+    }
+  )
 
   it("the fixtures change optional attributes", () => {
     expect(optional("status")?.required).toBe(false)

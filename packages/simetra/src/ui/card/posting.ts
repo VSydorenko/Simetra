@@ -1,4 +1,4 @@
-import { createElement, type ReactElement } from "react"
+import { createElement, Fragment, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
 import type { CanAnswer } from "simetra/data/react"
 import {
@@ -12,6 +12,7 @@ import {
   applicationReason,
   consequenceText,
   refusalPlaces,
+  refusalReasons,
   resolveText,
   type FormState,
   type MessageKey,
@@ -21,6 +22,7 @@ import { useCatalogIndex } from "../catalog"
 import { RefView, type RowScope } from "../fields"
 import { useTextOptions, useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
+import { RefusalText } from "../refusal"
 import { markingPorts } from "./mark-deletion"
 
 const POSTED = postAction.transition!.column
@@ -313,3 +315,55 @@ export function useRefusalPlace(
   })
   return words.length === 0 ? undefined : words.join("; ")
 }
+
+/**
+ * The refusal as it is told where no field or section is named: «Fill in this
+ * field» would say nothing there, so the text of the code stands instead.
+ */
+export const toldWithoutPlace = <
+  E extends Parameters<typeof consequenceText>[0],
+>(
+  refusal: E
+): E =>
+  consequenceText(refusal).key !== "outcome.fillIn"
+    ? refusal
+    : refusal.code === "command.constraint"
+      ? { ...refusal, kind: undefined }
+      : { ...refusal, reason: undefined }
+
+function Reason(props: {
+  object: string
+  entry: CatalogEntry
+  refusal: NonNullable<FormState["error"]>
+}): ReactElement {
+  const { object, entry, refusal } = props
+  const place = useRefusalPlace(object, entry, refusal)
+  return createElement(
+    "span",
+    { "data-refusal-reason": "" },
+    place === undefined ? null : `${place}: `,
+    createElement(RefusalText, {
+      error: place === undefined ? toldWithoutPlace(refusal) : refusal,
+      object: entry,
+    })
+  )
+}
+
+/** The reasons of a refusal in words, each on its line after the name of its place. */
+export const RefusalReasons = (props: {
+  object: string
+  entry: CatalogEntry
+  refusal: NonNullable<FormState["error"]>
+}): ReactElement =>
+  createElement(
+    Fragment,
+    null,
+    refusalReasons(props.refusal).map((refusal, index) =>
+      createElement(
+        Fragment,
+        { key: index },
+        index === 0 ? null : createElement("br"),
+        createElement(Reason, { ...props, refusal })
+      )
+    )
+  )

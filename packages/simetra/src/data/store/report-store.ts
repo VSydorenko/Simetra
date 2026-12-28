@@ -253,6 +253,10 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
   }
 }
 
+/** Те, що міняє числа: назва частини й вимкнене нового формування не просять. */
+const textOf = (settings: ReportSettings) =>
+  JSON.stringify(reportRequestSettings(settings))
+
 const withFixed = (
   settings: ReportSettings,
   fixed: ReportFilters
@@ -293,6 +297,7 @@ function createInstance(
         start?: number
         /** Що запитано, текстом. */
         readonly settings: string
+        asked: ReportSettings
         look: ReportLook | undefined
         own: string | undefined
       }
@@ -306,7 +311,7 @@ function createInstance(
     if (last === "cleared" || last === "released") return last
     if (last !== "none") return "failed"
     if (formed === undefined) return "idle"
-    return formed.settings === JSON.stringify(choice.settings)
+    return formed.settings === textOf(choice.settings)
       ? "ready"
       : "settings-changed"
   }
@@ -356,9 +361,9 @@ function createInstance(
     const current: NonNullable<typeof run> = {
       ...{ abort: new AbortController(), look: choice.look },
       own: choice.own?.id,
-      settings: JSON.stringify(choice.settings),
+      settings: textOf(choice.settings),
+      asked: withFixed(choice.settings, fixed),
     }
-    const asked = withFixed(choice.settings, fixed)
     run = current
     changed()
     const settle = (outcome: Formed | CommandError) => {
@@ -386,10 +391,10 @@ function createInstance(
       await core.preloadRights()
       if (run !== current) return
       const start = (current.start = core.readEpoch())
-      const value = await port(entry, reportRequestSettings(asked), {
+      const value = await port(entry, reportRequestSettings(current.asked), {
         signal: current.abort.signal,
       })
-      const { look, own, settings } = current
+      const { look, own, settings, asked } = current
       settle({ value, settings, asked, start, look, own })
     } catch (error) {
       settle(
@@ -427,21 +432,21 @@ function createInstance(
     },
     choose(next) {
       // Відмова була про попередні налаштування: з новими це просто старі числа.
-      if (typeof last === "object" && next.settings !== choice.settings)
-        last = "none"
+      const text = textOf(next.settings)
+      const isSame = text === textOf(choice.settings)
+      if (typeof last === "object" && !isSame) last = "none"
       // Вигляд чисел не міняє, тож формування не чекає; але числам інших
       // налаштувань він чужий.
-      const text = JSON.stringify(next.settings)
-      const seen = { look: next.look, own: next.own?.id }
-      if (formed?.settings === text) formed = { ...formed, ...seen }
-      if (run?.settings === text) {
-        run.look = seen.look
-        run.own = seen.own
+      const seen = {
+        ...{ look: next.look, own: next.own?.id },
+        asked: withFixed(next.settings, fixed),
       }
+      if (formed?.settings === text) formed = { ...formed, ...seen }
+      if (run?.settings === text) Object.assign(run, seen)
       // Змінився лише варіант, на якому вибране стоїть (збережено як новий чи
       // видалено): числа, хоч би й давніші, стоять на ньому ж.
       const [was, now] = [choice.own?.id, next.own?.id]
-      if (was !== now && text === JSON.stringify(choice.settings)) {
+      if (was !== now && isSame) {
         if (formed !== undefined && formed.own === was)
           formed = { ...formed, own: now }
         if (run !== undefined && run.own === was) run.own = now

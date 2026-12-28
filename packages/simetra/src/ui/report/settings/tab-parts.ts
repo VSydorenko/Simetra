@@ -35,12 +35,12 @@ export interface TableName {
  * are not in them, and a table without any group is called new.
  */
 export function useTableNames(
-  { entry, titleOf }: ReportScreen,
+  { entry, titleOf, choice }: ReportScreen,
   { settings }: SettingsDraft
 ): readonly TableName[] {
   const { message } = useTexts()
   const options = { ...useTextOptions(), timezone: useTimeZone() }
-  const parts = partsOf(settings, entry)
+  const parts = partsOf(settings, entry, choice.own !== undefined)
   const words = { report: entry, title: titleOf, options }
   const names = partNames(parts, words)
   // Єдину частину над аркушем називає сам звіт, а в дереві назва потрібна й їй:

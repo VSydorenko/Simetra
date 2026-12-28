@@ -27,6 +27,7 @@ import {
   type FittingReportChoice,
   type ReportLook,
   type ReportOwnVariant,
+  type ReportSettings,
   type ReportVariantBody,
 } from "simetra/model"
 import type { SettingsDocumentResult } from "../settings/actions"
@@ -158,22 +159,24 @@ export function asVariant(
 
 /** The look with nothing left to take from the variant. */
 const wholeLook = (
+  report: Pick<CatalogEntryReport, "fields">,
   variant: Variant,
   choice: ReportChoice
 ): Required<ReportLook> => ({
   ...reportLookOf(variant, choice.look),
-  screen: screenOf(variant, choice),
+  screen: screenOf(report, variant, choice),
 })
 
 /** What is saved: a whole copy, whatever the variant it was made from says later. */
 export function ownVariantBody(
+  report: Pick<CatalogEntryReport, "fields">,
   variant: Variant,
   { settings, off = [], look }: ReportChoice,
   nameOf: (id: string) => string | undefined
 ): ReportVariantBody {
   const { parts } = settings
   const written = reportWritten(settings)
-  const whole = wholeLook(variant, { settings, off, look })
+  const whole = wholeLook(report, variant, { settings, off, look })
   const ids = new Set([
     ...written.flatMap(({ measures = [], order = [] }) => [
       ...measures,
@@ -218,6 +221,8 @@ export interface OwnVariantsInput {
   readonly choice: ReportChoice
   /** The declared variant the settings name. */
   readonly declared: Variant
+  /** The settings with the titles of the parts as the person sees them. */
+  readonly titled: (settings: ReportSettings) => ReportSettings
   /** The title by the declaration of today. */
   readonly nameOf: (id: string) => string | undefined
   /** `false` — a date of the period is not finished: nothing is saved. */
@@ -240,7 +245,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
   readonly variant: Variant
   readonly probe: ReactElement | null
 } {
-  const { instance, entry, columns, choice, declared, nameOf } = input
+  const { instance, entry, columns, choice, declared, nameOf, titled } = input
   const { own } = choice
   const runtime = useDataRuntime()
   // Інша людина в тій самій вкладці й інший екземпляр починають з порожнього.
@@ -362,6 +367,9 @@ export function useOwnVariants(input: OwnVariantsInput): {
     take({ ...chosen, settings: { ...chosen.settings, period } }, "again")
   }
 
+  /** Повна копія: свій варіант її вже має, і назви розробника йому чужі. */
+  const copyOf = ({ settings, own }: ReportChoice) =>
+    own === undefined ? titled(settings) : settings
   /** Звіт стоїть на збереженому: вибране лишається, яке є на цю мить. */
   const stand = (
     { id, name }: Pick<ReportOwnVariant, "id" | "name">,
@@ -370,9 +378,9 @@ export function useOwnVariants(input: OwnVariantsInput): {
     const { choice: of, variant: from, take } = latest.current
     take(
       {
-        ...{ settings: of.settings, off: of.off },
+        ...{ settings: copyOf(of), off: of.off },
         // Вигляд поруч зі своїм варіантом завжди повний.
-        look: wholeLook(from, of),
+        look: wholeLook(entry, from, of),
         own: { id, name, base },
       },
       "kept"
@@ -432,7 +440,11 @@ export function useOwnVariants(input: OwnVariantsInput): {
     void (running.current = perform(...of))
   // Назву зниклого знає лише прочитане тіло.
   const bodyOf = (of: ReportChoice) =>
-    ownVariantBody(variant, of, (id) => nameOf(id) ?? body?.names?.[id])
+    ownVariantBody(
+      ...([entry, variant] as const),
+      { ...of, settings: copyOf(of) },
+      (id) => nameOf(id) ?? body?.names?.[id]
+    )
   const isOn = (id: string) => latest.current.choice.own?.id === id
 
   const isAbsent = own !== undefined && opened.state === "absent"

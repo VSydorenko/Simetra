@@ -489,6 +489,53 @@ describe("saving", () => {
     expect(names).toMatchObject({ [STORE]: "Store", [CLIENT]: "Client" })
   })
 
+  // Мутації: назву в тіло не пишуть; свій варіант питає назву в розробника.
+  it("a copy holds the title the developer gave a table, whatever becomes of it later", async () => {
+    const entryWith = (title?: { en: string }): CatalogEntryReport => ({
+      ...ENTRY,
+      variants: ENTRY.variants.map((one) => ({
+        ...one,
+        parts: [{ rows: [{ field: PRODUCT }], ...(title && { title }) }],
+      })),
+    })
+    const caption = (o: Opened) =>
+      o.region().querySelector("[data-part] caption")?.textContent
+    const first = await mount([], { entry: entryWith({ en: "Goods" }) })
+    await first.press("Form", first.region())
+    await first.answer()
+    expect(caption(first)).toBe("Goods")
+    await first.act("saveAs")
+    await first.name("Mine")
+    // Збережене — те саме, що на екрані: ані «Змінений», ані «сформуйте».
+    expect(first.variants()).toEqual(["By client", "By product", "Mine*"])
+    expect(await first.items()).not.toContain("save")
+    expect(first.region().querySelector("[data-band]")).toBeNull()
+    expect(caption(first)).toBe("Goods")
+    const { body } = first.fake.row(OBJECT, first.choice().own!.id)!
+      .values as unknown as { body: ReportVariantBody }
+    expect(body.settings.parts[0]!.title).toBe("Goods")
+    // Збереження назви запиту не посилає, і в жодному її немає.
+    expect(first.sent).toHaveLength(1)
+    expect(first.sent[0]!.settings.parts[0]).not.toHaveProperty("title")
+
+    const untitled = structuredClone(body)
+    delete untitled.settings.parts[0]!.title
+    for (const [saved, title, shown] of [
+      [body, { en: "Renamed" }, "Goods"],
+      [body, undefined, "Goods"],
+      // Назва, якої за збереження не було, до копії не доходить.
+      [untitled, { en: "Added" }, undefined],
+    ] as const) {
+      cleanup()
+      const o = await mount([[1, "Mine", saved]], { entry: entryWith(title) })
+      await o.choose("Mine")
+      await o.answer()
+      expect(caption(o)).toBe(shown)
+      expect(o.variants().at(-1)).toBe("Mine*")
+      expect(await o.items()).not.toContain("save")
+    }
+  })
+
   it("a changed variant is saved over the base it was opened with", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
@@ -1116,6 +1163,27 @@ describe("what the report no longer has", () => {
     )
     await lost.press("Take the filter away")
     expect(lastRequest(lost).filters).toEqual([FILTER(THROUGH)])
+  })
+
+  // Мутація: показник доданого відбору стає полем екрана.
+  it("a saved filter by a measure the person added is no field of the screen", async () => {
+    const more = {
+      where: { attribute: SUM, op: "gt" as const, value: "10" },
+    }
+    const own = bodyOf()
+    const settings = {
+      ...own.settings,
+      filters: [more, FILTER(STORE)],
+    }
+    const o = await mount([], { initial: { settings } })
+    await o.act("saveAs")
+    await o.name("Mine")
+    const { body } = o.fake.row(OBJECT, o.choice().own!.id)!
+      .values as unknown as { body: ReportVariantBody }
+    expect(body.settings.filters).toEqual(settings.filters)
+    expect(body.look.screen).toEqual([STORE])
+    await o.reload()
+    expect(o.region().querySelectorAll("[data-note]")).toHaveLength(0)
   })
 
   it("while it is stopped, nothing offers to form it, and its field is named once", async () => {

@@ -41,6 +41,7 @@ import {
   type SettingsDraft,
 } from "./settings/settings-draft"
 import type { SettingsStart } from "./settings/settings-window"
+import { withTitles } from "./sheet-part"
 
 type Variant = CatalogEntryReport["variants"][number]
 type ReportFilter = NonNullable<ReportStart["fixed"]>[number]
@@ -244,6 +245,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   }
   const { own, variant, probe } = useOwnVariants({
     ...{ instance, entry, columns, choice, declared, nameOf: nameNow },
+    titled: (of) => withTitles(of, entry, titleOf),
     isDateReady: () => ready.current,
     take(next, how) {
       // Дата, набрана для попереднього варіанта, у полі не лишається; той самий
@@ -254,7 +256,12 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       if (how === "again") form()
     },
     release: () => {
-      const left = ownLook(declared, reportLookOf(declared, look), choice)
+      const left = ownLook(
+        entry,
+        declared,
+        reportLookOf(declared, look),
+        choice
+      )
       return { settings, off, ...(left && { look: left }) }
     },
   })
@@ -264,9 +271,9 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     of: Pick<ReportChoice, "settings" | "off">
   ) =>
     ownVariant === undefined
-      ? ownLook(variant, whole, of)
+      ? ownLook(entry, variant, whole, of)
       : reportLookOf(variant, whole)
-  const changed = isChanged(variant, choice)
+  const changed = isChanged(entry, variant, choice)
   // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
   // інакше під старими числами стояла б чужа шапка.
   const { result, resultLook, resultOwn } = report
@@ -337,6 +344,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       report.restyle(
         resultOwn === undefined
           ? ownLook(
+              entry,
               formed ?? variant,
               { ...fit(resultLook), format },
               { settings: result?.applied.settings ?? settings }

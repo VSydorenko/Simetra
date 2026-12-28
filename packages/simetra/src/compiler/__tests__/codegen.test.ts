@@ -1353,6 +1353,7 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
             // залежать
             "operation.d.ts":
               "export type ObjectOperation = string\nexport type Operation = { action: string }",
+            "problem.d.ts": "export type Problem = { code: string }",
             "read.d.ts":
               "export type ServerReadQuery = object\nexport type ReadResultOf<Q> = Q",
             "../schemas/metadata-ref.d.ts":

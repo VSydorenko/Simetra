@@ -329,7 +329,16 @@ describe("the instances of a report", () => {
     expect(seen.status).toBe("ready")
     expect(seen.result!.applied.settings).toStrictEqual(asked)
     expect(seen.resultSettings).toStrictEqual({ ...asked, parts })
-    // Вибране далі їх не міняє: вони про ці числа.
+    // Назва й вимкнене чисел не міняють: формувати наново нема чого, а показано
+    // їх одразу, як і вигляд.
+    const named = [{ ...bare, title: "Another" }]
+    handle.choose({ settings: { ...mine, parts: named } })
+    expect(handle.getSnapshot().status).toBe("ready")
+    expect(handle.getSnapshot().resultSettings).toStrictEqual({
+      ...{ ...asked, parts: named },
+    })
+    handle.choose({ settings: mine })
+    // Інше вибране їх не міняє: вони про ці числа.
     handle.choose({ settings: { ...mine, parts: [{ rows: [] }] } })
     expect(handle.getSnapshot().resultSettings!.parts).toStrictEqual(parts)
     store.close(REPORT.id, "a")

@@ -85,6 +85,9 @@ const SERVER_ONLY = [
   "operations",
   "admit",
   "lock",
+  "lockActions",
+  "filledByHandler",
+  "filledByDefault",
   // Умовне публічне читання клієнту до D2 не передається (Р-D1-12)
   "publicReadPublished",
   "membership",

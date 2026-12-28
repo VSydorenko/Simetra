@@ -1,6 +1,8 @@
 import {
+  REPORT_TITLE_MAX,
   compileFilter,
   reportCellAttribute,
+  reportFilterSides,
   reportKeyParts,
   reportNodes,
   reportPlace,
@@ -45,6 +47,8 @@ type Variant = CatalogEntryReport["variants"][number]
 export interface PartSettings extends Settings {
   /** The measures of this part, also when they come from the whole report. */
   readonly measures: string[]
+  /** Every filter that chose its rows: those of the whole report too. */
+  readonly acting?: ReportSettings["filters"]
   /** The title the developer gave it, when the person has not said another. */
   readonly declared?: { name: string; title: LocalizedString } | undefined
 }
@@ -52,17 +56,22 @@ export interface PartSettings extends Settings {
 /**
  * Частини з показниками, які вони показують, також коли ті спільні, і з назвою
  * варіанта розробника. Назва там усіма мовами, тож у налаштування не йде; вона
- * про ті самі поля, і частина з іншим деревом її не має.
+ * про ті самі поля, і частина з іншим деревом її не має. `isOwn` — числа варіанта
+ * людини: він повна копія, і назви розробника до нього вже не доходять.
  */
 export function partsOf(
   settings: ReportSettings,
-  { variants }: Pick<CatalogEntryReport, "variants">
+  { variants }: Pick<CatalogEntryReport, "variants">,
+  isOwn: boolean
 ): PartSettings[] {
-  const variant = variants.find(({ id }) => id === settings.variant)
+  const variant = isOwn
+    ? undefined
+    : variants.find(({ id }) => id === settings.variant)
   const fields = ({ rows, cols = [] }: Pick<Settings, "rows" | "cols">) =>
     JSON.stringify([rows, cols])
   return settings.parts.map((part, i) => {
-    const own = { ...part, measures: reportPlace(settings, i).measures }
+    const { measures, filters: acting } = reportPlace(settings, i)
+    const own = { ...part, measures, acting }
     if (variant === undefined || part.title !== undefined) return own
     // Своє місце — перше: дві частини з тими самими полями різнить лише воно.
     const at = [i, ...variant.parts.keys()].find((p) => {
@@ -75,6 +84,50 @@ export function partsOf(
       : { ...own, declared: { name: `${variant.name}.${at! + 1}`, title } }
   })
 }
+
+/** The title of a part: the person's, else the developer's; none — by its groups. */
+function shownTitle(
+  { title, declared }: PartSettings,
+  titleOf: SheetContext["title"]
+): string | undefined {
+  if (title !== undefined || declared === undefined) return title
+  const own = titleOf(declared)
+  // Мовою людини назви немає: місце частини у варіанті назвою не є.
+  return own === declared.name ? undefined : own
+}
+
+/**
+ * The settings for a saved variant of the person: a whole copy holds the titles of
+ * the developer too, as the person sees them now.
+ */
+export function withTitles(
+  settings: ReportSettings,
+  report: Pick<CatalogEntryReport, "variants">,
+  titleOf: SheetContext["title"]
+): ReportSettings {
+  const titles = partsOf(settings, report, false).map((part) =>
+    part.declared === undefined ? undefined : shownTitle(part, titleOf)
+  )
+  if (titles.every((title) => title === undefined)) return settings
+  return {
+    ...settings,
+    parts: settings.parts.map((part, i) => {
+      // Половина знака на межі довжини не пройшла б у базу.
+      const title = titles[i]
+        ?.slice(0, REPORT_TITLE_MAX)
+        .replace(/[\uD800-\uDBFF]$/, "")
+      return title === undefined ? part : { ...part, title }
+    }),
+  }
+}
+
+/** Whether a filter by a measure chose the rows: the totals are of all of them. */
+export const isByMeasure = (
+  { measures }: Pick<CatalogEntryReport, "measures">,
+  filters: ReportSettings["filters"]
+): boolean =>
+  reportFilterSides(filters, (id) => measures.some((one) => one.id === id))
+    .measures.length > 0
 
 type Path = readonly ReportKeyPart[]
 
@@ -334,12 +387,7 @@ export function partNames(
 ): (string | undefined)[] {
   const titleOf = groupTitles(context)
   const measureOf = measureTitles(context)
-  const titled = ({ title, declared }: PartSettings) => {
-    if (title !== undefined || declared === undefined) return title
-    const own = context.title(declared)
-    // Мовою людини назви немає: місце частини у варіанті назвою не є.
-    return own === declared.name ? undefined : own
-  }
+  const titled = (part: PartSettings) => shownTitle(part, context.title)
   // Вкладені групи — через «/», сусідні гілки — через «і»: це різні таблиці.
   const side = (nodes: readonly ReportNode[]) =>
     nodes.length === 0
@@ -524,7 +572,7 @@ function sheetPart(
   // Рядки вже стоять обходом дерева; підсумок частини один, місце йому дає вигляд.
   const totals = result.rows.filter(({ node }) => node.length === 0)
   const rest = result.rows.filter(({ node }) => node.length > 0)
-  const isEmpty = settings.rows.length > 0 && rest.length === 0
+  const hasNoRows = settings.rows.length > 0 && rest.length === 0
   const ordered =
     view.total === "top" ? [...totals, ...rest] : [...rest, ...totals]
   const rows = ordered.map((row, i): SheetRow => {
@@ -552,6 +600,17 @@ function sheetPart(
   })
 
   const levels = levelsOf(settings.rows, groupTitle)
+  // Дані є, коли підсумок має число, крім нуля, або є колонки груп: їх дають дані до
+  // відбору. Самі нулі сервер віддає й тоді, коли рухів немає.
+  const isFiltered =
+    hasNoRows &&
+    isByMeasure(report, settings.acting) &&
+    (result.columns.some(({ path }) => path.length > 0) ||
+      result.rows.some(({ cells }) =>
+        cells.some((cell) => "value" in cell && /[1-9]/.test(cell.value))
+      ))
+  const isEmpty = hasNoRows && !isFiltered
+
   return {
     ...{ key, isTable, filters: settings.filters ?? [] },
     corner:
@@ -562,7 +621,7 @@ function sheetPart(
     columns,
     rows: isEmpty ? [] : rows,
     depth: levels.length,
-    isEmpty,
+    ...{ isEmpty, isFiltered },
   }
 }
 

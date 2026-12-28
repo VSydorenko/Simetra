@@ -1415,6 +1415,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         throw new CommandFailure({
           code: "command.rejected",
           reason: "shortage",
+          object: op.object,
+          problems: [{ code: "shortage" }],
           ...(operation === undefined ? {} : { operation }),
         })
     }

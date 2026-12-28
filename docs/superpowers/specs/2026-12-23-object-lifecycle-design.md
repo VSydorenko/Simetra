@@ -70,7 +70,7 @@ UI-3в чекає PR основи чернетки з ЖЦ-6а, UI-4 — ЖЦ-6�
 | --- | --- | --- | --- | --- |
 | таблиця кроків фази (`PHASE_STEPS`) | дані T0 | ЖЦ-1 | ЖЦ-3, ЖЦ-4, `explain`, агент | §5.1 |
 | ядро замка `<t>_lock` і його відповідь | функція SQL | ЖЦ-1 | T3 | §5.2 |
-| `CommandError.problems`, `Problem`, `AppProblem`, `ProblemPath` | тип T0, дріт | ЖЦ-2 | усі | §5.4 |
+| `CommandError.problems`, `Problem` | тип T0, дріт | ЖЦ-2 | усі | §5.4 |
 | `<t>_admit` | функція SQL | ЖЦ-1: новий рядок і `post` над кандидатом; ЖЦ-4 додає наявний рядок без замка | T3 | §5.2, §5.7 |
 | `events`, `presentation.changeHandler`, `presentation.fieldStates` | метадані | ЖЦ-3 | компілятор, конфігуратор, ЖЦ-4, ЖЦ-6б, ЖЦ-8, UI-11 | §5.5 |
 | генеровані `object-modules.server.ts`, `object-forms.ts` | файли | ЖЦ-3 | хост, шаблон | §5.5 |

@@ -92,6 +92,8 @@ export interface SheetPart {
   readonly depth: number
   /** The declared groups have no rows. */
   readonly isEmpty: boolean
+  /** There is data, but a filter by a measure hid every row: only totals stand. */
+  readonly isFiltered: boolean
 }
 
 /** The cell of a sheet the person pressed. */

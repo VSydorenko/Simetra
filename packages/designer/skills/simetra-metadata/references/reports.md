@@ -301,7 +301,8 @@ Put the report on the form of the object it is about, in `presentation.form`:
 - It is a tab of a saved record, for a person who may `use` the report. The numbers
   are of this record only: the filter by `field` goes with every request and cannot
   be taken off. The report forms itself when the tab is first opened.
-- `field` takes a single `Ref` to the object of the form (`form.report-field-target`).
+- The value of `field` is a single `Ref` to the object of the form (`form.report-field-target`): of a
+  field through a reference it is the attribute that counts, so `["product", "parent"]` fits the card of a product.
   `variant` is the one it opens with; without it, the default variant of the person,
   then the first; `title` names the tab.
 

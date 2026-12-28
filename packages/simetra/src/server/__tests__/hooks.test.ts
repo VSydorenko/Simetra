@@ -1157,6 +1157,7 @@ describe("hook failures", () => {
       reason: "busy",
       operation: "create",
       object: RIGHTS,
+      problems: [{ code: "busy" }],
     })
     expect(later).toEqual([
       {
@@ -1164,6 +1165,7 @@ describe("hook failures", () => {
         reason: "busy",
         operation: "create",
         object: RIGHTS,
+        problems: [{ code: "busy" }],
       },
     ])
     expect(db.calls).toEqual([
@@ -1201,6 +1203,7 @@ describe("hook failures", () => {
       reason: "busy",
       operation: "create",
       object: RIGHTS,
+      problems: [{ code: "busy" }],
     })
     // Фаза з перехопленою відмовою не йде далі: `beforeWrite` op2 не викликано.
     expect(before).toEqual([ID])
@@ -1233,6 +1236,8 @@ describe("hook failures", () => {
       code: "command.rejected",
       reason: "busy",
       operation: "create",
+      object: CLIENT,
+      problems: [{ code: "busy" }],
     })
     expect(log).not.toHaveBeenCalled()
   })
@@ -1246,7 +1251,12 @@ describe("hook failures", () => {
         "Catalog.RightsRole": { beforeWrite: ({ ctx }) => ctx.reject("busy") },
       },
       rightsCore,
-      { code: "command.rejected", reason: "busy", object: RIGHTS },
+      {
+        code: "command.rejected",
+        reason: "busy",
+        object: RIGHTS,
+        problems: [{ code: "busy" }],
+      },
     ],
     [
       "the kernel",
@@ -1367,6 +1377,7 @@ describe("hook failures", () => {
         reason: "nope",
         operation: "create",
         object: RIGHTS,
+        problems: [{ code: "nope" }],
       })
       expect(db.calls).toEqual([
         ...OPEN,

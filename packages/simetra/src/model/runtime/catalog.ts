@@ -236,6 +236,19 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    * `startsWith` читає за нею індекс. До клієнта не переходить.
    */
   search: z.string().optional(),
+  /**
+   * A SQL handler assigns a column of the attribute before the row is stored, so
+   * the server does not refuse an empty value of it on `create` and `update`:
+   * the value the handler gives is known only to the database. Only in the
+   * runtime catalog.
+   */
+  filledByHandler: z.literal(true).optional(),
+  /**
+   * The column has a default of the database that `defaultValue` does not carry
+   * (`fill`: `now`, `today`, `newUuid`), so an attribute the input of `create`
+   * does not name is not empty in the stored row. Only in the runtime catalog.
+   */
+  filledByDefault: z.literal(true).optional(),
 })
 
 export const runtimeConstraintSchema = z
@@ -799,6 +812,14 @@ const LOCKED_OPERATIONS = [
   "unpublish",
 ] as const satisfies readonly (keyof z.infer<typeof runtimeOperationsSchema>)[]
 
+/**
+ * The operations the lock kernel may accept: those that change a row, and
+ * `post`, whose check before the kernel needs the locked row.
+ */
+export const LOCK_ACTIONS = [...LOCKED_OPERATIONS, "post"] as const
+
+export type LockAction = (typeof LOCK_ACTIONS)[number]
+
 const operationFactSchema = z.strictObject({
   /** The action the rights context of the operation names. */
   right: z.enum(STANDARD_ACTIONS),
@@ -1032,11 +1053,18 @@ export const runtimeObjectSchema = catalogEntrySchema
      * The function that locks an existing row and judges the version, the right
      * and the fields before any application code (`<t>_lock(p_action, p_id,
      * p_expected_version, p_expected_values, p_keys)`). Outside `operations`, as
-     * `admit`: one function serves every operation of `LOCKED_OPERATIONS`, and
-     * its rights context is the context of that operation. Present exactly when
-     * the object has one of them.
+     * `admit`: one function serves every operation `lockActions` names, and its
+     * rights context is the context of that operation. Present exactly when the
+     * object has an operation of `LOCKED_OPERATIONS`.
      */
     lock: qualifiedNameSchema.optional(),
+    /**
+     * The operations `lock` accepts as `p_action`, in the order of
+     * `LOCK_ACTIONS`. Outside `operations`, as `lock`: a new branch of the lock
+     * changes no command, yet a host that asks for it needs a database that has
+     * it, so both catalogs must carry equal lists. Present exactly with `lock`.
+     */
+    lockActions: z.array(z.enum(LOCK_ACTIONS)).optional(),
     constraints: z.array(runtimeConstraintSchema),
   })
   .superRefine((object, ctx) => {
@@ -1085,6 +1113,16 @@ export const runtimeObjectSchema = catalogEntrySchema
         message: locked
           ? "catalog.lock-missing: the object has an operation that changes an existing row, but no lock function. Every object with update, markDeletion, publish or unpublish carries lock. Rebuild both catalogs with `simetra compile --out <dir>`."
           : "catalog.lock-unused: the object has a lock function, but no operation that changes an existing row. lock comes only with update, markDeletion, publish or unpublish. Rebuild both catalogs with `simetra compile --out <dir>`.",
+      })
+    }
+    if ((object.lock === undefined) !== (object.lockActions === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["lockActions"],
+        message:
+          object.lockActions === undefined
+            ? "catalog.lock-actions-missing: the object has a lock function, but no lockActions. lockActions names the operations lock accepts and comes exactly with lock. Rebuild both catalogs with `simetra compile --out <dir>`."
+            : "catalog.lock-actions-unused: the object has lockActions, but no lock function. lockActions names the operations lock accepts and comes exactly with lock. Rebuild both catalogs with `simetra compile --out <dir>`.",
       })
     }
     // Клієнт судить про команди за фактами, а ядро — за `operations`.

@@ -286,7 +286,7 @@ describe("the title of a part", () => {
     ],
   } as unknown as typeof REPORT
   const titles = (...parts: ReportSettings["parts"]) =>
-    partNames(partsOf(settingsOf(parts), report), context())
+    partNames(partsOf(settingsOf(parts), report, false), context())
 
   it("stands instead of the groups and of the only measure", () => {
     expect(titles({ ...table, title: "Mine" }, list)).toEqual([
@@ -313,9 +313,9 @@ describe("the title of a part", () => {
         { ...variant!, parts: [{ ...table, title: { uk: "За складом" } }] },
       ],
     }
-    expect(partNames(partsOf(settingsOf([table]), other), context())).toEqual([
-      "Sum",
-    ])
+    expect(
+      partNames(partsOf(settingsOf([table]), other, false), context())
+    ).toEqual(["Sum"])
   })
 
   it("a part shows its own measures and only its own filters", () => {
@@ -326,7 +326,7 @@ describe("the title of a part", () => {
     }
     const { result } = part([[PRODUCT]], [], [QUANTITY])
     const [own, other] = sheetParts(
-      partsOf(settings, report),
+      partsOf(settings, report, false),
       [result, part([[PRODUCT]], [], [SUM]).result],
       context()
     )
@@ -371,6 +371,26 @@ describe("a cell", () => {
     expect(total.isEmpty).toBe(false)
     expect(lines(total)).toEqual([["Total", "0.000"]])
   })
+})
+
+it("columns of groups are data too, when every total is zero", () => {
+  const made = part(
+    [[CLIENT]],
+    [[STORE]],
+    [QUANTITY],
+    [
+      ["Master", "Anchor", "North", 5],
+      ["Vector", "Anchor", "North", -5],
+    ]
+  )
+  const rows = made.result.rows.filter(({ node }) => node.length === 0)
+  const where = { attribute: QUANTITY, op: "gt" as const, value: "9" }
+  const total = { ...made, result: { ...made.result, rows } }
+  const settings = { ...made.settings, acting: [{ where }] }
+  expect(make({ ...total, settings })).toMatchObject({
+    ...{ isFiltered: true, isEmpty: false, rows: [{ level: 0 }] },
+  })
+  expect(make(total)).toMatchObject({ isFiltered: false, isEmpty: true })
 })
 
 describe("the rules of the format", () => {

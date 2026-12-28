@@ -1495,25 +1495,69 @@ describe("a filter by a measure", () => {
     expect(about(o)).not.toContain("Quantity")
   })
 
-  it("that leaves only the total of a part says there is no data", async () => {
-    // Поруч повна частина: порожня стоїть своєю таблицею.
-    const variant = reportVariantSettings(BY_CLIENT)
-    const [one] = variant.parts
-    const o = await start([by(QUANTITY, "1000000")], {
-      ...{ ...variant, parts: [one!, one!] },
-    })
-    const full = byClient()
-    const total = {
-      ...full,
-      rows: full.rows.filter(({ node }) => node.length === 0),
-    }
-    expect(total.rows).toHaveLength(1)
-    await sent[0]!.answer(answer(sent[0]!.settings, [total, full]))
-    const [empty, other] = [...o.region.querySelectorAll("tbody")]
-    expect(empty!.textContent).toContain(en["report.empty"])
-    expect(empty!.querySelectorAll("[data-row-key]")).toHaveLength(0)
-    expect(other!.textContent).not.toContain(en["report.empty"])
+  /** Відповідь, у якій від частини лишився підсумок. */
+  const onlyTotal = (sales?: Parameters<typeof part>[3]) => {
+    const { result } = part([[CLIENT, PRODUCT]], [], [QUANTITY], sales)
+    const rows = result.rows.filter(({ node }) => node.length === 0)
+    expect(rows).toHaveLength(1)
+    return { ...result, rows }
+  }
+  const NONE = en["report.noRowPasses"]
+  const OLD = en["report.empty"]
+
+  it("that no row passes leaves the total and says so, in a single part too", async () => {
+    const o = await start([by(QUANTITY, "1000000")])
+    await sent[0]!.answer(answer(sent[0]!.settings, onlyTotal()))
+    const body = o.region.querySelector("tbody")!
+    expect(o.rows()).toBe(1)
+    expect(body.querySelector("[data-row-key]")!.textContent).toBe(
+      "Total1,435.000"
+    )
+    // Слова — під підсумком.
+    expect(body.textContent).toContain(`Total1,435.000${NONE}`)
+    expect(o.text()).not.toContain(OLD)
   })
+
+  // Мутація: судять лише спільні відбори.
+  it.each(["the report", "the part"])(
+    "says it of the part alone when another one has rows, by a filter of %s",
+    async (place) => {
+      const variant = reportVariantSettings(BY_CLIENT)
+      const [one] = variant.parts
+      const filters = [by(QUANTITY, "1000000")]
+      const isShared = place === "the report"
+      const o = await start(isShared ? filters : [], {
+        parts: [one!, isShared ? one! : { ...one!, filters }],
+      })
+      await sent[0]!.answer(
+        answer(sent[0]!.settings, [byClient(), onlyTotal()])
+      )
+      const [full, empty] = [...o.region.querySelectorAll("tbody")]
+      expect(full!.textContent).not.toContain(NONE)
+      expect(empty!.textContent).toContain(`Total1,435.000${NONE}`)
+      expect(o.text()).not.toContain(OLD)
+    }
+  )
+
+  it.each<[string, () => typeof FIELD, () => ReportResultPart]>([
+    ["by a field alone", () => FIELD, () => onlyTotal([])],
+    // Поле не лишає самого підсумку з числами; слова однаково старі.
+    ["by a field with a number in the total", () => FIELD, () => onlyTotal()],
+    [
+      "by a measure over no movements",
+      () => by(QUANTITY, "1000000") as never,
+      () => onlyTotal([]),
+    ],
+  ])(
+    "%s without rows keeps the words of an empty report",
+    async (_, filter, result) => {
+      const o = await start([filter()])
+      await sent[0]!.answer(answer(sent[0]!.settings, result()))
+      expect(o.text()).toContain(OLD)
+      expect(o.text()).not.toContain(NONE)
+      expect(o.rows()).toBe(0)
+    }
+  )
 })
 
 describe("the settings window", () => {

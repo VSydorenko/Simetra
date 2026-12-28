@@ -3,6 +3,7 @@ import {
   filterFields,
   isDateTime,
   momentToZonedTime,
+  reportStandardFieldOf,
   type CatalogEntryReport,
   type Filter,
   type FilterCondition,
@@ -26,6 +27,7 @@ import {
 
 export type ReportFilter = NonNullable<ReportSettings["filters"]>[number]
 type Variant = CatalogEntryReport["variants"][number]
+type Fields = Pick<CatalogEntryReport, "fields">
 
 /** A field that stands among the quick settings. */
 export interface ScreenField {
@@ -198,6 +200,7 @@ const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
  * variant: the person added them, so they can be taken off as those of the screen.
  */
 function addedFields(
+  { fields: own }: Fields,
   variant: Variant,
   { settings, off = [], look }: ReportChoice
 ): string[] {
@@ -206,16 +209,25 @@ function addedFields(
   const added = [...(settings.filters ?? []), ...off].flatMap((filter) => {
     if (variant.filters?.some((own) => same(own, filter))) return []
     const fields = [...new Set(filterFields(filter.where as Filter))]
-    return fields.length === 1 ? fields : []
+    // Показник на екрані не стоїть: збережений серед полів, він потім звався б
+    // зниклим.
+    const isField = (id: string) =>
+      own.some((one) => one.id === id) ||
+      reportStandardFieldOf(id) !== undefined
+    return fields.length === 1 && isField(fields[0]!) ? fields : []
   })
   return [...new Set(added)]
 }
 
 /** The fields whose filters stand on the screen now. */
-export const screenOf = (variant: Variant, choice: ReportChoice): string[] => [
+export const screenOf = (
+  report: Fields,
+  variant: Variant,
+  choice: ReportChoice
+): string[] => [
   ...new Set([
     ...withScreen(variant, choice).screen,
-    ...addedFields(variant, choice),
+    ...addedFields(report, variant, choice),
   ]),
 ]
 
@@ -225,13 +237,14 @@ export const screenOf = (variant: Variant, choice: ReportChoice): string[] => [
  * row: «not selected» there would be false.
  */
 export function shownRows(
+  report: Fields,
   fieldOf: (id: string) => readonly ScreenField[],
   declared: Variant,
   choice: ReportChoice,
   timezone: string
 ): ScreenRow[] {
   const variant = withScreen(declared, choice)
-  const fields = screenOf(declared, choice).flatMap((id) => fieldOf(id))
+  const fields = screenOf(report, declared, choice).flatMap((id) => fieldOf(id))
   return screenRows(fields, variant, choice, timezone).filter(
     (row) => !isSilent(row, declared, choice)
   )
@@ -375,11 +388,15 @@ const LOOK_PARTS = ["screen", "view", "format"] as const
  * today. The screen without it has the fields of the added filters too.
  */
 export function ownLook(
+  report: Fields,
   variant: Variant,
   look: ReportLook,
   { settings, off }: Pick<ReportChoice, "settings" | "off">
 ): ReportLook | undefined {
-  const usual = { ...variant, screen: screenOf(variant, { settings, off }) }
+  const usual = {
+    ...variant,
+    screen: screenOf(report, variant, { settings, off }),
+  }
   const own = Object.fromEntries(
     LOOK_PARTS.filter(
       (part) =>
@@ -395,6 +412,7 @@ export function ownLook(
  * one's own is not a change: every variant is formed for any period.
  */
 export function isChanged(
+  report: Fields,
   variant: Variant,
   { settings, off, look }: ReportChoice
 ): boolean {
@@ -414,7 +432,7 @@ export function isChanged(
     ])
   return (
     said(variant) !== said(settings) ||
-    ownLook(variant, look ?? {}, { settings, off }) !== undefined
+    ownLook(report, variant, look ?? {}, { settings, off }) !== undefined
   )
 }
 type ReportBody = Pick<

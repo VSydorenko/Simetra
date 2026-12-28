@@ -1,6 +1,6 @@
 import type { CommandError } from "simetra/model"
-import { refusalPlaces } from "simetra/ui/model"
-import { expect, it } from "vitest"
+import { refusalPlaces, refusalReasons } from "simetra/ui/model"
+import { describe, expect, it } from "vitest"
 import { PRICES } from "./record-form.support"
 import {
   catalogEntry,
@@ -23,6 +23,16 @@ const at = (path: string, more: object = {}) =>
   }) as CommandError
 const rule = (attributes: string[]) =>
   ({ code: "command.constraint", kind: "unique", attributes }) as CommandError
+/** Відмова застосунку чи платформи з причинами на місцях `paths`. */
+const rejected = (paths: (string | undefined)[], more: object = {}) =>
+  ({
+    code: "command.rejected",
+    problems: paths.map((path) => ({
+      code: "fill.required",
+      ...(path === undefined ? {} : { path }),
+    })),
+    ...more,
+  }) as CommandError
 const own = { object: { kind: "Catalog", name: "Task" } }
 
 it.each<[string, CommandError, object[]]>([
@@ -41,10 +51,26 @@ it.each<[string, CommandError, object[]]>([
   ],
   ["реквізит ТЧ", at("lines.qty"), [{ section: "lines", field: "qty" }]],
   [
-    "відмова застосунку про рядок",
-    at("lines.0.qty", { code: "command.rejected" }),
+    "причина про рядок",
+    rejected(["lines.0.qty"]),
     [{ section: "lines", line: 0, field: "qty" }],
   ],
+  [
+    "кілька причин, одна без місця",
+    rejected(["notes", undefined, "lines.1.qty", "lines"]),
+    [
+      { field: "notes" },
+      { section: "lines", line: 1, field: "qty" },
+      { section: "lines" },
+    ],
+  ],
+  [
+    "причина чужого об'єкта",
+    rejected(["notes"], { object: { kind: "Catalog", name: "Other" } }),
+    [],
+  ],
+  // Другого шляху показу немає: місце цієї відмови — лише в переліку.
+  ["верхній шлях", at("notes", { code: "command.rejected" }), []],
   ["спільне ім'я, голий шлях", at("title"), [{ field: "title" }]],
   [
     "спільне ім'я, велика ТЧ",
@@ -87,6 +113,7 @@ it.each<[string, CommandError, object[]]>([
     inRecord("filter", { pathKind: "structural" }),
     [],
   ],
+  ["причина", rejected(["price"], REGISTER), [{ field: "price" }]],
   ["бачене", inRecord("expected.0.price"), []],
   ["шлях іншого виду", inRecord("filter.goods", { pathKind: "attribute" }), []],
   [
@@ -110,4 +137,37 @@ it("шлях запису регістра не стає місцем форми
   expect(
     refusalPlaces(at("filter.notes", { pathKind: "record" }), entry)
   ).toEqual([])
+})
+
+describe("причини відмови поодинці", () => {
+  const problems = [
+    { code: "fill.required", path: "notes" },
+    { code: "client-closed", message: { uk: "Закрито" } },
+  ]
+  const many = {
+    code: "command.rejected",
+    reason: "fill.required",
+    fate: "not_applied",
+    problems,
+  } as const
+
+  it("кожна — відмова зі своїм кодом і однією причиною", () => {
+    expect(refusalReasons(many)).toEqual(
+      problems.map((problem) => ({
+        ...many,
+        reason: problem.code,
+        problems: [problem],
+      }))
+    )
+  })
+
+  it.each<[string, { code: string; fate?: "unknown" }]>([
+    ["одна причина", { ...many, problems: [problems[0]] } as never],
+    ["без переліку", { code: "command.busy" }],
+    ["доля старша за причини", { ...many, fate: "unknown" }],
+  ])("%s: сама відмова", (_, refusal) => {
+    const [only, ...rest] = refusalReasons(refusal)
+    expect(only).toBe(refusal)
+    expect(rest).toEqual([])
+  })
 })
