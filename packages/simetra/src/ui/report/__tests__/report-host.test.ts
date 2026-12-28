@@ -1365,6 +1365,60 @@ it("a field through a reference is said by its title everywhere, never by its id
   }
 })
 
+describe("a filter by a measure", () => {
+  const by = (attribute: string, value: string) => ({
+    where: { attribute, op: "gt" as const, value },
+  })
+  const FIELD = {
+    where: { attribute: STORE, op: "startsWith" as const, value: "N" },
+  }
+  const about = (o: ReturnType<typeof open>) =>
+    o.region.querySelector('[data-about="filter"]')!.textContent
+  const start = async (filters: ReportSettings["filters"]) => {
+    const settings = { ...reportVariantSettings(BY_CLIENT), filters }
+    const o = open(ENTRY, undefined, {}, { settings })
+    await o.form()
+    return o
+  }
+
+  it("is said by the name of the measure, with what the totals cover", async () => {
+    const o = await start([by(QUANTITY, "100"), FIELD])
+    expect(sent[0]!.settings.filters).toEqual([by(QUANTITY, "100"), FIELD])
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    expect(about(o)).toMatch(/^FilterQuantity is greater than 100.* and Store/)
+    expect(about(o)).toContain(`. ${en["report.totalsAll"]}`)
+    expect(o.region.textContent).not.toContain(QUANTITY)
+    expect(o.region.textContent).not.toContain("report.totalsAll")
+  })
+
+  it("a filter by a field alone says nothing of the totals", async () => {
+    const o = await start([FIELD])
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    expect(about(o)).toContain("Store")
+    expect(about(o)).not.toContain(en["report.totalsAll"])
+  })
+
+  it("that leaves only the total of a part says there is no data", async () => {
+    const o = await start([by(QUANTITY, "1000000")])
+    const full = byClient()
+    const total = {
+      ...full,
+      rows: full.rows.filter(({ level }) => level === 0),
+    }
+    expect(total.rows).toHaveLength(1)
+    // Поруч повна частина: порожня стоїть своєю таблицею.
+    const settings = {
+      ...sent[0]!.settings,
+      parts: [sent[0]!.settings.parts[0]!, sent[0]!.settings.parts[0]!],
+    }
+    await sent[0]!.answer(answer(settings, [total, full]))
+    const [empty, other] = [...o.region.querySelectorAll("tbody")]
+    expect(empty!.textContent).toContain(en["report.empty"])
+    expect(empty!.querySelectorAll("[data-row-key]")).toHaveLength(0)
+    expect(other!.textContent).not.toContain(en["report.empty"])
+  })
+})
+
 describe("the settings window", () => {
   const later = () =>
     act(async () => void (await new Promise((done) => setTimeout(done, 20))))
@@ -1580,6 +1634,34 @@ describe("the settings window", () => {
     await press("Form")
     expect(sent[0]!.settings.filters).toHaveLength(1)
     expect(row()).toBeNull()
+  })
+
+  // Редактора умови за показником вікно не має: лише слова й «Прибрати».
+  it("shows a filter by a measure in words, keeps it with «Form» and can remove it", async () => {
+    const filters = [
+      { where: { attribute: QUANTITY, op: "gt" as const, value: "100" } },
+    ]
+    const settings = { ...reportVariantSettings(BY_CLIENT), filters }
+    const o = open(ENTRY, undefined, {}, { settings })
+    await settle(o)
+    await tab("Filter")
+    const row = () =>
+      inWindow().getByText(/Quantity is greater than/, {
+        selector: ".simetra-settings__title",
+      }).textContent
+    expect(row()).toContain("100")
+    expect(document.body.textContent).not.toContain(QUANTITY)
+    await press("Form")
+    expect(sent[0]!.settings.filters).toEqual(filters)
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    await settle(o)
+    await tab("Filter")
+    fireEvent.click(
+      inWindow().getByRole("button", { name: /^Remove: Quantity/ })
+    )
+    await later()
+    await press("Form")
+    expect(sent[1]!.settings).not.toHaveProperty("filters")
   })
 
   it("the focus follows a moved row, and after a removal stands on the next one", async () => {

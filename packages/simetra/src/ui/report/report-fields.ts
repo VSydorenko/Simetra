@@ -54,12 +54,14 @@ const STEPS = {
   year: "report.year",
 } as const satisfies Record<NonNullable<ReportDrillGroup["step"]>, MessageKey>
 
+type Measure = CatalogEntryReport["measures"][number]
+
 /** Назва поля чи групи; період групи зветься своїм кроком. */
 export function fieldTitle(
   report: CatalogEntryReport,
   { field, step }: ReportDrillGroup,
   words: {
-    title(element: CatalogEntryReport["fields"][number]): string
+    title(element: CatalogEntryReport["fields"][number] | Measure): string
     message(key: MessageKey): string
   }
 ): string {

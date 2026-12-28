@@ -1,5 +1,6 @@
 import { createElement, useCallback, type ReactElement } from "react"
 import {
+  reportCellAttribute,
   standardAttribute,
   scopeFieldOf,
   type CatalogEntry,
@@ -10,7 +11,8 @@ import {
 import { ValueList } from "../fields/value-list"
 import { useSingularTitles } from "../card/record-heading"
 import { useValuesTitle } from "../record-title"
-import { reportColumns } from "./report-fields"
+import type { FilterField } from "./filter-text"
+import { fieldTitle, reportColumns } from "./report-fields"
 import type { SheetContext } from "./sheet-part"
 
 /*
@@ -96,6 +98,24 @@ export function filterAttribute(
   const attribute = reportColumns(of).get(field)
   const register = catalog.registerById.get(report.sources[0]!.register)
   return attribute && carrierAsRef(attribute, catalog, register?.scopeKind)
+}
+
+/**
+ * What a condition of a filter names, for the words of the filter: a field, or a
+ * measure with the number of its cell.
+ */
+export function filterMember(
+  of: { readonly report: CatalogEntryReport; readonly catalog: CatalogIndex },
+  id: string,
+  words: Parameters<typeof fieldTitle>[2]
+): FilterField {
+  const measure = of.report.measures.find((one) => one.id === id)
+  return measure === undefined
+    ? {
+        title: fieldTitle(of.report, { field: id }, words),
+        attribute: filterAttribute(of, id),
+      }
+    : { title: words.title(measure), attribute: reportCellAttribute(id) }
 }
 
 /** Значення пари `{ type, id }` як посилання на її об'єкт. */

@@ -1,8 +1,9 @@
-import { createElement, useMemo, type ReactElement } from "react"
+import { createElement, Fragment, useMemo, type ReactElement } from "react"
 import type { UseReportResult } from "simetra/data/react"
 import {
   LIMIT_REASONS,
   momentToZonedTime,
+  reportFilterSides,
   reportName,
   reportRef,
   type CommandError,
@@ -22,12 +23,11 @@ import { useCellMenu } from "./cell-menu"
 import { FilterText } from "./filter-text"
 import { FormedAt } from "./formed-at"
 import {
-  filterAttribute,
+  filterMember,
   ScopeNames,
   scopeRoot,
   useReportRecordName,
 } from "./record-names"
-import { fieldTitle } from "./report-fields"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
 import {
   partNames,
@@ -256,10 +256,13 @@ function useAbout(
   const trees = (applied.settings.filters ?? []).map(
     ({ where }) => where as Filter
   )
-  const fieldOf = (field: string) => ({
-    title: fieldTitle(report, { field }, { title: context.title, message }),
-    attribute: filterAttribute(context, field),
-  })
+  const fieldOf = (id: string) =>
+    filterMember(context, id, { title: context.title, message })
+  const isByMeasure =
+    reportFilterSides(
+      trees.map((where) => ({ where })),
+      (id) => report.measures.some((one) => one.id === id)
+    ).measures.length > 0
   const root = scopeRoot(catalog, report.scopeKind)
   const scopes = [...new Set(applied.scopes.flatMap(({ ids }) => ids))]
   return [
@@ -282,10 +285,17 @@ function useAbout(
           {
             id: "filter",
             label: message("report.filter"),
-            value: createElement(FilterText, {
-              filter: trees.length === 1 ? trees[0]! : { and: trees },
-              fieldOf,
-            }),
+            value: createElement(
+              Fragment,
+              null,
+              createElement(FilterText, {
+                filter: trees.length === 1 ? trees[0]! : { and: trees },
+                fieldOf,
+              }),
+              // Рядків менше, а підсумок сталий: без цього він читався б як їх
+              // сума.
+              isByMeasure ? `. ${message("report.totalsAll")}` : null
+            ),
           },
         ]),
     // Звужене правами число читалось би як повне, тож рядок стоїть і без назв.

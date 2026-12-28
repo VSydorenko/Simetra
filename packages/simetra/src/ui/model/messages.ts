@@ -410,7 +410,7 @@ export const en = {
   "report.tooManyColumns":
     "There are too many columns. Remove a group of the columns or a measure, or take a longer step of the period.",
   "report.tooManyRows":
-    "There are too many rows. Remove a group of the rows or narrow the period or the filters.",
+    "There are too many rows. Remove a group of the rows, narrow the period or add a filter by a field: a filter by a measure does not lower this number.",
   "report.tooBigTable":
     "The table has too many cells. Remove some of its measures or a group of its rows or columns.",
   "report.blocksBalance":
@@ -419,6 +419,7 @@ export const en = {
     "The report takes too long to form. Narrow the period or the filters, or remove a table or a block of columns.",
   "report.forbidden": "You have no right to form this report. No access to",
   "report.previousKept": "The previous numbers are below.",
+  "report.totalsAll": "Totals cover all the data, not only the rows shown.",
   "report.formedAt": "Formed",
   "report.scope": "Access",
   "report.scopePart": "only the data open to you",
@@ -948,7 +949,7 @@ export const uk: Record<MessageKey, string> = {
   "report.tooManyColumns":
     "Забагато колонок. Приберіть групу з колонок чи показник або візьміть довший крок періоду.",
   "report.tooManyRows":
-    "Забагато рядків. Приберіть групу з рядків або звузьте період чи відбір.",
+    "Забагато рядків. Приберіть групу з рядків, звузьте період або додайте відбір за полем: відбір за показником цього числа не зменшує.",
   "report.tooBigTable":
     "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
   "report.blocksBalance":
@@ -957,6 +958,7 @@ export const uk: Record<MessageKey, string> = {
     "Звіт формується надто довго. Звузьте період чи відбори або приберіть таблицю чи блок колонок.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousKept": "Нижче попередні числа.",
+  "report.totalsAll": "Підсумки охоплюють усі дані, а не лише показані рядки.",
   "report.formedAt": "Сформовано",
   "report.scope": "Доступ",
   "report.scopePart": "лише відкрита вам частина даних",
