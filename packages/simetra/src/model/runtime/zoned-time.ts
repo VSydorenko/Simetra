@@ -8,6 +8,10 @@
  * мікросекунди.
  */
 import { isDate, normalDateTime } from "../schemas/value-type"
+import type { ReportPeriodStep } from "./report"
+
+/** What the `period` of an information register is truncated to. */
+export type RegisterStep = ReportPeriodStep | "second"
 
 /** A moment as the wall clock of a time zone shows it. */
 export interface ZonedTime {
