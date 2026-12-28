@@ -32,10 +32,20 @@ import { executeRead, prepareRead } from "./read"
 import type { TransactionHandle } from "./db-transaction"
 import type { AttemptDetail } from "./call-scope"
 
+/** Стан команди, один на всі її кадри. */
+export interface CommandMark {
+  active: boolean
+  /**
+   * Дедлайн обірвав тіло, що ще виконується: команда скінчилась, а її код — ні.
+   * Знята ознака `active` дала б йому відкрити справжній запис.
+   */
+  cut?: true
+}
+
 /** The async context of a running command: its attempt and phase depth. */
 export interface Frame {
   /** Знімається, коли команда завершилась: далі виклики — не вкладені. */
-  readonly command: { active: boolean }
+  readonly command: CommandMark
   readonly tx: Pick<TransactionHandle, "refuse">
   readonly depth: number
   /**
@@ -139,6 +149,10 @@ export function rejectNested(): void {
   const frame = frames.getStore()
   if (frame?.command.active === true) {
     throw frame.tx.refuse({ code: "command.nested" })
+  }
+  // Черга обірваного тіла вже закрита: відмовляє лише сам виклик.
+  if (frame?.command.cut === true) {
+    throw new CommandFailure({ code: "command.nested" })
   }
 }
 

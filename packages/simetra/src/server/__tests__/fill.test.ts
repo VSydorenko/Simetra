@@ -9,7 +9,11 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createDataHandler } from "../data-handler"
 import type { FillInput } from "../fill"
-import type { CommandRuntimeOptions } from "../runtime"
+import {
+  RUNTIME_METHODS,
+  type CommandRuntimeOptions,
+  type RuntimeMethod,
+} from "../runtime"
 import { fullSink, recordsOf } from "./diagnostics-support"
 import { failureOf, type Answer } from "./fake-database"
 import { LINES, fillCatalog, goods, order, plain, root } from "./fill-fixtures"
@@ -46,6 +50,12 @@ const PLAIN = { kind: "Catalog", name: "Plain" } as const
 const BRANCH = { kind: "Catalog", name: "Branch" } as const
 const ROW = "77777777-7777-4777-8777-777777777777"
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+const HTTP = {
+  secFetchSite: "same-origin",
+  origin: "https://app.example",
+  expectedOrigin: "https://app.example",
+}
 
 const NEW = { new: true, scope: COMPANY } as const
 const newOrder: FillInput = {
@@ -321,6 +331,65 @@ describe("fill: the order of the steps", () => {
     open()
     await Promise.all(four)
     expect(await runtime.fill(session, newOrder)).toBeDefined()
+  })
+})
+
+describe("fill: a runtime call of a hook cut at its deadline", () => {
+  const methods = Object.keys(RUNTIME_METHODS) as RuntimeMethod[]
+  const create = {
+    action: "create",
+    object: PLAIN,
+    id: ID,
+    values: { code: "A" },
+  } as const
+
+  it("is command.nested on every method, and nothing reaches the port", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] })
+    const late: Record<string, unknown> = {}
+    let done = false
+    const { db, runtime, hook } = await start(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 8_000))
+      for (const method of methods) {
+        const act = runtime[method] as (...a: unknown[]) => Promise<unknown>
+        const args =
+          method === "run"
+            ? [session, create]
+            : method === "fill"
+              ? [session, newOrder]
+              : [session, HTTP, HTTP]
+        late[method] = await act(...args).then(
+          () => "worked",
+          (error: { error?: { code: string } }) => error.error?.code
+        )
+      }
+      done = true
+      return {}
+    })
+    const refused = failureOf(runtime.fill(session, newOrder))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await refused).toEqual({ code: "command.timeout" })
+    const sent = db.calls.length
+    await vi.advanceTimersByTimeAsync(5_000)
+    // Виклик, що пройшов би, чекає на порт: дати йому дійти кінця.
+    for (let i = 0; i < 500 && !done; i++)
+      await new Promise((resolve) => setImmediate(resolve))
+    expect(db.calls).toHaveLength(sent)
+    expect(done).toBe(true)
+    // `attachFile` судить свій вхід раніше: каталог кейсу сховища не має.
+    expect(late).toEqual(
+      Object.fromEntries(
+        methods.map((method) => [
+          method,
+          method === "attachFile" ? "command.invalid" : "command.nested",
+        ])
+      )
+    )
+    // Хост поза контекстом хука кличе рантайм як завжди.
+    await runtime.run(session, create)
+    hook.mockImplementation(() => ({ values: { price: null } }))
+    expect(await runtime.fill(session, changedOrder)).toEqual({
+      values: { price: null },
+    })
   })
 })
 
@@ -925,11 +994,6 @@ describe("fill: the journal", () => {
 })
 
 describe("fill on the wire", () => {
-  const HTTP = {
-    secFetchSite: "same-origin",
-    origin: "https://app.example",
-    expectedOrigin: "https://app.example",
-  }
   const kernels = Object.fromEntries(
     [order, goods, plain, root].map((o) => [o.id, o.kernelHash])
   )
