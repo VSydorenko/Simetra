@@ -306,8 +306,15 @@ function prepareFill(state: RuntimeState, raw: unknown): PreparedFill {
     cause.type === "new" ? undefined : changedOf(object, cause.changed)
   if (changed !== undefined && "error" in changed) return refuse(changed.error)
   const source = input.source && objectOf(input.source.object)
-  if (input.source !== undefined && source === undefined)
-    refuse(invalid("source.object"))
+  // Хук читає джерело за наміром застосунку, тож ним є лише оголошений об'єкт, і
+  // лише для нового запису: решта звузила б захист до одного права читання.
+  if (
+    input.source !== undefined &&
+    (cause.type !== "new" ||
+      source === undefined ||
+      object.basedOn?.includes(source.id) !== true)
+  )
+    refuse(invalid("source"))
   if (object.filling !== undefined && fillingOf(state, object) === undefined)
     throw new CommandFailure({
       code: "command.invalid",
