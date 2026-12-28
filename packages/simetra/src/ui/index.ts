@@ -13,6 +13,11 @@ export {
   type RegisterQueryOptions,
   type RegisterSearch,
 } from "./register/register-address"
+export type {
+  RegisterKeyValue,
+  RegisterRecord,
+  RegisterRecordPlace,
+} from "./register/open-record"
 export type { MissingReason, ResultCell, ResultTarget } from "./result/types"
 export {
   PeriodPicker,
