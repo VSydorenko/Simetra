@@ -1,6 +1,6 @@
 // Дані розробника: `Country` і `Client` у заданій кількості (типово 250 —
 // дві повні сторінки по 100 і неповна), по два `Contract` на кожного `Client`
-// та кілька `Product` у групах. Залишку немає:
+// та кілька `Product` у групах із цінами в `ProductPrices`. Залишку немає:
 // його робить проведена прибуткова, а не рядок у таблиці регістра. Пише від `simetra_owner` напряму в
 // таблиці виду, повз рантайм: сід — інструмент бази розробника, а не команда.
 // Запуск: `node scripts/seed.mjs [кількість] [owner-uuid]`; без власника рядки
@@ -13,6 +13,14 @@ import { runSimetra } from "./run-process.mjs"
 
 const PRODUCTS = 5
 
+// Дати цін — початок доби в поясі проєкту (типовий UTC): таблиця вимагає
+// обрізаного періоду. Обидві в минулому, тож «чинні на сьогодні» бере пізнішу,
+// а на дату між ними — ранішу
+const PRICE_DATES = ["2025-01-01T00:00:00Z", "2025-03-01T00:00:00Z"]
+// Перші товари мають і третю ціну: історія в переліку різної довжини
+const THIRD_PRICE_DATE = "2025-06-01T00:00:00Z"
+const PRODUCTS_WITH_THIRD_PRICE = 2
+
 // Групи товарів: товари лягають у них по черзі
 const PRODUCT_FOLDERS = ["Fasteners", "Paints", "Tools"]
 
@@ -23,8 +31,8 @@ const CLIENT_STATUSES = ["active", "lead", "archived"]
 const CONTRACTS_PER_CLIENT = 2
 
 /**
- * Рядки `Country`, `Client`, `Contract` і `Product 1…5`; `code` — унікальний
- * `varchar(9)`.
+ * Рядки `Country`, `Client`, `Contract`, `Product 1…5` і їхні ціни; `code` —
+ * унікальний `varchar(9)`.
  */
 export async function seed(client, { count, owner }) {
   const countries = []
@@ -71,16 +79,29 @@ export async function seed(client, { count, owner }) {
       [id, `G${String(i + 1).padStart(8, "0")}`, name]
     )
   }
-  for (let i = 1; i <= PRODUCTS; i++)
+  for (let i = 1; i <= PRODUCTS; i++) {
+    const product = randomUUID()
     await client.query(
       "INSERT INTO app.product (id, code, description, parent_id) VALUES ($1, $2, $3, $4)",
       [
-        randomUUID(),
+        product,
         `P${String(i).padStart(8, "0")}`,
         `Product ${i}`,
         folders[(i - 1) % folders.length],
       ]
     )
+    // Прямий INSERT від власника, як решта рядків: команди запису незалежного
+    // регістра відомостей платформа ще не має (#1508)
+    const dates =
+      i <= PRODUCTS_WITH_THIRD_PRICE
+        ? [...PRICE_DATES, THIRD_PRICE_DATE]
+        : PRICE_DATES
+    for (const [n, period] of dates.entries())
+      await client.query(
+        "INSERT INTO app.product_prices (period, product_id, price) VALUES ($1, $2, $3)",
+        [period, product, i * 100 + n * 10]
+      )
+  }
 }
 
 function invokedAsCommand() {
@@ -122,7 +143,7 @@ if (invokedAsCommand()) {
     await seed(client, { count, owner })
     await client.query("COMMIT")
     console.log(
-      `seeded ${count} Country, ${count} Client, ${count * CONTRACTS_PER_CLIENT} Contract and ${PRODUCTS} Product rows in ${PRODUCT_FOLDERS.length} folders`
+      `seeded ${count} Country, ${count} Client, ${count * CONTRACTS_PER_CLIENT} Contract and ${PRODUCTS} Product rows in ${PRODUCT_FOLDERS.length} folders with their prices`
     )
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {})

@@ -24,10 +24,10 @@ import {
  * (користувачі, ролі, рядки) перестворює стару базу. Піднімається разом зі
  * зміною `DEMO_USERS` чи цього модуля.
  */
-export const SEED_VERSION = "4"
+export const SEED_VERSION = "5"
 
 /**
- * Рядки користувача: спільні `Country`, `Client`, `Contract` і `Product` засіву
+ * Рядки користувача: спільні `Country`, `Client`, `Contract`, `Product` і ціни засіву
  * чи власні `Client`.
  */
 export type SeedRows =
