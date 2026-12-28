@@ -3,12 +3,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   reportDrillSettings,
   reportFieldColumns,
+  reportKeyParts,
   type Filter,
   type ReportResult,
   type ReportSettings,
   type SessionClaims,
 } from "simetra/model"
 import { fromPgPool, type CommandRuntime } from "simetra/server"
+import { nested } from "../../../simetra/src/model/__tests__/report-tree"
 import { insertRow, newOrganization } from "./read-groups.support"
 import {
   OWN_GOODS_ROLE_ID,
@@ -73,7 +75,8 @@ const groupOf = (name: string) =>
   STEPS.includes(name)
     ? { field: field("period"), step: name as Step }
     : { field: field(name) }
-const blockOf = (names: string[]) => ({ groups: names.map(groupOf) })
+/** Гілка дерева: кожна група — усередині попередньої. */
+const branchOf = (names: string[]) => nested(...names.map(groupOf))
 
 interface Query {
   rows: string[]
@@ -93,8 +96,8 @@ const settingsOf = ({
   period,
   parts: [
     {
-      rows: [blockOf(rows)],
-      ...(cols === undefined ? {} : { cols: [blockOf(cols)] }),
+      rows: branchOf(rows),
+      ...(cols === undefined ? {} : { cols: branchOf(cols) }),
     },
   ],
   measures: measures.map(measure),
@@ -106,7 +109,7 @@ const run = (session: SessionClaims, settings: ReportSettings) =>
 type Part = ReportResult["parts"][number]
 type Key = Part["rows"][number]["key"]
 const textOf = (key: Key) =>
-  key.map(({ value }) =>
+  key.map((value) =>
     value.type === "empty"
       ? EMPTY
       : value.type === "noAccess"
@@ -115,6 +118,12 @@ const textOf = (key: Key) =>
           ? String(value.value)
           : value.id
   )
+
+/** Ключ рядка першої частини з його полями. */
+const keyOf = (
+  { applied }: ReportResult,
+  { node, key }: Part["rows"][number]
+) => reportKeyParts(applied.settings.parts[0]!.rows, node, key)
 
 /** Клітинки частини: `рядок / колонка показник` → число чи причина. */
 function cellsOf({ columns, rows }: Part): Record<string, string> {
@@ -336,9 +345,7 @@ describe("groups by an attribute of the target", () => {
 
   it("a hidden row has no name of its own, an empty one is another group", async () => {
     const { parts } = await run(sessions.full, settingsOf({ rows: ["family"] }))
-    const values = parts[0]!.rows.flatMap(({ key }) =>
-      key.map(({ value }) => value)
-    )
+    const values = parts[0]!.rows.flatMap(({ key }) => key)
     // Порядок: сховані посилання, за ними група без значення; порожнє — там, де
     // його тримає список.
     expect(values).toEqual([
@@ -460,7 +467,7 @@ describe("filters by a measure", () => {
       applied: result.applied,
       timezone: env.catalog.timezone,
       columns: columnsOf(),
-      ...{ key: row.key, part: 0, group: { field: field("good") } },
+      ...{ key: keyOf(result, row), part: 0, group: { field: field("good") } },
       measures: report().measures,
     })
     if ("refused" in drill) throw new Error(drill.refused.message)
@@ -607,7 +614,7 @@ describe("filters by an attribute of the target", () => {
     const all = await list()
     const [total, own, ...rest] = await list(leaf("isNull"))
     expect(rest).toEqual([])
-    expect(own).toEqual(all.find(({ key }) => key[0]?.value.type === "empty"))
+    expect(own).toEqual(all.find(({ key }) => key[0]?.type === "empty"))
     expect(total!.cells).toEqual(own!.cells)
   })
 
@@ -696,14 +703,16 @@ it("the total of a drill down of a visible or an empty group is the cell", async
       settingsOf({ rows: ["family", "month"] })
     )
     const rows = result.parts[0]!.rows.filter(
-      ({ key }) => !key.some(({ value }) => value.type === "noAccess")
+      ({ key }) => !key.some(({ type }) => type === "noAccess")
     )
     expect(rows.length).toBeGreaterThan(6)
-    for (const { key, cells } of rows) {
+    for (const row of rows) {
+      const { key, cells } = row
       const drill = reportDrillSettings({
         applied: result.applied,
         timezone: env.catalog.timezone,
-        ...{ columns, key, part: 0, group: { field: field("good") } },
+        ...{ columns, key: keyOf(result, row), part: 0 },
+        ...{ group: { field: field("good") } },
         measures: report().measures,
       })
       if ("refused" in drill) throw new Error(drill.refused.message)

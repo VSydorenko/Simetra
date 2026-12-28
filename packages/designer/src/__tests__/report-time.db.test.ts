@@ -3,7 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   reportDrillSettings,
   reportFieldColumns,
+  reportKeyParts,
   type Filter,
+  type ReportKeyPart,
   type ReportResult,
   type ReportSettings,
   type SessionClaims,
@@ -21,16 +23,18 @@ import {
   REPORT_ID,
   USER_ROLE_ID,
   dayOf,
-  expectedBlocks,
   expectedRows,
   expectedSheet,
+  expectedTree,
   generator,
   heldFlowTarget,
+  placeText,
   seedMovements,
   type Dates,
   type ExpectedRow,
   type Field,
   type Group,
+  type GroupNode,
   type Kind,
   type MeasureName,
   type Movement,
@@ -43,6 +47,7 @@ import {
   seedUnderMaintenance,
   sessionOf,
 } from "./support/db"
+import { nested } from "../../../simetra/src/model/__tests__/report-tree"
 import { asRole } from "../../../simetra/test/db/connection"
 import { planNodes, scansOf } from "../../../simetra/test/db/explain-plan"
 import { heldLogin, runtime, type Env } from "./tenant-creation.support"
@@ -105,12 +110,14 @@ interface Query {
   where?: Filter
   order?: ReportSettings["order"]
 }
-const blockOf = (groups: string[]) => ({
-  groups: groups.map(groupOf).map(({ field, step }) => ({
-    field: fieldId(field),
-    ...(step === undefined ? {} : { step }),
-  })),
-})
+/** Гілка дерева: кожна група — усередині попередньої. */
+const branchOf = (groups: string[], of = REPORT_ID) =>
+  nested(
+    ...groups.map(groupOf).map(({ field, step }) => ({
+      field: fieldId(field, of),
+      ...(step === undefined ? {} : { step }),
+    }))
+  )
 const settingsOf = ({
   period,
   groups,
@@ -123,8 +130,8 @@ const settingsOf = ({
   period,
   parts: [
     {
-      rows: [blockOf(groups)],
-      ...(cols === undefined ? {} : { cols: [blockOf(cols)] }),
+      rows: branchOf(groups),
+      ...(cols === undefined ? {} : { cols: branchOf(cols) }),
     },
   ],
   measures: measures.map((name) => measureId(name)),
@@ -138,9 +145,25 @@ const run = (
   from = rt
 ) => from.report(session, { report: of, settings })
 
-type Row = ReportResult["parts"][number]["rows"][number]
-const rowsOf = (result: ReportResult): Row[] => result.parts[0]!.rows
-const cellsOf = (row: Row) =>
+type Part = ReportResult["parts"][number]
+/** Ключ із полями: їх рядкові дає дерево застосованих налаштувань. */
+type Row = Omit<Part["rows"][number], "key"> & { key: ReportKeyPart[] }
+type Column = Omit<Part["columns"][number], "path"> & { path: ReportKeyPart[] }
+const rowsOf = ({ applied, parts }: ReportResult, at = 0): Row[] =>
+  parts[at]!.rows.map((row) => ({
+    ...row,
+    key: reportKeyParts(applied.settings.parts[at]!.rows, row.node, row.key),
+  }))
+const columnsOf = ({ applied, parts }: ReportResult, at = 0): Column[] =>
+  parts[at]!.columns.map((column) => ({
+    ...column,
+    path: reportKeyParts(
+      applied.settings.parts[at]!.cols,
+      column.node,
+      column.path
+    ),
+  }))
+const cellsOf = (row: Pick<Row, "cells">) =>
   row.cells.map((cell) => ("value" in cell ? cell.value : `?${cell.missing}`))
 const keyOf = (row: Row) => valuesOf(row.key)
 const valuesOf = (key: Row["key"]) =>
@@ -176,9 +199,7 @@ const documentFilter = (kind: Kind, id: string): Filter => ({
 const issuedBy = (field: Field, period: Dates): ReportSettings => ({
   variant: report(ISSUED_REPORT_ID).variants[0]!.id,
   period,
-  parts: [
-    { rows: [{ groups: [{ field: fieldId(field, ISSUED_REPORT_ID) }] }] },
-  ],
+  parts: [{ rows: branchOf([field], ISSUED_REPORT_ID) }],
   measures: [measureId("turnover", ISSUED_REPORT_ID)],
 })
 
@@ -432,14 +453,14 @@ describe("every level of a report cut in time", () => {
         settingsOf({ period: MIDDLE, groups: ["month", "recorder"] })
       )
     )
-    expect(rows.find((row) => row.level === 1)!.key).toEqual([
+    expect(rows.find((row) => row.key.length === 1)!.key).toEqual([
       {
         field: fieldId("period"),
         step: "month",
         value: { type: "value", value: "2025-01-01" },
       },
     ])
-    const document = rows.find((row) => row.level === 2)!.key[1]!
+    const document = rows.find((row) => row.key.length === 2)!.key[1]!
     expect(document).toMatchObject({
       field: fieldId("recorder"),
       value: { type: "hiddenRef", ref: { kind: "Document" } },
@@ -685,14 +706,13 @@ describe("a table: rows across columns", () => {
     ],
     ["the total × month", [], ["month"], MIDDLE],
   ]
-  const partOf = (result: ReportResult) => result.parts[0]!
   /** Колонки за ланцюгом і рядки, як їх показує результат. */
   const shownBy = (
     result: ReportResult,
     measures: number = MEASURES.length
   ) => ({
-    cols: partOf(result)
-      .columns.filter((_, i) => i % measures === 0)
+    cols: columnsOf(result)
+      .filter((_, i) => i % measures === 0)
       .map(({ path }) => valuesOf(path)),
     rows: rowsOf(result).map((row) => [keyOf(row).join("/"), ...cellsOf(row)]),
   })
@@ -737,7 +757,7 @@ describe("a table: rows across columns", () => {
             sessions[reader],
             settingsOf({ period, groups, cols, measures })
           )
-          const { columns } = partOf(result)
+          const columns = columnsOf(result)
           expect(new Set(columns.map(({ id }) => id)).size).toBe(columns.length)
           expect(columns.length).toBeGreaterThan(measures.length)
           expect(shownBy(result, measures.length)).toEqual(
@@ -783,7 +803,7 @@ describe("a table: rows across columns", () => {
         session,
         settingsOf({ period: MIDDLE, groups, cols })
       )
-      const { columns } = partOf(result)
+      const columns = columnsOf(result)
       const places = rowsOf(result).flatMap((row) =>
         columns.flatMap(({ path }, i) =>
           i % MEASURES.length === 0
@@ -929,10 +949,7 @@ describe("a table: rows across columns", () => {
         })
       )
       return [
-        [
-          "",
-          ...partOf(result).columns.map(({ path }) => valuesOf(path).join("/")),
-        ],
+        ["", ...columnsOf(result).map(({ path }) => valuesOf(path).join("/"))],
         ...plain(result),
       ]
     }
@@ -987,8 +1004,18 @@ describe("a table: rows across columns", () => {
 
 describe("several blocks of rows and of columns", () => {
   type Blocks = [rows: string[][], cols: string[][]]
+  const forest = (groups: string[]) => branchOf(groups)
+  const oracleTree = (blocks: string[][]) =>
+    blocks.flatMap((groups) =>
+      groups.reduceRight<GroupNode[]>(
+        (rows, name) => [
+          { ...groupOf(name), ...(rows.length === 0 ? {} : { rows }) },
+        ],
+        []
+      )
+    )
   const partsOf = ([rows, cols]: Blocks) => [
-    { rows: rows.map(blockOf), cols: cols.map(blockOf) },
+    { rows: rows.flatMap(forest), cols: cols.flatMap(forest) },
   ]
   /** Рядки й колонки в порядку показу, клітинки — за ключами. */
   const byKeys = (
@@ -996,15 +1023,14 @@ describe("several blocks of rows and of columns", () => {
     at = 0,
     measures: readonly MeasureName[] = MEASURES
   ) => {
-    const part = result.parts[at]
-    const heads = part!.columns
-      .map(({ block, path }, at) => ({
-        key: JSON.stringify([block, valuesOf(path)]),
+    const heads = columnsOf(result, at)
+      .map(({ node, path }, at) => ({
+        key: placeText(node, valuesOf(path)),
         at,
       }))
       .filter(({ at }) => at % measures.length === 0)
-    const rows = part!.rows.map((row) => ({
-      key: JSON.stringify([row.block, keyOf(row)]),
+    const rows = rowsOf(result, at).map((row) => ({
+      key: placeText(row.node, keyOf(row)),
       cells: cellsOf(row),
     }))
     return {
@@ -1042,10 +1068,10 @@ describe("several blocks of rows and of columns", () => {
     period: Dates,
     measures: readonly MeasureName[] = MEASURES
   ) => {
-    const expected = expectedBlocks(
+    const expected = expectedTree(
       of,
-      rows.map((groups) => groups.map(groupOf)),
-      cols.length === 0 ? [[]] : cols.map((groups) => groups.map(groupOf)),
+      oracleTree(rows),
+      oracleTree(cols),
       period,
       measures.some((name) => BALANCES.includes(name))
     )
@@ -1123,8 +1149,8 @@ describe("several blocks of rows and of columns", () => {
       const result = await run(sessions[reader], {
         ...settingsOf({ period: MIDDLE, groups: [] }),
         parts: parts.map(([[rows, cols], measures]) => ({
-          rows: rows.map(blockOf),
-          ...(cols.length === 0 ? {} : { cols: cols.map(blockOf) }),
+          rows: rows.flatMap(forest),
+          ...(cols.length === 0 ? {} : { cols: cols.flatMap(forest) }),
           ...(measures === undefined
             ? {}
             : { measures: measures.map((name) => measureId(name)) }),
@@ -1158,13 +1184,13 @@ describe("several blocks of rows and of columns", () => {
       const result = await run(session, {
         ...settingsOf({ period: MIDDLE, groups: [] }),
         parts: parts.map(([[rows, cols], measures]) => ({
-          rows: rows.map(blockOf),
-          ...(cols.length === 0 ? {} : { cols: cols.map(blockOf) }),
+          rows: rows.flatMap(forest),
+          ...(cols.length === 0 ? {} : { cols: cols.flatMap(forest) }),
           measures: measures.map((name) => measureId(name)),
         })),
       })
-      const places = result.parts.flatMap(({ columns, rows }, at) => {
-        const size = parts[at]![1].length
+      const places = parts.flatMap(([, { length: size }], at) => {
+        const [rows, columns] = [rowsOf(result, at), columnsOf(result, at)]
         return rows.flatMap((row) =>
           columns.flatMap(({ path }, i) =>
             i % size === 0
@@ -1212,15 +1238,15 @@ describe("several blocks of rows and of columns", () => {
       [org],
       [USER_ROLE_ID, READER_ROLE_ID, INTAKE_READER_ROLE_ID]
     )
-    const { parts } = await run(session, {
+    const result = await run(session, {
       ...settingsOf({
         period: { from: "2025-03-12", to: "2025-03-12" },
         groups: [],
         measures: ["receipt"],
       }),
       parts: [
-        { rows: [blockOf([])], cols: [blockOf(["recorder"])] },
-        { rows: [blockOf(["recorder"])] },
+        { rows: [], cols: branchOf(["recorder"]) },
+        { rows: branchOf(["recorder"]) },
       ],
     })
     const seenBy = (keys: Row["key"][]) =>
@@ -1232,8 +1258,8 @@ describe("several blocks of rows and of columns", () => {
         )
       )
     const expected = new Set(["Intake ref", "WriteOff hiddenRef"])
-    expect(seenBy(parts[0]!.columns.map(({ path }) => path))).toEqual(expected)
-    expect(seenBy(parts[1]!.rows.map(({ key }) => key))).toEqual(expected)
+    expect(seenBy(columnsOf(result).map(({ path }) => path))).toEqual(expected)
+    expect(seenBy(rowsOf(result, 1).map(({ key }) => key))).toEqual(expected)
   })
 
   // Мутація: `READ COMMITTED`.
@@ -1257,7 +1283,7 @@ describe("several blocks of rows and of columns", () => {
         }
       },
     })
-    const part = { rows: [blockOf(["month"])] }
+    const part = { rows: branchOf(["month"]) }
     const settings = {
       ...settingsOf({ period: OPEN, groups: [], measures: ["closing"] }),
       parts: [part, part],
@@ -1345,7 +1371,7 @@ describe("several blocks of rows and of columns", () => {
         for (const [i, cell] of cellsOf(row).entries()) {
           if (i % MEASURES.length !== closing || cell !== "?none") continue
           empty++
-          const { path } = result.parts[0]!.columns[i]!
+          const { path } = columnsOf(result)[i]!
           const total = await drilled(
             session,
             result,
@@ -1383,12 +1409,13 @@ describe("several blocks of rows and of columns", () => {
       }),
       parts: partsOf([[["region"], ["good"], ["recorder"]], [["month"]]]),
     })
-    expect(
-      result.parts[0]!.columns.map(({ path }) => valuesOf(path).join())
-    ).toEqual(["", ...["01", "02", "03", "04"].map((m) => `2025-${m}-01`)])
+    expect(columnsOf(result).map(({ path }) => valuesOf(path).join())).toEqual([
+      "",
+      ...["01", "02", "03", "04"].map((m) => `2025-${m}-01`),
+    ])
     const cells = Object.fromEntries(
       rowsOf(result)
-        .filter(({ block, level }) => block < 2 && level === 1)
+        .filter(({ node, key }) => node[0]! < 2 && key.length === 1)
         .map((row) => [keyOf(row)[0], cellsOf(row)])
     )
     expect(cells).toEqual({
@@ -1509,14 +1536,7 @@ it("a register of turnovers: months and documents equal the movements and their 
       period: OPEN,
       parts: [
         {
-          rows: [
-            {
-              groups: groups.map(({ field, step }) => ({
-                field: fieldId(field, ISSUED_REPORT_ID),
-                ...(step === undefined ? {} : { step }),
-              })),
-            },
-          ],
+          rows: branchOf(["month", "recorder"], ISSUED_REPORT_ID),
         },
       ],
       measures: [measureId("turnover", ISSUED_REPORT_ID)],
@@ -1983,7 +2003,7 @@ describe("the bound of rows", () => {
       await commandRefusal(
         run(session, {
           ...settingsOf(query),
-          parts: [part!, { rows: [{ groups: [] }] }],
+          parts: [part!, { rows: [] }],
         })
       )
     ).toEqual({ ...refusal, path: "settings.parts.1.rows" })
