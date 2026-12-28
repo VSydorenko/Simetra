@@ -250,7 +250,12 @@ beforeAll(async () => {
   authPool = new pg.Pool({
     connectionString: withAuthOptions(db.urls.auth),
   })
-  testRuntime = await createTestRuntime({ db, catalog: runtimeCatalog })
+  testRuntime = await createTestRuntime({
+    db,
+    catalog: runtimeCatalog,
+    // Документів тут немає, тож код їхніх об'єктів не потрібен
+    objectModules: "none",
+  })
   runtime = testRuntime.runtime
   openAuth = createAuth("open")
   closedAuth = createAuth("closed")

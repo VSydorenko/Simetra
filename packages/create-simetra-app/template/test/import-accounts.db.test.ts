@@ -113,7 +113,12 @@ const importFile = (file: string) =>
 beforeAll(async () => {
   db = await openRunDatabase()
   authPool = new pg.Pool({ connectionString: withAuthOptions(db.urls.auth) })
-  testRuntime = await createTestRuntime({ db, catalog: runtimeCatalog })
+  testRuntime = await createTestRuntime({
+    db,
+    catalog: runtimeCatalog,
+    // Документів тут немає, тож код їхніх об'єктів не потрібен
+    objectModules: "none",
+  })
   auth = createAuth()
   dir = await mkdtemp(join(tmpdir(), "simetra-import-accounts-"))
 }, 240_000)
