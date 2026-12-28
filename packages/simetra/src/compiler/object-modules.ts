@@ -1,4 +1,4 @@
-import { KIND_REGISTRY } from "../model"
+import { KIND_REGISTRY } from "simetra/model"
 import { GENERATED_HEADER } from "./codegen"
 import type { CompiledModel } from "./compile"
 import { compareStrings, diagnostic, type Diagnostic } from "./diagnostics"
