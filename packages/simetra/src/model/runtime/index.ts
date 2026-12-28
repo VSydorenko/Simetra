@@ -13,6 +13,7 @@ export * from "./report-drill"
 export {
   reportMeasureFacts,
   reportSettingsRefusals,
+  type ReportJudgeOptions,
   type ReportSettingsRefusal,
 } from "./report-judge"
 export * from "./filter-operators"

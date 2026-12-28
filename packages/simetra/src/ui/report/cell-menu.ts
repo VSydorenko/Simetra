@@ -17,6 +17,7 @@ import {
   reportDrillSettings,
   reportGroupSettings,
   reportHeldFields,
+  reportKeyCondition,
   reportName,
   reportStandardFieldOf,
   type Filter,
@@ -82,31 +83,6 @@ function groupsLeft(
   })
 }
 
-/** Умова «це поле має це значення»; група періоду її не має: кроку умова не знає. */
-function whenOf({
-  field,
-  step,
-  value,
-}: ReportKeyPart): LookRule["when"] | undefined {
-  if (step !== undefined) return undefined
-  switch (value.type) {
-    case "empty":
-      return { attribute: field, op: "isNull" }
-    case "value":
-      return { attribute: field, op: "eq", value: value.value }
-    case "ref":
-    case "hiddenRef": {
-      const { ref, id } = value
-      const isPair = reportStandardFieldOf(field) === "recorder"
-      return {
-        ...{ attribute: field, op: "eq" },
-        value:
-          isPair && ref !== null ? { type: `${ref.kind}.${ref.name}`, id } : id,
-      }
-    }
-  }
-}
-
 /** The menu of a cell of the sheet, and the window it opens. */
 export function useCellMenu(
   applied: ReportApplied | undefined,
@@ -115,6 +91,7 @@ export function useCellMenu(
     "report" | "catalog" | "options" | "title" | "recordName"
   >,
   look?: ReportLook,
+  fixed: NonNullable<ReportSettings["filters"]> = [],
   format?: {
     /** Adds the rule, or takes the same one away. */
     toggle(this: void, rule: LookRule): void
@@ -151,11 +128,17 @@ export function useCellMenu(
     const start = (settings: ReportSettings) => {
       // Новий звіт виглядає як ці числа. Що стоїть на екрані, каже людина, коли
       // вже вибирала: відбір дії стає поруч, інакше його було б не зняти.
+      const held = fixed.map((one) => JSON.stringify(one))
       const had = (applied.settings.filters ?? []).map((one) =>
         JSON.stringify(one)
       )
       const added = (settings.filters ?? [])
-        .filter((one) => !had.includes(JSON.stringify(one)))
+        // Закріплене карткою на новій сторінці стає звичайним відбором.
+        .filter(
+          (one) =>
+            !had.includes(JSON.stringify(one)) ||
+            held.includes(JSON.stringify(one))
+        )
         .flatMap(({ where }) => filterFields(where as Filter))
       const screen = look?.screen && [...new Set([...look.screen, ...added])]
       const seen = screen === undefined ? look : { ...look, screen }
@@ -163,7 +146,7 @@ export function useCellMenu(
       open({ subject, choice, form: true, derived: true })
     }
     return { columns, start }
-  }, [applied, columns, look, name, openReport, subject])
+  }, [applied, columns, fixed, look, name, openReport, subject])
 
   const fieldOf = useScreenField(report)
   /** Відбори, що їх показують рядки: їх умова клітинки замінює. */
@@ -289,8 +272,12 @@ export function useCellMenu(
     if (format === undefined || press.cell?.type === "missing") return []
     const last = path.at(-1)
     const value = column === undefined ? undefined : row.valueAt(column)
+    const own = last && columns.get(last.field)
+    // Група періоду умови не має: кроку умова не знає.
     const when =
-      column !== undefined || last === undefined ? undefined : whenOf(last)
+      column !== undefined || own === undefined || last?.step !== undefined
+        ? undefined
+        : (reportKeyCondition(last!, own) as LookRule["when"] | undefined)
     return branch(
       "style",
       message("report.styleBy"),

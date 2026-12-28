@@ -624,15 +624,18 @@ describe("the look of the person", () => {
     expect(looks(h)).toEqual(["ready", GREEN, GREEN])
   })
 
-  it("alone is seen on the old numbers too, and on those in flight", async () => {
+  it("for other settings leaves the old numbers alone; «restyle» changes only them", async () => {
     const h = await formed()
     const { settings } = h.handle.getSnapshot()
     const next = { ...settings, period: YEAR }
     h.handle.choose({ settings: next })
     h.handle.choose({ settings: next, look: GREEN })
-    expect(looks(h)).toEqual(["settings-changed", GREEN, GREEN])
+    expect(looks(h)).toEqual(["settings-changed", GREEN, undefined])
+    h.handle.restyle({ format: [] })
+    expect(looks(h)).toEqual(["settings-changed", GREEN, { format: [] }])
     h.handle.form()
     await settle()
+    // Числа в дорозі сформовано вже для вибраного: вигляд, змінений тим часом, їхній.
     h.handle.choose({ settings: next })
     await h.sent[1]!.answer("11")
     expect(looks(h)).toEqual(["ready", undefined, undefined])

@@ -1,19 +1,15 @@
 import { ArrowDown, ArrowUp, X } from "lucide-react"
-import {
-  createElement,
-  useLayoutEffect,
-  useRef,
-  type ReactElement,
-  type ReactNode,
-} from "react"
+import { createElement, useRef, type ReactElement, type ReactNode } from "react"
 import { useTexts } from "../../messages"
 import { Button } from "../../primitives/button"
+import { useRowFocus } from "../../primitives/row-focus"
 
 export interface SettingRow {
+  /** Tells the row from the others wherever it stands. */
   readonly key: string
-  /** The words of the row; the buttons are named by them. */
-  readonly title: string
-  /** What stands instead of the words, such as a mark with a label. */
+  /** What the row is about: its buttons are named by it. */
+  readonly title: ReactNode
+  /** What stands instead of the title, such as a mark with a label. */
   readonly face?: ReactNode
   /** The place in depth, for a list of groups. */
   readonly level?: number
@@ -23,30 +19,47 @@ export interface SettingRow {
   readonly onRemove?: (() => void) | undefined
 }
 
+/** An icon button of one row: a reader hears what it does and with what. */
+export const RowButton = (props: {
+  part: string
+  words: string
+  /** What the row is about. */
+  of: ReactNode
+  glyph: typeof X
+  onClick: (() => void) | undefined
+}): ReactElement =>
+  createElement(
+    Button,
+    {
+      ...{ variant: "ghost", "data-part": props.part, title: props.words },
+      disabled: props.onClick === undefined,
+      onClick: () => props.onClick?.(),
+    },
+    createElement(props.glyph, { size: "1em", "aria-hidden": true }),
+    createElement(
+      "span",
+      { className: "simetra-hidden-text" },
+      `${props.words}: `,
+      props.of
+    )
+  )
+
 /**
- * A list a person arranges: every row has its own buttons. A button of a row that
- * moved keeps the focus, so a series of presses carries the row on.
+ * A list a person arranges: every row has its own buttons. The focus stays on the
+ * button of the row that moved, so a series of presses carries it on.
  */
 export function SettingRows(props: {
   label: string
   rows: readonly SettingRow[]
   /** Said instead of an empty list. */
   empty?: string
+  /** What adds a row; it takes the focus when the last row is gone. */
+  children?: ReactNode
 }): ReactElement {
-  const { label, rows, empty } = props
+  const { label, rows, empty, children } = props
   const { message } = useTexts()
-  const list = useRef<HTMLUListElement>(null)
-  // Рядок переїжджає разом із натиснутою кнопкою, і браузер забирає фокус.
-  const pressed = useRef<{ key: string; part: string }>(undefined)
-  useLayoutEffect(() => {
-    const last = pressed.current
-    if (last === undefined) return
-    pressed.current = undefined
-    ;[...(list.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])]
-      .find((row) => row.dataset.row === last.key)
-      ?.querySelector<HTMLElement>(`[data-part="${last.part}"]`)
-      ?.focus()
-  })
+  const list = useRef<HTMLDivElement>(null)
+  const keepFocus = useRowFocus(list, "row", ".simetra-settings__add button")
   const button = (
     row: SettingRow,
     part: string,
@@ -54,48 +67,57 @@ export function SettingRows(props: {
     glyph: typeof X,
     act: (() => void) | undefined
   ) =>
-    createElement(
-      Button,
-      {
-        ...{ variant: "ghost", "data-part": part, title: words },
-        "aria-label": `${words}: ${row.title}`,
-        disabled: act === undefined,
-        onClick: () => {
-          pressed.current = { key: row.key, part }
-          act?.()
-        },
-      },
-      createElement(glyph, { size: "1em", "aria-hidden": true })
-    )
-  if (rows.length === 0 && empty !== undefined)
-    return createElement("p", { className: "simetra-settings__note" }, empty)
+    createElement(RowButton, {
+      ...{ part, words, glyph, of: row.title },
+      onClick:
+        act &&
+        (() => {
+          keepFocus(row.key, `[data-part="${part}"]`)
+          act()
+        }),
+    })
   return createElement(
-    "ul",
-    { ref: list, className: "simetra-settings__rows", "aria-label": label },
-    rows.map((row) =>
-      createElement(
-        "li",
-        {
-          ...{ key: row.key, "data-row": row.key },
-          className: "simetra-settings__row",
-          style: { "--settings-level": row.level ?? 0 } as object,
-        },
-        createElement(
-          "span",
-          { className: "simetra-settings__title" },
-          row.face ?? row.title
+    "div",
+    { ref: list },
+    rows.length === 0
+      ? empty === undefined
+        ? null
+        : createElement("p", { className: "simetra-settings__note" }, empty)
+      : createElement(
+          "ul",
+          { className: "simetra-settings__rows", "aria-label": label },
+          rows.map((row) =>
+            createElement(
+              "li",
+              {
+                ...{ key: row.key, "data-row": row.key },
+                className: "simetra-settings__row",
+                style: { "--settings-level": row.level ?? 0 } as object,
+              },
+              createElement(
+                "span",
+                { className: "simetra-settings__title" },
+                row.face ?? row.title
+              ),
+              row.children,
+              "onUp" in row
+                ? button(row, "up", message("columns.up"), ArrowUp, row.onUp)
+                : null,
+              "onDown" in row
+                ? button(
+                    ...([row, "down", message("columns.down")] as const),
+                    ...([ArrowDown, row.onDown] as const)
+                  )
+                : null,
+              "onRemove" in row
+                ? button(
+                    ...([row, "remove", message("action.remove")] as const),
+                    ...([X, row.onRemove] as const)
+                  )
+                : null
+            )
+          )
         ),
-        row.children,
-        "onUp" in row
-          ? button(row, "up", message("columns.up"), ArrowUp, row.onUp)
-          : null,
-        "onDown" in row
-          ? button(row, "down", message("columns.down"), ArrowDown, row.onDown)
-          : null,
-        "onRemove" in row
-          ? button(row, "remove", message("action.remove"), X, row.onRemove)
-          : null
-      )
-    )
+    children
   )
 }

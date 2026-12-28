@@ -224,7 +224,9 @@ const screen = useReportScreen({
 })
 return (
   <ReportFrame screen={screen} quick="strip" part>
-    <ReportBar screen={screen} />
+    <ReportBar screen={screen}>
+      <ReportMore screen={screen} />
+    </ReportBar>
     <ReportBody>
       <ReportQuick screen={screen} />
       <ReportNumbers screen={screen} />
@@ -238,10 +240,17 @@ return (
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
 - `fixedNote` says beside a fixed filter where it comes from.
+- `ReportMore` is the «…» with the settings window: a person changes the period, groups,
+  measures, filters, order, rules of look and palette. `ReportFrame` draws the window. What
+  the person changes stays with the open report and never touches your declaration; `view`,
+  `format` and `screen` of the variant are only where the person starts. A button of your
+  own opens the same window with `screen.settings.open()`. `settingsPlace` of
+  `useReportScreen` lets your route keep it open, so that «Back» closes the window; without
+  it «Back» leaves the page.
 
 ## The menu of a number, and opening a report from code
 
-A press on a number opens its menu: break down by a field, filter, order, group, open
+A press on a number opens its menu: break down by a field, filter, order, group, format, open
 the record, copy. Break down, filter, order and group open the same report again as a page
 of its own, formed at once, so they need a page of the report made with `reportRoute`: a
 report that stands only in a card has none of them. Nothing else is declared. Add items of

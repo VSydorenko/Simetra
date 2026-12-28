@@ -4087,6 +4087,13 @@
     border-bottom: 1px solid var(--color-line-subtle);
   }
 
+  /* Вибір у рядку — своєї ширини: на всю він забрав би місце назви */
+  .simetra-settings__row > .simetra-select {
+    flex: none;
+    width: auto;
+    max-width: 60%;
+  }
+
   .simetra-settings__title {
     flex: 1;
     min-width: 0;

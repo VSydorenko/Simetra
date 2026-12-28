@@ -297,4 +297,42 @@ describe("the rows of the screen", () => {
     })
     expect(off.look).toEqual(look)
   })
+
+  const fieldOf = (id: string) =>
+    FIELDS.filter(({ column }) => column.name === id)
+  const seen = (of: typeof variant, choice: Parameters<typeof shownRows>[2]) =>
+    shownRows(fieldOf, of, choice, KYIV).map(({ column, chosen }) => [
+      column.name,
+      chosen?.condition,
+    ])
+
+  // Рядок «не вибрано» над чинним відбором був би неправдою, хто б не вибрав екран.
+  it("a filter the form cannot say has no row, whoever has chosen the screen", () => {
+    const bare = { ...variant, screen: [], filters: [] }
+    const filters = [leaf("ne", A)]
+    const choice = { settings: { ...settings, filters } }
+    expect(seen(bare, choice)).toEqual([])
+    expect(seen(bare, { ...choice, look: { screen: [F] } })).toEqual([])
+    const none = { settings: { ...settings, filters: [] } }
+    expect(seen(bare, { ...none, look: { screen: [F] } })).toEqual([
+      [F, undefined],
+    ])
+  })
+
+  it("the row leads the filter of the person, not the hidden one of the variant", () => {
+    const hidden = {
+      ...{ ...variant, screen: [] },
+      filters: [leaf("in", [A, B])],
+    } as unknown as typeof variant
+    const choice = {
+      settings: {
+        ...settings,
+        filters: [leaf("in", [A, B]), leaf("eq", A)],
+      },
+    }
+    expect(seen(hidden, choice)).toEqual([[F, { in: [A] }]])
+    expect(seen(hidden, { ...choice, look: { screen: [F] } })).toEqual([
+      [F, { in: [A] }],
+    ])
+  })
 })

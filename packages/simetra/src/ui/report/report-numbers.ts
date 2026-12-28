@@ -201,7 +201,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
       ? (["report.idle", "report.outdated"] as const)
       : (WORDS[status] ?? [])
   const { menuOf, window } = useCellMenu(
-    ...([applied, context, report.resultLook] as const),
+    ...([applied, context, report.resultLook, props.screen.fixed] as const),
     {
       toggle: props.screen.toggleRule,
       ask: (rule) => props.screen.settings.open({ rule }),

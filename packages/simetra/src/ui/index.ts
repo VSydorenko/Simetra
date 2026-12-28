@@ -39,6 +39,11 @@ export {
   type ReportFrameProps,
 } from "./report/report-quick"
 export { ReportMore } from "./report/report-more"
+export type {
+  LookRule as ReportLookRule,
+  SettingsDraft as ReportSettingsDraft,
+} from "./report/settings/settings-draft"
+export type { SettingsStart as ReportSettingsStart } from "./report/settings/settings-window"
 export { ReportNumbers } from "./report/report-numbers"
 export { useDerivedReport, type DerivedReport } from "./report/derived-report"
 export { useOpenReport } from "./report/open-report"

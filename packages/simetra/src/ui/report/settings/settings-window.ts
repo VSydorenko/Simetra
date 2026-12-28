@@ -25,7 +25,7 @@ import { screenOf } from "../screen-filters"
 import type { ReportScreen } from "../use-report-screen"
 import { FiltersTab, MainTab } from "./filter-tabs"
 import { RulesTab, type RuleStart } from "./rules-tab"
-import type { SettingsDraft } from "./settings-draft"
+import { addRule, type LookRule, type SettingsDraft } from "./settings-draft"
 import {
   LookTab,
   MeasuresTab,
@@ -45,6 +45,12 @@ const TAB_OF: Readonly<Record<string, string>> = {
   ...{ period: "main", parts: "structure", measures: "measures" },
   ...{ filters: "filters", order: "order" },
 }
+const tabOf = ({ path }: SettingsRefusal): string =>
+  TAB_OF[String(path[0])] ?? "main"
+
+/** Власні показники частини теж стоять на вкладці показників. */
+const placed = (path: readonly PropertyKey[]): readonly PropertyKey[] =>
+  path[0] === "parts" && path[2] === "measures" ? path.slice(2) : path
 
 /** Чому звіт копії не візьме: спершу форма, тоді той самий суд, що в запиті. */
 function useRefusals(
@@ -54,12 +60,12 @@ function useRefusals(
   const { message } = useTexts()
   const catalog = useCatalogIndex()
   return useMemo(() => {
-    if (settings.measures.length === 0)
+    if ((settings.parts[0]!.measures ?? settings.measures).length === 0)
       return [{ path: ["measures"], text: message("report.noMeasures") }]
     const form = reportSettingsSchema.safeParse(settings)
     if (!form.success)
       return form.error.issues.map(({ path }) => ({
-        ...{ path, text: message("report.refused") },
+        ...{ path: placed(path), text: message("report.refused") },
       }))
     const of = { report: entry, catalog }
     const columns = reportColumns(of)
@@ -69,7 +75,7 @@ function useRefusals(
       // Мова не впливає на те, чи прийме умову обчислювач.
       sortLanguage: "en",
     }).map(({ path, reason }) => ({
-      path,
+      path: placed(path),
       text: message(REASONS[reason ?? ""] ?? "report.refused"),
     }))
   }, [entry, catalog, settings, message])
@@ -105,7 +111,10 @@ export function SettingsWindow(props: {
   const refusals = useRefusals(screen, draft)
   // Недописана дата копії ще не дійшла: формувати з попередньою не можна.
   const periodReady = useRef(true)
-  const isChanged = JSON.stringify(draft) !== JSON.stringify(initial)
+  // Правило, набране й не додане: «Сформувати» бере і його.
+  const [pending, setPending] = useState<LookRule>()
+  const isChanged =
+    pending !== undefined || JSON.stringify(draft) !== JSON.stringify(initial)
   const changed = useRef(isChanged)
   changed.current = isChanged
   const question = useExitQuestion({
@@ -130,19 +139,20 @@ export function SettingsWindow(props: {
     [
       "rules",
       "report.rules",
-      createElement(RulesTab, { ...tabProps, start: start?.rule }),
+      createElement(RulesTab, {
+        ...{ ...tabProps, start: start?.rule, onPending: setPending },
+      }),
     ],
     ["look", "report.look", createElement(LookTab, tabProps)],
   ]
   const refusalOf = (id: string) =>
-    refusals.find(({ path }) => TAB_OF[String(path[0])] === id)?.text
+    refusals.find((one) => tabOf(one) === id)?.text
   const form = () => {
     const [refused] = refusals
-    if (refused !== undefined)
-      return setTab(TAB_OF[String(refused.path[0])] ?? "main")
+    if (refused !== undefined) return setTab(tabOf(refused))
     if (!periodReady.current) return setTab("main")
     onClose()
-    apply(draft)
+    apply(pending === undefined ? draft : addRule(draft, pending))
   }
   const label = `${message("report.settingsTitle")}: ${name}`
   return createElement(
@@ -182,7 +192,7 @@ export function SettingsWindow(props: {
     ),
     question.asking
       ? createElement(QuestionDialog, {
-          ...{ about: "exit", text: ["report.unapplied"] },
+          ...{ about: "discard", text: ["report.unapplied"] },
           ...{ onStay: question.stay, onLeave: question.leave },
         })
       : null

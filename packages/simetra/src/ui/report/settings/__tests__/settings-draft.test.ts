@@ -1,12 +1,14 @@
 import { standardElementId, type ReportSettings } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import { moved } from "../../../primitives/row-focus"
 import {
   addGroup,
   groupsOf,
-  moved,
+  measuresOf,
   orderOf,
   removeFilter,
   setGroups,
+  setMeasures,
   setOrder,
   setScreen,
   withRule,
@@ -91,10 +93,40 @@ describe("the filters", () => {
   })
 
   it("the screen keeps its order; a field comes last", () => {
-    const next = setScreen(draft, PRODUCT, true)
+    const next = setScreen(draft, PRODUCT, true, [CLIENT])
     expect(next.look.screen).toEqual([CLIENT, PRODUCT])
-    expect(setScreen(next, CLIENT, false).look.screen).toEqual([PRODUCT])
+    expect(setScreen(next, CLIENT, false, [CLIENT]).look.screen).toEqual([
+      PRODUCT,
+    ])
   })
+})
+
+it("the measures are changed where the report takes them from", () => {
+  const next = setMeasures(draft, [CLIENT])
+  expect([next.settings.measures, measuresOf(next)]).toEqual([
+    [CLIENT],
+    [CLIENT],
+  ])
+  const [part] = settings.parts
+  const own = {
+    ...draft,
+    settings: { ...settings, parts: [{ ...part!, measures: [PRODUCT] }] },
+  }
+  const changed = setMeasures(own, [CLIENT])
+  expect(measuresOf(changed)).toEqual([CLIENT])
+  expect(changed.settings.measures).toEqual([SUM])
+})
+
+it("a mark taken off and put back gives the same screen", () => {
+  const three = {
+    ...draft,
+    look: { ...draft.look, screen: [CLIENT, PRODUCT, SUM] },
+  }
+  const usual = three.look.screen
+  for (const field of usual) {
+    const off = setScreen(three, field, false, usual)
+    expect(setScreen(off, field, true, usual)).toEqual(three)
+  }
 })
 
 describe("a rule of the look", () => {

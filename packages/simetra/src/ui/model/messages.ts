@@ -346,7 +346,7 @@ export const en = {
   "report.noMeasures": "Choose at least one measure.",
   "report.orderNote":
     "Without an order of their own the groups go by name, periods and documents by time.",
-  "report.addOrder": "+ Field…",
+  "report.addOrder": "+ Field or measure…",
   "report.direction": "Direction",
   "report.palette": "Colours of the levels",
   "report.paletteBlue": "Blue",
@@ -373,8 +373,8 @@ export const en = {
   "report.onScreen": "on the screen",
   "report.addFilter": "+ Filter by a field…",
   "report.measure": "Measure",
-  "report.bound": "Bound",
-  "report.style": "Look",
+  "report.bound": "Value",
+  "report.style": "Style",
   "report.addRule": "Add a rule",
   "report.styleBy": "Format",
   "report.styleRed": "in red",
@@ -388,7 +388,7 @@ export const en = {
   "report.refusedBalance":
     "A balance is counted for one document only: leave one condition “equals” on the document.",
   "report.unapplied":
-    "The settings are changed, and the report has not got them.",
+    "You changed the settings, but the report does not use them yet.",
   "report.more": "More actions of the report",
   "report.one": "Report",
   "report.tooMuch":
@@ -871,7 +871,7 @@ export const uk: Record<MessageKey, string> = {
   "report.noMeasures": "Виберіть хоч один показник.",
   "report.orderNote":
     "Без власного порядку групи стоять за назвою, а періоди й документи — за часом.",
-  "report.addOrder": "+ Поле…",
+  "report.addOrder": "+ Поле чи показник…",
   "report.direction": "Напрям",
   "report.palette": "Палітра рівнів",
   "report.paletteBlue": "Синя",
@@ -898,8 +898,8 @@ export const uk: Record<MessageKey, string> = {
   "report.onScreen": "на екрані",
   "report.addFilter": "+ Відбір за полем…",
   "report.measure": "Показник",
-  "report.bound": "Межа",
-  "report.style": "Вигляд",
+  "report.bound": "Значення",
+  "report.style": "Стиль",
   "report.addRule": "Додати правило",
   "report.styleBy": "Оформити",
   "report.styleRed": "червоним",
@@ -911,7 +911,7 @@ export const uk: Record<MessageKey, string> = {
     "Звіт не може назвати документи: одного з їхніх видів немає.",
   "report.refusedBalance":
     "Залишок рахується лише за одним документом: лишіть одну умову «дорівнює» на документ.",
-  "report.unapplied": "Налаштування змінено, а звіт їх ще не дістав.",
+  "report.unapplied": "Налаштування змінено, але звіт їх ще не застосував.",
   "report.more": "Інші дії зі звітом",
   "report.one": "Звіт",
   "report.tooMuch":

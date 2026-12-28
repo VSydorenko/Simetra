@@ -18,8 +18,10 @@ import {
 import { useCatalogIndex, useCatalogReport } from "../catalog"
 import { useTexts } from "../messages"
 import { reportColumns } from "./report-fields"
-import { isChanged, ownLook } from "./screen-filters"
+import { isChanged, ownLook, screenOf } from "./screen-filters"
 import {
+  sameRule,
+  setRule,
   withRule,
   type LookRule,
   type SettingsDraft,
@@ -90,8 +92,9 @@ export interface ReportScreen {
   /** Forms the report; an unfinished date of the period holds it back. */
   form(): void
   /**
-   * One more rule of the look, seen at once: the same one again is taken away.
-   * The numbers are not formed anew.
+   * One more rule for the numbers on the screen, seen at once: the same one again
+   * is taken away, another style of the same condition takes its place. The
+   * numbers are not formed anew.
    */
   toggleRule(rule: LookRule): void
   /** The settings window: `ReportFrame` draws it. */
@@ -119,7 +122,7 @@ const NONE: ReportScreen["fixed"] = []
 
 /**
  * An open report for a screen of an application: draw it with `ReportFrame`,
- * `ReportBar`, `ReportQuick` and `ReportNumbers`; `ReportHost` is made of the same.
+ * `ReportBar`, `ReportMore`, `ReportQuick` and `ReportNumbers`; `ReportHost` is made of the same.
  */
 export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const { instance = ONLY_ONE, initial, fixed = NONE, auto = false } = options
@@ -166,14 +169,14 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     if (ready.current) formNow()
   }
   const [isOwnOpen, setOwnOpen] = useState(false)
-  const [start, setStart] = useState<SettingsStart>()
+  const [asked, setAsked] = useState<{ start: SettingsStart; of: unknown }>()
   const place = options.settingsPlace ?? {
     isOpen: isOwnOpen,
     onOpen: () => setOwnOpen(true),
     onClose: () => setOwnOpen(false),
   }
   // Правило з меню несе число: без права на числа не лишається й воно.
-  const isStale = start !== undefined && report.result === undefined
+  const isStale = asked !== undefined && asked.of !== report.result
   const isOpen = place.isOpen && !isStale
   useEffect(() => {
     if (place.isOpen && isStale) place.onClose()
@@ -223,28 +226,37 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       formNow()
     },
     settings: {
-      ...{ isOpen, start },
+      ...{ isOpen, start: asked?.start },
       open(next) {
-        setStart(next)
+        setAsked(next && { start: next, of: report.result })
         place.onOpen()
       },
       close: place.onClose,
     },
     toggleRule(rule) {
-      const whole = reportLookOf(variant, choice.look)
+      // Людина оформлює те, що бачить, а не вибране зараз: числа могли бути
+      // сформовані інакше.
+      const format = withRule(seen.format, rule)
+      const isOn = format.some((one) => sameRule(one, rule))
+      report.restyle(ownLook(formed ?? variant, { ...fit(resultLook), format }))
+      if (formed !== variant) return
       const own = ownLook(variant, {
-        ...choice.look,
-        format: withRule(whole.format, rule),
+        ...look,
+        format: setRule(reportLookOf(variant, look).format, rule, isOn),
       })
-      // Ті самі налаштування: змінився лише вигляд, і чисел він не чекає.
-      report.choose({
-        settings,
-        off,
-        ...(own === undefined ? {} : { look: own }),
-      })
+      // `restyle` уже показав його: вибране лише не розходиться з показаним.
+      report.choose({ settings, off, ...(own && { look: own }) })
     },
     apply({ settings: next, off: aside, look: whole }) {
-      const own = ownLook(variant, whole)
+      // Чого людина на екрані не міняла, те й далі каже варіант.
+      const usual = screenOf(variant, {
+        ...{ settings: next, off: aside, look: { ...look, format: [] } },
+      })
+      const isOwn =
+        look?.screen !== undefined ||
+        JSON.stringify(usual) !== JSON.stringify(whole.screen)
+      const { screen, ...rest } = whole
+      const own = ownLook(variant, isOwn ? { ...rest, screen } : rest)
       // Дата, недописана на екрані, вже не чинна: період каже вікно.
       setChoices((times) => times + 1)
       report.choose({

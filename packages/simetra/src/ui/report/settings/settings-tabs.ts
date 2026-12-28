@@ -19,14 +19,15 @@ import {
   addGroup,
   groupsOf,
   hasGroup,
-  moved,
   orderOf,
+  measuresOf,
   setGroups,
   setMeasures,
   setOrder,
   setView,
   type SettingsDraft,
 } from "./settings-draft"
+import { moved } from "../../primitives/row-focus"
 import { SettingRows } from "./setting-rows"
 import { Add, NamedSelect, Note, Refusals, useGroupTitles } from "./tab-parts"
 
@@ -84,16 +85,16 @@ export function StructureTab(props: SettingsTabProps): ReactElement {
             )
           ),
       })),
-    }),
-    createElement(Add, {
-      label: message("report.addGroup"),
-      options: free.map((one) => ({
-        ...{ value: reportGroupKey(one), label: titleOf(one) },
-      })),
-      onAdd: (key) => {
-        const group = free.find((one) => reportGroupKey(one) === key)
-        if (group !== undefined) onChange(addGroup(draft, group))
-      },
+      children: createElement(Add, {
+        label: message("report.addGroup"),
+        options: free.map((one) => ({
+          ...{ value: reportGroupKey(one), label: titleOf(one) },
+        })),
+        onAdd: (key) => {
+          const group = free.find((one) => reportGroupKey(one) === key)
+          if (group !== undefined) onChange(addGroup(draft, group))
+        },
+      }),
     })
   )
 }
@@ -104,7 +105,7 @@ export function MeasuresTab(props: SettingsTabProps): ReactElement {
   const { entry, titleOf } = screen
   const { message } = useTexts()
   const id = useId()
-  const { measures: shown } = draft.settings
+  const shown = measuresOf(draft)
   const all = [
     ...shown,
     ...entry.measures.flatMap((one) => (shown.includes(one.id) ? [] : one.id)),
@@ -209,12 +210,12 @@ export function OrderTab(props: SettingsTabProps): ReactElement {
             )
           ),
       })),
-    }),
-    createElement(Add, {
-      label: message("report.addOrder"),
-      options: free.map((by) => ({ value: by, label: nameOf(by) })),
-      onAdd: (by) =>
-        onChange(setOrder(draft, [...order, { by, direction: "asc" }])),
+      children: createElement(Add, {
+        label: message("report.addOrder"),
+        options: free.map((by) => ({ value: by, label: nameOf(by) })),
+        onAdd: (by) =>
+          onChange(setOrder(draft, [...order, { by, direction: "asc" }])),
+      }),
     })
   )
 }

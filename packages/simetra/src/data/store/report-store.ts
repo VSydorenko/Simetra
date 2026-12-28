@@ -91,8 +91,8 @@ export interface ReportSnapshot extends ReportChoice {
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
   /**
-   * What the person changed in the look of `result`. A look chosen together with
-   * other settings waits for the forming, a look alone is seen at once.
+   * What the person changed in the look of `result`. A look chosen for the
+   * settings of `result` is seen at once, one for other settings waits for them.
    */
   readonly resultLook: ReportLook | undefined
   /**
@@ -110,6 +110,8 @@ export interface ReportHandle {
   subscribe(listener: () => void): () => void
   /** Changes what is chosen and sends nothing. */
   choose(choice: ReportChoice): void
+  /** Changes the look of the numbers there are, whatever is chosen now. */
+  restyle(look: ReportLook | undefined): void
   /** Forms the report with the current settings; cancels the previous request. */
   form(): void
   /**
@@ -267,6 +269,8 @@ function createInstance(
     | {
         readonly abort: AbortController
         start?: number
+        /** Що запитано, текстом. */
+        readonly settings: string
         look: ReportLook | undefined
       }
     | undefined
@@ -326,6 +330,7 @@ function createInstance(
     stop()
     const current: NonNullable<typeof run> = {
       ...{ abort: new AbortController(), look: choice.look },
+      settings: JSON.stringify(choice.settings),
     }
     const asked = choice.settings
     run = current
@@ -359,7 +364,7 @@ function createInstance(
         signal: current.abort.signal,
       })
       const { look } = current
-      settle({ value, settings: JSON.stringify(asked), start, look })
+      settle({ value, settings: current.settings, start, look })
     } catch (error) {
       settle(
         error instanceof CommandFailure
@@ -395,12 +400,17 @@ function createInstance(
       // Відмова була про попередні налаштування: з новими це просто старі числа.
       if (typeof last === "object" && next.settings !== choice.settings)
         last = "none"
-      // Змінився лише вигляд: чисел він не міняє, тож формування не чекає.
-      if (JSON.stringify(next.settings) === JSON.stringify(choice.settings)) {
-        if (formed !== undefined) formed = { ...formed, look: next.look }
-        if (run !== undefined) run.look = next.look
-      }
+      // Вигляд чисел не міняє, тож формування не чекає; але числам інших
+      // налаштувань він чужий.
+      const text = JSON.stringify(next.settings)
+      if (formed?.settings === text) formed = { ...formed, look: next.look }
+      if (run?.settings === text) run.look = next.look
       choice = next
+      changed()
+    },
+    restyle(look) {
+      if (formed === undefined) return
+      formed = { ...formed, look }
       changed()
     },
     form: () => void form(),

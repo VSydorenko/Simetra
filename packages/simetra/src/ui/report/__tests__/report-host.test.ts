@@ -21,6 +21,7 @@ import type {
   ReportResultPart,
   ReportSettings,
   WireReportRequest,
+  reportVariantSettings,
 } from "simetra/model"
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import {
@@ -927,6 +928,27 @@ describe("the menu of a cell", () => {
     expect(row(opened({ screen: [RECORDER] }, document), RECORDER)).toBeNull()
   })
 
+  it("the fixed filter of a card gets a row in the new report, also on a screen of one's own", async () => {
+    const started: OpenReportStart[] = []
+    const settings = reportVariantSettings(BY_CLIENT)
+    const o = open(
+      ENTRY,
+      undefined,
+      { openReport: () => (start) => void started.push(start) },
+      { settings, look: { screen: [PRODUCT] } }
+    )
+    await o.show({ instance: "card", fixed: [eq(master)] as never })
+    await o.form()
+    const [asked] = sent.slice(-1)
+    await asked!.answer(answer(asked!.settings, byClient()))
+    fireEvent.click(cell(o, "165.000"), { detail: 1 })
+    await later()
+    await press('[data-do="order"]')
+    await press('[data-do="order:asc"]')
+    expect(started[0]!.choice.settings.filters).toEqual([eq(master)])
+    expect(started[0]!.choice.look?.screen).toEqual([PRODUCT, CLIENT])
+  })
+
   it("the condition of a cell replaces the shown filter and leaves the variant's hidden one", async () => {
     const hidden = {
       where: {
@@ -1177,7 +1199,7 @@ describe("the settings window", () => {
     await later()
     expect(inWindow().queryByText("Client")).toBeNull()
     await press("Cancel")
-    fireEvent.click(within(ask()!).getByRole("button", { name: "Leave" }))
+    fireEvent.click(within(ask()!).getByRole("button", { name: "Discard" }))
     await later()
     expect(isOpen()).toBe(false)
     expect(sent).toHaveLength(1)
@@ -1233,15 +1255,64 @@ describe("the settings window", () => {
     await later()
     fireEvent.click(document.querySelector('[data-do="style:green"]')!)
     await later()
-    expect(inWindow().getByLabelText<HTMLInputElement>("Bound").value).toBe(
+    expect(inWindow().getByLabelText<HTMLInputElement>("Value").value).toBe(
       "165.000"
     )
-    await press("Add a rule")
-    expect(
-      inWindow().getByRole("list", { name: "Formatting" }).textContent
-    ).toContain("Quantity is less than 165.000")
+    // Набране, а не додане «Form» теж бере.
     await press("Form")
     await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
     expect(o.region.querySelectorAll('[data-style="green"]').length).toBe(2)
+  })
+
+  it("«Form» without a change leaves the variant as it is", async () => {
+    const o = await formed()
+    await settle(o)
+    await press("Form")
+    await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
+    expect(sent[1]!.settings).toEqual(sent[0]!.settings)
+    expect(o.variant("By client").getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("the focus follows a moved row, and after a removal stands on the next one", async () => {
+    const o = await formed()
+    await settle(o)
+    await tab("Structure")
+    const focused = () => document.activeElement?.textContent
+    await press("Move down: Client")
+    expect(focused()).toBe("Move down: Client")
+    await press("Remove: Product")
+    expect(focused()).toBe("Remove: Client")
+    await press("Remove: Client")
+    expect(document.activeElement?.getAttribute("role")).toBe("combobox")
+  })
+
+  it("a name is formatted on the numbers seen, not by the variant chosen since", async () => {
+    const rule = (value: string) => ({
+      ...{ when: { attribute: QUANTITY, op: "gt" as const, value } },
+      style: "green" as const,
+    })
+    const o = open({
+      ...REPORT,
+      variants: [{ ...BY_CLIENT, format: [rule("1000")] }, BY_PRODUCT],
+    })
+    await o.form()
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    const green = () => o.region.querySelectorAll('[data-style="green"]').length
+    const before = green()
+    expect(before).toBeGreaterThan(0)
+    // Другий варіант іще формується: на екрані числа першого.
+    fireEvent.click(o.variant("By product"))
+    await flush()
+    const name = [...o.region.querySelectorAll("[data-place]")].find(
+      (one) => one.textContent === "Master"
+    )!
+    fireEvent.contextMenu(name)
+    await later()
+    fireEvent.click(document.querySelector('[data-do="style"]')!)
+    await later()
+    fireEvent.click(document.querySelector('[data-do="style:red"]')!)
+    await later()
+    expect(green()).toBe(before)
+    expect(o.region.querySelectorAll('[data-style="red"]')).toHaveLength(1)
   })
 })

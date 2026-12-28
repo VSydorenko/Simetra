@@ -206,12 +206,33 @@ export function shownRows(
   timezone: string
 ): ScreenRow[] {
   const variant = withScreen(declared, choice)
-  const added = addedFields(variant, choice)
   const fields = screenOf(declared, choice).flatMap((id) => fieldOf(id))
   return screenRows(fields, variant, choice, timezone).filter(
-    ({ chosen, column }) => chosen !== undefined || !added.includes(column.name)
+    (row) => !isSilent(row, declared, choice)
   )
 }
+
+/**
+ * The row would say «not selected» while a filter of its field is in force that no
+ * condition of the form can say. The developer who brings a field to the screen
+ * beside such a filter of the variant means the row for one more.
+ */
+export const isSilent = (
+  { chosen, column }: ScreenRow,
+  declared: Variant,
+  { settings }: ReportChoice
+): boolean =>
+  chosen === undefined &&
+  (settings.filters ?? []).some(
+    (filter) =>
+      filterFields(filter.where as Filter).every(
+        (field) => field === column.name
+      ) &&
+      !(
+        declared.screen.includes(column.name) &&
+        declared.filters?.some((own) => same(own, filter))
+      )
+  )
 
 /**
  * The rows of the screen fields. A filter of the variant that no row starts
@@ -225,7 +246,15 @@ export function screenRows(
 ): ScreenRow[] {
   const starts = fields.map((field) => startOf(field, variant, timezone))
   const fixed = (variant.filters ?? []).filter((one) => !starts.includes(one))
-  const own = fixed.reduce(without, settings.filters ?? [])
+  const free = fixed.reduce(without, settings.filters ?? [])
+  // Додане людиною рядок показує раніше за відбір варіанта того самого поля:
+  // зняти вона хоче своє.
+  const isOfVariant = (one: ReportFilter) =>
+    variant.filters?.some((of) => same(of, one)) === true
+  const own = [
+    ...free.filter((one) => !isOfVariant(one)),
+    ...free.filter(isOfVariant),
+  ]
   return fields.map((field) => {
     const find = (filters: readonly ReportFilter[]) => {
       for (const filter of filters) {

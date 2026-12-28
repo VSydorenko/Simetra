@@ -1,4 +1,10 @@
-import { createElement, Fragment, useState, type ReactElement } from "react"
+import {
+  createElement,
+  Fragment,
+  useEffect,
+  useState,
+  type ReactElement,
+} from "react"
 import {
   REPORT_STYLES,
   reportCellAttribute,
@@ -13,8 +19,8 @@ import { Button } from "../../primitives/button"
 import { Field, type FieldControl } from "../../primitives/field"
 import { FilterText } from "../filter-text"
 import { filterAttribute } from "../record-names"
-import { setRules, withRule, type LookRule } from "./settings-draft"
-import { moved } from "./settings-draft"
+import { moved } from "../../primitives/row-focus"
+import { addRule, measuresOf, setRules, type LookRule } from "./settings-draft"
 import { SettingRows } from "./setting-rows"
 import { NamedSelect, Note, useGroupTitles } from "./tab-parts"
 import type { SettingsTabProps } from "./settings-tabs"
@@ -45,17 +51,20 @@ export interface RuleStart {
 
 /** The rules that colour the numbers; the last one that holds wins. */
 export function RulesTab(
-  props: SettingsTabProps & { start?: RuleStart | undefined }
+  props: SettingsTabProps & {
+    start?: RuleStart | undefined
+    /** Tells the rule a person has made and not added; `undefined` — none. */
+    onPending(this: void, rule: LookRule | undefined): void
+  }
 ): ReactElement {
-  const { screen, draft, onChange, start } = props
+  const { screen, draft, onChange, start, onPending } = props
   const { entry, titleOf } = screen
   const { message } = useTexts()
   const catalog = useCatalogIndex()
   const groupTitle = useGroupTitles(screen)
   const { format } = draft.look
   const [rule, setRule] = useState({
-    measure:
-      start?.measure ?? draft.settings.measures[0] ?? entry.measures[0]!.id,
+    measure: start?.measure ?? measuresOf(draft)[0] ?? entry.measures[0]!.id,
     op: "lt" as Op,
     value: (start?.value ?? "0") as unknown,
     style: start?.style ?? ("red" as LookRule["style"]),
@@ -75,12 +84,31 @@ export function RulesTab(
   }))
   const styleOf = (value: string | null) =>
     REPORT_STYLES.find((one) => one === value)
+  // Та сама умова може стояти двічі лише в оголошенні розробника.
+  const keyOf = (at: number) => {
+    const text = JSON.stringify(format[at]!.when)
+    const before = format.slice(0, at)
+    return `${text} ${before.filter(({ when }) => JSON.stringify(when) === text).length}`
+  }
   const step = (at: number, by: -1 | 1) =>
     at + by < 0 || at + by >= format.length
       ? undefined
       : () => onChange(setRules(draft, moved(format, at, by)))
-  const isReady =
+  const made: LookRule | undefined =
     error === undefined && typeof rule.value === "string" && rule.value !== ""
+      ? {
+          when: { attribute: rule.measure, op: rule.op, value: rule.value },
+          style: rule.style,
+        }
+      : undefined
+  // Набране, а не додане: «Сформувати» його не губить.
+  const [isTouched, setTouched] = useState(start !== undefined)
+  const touch = (part: Partial<typeof rule>) => {
+    setTouched(true)
+    setRule((now) => ({ ...now, ...part }))
+  }
+  const pending = isTouched ? made : undefined
+  useEffect(() => onPending(pending), [JSON.stringify(pending)])
   const attribute = { ...reportCellAttribute(rule.measure), name: "bound" }
   return createElement(
     Fragment,
@@ -89,15 +117,21 @@ export function RulesTab(
     createElement(SettingRows, {
       label: message("report.rules"),
       rows: format.map(({ when, style }, at) => {
-        const { title } = fieldOf(when.attribute)
+        const words = createElement(FilterText, {
+          ...{ filter: when as Filter, fieldOf },
+        })
         return {
-          ...{ key: `${at} ${JSON.stringify(when)}`, title },
-          face: createElement(FilterText, { filter: when as Filter, fieldOf }),
+          ...{ key: keyOf(at), title: words },
           children: createElement(
             "span",
             { className: "simetra-settings__style", "data-style": style },
             createElement(NamedSelect, {
-              label: `${message("report.style")}: ${title}`,
+              label: createElement(
+                Fragment,
+                null,
+                `${message("report.style")}: `,
+                words
+              ),
               ...{ options: styles, value: style },
               onChange: (next) => {
                 const found = styleOf(next)
@@ -136,8 +170,7 @@ export function RulesTab(
           ...{ value: one.id, label: titleOf(one) },
         })),
         value: rule.measure,
-        onChange: (measure) =>
-          measure !== null && setRule((now) => ({ ...now, measure })),
+        onChange: (measure) => measure !== null && touch({ measure }),
       }),
       createElement(NamedSelect, {
         label: message("filter.kind"),
@@ -147,7 +180,7 @@ export function RulesTab(
         value: rule.op,
         onChange: (next) => {
           const op = OP_NAMES.find((one) => one === next)
-          if (op !== undefined) setRule((now) => ({ ...now, op }))
+          if (op !== undefined) touch({ op })
         },
       }),
       createElement(Field, {
@@ -160,7 +193,7 @@ export function RulesTab(
             condition: true,
             onChange: (value, refused) => {
               setError(refused)
-              setRule((now) => ({ ...now, value }))
+              touch({ value })
             },
           }),
       }),
@@ -169,20 +202,18 @@ export function RulesTab(
         ...{ options: styles, value: rule.style },
         onChange: (next) => {
           const style = styleOf(next)
-          if (style !== undefined) setRule((now) => ({ ...now, style }))
+          if (style !== undefined) touch({ style })
         },
       }),
       createElement(
         Button,
         {
           "data-action": "add-rule",
-          disabled: !isReady,
+          disabled: made === undefined,
           onClick: () => {
-            const { measure, op, value, style } = rule
-            const when = { attribute: measure, op, value: value as string }
-            // Те саме правило вдруге тут не знімає: для цього є хрестик.
-            if (format.some((one) => sameRule(one, { when, style }))) return
-            onChange(setRules(draft, withRule(format, { when, style })))
+            if (made === undefined) return
+            setTouched(false)
+            onChange(addRule(draft, made))
           },
         },
         message("report.addRule")
@@ -190,6 +221,3 @@ export function RulesTab(
     )
   )
 }
-
-const sameRule = (a: LookRule, b: LookRule) =>
-  JSON.stringify([a.when, a.style]) === JSON.stringify([b.when, b.style])

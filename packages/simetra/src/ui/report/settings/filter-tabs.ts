@@ -1,9 +1,16 @@
 import { X } from "lucide-react"
-import { createElement, Fragment, useState, type ReactElement } from "react"
+import {
+  createElement,
+  Fragment,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 import { periodDates, type Filter } from "simetra/model"
 import { useTimeZone } from "../../catalog"
 import { useTexts } from "../../messages"
-import { Button } from "../../primitives/button"
+import { useRowFocus } from "../../primitives/row-focus"
 import { PeriodPicker } from "../../result/period-picker"
 import { FilterText } from "../filter-text"
 import {
@@ -16,6 +23,7 @@ import { filterAttribute } from "../record-names"
 import { useCatalogIndex } from "../../catalog"
 import {
   enteredFilter,
+  isSilent,
   screenRows,
   withRow,
   type ReportFilter,
@@ -23,6 +31,7 @@ import {
 } from "../screen-filters"
 import type { ReportScreen } from "../use-report-screen"
 import { removeFilter, setScreen, type SettingsDraft } from "./settings-draft"
+import { RowButton } from "./setting-rows"
 import { Add, Note, Refusals, useGroupTitles } from "./tab-parts"
 import type { SettingsTabProps } from "./settings-tabs"
 
@@ -43,7 +52,10 @@ function useDraftFilters({ screen, draft, onChange }: SettingsTabProps) {
     screen: fields.map(({ column }) => column.name),
   }
   const choice = { settings: draft.settings, off: draft.off }
-  const rows = screenRows(fields, variant, choice, timezone)
+  // Рядок «не вибрано» над чинним відбором, якого форма не скаже, був би неправдою.
+  const rows = screenRows(fields, variant, choice, timezone).filter(
+    (row) => !isSilent(row, screen.variant, choice)
+  )
   const chosen = rows.flatMap((row) => row.chosen?.filter ?? [])
   const others = [...(draft.settings.filters ?? []), ...draft.off].filter(
     (one) =>
@@ -120,6 +132,8 @@ export function MainTab(
 export function FiltersTab(props: SettingsTabProps): ReactElement {
   const { screen, draft, onChange } = props
   const { message } = useTexts()
+  // Знята й поставлена знову позначка вертає поле на його місце.
+  const [usual] = useState(draft.look.screen)
   const titleOf = useGroupTitles(screen)
   const { held, rows, others, acts } = useDraftFilters(props)
   // Доданий рядок ще без значення: відбором він стане, коли значення виберуть.
@@ -128,23 +142,24 @@ export function FiltersTab(props: SettingsTabProps): ReactElement {
     chosen !== undefined ||
     added.includes(column.name) ||
     draft.look.screen.includes(column.name)
-  const remove = (title: string, act: () => void) =>
-    createElement(
-      Button,
-      {
-        ...{ variant: "ghost", title: message("action.remove"), onClick: act },
-        "aria-label": `${message("action.remove")}: ${title}`,
+  const list = useRef<HTMLDivElement>(null)
+  const keepFocus = useRowFocus(list, "row", ".simetra-settings__add button")
+  const remove = (key: string, of: ReactNode, act: () => void) =>
+    createElement(RowButton, {
+      ...{ part: "remove", words: message("action.remove"), of, glyph: X },
+      onClick: () => {
+        keepFocus(key, '[data-part="remove"]')
+        act()
       },
-      createElement(X, { size: "1em", "aria-hidden": true })
-    )
+    })
   // Прибраний відбір прибирає й свій рядок з екрана: порожнім він лишався б тут.
   const drop = (field: string, next: SettingsDraft) => {
     setAdded((now) => now.filter((one) => one !== field))
-    onChange(setScreen(next, field, false))
+    onChange(setScreen(next, field, false, usual))
   }
   return createElement(
-    Fragment,
-    null,
+    "div",
+    { ref: list },
     createElement(Note, null, message("report.filtersNote")),
     createElement(Refusals, { ...props, of: "filters" }),
     held.map(({ column, condition }) =>
@@ -160,7 +175,10 @@ export function FiltersTab(props: SettingsTabProps): ReactElement {
       const isOn = draft.look.screen.includes(field)
       return createElement(
         "div",
-        { key: field, className: "simetra-settings__filter" },
+        {
+          ...{ key: field, "data-row": field },
+          className: "simetra-settings__filter",
+        },
         createElement(FilterRow, { row, title, ...acts(row) }),
         createElement(
           "label",
@@ -168,11 +186,11 @@ export function FiltersTab(props: SettingsTabProps): ReactElement {
           createElement("input", {
             ...{ type: "checkbox", checked: isOn },
             "aria-label": `${message("report.onScreen")}: ${title}`,
-            onChange: () => onChange(setScreen(draft, field, !isOn)),
+            onChange: () => onChange(setScreen(draft, field, !isOn, usual)),
           }),
           message("report.onScreen")
         ),
-        remove(title, () =>
+        remove(field, title, () =>
           drop(
             field,
             row.chosen === undefined
@@ -185,9 +203,10 @@ export function FiltersTab(props: SettingsTabProps): ReactElement {
     others.map((filter) =>
       createElement(OtherFilter, {
         ...{ key: JSON.stringify(filter), screen, filter },
-        action: remove(message("report.filter"), () =>
-          onChange(removeFilter(draft, filter))
-        ),
+        action: (words) =>
+          remove(JSON.stringify(filter), words, () =>
+            onChange(removeFilter(draft, filter))
+          ),
       })
     ),
     createElement(Add, {
@@ -206,25 +225,22 @@ export function FiltersTab(props: SettingsTabProps): ReactElement {
 function OtherFilter(props: {
   screen: ReportScreen
   filter: ReportFilter
-  action: ReactElement
+  action(words: ReactNode): ReactElement
 }): ReactElement {
   const { screen, filter, action } = props
   const catalog = useCatalogIndex()
   const titleOf = useGroupTitles(screen)
+  const words = createElement(FilterText, {
+    filter: filter.where as Filter,
+    fieldOf: (field) => ({
+      title: titleOf({ field }),
+      attribute: filterAttribute({ report: screen.entry, catalog }, field),
+    }),
+  })
   return createElement(
     "div",
-    { className: "simetra-settings__row" },
-    createElement(
-      "span",
-      { className: "simetra-settings__title" },
-      createElement(FilterText, {
-        filter: filter.where as Filter,
-        fieldOf: (field) => ({
-          title: titleOf({ field }),
-          attribute: filterAttribute({ report: screen.entry, catalog }, field),
-        }),
-      })
-    ),
-    action
+    { className: "simetra-settings__row", "data-row": JSON.stringify(filter) },
+    createElement("span", { className: "simetra-settings__title" }, words),
+    action(words)
   )
 }

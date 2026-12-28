@@ -21,14 +21,6 @@ export interface SettingsDraft {
 
 type Order = NonNullable<ReportSettings["order"]>
 
-/** The list with the item one place earlier or later. */
-export function moved<T>(list: readonly T[], at: number, by: -1 | 1): T[] {
-  const next = [...list]
-  const [item] = next.splice(at, 1)
-  next.splice(at + by, 0, item!)
-  return next
-}
-
 // Рушій бере одну частину з одним блоком рядків.
 export const groupsOf = ({
   settings,
@@ -92,13 +84,28 @@ export function addGroup(
   return "settings" in result ? { ...draft, settings: result.settings } : draft
 }
 
-export const setMeasures = (
+/** The measures the report shows: those of the part, when it has its own. */
+export const measuresOf = ({ settings }: SettingsDraft): readonly string[] =>
+  settings.parts[0]!.measures ?? settings.measures
+
+/** Puts the measures where they stood: into the part or beside it. */
+export function setMeasures(
   draft: SettingsDraft,
   measures: readonly string[]
-): SettingsDraft => ({
-  ...draft,
-  settings: { ...draft.settings, measures: [...measures] },
-})
+): SettingsDraft {
+  const { settings } = draft
+  const [part, ...parts] = settings.parts
+  return {
+    ...draft,
+    settings:
+      part!.measures === undefined
+        ? { ...settings, measures: [...measures] }
+        : {
+            ...settings,
+            parts: [{ ...part!, measures: [...measures] }, ...parts],
+          },
+  }
+}
 
 export const setView = (
   draft: SettingsDraft,
@@ -134,15 +141,27 @@ export function removeFilter(
   }
 }
 
+/** `usual` — the order of the screen without a change: a field comes back to it. */
 export const setScreen = (
   draft: SettingsDraft,
   field: string,
-  isOn: boolean
+  isOn: boolean,
+  usual: readonly string[]
 ): SettingsDraft => {
   const others = draft.look.screen.filter((one) => one !== field)
+  const before = usual.slice(0, Math.max(0, usual.indexOf(field)))
+  // Місце — одразу за останнім із тих, що звично стоять перед ним.
+  const at = usual.includes(field)
+    ? Math.max(0, ...others.map((one, i) => (before.includes(one) ? i + 1 : 0)))
+    : others.length
   return {
     ...draft,
-    look: { ...draft.look, screen: isOn ? [...others, field] : others },
+    look: {
+      ...draft.look,
+      screen: isOn
+        ? [...others.slice(0, at), field, ...others.slice(at)]
+        : others,
+    },
   }
 }
 
@@ -153,6 +172,22 @@ export const setRules = (
   format: readonly LookRule[]
 ): SettingsDraft => ({ ...draft, look: { ...draft.look, format: [...format] } })
 
+export const sameRule = (a: LookRule, b: LookRule) =>
+  same(a.when, b.when) && a.style === b.style
+
+/** The rules with this one in force, or without a rule of its condition. */
+export function setRule(
+  format: readonly LookRule[],
+  rule: LookRule,
+  isOn: boolean
+): LookRule[] {
+  const at = format.findIndex((one) => same(one.when, rule.when))
+  if (!isOn) return format.filter((_, i) => i !== at)
+  return at < 0
+    ? [...format, rule]
+    : format.map((one, i) => (i === at ? rule : one))
+}
+
 /**
  * The rules after one more: the same one again is taken away, another style of the
  * same condition takes the place of the first.
@@ -161,8 +196,9 @@ export function withRule(
   format: readonly LookRule[],
   rule: LookRule
 ): LookRule[] {
-  const at = format.findIndex((one) => same(one.when, rule.when))
-  if (at < 0) return [...format, rule]
-  if (format[at]!.style === rule.style) return format.filter((_, i) => i !== at)
-  return format.map((one, i) => (i === at ? rule : one))
+  return setRule(format, rule, !format.some((one) => sameRule(one, rule)))
 }
+
+/** The copy with the rule in force. */
+export const addRule = (draft: SettingsDraft, rule: LookRule): SettingsDraft =>
+  setRules(draft, setRule(draft.look.format, rule, true))

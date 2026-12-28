@@ -1,4 +1,10 @@
-import { createElement, Fragment, useId, type ReactElement } from "react"
+import {
+  createElement,
+  Fragment,
+  useId,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 import type { ReportDrillGroup } from "simetra/model"
 import { useTexts } from "../../messages"
 import { Select, type SelectProps } from "../../primitives/select"
@@ -35,7 +41,7 @@ export function Refusals(props: {
 
 /** Вибір, чию назву видно лише диктору: на екрані її каже місце. */
 export function NamedSelect(
-  props: Omit<SelectProps, "aria-labelledby"> & { label: string }
+  props: Omit<SelectProps, "aria-labelledby"> & { label: ReactNode }
 ): ReactElement {
   const { label, ...select } = props
   const id = useId()
