@@ -1330,6 +1330,8 @@ describe("write fate", () => {
       fate: "not_applied",
     })
     expect(r.hint).toMatch(/current version/)
+    // Чужий об'єкт змінив код застосунку: перечитувати свій рядок марно.
+    expect(r.hint).toMatch(/not the object of your call.*repeat your call/)
     expect(r.hint).not.toMatch(/`expected`/)
   })
 

@@ -538,13 +538,17 @@ function refusalOf(
       if (detail === undefined || !CONFLICT_REASONS.includes(detail)) {
         return INTERNAL
       }
-      if (error.hint === undefined) {
-        return { code: "command.conflict", reason: detail }
+      // Хук пише й інші об'єкти: без назви клієнт узяв би чужий конфлікт за
+      // конфлікт свого запису й лишив би людині тільки скасування.
+      const refusal = {
+        code: "command.conflict" as const,
+        reason: detail,
+        ...(phase?.kind === "write" ? { object: refOf(phase.object) } : {}),
       }
+      if (error.hint === undefined) return refusal
       return isVersion(error.hint)
         ? {
-            code: "command.conflict",
-            reason: detail,
+            ...refusal,
             currentVersion: Number(error.hint),
           }
         : INTERNAL

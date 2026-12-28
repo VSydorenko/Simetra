@@ -95,7 +95,8 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
   "command.forbidden":
     "The current user may not do this. Ask the user to get the permission or to choose another action.",
   "command.conflict":
-    "The row changed since it was read. Read it again and resend with its current version.",
+    "The row changed since it was read. Read it again and resend with its current version. " +
+    "When `error.object` is not the object of your call, the code of the application changed that object: repeat your call as it is, and if it is refused again, tell the user.",
   "command.invalid":
     "The input is invalid. Check the field named in the error against describe and resend.",
   "command.constraint":

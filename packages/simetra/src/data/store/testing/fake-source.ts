@@ -1180,6 +1180,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       throw new CommandFailure({
         code: "command.conflict",
         reason: "version",
+        object: op.object,
         currentVersion,
       })
     }
@@ -1193,6 +1194,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         throw new CommandFailure({
           code: "command.conflict",
           reason: "fields",
+          object: op.object,
           currentVersion,
         })
       }
