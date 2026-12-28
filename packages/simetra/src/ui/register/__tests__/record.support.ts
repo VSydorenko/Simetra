@@ -333,6 +333,13 @@ export async function openedOver(
       await act(() => serverEvents(runtime).rightsReissued())
       await flush()
     },
+    /** Інша людина в тій самій вкладці: рантайм замінено під відкритою формою. */
+    swap: async () => {
+      const other = createTestRuntime({ fake, catalog })
+      runtimes.push(other.runtime)
+      await act(async () => holder.replace(other.runtime))
+      await flush()
+    },
     slot: within,
     input: (name: string) => within(name).querySelector("input"),
     form: () => document.querySelector<HTMLElement>('[data-region="record"]'),
