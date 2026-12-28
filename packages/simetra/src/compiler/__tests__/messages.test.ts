@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  BATCH_MAX,
   COMMAND_SETTING,
   SCHEMA_RULES,
   SESSION_CLAIMS_SETTING,
@@ -1239,6 +1240,16 @@ describe("messages catalog", () => {
         ])
           expect(hint, locale).toContain(part)
       }
+    })
+
+    // Ключ, розірваний між пакетами, лишився б без запису, якби другий пакет упав.
+    it("names the limit of a batch and keeps one key in one batch", () => {
+      const code = "plan.register-period-untruncated"
+      const [en, uk] = [hintOf(code, "en", SHOW), hintOf(code, "uk", SHOW)]
+      expect(en).toContain(`up to ${BATCH_MAX} operations`)
+      expect(en).toContain("on one key in one batch")
+      expect(uk).toContain(`до ${BATCH_MAX} операцій`)
+      expect(uk).toContain("над одним ключем лишайте в одному пакеті")
     })
 
     it("a period that is not cut is left to SQL alone", () => {
