@@ -2045,7 +2045,7 @@
 
   .simetra-report[data-part] .simetra-sheet__area {
     flex: none;
-    max-height: var(--spacing-area-max);
+    max-height: var(--spacing-area-card);
   }
 
   @container simetra-report (min-width: 760px) {

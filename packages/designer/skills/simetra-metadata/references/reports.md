@@ -175,7 +175,7 @@ return (
 ```
 
 - `instance` keeps the settings and the numbers apart: name the place and the record.
-  `initial` and `fixed` are read once, for a new instance.
+  `initial` is read once, for a new instance; another `fixed` is another report.
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
 
