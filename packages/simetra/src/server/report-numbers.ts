@@ -32,11 +32,17 @@ import {
   type ReportAccess,
   type ReportMoments,
 } from "./report-access"
-import { componentsOf, turnoversOf, type ReportCrossing } from "./report"
+import {
+  componentsOf,
+  isWithin,
+  turnoversOf,
+  type ReportCrossing,
+  type ReportPart,
+} from "./report"
 
 /**
- * Числа звіту (спека звітів §5.4 «Один оператор», §5.5): на перетин блоку рядків
- * і блоку колонок — один оператор плану груп, він рахує всі рівні, похідні показники й масштаби. T3 чисел не рахує, не
+ * Числа звіту (спека звітів §5.4 «Один оператор», §5.5): на перетин ланцюга рядків
+ * і ланцюга колонок — один оператор плану груп, він рахує всі рівні, похідні показники й масштаби. T3 чисел не рахує, не
  * порівнює й не форматує: він лише знає, на якому рівні показник має зміст.
  */
 
@@ -58,20 +64,23 @@ export interface NumbersPair {
   values: Readonly<Record<string, string | null>>
 }
 
-/** The numbers of one block of rows across one block of columns. */
+/** The numbers of one chain of rows across one chain of columns. */
 export interface CrossingNumbers {
   pairs: NumbersPair[]
-  /**
-   * The cell of a measure at a level: the first `row` groups of the rows and
-   * the first `col` groups of the columns. Without `values` the data has no
-   * such pair.
-   */
-  cellOf(
-    level: { row: number; col: number },
-    id: string,
-    values: NumbersPair["values"] | undefined
-  ): ReportCell
+  /** The period has no movements of the document the balance is held to. */
+  isDocumentAbsent: boolean
 }
+
+/**
+ * The cell of a measure where a node of rows meets a node of columns; `[]` is
+ * the total. Without `values` the data has no such pair.
+ */
+export type ReportCellOf = (
+  row: readonly number[],
+  col: readonly number[],
+  id: string,
+  values: NumbersPair["values"] | undefined
+) => ReportCell
 
 type Measure = RuntimeReport["measures"][number]
 type Aggregate = Extract<Measure, { column: string }>
@@ -80,7 +89,9 @@ type Resource = RuntimeReport["sources"][number]["resources"][number]
 type Balance = Extract<Resource, { balance: string }>
 type SourceColumn = ReportCrossing["table"]["columns"][number]
 
-const measureOf = ({ measures }: ReportCrossing, id: string): Measure =>
+type Measured = Pick<ReportPart, "measures">
+
+const measureOf = ({ measures }: Measured, id: string): Measure =>
   measures.find((measure) => measure.id === id)!
 
 /** Реквізит таблиці оборотів за колонкою. */
@@ -284,7 +295,7 @@ function levelsOf({ groups, rowGroups }: ReportCrossing): string[][] {
 
 /** Агрегати, з яких складаються `ids`, зокрема через формули. */
 const aggregatesOf = (
-  resolved: ReportCrossing,
+  resolved: Measured,
   ids: readonly string[]
 ): Aggregate[] =>
   [
@@ -364,7 +375,7 @@ function foldOf(
 }
 
 /** Чи складається показник із залишку. */
-const hasBalance = (resolved: ReportCrossing, id: string): boolean =>
+const hasBalance = (resolved: Measured, id: string): boolean =>
   aggregatesOf(resolved, [id]).some(isBalance)
 
 /**
@@ -373,7 +384,7 @@ const hasBalance = (resolved: ReportCrossing, id: string): boolean =>
  * його групи, інакше розшифровка клітинки була б без числа.
  */
 function onlyByOf(
-  resolved: ReportCrossing,
+  resolved: Measured,
   id: string,
   held: ReadonlySet<string>
 ): string[] {
@@ -470,35 +481,43 @@ function pairOf(
   }
 }
 
-/** Клітинка рівня: число бази або причина, з якої його немає. */
-function cellsOf(
-  resolved: ReportCrossing,
+/** Клітинка місця: число бази або причина, з якої його немає. */
+export function reportCellsOf(
+  part: ReportPart,
   // Документа, за яким звужено залишок, у відрізку немає.
-  absent: boolean
-): CrossingNumbers["cellOf"] {
-  const held = reportHeldFields(resolved.filters)
-  const { groups, rowGroups } = resolved
+  isDocumentAbsent: boolean
+): ReportCellOf {
+  const held = reportHeldFields(part.filters)
   const none: ReportCell = { missing: "none" }
   const notApplicable: ReportCell = { missing: "notApplicable" }
   /** Що стоїть замість числа: завжди (`always`) і там, де пари немає. */
   const missingOf = (
-    { row, col }: { row: number; col: number },
+    row: readonly number[],
+    col: readonly number[],
     id: string
   ): { always: boolean; absent: ReportCell } => {
-    const isIn = (_: unknown, i: number) =>
-      i < rowGroups ? i < row : i - rowGroups < col
-    const key = groups.filter(isIn)
-    const under = groups.filter((group, i) => !isIn(group, i))
+    const places = [
+      ...part.rows.nodes.map((one) => ({ ...one, at: row })),
+      ...part.cols.nodes.map((one) => ({ ...one, at: col })),
+    ]
+    const key = places
+      .filter(({ node, at }) => isWithin(at, node))
+      .map(({ group }) => group)
+    // Усі нащадки місця, а не ланцюг, що дав число: інакше клітинка залежала б
+    // від порядку сусідів.
+    const under = places
+      .filter(({ node, at }) => node.length > at.length && isWithin(node, at))
+      .map(({ group }) => group)
     const standard = ({ field }: { field: string }) =>
       reportStandardFieldOf(field)
     // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2).
     if (
-      !onlyByOf(resolved, id, held).every((f) =>
+      !onlyByOf(part, id, held).every((f) =>
         key.some(({ field }) => field === f)
       )
     )
       return { always: true, absent: notApplicable }
-    if (!hasBalance(resolved, id)) return { always: false, absent: none }
+    if (!hasBalance(part, id)) return { always: false, absent: none }
     // Залишок стоїть лише там, де рядки й колонки під ним складаються в нього.
     // Під документом є лише виміри, яких він торкнувся; за відбору документа
     // так само і під періодом: решта його залишку — без руху, а сітки там
@@ -507,21 +526,22 @@ function cellsOf(
       const field = standard(group)
       return (
         field === "recorder" ||
-        (resolved.document !== undefined && field === "period")
+        (part.document !== undefined && field === "period")
       )
     })
     const partial = cut && under.some((group) => standard(group) === undefined)
     return {
-      always: absent || partial,
+      always: isDocumentAbsent || partial,
       absent: cut ? notApplicable : none,
     }
   }
-  // Правило одне на рівень, а клітинок рівня — тисячі.
+  // Правило одне на місце, а клітинок у ньому — тисячі.
   const known = new Map<string, ReturnType<typeof missingOf>>()
-  return (level, id, values) => {
-    const at = `${level.row}/${level.col}/${id}`
+  return (row, col, id, values) => {
+    const at = `${row.join(".")}/${col.join(".")}/${id}`
     let missing = known.get(at)
-    if (missing === undefined) known.set(at, (missing = missingOf(level, id)))
+    if (missing === undefined)
+      known.set(at, (missing = missingOf(row, col, id)))
     if (missing.always) return notApplicable
     if (values === undefined) return missing.absent
     const value = values[id]!
@@ -542,7 +562,7 @@ export async function reportNumbers(
   access: ReportAccess,
   moments: ReportMoments,
   run: ReadStatementRunner,
-  /** The place of the part in the settings and the pairs left to it. */
+  /** The place of the part in the settings and the pairs the statement may give. */
   { part, max }: { part: number; max: number }
 ): Promise<CrossingNumbers | { error: CommandError }> {
   const { closing, ...source } = reportSource(resolved, access, moments)
@@ -578,12 +598,11 @@ export async function reportNumbers(
       } as CommandError,
     }
   }
-  const absent =
-    resolved.balance &&
-    resolved.document !== undefined &&
-    groups.some(({ level, count }) => level.length === 0 && count === 0)
   return {
     pairs: groups.map((group) => pairOf(catalog, resolved, group)),
-    cellOf: cellsOf(resolved, absent),
+    isDocumentAbsent:
+      resolved.balance &&
+      resolved.document !== undefined &&
+      groups.some(({ level, count }) => level.length === 0 && count === 0),
   }
 }

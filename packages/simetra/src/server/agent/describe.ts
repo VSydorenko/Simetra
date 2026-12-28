@@ -17,7 +17,7 @@ import {
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
-  type ReportSettings,
+  type ReportRequestSettings,
   type RuntimeRegister,
   type RuntimeReport,
   type ReportPeriodStep,
@@ -215,7 +215,7 @@ export interface AgentReportDescription {
   fields: AgentReportField[]
   measures: AgentReportMeasure[]
   /** `settings` is the value of `settings` of the `report` tool. */
-  variants: (AgentReportElement & { settings: ReportSettings })[]
+  variants: (AgentReportElement & { settings: ReportRequestSettings })[]
 }
 
 /** A list entry: a report without its fields. */
