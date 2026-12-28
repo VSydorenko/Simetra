@@ -148,9 +148,9 @@ for (const width of [1280, 390])
       await expect(page).toHaveURL(/\/payments\/[0-9a-f-]{36}$/)
       expect(await o.debt()).toBe("0.00")
       await page.getByRole("tab", { name: "Movements" }).click()
-      await expect(
-        page.getByRole("tabpanel", { name: "Movements" })
-      ).toContainText("Client settlements")
+      const movements = page.getByRole("tabpanel", { name: "Movements" })
+      await expect(movements).toContainText("Client settlements")
+      await expect(movements.locator("[data-row-key]")).toContainText("50.00")
       await shot("movements")
 
       // Другу оплату тієї самої накладної платформа не забороняє

@@ -12,21 +12,6 @@
     "en": "Products"
   },
   "publicRead": "authenticated",
-  "attributes": [
-    {
-      "id": "f402b909-d394-4911-a449-a84539593859",
-      "name": "price",
-      "physicalName": "price",
-      "title": {
-        "uk": "Ціна",
-        "en": "Price"
-      },
-      "type": "Numeric",
-      "precision": 15,
-      "scale": 2,
-      "nonNegative": true
-    }
-  ],
   "presentation": {
     "icon": "package",
     "singularTitle": {
@@ -42,10 +27,6 @@
         {
           "type": "field",
           "attribute": "description"
-        },
-        {
-          "type": "field",
-          "attribute": "price"
         },
         {
           "type": "field",

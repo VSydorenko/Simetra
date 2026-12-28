@@ -20,7 +20,7 @@ Contents:
 
 - The person must see the dependent value before saving, and the form has all it
   is counted from → form code.
-- The value comes from the database (the price of a product) → the `filling`
+- The value comes from the database (the price of a product on the date of the document) → the `filling`
   event of the object module. It returns the price together with the amount:
   form code does not run after its answer.
 - The value only has to be right in the database → `beforeWrite` alone
