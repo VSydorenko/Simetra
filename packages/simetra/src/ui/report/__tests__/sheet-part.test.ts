@@ -305,6 +305,19 @@ describe("the title of a part", () => {
     expect(titles({ ...table, cols: [{ field: PRODUCT }] })).toEqual(["Sum"])
   })
 
+  it("of the developer without a text in this language is not shown by its key", () => {
+    const [variant] = report.variants
+    const other = {
+      ...report,
+      variants: [
+        { ...variant!, parts: [{ ...table, title: { uk: "За складом" } }] },
+      ],
+    }
+    expect(partNames(partsOf(settingsOf([table]), other), context())).toEqual([
+      "Sum",
+    ])
+  })
+
   it("a part shows its own measures and only its own filters", () => {
     const one = { where: { attribute: STORE, op: "isNull" as const } }
     const settings = {
