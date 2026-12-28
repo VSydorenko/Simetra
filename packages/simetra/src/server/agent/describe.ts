@@ -392,7 +392,7 @@ const periodRule = (
   r: WritableRegister,
   { name }: RuntimeAttribute
 ): string =>
-  `${name} takes a full moment with an offset, such as 2026-03-05T10:00:00Z; a day without a time is refused. The write stores the start of the ${r.periodicity} that holds the moment, in the time zone ${timezone}, so two moments of one ${r.periodicity} are one record. A read returns that start in UTC.`
+  `${name} takes a full moment with an offset, such as 2026-03-05T10:00:00Z; a day without a time is refused. The write stores the start of the ${r.periodicity} that holds the moment, in the time zone ${timezone}, so two moments of one ${r.periodicity} are one record. A read returns that start in UTC and compares ${name} exactly: read by a range (gte, lt) or without ${name}, not by eq on another moment.`
 
 function writeOf(
   catalog: RuntimeCatalog,

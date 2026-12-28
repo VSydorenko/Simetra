@@ -245,7 +245,7 @@ const EXACT_HINTS: readonly {
     where: { code: "command.conflict", operation: "write" },
     hint:
       "Nothing was saved: the records of the register named in `object` are not the ones `expected` states. " +
-      "Read them again by the same `filter` and send the write with the new `expected` ([] when there are none); keep the changes another user made unless your task replaces them. " +
+      "Read them again by the attributes of `filter` (a period by a range: the stored value is its start) and send the write with the new `expected` ([] when there are none); keep the changes another user made unless your task replaces them. " +
       "For `replace` read every record under `filter`: go on from `continuation.offset` after a `truncated` page, and with `offset` after a page of `limit` rows. An incomplete `expected` is refused every time. " +
       "`error.operationIndex` is the position of the write in your batch. When it is absent, the code of the application wrote the register: repeat your call as it is, and if it is refused again, tell the user.",
   },

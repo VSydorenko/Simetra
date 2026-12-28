@@ -470,8 +470,11 @@ ignored. Keep one line and delete another:
 Records of an independent information register are written by the operation
 `write` (its modes and refusals: the reference on writing records that
 `SKILL.md` names). They have no `id` and no version, so state in `expected` what
-you read. To change values, read the records under the same `filter`, then send
-`merge`:
+you read. To change values, read the records by the attributes of `filter`, then
+send `merge` with the records whose keys you change in `expected`. A read
+compares the period exactly and the stored value is the start of the period in
+the time zone of the project, so read it by a range (`gte`, `lt`) and take it
+from the row you read:
 
 ```json simetra:data-command
 {
