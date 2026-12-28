@@ -327,6 +327,7 @@ export const COMPILER_RULES = [
   "posting.recorder-not-allowed",
   "posting.recorder-movements-undeclared",
   "register.recorder-types-empty",
+  "register.recorder-periodicity",
   "posting.fields-incomplete",
   "posting.row-in-document-source",
   "posting.aggregate-in-section-source",

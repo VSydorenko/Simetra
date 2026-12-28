@@ -184,6 +184,8 @@ const STEPS = {
   Month: "month",
   Quarter: "quarter",
   Year: "year",
+  // Момент документа без обрізання: показують як момент руху
+  Recorder: undefined,
   NonPeriodic: undefined,
 } as const satisfies Record<
   NonNullable<CatalogEntryRegister["periodicity"]>,

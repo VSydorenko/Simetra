@@ -70,7 +70,6 @@ import {
 import { present } from "./present"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
-import { registerKeyContracts } from "./register-keys"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
 import {
   PRINCIPAL_KEY_PUT_FUNCTION,
@@ -325,11 +324,10 @@ const REGISTER_PARAMETERS: Readonly<
 
 /**
  * Розділ `registers` (`docs/architecture/registers.md` «Каталог рантайму»):
- * запис має регістр, чия основна таблиця — джерело читання з контрактом
- * доступу (`registerChannelAccess`): той самий факт, що й канал регістра;
- * підлеглий регістр відомостей запису не має. Так само — регістр, чия віртуальна таблиця бере параметр
- * `recorder`, а жоден реєстратор не є записом каталогу (`inCatalog`):
- * параметр не мав би цілі. Логічні імена колонок результату — ті самі поля
+ * запис має регістр, чия основна таблиця має контракт доступу
+ * (`registerChannelAccess`): той самий факт, що й канал регістра. Запису не
+ * має регістр, чия віртуальна таблиця бере параметр `recorder`, а жоден
+ * реєстратор не є записом каталогу (`inCatalog`): параметр не мав би цілі. Логічні імена колонок результату — ті самі поля
  * сутності, що й у кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
  * фізичним іменем, а міра `balanceAndTurnovers` має власну колонку й ім'я
  * `<ресурс><Міра>`.
@@ -607,8 +605,11 @@ function registersOf(
         : {
             operations,
             kernelHash: kernelHashOf(operations),
-            constraints: constraints(table, facts),
           }),
+      // Ключ запису тримає `UNIQUE`: за його іменем T3 називає регістр і поля.
+      ...(contract.recordKey === undefined
+        ? {}
+        : { constraints: constraints(table, facts) }),
     })
   }
   return registers.length === 0
@@ -886,7 +887,6 @@ function runtimeObject(
       object.kind,
       object.data as { saveMode?: SaveMode }
     ),
-    ...recordKeysOf(object.id, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {
@@ -1240,68 +1240,6 @@ function operationsOf(
         }
       : {}),
   }
-}
-
-/**
- * Ключі запису підлеглих регістрів, у які документ пише рухи: запису в
- * `registers` такий регістр не має, а відмова зайнятого ключа мусить його назвати.
- */
-function recordKeysOf(
-  documentId: string,
-  model: CompiledModel
-): Pick<RuntimeObject, "recordKeys"> {
-  const written = new Set(
-    model.contracts.posting
-      .find((p) => p.documentId === documentId)
-      ?.movements.map((m) => m.registerId)
-  )
-  const recordKeys = registerKeyContracts(model).flatMap(
-    ({ registerId, subordinate, table: at, key }) => {
-      // Ключ без полів назвати нічим: такий регістр тримає один запис
-      if (!subordinate || !key?.columns.length || !written.has(registerId))
-        return []
-      const register = must(
-        model.objects.find((o) => o.id === registerId),
-        registerId
-      )
-      const table = must(
-        model.physical.tables.find(
-          (t): t is ObjectTable =>
-            isObjectTable(t) && t.schema === at.schema && t.name === at.name
-        ),
-        at.name
-      )
-      const entity = must(objectEntity(model, register), register.name)
-      const fields = entityFields(model, table, {
-        standard: entity.standard,
-        elements: entity.elements,
-      })
-      return [
-        {
-          register: {
-            id: registerId,
-            kind: register.kind,
-            name: register.name,
-            ...present("title", labelsOf(register.data).title),
-          },
-          table: { schema: at.schema, name: at.name },
-          constraint: key.constraint,
-          // У порядку ключа: виміри, далі період. Пара — одне поле: ключ
-          // називає обидві її колонки.
-          fields: key.columns
-            .flatMap((c) => fields.filter((f) => f.columns[0] === c))
-            .map((f) => ({
-              name: f.name,
-              ...present(
-                "title",
-                f.standard?.title ?? labelsOf(f.element).title
-              ),
-            })),
-        },
-      ]
-    }
-  )
-  return recordKeys.length === 0 ? {} : { recordKeys }
 }
 
 /**

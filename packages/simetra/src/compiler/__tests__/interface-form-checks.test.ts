@@ -7,6 +7,7 @@ import {
 import type { CompileResult } from "simetra/compiler"
 import type { RuntimeObject } from "simetra/model"
 // Внутрішній шов компілятора: з `simetra/compiler` навмисно не експортується.
+import { interfaceDiagnostics } from "../interface/checks"
 import { formDiagnostics } from "../interface/form-checks"
 import { holderDimensionLayer, postingK3Layer } from "./fixtures/posting-k3"
 import {
@@ -449,14 +450,24 @@ describe("registers on a form", () => {
   })
 
   // Без діагностики вкладка мовчки зникла б.
-  it("refuses a register the client does not read", async () => {
+  it("refuses a register the client catalog leaves out", async () => {
+    const { model } = await on(REGION_FILE, HOURS, "region")
+    const bare = { ...model!, catalogCommands: [] }
+    const runtime = buildRuntimeCatalog(bare)
+    // Сам довідник у каталозі лишається: форму судять лише для нього.
+    const { objects } = buildRuntimeCatalog(model!)
+    expect(
+      interfaceDiagnostics(bare, { ...runtime, objects })
+        .filter((d) => d.code.startsWith("form.related-list"))
+        .map((d) => [d.code, d.pointer, d.params])
+    ).toEqual([["form.related-list-register-unread", `${AT}/0/object`, HOURS]])
+  })
+
+  it("reads the fields of a register that documents write", async () => {
     const result = await on(REGION_FILE, NOTE, "note")
-    expect(errors(result).map((d) => [d.code, d.pointer, d.params])).toEqual([
-      [
-        "form.related-list-register-unread",
-        `${AT}/0/object`,
-        { ...NOTE, reason: "source" },
-      ],
+    // Регістр прочитно, а поле — не вимір.
+    expect(errors(result).map((d) => d.code)).toEqual([
+      "form.related-list-target",
     ])
   })
 })

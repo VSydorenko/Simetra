@@ -75,6 +75,22 @@ export const STOCK = register(410, "Stock", {
   title: { uk: "Залишки товарів", en: "Stock of goods" },
 })
 export const SALES = register(420, "Sales", { registerType: "Turnover" })
+const WRITTEN = register(430, "DocPrices", { registerType: "Turnover" })
+/** Підлеглий регістр відомостей: виду руху немає, зріз несе реєстратора. */
+export const DOC_PRICES: CatalogEntryRegister = {
+  ...WRITTEN,
+  kind: "InformationRegister",
+  registerType: undefined,
+  periodicity: "Recorder",
+  virtualTables: [
+    {
+      kind: "sliceLast",
+      parameters: ["at", "recorder", "inclusive"],
+      columns: WRITTEN.movements!.columns,
+      key: ["org", "goods"],
+    },
+  ],
+}
 
 const PRICES_ID = id(450)
 const PRICE_COLUMNS = [

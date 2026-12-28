@@ -42,6 +42,7 @@ import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
 import {
+  DOC_PRICES,
   PRICES,
   SALES,
   STOCK,
@@ -147,7 +148,7 @@ async function opened(
     ...o,
     rights: catalogRights(),
   }))
-  const registers = [STOCK, SALES, PRICES, RATES]
+  const registers = [STOCK, SALES, PRICES, RATES, DOC_PRICES]
   const fake = createFakeSource({ objects, registers, epoch: "e".repeat(64) })
   for (const n of [1, 2])
     fake.insert(TASK, taskValues(n, { posted: true, deletionMark: false }))
@@ -174,6 +175,7 @@ async function opened(
               tab(601, PRICES, 451),
               tab(602, RATES, 471),
               tab(603, STOCK, 412),
+              tab(604, DOC_PRICES, 432),
             ],
           },
         },
@@ -378,6 +380,29 @@ it("зріз не весь — позначок немає зовсім", async 
   await o.go("Rates")
   expect(o.rows().length).toBeGreaterThan(0)
   expect(o.acting()).toEqual([])
+})
+
+// Два документи того самого моменту: чинний — один.
+it("регістр, який пишуть документи: «Діє» розрізняє документи", async () => {
+  const at = { period: "2026-12-25T09:00:00Z" }
+  const rows = [
+    { ...movement(1, key(1)), ...at, quantity: "5" },
+    {
+      ...{ ...movement(1, key(1)), ...at, quantity: "6" },
+      recorder: { type: TASK, id: key(1) },
+    },
+  ]
+  const o = await opened(
+    (fake) => {
+      const name = "InformationRegister.DocPrices"
+      fake.setRegisterRows(name, "movements", rows)
+      fake.setRegisterRows(name, "sliceLast", [rows[1]!])
+    },
+    [DOC_PRICES.kindLabel]
+  )
+  await o.go("DocPrices")
+  expect(o.rows()).toHaveLength(2)
+  expect(o.acting()).toEqual([expect.stringContaining("6.000")])
 })
 
 it("рухи: зрізу не питає, рух відкриває документ", async () => {

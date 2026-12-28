@@ -120,6 +120,7 @@ import {
 } from "./receiver"
 import { createScheduler } from "./scheduler"
 import { createPerform } from "./perform"
+import { createRegisterWrites } from "./register-write"
 import { HIDDEN_TAB } from "./sync/admission"
 import { MIN_VERSION_RETRIES } from "./sync/retry-budget"
 import {
@@ -181,6 +182,7 @@ import {
   type ObjectName,
   type PerformPayload,
   type PerformTarget,
+  type RegisterWriteOperation,
   type RightsState,
   type Values,
   type ViewHandle,
@@ -307,6 +309,14 @@ export interface CoreSession {
     target: Extract<PerformTarget, readonly unknown[]>,
     payload?: PerformPayload
   ): readonly Mutation[]
+  /**
+   * Writes records of an independent information register: the contract is the
+   * one of `DataWriter.writeRecords` (`data/data-writer.ts`).
+   */
+  writeRecords(
+    register: ObjectName,
+    operations: readonly RegisterWriteOperation[]
+  ): Mutation
   /**
    * The initial values of a new row (`docs/architecture/client-write.md`, `create`): the
    * literals and `empty` of the attributes' `defaultValue`, and the
@@ -3465,6 +3475,8 @@ export function createCore(options: {
     markDeletion: (object, key, mark, markOptions) =>
       overlay.markDeletion(object, key, mark, markOptions),
     perform: perform as CoreSession["perform"],
+    writeRecords: (register, operations) =>
+      registerWrites.write(register, operations),
     defaults: (object) =>
       defaultsOf(objectOf(object).entry, rights?.snapshot.userId ?? null),
     activeViews: (object) => activeViews(writerContext, object),
@@ -3493,6 +3505,7 @@ export function createCore(options: {
       // Черга обмежувача: жодного запиту після закриття.
       source.close()
       overlay.close(reason)
+      registerWrites.close(reason)
       // Закрите ядро відповідає `unknown`: знімок цього користувача вже не
       // діє, і прочитане за ним теж: сесія могла змінити користувача.
       const loss = { registers: "all", since: Infinity } as const
@@ -3537,9 +3550,15 @@ export function createCore(options: {
       const judge = () => {
         if (report !== undefined)
           return judgeRows(rights?.snapshot, action, { kindLabel: report })
-        // Знімок судить лише `read` регістра: запис (`write`) — #1128.
-        if (target?.section === "registers")
-          return action === "read"
+        if (target?.section === "registers") {
+          // Без ядра запису дії немає ні в кого, хоч би що казали рядки.
+          if (
+            action === "write" &&
+            index.registerByRef.get(object)?.kernelHash === undefined
+          )
+            return false
+          // Решту дій, `append` теж, клієнт за рядками не судить.
+          return action === "read" || action === "write"
             ? judgeRows(
                 rights?.snapshot,
                 action,
@@ -3548,6 +3567,7 @@ export function createCore(options: {
                 inRootWindow
               )
             : "server"
+        }
         // Виняток R (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня») — той самий реєстр, що й бар'єр; лише
         // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
         return judgeCan(
@@ -3638,6 +3658,23 @@ export function createCore(options: {
     log,
     journalMax: limits.journalMax,
     defects,
+  })
+
+  const registerWrites = createRegisterWrites({
+    source,
+    entryOf: (register) => index.registerByRef.get(register),
+    closed: () =>
+      session.token().valid ? undefined : (session.closed ?? "disposed"),
+    isStale: (register) => staleObjects.has(register),
+    staleClient: (register) => core.staleClient(register),
+    // Епоха постановки — нова: читання, що вже летить, могло стартувати до
+    // запису, тож вимоги не зніме. Читає одразу, а не такт: до `settled` кожен
+    // видимий вигляд мусить уже чекати нової відповіді.
+    reread(register) {
+      requireResults(new Set([register]), session.epochs.next())
+      for (const s of resultsOf(registry, register)) readRequirement(s)
+    },
+    log,
   })
 
   // ------------------------------------------------------------ діагностика sync()

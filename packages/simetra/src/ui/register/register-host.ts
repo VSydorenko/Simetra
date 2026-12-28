@@ -74,7 +74,7 @@ function registerOf(catalog: CatalogIndex, name: string): CatalogEntryRegister {
   if (register === undefined)
     throw new TypeError(
       `RegisterHost: the client catalog has no register "${name}". ` +
-        "A screen shows a register whose records or movements the client reads: an accumulation register, or an information register that no document writes. " +
+        "A screen shows a register of the client catalog; a register written by documents is there when one of its recorderTypes is. " +
         'Pass its logical name, for example "AccumulationRegister.Stock", or declare the register and regenerate the client catalog. ' +
         "(ui.register-unknown)"
     )
@@ -102,7 +102,8 @@ export interface RegisterPart {
 /**
  * The standard screen of a register, on the parts of the standard list: the
  * movements of an accumulation register, or the records of an information
- * register, all of them or those in force on a date. The newest stand first; a
+ * register, all of them or those in force on a date. It only reads: the
+ * documents write the records they own. The newest stand first; a
  * filter, a sort and the columns work as in `ListHost`. A press or `Enter` on a
  * movement opens the document that wrote it.
  * Needs `CatalogProvider`, `NavigationProvider`, `DataRuntimeProvider` and the

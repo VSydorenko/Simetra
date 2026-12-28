@@ -23,7 +23,7 @@ import {
   relatedListDiagnostics,
   reportElementDiagnostics,
 } from "./form-checks"
-import { incomingReferences, unreadRegister } from "./related-lists"
+import { incomingReferences, isUnreadRegister } from "./related-lists"
 
 // Перевірки оголошень подання, які видно лише з каталогу рантайму: перелік
 // стандартних команд виводить компілятор. Читач подання (`objectCommands`)
@@ -161,8 +161,7 @@ function registerItemDiagnostics(
   registers: ReadonlySet<string>,
   at: string
 ): Diagnostic[] {
-  const reason = unreadRegister(model, object.id, registers)
-  if (reason === undefined) return []
+  if (!isUnreadRegister(model, object.id, registers)) return []
   return [
     diagnostic(
       "interface.subsystem-register-unread",
@@ -171,7 +170,6 @@ function registerItemDiagnostics(
       {
         kind: object.kind,
         name: object.name,
-        reason,
       }
     ),
   ]

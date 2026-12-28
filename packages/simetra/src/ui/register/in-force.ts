@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react"
 import { useResult, type UseResultResult } from "simetra/data/react"
 import type { UseResultInput } from "simetra/data/react"
+import { standardColumn } from "./register-columns"
 import {
   isPlainObject,
   keyColumnAttribute,
@@ -10,8 +11,8 @@ import {
 type Row = UseResultResult["rows"][number]
 
 /**
- * Запис за повним ключем: носій скоупу, виміри й період. `key` рядка не
- * годиться: у зрізі період до ключа не входить.
+ * Запис за полями, які його називають: носій скоупу, виміри, період і документ.
+ * `key` рядка не годиться: у зрізі періоду й документа в ньому немає.
  */
 const recordKey = (names: readonly string[], { values }: Row): string =>
   JSON.stringify(
@@ -48,13 +49,19 @@ export function useInForce(
     !(slice.isStale || slice.hasMore || slice.atLimit)
   // Ключ каталогу називає колонки бази, а рядок — поля; пара займає дві колонки.
   const names = useMemo(() => {
-    const table = register.records
-    return table?.key.map(
-      (column) => keyColumnAttribute(table.columns, column)!.name
-    )
+    const table = register.virtualTables.find((t) => t.kind === "sliceLast")
+    return [
+      ...(table?.key.map(
+        (column) => keyColumnAttribute(table.columns, column)!.name
+      ) ?? []),
+      // Період і документ зріз несе поза ключем: він один запис на ключ.
+      ...(["period", "recorder"] as const).flatMap(
+        (name) => standardColumn(register, name)?.name ?? []
+      ),
+    ]
   }, [register])
   return useMemo(() => {
-    if (!isWhole || names === undefined) return (): boolean => false
+    if (!isWhole) return (): boolean => false
     const keys = new Set(slice.rows.map((row) => recordKey(names, row)))
     return (row: Row) => keys.has(recordKey(names, row))
   }, [isWhole, names, slice.rows])

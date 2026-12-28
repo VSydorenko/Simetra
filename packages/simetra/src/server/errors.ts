@@ -171,19 +171,23 @@ function tablesOf(object: RuntimeObject): Table[] {
   ]
 }
 
+/** Основна таблиця регістра: записи чи рухи. */
+const registerTable = (
+  register: RuntimeRegister,
+  { table, columns }: NonNullable<RuntimeRegister["records"]>
+): Table => ({
+  object: register,
+  name: table.name,
+  attributes: columns,
+  constraints: register.constraints ?? [],
+  prefix: "",
+})
+
 /** Таблиця записів регістра. */
 const recordTables = (register: RuntimeRegister): Table[] =>
   register.records === undefined
     ? []
-    : [
-        {
-          object: register,
-          name: register.records.table.name,
-          attributes: register.records.columns,
-          constraints: register.constraints ?? [],
-          prefix: "",
-        },
-      ]
+    : [registerTable(register, register.records)]
 
 /**
  * Таблиця за `TABLE` помилки (Postgres дає ім'я без схеми): спершу серед
@@ -692,8 +696,8 @@ function refusalOf(
           code: "command.constraint",
           kind: "unique",
           reason: RECORD_KEY_TAKEN,
-          attributes: taken.fields.map((f) => f.name),
-          object: { kind: taken.register.kind, name: taken.register.name },
+          attributes: taken.attributes,
+          object: refOf(taken.register),
         }
       const kind = code === "23505" ? "unique" : "check"
       const table = tableOf(catalog, phase, error.table)
@@ -722,18 +726,27 @@ function refusalOf(
 }
 
 /**
- * Ключ запису підлеглого регістра за його `UNIQUE`. Серед усіх документів, а не
- * лише документа фази: рух міг записати вкладений `ctx.run`.
+ * Реквізити ключа запису підлеглого регістра за його `UNIQUE`. Серед усіх
+ * регістрів, а не лише документа фази: рух міг записати вкладений `ctx.run`.
  */
 function recordKeyOf(
   catalog: RuntimeCatalog,
   error: DatabaseError
-): NonNullable<RuntimeObject["recordKeys"]>[number] | undefined {
-  return catalog.objects
-    .flatMap((o) => o.recordKeys ?? [])
-    .find(
-      (k) => k.constraint === error.constraint && k.table.name === error.table
+): { register: RuntimeRegister; attributes: string[] } | undefined {
+  for (const register of catalog.registers ?? []) {
+    const { movements, constraints } = register
+    if (movements?.table.name !== error.table) continue
+    const key = constraints?.find(
+      (c) => c.kind === "unique" && c.name === error.constraint
     )
+    if (movements === undefined || key === undefined) continue
+    const attributes = attributesOf(
+      registerTable(register, movements),
+      key.columns
+    )
+    return attributes.length === 0 ? undefined : { register, attributes }
+  }
+  return undefined
 }
 
 /** Документ, чий `post` називає цей відкладений FK реєстратора. */

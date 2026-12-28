@@ -105,20 +105,17 @@ export function relatedLists(
 }
 
 /**
- * Чому регістра немає в каталозі клієнта; `undefined` — він там є або це не
- * регістр. Суддя — готовий каталог, а не копія умов його побудови: інакше вони
- * розійшлися б.
+ * Регістр, якого немає в каталозі клієнта. Суддя — готовий каталог, а не копія
+ * умов його побудови: інакше вони розійшлися б.
  */
-export function unreadRegister(
+export const isUnreadRegister = (
   model: CompiledModel,
   id: string | undefined,
   registers: Pick<ReadonlySet<string>, "has">
-): "source" | "recorder" | undefined {
-  const contract = model.contracts.registers.find((r) => r.registerId === id)
-  if (contract === undefined || registers.has(contract.registerId))
-    return undefined
-  return contract.source === undefined ? "source" : "recorder"
-}
+): boolean =>
+  model.contracts.registers.some(
+    ({ registerId }) => registerId === id && !registers.has(registerId)
+  )
 
 /**
  * Виміри регістра, що посилаються на об'єкт, зокрема один із кількох видів

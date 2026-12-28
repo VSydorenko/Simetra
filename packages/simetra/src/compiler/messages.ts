@@ -3173,18 +3173,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "interface.subsystem-register-unread": {
     en: (p) =>
-      p.reason === "recorder"
-        ? `${p.kind} "${p.name}" is not in the client catalog: no document of its recorderTypes is there, so the subsystem item would open nothing`
-        : `${p.kind} "${p.name}" is not in the client catalog: documents write its records and the register has no source of reading, so the subsystem item would open nothing`,
+      `${p.kind} "${p.name}" is not in the client catalog: no document of its recorderTypes is there, so the subsystem item would open nothing`,
     uk: (p) =>
-      p.reason === "recorder"
-        ? `${p.kind} "${p.name}" немає в каталозі клієнта: там немає жодного документа з його recorderTypes, тож пункт підсистеми нічого не відкрив би`
-        : `${p.kind} "${p.name}" немає в каталозі клієнта: його записи пишуть документи, і джерела читання регістр не має, тож пункт підсистеми нічого не відкрив би`,
+      `${p.kind} "${p.name}" немає в каталозі клієнта: там немає жодного документа з його recorderTypes, тож пункт підсистеми нічого не відкрив би`,
     hint: {
-      en: (p) =>
-        `A subsystem names only a register the client catalog carries. ${p.reason === "recorder" ? "Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the item" : `Remove the item, or name an accumulation register or an information register with "writeMode": "Independent"`}.`,
-      uk: (p) =>
-        `Підсистема називає лише регістр, який є в каталозі клієнта. ${p.reason === "recorder" ? "Додайте в recorderTypes документ із каталогу клієнта (у проєкті без ролей їх там немає: оголосіть роль) або приберіть пункт" : `Приберіть пункт або назвіть регістр накопичення чи регістр відомостей з "writeMode": "Independent"`}.`,
+      en: "A subsystem names only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the item.",
+      uk: "Підсистема називає лише регістр, який є в каталозі клієнта. Додайте в recorderTypes документ із каталогу клієнта (у проєкті без ролей їх там немає: оголосіть роль) або приберіть пункт.",
     },
   },
   "interface.code-name-undeclared": {
@@ -3417,14 +3411,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.related-list-register-unread": {
     en: (p) =>
-      `The related list names ${p.kind} "${p.name}", which is not in the client catalog: ${p.reason === "recorder" ? "no document of its recorderTypes is there" : "documents write its records and the register has no source of reading"}`,
+      `The related list names ${p.kind} "${p.name}", which is not in the client catalog: no document of its recorderTypes is there`,
     uk: (p) =>
-      `Пов'язаний список називає ${p.kind} "${p.name}", а його немає в каталозі клієнта: ${p.reason === "recorder" ? "там немає жодного документа з його recorderTypes" : "його записи пишуть документи, і джерела читання регістр не має"}`,
+      `Пов'язаний список називає ${p.kind} "${p.name}", а його немає в каталозі клієнта: там немає жодного документа з його recorderTypes`,
     hint: {
-      en: (p) =>
-        `A form shows only a register the client catalog carries. ${p.reason === "recorder" ? "Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the element" : `Remove the element, or name an accumulation register or an information register with "writeMode": "Independent"`}.`,
-      uk: (p) =>
-        `Форма показує лише регістр, який є в каталозі клієнта. ${p.reason === "recorder" ? "Додайте в recorderTypes документ із каталогу клієнта (у проєкті без ролей їх там немає: оголосіть роль) або приберіть елемент" : `Приберіть елемент або назвіть регістр накопичення чи регістр відомостей з "writeMode": "Independent"`}.`,
+      en: "A form shows only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the element.",
+      uk: "Форма показує лише регістр, який є в каталозі клієнта. Додайте в recorderTypes документ із каталогу клієнта (у проєкті без ролей їх там немає: оголосіть роль) або приберіть елемент.",
     },
   },
   "form.report-field-target": {
@@ -5569,6 +5561,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
       uk: "Додайте до recorderTypes хоча б один документ: рухи регістра з реєстратором прив'язані до нього CHECK і зовнішнім ключем.",
+    },
+  },
+  "register.recorder-periodicity": {
+    en: (p) =>
+      `Independent register "${p.name}" has periodicity "Recorder": its records have no document to order them`,
+    uk: (p) =>
+      `Незалежний регістр "${p.name}" має periodicity "Recorder": документа, який упорядкував би його записи, немає`,
+    hint: {
+      en: 'Periodicity "Recorder" keeps one record per document at its moment, so documents must write the register. Set writeMode: "RecorderSubordinate" and list the documents in recorderTypes, or set periodicity: "Second" on a register that the application writes itself.',
+      uk: 'Періодичність "Recorder" тримає один запис на документ у його момент, тож регістр мусять писати документи. Задайте writeMode: "RecorderSubordinate" і перелічіть документи в recorderTypes, або поставте periodicity: "Second" регістрові, який застосунок пише сам.',
     },
   },
   "posting.fields-incomplete": {

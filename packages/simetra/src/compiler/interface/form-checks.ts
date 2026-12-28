@@ -20,7 +20,7 @@ import { objectTarget } from "../reference-targets"
 import { personAttributes, personRowAttributes } from "./person-attributes"
 import {
   dimensionsOf,
-  unreadRegister,
+  isUnreadRegister,
   type IncomingReference,
 } from "./related-lists"
 
@@ -275,18 +275,14 @@ export function relatedListDiagnostics(
       )
     const source = target("object")
     const attribute = target("attribute")
-    const reason = unreadRegister(
-      model,
-      source,
-      new Set(registers.map(({ id }) => id))
-    )
-    if (reason !== undefined)
+    const known = new Set(registers.map(({ id }) => id))
+    if (isUnreadRegister(model, source, known))
       return [
         diagnostic(
           "form.related-list-register-unread",
           object.file,
           `${pointer}/object`,
-          { kind: element.object.kind, name: element.object.name, reason }
+          { kind: element.object.kind, name: element.object.name }
         ),
       ]
     const register = registers.find(({ id }) => id === source)
