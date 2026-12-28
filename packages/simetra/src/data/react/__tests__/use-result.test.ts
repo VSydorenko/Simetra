@@ -120,7 +120,8 @@ describe("useResult", () => {
     expect(view.last()).toMatchObject({ status: "loading", rows: [] })
     await flush()
     expect(view.last()).toMatchObject({
-      ...{ status: "ready", hasMore: true, atLimit: false, isStale: false },
+      ...{ status: "ready", hasMore: true, atLimit: false },
+      ...{ isStale: false, isUnconfirmed: false },
     })
     expect(
       view
@@ -174,7 +175,7 @@ describe("useResult", () => {
     act(() => view.holder.replace(undefined, "signed-out"))
     expect(view.last()).toMatchObject({
       ...{ status: "purged", reason: "signed-out", rows: [] },
-      ...{ hasMore: false, atLimit: false },
+      ...{ hasMore: false, atLimit: false, isUnconfirmed: false },
     })
     act(() => view.last().loadMore())
   })
@@ -214,8 +215,10 @@ describe("useResult", () => {
   it("renders on the server as loading and sends nothing", () => {
     const { runtime, reads } = setup()
     const holder = createRuntimeHolder(runtime)
-    const Status = () =>
-      createElement("i", null, useResult(input()).status) as ReactNode
+    const Status = () => {
+      const { status, isUnconfirmed } = useResult(input())
+      return createElement("i", null, `${status} ${isUnconfirmed}`)
+    }
     expect(
       renderToString(
         createElement(DataRuntimeProvider, {
@@ -223,7 +226,7 @@ describe("useResult", () => {
           children: createElement(Status),
         })
       )
-    ).toBe("<i>loading</i>")
+    ).toBe("<i>loading false</i>")
     expect(reads()).toBe(0)
   })
 
