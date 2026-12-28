@@ -1,4 +1,8 @@
-import { defineObjectModule, type HookContext } from "simetra/model"
+import {
+  defineObjectModule,
+  type HookContext,
+  type PostingContext,
+} from "simetra/model"
 import type { Documents } from "../../../generated/entities"
 import { refuseShortage } from "../../../src/server/stock-shortage.ts"
 import { documentAmount, lineAmount } from "./goods-issue-amounts.ts"
@@ -30,6 +34,41 @@ async function storedLines(
   return new Map(sections?.lines.map((line) => [keyOf(line), line]))
 }
 
+/**
+ * Чого бракує накладній, щоб її провести. Чернетку це не спиняє: зберегти
+ * неповний документ людина може. Метадані дозволяють нульову ціну, а договір
+ * потрібен лише з контрагентом, тож обидва правила — код застосунку, і слова
+ * відмови — теж його.
+ */
+async function refuseIncomplete(
+  ctx: PostingContext,
+  row: { client?: unknown; contract?: unknown }
+): Promise<void> {
+  if (row.client != null && row.contract == null)
+    ctx.reject("contract-missing", {
+      path: "contract",
+      message: {
+        uk: "Вкажіть договір: без нього накладну цьому контрагентові не провести",
+        en: "Choose a contract: an issue to this client is not posted without one",
+      },
+    })
+  const { rows } = await ctx.read({
+    object: ctx.object,
+    id: ctx.id,
+    tabularSections: ["lines"],
+  })
+  const sections = rows[0]?.tabularSections as { lines: Line[] } | undefined
+  const free = sections?.lines.findIndex(({ price }) => Number(price) === 0)
+  if (free !== undefined && free !== -1)
+    ctx.reject("price-missing", {
+      path: `lines.${free}.price`,
+      message: {
+        uk: "Вкажіть ціну: без неї товар не продати",
+        en: "Enter a price: goods are not sold without one",
+      },
+    })
+}
+
 export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   // Суми рахує сервер: надіслані клієнтом, агентом чи імпортом не важать
   async beforeWrite({ ctx, draft }) {
@@ -55,5 +94,8 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
       tabularSections: { ...draft.tabularSections, lines },
     }
   },
-  posting: ({ ctx }) => refuseShortage(ctx),
+  async posting({ ctx, row }) {
+    await refuseIncomplete(ctx, row)
+    await refuseShortage(ctx)
+  },
 })

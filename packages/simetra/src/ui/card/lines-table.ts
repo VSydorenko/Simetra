@@ -20,7 +20,9 @@ import {
   type CommandError,
 } from "simetra/model"
 import {
+  applicationReason,
   refusalPlaces,
+  type CardWriteError,
   type DraftLine,
   type FormChange,
   type FormSection,
@@ -39,7 +41,7 @@ import {
   type HostTarget,
   type RowScope,
 } from "../fields"
-import { useTexts } from "../messages"
+import { useTextOptions, useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import {
   MenuButton,
@@ -164,6 +166,10 @@ interface LineProps {
   toggle(this: void, rowId: string): void
   /** The refusal above the table is about this line. */
   refused: boolean
+  /** The column whose cell shows the refusal itself, not a pointer to it. */
+  refusedColumn: string | undefined
+  /** The refusal {@link refusedColumn} shows. */
+  refusal: CardWriteError | undefined
   /** How the line differs from the one on the server, in a conflict. */
   mark: LineMark | undefined
   titles: ColumnTitles
@@ -190,7 +196,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, menu } = props
   const { errors, blocked, rowScope, header, targets, acts, mark, titles } =
     props
-  const { required, open, toggle, refused } = props
+  const { required, open, toggle, refused, refusedColumn, refusal } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
   const lead = columns[0]
@@ -222,14 +228,15 @@ const Line = memo(function Line(props: LineProps): ReactElement {
     ),
     ...columns.map((column) => {
       const { name, attribute } = column
-      const error = errors?.[name]
+      const error =
+        errors?.[name] ?? (name === refusedColumn ? refusal : undefined)
       const errorId = `${id}-${name}-error`
       // Невідоме цій версії значення поле видало б за порожнє; з відмовою воно —
       // недописане людиною.
       const edits =
         !blocked &&
         editable.has(name) &&
-        (error !== undefined || !isUnknownValue(line.values, name))
+        (errors?.[name] !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
       const view = createElement(RefView, {
@@ -290,7 +297,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
               view
             )
           : null,
-        refused && column === lead
+        refused && refusedColumn === undefined && column === lead
           ? createElement(
               "span",
               { "data-refused": "", className: "simetra-card__line-refused" },
@@ -369,6 +376,7 @@ export function LinesTable(props: {
     [section, server]
   )
   const { message } = useTexts()
+  const options = useTextOptions()
   const catalog = useCatalogIndex()
   const headingId = useId()
   const entry = useCatalogEntry(object)
@@ -437,9 +445,15 @@ export function LinesTable(props: {
   // Рядки стоять, як їх послано: будь-яка правка знімає відмову.
   const refusedAt = refusalPlaces(error, entry).find(
     (at) => at.section === section.name && at.line !== undefined
-  )?.line
+  )
   const refusedLine =
-    refusedAt === undefined ? undefined : lines[refusedAt]?.key
+    refusedAt?.line === undefined ? undefined : lines[refusedAt.line]?.key
+  // Причину словами застосунку каже сама клітинка: загальний текст коду там
+  // нічого не додав би, тож лишає вказівку на смугу.
+  const refusedColumn =
+    error === undefined || applicationReason(error, options) === undefined
+      ? undefined
+      : columns.find(({ name }) => name === refusedAt?.field)?.name
   const [seen, setSeen] = useState<typeof error>(undefined)
   if (error !== seen) {
     setSeen(error)
@@ -708,6 +722,9 @@ export function LinesTable(props: {
           open: opened.has(line.key),
           toggle,
           refused: line.key === refusedLine,
+          ...(line.key === refusedLine
+            ? { refusedColumn, refusal: error }
+            : { refusedColumn: undefined, refusal: undefined }),
           errors: lineErrors[line.key],
           mark: marks?.get(line.key),
           titles,

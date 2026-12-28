@@ -1928,6 +1928,8 @@ export function createCore(options: {
       // клієнті не впорядковує серверних знімків (П15), тож відсутній рядок
       // ховає завжди; рядки повертає наступне читання ТЧ.
       const e = o.rows.get(key)
+      // Слот міг піти ще видимим: тоді відсутність знає лише це читання
+      if (e === undefined) overlay.absent(o.name, key)
       if (defects.has("removed-keeps-sections")) return
       if (e === undefined || e.removed !== undefined) {
         o.sections.clearOwner(scope, key)
@@ -1942,8 +1944,12 @@ export function createCore(options: {
       // рухається, лише коли запис справді зник чи змінився. Звільнення одного
       // з кількох власників значень не міняє, і без цієї умови друге
       // утримання бачило б хибну зміну шапки (рядок 20).
-      if (before !== undefined && o.rows.get(key) !== before)
+      if (before !== undefined && o.rows.get(key) !== before) {
+        // Слот пішов разом з ознакою, що доступ ще перевіряється: далі її
+        // тримає журнал.
+        overlay.slotDropped(o.name, key, before.stale.hidden !== undefined)
         rowViews.touch(o.name, key)
+      }
     },
     putSection(
       scope,

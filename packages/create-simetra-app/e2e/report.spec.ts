@@ -36,6 +36,11 @@ async function seedSales(app: App) {
     description: "ТОВ «Гранд-Буд»",
     owner: app.users.b.id,
   })
+  // Видаткову з контрагентом проводять лише з договором
+  const deal = async (owner: string) => ({
+    client: owner,
+    contract: await make("Contract", { description: "Договір", owner }),
+  })
   const post = async (
     name: string,
     values: Record<string, unknown>,
@@ -67,13 +72,15 @@ async function seedSales(app: App) {
       description: `Покупець ${String(i + 10)}`,
       owner: app.users.b.id,
     })
-    await post("GoodsIssue", { date: "2025-05-05T09:00:00Z", client: buyer }, [
+    const sold = { date: "2025-05-05T09:00:00Z", ...(await deal(buyer)) }
+    await post("GoodsIssue", sold, [
       [bolt, "2"],
       [nut, "1"],
     ])
   }
   // Перша година березня в Києві — ще лютий за Гринвічем
-  await post("GoodsIssue", { date: "2025-02-28T22:30:00Z", client }, [
+  const winter = { date: "2025-02-28T22:30:00Z", ...(await deal(client)) }
+  await post("GoodsIssue", winter, [
     [bolt, "7"],
     [nut, "5"],
   ])

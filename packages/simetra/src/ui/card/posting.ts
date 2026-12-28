@@ -8,6 +8,7 @@ import {
   type CatalogEntry,
 } from "simetra/model"
 import {
+  applicationReason,
   consequenceText,
   refusalPlaces,
   resolveText,
@@ -200,7 +201,9 @@ export function useShortage(
   return {
     detail,
     // Доля `unknown` чи `applied` важливіша за нестачу: її текст лишається.
+    // Причина словами застосунку теж лишається: вона каже, що робити.
     alone:
+      applicationReason(error, options) === undefined &&
       said.key === "outcome.rejected" &&
       resolveText(said.key, options, said.params) ===
         resolveText(said.key, { locale: options.locale }),
