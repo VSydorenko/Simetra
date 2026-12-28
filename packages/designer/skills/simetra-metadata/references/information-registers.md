@@ -141,8 +141,13 @@ always take `expected`.
 shown row, kept with the typed text. The row shown at the moment of the save may
 already carry a change of someone else. Pass `values` whole: the writer removes
 what the server does not compare. Take the key of an existing record in `filter`
-from the read row too: the database stores the `period` cut, and another moment
-in `filter` throws `data.perform-payload-invalid`.
+from the shown row too: the server cuts `period` to the periodicity of the
+register in the time zone of the project, and another moment in `filter` than the
+one in `expected` throws `data.perform-payload-invalid`.
+
+The records of `expected`: in `merge` the shown records with the keys of
+`records`, in `replace` every shown record under `filter`. A dimension named
+neither in `filter` nor in a record is empty (`null`), not "any".
 
 ```tsx
 import { useState } from "react"
@@ -152,7 +157,11 @@ import { useMutation, useResult, useWriter } from "simetra/data/react"
 const register = { kind: "InformationRegister", name: "Prices" } as const
 
 // `period` comes from the row of the list the person opened.
-function PriceEditor(key: {
+function PriceEditor({
+  company,
+  product,
+  period,
+}: {
   company: string
   product: string
   period: string
@@ -164,9 +173,9 @@ function PriceEditor(key: {
       source: "records",
       where: {
         and: [
-          { attribute: "company", op: "eq", value: key.company },
-          { attribute: "product", op: "eq", value: key.product },
-          { attribute: "period", op: "eq", value: key.period },
+          { attribute: "company", op: "eq", value: company },
+          { attribute: "product", op: "eq", value: product },
+          { attribute: "period", op: "eq", value: period },
         ],
       },
     },
@@ -174,7 +183,7 @@ function PriceEditor(key: {
   const writer = useWriter()
   const [edit, setEdit] = useState<{
     price: string
-    expected: readonly Record<string, unknown>[]
+    expected: readonly Readonly<Record<string, unknown>>[]
   }>()
   const [saving, setSaving] = useState<Mutation>()
   const status = useMutation(saving)
@@ -187,34 +196,44 @@ function PriceEditor(key: {
     row &&
     setEdit({ price: String(row.values.price), expected: [row.values] })
 
-  const save = () =>
-    edit &&
+  const refused =
+    status?.state === "conflict" || status?.state === "unknown"
+
+  // Only the person calls this, from the Save button, never an effect: a repeat
+  // on its own would erase the change of someone else.
+  const save = () => {
+    if (!edit || status?.state === "pending") return
+    let { expected } = edit
+    if (refused) {
+      // The screen already shows the re-read value next to the typed one, and
+      // the person saves again. No row means the record was removed.
+      if (!confirmed) return
+      expected = row ? [row.values] : []
+      if (status.state === "conflict") status.cancel()
+      else status.dismiss()
+      setEdit({ ...edit, expected })
+    }
     setSaving(
       writer.writeRecords("InformationRegister.Prices", [
         {
           mode: "merge",
-          filter: key,
+          filter: { company, product, period },
           records: [{ price: edit.price }],
-          expected: edit.expected,
+          expected,
         },
       ])
     )
-
-  // After `conflict` or `unknown`: the person has compared the typed value with
-  // the confirmed one and keeps editing. No row means the record was removed.
-  const resume = () => {
-    if (!edit || !confirmed) return
-    if (status?.state === "conflict") status.cancel()
-    else if (status?.state === "unknown") status.dismiss()
-    else return
-    setEdit({ ...edit, expected: row ? [row.values] : [] })
   }
   // …render the input, the buttons and, when `confirmed`, the current value.
 }
 ```
 
-`useResult` takes `{ kind, name }`, `writeRecords` takes `"Kind.Name"`. A new
-record has `expected: []`.
+`useResult` takes `{ kind, name }`, `writeRecords` takes `"Kind.Name"`.
+
+A new record is `merge` with `expected: []`, not `keepExisting`: `keepExisting`
+leaves an occupied key alone without a word and the write ends `ok`. To find the
+record of that key afterwards, ask for the cut `period` (the start of the period
+in the time zone of the project), not for the typed moment.
 
 The views keep the previous values until the answer, and two writes of one
 record do not wait for each other, so disable Save while `status?.state` is
@@ -223,8 +242,8 @@ record do not wait for each other, so disable Save while `status?.state` is
 | `state` | Meaning | What the screen does |
 | --- | --- | --- |
 | `settled` | written | close the editor |
-| `conflict` | the record differs from `expected`, nothing is written | wait for `confirmed`, show that value next to the typed one, `cancel()`; save again with the new `expected` only when the person decides |
-| `unknown` | the answer is lost, the write may stand | wait for `confirmed`, compare, `dismiss()` |
+| `conflict` | the record differs from `expected`, nothing is written | wait for `confirmed`, show that value next to the typed one; only when the person saves again, `cancel()` and write with the shown row as `expected` |
+| `unknown` | the answer is lost, the write may stand | wait for `confirmed` and compare; if the typed value is not there, the person saves again as after `conflict` (`dismiss()`) |
 | `failed` | refused, nothing is written; the views are not read again | show `status.error`, `cancel()` |
 | `dropped` | the runtime closed before the answer | nothing to repeat on this runtime |
 
@@ -232,7 +251,9 @@ There is no `retry` and no `overwrite`: a repeat is a new call. A repeat with th
 old `expected` does no harm: if the first write reached the database, it ends in
 `conflict`. `error.operationIndex` names the refused operation.
 
-Change of a key and removal are the same two operations as in code, above:
+Change of a key and removal are the same two operations as in code, above. The
+second record is a new one: it carries **every field to keep**, because a field
+it leaves out gets the default, not the old value.
 
 ```ts
 writer.writeRecords("InformationRegister.Prices", [
@@ -245,7 +266,7 @@ writer.writeRecords("InformationRegister.Prices", [
   {
     mode: "merge",
     filter: { company, product, period: newPeriod },
-    records: [{ price }],
+    records: [{ price }], // every resource and attribute to keep
     expected: [],
   },
 ])
