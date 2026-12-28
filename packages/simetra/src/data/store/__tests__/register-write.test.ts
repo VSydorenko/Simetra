@@ -477,7 +477,6 @@ describe("a refused register write", () => {
       refusing({
         code: "command.internal",
         fate: "unknown",
-        message: { en: "41.5 USD" },
         problems: [
           { code: "rate-high", path: "rate", message: { en: "41.5 USD" } },
         ],
@@ -487,7 +486,6 @@ describe("a refused register write", () => {
     const m = h.core.writeRecords(RATES, [mergeRate("43", rateRow("41"))])
     const { result, status } = await refused(m)
     expect(result.error).toMatchObject({
-      message: { en: "41.5 USD" },
       problems: [{ message: { en: "41.5 USD" } }],
       problemsTruncated: true,
     })

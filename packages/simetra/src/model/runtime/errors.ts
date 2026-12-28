@@ -333,15 +333,11 @@ interface CommandErrorFields {
    */
   shortage?: Shortage
   /**
-   * The text of the application for the refusal, never a database error. The
-   * server gives it inside `problems`. It may hold values of the row, so it goes to the
-   * person and the agent, but not to the events of the technical journal.
-   */
-  message?: LocalizedString
-  /**
    * All reasons of a write refused with `command.rejected`, found at once, up to
    * `PROBLEMS_MAX`; `reason` is the code of the first one. Every `path` is of the
-   * kind `attribute` and names a place of `object`.
+   * kind `attribute` and names a place of `object`. A `message` is the text of the
+   * application, never of the database: it may hold values of the row, so it goes
+   * to the person and the agent, but not to the events of the technical journal.
    */
   problems?: Problem[]
   /** There were more problems than `problems` carries. */

@@ -738,7 +738,7 @@ export type WireMappedError = WireCommandError &
   Partial<
     Pick<
       WireWriteError,
-      "fate" | "message" | "operationIndex" | "problems" | "problemsTruncated"
+      "fate" | "operationIndex" | "problems" | "problemsTruncated"
     >
   >
 
