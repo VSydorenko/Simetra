@@ -63,7 +63,7 @@ export function useNewCardForm(input: {
   const { object, entry, scope, initial, today, query, open } = input
   const writer = useWriter()
   const timezone = useTimeZone()
-  const formCode = useFormCodePorts(object)
+  const formCode = useFormCodePorts(object, scope)
   const [form] = useState(() =>
     createFormController({
       target: {

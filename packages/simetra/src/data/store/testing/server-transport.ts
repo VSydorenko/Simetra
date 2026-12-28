@@ -5,6 +5,7 @@ import {
   type DataResponse,
   type DataTransport,
   type WireCommandError,
+  type WireFillRequest,
   type WireWriteError,
 } from "simetra/model"
 import { failed, failedWrite, ok } from "../../__tests__/support"
@@ -21,15 +22,29 @@ export function serverTransport(fake: FakeSource) {
   // Наступні відповіді замість сервера; `Error` — збій транспорту.
   const replies: (DataResponse | Error)[] = []
   const held: (() => void)[] = []
-  const state = { hold: false }
+  const state = {
+    hold: false,
+    fill: undefined as
+      ((request: WireFillRequest) => Promise<unknown>) | undefined,
+  }
   const answer = async (body: DataRequest): Promise<DataResponse> => {
     const reply = replies.shift()
     if (reply instanceof Error) throw reply
     if (reply !== undefined) return reply
     const { request } = body
-    // Звіту фейк не рахує: його відповідь тест кладе в `replies`.
-    if (request.type === "report")
-      throw new Error("the fake server forms no reports: put a reply first")
+    // Звіту й заповнення фейк не рахує: їхню відповідь тест кладе в `replies`.
+    if (request.type === "fill" && state.fill !== undefined)
+      return state.fill(request).then(ok, (error: unknown) => {
+        if (error instanceof CommandFailure)
+          return failed(
+            errorToWire(fake.index, error.error) as WireCommandError
+          )
+        throw error
+      })
+    if (request.type === "report" || request.type === "fill")
+      throw new Error(
+        `the fake server answers no ${request.type}: put a reply first`
+      )
     try {
       const value =
         request.type === "run"
@@ -64,6 +79,10 @@ export function serverTransport(fake: FakeSource) {
     transport,
     calls,
     replies,
+    /** Answers `fill` as the application would: the value, or a `CommandFailure`. */
+    set fill(answer: NonNullable<typeof state.fill>) {
+      state.fill = answer
+    },
     /** Holds every request until {@link release}. */
     set hold(value: boolean) {
       state.hold = value

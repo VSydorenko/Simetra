@@ -1772,6 +1772,7 @@ describe("hook context", () => {
     additionalProperties: true,
     user: true,
     act: true,
+    at: true,
     run: true,
     read: true,
     reject: true,

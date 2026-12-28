@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "4993b33591379f59db700c5062e78da7b2167965206d50cc2cce76774186d8a2",
+  "snapshotHash": "367cad8cc50b63d2d6ea29cd275e946d0783049c6664ef2da87a291fdd404e85",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -1776,6 +1776,10 @@
           }
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "client_admit"
+      },
       "constraints": [
         {
           "name": "client_pkey",
@@ -2099,6 +2103,10 @@
           "context": "markDeletion"
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "client_file_admit"
+      },
       "constraints": [
         {
           "name": "client_file_pkey",
@@ -2358,6 +2366,10 @@
           "context": "markDeletion"
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "contract_admit"
+      },
       "constraints": [
         {
           "name": "contract_pkey",
@@ -2608,6 +2620,10 @@
           },
           "context": "markDeletion"
         }
+      },
+      "admit": {
+        "schema": "app",
+        "name": "country_admit"
       },
       "constraints": [
         {
@@ -2903,6 +2919,10 @@
           },
           "context": "administerRights"
         }
+      },
+      "admit": {
+        "schema": "app",
+        "name": "global_role_assignments_admit"
       },
       "constraints": [
         {
@@ -3318,6 +3338,10 @@
           "context": "administerRights"
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "global_roles_admit"
+      },
       "constraints": [
         {
           "name": "global_roles_pkey",
@@ -3661,6 +3685,10 @@
           "context": "delete"
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "personal_variants_admit"
+      },
       "constraints": [
         {
           "name": "personal_variants_pkey",
@@ -3926,6 +3954,24 @@
             "uk": "Дата оновлення",
             "en": "Updated at"
           }
+        },
+        {
+          "id": "f402b909-d394-4911-a449-a84539593859",
+          "name": "price",
+          "column": "price",
+          "pgType": "numeric(15,2)",
+          "castType": "numeric",
+          "type": "Numeric",
+          "required": false,
+          "nonNegative": true,
+          "precision": 15,
+          "scale": 2,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Ціна",
+            "en": "Price"
+          }
         }
       ],
       "tabularSections": [],
@@ -3969,6 +4015,10 @@
           }
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "product_admit"
+      },
       "constraints": [
         {
           "name": "product_pkey",
@@ -3982,6 +4032,20 @@
           "kind": "unique",
           "columns": [
             "predefined_name"
+          ]
+        },
+        {
+          "name": "product_price_bounds",
+          "kind": "check",
+          "columns": [
+            "price"
+          ]
+        },
+        {
+          "name": "product_price_folder",
+          "kind": "check",
+          "columns": [
+            "price"
           ]
         },
         {
@@ -4232,6 +4296,10 @@
           },
           "context": "update"
         }
+      },
+      "admit": {
+        "schema": "app",
+        "name": "users_admit"
       },
       "constraints": [
         {
@@ -4817,6 +4885,10 @@
           }
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "goods_issue_admit"
+      },
       "constraints": [
         {
           "name": "goods_issue_pkey",
@@ -5329,6 +5401,10 @@
             "context": "markDeletion"
           }
         }
+      },
+      "admit": {
+        "schema": "app",
+        "name": "goods_receipt_admit"
       },
       "constraints": [
         {

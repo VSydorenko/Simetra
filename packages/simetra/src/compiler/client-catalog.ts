@@ -98,6 +98,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("presentation", o.presentation),
   ...present("search", o.search),
   saveMode: o.saveMode,
+  ...present("filling", o.filling),
   // Без таблиці й обмеження: вони лише для T3.
   ...present(
     "recordKeys",

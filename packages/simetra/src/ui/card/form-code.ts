@@ -1,29 +1,65 @@
 import { createElement, useEffect, useState, type ReactElement } from "react"
-import { useFormCodeLog } from "simetra/data/react"
+import type { DataWriter } from "simetra/data"
+import { useFormCodeLog, useWriter } from "simetra/data/react"
 import {
   loadObjectForm,
   objectFormChange,
+  type FillPorts,
   type FormController,
+  type FormFill,
   type ObjectForm,
 } from "simetra/ui/model"
 import { useObjectFormLoader } from "../catalog"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Notice } from "../primitives/notice"
+import { RefusalText } from "../refusal"
 
-/** The ports of the form code for a controller; none for an object without it. */
-export function useFormCodePorts(object: string): {
+/** The port `fill` of a controller over the writer of the runtime. */
+const fillPort =
+  (
+    writer: DataWriter,
+    object: string,
+    scope: string | undefined
+  ): NonNullable<FillPorts["fill"]> =>
+  ({ key, cause, content }, options) =>
+    writer.fill(
+      {
+        object,
+        target:
+          key === undefined
+            ? { new: true, ...(scope === undefined ? {} : { scope }) }
+            : { id: key },
+        cause,
+        content,
+      },
+      options
+    )
+
+/**
+ * The ports of the dependent values for a controller: the form code of the
+ * object, when it has one, and the values the server fills in. `scope` — that of
+ * a new record.
+ */
+export function useFormCodePorts(
+  object: string,
+  scope?: string
+): FillPorts & {
   handler?: () => ObjectForm["change"] | undefined
   onHandlerError?: (error: unknown) => void
 } {
   const loader = useObjectFormLoader(object)
   const log = useFormCodeLog()
-  return loader === undefined
-    ? {}
-    : {
-        handler: () => objectFormChange(loader),
-        onHandlerError: (error) => log({ object, phase: "change", error }),
-      }
+  const writer = useWriter()
+  return {
+    fill: fillPort(writer, object, scope),
+    ...(loader === undefined
+      ? {}
+      : {
+          handler: () => objectFormChange(loader),
+          onHandlerError: (error) => log({ object, phase: "change", error }),
+        }),
+  }
 }
 
 /** The load of the form code that did not succeed. */
@@ -124,6 +160,39 @@ export function FormCodeNotice(props: {
                     ),
             },
             `${message(what)} ${message("form.valuesMayBeOld")}`
+          )
+        )
+  )
+}
+
+/**
+ * Says that the server did not fill the values in. While it does, the status of
+ * the card says so. The region stands always, as in {@link FormCodeNotice}.
+ */
+export function FormFillNotice(props: { fill: FormFill }): ReactElement {
+  const { error, opening, retry } = props.fill
+  const { message } = useTexts()
+  return createElement(
+    "div",
+    { "aria-live": "polite" },
+    error === undefined
+      ? null
+      : createElement(
+          "div",
+          { className: "simetra-card__form-code", "data-form-fill": "failed" },
+          createElement(
+            Notice,
+            {
+              tone: "warning",
+              code: error.code,
+              actions: createElement(
+                Button,
+                { onClick: () => void retry?.() },
+                message("action.retry")
+              ),
+            },
+            `${message(opening ? "form.openingFailed" : "form.fillFailed")} `,
+            createElement(RefusalText, { error })
           )
         )
   )

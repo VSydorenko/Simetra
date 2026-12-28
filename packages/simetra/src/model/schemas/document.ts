@@ -9,6 +9,7 @@ import {
 import { documentAttributeSchema } from "./attribute"
 import { compositeIndexesSchema } from "./composite-index"
 import { presentationSchema } from "./presentation"
+import { objectEventsSchema } from "./object-events"
 import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { tabularSectionSchema } from "./tabular-section"
@@ -131,6 +132,7 @@ export const documentSchema = z
 
     publicRead: publicReadSchema,
     customActions: customActionsSchema,
+    events: objectEventsSchema,
     access: accessSchema.optional(),
     ownership: ownershipSchema.optional().meta({
       description:

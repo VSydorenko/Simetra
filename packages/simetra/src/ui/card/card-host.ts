@@ -76,7 +76,7 @@ import { useCardForm } from "./use-card-form"
 import { CardMenu } from "./mark-deletion"
 import { QuestionDialog } from "./question-dialog"
 import { takeFocus } from "./focus-handover"
-import { FormCodeNotice, useFormCode } from "./form-code"
+import { FormCodeNotice, FormFillNotice, useFormCode } from "./form-code"
 import { useOpenTab } from "./open-tab"
 import {
   FormBody,
@@ -164,6 +164,8 @@ const hasNewEditor = (
 ) =>
   draft.stage !== "final" &&
   draft.state !== "hidden" &&
+  // Введене раніше за відповідь сервера вона затерла б.
+  !draft.fill.opening &&
   attribute.insert &&
   (attribute.update || (draft.stage === "new" && draft.state !== "saving")) &&
   isEditableType(attribute, catalog)
@@ -643,7 +645,9 @@ const ITEMS = {
       ? null
       : item("action.save", {
           ...(offersPost(props) ? {} : { variant: "primary" as const }),
-          busy: draft.state === "saving" && action === "save",
+          busy:
+            (draft.state === "saving" && action === "save") ||
+            draft.fill.waits === "save",
           onClick: acts.save,
           disabled: !draft.canSave,
         })
@@ -661,7 +665,9 @@ const ITEMS = {
             : "action.post",
           {
             variant: "primary",
-            busy: draft.state === "saving" && draft.action === "post",
+            busy:
+              (draft.state === "saving" && draft.action === "post") ||
+              draft.fill.waits === "post",
             onClick: acts.post,
             disabled:
               acts.post === undefined || posting?.post === "awaiting-snapshot",
@@ -826,12 +832,17 @@ function Actions(
   )
 }
 
+/** The person waits for the values of the server: the form is closed, or a save is kept. */
+const isFilling = ({ fill }: FormState): boolean =>
+  fill.status === "asking" && (fill.opening || fill.waits !== undefined)
+
 /** What the status of a new record says before its row is read. */
 function newRecordKey(draft: FormState): MessageKey | undefined {
   if (draft.state === "purged") return undefined
   if (draft.state === "hidden") return "state.hidden"
   if (draft.state === "saving")
     return ACTION_TEXTS[draft.action ?? "save"] ?? "state.pending"
+  if (isFilling(draft)) return "state.filling"
   if (draft.stage === "new")
     return draft.state === "failed" ? "state.failed" : undefined
   if (draft.stage === "final") {
@@ -886,6 +897,7 @@ function Status(
       : row === undefined
         ? undefined
         : (unreadKey ??
+          (isFilling(draft) ? "state.filling" : null) ??
           (draft.state === "saving"
             ? ACTION_TEXTS[draft.action ?? "save"]
             : null) ??
@@ -1457,6 +1469,7 @@ export function CardScreen(props: {
           handlerFailed: draft.handlerFailed,
         })
       : null,
+    withFields ? createElement(FormFillNotice, { fill: draft.fill }) : null,
     !withFields
       ? null
       : createElement(FormBody, {

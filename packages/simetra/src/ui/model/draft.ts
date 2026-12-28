@@ -82,6 +82,8 @@ export type LineEdit =
   | { readonly type: "remove"; readonly rowId: string }
   /** A new order: a line it does not name stays, after the named ones. */
   | { readonly type: "order"; readonly rowIds: readonly string[] }
+  /** The whole section anew, as the answer of the server fills it. */
+  | ({ readonly type: "replace" } & Pick<DraftSection, "lines" | "errors">)
 
 /**
  * The base of a draft: a confirmed row version with the row version epoch it
@@ -280,6 +282,8 @@ function editLines(section: LinesOf, edit: LineEdit): LinesOf {
         errors: without(errors, rowId),
       }
     }
+    case "replace":
+      return { lines: edit.lines, errors: edit.errors }
     case "order": {
       const place = new Map<string, number>()
       for (const rowId of edit.rowIds)

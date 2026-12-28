@@ -72,6 +72,16 @@ export interface HookContext {
   readonly additionalProperties: Map<string, unknown>
   readonly user: string
   readonly act?: { sub: string }
+  /**
+   * The moment to read registers and prices at, for a document date `value`
+   * that may be a moment, a day `YYYY-MM-DD` or absent. Synchronous. A full
+   * moment is returned as it is; today's day or nothing gives "now", one value
+   * for the whole attempt from the database clock; any other day gives the last
+   * instant of that day in the project time zone. An invalid value is refused.
+   * The application passes the date itself: `ctx.at(draft.values?.date)`.
+   * Works in `filling` and `beforeWrite`.
+   */
+  at(value?: string | null): string
   /** The row of the phase. */
   run(
     operation: Exclude<
@@ -175,12 +185,95 @@ export interface PostingContext extends HookContext {
   ): Promise<BalanceRow[]>
 }
 
+/** One changed input of the form, in the order of its last change. */
+export interface FillChange {
+  /** Name of the tabular section; absent for a header attribute. */
+  section?: string
+  /** Key of the changed row of the section. */
+  rowId?: string
+  /** Logical name of the attribute. */
+  attribute: string
+  /**
+   * What stood there when the form last took an answer of `filling`; before the
+   * first one — the stored row or the opening value of a new record. In the form
+   * of `draft`; `null` — it was empty; absent — not known, or the line is new.
+   * With it a hook tells the price it gave itself (the one of the previous date)
+   * from a price a person typed. It is a hint of the form, not a fact of the
+   * database: judge no right, refusal or write by it, and work without it, too.
+   * `beforeWrite` has none.
+   */
+  previous?: unknown
+}
+
+/** Why `filling` is called. */
+export type FillCause =
+  { type: "new" } | { type: "change"; changed: readonly FillChange[] }
+
+/** The object a new one is filled from. */
+export interface FillSource {
+  object: MetadataRef
+  id: string
+}
+
+/**
+ * The context of `filling`: the reading part of `HookContext`. The call only
+ * reads and ends with a rollback, so there is nothing to run, to reject or to
+ * do after a commit.
+ */
+export type FillingContext = Pick<
+  HookContext,
+  "object" | "user" | "act" | "read" | "at" | "diagnose"
+>
+
+/** A row of a tabular section in `filling`: any of its cells, each may be `null`. */
+type FillRow<R> = { [K in keyof R]?: R[K] | null }
+
+/** Sections by the entity type, as in `WrittenRow`: each a whole array of rows. */
+type FillSections<E> = E extends { tabularSections: infer S }
+  ? {
+      [K in keyof S]?: S[K] extends readonly (infer R)[] ? FillRow<R>[] : never
+    }
+  : Record<string, Record<string, unknown>[]>
+
+/**
+ * The full candidate `filling` gets: the defaults or the stored row under the
+ * working values of the caller, with every row of every tabular section. An
+ * erased value is `null`, also on a required attribute. The `date` of a
+ * document may be a day `YYYY-MM-DD`, a moment or absent.
+ */
+export interface FillDraft<E> {
+  /** Attributes only: a tabular section goes to `tabularSections`. */
+  values?: FillRow<EntityHeader<E>>
+  /** Whole section arrays. */
+  tabularSections?: FillSections<E>
+}
+
+/**
+ * What `filling` returns: the changes, in the shape of a draft. An absent key
+ * leaves the value as it is and `null` erases it; a returned tabular section is
+ * the whole array of its rows. A row may omit cells and its key: the server
+ * gives a key to a new row. The result must be consistent in itself: no form
+ * handler runs after it, so a price comes together with the amount computed
+ * from it.
+ */
+export type FillResult<E> = FillDraft<E>
+
 /**
  * Hooks of one object, keyed by 1C write events (ADR-0071). Методи, а не
  * властивості-функції: так модуль типу сутності вкладається в мапу
  * `ObjectModule<object>` host-а.
  */
 export interface ObjectModule<E extends object = Record<string, unknown>> {
+  /**
+   * Fills the form of a new object or recomputes it after a change; declared as
+   * the `filling` event in the metadata of the object. Writes nothing.
+   */
+  filling?(args: {
+    ctx: FillingContext
+    cause: FillCause
+    source?: FillSource
+    draft: FillDraft<E>
+  }): FillResult<E> | Promise<FillResult<E>>
   beforeWrite?(args: {
     ctx: HookContext
     draft: Draft<E>
@@ -204,6 +297,7 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
 
 /** Keys an object module may define. */
 export const OBJECT_MODULE_KEYS = [
+  "filling",
   "beforeWrite",
   "onWrite",
   "posting",

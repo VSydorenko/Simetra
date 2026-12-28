@@ -565,13 +565,14 @@ describe("stage 4: integrity", () => {
         .map((d) => d.params?.name)
         .sort()
     ).toEqual([
+      "shared_admit",
       "shared_create_root",
       "shared_mark_deletion",
       "shared_save",
       "shared_simetra_effects",
     ])
     expect(result.diagnostics).toEqual([
-      ...Array.from({ length: 4 }, () =>
+      ...Array.from({ length: 5 }, () =>
         expect.objectContaining({
           code: "physical.function-duplicate",
           severity: "error",

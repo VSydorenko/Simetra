@@ -1,19 +1,22 @@
 import {
   defineObjectModule,
+  type FillResult,
   type HookContext,
   type PostingContext,
 } from "simetra/model"
 import type { Documents } from "../../../generated/entities"
 import { refuseShortage } from "../../../src/server/stock-shortage.ts"
 import { documentAmount, lineAmount } from "./goods-issue-amounts.ts"
-
-type Line = Record<string, unknown>
+import {
+  changedPrices,
+  keyOf,
+  openingPrices,
+  writtenPrices,
+  type Line,
+} from "./goods-issue-prices.ts"
 
 const has = (line: Line, factor: "quantity" | "price") =>
   Object.hasOwn(line, factor)
-
-// Id рядка сервер порівнює без огляду на регістр літер
-const keyOf = (line: Line) => String(line.ref).toLowerCase()
 
 /**
  * Збережені рядки за id. Ключ, якого в рядку операції немає, ядро лишає
@@ -70,7 +73,27 @@ async function refuseIncomplete(
 }
 
 export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
-  // Суми рахує сервер: надіслані клієнтом, агентом чи імпортом не важать
+  // Ціна з товару й суми за нею разом: код форми після відповіді не кличуть
+  async filling({ ctx, cause, draft }) {
+    const lines: readonly Line[] = draft.tabularSections?.lines ?? []
+    if (lines.length === 0) return {}
+    const priced =
+      cause.type === "new"
+        ? await openingPrices(ctx, lines)
+        : await changedPrices(ctx, lines, cause.changed)
+    // Рядок, якого у відповіді немає, форма прибрала б
+    const filled = priced.map(({ ref, quantity, price }) => ({
+      ref,
+      price,
+      amount: lineAmount(quantity, price),
+    }))
+    return {
+      values: { amount: documentAmount(filled.map(({ amount }) => amount)) },
+      tabularSections: { lines: filled },
+    } as FillResult<Documents.GoodsIssue>
+  },
+  // Суми рахує сервер: надіслані клієнтом, агентом чи імпортом не важать.
+  // Ціну, якої запис не назвав, дає товар
   async beforeWrite({ ctx, draft }) {
     const sent = draft.tabularSections?.lines
     if (sent === undefined) {
@@ -81,7 +104,8 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
     }
     // Без ціни сума рядка порожня, і проведення називає саме ціну
     const stored = await storedLines(ctx, sent)
-    const lines = sent.map((line) => {
+    const priced = await writtenPrices(ctx, sent, stored)
+    const lines = priced.map((line) => {
       const { quantity, price } = { ...stored.get(keyOf(line)), ...line }
       return { ...line, amount: lineAmount(quantity, price) }
     })

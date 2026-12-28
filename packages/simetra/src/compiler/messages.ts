@@ -1548,6 +1548,44 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Зміна проведеного документа перепроводить його, а autosave надсилає кожне поле окремим update: кожне поле запускало б усе проведення. Задайте в об\'єкта saveMode: "explicit".',
     },
   },
+  "events.module-missing": {
+    en: (p) => `${p.kind} "${p.object}" declares events and has no module file`,
+    uk: (p) => `${p.kind} "${p.object}" оголошує events і не має файлу модуля`,
+    hint: {
+      en: (p) =>
+        `A declared event is handled by the object module: nothing would run without it. Add ${p.file} with defineObjectModule, or remove events.`,
+      uk: (p) =>
+        `Оголошену подію обробляє модуль об'єкта: без нього нічого не виконається. Додайте ${p.file} з defineObjectModule чи приберіть events.`,
+    },
+  },
+  "events.duplicate": {
+    en: (p) => `${p.kind} "${p.object}" declares event "${p.event}" twice`,
+    uk: (p) => `${p.kind} "${p.object}" оголошує подію "${p.event}" двічі`,
+    hint: {
+      en: "An event is declared at most once: the module has one hook for it. Keep one entry and merge its whenChanged lists.",
+      uk: "Подію оголошують не більше разу: хук у модулі один. Лишіть один запис і об'єднайте списки whenChanged.",
+    },
+  },
+  "events.when-changed": {
+    en: (p) =>
+      `whenChanged of ${p.kind} "${p.object}" names "${p.path}", which a person does not change`,
+    uk: (p) =>
+      `whenChanged у ${p.kind} "${p.object}" називає "${p.path}", чого людина не змінює`,
+    hint: {
+      en: "whenChanged lists what a person writes on the card: a header attribute that is not lazy, a written standard attribute such as date, or <tabularSection>.<attribute>. Use one of these names.",
+      uk: "whenChanged перелічує те, що людина пише в картці: нелінивий реквізит шапки, стандартний реквізит, який пише команда (як-от date), чи <ТЧ>.<реквізит>. Вкажіть одне з таких імен.",
+    },
+  },
+  "events.when-changed-autosave": {
+    en: (p) =>
+      `${p.kind} "${p.object}" saves by autosave and declares whenChanged`,
+    uk: (p) =>
+      `${p.kind} "${p.object}" зберігається через autosave й оголошує whenChanged`,
+    hint: {
+      en: 'Autosave writes each field on its own, so dependent values are computed by beforeWrite. Remove whenChanged, or set saveMode: "explicit" on the object.',
+      uk: 'Autosave пише кожне поле окремо, тож залежні значення рахує beforeWrite. Приберіть whenChanged чи задайте об\'єкту saveMode: "explicit".',
+    },
+  },
   "type.max-bytes-type": {
     en: () =>
       "maxBytes applies only to Text, Json, RichText, Bytes or an array",

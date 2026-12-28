@@ -891,6 +891,24 @@ export const catalogEntrySchema = z.strictObject({
    * місця правила.
    */
   saveMode: saveModeSchema,
+  /**
+   * The object declares the `filling` event. `whenChanged` — the attributes
+   * whose change asks for filling, `section` for one of a tabular section;
+   * absent — filling is asked only for a new object.
+   */
+  filling: z
+    .strictObject({
+      whenChanged: z
+        .array(
+          z.strictObject({
+            section: z.string().optional(),
+            attribute: z.string(),
+          })
+        )
+        .min(1)
+        .optional(),
+    })
+    .optional(),
   recordKeys: z.array(catalogRecordKeySchema).optional(),
   attributes: z.array(catalogEntryAttributeSchema),
   tabularSections: z.array(catalogEntrySectionSchema),
@@ -941,6 +959,13 @@ export const runtimeObjectSchema = catalogEntrySchema
     attributes: z.array(runtimeAttributeSchema),
     tabularSections: z.array(runtimeSectionSchema),
     operations: runtimeOperationsSchema.optional(),
+    /**
+     * The function that judges the right before any application code
+     * (`<t>_admit(p_action, p_id, p_scope)`). Outside `operations`: it is no
+     * command, and `kernelHash` of the operations must not move with it. Absent —
+     * T3 refuses a call that needs it.
+     */
+    admit: qualifiedNameSchema.optional(),
     constraints: z.array(runtimeConstraintSchema),
   })
   .superRefine((object, ctx) => {

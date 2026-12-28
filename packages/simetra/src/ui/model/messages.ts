@@ -5,6 +5,7 @@
  * any key with `translate` of `resolveText`.
  */
 export const en = {
+  "state.filling": "Filling in the values…",
   "state.pending": "Saving…",
   "state.unknown": "Checking the result…",
   "state.failed": "Not saved",
@@ -59,6 +60,10 @@ export const en = {
   "card.tabUndecided": "needs your decision",
   "form.codeNotLoaded": "The code of this form did not load.",
   "form.codeFailed": "The code of this form failed.",
+  "form.fillFailed":
+    "The dependent values were not filled in. Retry, or check them yourself.",
+  "form.openingFailed":
+    "The new record was not filled in, so nothing can be entered yet. Retry.",
   "form.valuesMayBeOld":
     "The dependent values may not have been recomputed. Check them.",
   "state.problemRows": "Rows with a problem",
@@ -99,6 +104,7 @@ export const en = {
   "lines.actions": "Actions for line",
   "lines.empty": "No lines yet",
   "lines.root": "Save the new record first: it takes no lines before that.",
+  "lines.filling": "The new record is not filled in yet.",
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
   "lines.unread":
@@ -424,6 +430,7 @@ export type MessageKey = keyof typeof en
 
 /** Platform UI texts in Ukrainian. */
 export const uk: Record<MessageKey, string> = {
+  "state.filling": "Значення заповнюються…",
   "state.pending": "Зберігається…",
   "state.unknown": "Перевіряємо результат…",
   "state.failed": "Не збережено",
@@ -478,6 +485,10 @@ export const uk: Record<MessageKey, string> = {
   "card.tabUndecided": "чекає вашого рішення",
   "form.codeNotLoaded": "Код форми не завантажився.",
   "form.codeFailed": "Код форми не спрацював.",
+  "form.fillFailed":
+    "Залежні значення не заповнено. Повторіть або перевірте їх самі.",
+  "form.openingFailed":
+    "Новий запис не заповнено, тож вводити ще не можна. Повторіть.",
   "form.valuesMayBeOld":
     "Залежні значення могли не перерахуватись. Перевірте їх.",
   "state.problemRows": "Рядки з проблемою",
@@ -517,6 +528,7 @@ export const uk: Record<MessageKey, string> = {
   "lines.actions": "Дії з рядком",
   "lines.empty": "Рядків ще немає",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
+  "lines.filling": "Новий запис ще не заповнено.",
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
   "lines.unread": "Рядки ще не прочитано. Правити їх можна після читання.",
