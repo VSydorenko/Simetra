@@ -526,17 +526,17 @@ export const en = {
   "report.tooMuch":
     "There is too much data for one report. Narrow the period or the filters.",
   "report.tooManyColumns":
-    "There are too many columns. Remove a group of the columns or a measure, or take a longer step of the period.",
+    "There are too many columns. Remove a field of the columns or a measure, or take a longer step of the period.",
   "report.tooManyRows":
-    "There are too many rows. Remove a group of the rows, narrow the period or add a filter by a field: a filter by a measure does not lower this number.",
+    "There are too many rows. Remove a field of the rows, narrow the period or add a filter by a field: a filter by a measure does not lower this number.",
   "report.tooBigTable":
-    "The table has too many cells. Remove some of its measures or a group of its rows or columns.",
+    "The table has too many cells. Remove some of its measures or a field of its rows or columns.",
   "report.tooManyBranches":
-    "There are too many blocks. In every table each block of rows is counted with each block of columns, and all tables together may have 16 such pairs. Remove a field beside others, a block of columns or a table.",
+    "Too many fields stand side by side. In every table each of them in the rows is counted with each in the columns, and all tables together may have 16 such pairs. Remove a field that stands beside others, or a table.",
   "report.blocksBalance":
-    "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order and the filters.",
+    "A balance by periods in the rows cannot stand beside several fields side by side in the columns. Keep one field of the columns or remove the balance measures, also from the order and the filters.",
   "report.timeout":
-    "The report takes too long to form. Narrow the period or the filters, or remove a table, a block of columns or a field beside others.",
+    "The report takes too long to form. Narrow the period or the filters, or remove a table or a field that stands beside others.",
   "report.forbidden": "You have no right to form this report. No access to",
   "report.previousHere": "These are the previous numbers.",
   "report.previousKept": "The previous numbers are below.",
@@ -1186,17 +1186,17 @@ export const uk: Record<MessageKey, string> = {
   "report.tooMuch":
     "Забагато даних для одного звіту. Звузьте період або відбори.",
   "report.tooManyColumns":
-    "Забагато колонок. Приберіть групу з колонок чи показник або візьміть довший крок періоду.",
+    "Забагато колонок. Приберіть поле колонок чи показник або візьміть довший крок періоду.",
   "report.tooManyRows":
-    "Забагато рядків. Приберіть групу з рядків, звузьте період або додайте відбір за полем: відбір за показником цього числа не зменшує.",
+    "Забагато рядків. Приберіть поле рядків, звузьте період або додайте відбір за полем: відбір за показником цього числа не зменшує.",
   "report.tooBigTable":
-    "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
+    "У таблиці забагато клітинок. Приберіть частину показників або поле її рядків чи колонок.",
   "report.tooManyBranches":
-    "Забагато блоків. У кожній таблиці кожен блок рядків рахується з кожним блоком колонок, а в усіх таблицях разом таких пар може бути 16. Приберіть поле поруч з іншими, блок колонок або таблицю.",
+    "Забагато полів стоїть поруч. У кожній таблиці кожне таке поле рядків рахується з кожним полем колонок, а в усіх таблицях разом таких пар може бути 16. Приберіть поле, що стоїть поруч з іншими, або таблицю.",
   "report.blocksBalance":
-    "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку й відборів.",
+    "Залишок за періодами в рядках не можна показати, коли в колонках поруч стоять кілька полів. Залиште одне поле колонок або приберіть показники залишку, зокрема з порядку й відборів.",
   "report.timeout":
-    "Звіт формується надто довго. Звузьте період чи відбори або приберіть таблицю, блок колонок чи поле поруч з іншими.",
+    "Звіт формується надто довго. Звузьте період чи відбори або приберіть таблицю чи поле, що стоїть поруч з іншими.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousHere": "Тут попередні числа.",
   "report.previousKept": "Нижче попередні числа.",

@@ -228,6 +228,11 @@ describe("what the report would not take", () => {
     ["the same field in neighbour branches", "a(c) b", "a(c) b(c)", undefined],
     ["deeper than a report takes", "a(b(c))", "a(b(c(d(e(f(a))))))", "depth"],
     ["more side by side than a report takes", "a b c d", "a b c d e", "leaves"],
+    [
+      "more pairs of rows and columns than a report counts",
+      ...(["a b c d × e f | a b c d × e f"] as const),
+      ...(["a b c d × e f | a b c d × e f | a × b", "crossings"] as const),
+    ],
     ["a table without columns yet", "a", "a | b × ", undefined],
     ["a step out of a refused structure", "a(b(a)) c", "c a(b(a))", undefined],
   ])("%s", (_, from, to, answer) => {

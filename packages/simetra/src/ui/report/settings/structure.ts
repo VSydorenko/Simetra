@@ -380,6 +380,8 @@ export type StructureRefusal =
   /** Too many fields one inside another, or side by side. */
   | { readonly by: "depth" }
   | { readonly by: "leaves" }
+  /** Too many pairs of a field of rows and a field of columns, all tables together. */
+  | { readonly by: "crossings" }
   | {
       /** The same field would stand twice: on one way, or in both sides of a table. */
       readonly by: "duplicate"
@@ -409,6 +411,7 @@ function refusedStructure(
     // Глибину схема відмовляє на полі, а листки — на цілому боці таблиці.
     if (rule === "report.limits")
       return [{ by: issue.path.at(-1) === "field" ? "depth" : "leaves" }]
+    if (rule === "report.crossings") return [{ by: "crossings" }]
     if (rule !== "report.duplicate") return []
     const key = structureKeyAt(parts, issue.path)
     return [{ by: "duplicate", across: other !== undefined, key }]

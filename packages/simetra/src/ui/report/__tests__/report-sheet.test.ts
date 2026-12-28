@@ -498,9 +498,9 @@ describe("the states", () => {
       ),
     })
     const table = o.table("1")
-    expect(table.querySelector("caption")!.textContent).toBe(
-      "Product × Store · Sum"
-    )
+    // Поля називає шапка, а над таблицею — лише показник; диктор чує повну назву.
+    expect(table.querySelector("caption")!.textContent).toBe("Sum")
+    expect(o.table("0").querySelector("caption")).toBeNull()
     expect(table.getAttribute("aria-label")).toBe("Product × Store · Sum")
     expect(table.querySelector("tbody")!.textContent).toContain(
       en["report.empty"]

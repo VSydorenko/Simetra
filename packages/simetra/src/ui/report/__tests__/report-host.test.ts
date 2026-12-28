@@ -1523,11 +1523,12 @@ describe("a filter by a measure", () => {
     await sent[0]!.answer(answer(sent[0]!.settings, [made, made, made]))
     const [own, second, plain] = [
       ...o.region.querySelectorAll<HTMLElement>("[data-part]"),
-    ].map((table) => table.querySelector("caption")!.textContent)
+    ].map((table) => table.querySelector("caption")?.textContent)
     expect(own).toMatch(/^<b>Mine<\/b> · Quantity is greater than 100/)
     expect(own).toContain(en["report.totalsAll"])
-    expect(second).toMatch(/ · Store .*N$/)
-    expect(plain).not.toContain("Store")
+    expect(second).toMatch(/^Store .*N$/)
+    // Ні назви, ні свого відбору: над списком нічого немає.
+    expect(plain).toBeUndefined()
     expect(about(o)).toMatch(/^FilterStore/)
     expect(about(o)).not.toContain("Quantity")
   })

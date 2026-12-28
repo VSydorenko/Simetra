@@ -109,12 +109,14 @@ const isInsert = (press: Press) => INSERTS.includes(press)
 
 /** The limit of the tree in words: how deep, or how many side by side. */
 export const limitText = (
-  by: "depth" | "leaves",
+  by: "depth" | "leaves" | "crossings",
   message: ReturnType<typeof useTexts>["message"]
 ) =>
-  by === "depth"
-    ? message("report.fieldsLimit", { fields: String(REPORT_DEPTH_MAX) })
-    : message("report.leavesLimit", { fields: String(REPORT_LEAVES_MAX) })
+  by === "crossings"
+    ? message("report.tooManyBranches")
+    : by === "depth"
+      ? message("report.fieldsLimit", { fields: String(REPORT_DEPTH_MAX) })
+      : message("report.leavesLimit", { fields: String(REPORT_LEAVES_MAX) })
 
 /** Свої налаштування місця: знак у рядку й слова для диктора. */
 const MARKS = [
