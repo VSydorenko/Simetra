@@ -1011,9 +1011,10 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
     edit(store, "title", "", 5)
     store.apply({ type: "sent" })
     store.apply({ type: "refused" })
-    expect(problemsOf(store.now(), error, catalogEntry())).toMatchObject({
+    expect(problemsOf(store.now(), error, catalogEntry())).toEqual({
       fieldErrors: {},
       sectionErrors: {},
+      codec: false,
       error,
     })
   })
