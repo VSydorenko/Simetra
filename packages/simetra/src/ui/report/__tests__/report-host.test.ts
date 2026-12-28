@@ -22,6 +22,7 @@ import type {
   ReportSettings,
   WireReportRequest,
 } from "simetra/model"
+import { reportVariantSettings } from "simetra/model"
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import {
   SUBJECT,
@@ -249,6 +250,12 @@ function open(
 }
 const byClient = () => part([[CLIENT, PRODUCT]], [], [QUANTITY]).result
 const byProduct = () => part([[PRODUCT]], [], [QUANTITY]).result
+
+/** Клітинка чисел із цим текстом. */
+const cell = (o: ReturnType<typeof open>, text: string, at = 0) =>
+  [...o.region.querySelectorAll<HTMLElement>("[data-place]")].filter(
+    (one) => one.textContent === text
+  )[at]!
 
 async function formed() {
   const o = open()
@@ -589,10 +596,6 @@ describe("the menu of a cell", () => {
     [...document.querySelectorAll<HTMLElement>("[data-do]")].map(
       (one) => one.textContent
     )
-  const cell = (o: ReturnType<typeof open>, text: string, at = 0) =>
-    [...o.region.querySelectorAll<HTMLElement>("[data-place]")].filter(
-      (one) => one.textContent === text
-    )[at]!
   const later = () =>
     act(async () => void (await new Promise((done) => setTimeout(done, 20))))
   const press = async (selector: string) => {
@@ -631,7 +634,7 @@ describe("the menu of a cell", () => {
     await later()
     // Буфера обміну jsdom, як і сторінка поза HTTPS, не має: «Copy» немає.
     expect(items()).toEqual([
-      ...["Break down…", "Open: Anchor", "Filter", "Order", "Group"],
+      ...["Break down…", "Open: Anchor", "Filter", "Order", "Group", "Format"],
     ])
     await press('[data-do="drill"]')
     const window = document.querySelector('[data-region="report-drill"]')!
@@ -925,6 +928,27 @@ describe("the menu of a cell", () => {
     expect(row(opened({ screen: [RECORDER] }, document), RECORDER)).toBeNull()
   })
 
+  it("the fixed filter of a card gets a row in the new report, also on a screen of one's own", async () => {
+    const started: OpenReportStart[] = []
+    const settings = reportVariantSettings(BY_CLIENT)
+    const o = open(
+      ENTRY,
+      undefined,
+      { openReport: () => (start) => void started.push(start) },
+      { settings, look: { screen: [PRODUCT] } }
+    )
+    await o.show({ instance: "card", fixed: [eq(master)] as never })
+    await o.form()
+    const [asked] = sent.slice(-1)
+    await asked!.answer(answer(asked!.settings, byClient()))
+    fireEvent.click(cell(o, "165.000"), { detail: 1 })
+    await later()
+    await press('[data-do="order"]')
+    await press('[data-do="order:asc"]')
+    expect(started[0]!.choice.settings.filters).toEqual([eq(master)])
+    expect(started[0]!.choice.look?.screen).toEqual([PRODUCT, CLIENT])
+  })
+
   it("the condition of a cell replaces the shown filter and leaves the variant's hidden one", async () => {
     const hidden = {
       where: {
@@ -1099,4 +1123,265 @@ it("each instance of a screen is judged by its own settings", async () => {
   await o.show({ instance: "good", initial: good, auto: true })
   expect(o.text()).not.toContain(en["report.outdated"])
   expect(sent.map((one) => one.settings)).toEqual([good.settings])
+})
+
+describe("the settings window", () => {
+  const later = () =>
+    act(async () => void (await new Promise((done) => setTimeout(done, 20))))
+  const inWindow = () =>
+    within(
+      document.querySelector<HTMLElement>('[data-region="report-settings"]')!
+    )
+  const isOpen = () =>
+    document.querySelector('[data-region="report-settings"]') !== null
+  const tab = async (name: string) => {
+    fireEvent.click(inWindow().getByRole("tab", { name }))
+    await later()
+  }
+  const press = async (name: string) => {
+    fireEvent.click(inWindow().getByRole("button", { name }))
+    await later()
+  }
+  const settle = async (o: Awaited<ReturnType<typeof formed>>) => {
+    fireEvent.click(
+      within(o.region).getByLabelText("More actions of the report")
+    )
+    await later()
+    fireEvent.click(document.querySelector('[data-do="settings"]')!)
+    await later()
+  }
+  const styleNumber = async (o: Awaited<ReturnType<typeof formed>>) => {
+    fireEvent.click(cell(o, "165.000"), { detail: 1 })
+    await later()
+    fireEvent.click(document.querySelector('[data-do="style"]')!)
+    await later()
+    fireEvent.click(document.querySelector('[data-do="style:green"]')!)
+    await later()
+  }
+  const palette = (o: { region: HTMLElement }) =>
+    o.region.querySelector("[data-palette]")!.getAttribute("data-palette")
+
+  it("changes the groups, the measures and the look at once, with «Form»", async () => {
+    const o = await formed()
+    await settle(o)
+    await tab("Structure")
+    await press("Remove: Client")
+    await tab("Measures")
+    fireEvent.click(inWindow().getByLabelText("Sum"))
+    await later()
+    await press("Move up: Sum")
+    await tab("Look")
+    fireEvent.click(inWindow().getByLabelText(/^Green/))
+    // До «Form» звіт про копію не знає.
+    expect(sent).toHaveLength(1)
+    expect(palette(o)).toBe("blue")
+    await press("Form")
+    expect(isOpen()).toBe(false)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.settings).toMatchObject({
+      parts: [{ rows: [{ groups: [{ field: PRODUCT }] }] }],
+      measures: [SUM, QUANTITY],
+    })
+    expect(sent[1]!.settings).not.toHaveProperty("look")
+    expect(sent[1]!.settings).not.toHaveProperty("off")
+    // Старі числа стоять зі своїм виглядом, доки не прийшли нові.
+    expect(palette(o)).toBe("blue")
+    const { result } = part([[PRODUCT]], [], [SUM, QUANTITY])
+    await sent[1]!.answer(answer(sent[1]!.settings, result))
+    expect(palette(o)).toBe("green")
+    expect(o.variant("Changed").getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("left with a change it asks; «Leave» changes nothing, «Stay» keeps the copy", async () => {
+    const o = await formed()
+    await settle(o)
+    await press("Cancel")
+    expect(isOpen()).toBe(false)
+    await settle(o)
+    await tab("Structure")
+    await press("Remove: Client")
+    await press("Cancel")
+    const ask = () =>
+      document.querySelector<HTMLElement>('[data-region="exit-question"]')
+    fireEvent.click(within(ask()!).getByRole("button", { name: "Stay" }))
+    await later()
+    expect(inWindow().queryByText("Client")).toBeNull()
+    await press("Cancel")
+    fireEvent.click(within(ask()!).getByRole("button", { name: "Discard" }))
+    await later()
+    expect(isOpen()).toBe(false)
+    expect(sent).toHaveLength(1)
+    expect(o.variant("By client").getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("without a measure nothing is formed: the window leads to the tab and says why", async () => {
+    const o = await formed()
+    await settle(o)
+    await tab("Measures")
+    fireEvent.click(inWindow().getByLabelText("Quantity"))
+    await later()
+    await tab("Look")
+    await press("Form")
+    expect(sent).toHaveLength(1)
+    expect(
+      inWindow()
+        .getByRole("tab", { name: /^Measures/ })
+        .getAttribute("aria-selected")
+    ).toBe("true")
+    expect(inWindow().getByRole("alert").textContent).toBe(
+      "Choose at least one measure."
+    )
+  })
+
+  it("a name is formatted at once, without a request, and again is not", async () => {
+    const o = await formed()
+    const styled = () => o.region.querySelectorAll('[data-style="red"]').length
+    const red = async () => {
+      const name = [...o.region.querySelectorAll("[data-place]")].find(
+        (one) => one.textContent === "Master"
+      )!
+      fireEvent.contextMenu(name)
+      await later()
+      fireEvent.click(document.querySelector('[data-do="style"]')!)
+      await later()
+      fireEvent.click(document.querySelector('[data-do="style:red"]')!)
+      await later()
+    }
+    expect(styled()).toBe(0)
+    await red()
+    expect(styled()).toBe(1)
+    await red()
+    expect(styled()).toBe(0)
+    expect(sent).toHaveLength(1)
+  })
+
+  it("a number opens the settings with a rule about it", async () => {
+    const o = await formed()
+    await styleNumber(o)
+    expect(inWindow().getByLabelText<HTMLInputElement>("Value").value).toBe(
+      "165.000"
+    )
+    // Набране, а не додане «Form» теж бере.
+    await press("Form")
+    await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
+    expect(o.region.querySelectorAll('[data-style="green"]').length).toBe(2)
+  })
+
+  it("the window a number opened stays when the numbers it left arrive", async () => {
+    const o = await formed()
+    await o.form()
+    await styleNumber(o)
+    await tab("Structure")
+    await press("Remove: Client")
+    await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
+    await later()
+    expect(isOpen()).toBe(true)
+    expect(inWindow().queryByText("Client")).toBeNull()
+  })
+
+  it("a rule that cannot be read is not dropped: the window leads to it", async () => {
+    const o = await formed()
+    await settle(o)
+    await tab("Formatting")
+    const value = inWindow().getByLabelText<HTMLInputElement>("Value")
+    fireEvent.change(value, { target: { value: "10,5x" } })
+    fireEvent.blur(value)
+    await later()
+    await tab("Look")
+    await press("Form")
+    expect(sent).toHaveLength(1)
+    expect(
+      inWindow()
+        .getByRole("tab", { name: /^Formatting/ })
+        .getAttribute("aria-selected")
+    ).toBe("true")
+  })
+
+  it("without the last rule the focus stands on the first field of a new one", async () => {
+    const o = await formed()
+    await styleNumber(o)
+    await press("Add a rule")
+    await press(
+      inWindow()
+        .getAllByRole("button")
+        .find((one) => one.dataset.part === "remove")!.textContent!
+    )
+    expect(
+      document.activeElement?.closest(".simetra-settings__rule")
+    ).not.toBeNull()
+  })
+
+  it("«Form» without a change leaves the variant as it is", async () => {
+    const o = await formed()
+    await settle(o)
+    await press("Form")
+    await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
+    expect(sent[1]!.settings).toEqual(sent[0]!.settings)
+    expect(o.variant("By client").getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("«on the screen» unticked takes the row of an added filter away", async () => {
+    const filters = [
+      { where: { attribute: CLIENT, op: "eq" as const, value: id(900) } },
+    ]
+    const settings = { ...reportVariantSettings(BY_CLIENT), filters }
+    const o = open(ENTRY, undefined, {}, { settings })
+    const row = () => o.region.querySelector(`[data-field-id="${CLIENT}"]`)
+    expect(row()).not.toBeNull()
+    await settle(o)
+    await tab("Filter")
+    const box = () =>
+      inWindow().getByRole<HTMLInputElement>("checkbox", {
+        name: /on the screen/i,
+        checked: true,
+      })
+    fireEvent.click(box())
+    await later()
+    await press("Form")
+    expect(sent[0]!.settings.filters).toHaveLength(1)
+    expect(row()).toBeNull()
+  })
+
+  it("the focus follows a moved row, and after a removal stands on the next one", async () => {
+    const o = await formed()
+    await settle(o)
+    await tab("Structure")
+    const focused = () => document.activeElement?.textContent
+    await press("Move down: Client")
+    expect(focused()).toBe("Move down: Client")
+    await press("Remove: Product")
+    expect(focused()).toBe("Remove: Client")
+    await press("Remove: Client")
+    expect(document.activeElement?.getAttribute("role")).toBe("combobox")
+  })
+
+  it("a name is formatted on the numbers seen, not by the variant chosen since", async () => {
+    const rule = (value: string) => ({
+      ...{ when: { attribute: QUANTITY, op: "gt" as const, value } },
+      style: "green" as const,
+    })
+    const o = open({
+      ...REPORT,
+      variants: [{ ...BY_CLIENT, format: [rule("1000")] }, BY_PRODUCT],
+    })
+    await o.form()
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    const green = () => o.region.querySelectorAll('[data-style="green"]').length
+    const before = green()
+    expect(before).toBeGreaterThan(0)
+    // Другий варіант іще формується: на екрані числа першого.
+    fireEvent.click(o.variant("By product"))
+    await flush()
+    const name = [...o.region.querySelectorAll("[data-place]")].find(
+      (one) => one.textContent === "Master"
+    )!
+    fireEvent.contextMenu(name)
+    await later()
+    fireEvent.click(document.querySelector('[data-do="style"]')!)
+    await later()
+    fireEvent.click(document.querySelector('[data-do="style:red"]')!)
+    await later()
+    expect(green()).toBe(before)
+    expect(o.region.querySelectorAll('[data-style="red"]')).toHaveLength(1)
+  })
 })

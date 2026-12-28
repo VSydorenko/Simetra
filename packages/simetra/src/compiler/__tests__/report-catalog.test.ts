@@ -371,6 +371,29 @@ describe("reports section of the runtime catalog", () => {
     expect(client.reports![0]!.readHash).toBe(report.readHash)
   })
 
+  it("carries replaces to the client and leaves readHash as it was", async () => {
+    const old = uuid(790_001)
+    const found = await catalogs(
+      files({
+        report: (r) => {
+          Object.assign(r.fields[0]!, { replaces: [old] })
+          Object.assign(r.measures[0]!, { replaces: [uuid(790_002)] })
+          Object.assign(r.measures[2]!, { replaces: [uuid(790_003)] })
+        },
+      })
+    )
+    for (const catalog of [found.server, found.client]) {
+      const { fields, measures, readHash } = catalog.reports![0]!
+      expect(fields.map((f) => f.replaces)).toEqual([[old], undefined])
+      expect(measures.map((m) => m.replaces)).toEqual([
+        [uuid(790_002)],
+        undefined,
+        [uuid(790_003)],
+      ])
+      expect(readHash).toBe(report.readHash)
+    }
+  })
+
   it("refuses a report whose source register is not in the catalog", () => {
     const path = "reports.0.sources.0.register"
     for (const [schema, catalog] of [

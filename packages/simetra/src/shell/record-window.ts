@@ -25,6 +25,7 @@ import {
   type NavigationAdapter,
   type RegisterRecord,
   type RegisterRecordPlace,
+  type ReportSettingsPlace,
 } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
 import {
@@ -33,6 +34,7 @@ import {
   pageLoadOf,
   recordOver,
   registerRecordOver,
+  reportSettingsOver,
   type RecordOver,
 } from "./navigation"
 
@@ -178,6 +180,40 @@ export function useRegisterRecordOver(
         isSamePath(router.latestLocation.pathname, here)
       )
         open(text, simetraRecord)
+    },
+    onClose: close,
+  }
+}
+
+/**
+ * The settings window over the page `here` of the open report `view`, for the
+ * `settingsPlace` of `ReportHost`. Like a record of a register, it does not
+ * outlive a page load.
+ */
+export function useReportSettingsOver(
+  object: string,
+  view: string | undefined,
+  here: string
+): ReportSettingsPlace {
+  const router = useRouter()
+  const page = pageLoadOf(router)
+  const read = useCallback(
+    (state: object) =>
+      view === undefined
+        ? undefined
+        : reportSettingsOver(state, { object, settingsOf: view, page }),
+    [object, view, page]
+  )
+  const { opened, open, close } = useRecordOver(here, read)
+  return {
+    isOpen: opened !== undefined,
+    onOpen() {
+      // Людина вже йде на іншу сторінку: вікну нема над чим стояти.
+      if (
+        view !== undefined &&
+        isSamePath(router.latestLocation.pathname, here)
+      )
+        open(view, { object, settingsOf: view, page })
     },
     onClose: close,
   }

@@ -1,0 +1,74 @@
+import {
+  createElement,
+  Fragment,
+  useId,
+  type ReactElement,
+  type ReactNode,
+} from "react"
+import type { ReportDrillGroup } from "simetra/model"
+import { useTexts } from "../../messages"
+import { Select, type SelectProps } from "../../primitives/select"
+import { fieldTitle } from "../report-fields"
+import type { ReportScreen } from "../use-report-screen"
+import type { SettingsTabProps } from "./settings-tabs"
+
+/** Назви полів і груп звіту мовою інтерфейсу. */
+export function useGroupTitles({ entry, titleOf }: ReportScreen) {
+  const { message } = useTexts()
+  return (group: ReportDrillGroup) =>
+    fieldTitle(entry, group, { title: titleOf, message })
+}
+
+export const Note = (props: { children?: string }): ReactElement =>
+  createElement("p", { className: "simetra-settings__note" }, props.children)
+
+/** Why the report would not take a part of the copy, over that part. */
+export function Refusals(props: {
+  refusals: SettingsTabProps["refusals"]
+  /** The part of the settings: the first step of the path. */
+  of: string
+}): ReactElement | null {
+  const texts = props.refusals.flatMap(({ path, text }) =>
+    path[0] === props.of ? text : []
+  )
+  if (texts.length === 0) return null
+  return createElement(
+    "ul",
+    { role: "alert", className: "simetra-settings__refusals" },
+    [...new Set(texts)].map((text) => createElement("li", { key: text }, text))
+  )
+}
+
+/** Вибір, чию назву видно лише диктору: на екрані її каже місце. */
+export function NamedSelect(
+  props: Omit<SelectProps, "aria-labelledby"> & { label: ReactNode }
+): ReactElement {
+  const { label, ...select } = props
+  const id = useId()
+  return createElement(
+    Fragment,
+    null,
+    createElement("span", { id, className: "simetra-hidden-text" }, label),
+    createElement(Select, { ...select, "aria-labelledby": id })
+  )
+}
+
+/** Вибір, що додає рядок: сам він нічого не тримає. */
+export function Add(props: {
+  label: string
+  options: readonly { value: string; label: string }[]
+  onAdd(value: string): void
+}): ReactElement | null {
+  const { label, options, onAdd } = props
+  if (options.length === 0) return null
+  return createElement(
+    "div",
+    { className: "simetra-settings__add" },
+    createElement(NamedSelect, {
+      ...{ label, options, value: null, emptyLabel: label },
+      onChange: (value) => {
+        if (value !== null) onAdd(value)
+      },
+    })
+  )
+}

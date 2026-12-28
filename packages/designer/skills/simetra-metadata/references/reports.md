@@ -1,6 +1,7 @@
 # Reports: `Report`
 
 Contents: when to declare one; the file; fields and measures; formulas;
+changing a report in use;
 variants; period and document; the look of a variant; on a card and on your own screen; the menu of a number; scope and rights; the request and the answer; refusals.
 
 A report declares how to total an accumulation register: fields to group and
@@ -82,6 +83,34 @@ SQL, view or totals in application code for it.
   Rounding happens once, at the end.
 - A measure may not be called `sum`, `count`, `doc`, `row`, `true`, `false`,
   `null`, `and`, `or` or `not` (`report.name-reserved`).
+
+## Changing a report in use
+
+A saved variant of a person names fields and measures by `id`, so the content
+under an `id` never changes: another number would show under the old title.
+`simetra compile` compares the file with the last commit and refuses with
+`report.content-changed`. Compile before you commit: after that nothing
+compares the change.
+
+- Fixed: `object` of a source; every value in `from` of a field; `source`,
+  `resource` and `value` of an aggregate; the formula of a computed measure.
+- Free: names, titles, order, `scale`, `onlyBy`, the variants; a rename with
+  `simetra rename`, also of the register, its dimensions and resources.
+
+To fix a wrong formula, make it a new measure in the same place: remove its
+`id`, write the old one in `replaces`, change the formula, and run `simetra fix`,
+which gives the new `id`:
+
+```json
+{ "name": "growth", "replaces": ["<old id>"], "formula": "(closing - opening) / opening * 100", "scale": 1 }
+```
+
+- A computed measure over a measure with a new `id` needs a new `id` too.
+- Only a field and a measure have `replaces`. A source over another register
+  gets a new `id` without it, and so do all its fields and measures, with it.
+- `replaces` names ids that no element of the report has, each once, a field
+  for a field and a measure for a measure. Keep the ids that are there: a
+  replacement passes them to the next one (`report.replaces`).
 
 ## Variants
 
@@ -230,7 +259,9 @@ const screen = useReportScreen({
 })
 return (
   <ReportFrame screen={screen} quick="strip" part>
-    <ReportBar screen={screen} />
+    <ReportBar screen={screen}>
+      <ReportMore screen={screen} />
+    </ReportBar>
     <ReportBody>
       <ReportQuick screen={screen} />
       <ReportNumbers screen={screen} />
@@ -244,10 +275,17 @@ return (
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
 - `fixedNote` says beside a fixed filter where it comes from.
+- `ReportMore` is the «…» with the settings window: a person changes the period, groups,
+  measures, filters, order, rules of look and palette. `ReportFrame` draws the window. What
+  the person changes stays with the open report and never touches your declaration; `view`,
+  `format` and `screen` of the variant are only where the person starts. A button of your
+  own opens the same window with `screen.settings.open()`. `settingsPlace` of
+  `useReportScreen` lets your route keep it open, so that «Back» closes the window; without
+  it «Back» leaves the page.
 
 ## The menu of a number, and opening a report from code
 
-A press on a number opens its menu: break down by a field, filter, order, group, open
+A press on a number opens its menu: break down by a field, filter, order, group, format, open
 the record, copy. Break down, filter, order and group open the same report again as a page
 of its own, formed at once, so they need a page of the report made with `reportRoute`: a
 report that stands only in a card has none of them. Nothing else is declared. Add items of
