@@ -844,8 +844,7 @@ class Transaction implements TransactionHandle {
     )
 
   /**
-   * Лік і звірка — один синхронний крок: інакше паралельні `ctx.run` бачили б
-   * той самий залишок.
+   * Лік і звірка — один синхронний крок: між ними не стане інша фаза.
    */
   countSpawned(count: number): boolean {
     this.spawnedPhases += count

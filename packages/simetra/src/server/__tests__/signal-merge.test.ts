@@ -206,9 +206,8 @@ describe("signal merge mode", () => {
     const { db, runtime } = await mergeSetup({
       objectModules: {
         "Catalog.Plain": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             await ctx.run(createIn(CLIENT))
-            return draft
           },
         },
       },

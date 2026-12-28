@@ -1,7 +1,7 @@
 import {
   defineObjectModule,
+  type BeforeWriteContext,
   type FillResult,
-  type HookContext,
   type PostingContext,
 } from "simetra/model"
 import type { Documents } from "../../../generated/entities"
@@ -23,7 +23,7 @@ const has = (line: Line, factor: "quantity" | "price") =>
  * збереженим, тож множник для суми — теж збережений; `null` — очищений.
  */
 async function storedIssue(
-  ctx: HookContext,
+  ctx: BeforeWriteContext,
   sent: readonly Line[]
 ): Promise<{ date?: string; lines: ReadonlyMap<string, Line> }> {
   const complete = sent.every(

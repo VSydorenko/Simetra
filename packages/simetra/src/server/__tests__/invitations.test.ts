@@ -203,9 +203,8 @@ describe("the issue phase", () => {
     const { runtime, log } = await setupInvitations(undefined, {
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             seen.push(await ctx.run(issue))
-            return draft
           },
         },
       },
@@ -228,9 +227,8 @@ describe("the issue phase", () => {
     const { db, runtime } = await setupInvitations(undefined, {
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             await ctx.run(issue)
-            return draft
           },
         },
       },
