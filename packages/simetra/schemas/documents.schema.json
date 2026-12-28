@@ -431,6 +431,48 @@
         "additionalProperties": false
       }
     },
+    "basedOn": {
+      "description": "Catalogs and documents a new object may be created from, each at most once; the filling event of the object module gets the chosen row as source. The card of the source offers the command.",
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "Catalog",
+              "Document",
+              "Enumeration",
+              "InformationRegister",
+              "AccumulationRegister",
+              "Constant",
+              "CustomTable",
+              "PgEnum",
+              "EventSubscription",
+              "RightsSet",
+              "Role",
+              "Numerator",
+              "InterfaceComponent",
+              "Subsystem",
+              "Report"
+            ],
+            "description": "Kind of the referenced metadata object."
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Za-z0-9]*$",
+            "description": "Logical name of the referenced object."
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "additionalProperties": false,
+        "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+      }
+    },
     "access": {
       "minItems": 1,
       "type": "array",

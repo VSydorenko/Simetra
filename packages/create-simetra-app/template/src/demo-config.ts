@@ -1,4 +1,5 @@
 import {
+  Banknote,
   Book,
   FileText,
   Globe,
@@ -30,6 +31,7 @@ export const FRAME: FrameOptions<InterfaceCodeNames> = {
   menu: "Main",
   icons: {
     book: Book,
+    banknote: Banknote,
     "file-text": FileText,
     globe: Globe,
     package: Package,

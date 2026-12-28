@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { metadataRefSchema } from "./metadata-ref"
 
 /**
  * Closed vocabulary of object events a metadata file may declare. A kind takes
@@ -29,4 +30,13 @@ export type ObjectEvent = z.infer<typeof objectEventSchema>
 export const objectEventsSchema = z.array(objectEventSchema).optional().meta({
   description:
     "Events the object module (<Name>.module.ts) handles, each at most once.",
+})
+
+/**
+ * З чого створюють об'єкт (спека життєвого циклу §5.5). Без типового значення, як
+ * `events`: порожній список змінив би хеш знімка решти проєктів.
+ */
+export const basedOnSchema = z.array(metadataRefSchema).min(1).optional().meta({
+  description:
+    "Catalogs and documents a new object may be created from, each at most once; the filling event of the object module gets the chosen row as source. The card of the source offers the command.",
 })

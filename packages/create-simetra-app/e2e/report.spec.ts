@@ -543,7 +543,12 @@ test("a balance and its movements break down to the same numbers; the item of th
         .poll(async () => (await lines(page)).at(-1))
         .toBe(`Разом|${numbers}`)
       if (field === "Місяць")
-        expect((await lines(page))[0]).toMatch(/^лютий 2025\|/)
+        // Лютий без руху: рядка немає, а його залишок — «на початок» березня.
+        expect(await lines(page)).toEqual([
+          "березень 2025|100,000|0,000|7,000|93,000",
+          "травень 2025|93,000|0,000|24,000|69,000",
+          `Разом|${numbers}`,
+        ])
       await page.goBack()
       await expect(page).toHaveURL(parent)
     }
