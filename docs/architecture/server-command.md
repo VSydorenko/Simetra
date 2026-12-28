@@ -118,7 +118,7 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 | `BATCH_MAX` (`model/runtime/operation.ts`) | операції одного пакета | схема пакета T0, конверт, MCP `data-command`; зменшена `maxBatch` — `runtime.run` на вході пакета | `batch-too-large` |
 | `TABULAR_LINES_MAX` (`model/runtime/read.ts`) | рядки однієї ТЧ операції | схема операції T0, MCP `data-command`; зменшена `maxTabularLines` — `runtime.run` на кожному вході, зокрема у фазі `ctx.run` | `tabular-too-large` з `path` ТЧ |
 | ті самі `TABULAR_LINES_MAX` і `maxTabularLines` | `records` і `expected` операції `write`, кожен окремо | схема операції T0 і `prepareWrite` (`server/register-write.ts`) | `tabular-too-large` з `path` `records` чи `expected` |
-| `maxBytes` реквізиту | значення `Text`, `Json`, `RichText`, `Bytes` чи масиву (рахується весь масив): явне чи типове за типом (`effectiveMaxBytes`, `model/schemas/attribute.ts`) | вхід команди: `values`, `expectedValues`, рядки ТЧ, `creatorMember`, а в операції `write` — `filter`, `records` і `expected` (`encodeAttributeValue` з `maxBytes`, `model/runtime/values.ts`); читання ним не відмовляє | `too-large` |
+| `maxBytes` реквізиту | значення `Text`, `Json`, `RichText`, `Bytes` чи масиву (рахується весь масив): явне чи типове за типом (`effectiveMaxBytes`, `model/schemas/attribute.ts`) | вхід команди: `values`, `expectedValues`, рядки ТЧ, `creatorMember`, а в операції `write` — `filter` і `records`, без `expected` (`encodeAttributeValue` з `maxBytes`, `model/runtime/values.ts`); читання ним не відмовляє | `too-large` |
 
 - **`deleteIds`** однієї ТЧ теж має не більше id, ніж `TABULAR_LINES_MAX`, але
   тримає це лише схема операції: відмова — `command.invalid` без `reason`, з

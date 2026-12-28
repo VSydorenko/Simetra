@@ -97,6 +97,11 @@ const sent = (
     mode,
   ],
 })
+/** Правильний документ, довший за межу `maxBytes` реквізиту `body`. */
+const LONG_BODY = {
+  type: "doc",
+  content: Array.from({ length: 5 }, () => ({ type: "paragraph" })),
+}
 const WIRE_FILTER = { org_id: COMPANY, period_at: PERIOD }
 const WIRE_RECORD = { channel_code: "web", price_value: "1.50" }
 
@@ -219,6 +224,22 @@ describe("write: what the kernel gets", () => {
         "merge"
       ),
     ],
+    [
+      // Видалення називає всі поля: межа, понижена після запису, інакше
+      // лишила б запис назавжди.
+      "a stored value over maxBytes in expected of a removal",
+      {
+        mode: "replace",
+        records: [],
+        expected: [{ channel: "web", body: LONG_BODY }],
+      },
+      sent(
+        WIRE_FILTER,
+        [],
+        [{ channel_code: "web", body_doc: LONG_BODY }],
+        "replace"
+      ),
+    ],
   ])("%s", async (_, rest, expected) => {
     const { runtime, db } = await open()
     await runtime.run(session, write(rest))
@@ -302,10 +323,7 @@ describe("write: input refused before the database", () => {
         records: [
           {
             ...RECORD,
-            body: {
-              type: "doc",
-              content: Array(5).fill({ type: "paragraph" }),
-            },
+            body: LONG_BODY,
           },
         ],
       },

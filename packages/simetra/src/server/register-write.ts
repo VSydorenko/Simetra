@@ -161,10 +161,10 @@ export function prepareWrite(
         path,
         pathKind: "record",
         prefix: `${path}.`,
-        maxBytes: true,
-        // `expected` порівнюють зі збереженим, а не пишуть: документ поза
-        // профілем у базі інакше заблокував би редагування запису.
-        ...(place === "expected" ? { profile: false } : {}),
+        // `expected` порівнюють зі збереженим, а не пишуть: значення, довше за
+        // межу, чи документ поза профілем у базі інакше не дали б ні змінити, ні
+        // видалити запис.
+        ...(place === "expected" ? { profile: false } : { maxBytes: true }),
       })
       if ("error" in one) return one
       const empty = key.find(
