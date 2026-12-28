@@ -222,7 +222,8 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   row or a value the write would refuse is an error of the hook
   (`command.internal`, `runtime.hook-error` with `filling-result`).
 - Return a consistent result: the price together with the amounts computed from it. Form code
-  (`<Name>.form.ts`) does not run after the answer. Keep the formula in one file for
+  (`<Name>.form.ts`) does not run after the answer. What the person entered later than
+  the change that asked is kept by the form; do not compare times in the hook. Keep the formula in one file for
   the form, `filling` and `beforeWrite`.
 - No price on that date: decide it in the hook. `null` clears the old price, an
   absent key leaves it.

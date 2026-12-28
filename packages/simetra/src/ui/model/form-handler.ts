@@ -3,6 +3,7 @@ import {
   standardAttribute,
   type CatalogEntry,
   type CatalogEntryAttribute,
+  type FillChange,
   type CatalogEntrySection,
 } from "simetra/model"
 import {
@@ -90,8 +91,11 @@ export interface FormHost extends HandlerHost {
   ): void
   /** What a new record starts from; a row of the server has none. */
   begin?(answer: Filled): void
-  /** The answer is in the draft. */
-  filled(): void
+  /**
+   * The answer is in the draft, except the places `kept`: the person entered
+   * them later, and the form code takes each as a completed edit.
+   */
+  filled(kept: readonly FillChange[]): void
   /** Sends what was pressed while the answer was on its way. */
   perform(action: "save" | "post"): void
 }
@@ -118,8 +122,11 @@ export interface HandlerRunner {
   rebase(host: HandlerHost): void
   /** An attempt wrote every edit up to the revision `sent`. */
   saved(sent: number): void
-  /** The values changed under the open edits: what they began with says nothing. */
-  forgetStarts(): void
+  /**
+   * The values changed under the open edits: what they began with says nothing.
+   * The places `kept` are edits the form code sees now.
+   */
+  filled(host: HandlerHost, kept: readonly FillChange[]): void
   /** The draft is gone. */
   clear(): void
   /** Tells about the failures; call it after the transition. */
@@ -196,6 +203,8 @@ export function handlerRunner(
   let silent = false
   let failed = false
   let running = false
+  /** Місце правки, про яку зараз кличуть обробник. */
+  let about: string | undefined
   let failures: unknown[] = []
 
   const attributeOf = (place: Place): CatalogEntryAttribute | undefined =>
@@ -249,7 +258,12 @@ export function handlerRunner(
   const same = sameInput
 
   /** Каже запитові `fill`, що записано, — у порядку, у якому це сталось. */
-  function mark(host: HandlerHost, place: Place, before: unknown) {
+  function mark(
+    host: HandlerHost,
+    place: Place,
+    before: unknown,
+    typed: boolean
+  ) {
     if (silent || attributeOf(place) === undefined) return
     // Лише назва місця: перелік іде на сервер, а правка несе й зайве.
     const change =
@@ -260,15 +274,16 @@ export function handlerRunner(
             rowId: place.rowId,
             attribute: place.attribute,
           }
-    fill?.mark(change, host.draft().revision, before)
+    fill?.mark(change, host.draft().revision, before, typed)
   }
   /** Доданий рядок змінив ті реквізити, які має. */
   function markLine(host: HandlerHost, section: string, rowId: string) {
     const line = host.lines(section).find(({ key }) => key === rowId)
     for (const attribute of sections.get(section)?.attributes.keys() ?? [])
       if ((entryOf(line?.values ?? {}, attribute) ?? null) !== null)
-        // Попереднього значення доданий рядок не має.
-        mark(host, { section, rowId, attribute }, undefined)
+        // Попереднього значення доданий рядок не має, а його значення з'явились
+        // разом: жодне не введено пізніше за інше.
+        mark(host, { section, rowId, attribute }, undefined, false)
   }
 
   /** Чи тримає чернетка правку цього місця. */
@@ -351,7 +366,8 @@ export function handlerRunner(
         ? { ...place, ...entered }
         : { type: "cell", ...place, ...entered }
     )
-    if (answer === "ok") mark(host, place, now)
+    // Округлене введене — далі введене людиною.
+    if (answer === "ok") mark(host, place, now, idOf(place) === about)
     return answer
   }
 
@@ -465,6 +481,8 @@ export function handlerRunner(
     const restoreList = fill?.checkpoint()
     let alive = true
     running = true
+    about =
+      edit.type === "field" || edit.type === "cell" ? idOf(edit) : undefined
     try {
       const result: unknown = change({
         change: edit,
@@ -508,7 +526,7 @@ export function handlerRunner(
         if (!silent && edit.type !== "remove" && edit.type !== "order") {
           if (edit.type === "add") markLine(host, edit.section, edit.rowId)
           else if (edit.type === "field" || edit.type === "cell")
-            mark(host, edit, valueAt(host, edit))
+            mark(host, edit, valueAt(host, edit), true)
           fill?.want()
         }
         call(change, edit, host)
@@ -586,7 +604,7 @@ export function handlerRunner(
         )
           open.set(id, { place, start })
         if (answer === "ok") {
-          mark(host, place, start)
+          mark(host, place, start, true)
           fill?.typed()
         }
         return answer
@@ -620,8 +638,18 @@ export function handlerRunner(
       )
       fill?.saved(sent)
     },
-    forgetStarts() {
+    filled(host, kept) {
       for (const [id, edit] of [...open]) forgetStart(id, edit)
+      for (const { section, rowId, attribute } of kept)
+        enqueue(
+          host,
+          editOf(
+            section === undefined
+              ? { field: attribute }
+              : { section, rowId: rowId!, attribute }
+          )
+        )
+      drain(host)
     },
     clear() {
       open.clear()
