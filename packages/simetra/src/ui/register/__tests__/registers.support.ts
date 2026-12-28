@@ -75,6 +75,12 @@ export const STOCK = register(410, "Stock", {
   title: { uk: "Залишки товарів", en: "Stock of goods" },
 })
 export const SALES = register(420, "Sales", { registerType: "Turnover" })
+/** Підлеглий регістр відомостей: виду руху в нього немає. */
+export const DOC_PRICES = {
+  ...register(430, "DocPrices", { registerType: "Turnover" }),
+  kind: "InformationRegister" as const,
+  registerType: undefined,
+}
 
 const PRICES_ID = id(450)
 const PRICE_COLUMNS = [

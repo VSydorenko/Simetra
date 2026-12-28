@@ -858,38 +858,34 @@ describe("messages catalog", () => {
           hint: ['"removed"', "приберіть пункт", "def"],
         },
       },
-      ...(["source", "recorder"] as const).map((reason) => ({
-        code: "interface.subsystem-register-unread" as const,
-        params: { kind: "InformationRegister", name: "Rates", reason },
+      {
+        code: "interface.subsystem-register-unread",
+        params: { kind: "InformationRegister", name: "Rates" },
         en: {
           message: [
             'InformationRegister "Rates"',
             "not in the client catalog",
-            reason === "source" ? "documents write" : "recorderTypes",
+            "recorderTypes",
           ],
           hint: [
             "only a register the client catalog carries",
             "the item",
-            reason === "source"
-              ? '"writeMode": "Independent"'
-              : "recorderTypes",
+            "recorderTypes",
           ],
         },
         uk: {
           message: [
             'InformationRegister "Rates"',
             "немає в каталозі клієнта",
-            reason === "source" ? "пишуть документи" : "recorderTypes",
+            "recorderTypes",
           ],
           hint: [
             "лише регістр, який є в каталозі клієнта",
             "пункт",
-            reason === "source"
-              ? '"writeMode": "Independent"'
-              : "recorderTypes",
+            "recorderTypes",
           ],
         },
-      })),
+      },
       {
         code: "interface.code-name-undeclared",
         params: { list: "pages", name: "stats", declared: "home" },

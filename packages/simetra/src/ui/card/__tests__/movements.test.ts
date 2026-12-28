@@ -29,7 +29,11 @@ import {
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
-import { SALES, STOCK } from "../../register/__tests__/registers.support"
+import {
+  DOC_PRICES,
+  SALES,
+  STOCK,
+} from "../../register/__tests__/registers.support"
 import { CardHost } from "../card-host"
 
 const K = key(1)
@@ -72,10 +76,13 @@ async function opened(posted: boolean) {
       })),
     }),
   }))
-  const registers = [STOCK, SALES]
+  const registers = [STOCK, SALES, DOC_PRICES]
   const fake = createFakeSource({ objects, registers, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted, deletionMark: false }))
   fake.setRegisterRows(STOCK_NAME, "movements", [movement("5")])
+  fake.setRegisterRows("InformationRegister.DocPrices", "movements", [
+    movement("42"),
+  ])
   const rights = ACTIONS.map((action) => readRow(S, { action }))
   grant(fake, snapshotOf([...rights, readRow(S, { object: "organization" })]))
   const catalog = { ...testCatalog(objects), registers }
@@ -160,6 +167,16 @@ it("читає лише після натиску; порожній регіст
   )!
   expect(row.hasAttribute("tabindex")).toBe(false)
   expect(row.closest("[data-scroll]")?.getAttribute("tabindex")).toBe("0")
+})
+
+it("показує й записи регістра відомостей, який пише документ", async () => {
+  const card = await opened(true)
+  await card.press("movements.title")
+  const prices = document.querySelector(
+    '[data-movements="InformationRegister.DocPrices"]'
+  )?.textContent
+  expect(prices).toContain("42.000")
+  expect(prices).not.toContain(en["movements.receipt"])
 })
 
 // Сигналу регістра тут немає: застосунок може не мати сервісу сигналів.

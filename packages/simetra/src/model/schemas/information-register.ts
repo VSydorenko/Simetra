@@ -13,9 +13,13 @@ import {
   standardAttributeOverridesSchema,
 } from "./object-header"
 
-/** Періодичність регістра відомостей. */
+/**
+ * Періодичність регістра відомостей. `Recorder` — без обрізання: момент
+ * документа, а записи одного моменту розрізняє й упорядковує сам документ.
+ */
 export const registerPeriodicitySchema = z.enum([
   "NonPeriodic",
+  "Recorder",
   "Second",
   "Day",
   "Month",
@@ -38,9 +42,10 @@ export const informationRegisterSchema = z
         "Physical kind label of the object. Assigned once at creation and never changed, so a rename keeps it.",
     }),
 
-    periodicity: registerPeriodicitySchema
-      .default("NonPeriodic")
-      .meta({ description: "Period granularity of the register records." }),
+    periodicity: registerPeriodicitySchema.default("NonPeriodic").meta({
+      description:
+        "Period granularity of the register records. Recorder keeps the moment of the document and one record per document; only for writeMode RecorderSubordinate.",
+    }),
     writeMode: z
       .enum(["Independent", "RecorderSubordinate"])
       .default("Independent")

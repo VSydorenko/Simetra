@@ -167,7 +167,7 @@ describe("функції рухів: форма одиниць", () => {
 describe("<doc>_post_movements", () => {
   const shape = () => shapeOf("post_movements")
 
-  it("порядок: контекст → замок FOR UPDATE → стан → право → запит → слот → DELETE → INSERT", () => {
+  it("порядок: контекст → замок FOR UPDATE → стан → право → DELETE відомостей → запит → слот → DELETE → INSERT", () => {
     const s = shape()
     const locked = at(
       s,
@@ -196,9 +196,10 @@ describe("<doc>_post_movements", () => {
       locked,
       ifAt(s, "v_old.posted IS DISTINCT FROM false"),
       ifAt(s, rightsIf("post")),
+      deletes[0]!,
       ...[queries[0]!, queries[2]!],
       ...[slots[0]!, slots[2]!],
-      ...deletes,
+      ...deletes.slice(1),
       ...inserts,
     ])
     expect(lockStrengths(s[locked]!.expressions[0]!.tree)).toEqual([
@@ -426,19 +427,31 @@ const oracleBranches = (m: CompiledModel) =>
 
 describe("функції рухів: invalidate регістра", () => {
   it("post: лічильник після DELETE і INSERT кожного регістра з каналом, далі invalidate за ненульовим", () => {
-    expect(tailOf(unitOf("post_movements").sql)).toEqual([
+    const tail = tailOf(unitOf("post_movements").sql)
+    // Рухи регістра відомостей видаляються до запиту рухів, решта — після слота
+    const slotted = tail.indexOf(`${del("task_hours")};`)
+    expect(tail.slice(0, 2)).toEqual([
       `${del("report_note")};`,
+      "GET DIAGNOSTICS v_c1 = ROW_COUNT;",
+    ])
+    expect(tail.slice(2, slotted).join("\n")).toContain("LOOP")
+    expect(tail.slice(slotted)).toEqual([
       `${del("task_hours")};`,
       "GET DIAGNOSTICS v_c2 = ROW_COUNT;",
       `${del("task_turnover")};`,
       "GET DIAGNOSTICS v_c3 = ROW_COUNT;",
       expect.stringMatching(/^INSERT INTO public\.report_note \(/),
+      "GET DIAGNOSTICS v_rows = ROW_COUNT;",
+      "v_c1 := v_c1 + v_rows;",
       expect.stringMatching(/^INSERT INTO public\.task_hours \(/),
       "GET DIAGNOSTICS v_rows = ROW_COUNT;",
       "v_c2 := v_c2 + v_rows;",
       expect.stringMatching(/^INSERT INTO public\.task_turnover \(/),
       "GET DIAGNOSTICS v_rows = ROW_COUNT;",
       "v_c3 := v_c3 + v_rows;",
+      "IF v_c1 > 0 THEN",
+      invalidate(NOTE_ID, ORG_KIND_ID, "v_old.org_id"),
+      "END IF;",
       "IF v_c2 > 0 THEN",
       invalidate(HOURS_ID, ORG_KIND_ID, "v_old.org_id"),
       "END IF;",
@@ -451,10 +464,14 @@ describe("функції рухів: invalidate регістра", () => {
   it("unpost: лічильник після DELETE, invalidate за ненульовим", () => {
     expect(tailOf(unitOf("unpost_movements").sql)).toEqual([
       `${del("report_note")};`,
+      "GET DIAGNOSTICS v_c1 = ROW_COUNT;",
       `${del("task_hours")};`,
       "GET DIAGNOSTICS v_c2 = ROW_COUNT;",
       `${del("task_turnover")};`,
       "GET DIAGNOSTICS v_c3 = ROW_COUNT;",
+      "IF v_c1 > 0 THEN",
+      invalidate(NOTE_ID, ORG_KIND_ID, "v_old.org_id"),
+      "END IF;",
       "IF v_c2 > 0 THEN",
       invalidate(HOURS_ID, ORG_KIND_ID, "v_old.org_id"),
       "END IF;",
@@ -464,41 +481,16 @@ describe("функції рухів: invalidate регістра", () => {
     ])
   })
 
-  it("виклик — рівно для регістрів із гілкою в оракулі: регістр відомостей без віртуальних таблиць — без обох", () => {
+  it("виклик — рівно для регістрів із гілкою в оракулі, зокрема регістра відомостей без віртуальних таблиць", () => {
     const branches = oracleBranches(model)
-    expect(branches).toEqual(expect.arrayContaining([HOURS_ID, TURNOVER_ID]))
-    expect(branches).not.toContain(NOTE_ID)
+    const registers = [NOTE_ID, HOURS_ID, TURNOVER_ID]
+    expect(branches).toEqual(expect.arrayContaining(registers))
     for (const name of ["post_movements", "unpost_movements"]) {
       const called = [
         ...unitOf(name).sql.matchAll(/signal_invalidate\('([0-9a-f-]+)'/g),
       ].map(([, id]) => id)
-      expect(called).toEqual([HOURS_ID, TURNOVER_ID])
+      expect(called).toEqual(registers)
     }
-  })
-
-  it("періодичний регістр відомостей (віртуальних таблиць нема) — без гілки й без виклику (регістри «Серверне читання»)", async () => {
-    const { model: sliced, diagnostics } = await compileRights(
-      policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer(), {
-        "information-registers/ReportNote/ReportNote.meta.json": {
-          periodicity: "Day",
-        },
-      })
-    )
-    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    const note = sliced!.contracts.registers.find(
-      (r) => r.registerId === NOTE_ID
-    )!
-    expect(note.virtualTables).toEqual([])
-    expect(note).not.toHaveProperty("source")
-    expect(oracleBranches(sliced!)).not.toContain(NOTE_ID)
-    const post = sliced!.sqlUnits.find(
-      (u) => u.identity === identity("post_movements")
-    )!.sql
-    expect(
-      [...post.matchAll(/signal_invalidate\('([0-9a-f-]+)'/g)].map(
-        ([, id]) => id
-      )
-    ).toEqual([HOURS_ID, TURNOVER_ID])
   })
 
   // Регістр без скоупу в контракті доступу: канал не прив'язано до виду, тож
@@ -517,6 +509,7 @@ describe("функції рухів: invalidate регістра", () => {
       movementQueries: model.sqlUnits.filter(isMovementQuery),
       physical: model.physical,
       attributeCase: model.project.naming.attributeCase,
+      timezone: model.project.timezone,
       module: "test",
       units: model.sqlUnits,
       parse: await loadSqlParser(),
