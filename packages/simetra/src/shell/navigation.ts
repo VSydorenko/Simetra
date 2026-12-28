@@ -1,7 +1,7 @@
 import type { AnyRouter, RouterHistory } from "@tanstack/react-router"
 import { useRouterState } from "@tanstack/react-router"
 import { useEffect } from "react"
-import type { CatalogEntryRegister } from "simetra/model"
+import { columnsOf, type CatalogEntryRegister } from "simetra/model"
 import type {
   ExitBy,
   ExitGuard,
@@ -141,10 +141,8 @@ export function registerRecordOver(
   const values = over.record[part]
   if (!isRecord(values)) return undefined
   const { columns, key: physical } = register.records
-  const key = columns.filter(({ column, pair }) =>
-    [column, pair?.typeColumn].some(
-      (one) => one !== undefined && physical.includes(one)
-    )
+  const key = columns.filter((attribute) =>
+    columnsOf(attribute).some((one) => physical.includes(one))
   )
   const named = key.filter(({ name }) => Object.hasOwn(values, name))
   if (
