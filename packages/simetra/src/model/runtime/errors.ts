@@ -80,10 +80,10 @@ export const LIMIT_REASONS = {
    */
   reportRecorderBalance: "report-recorder-balance",
   /**
-   * An opening or closing balance in a part with several blocks of columns and
-   * a group of rows by `period`. A period stands in the rows where something
-   * moved in its own block, so a balance of the other block would be missing.
-   * Keep one block of columns, or remove the balances and the measures computed
+   * An opening or closing balance in a part with several branches of columns and
+   * a field `period` in rows. A period stands in the rows where something moved
+   * in its own branch, so a balance of the other branch would be missing. Keep
+   * one branch of columns, or remove the balances and the measures computed
    * from them from `measures`, `order` and `filters`.
    */
   reportBlocksBalance: "report-blocks-balance",

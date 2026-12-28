@@ -1179,7 +1179,7 @@ describe("reports section", () => {
             id: OTHER_ID,
             name: "main",
             period: { named: "today" },
-            parts: [{ rows: [{ groups: [] }] }],
+            parts: [{ rows: [] }],
             measures: [OTHER_ID],
             screen: [],
             view: { palette: "blue", layout: "steps", total: "bottom" },

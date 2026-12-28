@@ -84,10 +84,8 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "currency"
-                },
+              "field": "currency",
+              "rows": [
                 {
                   "field": "performer"
                 }

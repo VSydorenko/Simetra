@@ -7,7 +7,6 @@ import {
   FILTER_DEPTH_MAX,
   FILTER_NODES_MAX,
   FILTER_OPERATORS,
-  GROUP_BY_MAX,
   ORDER_BY_MAX,
   SUM_MAX,
   conditionTreeSchema,
@@ -24,8 +23,8 @@ import {
 export const REPORT_ROWS_MAX = 10_000
 
 /**
- * Columns of one part: chains of its blocks of columns, totals among them, by
- * the measures it shows. Past it the refusal is the same.
+ * Columns of one part: keys of its columns, totals among them, by the measures
+ * it shows. Past it the refusal is the same.
  */
 export const REPORT_COLUMNS_MAX = 100
 
@@ -41,8 +40,14 @@ export const REPORT_SCALE_MAX = 30
 /** Parts of one report, a list or a table each. */
 export const REPORT_PARTS_MAX = 4
 
-/** Blocks of rows, and as many blocks of columns, of one part. */
-export const REPORT_BLOCKS_MAX = 4
+/** Leaves of the tree of rows, and as many of the tree of columns, of one part. */
+export const REPORT_LEAVES_MAX = 4
+
+/** Fields from the root to a leaf, the rows and the columns of one part together. */
+export const REPORT_DEPTH_MAX = 4
+
+/** Characters of the title a person gives a part. */
+export const REPORT_TITLE_MAX = 200
 
 /** What a group by `period` may be cut into. */
 // Від найдрібнішого: порядок читає `finestPeriodStep`.
@@ -65,7 +70,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 3
+export const REPORT_FORM_VERSION = 4
 
 type Path = (string | number)[]
 
@@ -218,22 +223,135 @@ export const REPORT_NAMING_BY_ID: ReportNaming = {
   standardOf: reportStandardFieldOf,
 }
 
-interface Group {
+/**
+ * A field in the tree of rows or of columns of a part. `rows` are the fields
+ * inside it, siblings in the order they are shown; without `rows` it is a leaf.
+ */
+export interface ReportNode {
   field: string
-  step?: string
+  /** Only of `period`, required there. */
+  step?: ReportPeriodStep | undefined
+  rows?: ReportNode[] | undefined
 }
 
 /** The key of a group: "year, then month" are different groups of one field. */
-export const reportGroupKey = ({ field, step }: Group): string =>
-  JSON.stringify([field, step])
+export const reportGroupKey = ({
+  field,
+  step,
+}: Pick<ReportNode, "field" | "step">): string => JSON.stringify([field, step])
+
+interface Tree<N> {
+  rows?: readonly N[] | undefined
+}
+
+/** A node with its place: `[0, 1]` is the second field inside the first one. */
+export interface ReportNodePlace<N> {
+  node: number[]
+  /** From the root to the node itself. */
+  chain: N[]
+  isLeaf: boolean
+}
+
+/** Every node of a tree of rows or of columns, a parent before its children. */
+export function reportNodes<N extends Tree<N>>(
+  nodes: readonly N[] | undefined,
+  above: Pick<ReportNodePlace<N>, "node" | "chain"> = { node: [], chain: [] }
+): ReportNodePlace<N>[] {
+  return (nodes ?? []).flatMap((one, i) => {
+    const place = {
+      node: [...above.node, i],
+      chain: [...above.chain, one],
+      isLeaf: one.rows === undefined,
+    }
+    return [place, ...reportNodes(one.rows, place)]
+  })
+}
+
+/** Where the settings write a node: `[0, 1]` → `[0, "rows", 1]`. */
+export const reportNodePath = (node: readonly number[]): Path =>
+  node.flatMap((index, level) => (level === 0 ? [index] : ["rows", index]))
+
+/** Скільки листків і рівнів має сире дерево; понад межу далі не рахує. */
+function measureTree(tree: unknown): { leaves: number; deepest: number[] } {
+  let leaves = 0
+  let deepest: number[] = []
+  const walk = (nodes: readonly unknown[], above: readonly number[]): void => {
+    for (const [i, one] of nodes.entries()) {
+      if (leaves > REPORT_LEAVES_MAX || deepest.length > REPORT_DEPTH_MAX)
+        return
+      const node = [...above, i]
+      if (node.length > deepest.length) deepest = node
+      const rows =
+        typeof one === "object" && one !== null
+          ? (one as { rows?: unknown }).rows
+          : undefined
+      if (Array.isArray(rows) && rows.length > 0) walk(rows, node)
+      else leaves++
+    }
+  }
+  if (Array.isArray(tree)) walk(tree, [])
+  return { leaves, deepest }
+}
 
 /**
- * Групи частини. Блоки — сусіди: у групування разом ідуть лише блок рядків і
- * блок колонок, тож межа й повтор судяться на кожному їх перетині. Викликач
- * уже обмежив кількість блоків.
+ * Межі дерев частин — до рекурсивного розбору Zod: вороже дерево на тисячі
+ * рівнів скінчилось би помилкою стека, а не відмовою зі словами.
  */
-function refineGroups(
-  part: { rows: { groups: Group[] }[]; cols?: { groups: Group[] }[] },
+function treesWithinLimits(value: unknown, ctx: z.RefinementCtx): unknown {
+  if (!Array.isArray(value)) return value
+  const refuse = (path: Path, message: string, params: object = {}) =>
+    ctx.addIssue({
+      code: "custom",
+      path,
+      message,
+      params: { rule: "report.limits", ...params },
+    })
+  if (value.length > REPORT_PARTS_MAX) {
+    refuse([], `a report takes at most ${REPORT_PARTS_MAX} parts`)
+    return value
+  }
+  value.forEach((part: unknown, p) => {
+    if (typeof part !== "object" || part === null) return
+    const { rows, cols } = part as { rows?: unknown; cols?: unknown }
+    const sides = { rows: measureTree(rows), cols: measureTree(cols) }
+    let isWithin = true
+    for (const side of ["rows", "cols"] as const) {
+      const { leaves, deepest } = sides[side]
+      if (deepest.length > REPORT_DEPTH_MAX) {
+        refuse(
+          [p, side, ...reportNodePath(deepest), "field"],
+          `at most ${REPORT_DEPTH_MAX} fields stand one inside another`
+        )
+        isWithin = false
+      } else if (leaves > REPORT_LEAVES_MAX) {
+        refuse(
+          [p, side],
+          `${side} of a part take at most ${REPORT_LEAVES_MAX} fields without others inside`
+        )
+        isWithin = false
+      }
+    }
+    const [row, col] = [sides.rows.deepest, sides.cols.deepest]
+    if (!isWithin || row.length + col.length <= REPORT_DEPTH_MAX) return
+    refuse(
+      [
+        ...[p, "cols"],
+        ...reportNodePath(col.slice(0, REPORT_DEPTH_MAX - row.length + 1)),
+        "field",
+      ],
+      `at most ${REPORT_DEPTH_MAX} fields stand one inside another, rows and columns together`,
+      { with: ["rows", ...reportNodePath(row)].join(".") }
+    )
+  })
+  return value
+}
+
+/**
+ * Крок лише періоду, і повтори: двічі та сама група на шляху від кореня до
+ * листка чи в рядках разом із колонками дала б порожні рівні. Сусідам — можна.
+ */
+function refineTrees(
+  part: Record<"rows", ReportNode[]> & { cols?: ReportNode[] | undefined },
   at: Path,
   standardOf: ReportNaming["standardOf"],
   ctx: z.RefinementCtx
@@ -250,66 +368,42 @@ function refineGroups(
       message,
       params: { rule, ...params },
     })
-  const sides = (["rows", "cols"] as const).map((side) =>
-    (part[side] ?? []).map(({ groups }, b) => {
-      if (groups.length > GROUP_BY_MAX) {
+  const sides = { rows: reportNodes(part.rows), cols: reportNodes(part.cols) }
+  for (const side of ["rows", "cols"] as const)
+    for (const { node, chain } of sides[side]) {
+      const path = [side, ...reportNodePath(node)]
+      const own = chain.at(-1)!
+      const { field: name, step } = own
+      const isPeriod = standardOf(name) === "period"
+      if (isPeriod !== (step !== undefined))
         refuse(
-          [side, b, "groups"],
-          "report.limits",
-          `a block takes at most ${GROUP_BY_MAX} groups`
-        )
-        return undefined
-      }
-      groups.forEach(({ field, step }, g) => {
-        const period = standardOf(field) === "period"
-        if (period === (step !== undefined)) return
-        refuse(
-          [side, b, "groups", g, "step"],
+          [...path, "step"],
           "report.period-step",
-          period
+          isPeriod
             ? `a group by period names its step: ${REPORT_PERIOD_STEPS.join(", ")}`
             : "only a group by period has a step"
         )
-      })
-      const keys = groups.map(reportGroupKey)
-      keys.forEach((key, g) => {
-        if (keys.indexOf(key) === g) return
-        const name = groups[g]!.field
+      const key = reportGroupKey(own)
+      if (chain.slice(0, -1).some((above) => reportGroupKey(above) === key))
         refuse(
-          [side, b, "groups", g, "field"],
+          [...path, "field"],
           "report.duplicate",
           `repeated member "${name}"`,
           { name }
         )
-      })
-      return { groups, keys }
-    })
-  )
-  const [rows, cols] = sides as [(typeof sides)[number], (typeof sides)[number]]
-  rows.forEach((row, r) => {
-    cols.forEach((col, c) => {
-      if (row === undefined || col === undefined) return
-      const blocks = `rows[${r}] × cols[${c}]`
-      col.keys.forEach((key, g) => {
-        if (!row.keys.includes(key)) return
-        const name = col.groups[g]!.field
-        refuse(
-          ["cols", c, "groups", g, "field"],
-          "report.duplicate",
-          `member "${name}" is repeated in ${blocks}`,
-          { name, blocks }
-        )
-      })
-      if (row.keys.length + col.keys.length > GROUP_BY_MAX) {
-        refuse(
-          ["cols", c, "groups"],
-          "report.limits",
-          `${blocks} take at most ${GROUP_BY_MAX} groups together`,
-          { blocks }
-        )
-      }
-    })
-  })
+      if (side === "rows") continue
+      const row = sides.rows.find(
+        (one) => reportGroupKey(one.chain.at(-1)!) === key
+      )
+      if (row === undefined) continue
+      const other = ["rows", ...reportNodePath(row.node)].join(".")
+      refuse(
+        [...path, "field"],
+        "report.duplicate",
+        `member "${name}" stands in ${other} too`,
+        { name, with: other }
+      )
+    }
 }
 
 function refineSome(length: number, what: string, ctx: z.RefinementCtx): void {
@@ -321,77 +415,11 @@ function refineSome(length: number, what: string, ctx: z.RefinementCtx): void {
   })
 }
 
-/**
- * The body that a declared variant and the settings of a request share; they
- * differ only in how they name a field or a measure (`naming`).
- */
-// Одна форма (спека звітів §5.3), тож межі живуть один раз.
-export function reportBodyShape(naming: ReportNaming) {
-  const group = z.strictObject({
-    field: naming.field,
-    step: z.enum(REPORT_PERIOD_STEPS).optional().meta({
-      description: "Only of a group by `period`, required there.",
-    }),
-  })
-  const measures = z.array(naming.measure).superRefine((list, ctx) => {
-    if (list.length === 0) {
-      ctx.addIssue({
-        code: "custom",
-        message: "a report shows at least one measure",
-        params: { rule: "report.variant-empty" },
-      })
-    }
-    refineLimit(list.length, SUM_MAX, "measures", ctx)
-    refineOnce(list, ctx, (i) => [i])
-  })
-  const rows = z
-    .array(z.strictObject({ groups: z.array(group) }))
-    .superRefine((blocks, ctx) => {
-      refineSome(blocks.length, "the list of blocks of rows", ctx)
-      refineLimit(blocks.length, REPORT_BLOCKS_MAX, "blocks of rows", ctx)
-    })
-  const cols = z
-    .array(
-      z.strictObject({
-        groups: z
-          .array(group)
-          .superRefine((groups, ctx) =>
-            refineSome(groups.length, "a block of columns", ctx)
-          ),
-      })
-    )
-    .superRefine((blocks, ctx) => {
-      refineSome(blocks.length, "the list of blocks of columns", ctx)
-      refineLimit(blocks.length, REPORT_BLOCKS_MAX, "blocks of columns", ctx)
-    })
-  const parts = z
-    .array(
-      z.strictObject({
-        rows,
-        cols: cols.optional().meta({
-          description: "Blocks of columns; without them the part is a list.",
-        }),
-        measures: measures.optional().meta({
-          description: "Measures of this part instead of the shared ones.",
-        }),
-      })
-    )
-    .superRefine((list, ctx) => {
-      refineSome(list.length, "the list of parts", ctx)
-      refineLimit(list.length, REPORT_PARTS_MAX, "parts", ctx)
-      // Понад межу перетинів не рахуємо: їх N², і великий запит вичерпав би
-      // пам'ять сервера ще до суду прав. Відмову за межею вже дано.
-      if (list.length > REPORT_PARTS_MAX) return
-      list.forEach((part, p) => {
-        const { rows, cols = [] } = part
-        if (Math.max(rows.length, cols.length) > REPORT_BLOCKS_MAX) return
-        refineGroups(part, [p], naming.standardOf, ctx)
-      })
-    })
-
+/** The filters of a report or of a part, joined by `and`. */
+export function reportFiltersSchema(naming: ReportNaming) {
   // Відбори з'єднує «і», тож межі дерева рахуються з їхнього з'єднання, а не з
   // кожного окремо; перевірка йде до рекурсивного розбору Zod.
-  const filters = z.preprocess(
+  return z.preprocess(
     (value, ctx) => {
       if (!Array.isArray(value)) return value
       const trees: unknown[] = value.map((filter: unknown) =>
@@ -448,7 +476,29 @@ export function reportBodyShape(naming: ReportNaming) {
       })
     )
   )
+}
 
+/**
+ * The body that a declared variant, a kept choice and a request share. They
+ * differ in how they name a field or a measure (`naming`), in the form of
+ * `filters` and in what a part has only for the client (`own`).
+ */
+// Одна форма (спека звітів §5.3), тож межі живуть один раз.
+export function reportBodyShape<F extends z.ZodType, P extends z.ZodRawShape>(
+  naming: ReportNaming,
+  { filters, own }: { filters: F; own: P }
+) {
+  const measures = z.array(naming.measure).superRefine((list, ctx) => {
+    if (list.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        message: "a report shows at least one measure",
+        params: { rule: "report.variant-empty" },
+      })
+    }
+    refineLimit(list.length, SUM_MAX, "measures", ctx)
+    refineOnce(list, ctx, (i) => [i])
+  })
   const order = z
     .array(
       z.strictObject({ by: naming.member, direction: z.enum(["asc", "desc"]) })
@@ -461,7 +511,67 @@ export function reportBodyShape(naming: ReportNaming) {
         (i) => [i, "by"]
       )
     })
-
+  const node: z.ZodType<ReportNode> = z.lazy(() =>
+    z.strictObject({
+      field: naming.field,
+      step: z.enum(REPORT_PERIOD_STEPS).optional().meta({
+        description: "Only of a group by `period`, required there.",
+      }),
+      rows: z
+        .array(node)
+        .superRefine((list, ctx) =>
+          refineSome(list.length, "the list of fields inside a field", ctx)
+        )
+        .optional()
+        .meta({
+          description:
+            "Fields inside this one, next to each other; in the columns too.",
+        }),
+    })
+  )
+  const parts = z.preprocess(
+    treesWithinLimits,
+    z
+      .array(
+        z.strictObject({
+          rows: z.array(node).meta({
+            description:
+              "Tree of the fields of rows; an empty list gives the total only.",
+          }),
+          cols: z
+            .array(node)
+            .superRefine((list, ctx) =>
+              refineSome(list.length, "the list of fields of columns", ctx)
+            )
+            .optional()
+            .meta({
+              description:
+                "Tree of the fields of columns; without it the part is a list.",
+            }),
+          measures: measures.optional().meta({
+            description: "Measures of this part instead of the shared ones.",
+          }),
+          order: order.optional().meta({
+            description: "Order of this part instead of the shared one.",
+          }),
+          filters: filters.optional().meta({
+            description: "Filters of this part, added to the shared ones.",
+          }),
+          ...own,
+        })
+      )
+      .superRefine((list, ctx) => {
+        refineSome(list.length, "the list of parts", ctx)
+        list.forEach((part, p) =>
+          refineTrees(
+            part as unknown as Parameters<typeof refineTrees>[0],
+            [p],
+            naming.standardOf,
+            ctx
+          )
+        )
+      })
+  )
   return {
     period: periodSelectionSchema,
     parts,
@@ -469,6 +579,31 @@ export function reportBodyShape(naming: ReportNaming) {
     filters: filters.optional(),
     order: order.optional(),
   }
+}
+
+/**
+ * The limits of a tree of filters hold for all that act in one part: the shared
+ * ones and its own.
+ */
+export function refineJoinedFilters(
+  body: PlacedBody<{ where: unknown }, unknown>,
+  ctx: z.RefinementCtx
+): void {
+  body.parts.forEach(({ filters: own = [] }, p) => {
+    const trees = reportPlace(body, p).filters.map(({ where }) => where)
+    if (
+      own.length === 0 ||
+      trees.length === own.length ||
+      filterWithinLimits({ and: trees })
+    )
+      return
+    ctx.addIssue({
+      code: "custom",
+      path: ["parts", p, "filters"],
+      message: `filters of the part and of the report exceed ${FILTER_DEPTH_MAX} levels or ${FILTER_NODES_MAX} nodes together`,
+      params: { rule: "condition.limits" },
+    })
+  })
 }
 
 /** Colours of the levels of groups on the sheet. */
@@ -531,15 +666,78 @@ export function reportLookShape(naming: ReportNaming) {
   }
 }
 
+interface Written<F, O> {
+  measures?: string[] | undefined
+  filters?: F[] | undefined
+  order?: O[] | undefined
+}
+
+interface PlacedBody<F, O> extends Written<F, O> {
+  measures: string[]
+  parts: readonly Written<F, O>[]
+}
+
+/** What acts in one place of a report. */
+export interface ReportPlace<F, O> {
+  /** Joined by `and`: the shared ones, then those of the part. */
+  filters: F[]
+  measures: string[]
+  order: O[]
+  /** Where the settings write it: a path of each filter, of the rest — of the list. */
+  at: { filters: Path[]; measures: Path; order: Path }
+}
+
+/**
+ * What acts in a part of a report and in its nodes: measures and an order of the
+ * part stand instead of the shared ones, its filters are added to them. Whoever
+ * asks what holds for a number, a row or a column asks here.
+ */
+// Вузол свого ще не має, але місце викликач називає повністю вже тепер: своє у
+// вузла з'явиться тут, а не в кожного, хто питає.
+export const reportPlace: <F, O>(
+  body: PlacedBody<F, O>,
+  part: number,
+  rowNode?: readonly number[],
+  colNode?: readonly number[]
+) => ReportPlace<F, O> = (body, part) => {
+  const own = body.parts[part]!
+  const at: Path = ["parts", part]
+  const pathsOf = (list: readonly unknown[] = [], under: Path = []) =>
+    list.map((_, i) => [...under, "filters", i])
+  return {
+    filters: [...(body.filters ?? []), ...(own.filters ?? [])],
+    measures: own.measures ?? body.measures,
+    order: own.order ?? body.order ?? [],
+    at: {
+      filters: [...pathsOf(body.filters), ...pathsOf(own.filters, at)],
+      measures: [...(own.measures === undefined ? [] : at), "measures"],
+      order: [...(own.order === undefined ? [] : at), "order"],
+    },
+  }
+}
+
+/**
+ * Every list of filters, order and measures the settings write, also one that
+ * acts nowhere: the shared ones with an empty path, then those of the parts.
+ */
+export const reportWritten = <F, O>(
+  body: PlacedBody<F, O>
+): (Written<F, O> & { at: Path })[] =>
+  [body, ...body.parts].map(({ measures, filters, order }, i) => ({
+    ...{ at: i === 0 ? [] : ["parts", i - 1] },
+    ...{ measures, filters, order },
+  }))
+
 /** What the rules shared by a variant and a request read of the settings. */
-export interface ReportBody {
-  parts: {
-    rows: { groups: Group[] }[]
-    cols?: { groups: Group[] }[] | undefined
-    measures?: string[] | undefined
-  }[]
-  filters?: { where: unknown }[] | undefined
-  order?: { by: string }[] | undefined
+export interface ReportBody extends Written<
+  { where: unknown },
+  { by: string }
+> {
+  measures: string[]
+  parts: (Written<{ where: unknown }, { by: string }> & {
+    rows: ReportNode[]
+    cols?: ReportNode[] | undefined
+  })[]
   screen?: string[] | undefined
   format?: { when: { attribute: string } }[] | undefined
 }
@@ -563,21 +761,23 @@ export function reportStandardPlaces(
     if (standard !== undefined) found.push({ path, ref, standard })
   }
   body.parts.forEach((part, p) => {
-    for (const side of ["rows", "cols"] as const) {
-      part[side]?.forEach(({ groups }, b) =>
-        groups.forEach((group, g) =>
-          field(group.field, ["parts", p, side, b, "groups", g, "field"])
-        )
+    for (const side of ["rows", "cols"] as const)
+      for (const { node, chain } of reportNodes(part[side]))
+        field(chain.at(-1)!.field, [
+          ...["parts", p, side],
+          ...reportNodePath(node),
+          "field",
+        ])
+  })
+  for (const { at, filters, order } of reportWritten(body)) {
+    filters?.forEach(({ where }, i) => {
+      const named = badLeaves(where, [...at, "filters", i, "where"], (leaf) =>
+        typeof leaf.attribute === "string" ? "attribute" : undefined
       )
-    }
-  })
-  body.filters?.forEach(({ where }, i) => {
-    const named = badLeaves(where, ["filters", i, "where"], (leaf) =>
-      typeof leaf.attribute === "string" ? "attribute" : undefined
-    )
-    for (const { path, leaf } of named) field(leaf.attribute as string, path)
-  })
-  body.order?.forEach(({ by }, i) => field(by, ["order", i, "by"]))
+      for (const { path, leaf } of named) field(leaf.attribute as string, path)
+    })
+    order?.forEach(({ by }, i) => field(by, [...at, "order", i, "by"]))
+  }
   body.screen?.forEach((ref, i) => field(ref, ["screen", i]))
   body.format?.forEach(({ when }, i) =>
     field(when.attribute, ["format", i, "when", "attribute"])
@@ -595,7 +795,7 @@ export const filterFields = (node: Filter): string[] =>
         ? filterFields(node.not)
         : [node.attribute]
 
-/** The filters of a report by what they name; a mixed one stands in neither. */
+/** The filters of a place by what they name; a mixed one stands in neither. */
 export interface ReportFilterSides {
   /** Hold before the numbers are counted: they say which movements count. */
   fields: { where: Filter }[]
@@ -625,8 +825,8 @@ export function reportFilterSides(
 }
 
 /**
- * The measures that order a report or filter it: every part counts them,
- * whether it shows them or not.
+ * The measures that order a place of a report or filter it: they are counted
+ * there, shown or not.
  */
 export const actingMeasures = (
   { order = [], filters = [] }: Pick<ReportBody, "order" | "filters">,
@@ -676,7 +876,10 @@ export interface ReportDocumentFilter {
   document?: ReportDocument
   /** The filters without the conditions on `document`; without it — all of them. */
   rest: Filter[]
-  /** Paths of the conditions on `recorder` that do not hold one document. */
+  /**
+   * Paths of the conditions on `recorder` that do not hold one document, from
+   * the place of the filter in the list.
+   */
   loose: Path[]
 }
 
@@ -731,9 +934,7 @@ export function reportDocumentFilter(
     return undefined
   }
   const trees = (filters ?? []).map(({ where }) => where as Filter)
-  const rest = trees.flatMap(
-    (tree, i) => without(tree, ["filters", i, "where"]) ?? []
-  )
+  const rest = trees.flatMap((tree, i) => without(tree, [i, "where"]) ?? [])
   return document === undefined || loose.length > 0
     ? { rest: trees, loose }
     : { document, rest, loose }
@@ -746,25 +947,36 @@ export type ReportRefusalReason =
   | typeof LIMIT_REASONS.reportBlocksBalance
   | typeof LIMIT_REASONS.reportFilterMixed
 
+/** Перша з відмов на кожному місці: спільний відбір діє в кількох частинах. */
+const oncePerPath = <T extends { path: Path }>(list: readonly T[]): T[] => {
+  const seen = new Set<string>()
+  return list.filter(({ path }) => {
+    const key = path.join(".")
+    return !seen.has(key) && seen.add(key)
+  })
+}
+
 /**
  * Members of valid settings that ask what the report cannot answer: a filter by
  * fields and measures at once, `recorder` where it is not available, a balance
  * held to no one document, and a balance by periods of rows across several
- * blocks of columns; each with its path. The compiler and the request refuse by
- * this one list.
+ * branches of columns; each with its path. The compiler and the request refuse
+ * by this one list.
  */
 export function refusedReportSettings(
-  body: ReportBody & { measures: string[] },
+  body: ReportBody,
   standardOf: ReportNaming["standardOf"],
   recorderAvailable: boolean,
   measures: ReportMeasureFacts
 ): { path: Path; refusal: ReportRefusalReason }[] {
-  const { mixed } = reportFilterSides(body.filters, measures.isMeasure)
-  if (mixed.length > 0)
-    return mixed.map((i) => ({
-      path: ["filters", i, "where"],
+  const places = body.parts.map((_, p) => reportPlace(body, p))
+  const mixed = places.flatMap(({ filters, at }) =>
+    reportFilterSides(filters, measures.isMeasure).mixed.map((i) => ({
+      path: [...at.filters[i]!, "where"],
       refusal: LIMIT_REASONS.reportFilterMixed,
     }))
+  )
+  if (mixed.length > 0) return oncePerPath(mixed)
   if (!recorderAvailable) {
     const named = reportStandardPlaces(body, standardOf).filter(
       ({ standard }) => standard === "recorder"
@@ -775,35 +987,41 @@ export function refusedReportSettings(
         refusal: LIMIT_REASONS.reportRecorderUnavailable,
       }))
   }
-  const acting = actingMeasures(body, measures.isMeasure)
-  const balanced = body.parts.map((part) =>
+  const balanced = places.flatMap((place, p) =>
     reportNeedsBalance(
-      [...(part.measures ?? body.measures), ...acting],
+      [...place.measures, ...actingMeasures(place, measures.isMeasure)],
       measures
     )
+      ? [{ ...place, p, part: body.parts[p]! }]
+      : []
   )
-  if (!balanced.includes(true)) return []
   return [
-    ...reportDocumentFilter(body.filters, standardOf).loose.map((path) => ({
-      path,
-      refusal: LIMIT_REASONS.reportRecorderBalance,
-    })),
-    // Рядок періоду показує рух у СВОЄМУ блоці колонок. Рухи, що звелися до
-    // нуля лише в одному з них, лишили б там порожнечу замість залишку.
-    ...body.parts.flatMap(({ rows, cols = [] }, p) =>
-      balanced[p] === true &&
-      cols.length > 1 &&
-      rows.some(({ groups }) =>
-        groups.some(({ field }) => standardOf(field) === "period")
+    ...oncePerPath(
+      balanced.flatMap(({ filters, at }) =>
+        reportDocumentFilter(filters, standardOf).loose.map(
+          ([i, ...inside]) => ({
+            path: [...at.filters[i as number]!, ...inside],
+            refusal: LIMIT_REASONS.reportRecorderBalance,
+          })
+        )
       )
+    ),
+    // Рядок періоду показує рух у СВОЄМУ листку колонок. Рухи, що звелися до
+    // нуля лише в одному з них, лишили б там порожнечу замість залишку.
+    ...balanced.flatMap(({ p, part: { rows, cols } }) => {
+      const second = reportNodes(cols).filter(({ isLeaf }) => isLeaf)[1]
+      return second !== undefined &&
+        reportNodes(rows).some(
+          ({ chain }) => standardOf(chain.at(-1)!.field) === "period"
+        )
         ? [
             {
-              path: ["parts", p, "cols", 1],
+              path: ["parts", p, "cols", ...reportNodePath(second.node)],
               refusal: LIMIT_REASONS.reportBlocksBalance,
             },
           ]
         : []
-    ),
+    }),
   ]
 }
 
@@ -839,17 +1057,61 @@ export function reportHeldFields(
   return held
 }
 
+const requestFilters = reportFiltersSchema(REPORT_NAMING_BY_ID)
+
 /**
  * Settings of one report request: the shape of a declared variant where every
  * reference is the `id` of a field or a measure. `variant` is the `id` of the
- * declared variant the settings started from.
+ * declared variant the settings started from. A part has neither `title` nor
+ * `off`: they change no number.
  */
-export const reportSettingsSchema = z.strictObject({
-  variant: z.guid(),
-  ...reportBodyShape(REPORT_NAMING_BY_ID),
-})
+export const reportRequestSettingsSchema = z
+  .strictObject({
+    variant: z.guid(),
+    ...reportBodyShape(REPORT_NAMING_BY_ID, {
+      filters: requestFilters,
+      own: {},
+    }),
+  })
+  .superRefine(refineJoinedFilters)
+
+export type ReportRequestSettings = z.infer<typeof reportRequestSettingsSchema>
+
+/**
+ * Settings as a person keeps them: those of a request, and of each part its
+ * title and the filters the person switched off.
+ */
+export const reportSettingsSchema = z
+  .strictObject({
+    variant: z.guid(),
+    ...reportBodyShape(REPORT_NAMING_BY_ID, {
+      filters: requestFilters,
+      own: {
+        title: z.string().max(REPORT_TITLE_MAX).optional(),
+        off: requestFilters.optional(),
+      },
+    }),
+  })
+  .superRefine(refineJoinedFilters)
 
 export type ReportSettings = z.infer<typeof reportSettingsSchema>
+
+type RequestPart = ReportRequestSettings["parts"][number]
+
+/** The settings without what only the client reads: `title` and `off` of a part. */
+export const reportRequestSettings = (
+  settings: Omit<ReportRequestSettings, "parts"> & {
+    parts: readonly (RequestPart & { title?: unknown; off?: unknown })[]
+  }
+): ReportRequestSettings => ({
+  ...settings,
+  parts: settings.parts.map((part) => {
+    const own = { ...part }
+    delete own.title
+    delete own.off
+    return own
+  }),
+})
 
 const refValue = {
   ref: metadataRefSchema.nullable(),
@@ -880,13 +1142,6 @@ const reportKeyValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("noAccess") }),
 ])
 
-const reportKeyPartSchema = z.strictObject({
-  field: fieldIdSchema,
-  /** Only of `period`: without it the key would not make a filter. */
-  step: z.enum(REPORT_PERIOD_STEPS).optional(),
-  value: reportKeyValueSchema,
-})
-
 const reportCellSchema = z.union([
   z.strictObject({ value: z.string() }),
   z.strictObject({
@@ -897,7 +1152,7 @@ const reportCellSchema = z.union([
 const reportAppliedSchema = z.strictObject({
   report: z.guid(),
   readHash: z.string(),
-  settings: reportSettingsSchema,
+  settings: reportRequestSettingsSchema,
   /** Resolved moments of the period; `to` is included, `null` is open. */
   period: z.strictObject({
     from: z.string().nullable(),
@@ -911,22 +1166,22 @@ const reportAppliedSchema = z.strictObject({
 })
 
 /** The numbers of one part of the settings. */
-// `block` — номер блоку в частині: у кожного блоку рядків свій підсумок із
-// порожнім ключем, тож за самим ключем їх не розрізнити.
+// `node` — місце вузла в дереві: поле й крок ключа каже він, а не кожен рядок
+// ще раз (`reportKeyParts`). Підсумок стоїть у корені — `[]`.
+const nodeSchema = z.array(z.int().nonnegative())
 const reportResultPartSchema = z.strictObject({
   columns: z.array(
     z.strictObject({
       id: z.string(),
-      block: z.int().nonnegative(),
+      node: nodeSchema,
       measure: z.guid(),
-      path: z.array(reportKeyPartSchema),
+      path: z.array(reportKeyValueSchema),
     })
   ),
   rows: z.array(
     z.strictObject({
-      block: z.int().nonnegative(),
-      level: z.int().nonnegative(),
-      key: z.array(reportKeyPartSchema),
+      node: nodeSchema,
+      key: z.array(reportKeyValueSchema),
       cells: z.array(reportCellSchema),
     })
   ),
@@ -939,8 +1194,33 @@ export const reportResultSchema = z.strictObject({
 })
 
 export type ReportKeyValue = z.infer<typeof reportKeyValueSchema>
-export type ReportKeyPart = z.infer<typeof reportKeyPartSchema>
+/** A value of a key with the field, and the step of `period`, it is of. */
+export interface ReportKeyPart {
+  field: string
+  step?: ReportPeriodStep
+  value: ReportKeyValue
+}
 export type ReportCell = z.infer<typeof reportCellSchema>
 export type ReportApplied = z.infer<typeof reportAppliedSchema>
 export type ReportResultPart = z.infer<typeof reportResultPartSchema>
 export type ReportResult = z.infer<typeof reportResultSchema>
+
+/**
+ * A key of a row or a column with the fields of its values: `nodes` — `rows` or
+ * `cols` of the part of `applied.settings`, `node` and `values` — of the result.
+ */
+export function reportKeyParts(
+  nodes: readonly ReportNode[] | undefined,
+  node: readonly number[],
+  values: readonly ReportKeyValue[]
+): ReportKeyPart[] {
+  let level = nodes
+  return node.map((index, i) => {
+    const { field, step, rows } = level![index]!
+    level = rows
+    return {
+      ...(step === undefined ? { field } : { field, step }),
+      value: values[i]!,
+    }
+  })
+}

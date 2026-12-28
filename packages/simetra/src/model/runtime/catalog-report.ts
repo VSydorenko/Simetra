@@ -20,7 +20,8 @@ import {
   filterFields,
   reportBodyShape,
   reportLookShape,
-  type ReportSettings,
+  reportRequestSettings,
+  type ReportRequestSettings,
   type ReportStandardField,
 } from "./report"
 
@@ -143,7 +144,11 @@ const filtersSchema = z.array(
   z.strictObject({ where: conditionTreeSchema(conditionSchema) })
 )
 
-const body = reportBodyShape(REPORT_NAMING_BY_ID)
+const body = reportBodyShape(REPORT_NAMING_BY_ID, {
+  filters: filtersSchema,
+  // Назва — усіма мовами: вона не їде в запит, мову обирає екран.
+  own: { title: localizedStringSchema.optional() },
+})
 const look = reportLookShape(REPORT_NAMING_BY_ID)
 
 // Вигляд каталог несе повний: типових значень екран не вигадує.
@@ -155,7 +160,7 @@ const variantShape = {
   period: body.period,
   parts: body.parts,
   measures: body.measures,
-  filters: filtersSchema.optional(),
+  filters: body.filters,
   order: body.order,
 }
 
@@ -410,7 +415,10 @@ export const reportRecorderInCatalog = <A extends CatalogEntryAttribute>(
 export const reportName = (report: { name: string }): string =>
   `${reportRef(report).kind}.${report.name}`
 
-/** The full settings of a declared variant: without its name, titles and look. */
+/**
+ * The settings a request takes for a declared variant: without its name, look
+ * and titles, those of the parts too.
+ */
 export function reportVariantSettings({
   id,
   period,
@@ -418,15 +426,15 @@ export function reportVariantSettings({
   measures,
   filters,
   order,
-}: CatalogEntryReport["variants"][number]): ReportSettings {
-  return {
+}: CatalogEntryReport["variants"][number]): ReportRequestSettings {
+  return reportRequestSettings({
     variant: id,
     period,
     parts,
     measures,
     ...(filters === undefined ? {} : { filters }),
     ...(order === undefined ? {} : { order }),
-  }
+  })
 }
 
 /**
