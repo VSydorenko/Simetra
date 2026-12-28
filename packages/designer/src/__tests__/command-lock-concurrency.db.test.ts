@@ -46,6 +46,7 @@ import {
   planOn,
   seedMember,
   seedRuntimeActor,
+  seedUnderMaintenance,
   withModelTarget,
   type RuntimeActor,
 } from "./support/db"
@@ -314,6 +315,8 @@ describe("<t>_lock after an update of the database from the previous version", (
 describe("<doc>_lock('post')", () => {
   let poster: string
   let changer: string
+  /** `post` в одному призначенні, `update` — лише в іншому. */
+  let split: string
   let task: string
   let foreign: string
   /** Версія рядка `task` після вставки. */
@@ -322,6 +325,25 @@ describe("<doc>_lock('post')", () => {
     const { org } = env.actor
     poster = (await seedMember(env.owner, [org], [TASK_POSTER_ID])).user
     changer = (await seedMember(env.owner, [org], [TASK_CHANGER_ID])).user
+    const apart = await seedMember(env.owner, [org], [TASK_CHANGER_ID])
+    split = apart.user
+    // Роль із `post` без `update` компілятор не пускає, тож `update` знімає
+    // дельта ролі тенанта.
+    await seedUnderMaintenance(env.owner, async () => {
+      const roleId = randomUUID()
+      await env.owner.query(
+        "INSERT INTO public.org_roles (id, org_id, archetype) VALUES ($1, $2, $3)",
+        [roleId, org, TASK_POSTER_ID]
+      )
+      await env.owner.query(
+        "INSERT INTO public.org_roles_delta (id, org_id, parent_id, line_number, object, action, extent, effect) VALUES ($1, $2, $3, 1, 'task', 'update', 'any', 'deny')",
+        [randomUUID(), org, roleId]
+      )
+      await env.owner.query(
+        "INSERT INTO public.org_role_assignments (id, org_id, subject, custom_role) VALUES ($1, $2, $3, $4)",
+        [randomUUID(), org, apart.members[0], roleId]
+      )
+    })
     const other = await seedRuntimeActor(env.owner, [TASK_POSTER_ID])
     ;[task, foreign] = [randomUUID(), randomUUID()]
     await committed(env.owner, async () => {
@@ -411,6 +433,25 @@ describe("<doc>_lock('post')", () => {
     )
     expect(updated).toMatchObject({ id: task, version: current })
     expect(await lock({ user: changer })).toEqual(NO_RIGHT)
+  })
+
+  it("post and update of two assignments do not add up: the lock and the kernel refuse alike", async () => {
+    // Стан: обидва призначення є, і `update` людина має.
+    const { rows } = await env.owner.query(
+      `SELECT count(*)::int AS n FROM public.org_role_assignments a
+         JOIN public.org_member m ON m.id = a.subject WHERE m.user_id = $1`,
+      [split]
+    )
+    expect(rows).toEqual([{ n: 2 }])
+    expect(
+      await ask(
+        { user: split, action: "update" },
+        LOCK.replace("NULL)", "ARRAY['id', 'date'])"),
+        ["update", task, current, null]
+      )
+    ).toMatchObject({ id: task, version: current })
+    expect(await lock({ user: split })).toEqual(NO_RIGHT)
+    expect(await kernel({ user: split })).toEqual(NO_RIGHT)
   })
 
   it.each<[string, () => Call, object | (() => object)]>([
