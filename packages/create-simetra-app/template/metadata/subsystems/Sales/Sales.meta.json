@@ -32,6 +32,20 @@
     {
       "type": "object",
       "object": {
+        "kind": "InformationRegister",
+        "name": "ProductPrices"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "AccumulationRegister",
+        "name": "Sales"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
         "kind": "Report",
         "name": "Sales"
       }

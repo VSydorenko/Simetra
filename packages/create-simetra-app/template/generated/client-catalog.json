@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "14a3dfe4c68a6cb1d1ec5df8c11fae25b248b5165fa19afa0598462db5378109",
+  "snapshotHash": "1b72e810c0ca6adea70fb8ed66f532a40e37c7563f59fe7dd2cf12abddd15780",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -63,8 +63,8 @@
       "name": "Stock",
       "kindLabel": "stock",
       "title": {
-        "uk": "Залишки товарів",
-        "en": "Stock"
+        "uk": "Рухи товарів",
+        "en": "Stock movements"
       },
       "registerType": "Balance",
       "fields": [
@@ -496,13 +496,212 @@
       "signal": true
     },
     {
+      "id": "53818aa3-7a2d-4d27-8eed-22d733ce3b75",
+      "kind": "InformationRegister",
+      "name": "ProductPrices",
+      "kindLabel": "product_prices",
+      "title": {
+        "uk": "Ціни товарів",
+        "en": "Product prices"
+      },
+      "periodicity": "Day",
+      "fields": [
+        {
+          "id": "d8e569d8-bb48-4782-a66d-2ad97d963033",
+          "name": "product",
+          "title": {
+            "uk": "Товар",
+            "en": "Product"
+          },
+          "column": "product_id",
+          "type": "Ref",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false,
+          "ref": {
+            "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+            "constraint": "product_prices_product_id_fkey"
+          },
+          "role": "dimension"
+        },
+        {
+          "id": "487dfa9d-48dc-42ea-9d29-c68b7fef5d9e",
+          "name": "price",
+          "title": {
+            "uk": "Ціна",
+            "en": "Price"
+          },
+          "column": "price",
+          "type": "Numeric",
+          "required": false,
+          "notNull": true,
+          "precision": 15,
+          "scale": 2,
+          "insert": false,
+          "update": false,
+          "role": "resource"
+        }
+      ],
+      "records": {
+        "columns": [
+          {
+            "id": "53818aa3-7a2d-4d27-8eed-22d733ce3b75#period",
+            "name": "period",
+            "title": {
+              "uk": "Період",
+              "en": "Period"
+            },
+            "column": "period",
+            "type": "DateTime",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "d8e569d8-bb48-4782-a66d-2ad97d963033",
+            "name": "product",
+            "title": {
+              "uk": "Товар",
+              "en": "Product"
+            },
+            "column": "product_id",
+            "type": "Ref",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "ref": {
+              "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+              "constraint": "product_prices_product_id_fkey"
+            }
+          },
+          {
+            "id": "487dfa9d-48dc-42ea-9d29-c68b7fef5d9e",
+            "name": "price",
+            "title": {
+              "uk": "Ціна",
+              "en": "Price"
+            },
+            "column": "price",
+            "type": "Numeric",
+            "required": false,
+            "notNull": true,
+            "precision": 15,
+            "scale": 2,
+            "insert": false,
+            "update": false
+          }
+        ],
+        "key": [
+          "product_id",
+          "period"
+        ]
+      },
+      "virtualTables": [
+        {
+          "kind": "sliceLast",
+          "parameters": [
+            "at"
+          ],
+          "columns": [
+            {
+              "id": "d8e569d8-bb48-4782-a66d-2ad97d963033",
+              "name": "product",
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              },
+              "column": "product_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "product_prices_product_id_fkey"
+              }
+            },
+            {
+              "id": "53818aa3-7a2d-4d27-8eed-22d733ce3b75#period",
+              "name": "period",
+              "title": {
+                "uk": "Період",
+                "en": "Period"
+              },
+              "column": "period",
+              "type": "DateTime",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "487dfa9d-48dc-42ea-9d29-c68b7fef5d9e",
+              "name": "price",
+              "title": {
+                "uk": "Ціна",
+                "en": "Price"
+              },
+              "column": "price",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "precision": 15,
+              "scale": 2,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "product_id"
+          ]
+        }
+      ],
+      "readHash": "b23d7e2d64fb39c2e48ae0933bc22b5e8d70264643b00c2eca37df7e25659522",
+      "signal": true,
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "append",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "write",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          }
+        ],
+        "ownership": [],
+        "access": [],
+        "readBoundary": []
+      }
+    },
+    {
       "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833",
       "kind": "AccumulationRegister",
       "name": "Sales",
       "kindLabel": "sales",
       "title": {
-        "uk": "Продажі",
-        "en": "Sales"
+        "uk": "Рухи продажів",
+        "en": "Sales movements"
       },
       "registerType": "Turnover",
       "fields": [
@@ -5048,6 +5247,14 @@
           },
           {
             "type": "object",
+            "object": "53818aa3-7a2d-4d27-8eed-22d733ce3b75"
+          },
+          {
+            "type": "object",
+            "object": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833"
+          },
+          {
+            "type": "object",
             "object": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35"
           }
         ]
@@ -5071,6 +5278,10 @@
           {
             "type": "object",
             "object": "f53156a9-403c-45a9-96c8-2abc32eea583"
+          },
+          {
+            "type": "object",
+            "object": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7"
           },
           {
             "type": "object",
