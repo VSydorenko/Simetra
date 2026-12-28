@@ -43,7 +43,7 @@ or `period` of the movement.
 
 Another movement already wrote a record with the same key: the refusal names the
 register in `object` and the fields of the key in `attributes`, never the values.
-Change these values in the document or unpost the document that wrote the other
+Change these values, remove the repetition in the lines of the document, or unpost the document that wrote the other
 record. If two documents of one day are normal for the application, the
 periodicity is too coarse: use `Second`.
 
