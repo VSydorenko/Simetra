@@ -65,7 +65,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 2
+export const REPORT_FORM_VERSION = 3
 
 type Path = (string | number)[]
 
@@ -807,6 +807,11 @@ const reportKeyValueSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("hiddenRef"), ...refValue }),
   z.strictObject({ type: z.literal("empty") }),
+  /**
+   * The field takes an attribute of a row the reader may not see: neither the
+   * value nor the row is named, and all such rows are one group.
+   */
+  z.strictObject({ type: z.literal("noAccess") }),
 ])
 
 const reportKeyPartSchema = z.strictObject({

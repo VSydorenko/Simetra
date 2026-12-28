@@ -35,6 +35,8 @@ export const READER_ROLE_ID = uuid(52_002)
 export const REGION_READER_ROLE_ID = uuid(52_003)
 /** Бачить надходження, але не списання: списання для нього — `hiddenRef`. */
 export const INTAKE_READER_ROLE_ID = uuid(52_004)
+/** Бачить лише товари, де він сам `keeper` чи `helper`. */
+export const OWN_GOODS_ROLE_ID = uuid(52_005)
 
 /**
  * Мітки двох видів документів. Під колляцією `C` велика літера стоїть перед
@@ -64,6 +66,9 @@ const report = {
     { id: uuid(52_011), name: "region", from: { flow: "region" } },
     { id: uuid(52_012), name: "good", from: { flow: "good" } },
     { id: uuid(52_013), name: "batch", from: { flow: "batch" } },
+    // Через посилання: батько товару й число з його картки.
+    { id: uuid(52_014), name: "family", from: { flow: ["good", "parent"] } },
+    { id: uuid(52_015), name: "grade", from: { flow: ["good", "grade"] } },
   ],
   measures: [
     aggregate(52_020, "opening", "amount", "opening"),
@@ -154,6 +159,18 @@ function flowLayer(): Layer {
     [PROJECT_FILE]: { timezone: "Europe/Kyiv" },
     "catalogs/Good/Good.meta.json": catalog(uuid(52_050), "Good", "good", {
       scope: "none",
+      hierarchyType: "ItemsOnly",
+      ownership: ["keeper", "helper"],
+      attributes: [
+        refAttribute(52_070, "keeper", "keeper_id", ref("Catalog", "Users")),
+        refAttribute(52_071, "helper", "helper_id", ref("Catalog", "Users")),
+        {
+          id: uuid(52_072),
+          name: "grade",
+          physicalName: "grade",
+          type: "Integer",
+        },
+      ],
     }),
     "accumulation-registers/Flow/Flow.meta.json": {
       id: uuid(52_051),
@@ -238,6 +255,9 @@ function flowLayer(): Layer {
     ]),
     ...orgRole(INTAKE_READER_ROLE_ID, "FlowIntakeReader", [
       grant(objects(["Document", "Intake"]), ["read"], "any"),
+    ]),
+    ...orgRole(OWN_GOODS_ROLE_ID, "FlowOwnGoods", [
+      grant(objects(["Catalog", "Good"]), ["read"], "own"),
     ]),
   }
 }

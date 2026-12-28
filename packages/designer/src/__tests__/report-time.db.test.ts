@@ -149,7 +149,9 @@ const valuesOf = (key: Row["key"]) =>
       ? "∅"
       : value.type === "value"
         ? String(value.value)
-        : value.id
+        : "id" in value
+          ? value.id
+          : value.type
   )
 const plain = (result: ReportResult) =>
   rowsOf(result).map((row) => [keyOf(row).join("/"), ...cellsOf(row)])

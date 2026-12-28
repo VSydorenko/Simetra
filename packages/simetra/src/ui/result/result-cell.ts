@@ -12,6 +12,8 @@ function wordsOf(cell: ResultCell): MessageKey | undefined {
       return "value.hiddenRef"
     case "empty":
       return "value.empty"
+    case "noAccess":
+      return "value.noAccess"
     case "unknown":
       return "value.unknown"
     case "missing":

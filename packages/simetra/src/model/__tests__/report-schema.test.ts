@@ -501,6 +501,7 @@ it("a change of the form of settings or result asks for the version", () => {
   const FORMS: Record<number, string> = {
     1: "39ee80737a902c8b3216db42542860c77d92e38383c9245b943e015041b69d61",
     2: "d830b57d25dc35d8d6452f077a1b75bd659560c5011655d42d514e607635839c",
+    3: "91dbcc8556bbb4c83f77ebe35b6196d04d6ee648bd1425f691c4e0fafb20dc71",
   }
   const form = [reportSettingsSchema, reportResultSchema].map((schema) =>
     z.toJSONSchema(schema, { io: "input", unrepresentable: "any" })

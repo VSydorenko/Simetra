@@ -100,6 +100,8 @@ export function reportKeyCondition(
   column: CatalogEntryAttribute
 ): FilterCondition | undefined {
   if (value.type === "empty") return { attribute: field, op: "isNull" }
+  // Рядка, з якого взято б значення, читач не бачить: `isNull` дав би іншу групу.
+  if (value.type === "noAccess") return undefined
   const operands = (): unknown[] => {
     if (value.type !== "value") {
       if (column.pair === undefined) return [value.id]

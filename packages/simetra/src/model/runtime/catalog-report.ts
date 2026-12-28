@@ -331,6 +331,8 @@ function throughColumn<A extends CatalogEntryAttribute>(
       : { pair: { ...pair, typeColumn: `${id}_type` } }),
   }
   delete column.search
+  // Порожнім поле буває завжди: порожнім буває посилання.
+  delete column.notNull
   return column
 }
 

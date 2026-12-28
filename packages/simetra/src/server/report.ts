@@ -1,4 +1,5 @@
 import {
+  columnsOf,
   finestPeriodStep,
   formulaMeasures,
   measureClosure,
@@ -26,7 +27,8 @@ import {
   type TurnoverPeriodicity,
 } from "simetra/model"
 import { z } from "zod"
-import { decidingIssue } from "./read"
+import { decidingIssue, tableOf } from "./read"
+import type { LevelsThrough } from "./read-balance"
 
 /**
  * Звірка запиту звіту з каталогом, до бази (спека звітів §5.3): варіант за
@@ -80,6 +82,8 @@ export interface ResolvedReport {
   parts: ReportPart[]
   /** Columns of the fields by `id`, `period` and an available `recorder` too. */
   columns: ReadonlyMap<string, RuntimeAttribute>
+  /** Attributes of the targets of dimensions that the fields take. */
+  through: readonly LevelsThrough[]
   /** The one document the filters hold the report to. */
   document?: {
     /** Kind label: the value of the type column of the pair. */
@@ -233,6 +237,31 @@ function whereOf(
   return renamed.length <= 1 ? renamed[0] : { and: renamed }
 }
 
+/** Поля через посилання: де лежить реквізит, який поле бере. */
+function throughOf(
+  { objects }: RuntimeCatalog,
+  report: RuntimeReport,
+  columns: ReadonlyMap<string, RuntimeAttribute>
+): LevelsThrough[] {
+  return report.fields.flatMap(({ id, from: [from] }) => {
+    if (from?.through === undefined) return []
+    // Ціль і реквізит гарантує схема каталогу.
+    const object = objects.find((o) => o.id === from.through!.object)!
+    const target = object.attributes.find(
+      ({ name }) => name === from.through!.attribute
+    )!
+    return [
+      {
+        attribute: columns.get(id)!,
+        dimension: from.column,
+        table: tableOf(object),
+        key: object.key,
+        columns: columnsOf(target),
+      },
+    ]
+  })
+}
+
 function resolve(
   catalog: RuntimeCatalog,
   report: RuntimeReport,
@@ -307,6 +336,7 @@ function resolve(
     settings,
     parts,
     columns,
+    through: throughOf(catalog, report, columns),
     ...(document === undefined
       ? {}
       : {

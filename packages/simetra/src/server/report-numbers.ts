@@ -399,8 +399,10 @@ function keyValueOf(
   catalog: RuntimeCatalog,
   { source, register }: ReportCrossing,
   column: SourceColumn,
-  value: unknown
+  value: unknown,
+  isHidden: boolean
 ): ReportKeyValue {
+  if (isHidden) return { type: "noAccess" }
   if (value === null) return { type: "empty" }
   const refTo = (ref: MetadataRef | null, id: unknown): ReportKeyValue => ({
     type: "ref",
@@ -440,7 +442,7 @@ function keyValueOf(
 function pairOf(
   catalog: RuntimeCatalog,
   resolved: ReportCrossing,
-  { level, key, sum, place }: LevelGroup
+  { level, key, sum, place, hidden = [] }: LevelGroup
 ): NumbersPair {
   const { groups, rowGroups } = resolved
   // Рівень — початок переліку груп кожного боку.
@@ -454,7 +456,8 @@ function pairOf(
           catalog,
           resolved,
           resolved.columns.get(group.field)!,
-          key[groupName(group)]
+          key[groupName(group)],
+          hidden.includes(groupName(group))
         ),
       }))
   return {
@@ -558,6 +561,7 @@ export async function reportNumbers(
     max,
     values: valuesOf(resolved),
     ...recorderOf(resolved),
+    through: resolved.through,
     fold: foldOf(catalog, resolved, access, closing),
   })
   // Поля, показники й відбори вже звірено з каталогом до бази.

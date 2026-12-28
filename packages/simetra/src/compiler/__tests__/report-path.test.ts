@@ -241,6 +241,18 @@ describe("a path in the catalog", () => {
     expect(columnsOf(catalog).get(PATH_FIELD)).not.toHaveProperty("search")
   })
 
+  // Мутація: `notNull` реквізиту лишено — екран не пропонував би «порожньо».
+  it("the field may be empty even when the attribute may not: the reference may", async () => {
+    const catalog = buildRuntimeCatalog(
+      await modelOf(reportPathFiles(["item", "isFolder"]))
+    )
+    const target = catalog.objects.find((o) => o.name === "Item")!
+    expect(target.attributes.find((a) => a.name === "isFolder")!.notNull).toBe(
+      true
+    )
+    expect(columnsOf(catalog).get(PATH_FIELD)).not.toHaveProperty("notNull")
+  })
+
   it("the schema refuses an attribute the target does not have", () => {
     const broken = structuredClone(server)
     fieldOf(broken).from[0]!.through!.attribute = "nope"

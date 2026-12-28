@@ -55,7 +55,7 @@ import type { SheetAction, SheetMenuItem, SheetPress } from "./types"
  */
 
 const keyOf = ({ value }: ReportKeyPart): ReportCellKey => {
-  if (value.type === "value" || value.type === "empty") return value
+  if (value.type !== "ref" && value.type !== "hiddenRef") return value
   const { type, ref, id } = value
   return {
     ...{ type, key: id },
