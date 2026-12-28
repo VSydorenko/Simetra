@@ -188,6 +188,16 @@ export interface FillChange {
   rowId?: string
   /** Logical name of the attribute. */
   attribute: string
+  /**
+   * What stood there when the form last took an answer of `filling`; before the
+   * first one — the stored row or the opening value of a new record. In the form
+   * of `draft`; `null` — it was empty; absent — not known, or the line is new.
+   * With it a hook tells the price it gave itself (the one of the previous date)
+   * from a price a person typed. It is a hint of the form, not a fact of the
+   * database: judge no right, refusal or write by it, and work without it, too.
+   * `beforeWrite` has none.
+   */
+  previous?: unknown
 }
 
 /** Why `filling` is called. */

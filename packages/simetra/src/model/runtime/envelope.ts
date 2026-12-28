@@ -660,16 +660,24 @@ export const wireFillRequestSchema = z.strictObject({
     z.strictObject({ type: z.literal("new") }),
     z.strictObject({
       type: z.literal("change"),
-      /** In the order of the last change; `rowId` comes with `section`. */
+      /**
+       * In the order of the last change; `rowId` comes with `section`.
+       * `previous` — the columns of the attribute (two of a polymorphic
+       * reference) as in `values`; a hint, see `FillChange`.
+       */
       changed: lengthLimited(
         z
           .array(
             z.union([
-              z.strictObject({ attribute: z.string() }),
+              z.strictObject({
+                attribute: z.string(),
+                previous: wireRowSchema.optional(),
+              }),
               z.strictObject({
                 section: elementIdSchema,
                 rowId: z.guid(),
                 attribute: z.string(),
+                previous: wireRowSchema.optional(),
               }),
             ])
           )

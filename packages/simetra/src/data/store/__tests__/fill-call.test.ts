@@ -32,10 +32,17 @@ const SUM = catalogEntryAttribute({
   maxLength: undefined,
 })
 const TITLE = task.attributes.find(({ name }) => name === "title")!
+/** `notes` малої межі: попереднє значення її не судить. */
 const DOC: CatalogEntry = {
   ...task,
-  attributes: [...task.attributes, DATE, SUM],
+  attributes: [
+    ...task.attributes.map((one) =>
+      one.name === "notes" ? { ...one, maxBytes: 100 } : one
+    ),
+    ...[DATE, SUM],
+  ],
 }
+const SUBJECT = task.attributes.find(({ name }) => name === "subject")!
 const LINE = key(501)
 
 const row = (more: Partial<FillRequest> = {}): FillRequest => ({
@@ -137,6 +144,55 @@ describe("the request", () => {
       },
       tabularSections: { [SECTION_ID]: [{ id: LINE, qty: 2 }] },
       kernels: { [OBJECT_ID]: DOC.kernelHash },
+    })
+  })
+
+  it.each<[string, string, unknown, Record<string, unknown> | undefined]>([
+    ["a day", "date", "2026-12-28", { date: "2026-12-28" }],
+    [
+      "a moment",
+      "date",
+      "2026-12-28T10:00:00.000000Z",
+      { date: "2026-12-28T10:00:00.000000Z" },
+    ],
+    ["an enumeration value by its label", "status", "Open", { status: "open" }],
+    [
+      "both columns of a pair",
+      "subject",
+      { type: "Catalog.Project", id: key(7) },
+      { [SUBJECT.pair!.typeColumn]: "project", [SUBJECT.column]: key(7) },
+    ],
+    ["an empty one as null", "total", null, { total_sum: null }],
+    ["an unknown one not at all", "total", undefined, undefined],
+    // Підказка не сміє відмовити запитові.
+    ["one the codec refuses not at all", "total", "abc", undefined],
+  ])("previous: %s", async (_case, attribute, previous, wire) => {
+    const h = await opened()
+    await h.ask(
+      row({ cause: { type: "change", changed: [{ attribute, previous }] } })
+    )
+    const { cause } = h.sent[0]!.wire
+    const [change] = cause.type === "change" ? cause.changed : []
+    expect(change!.previous).toEqual(wire)
+    expect(Object.hasOwn(change!, "previous")).toBe(wire !== undefined)
+  })
+
+  it("previous of a cell goes too, whatever its size", async () => {
+    const h = await opened()
+    const long = "x".repeat(200)
+    await h.ask(
+      row({
+        cause: {
+          type: "change",
+          changed: [
+            { attribute: "notes", previous: long },
+            { section: "lines", rowId: LINE, attribute: "qty", previous: 1 },
+          ],
+        },
+      })
+    )
+    expect(h.sent[0]!.wire.cause).toMatchObject({
+      changed: [{ previous: { notes: long } }, { previous: { qty: 1 } }],
     })
   })
 
