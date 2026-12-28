@@ -1636,7 +1636,6 @@ describe("a report held to one document", () => {
     ])
   })
 
-  // Мутація: межі відрізка не дійшли до читання моменту.
   it("a cell of a period is its drill down when the document has one moment, also at the edge of a month", async () => {
     const { session, movement } = await tenant()
     const goods = [await newGood(), await newGood()]
