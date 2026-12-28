@@ -121,7 +121,8 @@ for (const width of [1280, 390])
       const item = page.getByRole("menuitem", { name: "Create: Payment" })
       await expect(item).toBeVisible()
       await shot("menu")
-      await item.focus()
+      // Відкрите з клавіатури меню стоїть на першому пункті
+      await expect(item).toBeFocused()
       await page.keyboard.press("Enter")
 
       await expect(page).toHaveURL(/\/payments\/new$/)

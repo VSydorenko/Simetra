@@ -7,7 +7,9 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
-import { CommandFailure } from "simetra/model"
+import { hydrateRoot, type Root } from "react-dom/client"
+import { renderToString } from "react-dom/server"
+import { CommandFailure, standardElementId } from "simetra/model"
 import type { WireFillRequest } from "simetra/model"
 import { en } from "simetra/ui/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -18,8 +20,19 @@ import {
   key,
   settle,
   task as taskEntry,
+  taskValues,
 } from "../../data/store/__tests__/core-support"
+import {
+  grant,
+  readRow,
+  snapshotOf,
+} from "../../data/store/__tests__/rights-support"
+import type { FakeSource } from "../../data/store/testing/fake-source"
 import type { CatalogEntry } from "../../model/runtime"
+import {
+  catalogEntryAttribute,
+  catalogRights,
+} from "../../model/runtime/__tests__/entries"
 import { entityCardRoute, entityNewRoute } from "../routes"
 import { harness, memoryRouter, route } from "./support"
 
@@ -42,8 +55,11 @@ afterEach(() => {
 async function opened(
   options: {
     entry?: Partial<CatalogEntry>
+    /** Рядки й права сервера понад звичайні. */
+    server?: (fake: FakeSource) => void
     initial?: string
     selected?: Record<string, string>
+    render?: boolean
     state?: (subject: string) => object
     answer?: (request: WireFillRequest) => Promise<unknown>
   } = {}
@@ -52,9 +68,11 @@ async function opened(
     ...taskEntry,
     basisOf: [taskEntry.id],
     filling: {},
+    operationFacts: { create: { right: "create" as const } },
     ...options.entry,
   }
-  const made = harness({ create: true, objects: [based, OBJECTS[1]!] })
+  const made = harness({ objects: [based, OBJECTS[1]!] })
+  options.server?.(made.fake)
   const asks: WireFillRequest[] = []
   made.wire.fill = (request) => {
     asks.push(request)
@@ -74,8 +92,9 @@ async function opened(
       ...{ to: "/tasks/new", state: options.state(runtime.subject!) },
     } as never)
   await router.load()
-  const { container } = render(element)
+  if (options.render !== false) render(element)
   await flush()
+  const container = document.body
   const item = async () => {
     await act(async () => {
       container.querySelector<HTMLElement>('[data-action="more"]')!.click()
@@ -87,6 +106,15 @@ async function opened(
   }
   return { ...made, asks, router, container, item }
 }
+const source = (subject: string) => ({
+  ...{ subject, object: TASK, key: key(2), scope: S },
+})
+const standard = (name: string) =>
+  catalogEntryAttribute({
+    ...{ id: standardElementId(taskEntry.id, { logicalName: name }) },
+    ...{ name, column: name, type: "Boolean", maxLength: undefined },
+    ...{ required: false, insert: false, update: false },
+  })
 const line = (container: HTMLElement) =>
   container.querySelector('[data-region="card-source"]')
 const button = (container: HTMLElement, text: string) =>
@@ -130,14 +158,99 @@ describe("новий запис на підставі збереженого", (
     expect(document.activeElement).toBe(chosen)
   })
 
+  it("джерело йде лише з відкриттям: дальша зміна питає вже без нього", async () => {
+    const o = await opened({
+      ...{ initial: "/tasks/new", selected: { org: S } },
+      entry: { filling: { whenChanged: [{ attribute: "title" }] } },
+      state: (subject) => ({ simetraNewSource: source(subject) }),
+    })
+    const title = o.container.querySelector<HTMLInputElement>(
+      'input[data-field="title"]'
+    )!
+    act(() => title.focus())
+    fireEvent.change(title, { target: { value: "new" } })
+    act(() => title.blur())
+    await flush()
+    expect(o.asks.map(({ cause }) => cause.type)).toEqual(["new", "change"])
+    expect(o.asks.map((ask) => ask.source !== undefined)).toEqual([true, false])
+  })
+
+  it("без права на позначку видалення пункт створення лишається", async () => {
+    const facts = (right: "create" | "markDeletion") => ({ [right]: { right } })
+    const actions = ["read", "create", "markDeletion"] as const
+    const o = await opened({
+      entry: {
+        operationFacts: { ...facts("create"), ...facts("markDeletion") },
+        attributes: [...taskEntry.attributes, standard("deletionMark")],
+        rights: catalogRights({
+          actions: actions.map((action) => ({
+            action,
+            extents: [{ form: "any" as const }],
+          })),
+        }),
+      },
+      server: (fake) =>
+        grant(
+          fake,
+          snapshotOf([
+            readRow(S, { action: "read" }),
+            readRow(S, { action: "create" }),
+          ])
+        ),
+    })
+    expect(await o.item()).toBeDefined()
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(1)
+  })
+
+  it("група створення не дає", async () => {
+    const o = await opened({
+      initial: `/tasks/${key(4)}`,
+      entry: { attributes: [...taskEntry.attributes, standard("isFolder")] },
+      server: (fake) => fake.insert(TASK, taskValues(4, { isFolder: true })),
+    })
+    expect(o.container.querySelector('[data-region="card"]')).not.toBeNull()
+    expect(o.container.querySelector('[data-action="more"]')).toBeNull()
+  })
+
+  it("HTML сервера чекає, і браузер питає раз — одразу з джерелом", async () => {
+    const o = await opened({ render: false })
+    const routes = (root: Parameters<typeof route>[0]) => [
+      route(root, "/tasks/new", entityNewRoute(o.app.object(ref))),
+    ]
+    const options = {
+      ...{ app: o.app, data: o.holder, routes, selectedScope: { org: S } },
+      initial: "/tasks/new",
+    }
+    const server = memoryRouter(options)
+    await server.router.load()
+    const html = renderToString(server.element)
+    const client = memoryRouter(options)
+    await client.router.navigate({
+      to: "/tasks/new",
+      state: { simetraNewSource: source(o.runtime.subject!) },
+    } as never)
+    await client.router.load()
+    const container = document.body.appendChild(document.createElement("div"))
+    container.innerHTML = html
+    const problems: unknown[] = []
+    let page!: Root
+    await act(async () => {
+      page = hydrateRoot(container, client.element, {
+        onRecoverableError: (error) => problems.push(error),
+      })
+      await settle()
+    })
+    expect(problems).toEqual([])
+    expect(o.asks.map((ask) => ask.source?.id)).toEqual([key(2)])
+    act(() => page.unmount())
+    container.remove()
+  })
+
   it("без оголошених об'єктів пункту немає", async () => {
     const o = await opened({ entry: { basisOf: undefined } })
     expect(o.container.querySelector('[data-action="more"]')).toBeNull()
   })
 
-  const source = (subject: string) => ({
-    ...{ subject, object: TASK, key: key(2), scope: S },
-  })
   it.each<[string, (subject: string) => object, boolean]>([
     ["власний", (subject) => ({ simetraNewSource: source(subject) }), true],
     ["іншої людини", () => ({ simetraNewSource: source("other") }), false],
