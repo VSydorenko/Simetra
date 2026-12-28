@@ -22,8 +22,8 @@ export interface ReportScreenOptions extends ReportStart {
   report: string
   /**
    * Which one of the open ones it is: each has its own settings and numbers, and
-   * they outlive the screen. `initial` and `fixed` are only for a new one, so give
-   * every place its own. Default one for the report. `null` — the place does not
+   * they outlive the screen. `initial` is only for a new one, and another `fixed`
+   * is another report. Default one for the report. `null` — the place does not
    * know it yet: the report shows its first variant and cannot be formed.
    */
   instance?: string | null
@@ -79,13 +79,14 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const { entry } = useCatalogReport(options.report)
   const { message, title } = useTexts()
   const report = useReport(entry, instance ?? undefined, { initial, fixed })
-  const { settings, off, status, form: formNow } = report
+  const { settings, off, status, isNew, form: formNow } = report
   const choice = useMemo(() => ({ settings, off }), [settings, off])
   const right = useCan("use", options.report)
   const canForm = right === "allowed" || right === "server-decides"
   useEffect(() => {
-    if (auto && instance !== null && canForm && status === "idle") formNow()
-  }, [auto, instance, canForm, status, formNow])
+    if (auto && isNew && instance !== null && canForm && status === "idle")
+      formNow()
+  }, [auto, isNew, instance, canForm, status, formNow])
 
   // Набрана, а ще не віддана дата: звіт пішов би зі старим періодом.
   const ready = useRef(true)

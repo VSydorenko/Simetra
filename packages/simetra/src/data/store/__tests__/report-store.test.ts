@@ -361,6 +361,43 @@ describe("the fixed filters of a place", () => {
       expect(now.result!.applied.settings.filters).toContainEqual(fixed[0])
     }
   })
+
+  // Назву екземпляра сторінка бере з адреси, а адресу можна скласти навмисно.
+  it("another place with the same name is another report", async () => {
+    const { store, sent } = await overCore()
+    const page = store.report(REPORT, "card")
+    const card = store.report(REPORT, "card", { fixed })
+    expect(card).not.toBe(page)
+    expect(store.report(REPORT, "card", { fixed: [...fixed] })).toBe(card)
+    store.close(REPORT.id, "card")
+    card.subscribe(() => {})
+    card.form()
+    await settle()
+    expect(sent.at(-1)!.settings.filters).toEqual(fixed)
+  })
+})
+
+describe("a report that may form itself", () => {
+  it("is new until the first forming ends, with numbers or without; a cancelled one does not count", async () => {
+    const { handle, sent, close } = await overCore()
+    const isNew = () => handle.getSnapshot().isNew
+    expect(isNew()).toBe(true)
+    handle.form()
+    await settle()
+    close()
+    expect(handle.getSnapshot().status).toBe("idle")
+    expect(isNew()).toBe(true)
+    handle.subscribe(() => {})
+    handle.form()
+    await settle()
+    await sent.at(-1)!.fail({ code: "command.timeout" })
+    // Зміна знімає відмову, але сам себе звіт після неї не формує.
+    handle.choose({
+      settings: { ...handle.getSnapshot().settings, period: YEAR },
+    })
+    expect(handle.getSnapshot().status).toBe("idle")
+    expect(isNew()).toBe(false)
+  })
 })
 
 describe("one report opened twice", () => {

@@ -11,7 +11,7 @@ import type {
   WireReportRequest,
 } from "simetra/model"
 import { en } from "simetra/ui/model"
-import { ok } from "../../../data/__tests__/support"
+import { failed, ok } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
   OBJECTS,
@@ -56,7 +56,7 @@ const variant = (n: number, name: string, filters?: object[]) => ({
   ...{ id: id(n), name, title: { en: name } },
   period: { named: "thisMonth" as const },
   parts: [{ rows: [{ groups: [{ field: OTHER }] }] }],
-  ...{ measures: [id(704)], screen: [FIELD], format: [] },
+  ...{ measures: [id(704)], screen: [FIELD, OTHER], format: [] },
   view: { palette: "blue", layout: "steps", total: "bottom" } as const,
   ...(filters && { filters }),
 })
@@ -67,7 +67,7 @@ const REPORT = {
   sources: [{ id: id(701), name: "stock", register: named.id }],
   fields: [
     { id: FIELD, name: "task", title: { en: "Task" } },
-    { id: OTHER, name: "warehouse", title: { en: "Warehouse" } },
+    { id: OTHER, name: "lineNumber", title: { en: "Line" } },
   ].map((field) => ({
     ...field,
     from: [{ source: id(701), attribute: field.name }],
@@ -134,11 +134,11 @@ afterEach(() => {
 })
 const flush = () => act(async () => void (await settle()))
 
-async function opened(rights = [...READS, USE]) {
+async function opened(rights = [...READS, USE], isNamed = true) {
   const objects = OBJECTS.map((one) => ({
     ...one,
     rights: CREATE_RIGHTS,
-    presentation: { attribute: "title" },
+    ...(isNamed ? { presentation: { attribute: "title" } } : {}),
   }))
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   for (const n of [1, 2]) fake.insert(TASK, taskValues(n, { title: `t${n}` }))
@@ -159,6 +159,7 @@ async function opened(rights = [...READS, USE]) {
     },
   } as unknown as ClientCatalog
   const sent: WireReportRequest[] = []
+  let refused = false
   // Параметр `recorder` регістра вимагає документа в каталозі рантайму.
   const document = { id: RECORDER_ID, kind: "Document", name: "Doc" } as const
   const plain = {
@@ -175,7 +176,9 @@ async function opened(rights = [...READS, USE]) {
           const { request } = body
           if (request.type !== "report") return options.transport(body, ...rest)
           sent.push(request as WireReportRequest)
-          return formed(request as WireReportRequest)
+          return refused
+            ? failed({ code: "command.timeout" })
+            : formed(request as WireReportRequest)
         },
       }),
   })
@@ -216,6 +219,9 @@ async function opened(rights = [...READS, USE]) {
     )
   return {
     ...{ fake, sent, report },
+    refuse: () => {
+      refused = true
+    },
     filters: () => sent.map(({ settings }) => settings.filters),
     tabs: () => screen.queryAllByRole("tab").map((tab) => tab.textContent),
     /** Чиї числа видно: число дорівнює номеру запису. */
@@ -277,8 +283,32 @@ it("the record is said beside the period and over the numbers, and cannot be tak
   // Поле стоїть у `screen` варіанта, а другого рядка для нього немає.
   expect(o.report()!.querySelector(`[data-field-id="${FIELD}"]`)).toBeNull()
   expect(o.report()!.querySelector("dl")!.textContent).toContain(
-    "FilterTask equals t1 and Warehouse is empty"
+    "FilterTask equals t1 and Line is empty"
   )
+})
+
+// Ціль без назви для пошуку в формі не вибрати, а закріплене лише показують.
+it("a record that cannot be picked by typing is said too", async () => {
+  const o = await opened([...READS, USE], false)
+  await o.go("Flow")
+  expect(o.report()!.querySelector("[data-fixed]")!.textContent).toContain(
+    en["report.fixed"]
+  )
+  expect(o.report()!.querySelector(`[data-field-id="${FIELD}"]`)).toBeNull()
+})
+
+it("after a refusal a changed period waits for «Form»", async () => {
+  const o = await opened()
+  o.refuse()
+  await o.go("Flow")
+  expect(o.report()!.dataset.status).toBe("failed")
+  // Відбір варіанта вимкнено: відмова була про попередні налаштування.
+  fireEvent.click(
+    o.report()!.querySelector(`[data-field-id="${OTHER}"] input`)!
+  )
+  await flush()
+  expect(o.report()!.dataset.status).toBe("idle")
+  expect(o.sent).toHaveLength(1)
 })
 
 it("another variant keeps the record and is not «Changed»", async () => {

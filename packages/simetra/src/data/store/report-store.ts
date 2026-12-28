@@ -65,6 +65,11 @@ export interface ReportStart {
 export interface ReportSnapshot extends ReportChoice {
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
+  /**
+   * No forming has ended yet, with numbers or with a refusal: only such a report
+   * may form itself. A cancelled one does not count.
+   */
+  readonly isNew: boolean
   /** Only with `failed`. */
   readonly error: CommandError | undefined
 }
@@ -107,15 +112,16 @@ export interface ReportStoreDeps {
 export interface ReportStore {
   /**
    * The open `instance` of the report: its settings, request and result are its
-   * own. The same report and `instance` give the same handle; `start` is only for
-   * a new one, so an instance belongs to one place.
+   * own. The same report, `instance` and `fixed` give the same handle: a name made
+   * up in an address never meets the report of a card. `initial` is only for a new
+   * one.
    */
   report(
     entry: CatalogEntryReport,
     instance: string,
     start?: ReportStart
   ): ReportHandle
-  /** The user closed the instance: its request is cancelled and its numbers are gone. */
+  /** The user closed the instance without `fixed`: its request is cancelled and its numbers are gone. */
   close(report: string, instance: string): void
 }
 
@@ -152,7 +158,10 @@ interface Formed {
 export function createReportStore(deps: ReportStoreDeps): ReportStore {
   // За чергою використання: щойно показаний чи сформований — останній.
   const instances = new Map<string, Instance>()
-  const keyOf = (report: string, instance: string) => `${report} ${instance}`
+  // Закріплений відбір — частина тотожності: інакше екземпляр без нього, названий
+  // так само, дав би картці числа всіх записів.
+  const keyOf = (report: string, instance: string, fixed: ReportFilters = []) =>
+    JSON.stringify([report, instance, fixed])
   const used = (key: string) => {
     const instance = instances.get(key)
     if (instance === undefined) return
@@ -169,7 +178,7 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
   }
   return {
     report(entry, instance, start = {}) {
-      const key = keyOf(entry.id, instance)
+      const key = keyOf(entry.id, instance, start.fixed)
       let found = instances.get(key)
       if (found === undefined) {
         found = createInstance(entry, start, deps, () => used(key))
@@ -222,6 +231,7 @@ function createInstance(
   let formed: Formed | undefined
   let kept: unknown
   let closed = false
+  let isNew = true
   let run: { readonly abort: AbortController; start?: number } | undefined
   let last: "none" | "cleared" | "released" | CommandError = "none"
   let unsubscribe: (() => void) | undefined
@@ -285,6 +295,7 @@ function createInstance(
       // Скасоване чи замінене формування: відповідь нікому.
       if (run !== current) return
       run = undefined
+      isNew = false
       if ("value" in outcome) {
         formed = outcome
         last = "none"
@@ -324,7 +335,7 @@ function createInstance(
     getSnapshot: () =>
       (snapshot ??= {
         status: status(),
-        ...choice,
+        ...{ ...choice, isNew },
         result: formed?.value,
         error: status() === "failed" ? (last as CommandError) : undefined,
       }),

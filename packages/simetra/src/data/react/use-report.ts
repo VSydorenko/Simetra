@@ -28,6 +28,7 @@ function withoutRuntime(report: CatalogEntryReport): ReportHandle {
   const snapshot: ReportSnapshot = {
     status: "idle",
     settings: reportVariantSettings(report.variants[0]!),
+    isNew: true,
     result: undefined,
     error: undefined,
   }
@@ -58,8 +59,8 @@ export function useReport(
       runtime === undefined || instance === undefined
         ? withoutRuntime(report)
         : runtimeHandleOf(runtime).reports.report(report, instance, start),
-    // `start` лише для нового екземпляра: далі вибране тримає він сам.
-    [runtime, report, instance]
+    // `initial` лише для нового екземпляра: далі вибране тримає він сам.
+    [runtime, report, instance, JSON.stringify(start?.fixed)]
   )
   const snapshot = useSyncExternalStore(
     handle.subscribe,

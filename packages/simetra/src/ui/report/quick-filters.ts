@@ -9,7 +9,7 @@ import {
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import { ConditionForm, useEditableKinds } from "../list/condition-form"
 import { ConditionText } from "../list/condition-text"
-import type { ListCondition } from "../list/list-address"
+import { conditionKinds, type ListCondition } from "../list/list-address"
 import { useTexts } from "../messages"
 import { Popover } from "../primitives/popover"
 import { filterAttribute } from "./record-names"
@@ -32,8 +32,11 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
   const { entry, variant, choice, fixed, titleOf, report } = props.screen
   const catalog = useCatalogIndex()
   const timezone = useTimeZone()
-  const kindsOf = useEditableKinds()
-  const fieldOf = (id: string): ScreenField[] => {
+  const editableKinds = useEditableKinds()
+  const fieldOf = (
+    id: string,
+    kindsOf: (column: ScreenField["column"]) => ScreenField["kinds"]
+  ): ScreenField[] => {
     const field = entry.fields.find((one) => one.id === id)
     const attribute =
       field && filterAttribute({ report: entry, catalog }, field)
@@ -44,7 +47,8 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
     return kinds.length === 0 ? [] : [{ column, kinds }]
   }
   const held = entry.fields.flatMap(({ id }) =>
-    fieldOf(id).flatMap((field) =>
+    // Закріплене лише показують: вибрати його в формі не мусить бути можна.
+    fieldOf(id, ({ attribute }) => conditionKinds(attribute)).flatMap((field) =>
       fixed.flatMap((filter) => {
         const condition = conditionOf(field, filter, timezone)
         return condition === undefined
@@ -57,7 +61,7 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
   // вибір.
   const fields = variant.screen
     .filter((id) => !held.some(({ column }) => column.name === id))
-    .flatMap(fieldOf)
+    .flatMap((id) => fieldOf(id, editableKinds))
   const rows = screenRows(fields, variant, choice, timezone)
   const change = ({ column }: ScreenRow, next: Parameters<typeof withRow>[5]) =>
     report.choose(withRow(rows, variant, choice, timezone, column.name, next))
