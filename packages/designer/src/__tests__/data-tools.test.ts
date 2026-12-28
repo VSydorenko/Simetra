@@ -524,6 +524,15 @@ describe("summarizeData", () => {
     expect(summarizeData("data-read", data)).toBe(text)
   })
 
+  it("a register write is told, though it gives no change", () => {
+    const write = { row: null, previousVersion: null, writtenVersion: null }
+    expect(
+      summarizeData("data-command", {
+        result: { operations: [write], epoch: null, changes: [] },
+      })
+    ).toBe("data-command: 0 changes, 1 register write")
+  })
+
   // Id нового рядка — і переданий, і згенерований designer-ом чи T3 — людина
   // бачить у тексті, а не лише в JSON
   it("names the id of every created row", () => {

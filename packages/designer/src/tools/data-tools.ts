@@ -112,8 +112,14 @@ export function summarizeData(
   const created = data.result.changes
     .filter((c) => c.operation === "create")
     .map((c) => `created ${c.object.kind} ${c.object.name} ${c.id}`)
+  // Запис регістра змін не дає: «0 changes» прочитали б як невдачу. Інших
+  // операцій без рядка цей інструмент не виконує.
+  const writes = data.result.operations.filter((o) => o.row === null).length
   return [
-    `${name}: ${count(data.result.changes.length, "change")}`,
+    [
+      `${name}: ${count(data.result.changes.length, "change")}`,
+      ...(writes === 0 ? [] : [count(writes, "register write")]),
+    ].join(", "),
     ...created,
   ].join("\n")
 }
