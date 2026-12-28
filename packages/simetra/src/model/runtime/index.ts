@@ -10,6 +10,12 @@ export * from "./period-selection"
 export * from "./report"
 export { reportCellAttribute } from "./report-cell"
 export * from "./report-drill"
+export {
+  reportMeasureFacts,
+  reportSettingsRefusals,
+  type ReportJudgeOptions,
+  type ReportSettingsRefusal,
+} from "./report-judge"
 export * from "./filter-operators"
 export * from "./filter-evaluator"
 export { sameFieldValue } from "./same-field-value"
@@ -20,8 +26,11 @@ export * from "./catalog"
 export {
   catalogEntryReportSchema,
   filterFields,
+  fittingReportLook,
   formulaMeasures,
   reportFieldColumns,
+  reportLookOf,
+  reportLookSchema,
   reportRecorderAvailable,
   reportRecorderInCatalog,
   reportStandardColumns,
@@ -32,6 +41,7 @@ export {
   runtimeReportSchema,
   type CatalogEntryReport,
   type CatalogReportFormula,
+  type ReportLook,
   type RuntimeReport,
 } from "./catalog-report"
 export * from "./client-catalog"

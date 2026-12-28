@@ -7,7 +7,7 @@ import type { DeviceSettings } from "simetra/ui"
 
 export type OpenPage = DeviceSettings["openPages"][number]
 /** Вибране у відкритому звіті, як його тримає запис. */
-export type OpenChoice = Pick<OpenPage, "settings" | "off">
+export type OpenChoice = Pick<OpenPage, "settings" | "off" | "look">
 export type RecordRef = DeviceSettings["recentRecords"][number]
 
 /** Незакріплених сторінок не більше; те саме вміщує й сховище. */
@@ -32,11 +32,12 @@ export function opened(
   isDerived = false
 ): readonly OpenPage[] {
   const at = pages.findIndex((one) => isSame(one, { object, key }))
-  const { settings, off } = choice ?? pages[at] ?? {}
+  const { settings, off, look } = choice ?? pages[at] ?? {}
   const page = {
     ...{ object, key, used: lastTurn(pages) + 1 },
     ...(settings === undefined ? {} : { settings }),
     ...(off === undefined || off.length === 0 ? {} : { off }),
+    ...(look === undefined ? {} : { look }),
     ...(isDerived || pages[at]?.derived ? { derived: true } : {}),
   }
   if (at >= 0) {
@@ -59,18 +60,19 @@ export function opened(
 export function withChoice(
   pages: readonly OpenPage[],
   page: RecordRef,
-  { settings, off = [] }: OpenChoice
+  { settings, off = [], look }: OpenChoice
 ): readonly OpenPage[] {
   const now = pages.find((one) => isSame(one, page))
   if (now === undefined) return pages
   const text = (choice: OpenChoice) =>
-    JSON.stringify([choice.settings, choice.off ?? []])
-  if (text(now) === text({ settings, off })) return pages
+    JSON.stringify([choice.settings, choice.off ?? [], choice.look])
+  if (text(now) === text({ settings, off, look })) return pages
   const { object, key, used, derived } = now
   const next = {
     ...{ object, key, used },
     ...(settings === undefined ? {} : { settings }),
     ...(off.length === 0 ? {} : { off }),
+    ...(look === undefined ? {} : { look }),
     ...(derived === undefined ? {} : { derived }),
   }
   return pages.map((one) => (one === now ? next : one))

@@ -601,6 +601,8 @@ function PartTable(props: PartTableProps): ReactElement {
       // У DOM лише вікно рядків, тож число каже сама таблиця.
       "aria-rowcount": rows.length + measureRows,
       "data-part": part.key,
+      // Відступ глибокої групи назву не вкорочує: колонка ширша на нього.
+      style: { "--sheet-steps": names === 1 ? part.depth - 1 : 0 } as object,
       "data-table": part.isTable ? "" : undefined,
       "data-empty": part.isEmpty ? "" : undefined,
       onFocus,
