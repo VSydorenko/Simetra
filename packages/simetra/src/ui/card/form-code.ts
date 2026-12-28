@@ -1,5 +1,6 @@
 import { createElement, useEffect, useState, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
+import type { FillSource } from "simetra/model"
 import { useFormCodeLog, useWriter } from "simetra/data/react"
 import {
   loadObjectForm,
@@ -20,7 +21,8 @@ const fillPort =
   (
     writer: DataWriter,
     object: string,
-    scope: string | undefined
+    scope: string | undefined,
+    source: FillSource | undefined
   ): NonNullable<FillPorts["fill"]> =>
   ({ key, cause, content }, options) =>
     writer.fill(
@@ -31,6 +33,8 @@ const fillPort =
             ? { new: true, ...(scope === undefined ? {} : { scope }) }
             : { id: key },
         cause,
+        // Джерело судить лише відкриття: далі змінює вже людина.
+        ...(source === undefined || cause.type !== "new" ? {} : { source }),
         content,
       },
       options
@@ -43,7 +47,8 @@ const fillPort =
  */
 export function useFormCodePorts(
   object: string,
-  scope?: string
+  scope?: string,
+  source?: FillSource
 ): FillPorts & {
   handler?: () => ObjectForm["change"] | undefined
   onHandlerError?: (error: unknown) => void
@@ -52,7 +57,7 @@ export function useFormCodePorts(
   const log = useFormCodeLog()
   const writer = useWriter()
   return {
-    fill: fillPort(writer, object, scope),
+    fill: fillPort(writer, object, scope, source),
     ...(loader === undefined
       ? {}
       : {
@@ -169,8 +174,19 @@ export function FormCodeNotice(props: {
  * Says that the server did not fill the values in. While it does, the status of
  * the card says so. The region stands always, as in {@link FormCodeNotice}.
  */
-export function FormFillNotice(props: { fill: FormFill }): ReactElement {
+export function FormFillNotice(props: {
+  fill: FormFill
+  /** The new record has a source: opens the form without it. */
+  onWithoutSource?: (() => void) | undefined
+}): ReactElement {
   const { error, opening, retry } = props.fill
+  const { onWithoutSource } = props
+  // Відмову про саму ціль сервер називає операцією, про джерело — ні.
+  const lost =
+    opening &&
+    onWithoutSource !== undefined &&
+    error?.code === "command.forbidden" &&
+    error.operation === undefined
   const { message } = useTexts()
   return createElement(
     "div",
@@ -185,14 +201,30 @@ export function FormFillNotice(props: { fill: FormFill }): ReactElement {
             {
               tone: "warning",
               code: error.code,
-              actions: createElement(
-                Button,
-                { onClick: () => void retry?.() },
-                message("action.retry")
-              ),
+              actions: [
+                lost &&
+                  createElement(
+                    Button,
+                    {
+                      key: "without",
+                      "data-action": "without-source",
+                      onClick: onWithoutSource,
+                    },
+                    message("form.withoutSource")
+                  ),
+                createElement(
+                  Button,
+                  { key: "retry", onClick: () => void retry?.() },
+                  message("action.retry")
+                ),
+              ],
             },
-            `${message(opening ? "form.openingFailed" : "form.fillFailed")} `,
-            createElement(RefusalText, { error })
+            lost
+              ? message("form.sourceUnavailable")
+              : [
+                  `${message(opening ? "form.openingFailed" : "form.fillFailed")} `,
+                  createElement(RefusalText, { key: "why", error }),
+                ]
           )
         )
   )

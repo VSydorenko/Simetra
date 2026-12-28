@@ -66,6 +66,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "MissingReason",
     "NavigationAdapter",
     "NavigationProvider",
+    "NewCardSource",
     "NewCardHost",
     "NewCardHostProps",
     "Notice",

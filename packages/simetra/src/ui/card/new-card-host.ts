@@ -1,5 +1,6 @@
 import {
   createElement,
+  Fragment,
   useEffect,
   useId,
   useImperativeHandle,
@@ -20,6 +21,7 @@ import {
   scopeFieldOf,
   standardAttribute,
   type CatalogEntry,
+  type FillSource,
 } from "simetra/model"
 import {
   draftOwner,
@@ -32,12 +34,13 @@ import { refRowTest } from "../fields/ref-search"
 import { WithoutWindows } from "../fields/ref-windows"
 import { folderFlag, isFolder, takesFolders } from "../folder"
 import { useTexts } from "../messages"
-import { useNavigation } from "../navigation"
+import { useNavigation, type NewCardSource } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
 import { useNewRecordScope } from "../selected-scope"
 import { BackToList } from "./back-to-list"
+import { scopeFrom, SourceLine } from "./based-on"
 import { RecordScreen, cardQuery } from "./card-host"
 import { useOperationRight } from "../operation-right"
 import { leaveFocus } from "./focus-handover"
@@ -63,12 +66,21 @@ export interface NewCardHostProps {
    * midnight show the same one.
    */
   today?: string | undefined
+  /**
+   * The saved record the server fills the new one from: of an object that
+   * `basedOn` of this one names, any other is dropped. The new record goes into
+   * its scope when both have the same kind of scope. Another source is another
+   * form.
+   */
+  source?: Omit<NewCardSource, "subject"> | undefined
+  /** The source is not known yet: the form waits for it. */
+  waits?: boolean | undefined
 }
 
 /** What only a window of the platform gives the host; not public. */
 export interface HostNewCardProps extends Omit<
   NewCardHostProps,
-  "folder" | "parent"
+  "folder" | "parent" | "source"
 > {
   /**
    * Values the form opens with, by attribute, read once: they go with the save,
@@ -77,8 +89,10 @@ export interface HostNewCardProps extends Omit<
    * out.
    */
   initial?: InitialValues | undefined
-  /** `initial` is being read: the form waits for it. */
-  waits?: boolean
+  /** The record it is filled from, judged by the catalog. */
+  source?: FillSource | undefined
+  /** Opens the same record without the source, when that is unavailable. */
+  onWithoutSource?: (() => void) | undefined
   /** What `initial` was asked by: another one is another form. */
   asked?: string
   /** The scope of the record, over the selected one. */
@@ -100,8 +114,14 @@ export interface HostNewCardProps extends Omit<
  * that belongs to a scope.
  */
 export function NewCardHost(props: NewCardHostProps): ReactElement {
-  const { object, page, folder = false, parent, today } = props
+  const { object, page, folder = false, parent, today, waits = false } = props
   const entry = useCatalogEntry(object)
+  const { byRef } = useCatalogIndex()
+  const basis = props.source && byRef.get(props.source.object)
+  const given = basis?.basisOf?.includes(entry.id) ? props.source : undefined
+  const sourceId = given && JSON.stringify([given.object, given.key])
+  const [without, setWithout] = useState<string>()
+  const source = sourceId === without ? undefined : given
   const { scope } = useNewRecordScope(entry)
   const flag = folder && takesFolders(entry) ? folderFlag(entry) : undefined
   const field = standardAttribute(entry, "parent")
@@ -121,11 +141,23 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
     object,
     page,
     today,
+    // Без заповнення — той самий запис: скоуп лишається від джерела.
+    scope: given && scopeFrom(entry, basis!, given.scope),
+    source: source && {
+      object: { kind: basis!.kind, name: basis!.name },
+      id: source.key,
+    },
+    onWithoutSource: source && (() => setWithout(sourceId)),
     waits:
-      asked !== undefined &&
-      read.row === undefined &&
-      read.status === "loading",
-    asked: JSON.stringify([flag !== undefined, asked]),
+      waits ||
+      (asked !== undefined &&
+        read.row === undefined &&
+        read.status === "loading"),
+    asked: JSON.stringify([
+      flag !== undefined,
+      asked,
+      source && [source.object, source.key],
+    ]),
     initial: {
       ...(flag === undefined ? {} : { [flag.name]: true }),
       ...(fits ? { [field.name]: asked } : {}),
@@ -198,6 +230,8 @@ export function HostNewCard(props: HostNewCardProps): ReactElement {
     onReopen: setChosen,
     initial: props.initial,
     today: props.today,
+    source: props.source,
+    onWithoutSource: props.onWithoutSource,
     inWindow: props.inWindow === true,
     formRef: props.formRef,
   })
@@ -293,16 +327,18 @@ function NewCard(props: {
   onReopen(scope: string | undefined): void
   initial: InitialValues | undefined
   today: string | undefined
+  source: HostNewCardProps["source"]
+  onWithoutSource: HostNewCardProps["onWithoutSource"]
   inWindow: boolean
   formRef: HostNewCardProps["formRef"]
 }): ReactElement {
   const { object, entry, scope, selected, open, onReopen } = props
-  const { initial, today, inWindow, formRef } = props
+  const { initial, today, source, inWindow, formRef } = props
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const { state, form } = useNewCardForm({
-    ...{ object, entry, scope, initial, today, query, open },
+    ...{ object, entry, scope, initial, today, source, query, open },
   })
   useImperativeHandle(formRef, () => form, [form])
   // Доки ключа немає, читати нічого.
@@ -348,9 +384,24 @@ function NewCard(props: {
     draft: state,
     form,
     place,
-    ...(scope === undefined
+    onWithoutSource: props.onWithoutSource,
+    ...(scope === undefined && source === undefined
       ? {}
-      : { scope: createElement(ScopeLine, { object, entry, scope }) }),
+      : {
+          scope: createElement(
+            Fragment,
+            null,
+            scope !== undefined &&
+              createElement(ScopeLine, { object, entry, scope }),
+            source !== undefined &&
+              createElement(SourceLine, {
+                source: {
+                  object: `${source.object.kind}.${source.object.name}`,
+                  key: source.id,
+                },
+              })
+          ),
+        }),
   })
   // Вікно поля зникло б разом зі сторінкою. У вікні сторінка лишається, а
   // закриття чекає верхнього вікна (`HostWindow`).

@@ -49,12 +49,24 @@ export interface OpenCardOptions {
   still?(): boolean
 }
 
-/** What a new record of a hierarchical catalog opens with. */
+/** The saved record a new one is filled from; never a part of an address. */
+export interface NewCardSource {
+  /** The user who chose it: for another one it is dropped. */
+  readonly subject: string
+  /** `"<kind>.<name>"`, one of `basedOn` of the new record. */
+  readonly object: string
+  readonly key: string
+  /** The scope of the source; the new record goes into it when it has the same kind of scope. */
+  readonly scope?: string | undefined
+}
+
+/** What a new record opens with. */
 export interface NewCardOptions {
   /** A folder, not an item; the kind of a saved record never changes. */
   readonly folder?: boolean | undefined
   /** The key of the folder it goes into. */
   readonly parent?: string | undefined
+  readonly source?: NewCardSource | undefined
 }
 
 /** What a report is opened with from another place; never a part of an address. */
