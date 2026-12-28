@@ -6,13 +6,15 @@ import {
   useState,
   type ReactElement,
 } from "react"
+import { useWriter } from "simetra/data/react"
 import {
   LIMIT_REASONS,
+  reportName,
   reportLookOf,
   reportSettingsRefusals,
   reportSettingsSchema,
 } from "simetra/model"
-import type { MessageKey } from "simetra/ui/model"
+import { draftOwner, type MessageKey } from "simetra/ui/model"
 import { QuestionDialog } from "../../card/question-dialog"
 import { useCatalogIndex } from "../../catalog"
 import { useExitQuestion } from "../../exit-question"
@@ -98,11 +100,21 @@ export interface SettingsStart {
  * All the settings of a report. It edits a copy: the report takes it with «Form»,
  * and any other way out changes nothing and asks first when something is changed.
  */
-export function SettingsWindow(props: {
+export function SettingsWindow(props: SettingsWindowProps): ReactElement {
+  // Копія — чернетка людини: інша в тій самій вкладці починає зі свого вибраного.
+  return createElement(SettingsCopy, {
+    key: draftOwner(useWriter(), reportName(props.screen.entry), "settings"),
+    ...props,
+  })
+}
+
+interface SettingsWindowProps {
   screen: ReportScreen
   start?: SettingsStart | undefined
   onClose(this: void): void
-}): ReactElement {
+}
+
+function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const { screen, start, onClose } = props
   const { choice, variant, name, apply, own } = screen
   const { message } = useTexts()

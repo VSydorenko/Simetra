@@ -724,6 +724,17 @@ describe("another person in the same tab", () => {
     expect(JSON.stringify(o.choices)).not.toContain("North")
   })
 
+  it("gets no copy of the settings left open in the window", async () => {
+    const o = await mount([[1, "Secret", bodyOf({ filters: [FILTER(STORE)] })]])
+    await o.choose("Secret")
+    await o.act("settings")
+    o.choices.length = 0
+    await o.swap(true)
+    await o.press("Form", o.window())
+    expect(o.sent.at(-1)!.settings).not.toHaveProperty("filters")
+    expect(JSON.stringify(o.choices)).not.toContain("North")
+  })
+
   it("the same person after a new sign-in keeps what was chosen over the default", async () => {
     const o = await mount([
       MINE,
