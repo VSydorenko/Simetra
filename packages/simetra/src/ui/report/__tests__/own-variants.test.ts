@@ -464,13 +464,20 @@ describe("saving", () => {
     const { title, off, ...asked } = parts[0]!
     expect([title, off]).toEqual([own.title, own.off])
     expect(lastRequest(o).parts).toStrictEqual([asked])
-    // «Структуру» відкрито, а змінено інше.
-    await o.act("settings")
-    fireEvent.click(within(o.window()).getByRole("tab", { name: "Structure" }))
+    // Поле переставили й вернули, а змінено інше.
+    await o.settle()
+    const fields = () => [
+      ...o.window().querySelectorAll<HTMLElement>('[role="treeitem"]'),
+    ]
+    expect(fields()).toHaveLength(7)
+    fireEvent.click(fields()[3]!)
     await o.flush()
-    expect(
-      o.window().querySelectorAll('[data-side="rows"] [data-arranged]')
-    ).toHaveLength(3)
+    for (const act of ["down", "up"]) {
+      fireEvent.click(o.window().querySelector(`[data-press="${act}"]`)!)
+      await o.flush()
+    }
+    fireEvent.click(fields()[0]!)
+    await o.flush()
     await o.tick("Measures", "Sum")
     await o.press("Save", o.window())
     expect(o.choice().settings.parts).toStrictEqual(parts)
