@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import {
-  reportVariantSettings,
+  reportStartSettings,
   type CatalogEntryReport,
   type ReportLook,
 } from "simetra/model"
@@ -33,7 +33,7 @@ const noop = () => {}
 function withoutRuntime(report: CatalogEntryReport): ReportHandle {
   const snapshot: ReportSnapshot = {
     status: "idle",
-    settings: reportVariantSettings(report.variants[0]!),
+    settings: reportStartSettings(report.variants[0]!),
     ...{ isNew: true, stuck: [], isEmpty: false, gone: [] },
     ...{ result: undefined, resultSettings: undefined },
     ...{ resultLook: undefined, resultOwn: undefined },

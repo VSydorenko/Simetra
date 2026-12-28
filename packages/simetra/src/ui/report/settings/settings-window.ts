@@ -15,6 +15,7 @@ import {
   reportRequestSettings,
   reportSettingsRefusals,
   reportSettingsSchema,
+  type LocalizedString,
 } from "simetra/model"
 import { draftOwner, type MessageKey } from "simetra/ui/model"
 import { QuestionDialog } from "../../card/question-dialog"
@@ -209,6 +210,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     return () => clearTimeout(after)
   }, [inserting])
   const aside = useRef(new Map<string, readonly string[]>())
+  const titles = useRef(new Map<string, LocalizedString>())
   const { parts } = draft.settings
   const items = useMemo(() => structureOf(parts), [parts])
   const item = items.get(chosen) ?? items.get(REPORT_KEY)!
@@ -353,6 +355,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
                   ...{ ...tabProps, key: item.key, item },
                   name: names[item.at]!.title,
                   ...{ tab: "measures", onTab: () => {}, aside: aside.current },
+                  titles: titles.current,
                 })
               : createElement(PlacePane, {
                   ...{ key: item.key, item, name: chosenName },

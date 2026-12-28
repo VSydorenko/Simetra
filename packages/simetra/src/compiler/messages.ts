@@ -1693,8 +1693,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: () =>
       "Дерево умови перевищує 8 рівнів або 64 вузли (разом із and/or/not)",
     hint: {
-      en: "Flatten nested and/or/not or drop redundant conditions; the filters of a report variant are counted together, as one tree.",
-      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови; відбори варіанта звіту рахуються разом, одним деревом.",
+      en: "Flatten nested and/or/not or drop redundant conditions; the filters of a report variant are counted together, as one tree, and those of a part together with the shared ones.",
+      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови; відбори варіанта звіту рахуються разом, одним деревом, а відбори частини — разом зі спільними.",
     },
   },
   "report.name-unknown": {

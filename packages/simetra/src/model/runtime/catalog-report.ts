@@ -22,6 +22,7 @@ import {
   reportLookShape,
   reportRequestSettings,
   type ReportRequestSettings,
+  type ReportSettings,
   type ReportStandardField,
 } from "./report"
 
@@ -416,26 +417,31 @@ export const reportName = (report: { name: string }): string =>
   `${reportRef(report).kind}.${report.name}`
 
 /**
- * The settings a request takes for a declared variant: without its name, look
- * and titles, those of the parts too.
+ * The settings a person starts from: those of a declared variant without its name
+ * and look; each part keeps the title the developer gave it.
  */
-export function reportVariantSettings({
+export function reportStartSettings({
   id,
   period,
   parts,
   measures,
   filters,
   order,
-}: CatalogEntryReport["variants"][number]): ReportRequestSettings {
-  return reportRequestSettings({
+}: CatalogEntryReport["variants"][number]): ReportSettings {
+  return {
     variant: id,
     period,
     parts,
     measures,
     ...(filters === undefined ? {} : { filters }),
     ...(order === undefined ? {} : { order }),
-  })
+  }
 }
+
+/** The same settings as a request takes them: without the titles of the parts. */
+export const reportVariantSettings = (
+  variant: CatalogEntryReport["variants"][number]
+): ReportRequestSettings => reportRequestSettings(reportStartSettings(variant))
 
 /**
  * What a filter or a rule of look may name, by `id`: the column of a field or the

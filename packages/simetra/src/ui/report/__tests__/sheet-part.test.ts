@@ -15,7 +15,6 @@ import {
   PRODUCT,
   QUANTITY,
   RECORDER,
-  REPORT,
   SALES,
   STORE,
   SUM,
@@ -276,46 +275,35 @@ describe("the title of a part", () => {
   })
   const table = { rows: [{ field: CLIENT }], cols: [{ field: STORE }] }
   const list = { rows: [{ field: PRODUCT }] }
-  const report = {
-    ...REPORT,
-    variants: [
-      {
-        ...{ id: VARIANT, name: "main" },
-        parts: [{ ...table, title: { en: "By store" } }, list],
-      },
-    ],
-  } as unknown as typeof REPORT
-  const titles = (...parts: ReportSettings["parts"]) =>
-    partNames(partsOf(settingsOf(parts), report, false), context())
+  const titles = (parts: ReportSettings["parts"], locale: "en" | "uk" = "en") =>
+    partNames(
+      partsOf(settingsOf(parts)),
+      context({ options: { ...context().options, locale } })
+    )
 
   it("stands instead of the groups and of the only measure", () => {
-    expect(titles({ ...table, title: "Mine" }, list)).toEqual([
+    expect(titles([{ ...table, title: "Mine" }, list])).toEqual([
       ...["Mine", "Product"],
     ])
-    expect(titles({ ...table, title: "Mine" })).toEqual(["Mine"])
+    expect(titles([{ ...table, title: "Mine" }])).toEqual(["Mine"])
     expect(
-      titles({ ...list, title: "Mine" }, { ...table, title: "Mine" })
+      titles([
+        { ...list, title: "Mine" },
+        { ...table, title: "Mine" },
+      ])
     ).toEqual(["Mine (1)", "Mine (2)"])
+    expect(titles([{ ...table, title: "" }])).toEqual(["Sum"])
   })
 
-  it("of the developer holds for the same fields, until the person says another", () => {
-    expect(titles(table, list)).toEqual(["By store", "Product"])
-    expect(titles(list, table)).toEqual(["Product", "By store"])
-    expect(titles({ ...table, title: "" })).toEqual(["Sum"])
-    expect(titles({ ...table, cols: [{ field: PRODUCT }] })).toEqual(["Sum"])
-  })
-
-  it("of the developer without a text in this language is not shown by its key", () => {
-    const [variant] = report.variants
-    const other = {
-      ...report,
-      variants: [
-        { ...variant!, parts: [{ ...table, title: { uk: "За складом" } }] },
-      ],
-    }
-    expect(
-      partNames(partsOf(settingsOf([table]), other, false), context())
-    ).toEqual(["Sum"])
+  it("of the developer is said in the language of the person", () => {
+    const both = { ...table, title: { en: "By store", uk: "За складом" } }
+    expect(titles([both])).toEqual(["By store"])
+    expect(titles([both], "uk")).toEqual(["За складом"])
+    expect(titles([{ ...table, title: { en: "By store" } }], "uk")).toEqual([
+      "By store",
+    ])
+    // Тексту цією мовою немає: частину називають її поля й показник.
+    expect(titles([{ ...table, title: { uk: "За складом" } }])).toEqual(["Sum"])
   })
 
   it("a part shows its own measures and only its own filters", () => {
@@ -326,7 +314,7 @@ describe("the title of a part", () => {
     }
     const { result } = part([[PRODUCT]], [], [QUANTITY])
     const [own, other] = sheetParts(
-      partsOf(settings, report, false),
+      partsOf(settings),
       [result, part([[PRODUCT]], [], [SUM]).result],
       context()
     )

@@ -289,6 +289,7 @@ describe("the rows of the screen", () => {
         settings: { ...settings, parts: [{ ...own, ...over }] },
       })
     expect(changed({})).toBe(false)
+    expect(changed({ title: { en: "Named before" } })).toBe(false)
     expect(changed({ filters: [two, one], off: [one] })).toBe(false)
     expect(changed({ filters: [one] })).toBe(true)
     expect(changed({ order: [{ by: F, direction: "asc" }] })).toBe(true)

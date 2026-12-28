@@ -7,7 +7,7 @@ import {
   filterFields,
   periodSelectionSchema,
   reportSettingsSchema,
-  reportVariantSettings,
+  reportStartSettings,
   standardElementId,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
@@ -46,7 +46,7 @@ export function settingsBy(
           `Name one of: ${names(entry.variants)}.`,
           "ui.report-variant-unknown"
         ))
-  const own = reportVariantSettings(variant)
+  const own = reportStartSettings(variant)
   const invalid = (what: string, fix: string): never =>
     refuse(
       `${what} of the report "${entry.name}" is not valid`,
