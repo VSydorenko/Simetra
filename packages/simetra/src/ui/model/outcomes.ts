@@ -1,8 +1,10 @@
 import type { DataErrorCode, DataStateCode } from "simetra/data"
-import type {
-  CommandErrorCode,
-  LocalizedString,
-  WriteFate,
+import {
+  isAboutAnother,
+  type CommandErrorCode,
+  type LocalizedString,
+  type MetadataRef,
+  type WriteFate,
 } from "simetra/model"
 import type { MessageKey } from "./messages"
 import { localizedText, type TextOptions } from "./text"
@@ -152,19 +154,28 @@ function codeOutcome(error: {
 /**
  * The message of an error; a text never shows the raw code. The `fate` of a
  * write that is `unknown` or `applied` decides before the code; without it (a
- * read) or with `not_applied` the code decides.
+ * read) or with `not_applied` the code decides. `own` is the object of the form
+ * that sent the write (its catalog entry fits): a conflict of another object or
+ * register then says so instead of «someone else changed this».
  */
-export function consequenceText(error: {
-  readonly code: CommandErrorCode | DataErrorCode
-  readonly reason?: string
-  /** What kind of data rule a `command.constraint` is about. */
-  readonly kind?: string
-  readonly fate?: WriteFate
-}): ConsequenceText {
+export function consequenceText(
+  error: {
+    readonly code: CommandErrorCode | DataErrorCode
+    readonly reason?: string
+    /** What kind of data rule a `command.constraint` is about. */
+    readonly kind?: string
+    readonly fate?: WriteFate
+    /** The object or register the refusal is about. */
+    readonly object?: MetadataRef
+  },
+  own?: MetadataRef
+): ConsequenceText {
   const { code, reason, fate } = error
   const key =
     fate === undefined || fate === "not_applied"
-      ? codeOutcome(error)
+      ? code === "command.conflict" && isAboutAnother(error.object, own)
+        ? "outcome.relatedConflict"
+        : codeOutcome(error)
       : FATE_OUTCOMES[fate]
   return {
     key,

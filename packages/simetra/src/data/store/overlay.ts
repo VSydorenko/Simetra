@@ -4,10 +4,12 @@ import {
   isMomentOfSentDay,
   operationToWire,
   headerWriteFields,
+  isAboutAnother,
   isRetryable,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
+  type MetadataRef,
   type WriteFate,
   frozenValues,
   scopeFieldOf,
@@ -705,8 +707,10 @@ const RANK: Readonly<Record<JournalState, number>> = {
  * (лише з власником); `stale` — позначка й запит `version`, без повтору;
  * `close` — сесію закрито, мутація нічого не показує. `unavailable` і
  * `internal` перечитують ключ: рядок міг змінитися поруч, хоч ця спроба й
- * не записала. Чи дає `failed` повтор — вирішує таблиця повторюваних кодів
- * T0 (`isRetryable`), не цей перелік.
+ * не записала. `conflict` про інший об'єкт чи регістр (його пише хук тією
+ * самою транзакцією) — `failed`: цього рядка ніхто не міняв, тож питати
+ * людину, чиє значення лишити, нема про що. Чи дає `failed` повтор — вирішує
+ * таблиця повторюваних кодів T0 (`isRetryable`), не цей перелік.
  */
 interface Policy {
   readonly state: RefusedState | "closed"
@@ -714,7 +718,7 @@ interface Policy {
   readonly stale: boolean
 }
 
-function policyOf(error: CommandError): Policy {
+function policyOf(error: CommandError, own: MetadataRef): Policy {
   // `session-changed` і `disposed` закривають сесію за будь-якої долі: мутація
   // виходить `dropped`, стан журналу їй не потрібен.
   if (
@@ -728,7 +732,11 @@ function policyOf(error: CommandError): Policy {
     return { state: "unknown", reread: true, stale: false }
   switch (error.code) {
     case "command.conflict":
-      return { state: "conflict", reread: true, stale: false }
+      return {
+        state: isAboutAnother(error.object, own) ? "failed" : "conflict",
+        reread: true,
+        stale: false,
+      }
     case "command.forbidden":
     case "command.internal":
     case "command.unavailable":
@@ -2261,7 +2269,7 @@ export function createOverlay(deps: {
     error: CommandError,
     local: boolean
   ) {
-    const policy = policyOf(judged(error))
+    const policy = policyOf(judged(error), objectOf(entry.object).ref)
     if (policy.state === "closed") {
       if (!isClosedError(error))
         throw new Error(`unreachable: the closed policy for ${error.code}`)
@@ -2277,11 +2285,11 @@ export function createOverlay(deps: {
     const owned = (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
     // `docs/architecture/client-write.md` «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а спосіб
     // звірки клієнтові не називає — тож за
-    // відмовою `version` спроба з базою має один повтор.
+    // відмовою `version` спроба з базою має один повтор. Стан `conflict` каже,
+    // що відмова — про цей рядок: чужої версії перечитування ключа не змінить.
     if (
       !local &&
-      fateOf(judged(error)) === "not_applied" &&
-      error.code === "command.conflict" &&
+      policy.state === "conflict" &&
       error.reason === "version" &&
       entry.based &&
       !attempt.rebased
