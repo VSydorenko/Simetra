@@ -203,3 +203,40 @@ describe("the price of a line written without the form", () => {
     expect(new Set(prices(rows))).toEqual(new Set(["1.00"]))
   })
 })
+
+describe("what an issue lacks to be posted", () => {
+  const lacks = async (
+    values: Record<string, unknown>,
+    lines: readonly Line[],
+    forPosting = true
+  ) =>
+    (
+      await goodsIssue.fillCheck!({
+        candidate: { values, rows: () => Promise.resolve(lines) },
+        forPosting,
+      } as unknown as Parameters<NonNullable<typeof goodsIssue.fillCheck>>[0])
+    ).map(({ code, path }) => `${code} ${path}`)
+  const lines = [
+    line("a", "p1", { price: "0.00" }),
+    line("b", "p1"),
+    line("c", "p1", { price: 0 }),
+  ]
+
+  it("is named at once: the contract and every line with a zero price", async () => {
+    expect(await lacks({ client: "k" }, lines)).toEqual([
+      "contract-missing contract",
+      "price-missing lines.0.price",
+      "price-missing lines.2.price",
+    ])
+  })
+
+  it.each<[string, Record<string, unknown>, readonly Line[], boolean]>([
+    ["a draft", { client: "k" }, lines, false],
+    ["an issue without a client", { client: null }, [], true],
+    ["an issue with a contract", { client: "k", contract: "d" }, [], true],
+    // Порожню ціну називає платформа
+    ["an empty price", {}, [line("a", "p1", { price: null })], true],
+  ])("%s lacks nothing", async (_case, values, rows, forPosting) => {
+    expect(await lacks(values, rows, forPosting)).toEqual([])
+  })
+})

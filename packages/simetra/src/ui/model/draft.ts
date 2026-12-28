@@ -1,31 +1,6 @@
-import {
-  rowNewerThanBase,
-  type Mutation,
-  type MutationResult,
-  type MutationStatus,
-  type RowMutation,
-  type RowView,
-} from "simetra/data"
+import type { MutationResult } from "simetra/data"
 import type { CommandError } from "simetra/model"
-import { valueShow, type ShowFacts, type ShownRow } from "./basis"
 import type { Line } from "./lines"
-import {
-  refusalPlaces,
-  refusalReasons,
-  type RefusalTarget,
-} from "./refusal-places"
-
-/**
- * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
- * the own mutation waits or is in flight, `failed` / `conflict` / `unknown`
- * from its status in the journal (`useMutation`). Without an own mutation a
- * draft with edits is `idle`, and one without edits (a remounted card) shows
- * the row's mutation. `purged` after the view was purged or the row became
- * `removed` (the draft is dropped), `hidden` while the values are hidden by
- * rights (the draft is kept, nothing is shown).
- */
-export type CardDraftState =
-  "idle" | "saving" | "failed" | "conflict" | "unknown" | "purged" | "hidden"
 
 /**
  * A refusal of a write: of the server or the transport, or before the
@@ -37,6 +12,8 @@ export type CardWriteError = Extract<MutationResult, { ok: false }>["error"]
 export interface DraftField {
   readonly value: unknown
   readonly revision: number
+  /** The revision that last made the value another: the same value entered again is an edit, not a change. */
+  readonly changed: number
   readonly error?: CommandError
 }
 
@@ -50,6 +27,17 @@ export interface DraftLine {
   readonly values: Line
 }
 
+/** Lines by section name. */
+export type LinesBySection = Readonly<Record<string, readonly DraftLine[]>>
+
+/** When the lines of an edited section last became other ones. */
+export interface LineChanges {
+  /** Any change: of a value, of the set of lines or of their order. */
+  readonly any: number
+  /** By line key and attribute; a cell that is not here was not changed. */
+  readonly cells: Readonly<Record<string, Readonly<Record<string, number>>>>
+}
+
 /**
  * One edited tabular section: a single value of the draft with a single
  * revision. An empty array is an edit too: the user removed every line.
@@ -59,6 +47,7 @@ export interface DraftSection {
   readonly lines: readonly DraftLine[]
   /** The revision of the last edit of any of its lines or of their order. */
   readonly revision: number
+  readonly changed: LineChanges
   /** The codec refusals by line key and attribute; a line without one is absent. */
   readonly errors: Readonly<
     Record<string, Readonly<Record<string, CommandError>>>
@@ -128,6 +117,12 @@ export type DraftEvent =
       readonly type: "edit"
       readonly field: string
       readonly value: unknown
+      /**
+       * The value the user sees: what the edit is made over while the draft
+       * does not hold the field yet. `undefined` — not known: the edit is then
+       * a change, whatever it enters.
+       */
+      readonly shown?: unknown
       /** The codec refusal of the input, if any. */
       readonly error?: CommandError
       /** The confirmed row version the user sees: the base of a new draft. */
@@ -303,12 +298,88 @@ function editLines(section: LinesOf, edit: LineEdit): LinesOf {
   }
 }
 
+interface Entered {
+  readonly value: unknown
+  readonly error?: CommandError | undefined
+}
+
+/** Одне значення й один вирок кодека. */
+// Тотожність, а не рівність за типом реквізиту: `fill` відсіює рівне ще до
+// чернетки, а незачеплені клітинки лишає тими самими.
+const sameEntry = (a: Entered, b: Entered): boolean =>
+  Object.is(a.value, b.value) &&
+  (a.error === undefined) === (b.error === undefined)
+
+/**
+ * The changes after the lines `before` became `after`. A line that left takes
+ * its cells along; a new one has none, because no refusal is about it.
+ */
+function changedLines(
+  before: LinesOf,
+  after: LinesOf,
+  { any, cells }: LineChanges,
+  revision: number
+): LineChanges {
+  const were = new Map(before.lines.map((line) => [line.key, line]))
+  let changed =
+    before.lines.length !== after.lines.length ||
+    after.lines.some(({ key }, i) => key !== before.lines[i]!.key)
+  const next = after.lines.flatMap((line) => {
+    const { key, values } = line
+    const was = were.get(key)
+    const kept = entryOf(cells, key)
+    if (was === undefined) return []
+    const errors = entryOf(after.errors, key)
+    const hadErrors = entryOf(before.errors, key)
+    const names =
+      was === line && errors === hadErrors
+        ? []
+        : [
+            ...new Set(
+              [values, was.values, errors ?? {}, hadErrors ?? {}].flatMap(
+                Object.keys
+              )
+            ),
+          ].filter((name) => {
+            const cellOf = (from: Line, refused: typeof errors) => ({
+              // Рядок без ключа реквізиту порожній, а `undefined` у ньому —
+              // значення, якого каталог не знає.
+              value: Object.hasOwn(from, name) ? from[name] : null,
+              error: entryOf(refused ?? {}, name),
+            })
+            return !sameEntry(
+              cellOf(values, errors),
+              cellOf(was.values, hadErrors)
+            )
+          })
+    if (names.length === 0) return kept === undefined ? [] : [[key, kept]]
+    changed = true
+    return [
+      [
+        key,
+        {
+          ...kept,
+          ...Object.fromEntries(names.map((name) => [name, revision])),
+        },
+      ],
+    ]
+  })
+  return {
+    any: changed ? revision : any,
+    cells: Object.fromEntries(next) as LineChanges["cells"],
+  }
+}
+
 /** The draft after `event`; the same object when the event changes nothing. */
 export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
   switch (event.type) {
     case "edit": {
       const revision = draft.revision + 1
       const { field, value, error } = event
+      const before = entryOf(draft.fields, field) ?? {
+        value: event.shown,
+        changed: 0,
+      }
       return {
         ...draft,
         // База — версія, яку користувач бачив на початку чернетки (#227).
@@ -319,6 +390,9 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
           [field]: {
             value,
             revision,
+            changed: sameEntry(before, { value, error })
+              ? before.changed
+              : revision,
             ...(error === undefined ? {} : { error }),
           },
         },
@@ -341,6 +415,12 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
           [event.section]: {
             ...after,
             revision,
+            changed: changedLines(
+              before,
+              after,
+              held?.changed ?? { any: 0, cells: {} },
+              revision
+            ),
             began: held === undefined ? event.lines : held.began,
           },
         },
@@ -354,7 +434,13 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
         revision,
         sections: {
           ...draft.sections,
-          [section]: { lines, errors, revision, began: undefined },
+          [section]: {
+            lines,
+            errors,
+            revision,
+            changed: { any: revision, cells: {} },
+            began: undefined,
+          },
         },
       }
     }
@@ -405,289 +491,4 @@ export function draftValues(draft: Draft): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(draft.fields).map(([name, field]) => [name, field.value])
   )
-}
-
-/** The mutation a draft shows: its own one, or the row's mutation. */
-export type ShownMutation = MutationStatus | RowMutation
-
-/*
- * Чия відмова на екрані (Р-475а-3): власна спроба; без спроби й без правок —
- * мутація рядка, бо інакше його відмова лишилась би без дій і тримала б місце
- * в журналі; правки без спроби чужої відмови не показують. Відмова, з якою
- * користувач уже щось зробив деінде (`settled`), — уже не спроба.
- */
-function shownMutation(
-  own: MutationStatus | undefined,
-  row: RowView | undefined,
-  edits: boolean
-): ShownMutation | undefined {
-  const attempt = own?.state === "settled" && !own.result.ok ? undefined : own
-  if (attempt !== undefined || edits) return attempt
-  return row !== undefined && row.state !== "removed" && "mutation" in row
-    ? row.mutation
-    : undefined
-}
-
-/** What a draft is shown over. */
-export interface DraftFacts extends ShowFacts {
-  /** The row may be edited now. */
-  readonly editable: boolean
-  /** The status of the draft's own mutation, while it holds one. */
-  readonly own: MutationStatus | undefined
-  /**
-   * The edits differ from a row that may or may not come from this draft: a
-   * `conflict` no mutation of the journal stands for. Such a draft has no base
-   * until the user accepts the row.
-   */
-  readonly clash?: boolean
-  /** The object of the row: what a refusal of the server may name. */
-  readonly entry: RefusalTarget
-}
-
-/** The actions the core gives on the mutation a draft shows; no values of the row. */
-export interface DraftActions {
-  readonly retry: (() => Mutation | undefined) | undefined
-  /** `true` — it took effect; `false` — the mutation is not in the shown state any more. */
-  readonly cancel: (() => boolean) | undefined
-  readonly dismiss: (() => boolean) | undefined
-}
-
-const NO_ACTIONS: DraftActions = {
-  retry: undefined,
-  cancel: undefined,
-  dismiss: undefined,
-}
-
-/** What a card may show and do now, by its draft and {@link DraftFacts}. */
-export interface DraftView {
-  readonly state: CardDraftState
-  /**
-   * The draft holds edits that no own write in flight carries: made after it
-   * left, or without one. Known while the row is `hidden` too.
-   */
-  readonly unsent: boolean
-  /**
-   * The confirmed version the draft is based on, with its epoch: those of the
-   * row when the draft started. `expectedVersion` and `versionEpoch` of a
-   * save; the pair moves only with an own success or «Transfer my changes», never with
-   * a newer store version. `undefined` without {@link shown}; the draft keeps
-   * its base for the write.
-   */
-  readonly base: DraftBase | undefined
-  /**
-   * The row the card may show now; `undefined` while there is none, or while
-   * it is `hidden`, `removed` or the view is `purged`. The only answer to
-   * «may a value reach the DOM»: {@link values}, {@link fieldErrors} and
-   * {@link error} are empty without it, and a host renders the header, the
-   * tabular sections and the hints from it alone.
-   */
-  readonly shown: ShownRow | undefined
-  /** What the header fields show: the draft over {@link shown}. */
-  readonly values: Readonly<Record<string, unknown>>
-  /** The fields the draft holds. */
-  readonly edited: ReadonlySet<string>
-  /**
-   * The edited tabular sections, with the codec refusals of their cells; empty
-   * without {@link shown}, and the draft keeps them. A section that is not here
-   * is not edited: show its server lines.
-   */
-  readonly sections: Readonly<Record<string, DraftSection>>
-  /**
-   * Refusals per field: a T0 codec refusal of the input, or `command.invalid`
-   * with a `path` from the server.
-   */
-  readonly fieldErrors: Readonly<Record<string, CommandError>>
-  /** The refusals of the server about a tabular section, by its name. */
-  readonly sectionErrors: Readonly<Record<string, CardWriteError>>
-  /**
-   * The refusal of the last save, when it has one; none once the field or the
-   * section it is about was edited after the refusal came.
-   */
-  readonly error?: CardWriteError
-  /**
-   * «Save» is allowed now.
-   */
-  readonly canSave: boolean
-  /**
-   * The shown row is newer than {@link base} (a higher version, or another
-   * version epoch whatever the number) outside `conflict` and `saving`
-   * (there an own write may have raised the version): a host warns that a
-   * save will give `conflict`. The base does not move.
-   */
-  readonly storeAhead: boolean
-  /**
-   * `conflict`: the re-read of the server row has landed (the shown row is
-   * newer than {@link base}, as for {@link storeAhead}), so the shown server
-   * value is the current one; always for a draft without edits, which has no
-   * base to wait for.
-   */
-  readonly serverRead: boolean
-  /**
-   * `failed` without edits: the core gives a `retry` of the mutation of the
-   * row, which this draft did not send. It sends the old values and needs no
-   * write guard. With edits there is none: «Save» sends the current values,
-   * and the core takes out the refusal they cover.
-   */
-  readonly canRetry: boolean
-  /**
-   * «Cancel» and «Discard all my changes» are allowed now: there are edits or a
-   * refusal, and no write is in flight or of unknown fate.
-   */
-  readonly canCancel: boolean
-  /** The core actions behind «Retry», «Cancel» and «Dismiss». */
-  readonly actions: DraftActions
-}
-
-/*
- * Стан чернетки за станом мутації: успіх — `saving`, доки чернетка не скинула
- * збережених полів (тоді посилання зникає); відмова поза журналом (`refused`,
- * `dropped`) — `failed`.
- */
-export function mutationState(
-  status: ShownMutation | undefined
-): CardDraftState {
-  if (status === undefined) return "idle"
-  switch (status.state) {
-    case "queued":
-    case "pending":
-      return "saving"
-    case "settled":
-      return status.result.ok ? "saving" : "idle"
-    case "refused":
-    case "dropped":
-      return "failed"
-    default:
-      return status.state
-  }
-}
-
-function mutationActions(mutation: ShownMutation | undefined): DraftActions {
-  if (mutation === undefined) return NO_ACTIONS
-  return {
-    retry: "retry" in mutation ? mutation.retry : undefined,
-    cancel: "cancel" in mutation ? mutation.cancel : undefined,
-    dismiss: "dismiss" in mutation ? mutation.dismiss : undefined,
-  }
-}
-
-/** What to say about the values of `draft` after the refusal `failure`. */
-export function problemsOf(
-  draft: Draft,
-  failure: CardWriteError | undefined,
-  entry: RefusalTarget
-): {
-  readonly fieldErrors: Readonly<Record<string, CommandError>>
-  readonly sectionErrors: Readonly<Record<string, CardWriteError>>
-  readonly error: CardWriteError | undefined
-  /** An entered value of a field or of a line the codec refused: nothing can be sent. */
-  readonly codec: boolean
-} {
-  const codecErrors: Record<string, CommandError> = {}
-  for (const [name, { error }] of Object.entries(draft.fields))
-    if (error !== undefined) codecErrors[name] = error
-  const codec =
-    Object.keys(codecErrors).length > 0 ||
-    Object.values(draft.sections).some(
-      ({ errors }) => Object.keys(errors).length > 0
-    )
-  const { refused } = draft
-  const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
-  // Про кілька місць чи причин разом каже картка, а не котресь із них: друга
-  // причина може місця й не мати.
-  const [place, second] = refusalPlaces(failure, entry)
-  if (
-    failure === undefined ||
-    place === undefined ||
-    second !== undefined ||
-    refusalReasons(failure).length > 1
-  )
-    return { ...none, error: failure }
-  if (place.section !== undefined) {
-    const { section } = place
-    const { revision = 0 } = entryOf(draft.sections, section) ?? {}
-    return refused !== undefined && revision > refused
-      ? { ...none, error: undefined }
-      : { ...none, sectionErrors: { [section]: failure }, error: failure }
-  }
-  const { field } = place
-  // Знімає проблему лише правка після приходу відмови: набране, доки запис
-  // летів, на неї не відповідає, і без показу людина не знала б причини.
-  if (refused !== undefined && (draft.fields[field]?.revision ?? 0) > refused)
-    return { ...none, error: undefined }
-  return {
-    ...none,
-    fieldErrors: { [field]: failure as CommandError, ...codecErrors },
-    error: failure,
-  }
-}
-
-/** The view of `draft` over `facts`; every value it gives comes through {@link DraftView.shown}. */
-export function draftView(draft: Draft, facts: DraftFacts): DraftView {
-  const { row, editable, own } = facts
-  const edits = hasEdits(draft)
-  const mutation = shownMutation(own, row, edits)
-  const attempt = facts.clash === true ? "conflict" : mutationState(mutation)
-  const actions = mutationActions(mutation)
-  // Єдина перевірка показу: сховане правами не потрапляє в DOM навіть
-  // значенням чернетки, тож усе, що показує картка, виводиться звідси.
-  const show = valueShow(facts)
-  const purged = show.state === "purged"
-  const shown = show.row
-
-  const failure: CardWriteError | undefined =
-    mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const problems = problemsOf(draft, failure, facts.entry)
-  const state: CardDraftState = show.state === "shown" ? attempt : show.state
-
-  const edited = new Set(purged ? [] : Object.keys(draft.fields))
-  const { base } = draft
-  // Правки несе лише власна спроба в дорозі й лише до посланої ревізії:
-  // чужий запис рядка й спроба, що осіла відмовою, їх не несуть.
-  const carried = mutationState(own) === "saving" ? draft.sent : 0
-  const unsent = !purged && hasEdits(draft, carried)
-  // Охорона кожного нового запису чернетки. `editable` уже несе `removed`,
-  // `hidden`, застарілий рядок і несумісний клієнт; кодек лишається фактом
-  // самої чернетки.
-  const canWrite = editable && !problems.codec
-  const canSave =
-    edits &&
-    (state === "idle" || state === "failed") &&
-    canWrite &&
-    base !== undefined
-  const newer =
-    shown !== undefined && base !== undefined && rowNewerThanBase(shown, base)
-  // `conflict` настає раніше за перечитування (оверлей T4 спершу віддає стан):
-  // доти сховище тримає базовий рядок, і перенесення взяло б стару базу.
-  // Без правок бази немає (відмову дала мутація рядка), тож і чекати нічого.
-  const serverRead =
-    state === "conflict" && shown !== undefined && (base === undefined || newer)
-
-  return {
-    state,
-    unsent,
-    base: shown === undefined ? undefined : base,
-    shown,
-    values:
-      shown === undefined ? {} : { ...shown.values, ...draftValues(draft) },
-    edited,
-    sections: shown === undefined ? {} : draft.sections,
-    fieldErrors: shown === undefined ? {} : problems.fieldErrors,
-    sectionErrors: shown === undefined ? {} : problems.sectionErrors,
-    ...(shown === undefined || problems.error === undefined
-      ? {}
-      : { error: problems.error }),
-    canSave,
-    // У `saving` версію міг підняти власний запис; `conflict` каже це сам.
-    storeAhead: newer && state !== "conflict" && state !== "saving",
-    serverRead,
-    canRetry: state === "failed" && !edits && actions.retry !== undefined,
-    // Наслідок `unknown` невідомий: скидання викинуло б правки, яких на
-    // сервері може не бути. Судить спроба, а не `state`: на `hidden` вона та сама.
-    canCancel:
-      !purged &&
-      attempt !== "saving" &&
-      attempt !== "unknown" &&
-      (edits || attempt !== "idle"),
-    actions,
-  }
 }

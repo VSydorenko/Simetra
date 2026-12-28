@@ -119,12 +119,8 @@ export {
   type RecordTarget,
   type RecordView,
 } from "./record-form"
-export type {
-  CardDraftState,
-  CardWriteError,
-  DraftBase,
-  DraftLine,
-} from "./draft"
+export type { CardWriteError, DraftBase, DraftLine } from "./draft"
+export type { CardDraftState, OpenReason, ReasonPlace } from "./draft-view"
 export { lineTotals, type LineTotal, type NoTotalReason } from "./line-totals"
 // Сама `compareLines` лишається внутрішньою: відмінності вже несе стан форми.
 export {

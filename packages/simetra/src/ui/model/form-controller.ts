@@ -18,22 +18,26 @@ import { valueShow } from "./basis"
 import {
   draftBase,
   draftValues,
-  draftView,
   entryOf,
   freshDraft,
   hasEdits,
-  mutationState,
   reduceDraft,
   type CardWriteError,
   type Draft,
   type DraftBase,
   type DraftEvent,
-  type DraftFacts,
   type DraftLine,
   type DraftSection,
-  type DraftView,
   type LineEdit,
+  type LinesBySection,
 } from "./draft"
+import {
+  ownAttempt,
+  draftView,
+  mutationState,
+  type DraftFacts,
+  type DraftView,
+} from "./draft-view"
 import { atRisk, type ExitRisk } from "./exit"
 import {
   fillRunner,
@@ -238,7 +242,8 @@ export interface FormSection {
   /**
    * The refusal of the server about this section. Show it above the section,
    * not at a cell: the number of a line in its `path` is the order the server
-   * saw, which a hook may have changed.
+   * saw, which a hook may have changed. A reason with a line of this section is
+   * not here: take it from `reasons` of {@link FormState}.
    */
   readonly error: CardWriteError | undefined
   /**
@@ -295,6 +300,9 @@ export interface FormState extends Pick<
   | "edited"
   | "fieldErrors"
   | "error"
+  | "reasons"
+  | "reasonsTotal"
+  | "reasonsCut"
   | "canSave"
   | "storeAhead"
   | "serverRead"
@@ -495,9 +503,6 @@ export interface FormSeed {
   readonly unread: UnreadLines | undefined
 }
 
-/** Lines by section name. */
-export type LinesBySection = Readonly<Record<string, readonly DraftLine[]>>
-
 /** An attempt succeeded, and the lines after it are not read yet. */
 interface UnreadLines {
   /** What the attempt sent: only shown, no edit any more. */
@@ -515,6 +520,8 @@ interface OwnAttempt {
   readonly action: FormAction
   /** It carried what the user entered. */
   readonly carries: boolean
+  /** The lines the server counted by, see `DraftFacts.ownLines`. */
+  readonly lines: LinesBySection
 }
 
 /**
@@ -607,6 +614,7 @@ export function existingForm(
     purged: snapshot.status === "purged",
     editable: snapshot.editable,
     own: status,
+    ownLines: own?.lines,
     clash,
     entry,
   })
@@ -1077,6 +1085,9 @@ export function existingForm(
       edited: view.edited,
       fieldErrors: view.fieldErrors,
       ...(view.error === undefined ? {} : { error: view.error }),
+      reasons: view.reasons,
+      reasonsTotal: view.reasonsTotal,
+      reasonsCut: view.reasonsCut,
       canSave: view.canSave,
       storeAhead: view.storeAhead,
       serverRead: view.serverRead,
@@ -1114,8 +1125,8 @@ export function existingForm(
               return true
             })
           : undefined,
-      action: status === undefined ? undefined : own?.action,
-      carried: status !== undefined && own?.carries === true,
+      action: ownAttempt(status) && own?.action,
+      carried: ownAttempt(status) !== undefined && own?.carries === true,
       posted,
       postBlocked: posts && !posted && marked ? "deletion-marked" : undefined,
       post:
@@ -1181,7 +1192,7 @@ export function existingForm(
   ): FormAnswer {
     const now = reader.getSnapshot()
     const held = Object.hasOwn(draft.fields, field)
-    const { state: show } = valueShow(factsOf(now, undefined))
+    const { state: show, row } = valueShow(factsOf(now, undefined))
     // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
     // може відповісти `ok`, хоча приймати правку нікуди.
     if (show !== "shown") return unseen(now.fieldWritable(field))
@@ -1198,6 +1209,7 @@ export function existingForm(
       type: "edit",
       field,
       value,
+      shown: entryOf(row?.values ?? {}, field),
       ...(error === undefined ? {} : { error }),
       // Базу розбіжності дає лише згода людини, а не чергова правка.
       base: clash ? undefined : seen,
@@ -1269,12 +1281,38 @@ export function existingForm(
       apply({ type: "rebase", base: seen })
   }
 
+  /*
+   * Номер рядка у відмові рахує сервер: за посланими рядками, а неназвану ТЧ —
+   * за збереженими. Їх форма знає, лише коли показує саме ту версію, над якою
+   * йде запис; інакше ТЧ тут немає, і причина рядка стає причиною всієї ТЧ.
+   */
+  function countedLines(base: DraftBase): LinesBySection {
+    const snapshot = reader.getSnapshot()
+    const seen = draftBase(snapshot.version, snapshot.versionEpoch)
+    const stored = seen !== undefined && sameBase(seen, base)
+    return {
+      ...Object.fromEntries(
+        sections
+          .filter(({ name }) => stored && linesComplete(name, snapshot))
+          .map((section) => [
+            section.name,
+            linesInOrder(
+              section,
+              entryOf(snapshot.tabularSections, section.name)?.lines
+            ),
+          ])
+      ),
+      ...draftLines(draft),
+    }
+  }
+
   /** The attempt of every action: what it carries, its refusal and success are one. */
   function send(action: FormAction, seen?: DraftBase): boolean {
     const content = contentOf(draft, sections)
     const lines = draftLines(draft)
     const base = content === undefined ? seen : draft.base
     if (base === undefined) return false
+    const counted = countedLines(base)
     leftOut = []
     const refused = statusNow()
     hold(undefined)
@@ -1286,7 +1324,12 @@ export function existingForm(
     apply({ type: "sent" })
     const { generation, sent } = draft
     const mutation = run(action, content, { expectedVersion, ...epoch })
-    const attempt = { mutation, action, carries: content !== undefined }
+    const attempt = {
+      mutation,
+      action,
+      carries: content !== undefined,
+      lines: counted,
+    }
     hold(attempt)
     void mutation.settled.then((result) => {
       // Відмову з її діями показує журнал; успіх — бухгалтерія чернетки.

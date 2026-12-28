@@ -2,7 +2,6 @@ import {
   defineObjectModule,
   type BeforeWriteContext,
   type Candidate,
-  type PostingContext,
 } from "simetra/model"
 import type { Documents } from "../../../generated/entities"
 import { refuseShortage } from "../../../src/server/stock-shortage.ts"
@@ -36,42 +35,6 @@ async function withPrices(
     const price = prices.get(line.product) ?? null
     return { ...line, price, amount: lineAmount(line.quantity, price) }
   })
-}
-
-/**
- * Чого бракує накладній, щоб її провести. Чернетку це не спиняє: зберегти
- * неповний документ людина може. Метадані дозволяють нульову ціну, а договір
- * потрібен лише з контрагентом, тож обидва правила — код застосунку, і слова
- * відмови — теж його.
- */
-async function refuseIncomplete(
-  ctx: PostingContext,
-  row: { client?: unknown; contract?: unknown }
-): Promise<void> {
-  if (row.client != null && row.contract == null)
-    ctx.reject("contract-missing", {
-      path: "contract",
-      message: {
-        uk: "Вкажіть договір: без нього накладну цьому контрагентові не провести",
-        en: "Choose a contract: an issue to this client is not posted without one",
-      },
-    })
-  const { rows } = await ctx.read({
-    object: ctx.object,
-    id: ctx.id,
-    tabularSections: ["lines"],
-  })
-  const sections = rows[0]?.tabularSections as
-    { lines: { price: unknown }[] } | undefined
-  const free = sections?.lines.findIndex(({ price }) => Number(price) === 0)
-  if (free !== undefined && free !== -1)
-    ctx.reject("price-missing", {
-      path: `lines.${free}.price`,
-      message: {
-        uk: "Вкажіть ціну: без неї товар не продати",
-        en: "Enter a price: goods are not sold without one",
-      },
-    })
 }
 
 export default defineObjectModule<Documents.GoodsIssue>({
@@ -126,8 +89,40 @@ export default defineObjectModule<Documents.GoodsIssue>({
       tabularSections: { ...draft.tabularSections, lines },
     }
   },
-  async posting({ ctx, row }) {
-    await refuseIncomplete(ctx, row)
+  // Чого бракує накладній, щоб її провести: усе одним переліком. Чернетку це не
+  // спиняє. Метадані дозволяють нульову ціну, а договір потрібен лише з
+  // контрагентом, тож обидва правила — код застосунку, і слова теж його.
+  // Порожню ціну називає сама платформа
+  async fillCheck({ candidate, forPosting }) {
+    if (!forPosting) return []
+    const { client, contract } = candidate.values
+    const noContract = {
+      code: "contract-missing",
+      path: "contract",
+      message: {
+        uk: "Вкажіть договір: без нього накладну цьому контрагентові не провести",
+        en: "Choose a contract: an issue to this client is not posted without one",
+      },
+    }
+    const lines = await candidate.rows("lines")
+    return [
+      ...(client != null && contract == null ? [noContract] : []),
+      ...lines.flatMap(({ price }, i) =>
+        price != null && Number(price) === 0
+          ? {
+              code: "price-missing",
+              path: `lines.${i}.price`,
+              message: {
+                uk: "Вкажіть ціну: без неї товар не продати",
+                en: "Enter a price: goods are not sold without one",
+              },
+            }
+          : []
+      ),
+    ]
+  },
+  // Залишок видно лише після рухів
+  async posting({ ctx }) {
     await refuseShortage(ctx)
   },
 })

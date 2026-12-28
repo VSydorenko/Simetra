@@ -89,6 +89,8 @@ export interface FormPlace {
   readonly tab: string
   /** The form shows the field without an editor. */
   readonly readOnly?: boolean
+  /** Of a section: how the form shows its table. */
+  readonly table?: Extract<FormNode, { type: "table" }>
 }
 
 /** Every field and section the card shows, in the order a person reads them. */
@@ -102,7 +104,7 @@ export function placesOf({ main, tabs }: FormLayout): readonly FormPlace[] {
             readOnly: node.readOnly?.includes(name) === true,
           }))
         case "table":
-          return [{ type: "section", name: node.section, tab }]
+          return [{ type: "section", name: node.section, tab, table: node }]
         case "group":
           return inside(tab, node.nodes)
         // Полів у них немає: відмові там не стати.
@@ -226,10 +228,12 @@ export function FormBody(
     open: string
     /** Why a tab needs the person, by its id. */
     marks: ReadonlyMap<string, string>
+    /** How many reasons of a refusal wait on a tab, by its id. */
+    notes: ReadonlyMap<string, string>
     onOpen(this: void, tab: string): void
   }
 ): ReactElement {
-  const { object, entry, layout, movements, marks, onOpen } = props
+  const { object, entry, layout, movements, marks, notes, onOpen } = props
   const { byId, registerById } = useCatalogIndex()
   const { message, title } = useTexts()
   const text: Drawing["text"] = (id, own) =>
@@ -325,7 +329,9 @@ export function FormBody(
     onChange: onOpen,
     // Відкрита вкладка причину показує сама.
     items: items.map((item) =>
-      item.id === open ? item : { ...item, mark: marks.get(item.id) }
+      item.id === open
+        ? item
+        : { ...item, mark: marks.get(item.id), note: notes.get(item.id) }
     ),
   })
 }

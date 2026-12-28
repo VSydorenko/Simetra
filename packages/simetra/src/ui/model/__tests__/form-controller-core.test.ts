@@ -125,6 +125,34 @@ const versionOf = (row: RowView | undefined) =>
   row !== undefined && "version" in row ? row.version : undefined
 
 describe("контролер форми над ядром", () => {
+  it("причина відмови — той самий об'єкт, коли правлять сусіднє місце", async () => {
+    const o = await opened(1, OBJECTS, [
+      { ref: key(11), lineNumber: 1, qty: 1 },
+    ])
+    type(o.form, "title", "mine")
+    o.wire.replies.push(
+      failedWrite({
+        code: "command.rejected",
+        fate: "not_applied",
+        problems: [
+          { code: "fill.required", path: "lines.0.qty" },
+          { code: "client-closed" },
+        ],
+      })
+    )
+    expect(o.form.save()).toBe(true)
+    await settle()
+    const [cell, whole] = o.form.getState().reasons
+    expect(cell!.place).toEqual({
+      ...{ section: "lines", rowId: key(11), field: "qty" },
+    })
+    type(o.form, "title", "later")
+    const { reasons } = o.form.getState()
+    expect(reasons).toHaveLength(2)
+    expect(reasons[0]).toBe(cell)
+    expect(reasons[1]).toBe(whole)
+  })
+
   it("зберігає правки одним записом, і форма показує рядок сервера", async () => {
     const o = await opened()
     type(o.form, "title", "mine")
