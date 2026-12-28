@@ -567,6 +567,11 @@ function registersOf(
       virtualTables,
       // Запис має лише регістр із каналом: `access` дав той самий предикат.
       signal: true,
+      // Умовної форми види регістрів не мають (`conditionalPublicRead`).
+      ...present(
+        "publicRead",
+        publicReadOf(model, object.id, table).publicRead
+      ),
       // Права — лише там, де запис веде команда: регістр накопичення й рухи
       // пише проведення, тож питати дію клієнтові там нема про що.
       ...(KIND_REGISTRY[object.kind].commandKernel?.(object.data) ===

@@ -562,8 +562,8 @@ describe("references of the interface kinds to objects", () => {
     ])
   })
 
-  // Об'єкт пункту — вид з поданням: іншого клієнтський каталог не тримає.
-  it("takes as an item object only a catalog or a document", async () => {
+  // Об'єкт пункту — вид з поданням, звіт чи регістр: іншого клієнт не покаже.
+  it("takes as an item object only a kind a person can open", async () => {
     const register = {
       id: uuid(770),
       kind: "InformationRegister",
@@ -595,7 +595,7 @@ describe("references of the interface kinds to objects", () => {
         ]),
       })
     ).toEqual(
-      [2, 3, 4].map((i) => `interface.target-kind ${MENU} /items/${i}/object`)
+      [2, 4].map((i) => `interface.target-kind ${MENU} /items/${i}/object`)
     )
   })
 

@@ -5,13 +5,17 @@ import { metadataRefSchema } from "./metadata-ref"
 import { objectHeaderShape } from "./object-header"
 
 /**
- * Елемент підсистеми — за дискримінатором `type`: об'єкт, команда інтерфейсу
+ * Елемент підсистеми — за дискримінатором `type`: об'єкт (зокрема
+ * звіт чи регістр), команда інтерфейсу
  * об'єкта (за її id: UUID чи синтетичний), сторінка за іменем коду або вкладена підсистема.
  */
 export const subsystemItemSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("object"),
-    object: metadataRefSchema.meta({ description: "Object shown." }),
+    object: metadataRefSchema.meta({
+      description:
+        "Object shown: a catalog, a document, a report or a register. An information register that documents write is not in the client catalog, so it is refused.",
+    }),
   }),
   z.strictObject({
     type: z.literal("command"),
