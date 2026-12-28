@@ -9,6 +9,7 @@ import type {
   ReconcileRefusal,
   ReconcileReport,
 } from "simetra/server"
+import { buildRuntimeCatalog } from "simetra/compiler"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   runFilesBind,
@@ -16,6 +17,7 @@ import {
   type FilesPorts,
   type FilesRuntime,
 } from "../commands/files"
+import { modelWithFilling } from "./helpers/filling-project"
 
 // Поведінка команд — та сама, що в колишніх скриптах шаблону
 // `files:bind` / `files:reconcile` (Р-ПГ5Б-15): порти рантайму й сховища
@@ -79,6 +81,27 @@ function harness(runtime: Partial<FilesRuntime>) {
   }
   return { ports, opened, stores, closed: () => closed }
 }
+
+// Типовий порт: рантайм над каталогом застосунку, об'єкт якого оголошує подію.
+// Коду застосунку команда не вантажить, тож модулі не звіряє й доходить до
+// бази; її за цією адресою немає.
+describe("the file commands over a project with a declared event", () => {
+  it("open the runtime without object modules", async () => {
+    const path = join(dir, "filling-catalog.json")
+    const catalog = buildRuntimeCatalog(await modelWithFilling())
+    expect(catalog.objects.some((o) => o.filling !== undefined)).toBe(true)
+    await writeFile(path, JSON.stringify(catalog))
+    const result = await runFilesReconcile(
+      { catalogPath: path },
+      {
+        ...S3,
+        SIMETRA_DATABASE_URL: "postgresql://nobody:pw@127.0.0.1:1/app",
+      }
+    )
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("command.unavailable")
+  })
+})
 
 describe("simetra files-reconcile", () => {
   it("prints the report and exits 0 when nothing was refused", async () => {

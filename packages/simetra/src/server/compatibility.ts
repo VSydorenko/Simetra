@@ -13,9 +13,11 @@ import {
   type WireReadPart,
   type WireServerReadQuery,
 } from "simetra/model"
+import { operationOfFill } from "./fill-wire"
 
 type Request = DataRequest["request"]
 type RunRequest = Extract<Request, { type: "run" }>
+type FillRequest = Extract<Request, { type: "fill" }>
 
 /**
  * Звірка сумісності (`docs/architecture/client-data.md` «Звірка сумісності й
@@ -72,7 +74,9 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
  * unknown object UUID; for `run` — a missing or different `kernelHash` of any
  * operation's object, a column outside the insert or update list of the action
  * (`expectedValues` of an update included), an unknown section id; for `write` —
- * the same of the register, with a column its records do not have; for a query
+ * the same of the register, with a column its records do not have; for `fill` —
+ * the same as for the operation its content belongs to, an unknown place in
+ * `changed` and an unknown source; for a query
  * part of `read` — a filter, sort, group, sum or `include` column outside the
  * regular and lazy read lists (pair type columns excluded: a read never names them),
  * an unknown section id; for a register read part — an unknown register
@@ -84,10 +88,11 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
  */
 export function checkCompatibility(
   index: CatalogIndex,
-  request: RunRequest | WireReadPart
+  request: RunRequest | FillRequest | WireReadPart
 ): WireCommandError | undefined {
   if (request.type === "version" || request.type === "rights") return undefined
   if (request.type === "query") return checkRead(index, request.query)
+  if (request.type === "fill") return checkFill(index, request)
   return checkRun(index, request)
 }
 
@@ -100,22 +105,67 @@ function checkRun(
   const operations =
     request.batch ??
     (request.operation === undefined ? [] : [request.operation])
-  const { kernels } = request
   for (const op of operations) {
-    const hash =
-      kernels !== undefined && Object.hasOwn(kernels, op.object)
-        ? kernels[op.object]
-        : undefined
-    if (op.action === "write") {
-      if (!recordSetFits(index, op, hash)) return stale(op.object)
-      continue
-    }
-    const contract = contractOf(index, op.object)
-    if (contract === undefined) return stale(op.object)
-    if (hash !== contract.entry.kernelHash) return stale(op.object)
-    if (!operationFits(index, contract, op)) return stale(op.object)
+    const refused = checkOperation(index, op, request.kernels)
+    if (refused !== undefined) return refused
   }
   return undefined
+}
+
+function checkOperation(
+  index: CatalogIndex,
+  op: WireOperation,
+  kernels: RunRequest["kernels"]
+): WireCommandError | undefined {
+  const hash =
+    kernels !== undefined && Object.hasOwn(kernels, op.object)
+      ? kernels[op.object]
+      : undefined
+  if (op.action === "write")
+    return recordSetFits(index, op, hash) ? undefined : stale(op.object)
+  const contract = contractOf(index, op.object)
+  return contract !== undefined &&
+    hash === contract.entry.kernelHash &&
+    operationFits(index, contract, op)
+    ? undefined
+    : stale(op.object)
+}
+
+/**
+ * Вміст `fill` звіряється як операція, якою форма його запише. Місце в `changed`
+ * — лише відомий реквізит: запису воно не каже нічого. Хешу ядра джерела немає:
+ * його рядок лише читають.
+ */
+function checkFill(
+  index: CatalogIndex,
+  request: FillRequest
+): WireCommandError | undefined {
+  const refused = checkOperation(
+    index,
+    operationOfFill(request),
+    request.kernels
+  )
+  if (refused !== undefined) return refused
+  const { object, cause, source } = request
+  const entry = index.byId.get(object)!
+  const known =
+    cause.type === "new" ||
+    cause.changed.every((change) => {
+      const attributes =
+        "section" in change
+          ? entry.tabularSections.find((s) => s.id === change.section)
+              ?.attributes
+          : entry.attributes
+      const attribute = attributes?.find((a) => a.column === change.attribute)
+      return (
+        attribute !== undefined &&
+        within(change.previous ?? {}, new Set(columnsOf(attribute)))
+      )
+    })
+  if (!known) return stale(object)
+  return source !== undefined && !index.byId.has(source.object)
+    ? stale(source.object)
+    : undefined
 }
 
 /**

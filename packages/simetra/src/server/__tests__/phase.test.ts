@@ -5,6 +5,7 @@ import {
   wireReadPartSchema,
   CommandFailure,
   dataRequestSchema,
+  FILL_CHANGED_MAX,
   TABULAR_LINES_MAX,
   readQuerySchema,
   runtimeCatalogSchema,
@@ -144,6 +145,18 @@ describe("issueReason over the data envelope", () => {
     request: { type: "run", ...body },
   })
 
+  const fill = (body: object) => ({
+    subject: "s",
+    request: {
+      type: "fill",
+      object: OBJECT,
+      target: { new: true },
+      cause: { type: "new" },
+      values: {},
+      ...body,
+    },
+  })
+
   it.each<[string, unknown, string | undefined, (string | number)[]]>([
     [
       "a read without parts",
@@ -193,6 +206,34 @@ describe("issueReason over the data envelope", () => {
       undefined,
       ["request", "operation"],
     ],
+    [
+      // Ключ не рядком обриває й свою гілку: без розрізнювача відмова назвала б
+      // `new`, якого відправник не мав на увазі.
+      "a fill of an existing row with a bad key",
+      fill({ target: { id: 5 } }),
+      undefined,
+      ["request", "target", "id"],
+    ],
+    [
+      "a fill of a new record with a bad scope",
+      fill({ target: { new: true, scope: "no" } }),
+      undefined,
+      ["request", "target", "scope"],
+    ],
+    [
+      "a fill over FILL_CHANGED_MAX with a bad target beside it",
+      fill({
+        target: { id: "no" },
+        cause: {
+          type: "change",
+          changed: Array.from({ length: FILL_CHANGED_MAX + 1 }, () => ({
+            attribute: "a",
+          })),
+        },
+      }),
+      "payload-too-large",
+      ["request", "cause", "changed"],
+    ],
   ])("%s", (_, input, reason, path) => {
     const result = dataRequestSchema.safeParse(input)
     expect(result.success).toBe(false)
@@ -201,6 +242,19 @@ describe("issueReason over the data envelope", () => {
     const issue = decidingIssue(result.error)
     expect(issue?.path).toEqual(path)
     expect(issue?.code).not.toBe("invalid_union")
+  })
+
+  // Об'єднання з оголошеним розрізнювачем гілок не пробує: листок — воно саме.
+  it("a fill with an unknown cause names the type of the cause", () => {
+    const result = dataRequestSchema.safeParse(
+      fill({ cause: { type: "copy" } })
+    )
+    expect(result.success).toBe(false)
+    expect(decidingIssue(result.error!)?.path).toEqual([
+      "request",
+      "cause",
+      "type",
+    ])
   })
 
   it("picks the first limit reason in branch order, over an earlier plain one", () => {

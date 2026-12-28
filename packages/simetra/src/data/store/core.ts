@@ -99,7 +99,7 @@ import type {
   SiteCode,
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
-import type { ResultSpec } from "./result-view"
+import type { PreloadedResult, ResultSpec } from "./result-view"
 import {
   createRightsLosses,
   type RightsLoss,
@@ -240,12 +240,27 @@ export interface CoreSession {
    * synchronously, before the promise.
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
+  preload(
+    spec: ResultSpec,
+    options?: { ttlMs?: number }
+  ): Promise<PreloadedResult>
   /**
    * The list strategy of an object (`docs/architecture/data-read.md`
    * «Адаптер джерела»): what the runtime settings say, `window` by
    * default. A host picks `full` or `window` forms by it.
    */
   residencyOf(object: ObjectName): "full" | "window"
+  /**
+   * Whether the store learned after `start` that the row of `key` — or, without
+   * a key, the scope — may not be shown any more: it was removed, hidden or
+   * purged. For an answer the store does not keep (`fill`); a denied right alone
+   * is not a change since `start`, see {@link rightsLosses}.
+   */
+  movedSince(
+    object: ObjectName,
+    at: { readonly key: Key } | { readonly scope: Key | null },
+    start: number
+  ): boolean
   /** The session token: invalid after `close`. */
   token(): GenerationToken
   /** The current session epoch: a read started now carries it. */
@@ -3236,10 +3251,35 @@ export function createCore(options: {
       },
     },
     reread,
-    preload: (spec, preloadOptions) => registry.preload(spec, preloadOptions),
+    preload: registry.preload,
     residencyOf: (object) =>
       options.residency?.get(objectOf(object).entry.id) ?? "window",
     token: () => session.token(),
+    movedSince(object, at, start) {
+      const { verdict } = session
+      const isRow = "key" in at
+      const entry = isRow ? objects.get(object)?.rows.get(at.key) : undefined
+      // Вилучений рядок і рядок, що переїхав у заборонену чи поховану пару,
+      // сховище позначає лише в самому записі: в епохах ключа їх не видно. Чи
+      // новіша позначка за запит, каже вердикт.
+      if (entry !== undefined) {
+        const lifted = verdict.lifts(entry, start)
+        if (entry.removed !== undefined && !lifted.removed) return true
+        if (entry.stale.hidden !== undefined && !lifted.hidden) return true
+      }
+      return verdict
+        .marks(
+          object,
+          // Ключа нового запису ще ніхто не знає: судить лише його пара.
+          isRow ? at.key : "",
+          entry,
+          // Пари рядка, якого сховище не тримає, не знає ніхто: краще спитати
+          // зайвий раз, ніж показати вміст похованого скоупу.
+          isRow ? (entry === undefined ? "unknown" : undefined) : at.scope,
+          start
+        )
+        .some(({ kind }) => kind !== "denied")
+    },
     readEpoch: () => session.epochs.now(),
     commit(fn, token) {
       return session.commit(
@@ -3380,7 +3420,17 @@ export function createCore(options: {
       session.commit(
         (scope) => {
           try {
-            applySnapshot(ssr, scope, parsed)
+            // Свій знімок прав іншої версії: залишок, порахований за правами
+            // рендера, показувати не можна, а втрати, що його прибрала б, уже
+            // не буде.
+            applySnapshot(
+              ssr,
+              scope,
+              rights === undefined ||
+                rights.rightsVersion === sent?.rightsVersion
+                ? parsed
+                : { ...parsed, results: [] }
+            )
           } finally {
             // Слот, якого не взяв жоден вигляд, не лишається без власника.
             ops.sweep(scope)
@@ -3407,6 +3457,19 @@ export function createCore(options: {
       const fromSnapshot = new Set(
         [...registry.subsets()].filter((s) => s.hydrated)
       )
+      // Результат зі знімка не читало ще жодне завантаження: рядка в сховищі
+      // він не має, тож довіру міряє його вимога. Читає її звірка, як і решту
+      // виглядів знімка: екран на межі Suspense підписується вже після неї.
+      const results = resultViews(registry).filter(
+        ({ settled, targetState }) => settled && targetState.gen === 0
+      )
+      session.commit(
+        () => {
+          for (const s of results) requireConfirmation(s, session.epochs.next())
+        },
+        session.token(),
+        "hydration"
+      )
       registry.endHydration()
       // Читання прав, заплановане гідратацією, — з новим бюджетом (`docs/architecture/client-data.md` «Кеш прав клієнта»):
       // вимога, що стоїть, поновлюється до звірки,
@@ -3426,6 +3489,7 @@ export function createCore(options: {
       )
         reconcile(HYDRATION_TRUST)
       else reconcile(HYDRATION_TRUST, {}, fromSnapshot)
+      for (const s of results) registry.load(s, HYDRATION_TRUST)
       // Кінець гідратації знімає «читання заплановане гідратацією»: далі
       // відповідь судить власний політ звірки (його старт уже сповістив) чи
       // вимога знімка; без них — суд бази.

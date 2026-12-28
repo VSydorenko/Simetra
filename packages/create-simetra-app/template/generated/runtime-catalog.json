@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "4bae24c432bc89df84e8fe2eb6a49e1cf9f3d710c3506c883009d5499146c3aa",
+  "snapshotHash": "ddab0cd56fbebf2eeb68be1ea89a6766520379f7eca0fd726751f77d7a3901bf",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -591,6 +591,7 @@
           "type": "Numeric",
           "required": true,
           "notNull": true,
+          "nonNegative": true,
           "precision": 15,
           "scale": 2,
           "insert": true,
@@ -653,6 +654,7 @@
             "type": "Numeric",
             "required": true,
             "notNull": true,
+            "nonNegative": true,
             "precision": 15,
             "scale": 2,
             "insert": true,
@@ -724,6 +726,7 @@
               "type": "Numeric",
               "required": true,
               "notNull": true,
+              "nonNegative": true,
               "precision": 15,
               "scale": 2,
               "insert": true,
@@ -2046,6 +2049,10 @@
           }
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "client_admit"
+      },
       "constraints": [
         {
           "name": "client_pkey",
@@ -2369,6 +2376,10 @@
           "context": "markDeletion"
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "client_file_admit"
+      },
       "constraints": [
         {
           "name": "client_file_pkey",
@@ -2628,6 +2639,10 @@
           "context": "markDeletion"
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "contract_admit"
+      },
       "constraints": [
         {
           "name": "contract_pkey",
@@ -2878,6 +2893,10 @@
           },
           "context": "markDeletion"
         }
+      },
+      "admit": {
+        "schema": "app",
+        "name": "country_admit"
       },
       "constraints": [
         {
@@ -3173,6 +3192,10 @@
           },
           "context": "administerRights"
         }
+      },
+      "admit": {
+        "schema": "app",
+        "name": "global_role_assignments_admit"
       },
       "constraints": [
         {
@@ -3588,6 +3611,10 @@
           "context": "administerRights"
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "global_roles_admit"
+      },
       "constraints": [
         {
           "name": "global_roles_pkey",
@@ -3931,6 +3958,10 @@
           "context": "delete"
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "personal_variants_admit"
+      },
       "constraints": [
         {
           "name": "personal_variants_pkey",
@@ -4239,6 +4270,10 @@
           }
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "product_admit"
+      },
       "constraints": [
         {
           "name": "product_pkey",
@@ -4502,6 +4537,10 @@
           },
           "context": "update"
         }
+      },
+      "admit": {
+        "schema": "app",
+        "name": "users_admit"
       },
       "constraints": [
         {
@@ -5087,6 +5126,10 @@
           }
         }
       },
+      "admit": {
+        "schema": "app",
+        "name": "goods_issue_admit"
+      },
       "constraints": [
         {
           "name": "goods_issue_pkey",
@@ -5599,6 +5642,10 @@
             "context": "markDeletion"
           }
         }
+      },
+      "admit": {
+        "schema": "app",
+        "name": "goods_receipt_admit"
       },
       "constraints": [
         {

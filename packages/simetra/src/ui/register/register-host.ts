@@ -1,6 +1,5 @@
 import {
   createElement,
-  useEffect,
   useId,
   useMemo,
   useRef,
@@ -17,7 +16,7 @@ import {
   type Filter,
 } from "simetra/model"
 import { PageTitle, useCatalogIndex, useTimeZone } from "../catalog"
-import { refInclude, type FieldColumn } from "../fields"
+import type { FieldColumn } from "../fields"
 import { ListBar, ListBars, useListAddress } from "../list/list-bar"
 import type { ListSearch } from "../list/list-address"
 import { ChoiceNotice } from "../list/columns-button"
@@ -251,7 +250,7 @@ function RegisterScreen(
     onChange: () => {},
   })
   const at = onSearch === undefined ? ownAt : props.search?.at
-  const { query, inForce, address, order, date } = useMemo(
+  const { input, inForce, address, order, date } = useMemo(
     () => read({ ...listed, at }),
     [entry, catalog, known, listed, at, timezone, today, selectedScope, pinned]
   )
@@ -270,16 +269,11 @@ function RegisterScreen(
     )
   }
 
-  const include = useMemo(() => refInclude(known, catalog), [known, catalog])
-  const view = useResult({ query, include })
-  // Проведення документа вигляду регістра не зачіпає, а сигналів застосунок
-  // може не мати: утриманий вигляд віддав би рядки попереднього відвідання.
-  const contentKey = JSON.stringify([object, query], (_, value: unknown) =>
-    typeof value === "bigint" ? String(value) : value
+  const view = useResult(input)
+  const contentKey = JSON.stringify(
+    [object, input.query],
+    (_, value: unknown) => (typeof value === "bigint" ? String(value) : value)
   )
-  useEffect(() => {
-    if (view.status !== "loading") view.refresh()
-  }, [contentKey])
 
   const scope = registerScope(entry, catalog, selectedScope)
   const root = useRef<HTMLDivElement | null>(null)

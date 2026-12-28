@@ -481,6 +481,9 @@ export function pinRandomness(seed: boolean | number): () => void {
 export const same = (a: unknown, b: unknown) =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
+/** The writer of a test that never fills. */
+export const noFill = () => Promise.reject(new Error("no fill in this test"))
+
 /** A write straight into the stores of the core, past the owner of a scope. */
 export const writeInto =
   (core: CoreSession) =>

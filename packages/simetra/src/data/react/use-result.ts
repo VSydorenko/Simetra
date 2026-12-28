@@ -31,6 +31,17 @@ export interface UseResultResult extends Omit<ResultSnapshot, "isStale"> {
   refresh(): void
 }
 
+/** The spec a result is read by, for the hook and for a route loader alike. */
+export function resultSpecOf({ query, include }: UseResultInput): ResultSpec {
+  const { register, source, where, orderBy } = query
+  return {
+    ...{ kind: "result", object: `${register.kind}.${register.name}`, source },
+    ...(where === undefined ? {} : { where }),
+    ...(orderBy === undefined ? {} : { orderBy }),
+    ...(include === undefined ? {} : { include }),
+  }
+}
+
 const noop = () => {}
 
 // Без ядра читати нічим: `loading` до першого, `purged` з причиною після. Свій
@@ -57,6 +68,10 @@ function withoutCore(reason: CloseReason | undefined): ResultHandle {
  * number of rows belongs to the held view, not to the hook: two hooks with an
  * equal input grow together, and the same input mounted again before the view is
  * released shows as many rows as it was left with.
+ * A mount over a view nobody watches reads it again: the held rows stay, with
+ * `isUnconfirmed`, until the answer. Rows a route loader has just preloaded, or
+ * the server sent with the page, are shown without that read. So a component
+ * does not call `refresh` when it mounts.
  * The result is the same object while the view is unchanged; no Suspense. A
  * refused input is thrown while rendering, as in `useRows`.
  */
@@ -64,25 +79,15 @@ export function useResult(input: UseResultInput): UseResultResult {
   const source = useCoreSource()
   const { core } = source
   const reason = core === undefined ? source.reason : undefined
-  const { query, include } = input
-  const { register, where, orderBy } = query
-  const object = `${register.kind}.${register.name}`
-  const inputKey = viewKey(object, [
-    query.source,
-    where ?? null,
-    orderBy ?? null,
-    include ?? null,
+  const spec = resultSpecOf(input)
+  const inputKey = viewKey(spec.object, [
+    spec.source,
+    spec.where ?? null,
+    spec.orderBy ?? null,
+    spec.include ?? null,
   ])
   const handle = useMemo(
-    () =>
-      core === undefined
-        ? withoutCore(reason)
-        : core.result({
-            ...{ kind: "result", object, source: query.source },
-            ...(where === undefined ? {} : { where }),
-            ...(orderBy === undefined ? {} : { orderBy }),
-            ...(include === undefined ? {} : { include }),
-          }),
+    () => (core === undefined ? withoutCore(reason) : core.result(spec)),
     // Вхід описує `inputKey`: він і є канонічним образом запиту.
     [core, reason, inputKey]
   )

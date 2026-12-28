@@ -27,6 +27,7 @@ import {
 import { createWriter } from "../data-writer"
 import { DataError, count, ident, namesOf, what } from "../errors"
 import { createCore, limitsOf } from "../store/core"
+import { createFillCall } from "../store/fill-call"
 import { createReportStore } from "../store/report-store"
 import { createCoreSource, createReadLimiter } from "../store/source"
 import { notSent } from "../store/write-fate"
@@ -44,6 +45,7 @@ import type {
   PreloadedView,
   ViewSpec,
 } from "../store/types"
+import type { PreloadedResult, ResultSpec } from "../store/result-view"
 import { bindRuntimeHandle, type RuntimeRequest } from "./handle"
 
 /** The data runtime of one user session (`docs/architecture/client-data.md` «Сесія й рантайм»). */
@@ -59,6 +61,14 @@ export interface DataRuntime {
    * `rows` mean «there are none» only with `status` `ready` or `refreshing`. Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
+  /**
+   * The same for a result of a register. The first subscription shows the rows
+   * without a read of its own; a result nobody watches any more is read again.
+   */
+  preload(
+    spec: ResultSpec,
+    options?: { ttlMs?: number }
+  ): Promise<PreloadedResult>
   /**
    * Reads the rights snapshot for a server loader, so that the server HTML
    * and the first client frame answer {@link DataRuntime.can} from it. Never
@@ -582,11 +592,13 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       seen()
       // UUID поза каталогом клієнта нічого не називає (`errorFromWire` його
       // відкинув): судять частини запиту, як і без UUID.
-      if (request.type === "read" && error.code === "command.stale-client")
-        markRefused(
-          request.items,
+      if (request.type !== "run" && error.code === "command.stale-client") {
+        const refused =
           error.object === undefined ? undefined : response.error.object
-        )
+        if (request.type === "read") markRefused(request.items, refused)
+        else if (request.type === "fill")
+          markRefused([{ query: { object: request.object } }], refused)
+      }
     }
     throw new CommandFailure(error)
   }
@@ -751,7 +763,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     resume() {
       if (closedWith === undefined) core.resume()
     },
-    preload: (spec, preloadOptions) => core.preload(spec, preloadOptions),
+    preload: core.preload,
     preloadRights: () => core.preloadRights(),
     residencyOf: (object) => core.residencyOf(object),
     can: (action, object, canOptions) =>
@@ -767,7 +779,11 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   bindRuntimeHandle(runtime, {
     send,
     core,
-    writer: createWriter(core, index),
+    writer: createWriter(
+      core,
+      index,
+      createFillCall({ core, index, send, timeoutMs: limits.fillTimeoutMs })
+    ),
     logFormCode: ({ object, phase, error }) =>
       log({ kind: "form-handler-failed", object, phase, error }),
     reports: createReportStore({

@@ -1,12 +1,5 @@
-import {
-  frozenValues,
-  plainCopy,
-  rightsValueSchema,
-  type CatalogEntryAttribute,
-  type FrozenValues,
-  type RightsSnapshot,
-} from "simetra/model"
-import { DataError, what, type What } from "../errors"
+import { rightsValueSchema, type RightsSnapshot } from "simetra/model"
+import { what, type What } from "../errors"
 import type { Defects } from "./defects"
 import { heldEpoch } from "./epoch"
 import type { Form, ObjectState } from "./forms"
@@ -21,7 +14,20 @@ import {
 import type { StoreOps } from "./readers"
 import type { SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
-import type { AdoptedView, Subset, SubsetRegistry } from "./subsets"
+import {
+  heldSnapshot,
+  parseHeld,
+  type HeldResult,
+  type ResultForm,
+  type ResultSpec,
+} from "./result-view"
+import { bad, isRecord, ownValues, unknownFields } from "./snapshot-values"
+import {
+  resultViews,
+  type AdoptedView,
+  type Subset,
+  type SubsetRegistry,
+} from "./subsets"
 import {
   keysOfPages,
   type WindowCursor,
@@ -29,7 +35,6 @@ import {
   type WindowState,
 } from "./window"
 import {
-  isUnknownValue,
   type CoreLimits,
   type CoreSnapshot,
   type CursorSnapshot,
@@ -42,7 +47,6 @@ import {
   type SectionLine,
   type SectionSnapshot,
   type SubsetSnapshot,
-  type Values,
   type WindowSnapshot,
 } from "./types"
 
@@ -143,10 +147,6 @@ function windowSnapshot(w: WindowState): WindowSnapshot {
     },
   }
 }
-
-// Поля з невідомим каталогу значенням: JSON губить власний `undefined`.
-const unknownFields = (values: Values): string[] =>
-  Object.keys(values).filter((name) => isUnknownValue(values, name))
 
 function slotOf(
   o: ObjectState,
@@ -316,6 +316,20 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
     }
   }
 
+  // Рядків результату, чиє право втрачено чи чий регістр застарів, вигляд уже
+  // не тримає (`held`), тож у розмітку вони не потрапляють.
+  const results = resultViews(ctx.registry).flatMap(
+    ({ status, held, result }) => {
+      if (status !== "ready" || held === undefined) return []
+      const wanted = includeKeys(
+        result.include,
+        held.rows.map(({ values }) => values)
+      )
+      for (const [name, keys] of wanted) indicesOf(ctx.objects.get(name)!, keys)
+      return [heldSnapshot(result, held)]
+    }
+  )
+
   const objects: Record<ObjectName, ObjectSnapshot> = {}
   for (const [name, index] of placed) {
     const o = ctx.objects.get(name)!
@@ -330,22 +344,10 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
       slots: entries.map(([key, e]) => slotOf(o, key, e, epoch, ctx.defects)),
     }
   }
-  return { format: 1, objects, sections, subsets }
+  return { format: 1, objects, sections, subsets, results }
 }
 
 // ------------------------------------------------------------ гідратація
-
-// Знімок — зовнішній вхід: `part` називає частину форми, а не рядки знімка
-// (імена, ключі) — вони не потрапляють у `what`.
-const bad = (part: What): never => {
-  throw new DataError(
-    "data.snapshot-invalid",
-    what`hydrate: the snapshot is invalid at ${part}`
-  )
-}
-
-const isRecord = (x: unknown): x is Record<string, unknown> =>
-  typeof x === "object" && x !== null && !Array.isArray(x)
 
 const isEpoch = (x: unknown): x is string | null =>
   x === null || typeof x === "string"
@@ -397,38 +399,10 @@ export interface ParsedSnapshot {
     readonly form: Form
     readonly state: Omit<AdoptedView, "at">
   }[]
-}
-
-/**
- * The values of a snapshot row as the store keeps them. The snapshot belongs
- * to the application, so the store freezes a copy; `undefined` — no full copy,
- * or `unknown` is not a list of `attributes` without a value. Its fields get
- * back the own `undefined` the serialization dropped.
- */
-function ownValues(
-  attributes: readonly CatalogEntryAttribute[],
-  values: Record<string, unknown>,
-  unknown: unknown = []
-): FrozenValues | undefined {
-  const copy = plainCopy(values)?.value as Record<string, unknown> | undefined
-  if (copy === undefined || !Array.isArray(unknown)) return undefined
-  for (const name of unknown as unknown[]) {
-    const attribute = attributes.find((a) => a.name === name)
-    // Перелік не сміє стерти прислане: ключ, версію чи значення. Лише власне
-    // поле: реквізит може зватись `constructor`.
-    if (
-      attribute === undefined ||
-      (Object.hasOwn(copy, attribute.name) &&
-        copy[attribute.name] !== undefined)
-    )
-      return undefined
-  }
-  return frozenValues({
-    ...copy,
-    ...Object.fromEntries(
-      (unknown as string[]).map((name) => [name, undefined])
-    ),
-  })
+  readonly results: readonly {
+    readonly form: ResultForm
+    readonly held: Omit<HeldResult, "start">
+  }[]
 }
 
 function parseSlot(
@@ -568,14 +542,17 @@ export function parseSnapshot(
   snapshot: CoreSnapshot
 ): ParsedSnapshot {
   if (!isRecord(snapshot) || snapshot.format !== 1) return bad(what`format`)
-  const { objects: rawObjects, sections: rawSections, subsets } = snapshot
+  const { objects: rawObjects, sections: rawSections } = snapshot
+  const { subsets, results: rawResults } = snapshot
   if (
     !isRecord(rawObjects) ||
     !isRecord(rawSections) ||
-    !Array.isArray(subsets)
+    !Array.isArray(subsets) ||
+    !Array.isArray(rawResults)
   )
     return bad(what`shape`)
-  if (subsets.length > ctx.limits.viewsMax) return bad(what`too many views`)
+  if (subsets.length + rawResults.length > ctx.limits.viewsMax)
+    return bad(what`too many views`)
   const objectOf = (name: string): ObjectState =>
     ctx.objects.get(name) ?? bad(what`an object outside the catalog`)
 
@@ -737,7 +714,21 @@ export function parseSnapshot(
       })
     }
   }
-  return { rows, sections, subsets: parsedSubsets }
+
+  const seen = new Set<string>()
+  const results = (rawResults as unknown[]).map((raw) => {
+    if (!isRecord(raw) || !isRecord(raw.spec)) return bad(what`a result`)
+    let form: ResultForm
+    try {
+      form = ctx.registry.resultFormOf(raw.spec as unknown as ResultSpec)
+    } catch {
+      return bad(what`a result form`)
+    }
+    if (seen.has(form.specKey)) return bad(what`a result twice`)
+    seen.add(form.specKey)
+    return { form, held: parseHeld(form, raw) }
+  })
+  return { rows, sections, subsets: parsedSubsets, results }
 }
 
 /**
@@ -770,4 +761,7 @@ export function applySnapshot(
     ctx.ops.restoreSection(scope, object, owner, section, entry)
   for (const { form, state } of parsed.subsets)
     ctx.registry.adopt(scope, form, { ...state, at })
+  // Епоха — новіша за втрату права, яку ставить знімок прав тієї ж гідратації.
+  for (const { form, held } of parsed.results)
+    ctx.registry.adoptResult(scope, form, { ...held, start: at })
 }

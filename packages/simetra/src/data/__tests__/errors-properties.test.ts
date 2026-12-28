@@ -8,6 +8,7 @@ import {
   CommandFailure,
   type CatalogEntry,
   type ClientCatalog,
+  type FillChange,
 } from "simetra/model"
 import {
   DATA_ERROR_TEXT,
@@ -18,6 +19,7 @@ import {
   type DataCallerCode,
   type DataErrorCode,
 } from "../errors"
+import type { FillRequest } from "../fill"
 import { useRows } from "../react/use-rows"
 import { createRuntimeHolder } from "../runtime/holder"
 import { createDataRuntime } from "../runtime/runtime"
@@ -25,12 +27,14 @@ import { writerOf } from "../data-writer"
 import { failureOf } from "../store/attempts"
 import { createBatcher } from "../store/batcher"
 import { createCore } from "../store/core"
+import { createFillCall } from "../store/fill-call"
 import { mutationStatus, onMutationStatus } from "../store/mutation-status"
 import { type CoreSource } from "../store/source"
 import { errorOf } from "../store/subsets"
 import { createFakeSource } from "../store/testing/fake-source"
 import type { Mutation, MutationResult } from "../store/types"
 import {
+  noFill,
   OBJECTS,
   ROOT_OBJECTS,
   ORG,
@@ -244,7 +248,10 @@ const runtimeWith = (
     ...options,
   } as Parameters<typeof createDataRuntime>[0])
 
-const EMPTY_CORE = { format: 1, objects: {}, sections: {}, subsets: [] }
+const EMPTY_CORE = {
+  ...{ format: 1, objects: {}, sections: {} },
+  ...{ subsets: [], results: [] },
+}
 
 /** Знімок SSR: рядок із ключем-сторожем, який тримає ядро над сервером. */
 const rendered = async (
@@ -312,6 +319,38 @@ async function staleLazy(k: string) {
   list.refresh()
   await settle()
   return { h, list, current: shown(rowOf(list)).version }
+}
+
+/** Заповнення рядка `rowKey` з набраним `payload`; решту хибить випадок. */
+const fillWith = (
+  p: Probe,
+  more: {
+    readonly object?: string
+    readonly changed?: FillChange
+    readonly target?: FillRequest["target"]
+    readonly values?: unknown
+  }
+) => {
+  const { core, fake } = setup({ strict: true })
+  const fill = createFillCall({
+    core,
+    index: fake.index,
+    send: noFill,
+    timeoutMs: 1_000,
+  })
+  return fill({
+    object: more.object ?? TASK,
+    target: more.target ?? { id: p.key("rowKey") },
+    cause: {
+      type: "change",
+      changed: [more.changed ?? { attribute: "title" }],
+    },
+    content: {
+      values: (more.values ?? {
+        title: p.text("payload"),
+      }) as FillRequest["content"]["values"],
+    },
+  })
 }
 
 /** Запис курсів операціями, які тип не пропустив би. */
@@ -593,6 +632,12 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   ),
   "data.unknown-object": [
     {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { object: p.text("name") }),
+    },
+    {
       site: "store/register-write.ts",
       channels: ["name"],
       delivery: "thrown",
@@ -650,6 +695,13 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   ],
   "data.unknown-section": [
     {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        fillWith(p, { changed: { section: p.text("name"), attribute: "qty" } }),
+    },
+    {
       site: "store/forms.ts",
       channels: ["name", "rowKey"],
       delivery: "thrown",
@@ -698,6 +750,12 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
   ],
   "data.unknown-attribute": [
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { changed: { attribute: p.text("name") } }),
+    },
     {
       site: "store/command-package.ts",
       channels: ["name", "values"],
@@ -1397,7 +1455,30 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
   ],
   // Випадки: ключа немає, не UUID малими літерами, повтор у ТЧ.
+  "data.fill-request-invalid": [
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "payload"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { target: { new: true, scope: p.text("name") } }),
+    },
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { values: [p.text("name")] }),
+    },
+  ],
   "data.line-key-invalid": [
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        fillWith(p, {
+          changed: { section: "lines", attribute: p.text("name") },
+        }),
+    },
     {
       site: "store/command-package.ts",
       channels: ["rowKey", "payload"],
@@ -1552,8 +1633,12 @@ function constructed(): Scan {
     if (all !== literal.length) opaque.push(relative(DATA, file))
     for (const [name, { code, own, builds }] of Object.entries(HELPERS)) {
       const defined = new RegExp(`(?:const|function)\\s+${name}\\b`).test(text)
-      if (!defined) continue
-      if (own) add(file, code, -1)
+      // Помічник буває спільний для кількох файлів ядра.
+      const imported = new RegExp(
+        `import \\{[^}]*\\b${name}\\b[^}]*\\} from "\\./`
+      ).test(text)
+      if (!defined && !imported) continue
+      if (own && defined) add(file, code, -1)
       for (const m of text.matchAll(
         new RegExp(`(?<!function )\\b${name}\\(`, "g")
       )) {
@@ -1589,8 +1674,9 @@ describe("every site that builds a code has a scenario", () => {
   })
 
   it("the helper calls outside the count pass only literals", () => {
-    // `bad` і `parseRuns` у ssr.ts беруть літеральний `what`: їх не лічать.
-    expect(sites.get("store/ssr.ts")?.get("data.snapshot-invalid")).toBe(0)
+    // `bad` і `parseRuns` у ssr.ts і result-view.ts беруть літеральний `what`: їх не лічать.
+    for (const file of ["store/ssr.ts", "store/result-view.ts"])
+      expect(sites.get(file)?.get("data.snapshot-invalid"), file).toBe(0)
   })
 
   it("the table holds no value of a channel handed out without reaching the call", () => {

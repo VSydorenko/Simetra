@@ -250,29 +250,50 @@ export const judgedByRow = (predicate: RightsPredicate): boolean =>
  * `rightsPredicates` — the scope sets of `any`, `own` and a dimension, or
  * `has_right` with the same extents for an unscoped object. No "mine" condition
  * and no container: a container right does not reach a whole scope.
+ *
+ * `dml` — the form of the predicates: `insert` of a scope kind root is the
+ * boolean form of the create right, because the new scope is in no set yet.
  */
 export function rowFreeGrants(
   contract: TableRightsContract,
   action: string,
+  main: ObjectTable,
+  dml: PredicateDml = "select"
+): PredicateCondition[] {
+  return grantConditions(contract, action, main, dml, false)
+}
+
+/**
+ * The grant part of each container-level predicate of an action: the binding
+ * column in a set of containers with the right, one per extent. The column names
+ * the row of the object; a check without a row compares the sets with the key of
+ * a container row (`renderGrantOver`).
+ */
+export function rowFreeContainerGrants(
+  contract: TableRightsContract,
+  action: string,
   main: ObjectTable
+): PredicateCondition[] {
+  return grantConditions(contract, action, main, "select", true)
+}
+
+/** Умови з гранту предикатів одного рівня: скоупу чи контейнера. */
+function grantConditions(
+  contract: TableRightsContract,
+  action: string,
+  main: ObjectTable,
+  dml: PredicateDml,
+  inContainer: boolean
 ): PredicateCondition[] {
   // Той самий будівник, що й політика читання: умова з гранту — остання в
   // предикаті, а умова «мій» і носій рядка — без рядка не мають сенсу.
   const grants = new Map<string, PredicateCondition>()
-  for (const predicate of rightsPredicates(
-    contract,
-    action,
-    main,
-    main,
-    "select"
-  )) {
+  for (const predicate of rightsPredicates(contract, action, main, main, dml)) {
     // Неявне читання дає лише `SELECT` власного рядка контейнера (спека прав
     // контейнера §5), а не цілий скоуп: право без рядка його не містить.
-    if (
-      judgedByRow(predicate) ||
-      (typeof predicate.extent !== "string" && "container" in predicate.extent)
-    )
-      continue
+    const container =
+      typeof predicate.extent !== "string" && "container" in predicate.extent
+    if (judgedByRow(predicate) || container !== inContainer) continue
     const grant = must(predicate.conditions.at(-1))
     // Кілька носіїв власності дають ту саму множину `own`.
     grants.set(JSON.stringify(grant), grant)
@@ -396,6 +417,20 @@ export function renderCondition(
     case "validUser":
       return `${CURRENT_USER} IS NOT NULL`
   }
+}
+
+/**
+ * Умова з гранту над значенням, яке не є носієм рядка: параметр скоупу чи ключ
+ * контейнера. Булева форма (`has_right`) значення не має.
+ */
+export function renderGrantOver(
+  condition: PredicateCondition,
+  column: string,
+  row?: string
+): string {
+  return condition.kind === "column"
+    ? renderCondition({ ...condition, column }, row)
+    : renderCondition(condition, row)
 }
 
 /** Ціль підзапиту множини: виклик функції чи поле рядка табличної функції. */

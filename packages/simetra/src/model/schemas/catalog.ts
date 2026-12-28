@@ -19,6 +19,7 @@ import {
 import { metadataRefSchema } from "./metadata-ref"
 import { storageSchema } from "./storage"
 import { presentationSchema } from "./presentation"
+import { objectEventsSchema } from "./object-events"
 import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { numberingSettingsSchema } from "./numerator"
@@ -146,6 +147,7 @@ export const catalogSchema = z
 
     publicRead: publicReadSchema,
     customActions: customActionsSchema,
+    events: objectEventsSchema,
     access: accessSchema.optional(),
     ownership: ownershipSchema.optional().meta({
       description:

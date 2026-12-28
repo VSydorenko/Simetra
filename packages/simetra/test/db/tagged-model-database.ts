@@ -39,6 +39,8 @@ export function taggedModelDatabase(label: string) {
       await client.connect()
       return client
     },
+    /** For code that opens its own connections; the caller ends the pool. */
+    pool: () => new pg.Pool({ connectionString: ownerUrl() }),
     async create(): Promise<void> {
       const owner = PROVIDER_OWNER_ROLES
       const identity = PROVIDER_IDENTITY_SOURCES.table

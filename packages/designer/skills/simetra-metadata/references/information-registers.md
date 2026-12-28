@@ -311,6 +311,10 @@ function PriceEditor({
 
 `useResult` takes `{ kind, name }`, `writeRecords` takes `"Kind.Name"`.
 
+A mount over rows nobody watched any more reads them again by itself: they stay
+on the screen with `isUnconfirmed` until the answer. Do not call `refresh()` in
+an effect on mount: it is a second request.
+
 A new record is `merge` with `expected: []`, not `keepExisting`: `keepExisting`
 leaves an occupied key alone without a word and the write ends `ok`. To find the
 record of that key afterwards, ask for the cut `period` (the start of the period

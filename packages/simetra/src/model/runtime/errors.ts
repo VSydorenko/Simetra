@@ -147,6 +147,14 @@ export const SOURCE_PARAMETER_UNKNOWN = "register.source-parameter"
 export const POSTING_IN_PROGRESS = "posting-in-progress"
 
 /**
+ * The `reason` of `command.invalid` when `fill` names an object whose `filling`
+ * event this host cannot run: its runtime was created with `objectModules:
+ * "none"`. Send the request to the host of the application, or create the
+ * runtime with the object modules.
+ */
+export const FILLING_WITHOUT_MODULES = "filling-without-modules"
+
+/**
  * `reason` values a `command.invalid` carries for a value its attribute's
  * type refuses beyond the type itself (multilingual data spec §5.7). The place
  * inside the value stays out of the error: the client gets it from the T0

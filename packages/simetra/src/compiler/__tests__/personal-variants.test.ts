@@ -229,6 +229,7 @@ const REFUSED: Record<string, unknown> = {
   tabularSections: [],
   indexes: [],
   search: {},
+  events: [],
   saveMode: "autosave",
   presentation: {},
 }

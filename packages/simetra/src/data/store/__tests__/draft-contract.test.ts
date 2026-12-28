@@ -16,6 +16,7 @@ import {
   OBJECTS,
   TASK,
   key,
+  noFill,
   seed,
   settle,
   mutationOf,
@@ -229,7 +230,7 @@ afterEach(() => {
 
 async function opened(h: ReturnType<typeof harness>) {
   seed(h.fake, 1, 1)
-  const writer: DataWriter = createWriter(h.core, h.fake.index)
+  const writer: DataWriter = createWriter(h.core, h.fake.index, noFill)
   const form = new FakeForm(
     writer,
     h.core.view({ kind: "card", object: TASK, key: K })

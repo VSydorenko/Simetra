@@ -309,7 +309,9 @@ describe("the signal flag of the runtime catalog", () => {
             !u.identity.includes("_lock(") &&
             // Перелік цілей позначки теж лише замикає рядки: сигнал кожної
             // цілі шле її ядро.
-            !u.identity.includes("_mark_targets(")
+            !u.identity.includes("_mark_targets(") &&
+            // Допуск лише читає права.
+            !u.identity.includes("_admit(")
         )
         if (own.length === 0) return []
         return own.map((u) => ({

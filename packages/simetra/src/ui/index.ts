@@ -8,7 +8,11 @@ export {
   preloadRegisterColumns,
   type RegisterHostProps,
 } from "./register/register-host"
-export type { RegisterSearch } from "./register/register-address"
+export {
+  registerQuery,
+  type RegisterQueryOptions,
+  type RegisterSearch,
+} from "./register/register-address"
 export type {
   RegisterKeyValue,
   RegisterRecord,
