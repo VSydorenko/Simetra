@@ -29,7 +29,7 @@ import {
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
-import { SALES, STOCK } from "../../result/__tests__/movements.support"
+import { SALES, STOCK } from "../../register/__tests__/registers.support"
 import { CardHost } from "../card-host"
 
 const K = key(1)
@@ -145,14 +145,20 @@ it("читає лише після натиску; порожній регіст
   expect(card.table("Stock")).not.toContain(en["movements.empty"])
   expect(card.table("Sales")).toContain(en["movements.empty"])
   // Телефон показує товар і кількість першою лінією.
-  const places = (place: string) =>
+  const line = (place: string) =>
     [
       ...document.querySelectorAll(
-        `[data-movements="${STOCK_NAME}"] [data-row-key] [data-narrow="${place}"]`
+        `[data-movements="${STOCK_NAME}"] [data-row-key] [data-line="${place}"]`
       ),
     ].map((cell) => cell.textContent)
-  expect(places("lead")).toHaveLength(1)
-  expect(places("value")[0]).toContain("5")
+  expect(line("1")).toHaveLength(1)
+  expect(line("value")).toEqual(["5.000"])
+  // Рядок нічого не відкриває, а гортати клавішами можна.
+  const row = document.querySelector(
+    `[data-movements="${STOCK_NAME}"] [data-row-key] [role="row"]`
+  )!
+  expect(row.hasAttribute("tabindex")).toBe(false)
+  expect(row.closest("[data-scroll]")?.getAttribute("tabindex")).toBe("0")
 })
 
 // Сигналу регістра тут немає: застосунок може не мати сервісу сигналів.
@@ -192,23 +198,4 @@ it("зміна прав прибирає рухи з екрана, доки їх
   expect(card.fake.pending).not.toHaveLength(0)
   expect(card.table("Stock")).toContain("Stock of goods")
   expect(card.table("Stock")).not.toContain("5.000")
-})
-
-it("сторінка, що спорожніла, вертає до наявних рухів, а не каже, що їх немає", async () => {
-  const lines = (count: number) =>
-    Array.from({ length: count }, (_, i) => ({
-      ...movement("5"),
-      lineNumber: i + 1,
-    }))
-  const card = await opened(true)
-  card.fake.setRegisterRows(STOCK_NAME, "movements", lines(60))
-  await card.press("movements.title")
-  await card.press("result.next")
-  card.fake.setRegisterRows(STOCK_NAME, "movements", lines(40))
-  await act(() =>
-    serverEvents(card.runtime).foreignChange(TASK, K, { title: "other" })
-  )
-  await flush()
-  expect(card.table("Stock")).toContain("5.000")
-  expect(card.table("Stock")).not.toContain(en["movements.empty"])
 })

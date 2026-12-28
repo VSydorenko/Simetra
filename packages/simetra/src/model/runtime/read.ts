@@ -214,10 +214,18 @@ export const filterSchema: z.ZodType<Filter> = z.preprocess((value, ctx) => {
 }, nodeSchema)
 
 /**
- * Upper bound of one server read page (`docs/architecture/data-read.md`
- * «Запит читання»).
+ * Upper bound of one server read page of an object, of its tabular section and
+ * of the keys of `known` (`docs/architecture/data-read.md` «Запит читання»). A
+ * register page has its own bound, {@link REGISTER_READ_LIMIT_MAX}.
  */
 export const READ_LIMIT_MAX = 200
+/**
+ * Upper bound of one page of a register. It differs from
+ * {@link READ_LIMIT_MAX} because a view of a register is replaced whole and
+ * grows by one larger request (ADR-0185), while a view of an object reads on
+ * page by page.
+ */
+export const REGISTER_READ_LIMIT_MAX = 2_000
 /** Upper bound of `offset`; deeper pages go by keyset. */
 export const READ_OFFSET_MAX = 10_000
 /** Upper bound of a count; past it the count comes `capped`. */
@@ -554,7 +562,7 @@ const registerPageQuerySchema = z
     where: filterSchema.optional(),
     orderBy: orderBySchema.optional(),
     offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-    limit: z.int().min(1).max(READ_LIMIT_MAX),
+    limit: z.int().min(1).max(REGISTER_READ_LIMIT_MAX),
   })
   .meta({ description: "A page of a register `source`." })
 const registerCountQuerySchema = z

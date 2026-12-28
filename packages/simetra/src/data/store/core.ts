@@ -37,7 +37,7 @@ import { createBatcher } from "./batcher"
 import {
   deniesSomePair,
   judgeCan,
-  judgeReport,
+  judgeRows,
   rememberedReads,
   type CanOptions,
   type CoreCanAnswer,
@@ -3511,18 +3511,32 @@ export function createCore(options: {
     },
     can(action, object, canOptions = {}, planned) {
       const report = options.reportLabels?.get(object)
-      // Виняток R (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня») — той самий реєстр, що й бар'єр; лише
-      // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
-      const judged =
-        report === undefined
-          ? judgeCan(
-              rights?.snapshot,
-              action,
-              objectOf(object).entry,
-              canOptions,
-              inRootWindow
-            )
-          : judgeReport(rights?.snapshot, action, report)
+      const target = index.targetByName.get(object)
+      const judge = () => {
+        if (report !== undefined)
+          return judgeRows(rights?.snapshot, action, { kindLabel: report })
+        // Знімок судить лише `read` регістра: запис (`write`) — #1128.
+        if (target?.section === "registers")
+          return action === "read"
+            ? judgeRows(
+                rights?.snapshot,
+                action,
+                target,
+                canOptions.scope,
+                inRootWindow
+              )
+            : "server"
+        // Виняток R (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня») — той самий реєстр, що й бар'єр; лише
+        // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
+        return judgeCan(
+          rights?.snapshot,
+          action,
+          objectOf(object).entry,
+          canOptions,
+          inRootWindow
+        )
+      }
+      const judged = judge()
       if (judged !== "snapshot")
         return judged === "server"
           ? { answer: "unknown", cause: "server" }

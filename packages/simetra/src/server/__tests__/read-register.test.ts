@@ -41,6 +41,27 @@ const BALANCE_ROW =
   `jsonb_build_object('org_id', t."org_id", 'item_id', t."item_id", ` +
   `'qty', t."qty"::text)::text`
 const MOVEMENTS = `FROM "public"."stock" t`
+const COLUMNS =
+  `t."org_id", t."recorder_type", t."recorder_id", t."line_number", ` +
+  `t."item_id", t."qty"`
+const RATES_ROW =
+  `jsonb_build_object('org_id', t."org_id", 'region_id', t."region_id", ` +
+  `'rate', t."rate"::text)::text`
+const RATES_COLUMNS = `t."org_id", t."region_id", t."rate"`
+const BALANCE_COLUMNS = `t."org_id", t."item_id", t."qty"`
+/**
+ * Сторінка: межа, відбір і порядок — усередині над колонками поіменно, JSON —
+ * над уже відрізаними рядками. Той самий порядок і зовні: порядку підзапиту
+ * Postgres не обіцяє, а DB-тест його втрати не побачить.
+ */
+const pageText = (
+  row: string,
+  columns: string,
+  from: string,
+  order: string,
+  limit: string
+) =>
+  `SELECT ${row} AS row FROM (SELECT ${columns} ${from}${order} ${limit}) t${order}`
 const KEY = `t."recorder_type", t."recorder_id", t."line_number"`
 const AT = "2026-03-01T00:00:00+02:00"
 const invalid = (path: string, reason?: string) => ({
@@ -58,7 +79,7 @@ describe("prepareRead: register sources", () => {
     expect(
       statementOf({ register: STOCK, source: "movements", limit: 50 })
     ).toEqual({
-      text: `SELECT ${ROW} AS row ${MOVEMENTS} ORDER BY ${KEY} LIMIT $1`,
+      text: pageText(ROW, COLUMNS, MOVEMENTS, ` ORDER BY ${KEY}`, "LIMIT $1"),
       params: ["50"],
       result: "rows",
     })
@@ -78,9 +99,14 @@ describe("prepareRead: register sources", () => {
         limit: 5,
       })
     ).toEqual({
-      text:
-        `SELECT ${ROW} AS row ${MOVEMENTS} WHERE (t."recorder_type" = $1::text` +
-        ` AND t."recorder_id" = $2::uuid) ORDER BY ${KEY} LIMIT $3 OFFSET $4`,
+      text: pageText(
+        ROW,
+        COLUMNS,
+        `${MOVEMENTS} WHERE (t."recorder_type" = $1::text` +
+          ` AND t."recorder_id" = $2::uuid)`,
+        ` ORDER BY ${KEY}`,
+        "LIMIT $3 OFFSET $4"
+      ),
       params: ["doc", ID, "5", "10"],
       result: "rows",
     })
@@ -98,9 +124,16 @@ describe("prepareRead: register sources", () => {
         limit: 5,
       })
     ).toMatchObject({
-      text:
-        `SELECT ${ROW} AS row ${MOVEMENTS} ORDER BY t."line_number" DESC,` +
-        ` t."qty" NULLS LAST, t."recorder_type", t."recorder_id" LIMIT $1`,
+      // Колонки порядку вже є в проєкції: повтор у переліку підзапиту зробив би
+      // їх зовні неоднозначними.
+      text: pageText(
+        ROW,
+        COLUMNS,
+        MOVEMENTS,
+        ` ORDER BY t."line_number" DESC, t."qty" NULLS LAST,` +
+          ` t."recorder_type", t."recorder_id"`,
+        "LIMIT $1"
+      ),
     })
   })
 
@@ -185,11 +218,15 @@ describe("prepareRead: register sources", () => {
         limit: 10,
       })
     ).toEqual({
-      text:
-        `SELECT ${BALANCE_ROW} AS row FROM "public"."stock_balance"(` +
-        `p_at => $1::timestamptz, p_recorder_type => $2::text,` +
-        ` p_recorder_id => $3::uuid, p_inclusive => $4::boolean) t` +
-        ` ORDER BY t."org_id", t."item_id" LIMIT $5`,
+      text: pageText(
+        BALANCE_ROW,
+        BALANCE_COLUMNS,
+        `FROM "public"."stock_balance"(` +
+          `p_at => $1::timestamptz, p_recorder_type => $2::text,` +
+          ` p_recorder_id => $3::uuid, p_inclusive => $4::boolean) t`,
+        ` ORDER BY t."org_id", t."item_id"`,
+        "LIMIT $5"
+      ),
       params: [AT, "doc", ID, "true", "10"],
       result: "rows",
     })
@@ -221,10 +258,15 @@ describe("prepareRead: register sources", () => {
         limit: 10,
       })
     ).toEqual({
-      text:
-        `SELECT ${BALANCE_ROW} AS row FROM "public"."stock_turnovers"(` +
-        `p_from => $1::timestamptz, p_to => $2::timestamptz) t` +
-        ` WHERE t."qty" > $3::numeric ORDER BY t."org_id", t."item_id" LIMIT $4`,
+      text: pageText(
+        BALANCE_ROW,
+        BALANCE_COLUMNS,
+        `FROM "public"."stock_turnovers"(` +
+          `p_from => $1::timestamptz, p_to => $2::timestamptz) t` +
+          ` WHERE t."qty" > $3::numeric`,
+        ` ORDER BY t."org_id", t."item_id"`,
+        "LIMIT $4"
+      ),
       params: [null, AT, "0", "10"],
       result: "rows",
     })
@@ -238,10 +280,14 @@ describe("prepareRead: register sources", () => {
         limit: 10,
       })
     ).toEqual({
-      text:
-        `SELECT jsonb_build_object('qty', t."qty"::text)::text AS row` +
-        ` FROM "public"."stock_balance_and_turnovers"(` +
-        `p_from => $1::timestamptz, p_to => $2::timestamptz) t LIMIT $3`,
+      text: pageText(
+        `jsonb_build_object('qty', t."qty"::text)::text`,
+        `t."qty"`,
+        `FROM "public"."stock_balance_and_turnovers"(` +
+          `p_from => $1::timestamptz, p_to => $2::timestamptz) t`,
+        "",
+        "LIMIT $3"
+      ),
       params: [AT, null, "10"],
       result: "rows",
     })
@@ -332,12 +378,14 @@ describe("prepareRead: register sources", () => {
     })
     if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
     expect(prepared.plan.statement).toEqual({
-      text:
-        `SELECT jsonb_build_object('org_id', t."org_id", 'region_id', t."region_id", ` +
-        `'rate', t."rate"::text)::text AS row ` +
+      text: pageText(
+        RATES_ROW,
+        RATES_COLUMNS,
         `FROM "public"."rates_slice_last"(p_at => $1::timestamptz) t ` +
-        `WHERE t."region_id" = ANY(ARRAY[$2::uuid, $3::uuid]) ` +
-        `ORDER BY t."org_id", t."region_id" LIMIT $4`,
+          `WHERE t."region_id" = ANY(ARRAY[$2::uuid, $3::uuid])`,
+        ` ORDER BY t."org_id", t."region_id"`,
+        "LIMIT $4"
+      ),
       params: [at, ID, OTHER, "10"],
     })
   })
@@ -350,19 +398,77 @@ describe("prepareRead: register sources", () => {
         limit: 5,
       })
     ).toEqual({
-      text:
-        `SELECT jsonb_build_object('org_id', t."org_id", 'region_id', t."region_id",` +
-        ` 'rate', t."rate"::text)::text AS row FROM "public"."rates" t` +
-        ` WHERE t."region_id" IS NULL ORDER BY t."org_id", t."region_id" LIMIT $1`,
+      text: pageText(
+        RATES_ROW,
+        RATES_COLUMNS,
+        `FROM "public"."rates" t WHERE t."region_id" IS NULL`,
+        ` ORDER BY t."org_id", t."region_id"`,
+        "LIMIT $1"
+      ),
       params: ["5"],
     })
     expect(
       recordsOf({ register: { ...RATES, name: "Banner" }, limit: 5 })
     ).toEqual({
-      text:
-        `SELECT jsonb_build_object('rate', t."rate"::text)::text AS row` +
-        ` FROM "public"."banner" t LIMIT $1`,
+      text: pageText(
+        `jsonb_build_object('rate', t."rate"::text)::text`,
+        `t."rate"`,
+        `FROM "public"."banner" t`,
+        "",
+        "LIMIT $1"
+      ),
       params: ["5"],
+    })
+  })
+
+  // Мітки переліку — зв'язані параметри: обидва порядки беруть ті самі, а межа
+  // й зсув зв'язані після них.
+  it("an order by an enumeration binds its labels once for both orders", () => {
+    const graded = {
+      ...recordsCatalog,
+      registers: [
+        {
+          ...rates,
+          records: {
+            ...rates.records!,
+            columns: [
+              ...rates.records!.columns,
+              {
+                ...rates.records!.columns[1]!,
+                name: "grade",
+                column: "grade",
+                type: "Ref" as const,
+                pgType: "text",
+                castType: "text" as const,
+                enumValues: [
+                  { name: "Low", label: "z_low" },
+                  { name: "High", label: "a_high" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    }
+    const prepared = prepareRead(graded, {
+      register: RATES,
+      source: "records",
+      orderBy: [{ attribute: "grade", direction: "desc", nulls: "last" }],
+      limit: 5,
+      offset: 10,
+    })
+    if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
+    expect(prepared.plan.statement).toEqual({
+      text: pageText(
+        RATES_ROW.replace(")::text", `, 'grade', t."grade")::text`),
+        `${RATES_COLUMNS}, t."grade"`,
+        `FROM "public"."rates" t`,
+        ` ORDER BY CASE WHEN t."grade" IS NOT NULL THEN` +
+          ` coalesce(array_position(ARRAY[$1::text, $2::text]::text[], t."grade"), 3) END` +
+          ` DESC NULLS LAST, t."org_id", t."region_id"`,
+        "LIMIT $3 OFFSET $4"
+      ),
+      params: ["z_low", "a_high", "5", "10"],
     })
   })
 
@@ -414,6 +520,13 @@ describe("prepareRead: register sources", () => {
         { epoch: "a".repeat(64), keys: [], versions: [] }
       )
     ).toEqual(invalid("known", "known-form"))
+  })
+
+  it("a page takes up to 2 000 rows; one more is refused at limit", () => {
+    const page = (limit: number) =>
+      statementOf({ register: STOCK, source: "movements", limit })
+    expect(page(2_000)).toMatchObject({ params: ["2000"] })
+    expect(page(2_001)).toEqual(invalid("limit"))
   })
 
   it("a schema refusal of a register form names the register", () => {

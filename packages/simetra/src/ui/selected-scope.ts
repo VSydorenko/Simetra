@@ -6,7 +6,13 @@ import {
   useMemo,
   type ReactNode,
 } from "react"
-import { scopeFieldOf, type CatalogEntry, type Filter } from "simetra/model"
+import {
+  scopeFieldOf,
+  type CatalogEntry,
+  type CatalogEntryRegister,
+  type CatalogIndex,
+  type Filter,
+} from "simetra/model"
 import { useCatalogIndex } from "./catalog"
 
 /**
@@ -101,15 +107,54 @@ export function selectedScopeOf(
   return scopeFieldOf(entry) === entry.keyName ? undefined : selected[kind]
 }
 
+/** The scope a person selected, for the rows of a scoped register. */
+export function registerScope(
+  register: CatalogEntryRegister,
+  catalog: CatalogIndex,
+  selected: SelectedScope
+):
+  | {
+      readonly attribute: string
+      readonly kind: string
+      readonly value: string
+    }
+  | undefined {
+  if (register.scopeKind === undefined) return undefined
+  // Носій скоупу регістра посилається на корінь свого виду.
+  const root = [...catalog.byId.values()].find(
+    (one) =>
+      one.scopeKindId === register.scopeKind &&
+      scopeFieldOf(one) === one.keyName
+  )
+  const kind = root?.scopeKindName
+  const table = register.records ?? register.movements
+  const carrier = table?.columns.find(
+    ({ service, ref }) => service === true && ref?.object === root?.id
+  )
+  if (kind === undefined || carrier === undefined) return undefined
+  return Object.hasOwn(selected, kind)
+    ? { attribute: carrier.name, kind, value: selected[kind]! }
+    : undefined
+}
+
 /**
  * The question «which scope does the list of this object show now»: the key of
  * the scope selected in the nearest `SelectedScopeProvider`, or `undefined`
  * when the selection does not narrow the object. Ask the right to read the
- * object in the same scope.
+ * object in the same scope. A register of the catalog is asked about alike.
  */
-export function useObjectScope(): (entry: CatalogEntry) => string | undefined {
+export function useObjectScope(): (
+  entry: CatalogEntry | CatalogEntryRegister
+) => string | undefined {
   const selected = useSelectedScope()
-  return useCallback((entry) => selectedScopeOf(entry, selected), [selected])
+  const catalog = useCatalogIndex()
+  return useCallback(
+    (entry) =>
+      "virtualTables" in entry
+        ? registerScope(entry, catalog, selected)?.value
+        : selectedScopeOf(entry, selected),
+    [selected, catalog]
+  )
 }
 
 /** Where a new record of an object goes. */

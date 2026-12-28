@@ -1107,6 +1107,15 @@ describe("wire schemas", () => {
       expect(wireReadQuerySchema.safeParse(query).success).toBe(true)
     })
 
+    it("takes a page of up to 2 000 rows, an object still 200", () => {
+      const limited = (limit: number) => page("movements", { limit })
+      expect(wireReadQuerySchema.safeParse(limited(2_000)).success).toBe(true)
+      expect(failure(limited(2_001))?.path).toEqual(["limit"])
+      expect(failure({ object: OBJECT_ID, limit: 201 })?.path).toEqual([
+        "limit",
+      ])
+    })
+
     it("takes the register and the recorder object by UUID, not by name", () => {
       expect(
         wireReadQuerySchema.safeParse(page("movements", { register: REF }))
