@@ -20,13 +20,17 @@ import {
   entryOf,
   freshDraft,
   hasEdits,
-  mutationState,
-  problemsOf,
   reduceDraft,
-  type CardDraftState,
   type DraftBase,
   type DraftEvent,
+  type LinesBySection,
 } from "./draft"
+import {
+  ownAttempt,
+  mutationState,
+  problemsOf,
+  type CardDraftState,
+} from "./draft-view"
 import { atRisk } from "./exit"
 import {
   draftLines,
@@ -47,7 +51,6 @@ import {
   type FormState,
   type FormWriter,
   type LinesBlock,
-  type LinesBySection,
 } from "./form-controller"
 import { filledLines, fillRunner, fillView } from "./form-fill"
 import {
@@ -230,6 +233,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
   // показ.
   let under = start
   let own: Mutation | undefined
+  /** The lines the last attempt sent: the server counts a line by them. */
+  let ownLines: LinesBySection = {}
   let doing: "save" | "post" = "save"
   // Відповідь власної спроби вже розібрано; доти її стан показувати рано:
   // невідома відмова на мить виглядала б як звичайна.
@@ -648,6 +653,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     }
     for (const [name] of carried) everSentSections.add(name)
     judged = false
+    ownLines = lines
     hold(mutation)
     void mutation.settled.then((result) => {
       if (own !== mutation) return
@@ -806,6 +812,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
       type: "edit",
       field,
       value,
+      // Порожнє поле нового запису — відоме порожнє.
+      shown: entryOf({ ...blank, ...under.values }, field),
       ...(error === undefined ? {} : { error }),
       base: created,
     })
@@ -913,7 +921,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
       judged && status !== undefined && "error" in status
         ? status.error
         : undefined,
-      entry
+      entry,
+      ownLines
     )
     const unsent = hasEdits(draft, attempt === "saving" ? draft.sent : 0)
     const blocked = linesBlock()
@@ -977,6 +986,9 @@ export function newRecord(ports: NewRecordPorts): FormController {
       ...(hidden || problems.error === undefined
         ? {}
         : { error: problems.error }),
+      reasons: purged || hidden ? [] : problems.reasons,
+      reasonsTotal: purged || hidden ? 0 : problems.reasonsTotal,
+      reasonsCut: !purged && !hidden && problems.reasonsCut,
       canSave,
       storeAhead: false,
       serverRead: false,
@@ -998,8 +1010,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
       serverUnknown: NONE,
       leftOut: [],
       acknowledge: undefined,
-      action: status === undefined ? undefined : doing,
-      carried: status !== undefined,
+      action: ownAttempt(status) && doing,
+      carried: ownAttempt(status) !== undefined,
       posted: undefined,
       postBlocked: undefined,
       post:

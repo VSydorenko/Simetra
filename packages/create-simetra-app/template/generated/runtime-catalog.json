@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "65c0ea1ebaf8b1129ef9002d2a9109627fafaedd07c5d8870620f08c119595f7",
+  "snapshotHash": "e63b474e61e31908c4eb2e09c01900e758beccb635ff480bd08eeb8e34da731f",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -5757,7 +5757,6 @@
               "castType": "numeric",
               "type": "Numeric",
               "required": false,
-              "requiredOnPost": true,
               "total": true,
               "precision": 15,
               "scale": 2,

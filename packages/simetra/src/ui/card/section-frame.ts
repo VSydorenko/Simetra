@@ -181,6 +181,8 @@ export function SectionTable(props: {
   required?: RequiredColumns
   /** What stands in the frame under the lines and does not scroll with them. */
   foot?: readonly ReactNode[]
+  /** The id of the words about the whole section, for the frame of the table. */
+  describedBy?: string | undefined
   /** The rows of the body. */
   children?: ReactNode
 }): ReactElement {
@@ -197,6 +199,7 @@ export function SectionTable(props: {
     {
       role: "region",
       "aria-labelledby": headingId,
+      "aria-describedby": props.describedBy,
       tabIndex: controls === true ? -1 : 0,
       className: "simetra-card__table-box",
     },

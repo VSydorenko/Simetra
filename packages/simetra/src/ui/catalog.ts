@@ -173,6 +173,10 @@ export function useTimeZone(): string {
   return zone
 }
 
+/** Каталог, коли він є: текст відмови працює й без нього; не публічний API. */
+export const useKnownCatalog = (): CatalogIndex | null =>
+  useContext(CatalogContext)
+
 /** Внутрішній доступ хостів до цілей `Ref` за id; не публічний API. */
 export function useCatalogIndex(): CatalogIndex {
   const index = useContext(CatalogContext)

@@ -1,6 +1,6 @@
-import { createElement, Fragment, type ReactElement } from "react"
+import { createElement, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
-import type { CanAnswer } from "simetra/data/react"
+import type { CanAnswer, RowView } from "simetra/data/react"
 import {
   RECORD_KEY_TAKEN,
   postAction,
@@ -11,8 +11,6 @@ import {
 import {
   applicationReason,
   consequenceText,
-  refusalPlaces,
-  refusalReasons,
   resolveText,
   type FormState,
   type MessageKey,
@@ -20,9 +18,9 @@ import {
 } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { RefView, type RowScope } from "../fields"
+import type { FailedAttempt } from "../list/state-cell"
 import { useTextOptions, useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
-import { RefusalText } from "../refusal"
 import { markingPorts } from "./mark-deletion"
 
 const POSTED = postAction.transition!.column
@@ -137,21 +135,38 @@ export function PostingNote(props: {
       )
 }
 
+/**
+ * The failed attempt the card shows: its own one, else that of the row, which a
+ * card opened anew after it finds there.
+ */
+export function failedAttempt(
+  { action, carried }: FormState,
+  row: RowView | undefined
+): FailedAttempt | undefined {
+  if (action !== undefined) return { action, carries: carried }
+  return row?.state === "failed" ? row.mutation : undefined
+}
+
 /** Why a refusal of a phase around the write left the document as it was. */
 export function refusalLead(
   error: FormState["error"],
-  draft: FormState
+  failed: FailedAttempt | undefined
 ): MessageKey | undefined {
   if (
     error === undefined ||
     !("operation" in error) ||
-    error.fate !== "not_applied"
+    error.fate !== "not_applied" ||
+    failed === undefined
   )
     return undefined
-  // Позначка вмісту не несе: скасування проведення відмовило всій дії.
-  if (draft.action === "mark" && error.operation === "unpost")
+  // Позначка вмісту не несе: скасування проведення відмовило всій дії. Форма й
+  // журнал звуть її по-різному.
+  if (
+    (failed.action === "mark" || failed.action === "markDeletion") &&
+    error.operation === "unpost"
+  )
     return "posting.notMarked"
-  if (!draft.carried) return undefined
+  if (!failed.carries) return undefined
   if (error.operation === "post") return "posting.notReposted"
   return error.operation === "unpost" ? "posting.notReopened" : undefined
 }
@@ -277,93 +292,3 @@ export const closedByPosting = (
   rights: PostingRights | undefined,
   held: boolean
 ): boolean => posted === true && rights?.closed !== undefined && !held
-
-/**
- * The places a refusal names, in words: a field of the header, or the section,
- * the line and the field of it. `undefined` — it names none the user knows.
- */
-export function useRefusalPlace(
-  object: string,
-  entry: CatalogEntry,
-  error: FormState["error"]
-): string | undefined {
-  const { message, title } = useTexts()
-  const words = refusalPlaces(error, entry).flatMap((place) => {
-    const section = entry.tabularSections.find((s) => s.name === place.section)
-    const path =
-      section === undefined
-        ? `catalog.${object}`
-        : `catalog.${object}.${section.name}`
-    const attribute = (section ?? entry).attributes.find(
-      (a) => a.name === place.field
-    )
-    const field =
-      attribute === undefined
-        ? []
-        : [title(`${path}.${attribute.name}`, attribute.title, attribute.name)]
-    if (section === undefined) return field
-    return [
-      [
-        title(path, section.title, section.name),
-        // Номер рядка в шляху — від нуля, людина лічить від одного.
-        ...(place.line === undefined
-          ? []
-          : [`${message("lines.line")} ${place.line + 1}`]),
-        ...field,
-      ].join(", "),
-    ]
-  })
-  return words.length === 0 ? undefined : words.join("; ")
-}
-
-/**
- * The refusal as it is told where no field or section is named: «Fill in this
- * field» would say nothing there, so the text of the code stands instead.
- */
-export const toldWithoutPlace = <
-  E extends Parameters<typeof consequenceText>[0],
->(
-  refusal: E
-): E =>
-  consequenceText(refusal).key !== "outcome.fillIn"
-    ? refusal
-    : refusal.code === "command.constraint"
-      ? { ...refusal, kind: undefined }
-      : { ...refusal, reason: undefined }
-
-function Reason(props: {
-  object: string
-  entry: CatalogEntry
-  refusal: NonNullable<FormState["error"]>
-}): ReactElement {
-  const { object, entry, refusal } = props
-  const place = useRefusalPlace(object, entry, refusal)
-  return createElement(
-    "span",
-    { "data-refusal-reason": "" },
-    place === undefined ? null : `${place}: `,
-    createElement(RefusalText, {
-      error: place === undefined ? toldWithoutPlace(refusal) : refusal,
-      object: entry,
-    })
-  )
-}
-
-/** The reasons of a refusal in words, each on its line after the name of its place. */
-export const RefusalReasons = (props: {
-  object: string
-  entry: CatalogEntry
-  refusal: NonNullable<FormState["error"]>
-}): ReactElement =>
-  createElement(
-    Fragment,
-    null,
-    refusalReasons(props.refusal).map((refusal, index) =>
-      createElement(
-        Fragment,
-        { key: index },
-        index === 0 ? null : createElement("br"),
-        createElement(Reason, { ...props, refusal })
-      )
-    )
-  )
