@@ -1059,6 +1059,41 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
     ).toMatchObject({ state: "failed", canRetry: false })
   })
 
+  it("рядки спроби — лише для її відмови: чужа мутація рядка каже про всю ТЧ", () => {
+    const refused: CommandError = {
+      code: "command.rejected",
+      fate: "not_applied",
+      problems: [{ code: "x", path: "lines.1.qty" }],
+    }
+    const own = {
+      id: "m1",
+      state: "failed",
+      error: refused,
+      retry: undefined,
+      cancel: noop,
+    } as const
+    // Власну відмову вже знято деінде, а рядок показує мутацію іншої картки.
+    const settled = {
+      id: "m1",
+      state: "settled",
+      result: { ok: false, error: refused },
+    } as const
+    const row = {
+      ...rowAt(5),
+      mutation: { ...own, id: "m2", action: "update", carries: true },
+    } as const
+    const placeOf = (facts: Partial<DraftFacts>) =>
+      draftSteps()
+        .view(factsOver(row, { ownLines: { lines: SHOWN }, ...facts }))
+        .reasons.map(({ place }) => place)
+    expect(placeOf({ own })).toEqual([
+      { section: "lines", rowId: B, field: "qty" },
+    ])
+    expect(placeOf({ own: settled })).toEqual([
+      { section: "lines", field: "qty" },
+    ])
+  })
+
   it("hidden не показує ТЧ і не стирає її", () => {
     const store = withLines(codec)
     const held = store.now()

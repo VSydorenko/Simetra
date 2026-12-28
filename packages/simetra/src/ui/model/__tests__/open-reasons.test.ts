@@ -18,7 +18,7 @@ import {
   section,
   snapshot,
 } from "./form-ports"
-import { opened as openedNew } from "./new-record-ports"
+import { EMPTY, LOST, opened as openedNew } from "./new-record-ports"
 
 // Відкриті причини відмови: місце — за рядками, які пішли в запит, а знімає
 // причину лише зміна значення її місця.
@@ -424,6 +424,35 @@ describe("що причини кажуть формі", () => {
 })
 
 describe("новий запис", () => {
+  it("рядок сховано правами: ні причин, ні самої відмови", async () => {
+    const o = openedNew()
+    enter(o.form, { field: "title", value: "mine" })
+    o.form.save()
+    await o.writer.attempts[0]!.refuse("unknown", LOST)
+    await o.read("read", EMPTY)
+    expect(o.form.getState().stage).toBe("new")
+    o.form.save()
+    const error = { ...refusal("title"), problemsTruncated: true } as const
+    await o.writer.attempts[1]!.refuse("failed", error)
+    const seen = () => {
+      const { reasons, reasonsTotal, reasonsCut, fieldErrors, error } =
+        o.form.getState()
+      return { reasons, reasonsTotal, reasonsCut, fieldErrors, error }
+    }
+    // Перша спроба могла записати рядок, тож форма ще перевіряє.
+    expect(o.form.getState().stage).toBe("checking")
+    expect(seen()).toMatchObject({
+      ...{ reasons: [{ index: 0 }], reasonsTotal: 1, reasonsCut: true },
+      ...{ fieldErrors: { title: error }, error },
+    })
+    await o.read("read", snapshot(HIDDEN))
+    expect(o.form.getState().state).toBe("hidden")
+    expect(seen()).toEqual({
+      ...{ reasons: [], reasonsTotal: 0, reasonsCut: false },
+      ...{ fieldErrors: {}, error: undefined },
+    })
+  })
+
   it("та сама функція: послані рядки, зміна місця, наступний запис", async () => {
     const o = openedNew()
     const add = () => {
