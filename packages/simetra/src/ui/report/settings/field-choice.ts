@@ -200,7 +200,7 @@ export interface FieldSearch {
 
 const wordsOf = (text: string) =>
   text
-    .toLocaleLowerCase()
+    .toLowerCase()
     .split(/[\s.]+/)
     .filter((word) => word !== "")
 
@@ -225,7 +225,7 @@ export function searchFields(
     left -= level.length
     for (const one of level) {
       if (one.field === undefined) continue
-      const way = one.way.join(" ").toLocaleLowerCase()
+      const way = one.way.join(" ").toLowerCase()
       if (!words.every((word) => way.includes(word))) continue
       if (found.length === limit) return { found, stop: { by: "found" } }
       found.push(one)

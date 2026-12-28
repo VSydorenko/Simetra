@@ -79,7 +79,7 @@ describe("a whole tree", () => {
     await wait()
     expect(o.rows()).toEqual(["1a", "2a1", "2a2", "3deep", "1b"])
     o.row("a").focus()
-    for (const _ of [1, 2, 3]) await o.key("ArrowDown")
+    for (let i = 0; i < 3; i++) await o.key("ArrowDown")
     expect([o.focused(), o.selected()]).toEqual(["deep", ["deep"]])
     await o.key("ArrowLeft")
     expect([o.focused(), o.selected()]).toEqual(["a2", ["a2"]])

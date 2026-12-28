@@ -4460,6 +4460,10 @@
     flex-wrap: nowrap;
   }
 
+  .simetra-fields > .simetra-settings__actions > .simetra-button {
+    flex: none;
+  }
+
   .simetra-fields__sign {
     display: flex;
     flex: none;
@@ -5328,6 +5332,11 @@
     .simetra-settings__actions > span:not(:empty) {
       flex-basis: 100%;
       order: -1;
+    }
+
+    /* Причина стала над кнопками й більше не тримає їх праворуч */
+    .simetra-settings__actions > [data-action="save-as"] {
+      margin-inline-end: auto;
     }
 
     .simetra-settings__grid {
