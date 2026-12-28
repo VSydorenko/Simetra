@@ -1,4 +1,4 @@
-import { createElement, useMemo, type ReactElement } from "react"
+import { createElement, Fragment, useMemo, type ReactElement } from "react"
 import type { UseReportResult } from "simetra/data/react"
 import {
   LIMIT_REASONS,
@@ -21,14 +21,19 @@ import { useCellMenu } from "./cell-menu"
 import { FilterText } from "./filter-text"
 import { FormedAt } from "./formed-at"
 import {
-  filterAttribute,
+  filterMember,
   ScopeNames,
   scopeRoot,
   useReportRecordName,
 } from "./record-names"
-import { fieldTitle } from "./report-fields"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
-import { partNames, partsOf, sheetParts, type SheetContext } from "./sheet-part"
+import {
+  isByMeasure,
+  partNames,
+  partsOf,
+  sheetParts,
+  type SheetContext,
+} from "./sheet-part"
 import type { SheetPlace } from "./types"
 import { ReportNotes } from "./report-notes"
 import type { ReportScreen } from "./use-report-screen"
@@ -74,7 +79,7 @@ const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
 /** Чому звіт не сформовано й що зробити. */
 function Refusal(props: {
   screen: ReportScreen
-  context: Omit<SheetContext, "format" | "view">
+  context: Omit<SheetContext, "format" | "view" | "filters">
 }): ReactElement {
   const { report, entry, name } = props.screen
   const { error, result } = report
@@ -168,7 +173,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const { format, view } = resultLook
   const recordName = useReportRecordName()
   const context = useMemo(
-    (): Omit<SheetContext, "format" | "view"> => ({
+    (): Omit<SheetContext, "format" | "view" | "filters"> => ({
       ...{ report: entry, catalog, collator, recordName },
       options: { ...options, timezone },
       title: (one) =>
@@ -184,7 +189,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
         ? undefined
         : sheetParts(partsOf(result.applied.settings), result.parts, {
             ...context,
-            ...{ format, view },
+            ...{ format, view, filters: result.applied.settings.filters },
           }),
     [result, format, view, context]
   )
@@ -249,10 +254,8 @@ function useAbout(
   const trees = (applied.settings.filters ?? []).map(
     ({ where }) => where as Filter
   )
-  const fieldOf = (field: string) => ({
-    title: fieldTitle(report, { field }, { title: context.title, message }),
-    attribute: filterAttribute(context, field),
-  })
+  const fieldOf = (id: string) =>
+    filterMember(context, id, { title: context.title, message })
   const root = scopeRoot(catalog, report.scopeKind)
   const scopes = [...new Set(applied.scopes.flatMap(({ ids }) => ids))]
   return [
@@ -275,10 +278,19 @@ function useAbout(
           {
             id: "filter",
             label: message("report.filter"),
-            value: createElement(FilterText, {
-              filter: trees.length === 1 ? trees[0]! : { and: trees },
-              fieldOf,
-            }),
+            value: createElement(
+              Fragment,
+              null,
+              createElement(FilterText, {
+                filter: trees.length === 1 ? trees[0]! : { and: trees },
+                fieldOf,
+              }),
+              // Рядків менше, а підсумок сталий: без цього він читався б як їх
+              // сума.
+              isByMeasure(report, applied.settings.filters)
+                ? `. ${message("report.totalsAll")}`
+                : null
+            ),
           },
         ]),
     // Звужене правами число читалось би як повне, тож рядок стоїть і без назв.

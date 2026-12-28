@@ -65,7 +65,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 2
+export const REPORT_FORM_VERSION = 3
 
 type Path = (string | number)[]
 
@@ -531,7 +531,8 @@ export function reportLookShape(naming: ReportNaming) {
   }
 }
 
-interface ReportBody {
+/** What the rules shared by a variant and a request read of the settings. */
+export interface ReportBody {
   parts: {
     rows: { groups: Group[] }[]
     cols?: { groups: Group[] }[] | undefined
@@ -584,8 +585,65 @@ export function reportStandardPlaces(
   return found
 }
 
+/** The fields and measures of the conditions of a filter, each as many times as it stands there. */
+export const filterFields = (node: Filter): string[] =>
+  "and" in node
+    ? node.and.flatMap(filterFields)
+    : "or" in node
+      ? node.or.flatMap(filterFields)
+      : "not" in node
+        ? filterFields(node.not)
+        : [node.attribute]
+
+/** The filters of a report by what they name; a mixed one stands in neither. */
+export interface ReportFilterSides {
+  /** Hold before the numbers are counted: they say which movements count. */
+  fields: { where: Filter }[]
+  /** Hold after: they say which rows of the counted numbers are shown. */
+  measures: { where: Filter }[]
+  /** Places in the list of the filters that name both. */
+  mixed: number[]
+}
+
+/**
+ * Splits the filters of a report into those by fields and those by measures.
+ * Whatever is not a measure is a field.
+ */
+export function reportFilterSides(
+  filters: readonly { where: unknown }[] | undefined,
+  isMeasure: (ref: string) => boolean
+): ReportFilterSides {
+  const sides: ReportFilterSides = { fields: [], measures: [], mixed: [] }
+  filters?.forEach((filter, i) => {
+    const where = filter.where as Filter
+    const named = filterFields(where).map(isMeasure)
+    if (!named.includes(true)) sides.fields.push({ where })
+    else if (!named.includes(false)) sides.measures.push({ where })
+    else sides.mixed.push(i)
+  })
+  return sides
+}
+
+/**
+ * The measures that order a report or filter it: every part counts them,
+ * whether it shows them or not.
+ */
+export const actingMeasures = (
+  { order = [], filters = [] }: Pick<ReportBody, "order" | "filters">,
+  isMeasure: (ref: string) => boolean
+): string[] => [
+  ...new Set(
+    [
+      ...order.map(({ by }) => by),
+      ...filters.flatMap(({ where }) => filterFields(where as Filter)),
+    ].filter(isMeasure)
+  ),
+]
+
 /** What the measures of a report are computed from, in the same naming. */
 export interface ReportMeasureFacts {
+  /** Whether the reference is a measure of the report. */
+  isMeasure: (ref: string) => boolean
   /** Measures the formula names; none for an aggregate and for a field. */
   componentsOf: (ref: string) => readonly string[]
   /** `value` of an aggregate; `undefined` for anything else. */
@@ -686,12 +744,14 @@ export type ReportRefusalReason =
   | typeof LIMIT_REASONS.reportRecorderUnavailable
   | typeof LIMIT_REASONS.reportRecorderBalance
   | typeof LIMIT_REASONS.reportBlocksBalance
+  | typeof LIMIT_REASONS.reportFilterMixed
 
 /**
- * Members of valid settings that ask what the report cannot answer: `recorder`
- * where it is not available, a balance held to no one document, and a balance by
- * periods of rows across several blocks of columns; each with its path. The compiler and the request refuse by this one
- * list.
+ * Members of valid settings that ask what the report cannot answer: a filter by
+ * fields and measures at once, `recorder` where it is not available, a balance
+ * held to no one document, and a balance by periods of rows across several
+ * blocks of columns; each with its path. The compiler and the request refuse by
+ * this one list.
  */
 export function refusedReportSettings(
   body: ReportBody & { measures: string[] },
@@ -699,6 +759,12 @@ export function refusedReportSettings(
   recorderAvailable: boolean,
   measures: ReportMeasureFacts
 ): { path: Path; refusal: ReportRefusalReason }[] {
+  const { mixed } = reportFilterSides(body.filters, measures.isMeasure)
+  if (mixed.length > 0)
+    return mixed.map((i) => ({
+      path: ["filters", i, "where"],
+      refusal: LIMIT_REASONS.reportFilterMixed,
+    }))
   if (!recorderAvailable) {
     const named = reportStandardPlaces(body, standardOf).filter(
       ({ standard }) => standard === "recorder"
@@ -709,10 +775,10 @@ export function refusedReportSettings(
         refusal: LIMIT_REASONS.reportRecorderUnavailable,
       }))
   }
-  const ordered = (body.order ?? []).map(({ by }) => by)
+  const acting = actingMeasures(body, measures.isMeasure)
   const balanced = body.parts.map((part) =>
     reportNeedsBalance(
-      [...(part.measures ?? body.measures), ...ordered],
+      [...(part.measures ?? body.measures), ...acting],
       measures
     )
   )
@@ -807,6 +873,11 @@ const reportKeyValueSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("hiddenRef"), ...refValue }),
   z.strictObject({ type: z.literal("empty") }),
+  /**
+   * The field takes an attribute of a row the reader may not see: neither the
+   * value nor the row is named, and all such rows are one group.
+   */
+  z.strictObject({ type: z.literal("noAccess") }),
 ])
 
 const reportKeyPartSchema = z.strictObject({

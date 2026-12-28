@@ -55,7 +55,7 @@ import type { SheetAction, SheetMenuItem, SheetPress } from "./types"
  */
 
 const keyOf = ({ value }: ReportKeyPart): ReportCellKey => {
-  if (value.type === "value" || value.type === "empty") return value
+  if (value.type !== "ref" && value.type !== "hiddenRef") return value
   const { type, ref, id } = value
   return {
     ...{ type, key: id },
@@ -160,6 +160,7 @@ export function useCellMenu(
     return applied === undefined || variant === undefined
       ? []
       : shownRows(
+          report,
           fieldOf,
           variant,
           { settings: applied.settings, look },
@@ -190,6 +191,7 @@ export function useCellMenu(
         reportDrillSettings({
           ...place(press.path),
           part: partAt(press),
+          measures: report.measures,
           group,
         })
     )
@@ -391,7 +393,22 @@ export function useCellMenu(
     // Запис, про який клітинка: найглибший, що його можна відкрити.
     const record = groupWords(context).targetOf(press.path)
     const drills = parts === undefined || isMissing ? [] : drillsOf(press)
+    // Кожен пункт розшифровки відмовив би, а чому — людина не знала б.
+    const isClosed =
+      parts !== undefined &&
+      !isMissing &&
+      press.path.some(({ value }) => value.type === "noAccess")
     const main: SheetMenuItem[] = [
+      ...(isClosed
+        ? [
+            {
+              ...{ id: "drill", label: message("report.drill") },
+              ...{ icon: ChartColumn, disabled: true },
+              note: message("report.drillNoAccess"),
+              onSelect: () => {},
+            },
+          ]
+        : []),
       ...(drills.length === 0
         ? []
         : [
@@ -439,6 +456,7 @@ export function useCellMenu(
               const result = reportDrillSettings({
                 ...place(drilled.path),
                 part: partAt(drilled),
+                measures: report.measures,
                 group,
               })
               setAsked(undefined)

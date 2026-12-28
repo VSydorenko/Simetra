@@ -7,6 +7,7 @@ import {
   REPORT_STANDARD_FIELDS,
   reportRecorderInCatalog,
   reportRef,
+  reportFieldColumns,
   reportStandardColumns,
   reportVariantSettings,
   standardElementId,
@@ -455,17 +456,13 @@ export function describeReport(
   const registers = r.sources.map(({ register }) =>
     catalog.registers!.find((x) => x.id === register)!
   )
-  // Форма значення — від колонки джерела.
-  const columnForm = (field: RuntimeReport["fields"][number]) => {
-    const [from] = field.from
-    const at = r.sources.findIndex(({ id }) => id === from?.source)
-    const source = r.sources[at]
-    const column = registers[at]?.virtualTables
-      .find(({ kind }) => kind === source?.virtualTable)
-      ?.columns.find(({ name }) => name === from?.attribute)
+  // Форма значення — та, за якою запит судить групи й відбори поля.
+  const columns = reportFieldColumns(r, registers[0]!, catalog.objects)
+  const columnForm = ({ id }: RuntimeReport["fields"][number]) => {
+    const column = columns.get(id)
     if (column === undefined) return undefined
-    return column.column === source?.scopeColumn
-      ? scopeColumnOf(catalog, column, registers[at]!.scopeKind)
+    return column.column === r.sources[0]!.scopeColumn
+      ? scopeColumnOf(catalog, column, registers[0]!.scopeKind)
       : columnOf(catalog, column)
   }
   const element = (e: AgentReportElement): AgentReportElement => ({

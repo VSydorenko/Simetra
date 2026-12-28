@@ -69,8 +69,33 @@ function elementReferences(obj: unknown): FoundElementReference[] {
       const pointer = `/fields/${index}/from/${source}`
       add(pointer, source, "report.fieldSource", SOURCES)
       const owner = objectOf(source)
-      // Шлях масивом схема відхиляє (`report.path-length`).
-      if (owner === undefined || typeof from !== "string") continue
+      if (owner === undefined) continue
+      if (typeof from !== "string") {
+        const [dimension, attribute] = from
+        // Іншу довжину схема відхиляє (`report.path-length`).
+        if (dimension === undefined || attribute === undefined) continue
+        add(
+          `${pointer}/0`,
+          dimension,
+          "report.dimension",
+          {
+            collections: ["dimensions"],
+            scopeCarrier: "refused",
+            unknown: "report.field-unknown",
+          },
+          { owner }
+        )
+        found.push({
+          pointer: `${pointer}/1`,
+          name: attribute,
+          role: "report.targetAttribute",
+          model: true,
+          required: "report.field-unknown",
+          through: dimension,
+          owner,
+        })
+        continue
+      }
       add(
         pointer,
         from,
@@ -141,12 +166,7 @@ function elementReferences(obj: unknown): FoundElementReference[] {
         where,
         `${at}/filters/${i}/where`
       )) {
-        add(
-          `${pointer}/attribute`,
-          leaf.attribute,
-          "report.filter",
-          USED_FIELDS
-        )
+        add(`${pointer}/attribute`, leaf.attribute, "report.filter", MEMBERS)
       }
     })
     variant.order?.forEach(({ by }, i) => {

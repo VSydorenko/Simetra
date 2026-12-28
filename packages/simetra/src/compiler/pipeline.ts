@@ -1684,7 +1684,7 @@ export async function runStages(
   const budget = [
     ...rowBudgetDiagnostics(runtime, objects),
     ...interfaceDiagnostics(compiled, runtime),
-    ...reportDiagnostics(compiled, runtime.sortLanguage),
+    ...reportDiagnostics(compiled, runtime),
   ]
   if (blocks(budget)) {
     return {

@@ -254,13 +254,10 @@ function cellSql(
   return `pg_catalog.round((${over} + ${zero}) / ${under}, ${scale})`
 }
 
-/** Показники рядка: показані й ті, що лише впорядковують. */
-function measuresOf({ settings, shown, measures }: ReportCrossing): string[] {
-  const ordering = (settings.order ?? [])
-    .map(({ by }) => by)
-    .filter((by) => measures.some((measure) => measure.id === by))
-  return [...new Set([...shown, ...ordering])]
-}
+/** Показники рядка: показані й ті, що лише впорядковують чи відбирають. */
+const measuresOf = ({ shown, acting }: ReportCrossing): string[] => [
+  ...new Set([...shown, ...acting]),
+]
 
 const valuesOf =
   (resolved: ReportCrossing): GroupValues =>
@@ -399,8 +396,10 @@ function keyValueOf(
   catalog: RuntimeCatalog,
   { source, register }: ReportCrossing,
   column: SourceColumn,
-  value: unknown
+  value: unknown,
+  isHidden: boolean
 ): ReportKeyValue {
+  if (isHidden) return { type: "noAccess" }
   if (value === null) return { type: "empty" }
   const refTo = (ref: MetadataRef | null, id: unknown): ReportKeyValue => ({
     type: "ref",
@@ -440,7 +439,7 @@ function keyValueOf(
 function pairOf(
   catalog: RuntimeCatalog,
   resolved: ReportCrossing,
-  { level, key, sum, place }: LevelGroup
+  { level, key, sum, place, hidden = [] }: LevelGroup
 ): NumbersPair {
   const { groups, rowGroups } = resolved
   // Рівень — початок переліку груп кожного боку.
@@ -454,7 +453,8 @@ function pairOf(
           catalog,
           resolved,
           resolved.columns.get(group.field)!,
-          key[groupName(group)]
+          key[groupName(group)],
+          hidden.includes(groupName(group))
         ),
       }))
   return {
@@ -476,7 +476,7 @@ function cellsOf(
   // Документа, за яким звужено залишок, у відрізку немає.
   absent: boolean
 ): CrossingNumbers["cellOf"] {
-  const held = reportHeldFields(resolved.settings.filters)
+  const held = reportHeldFields(resolved.filters)
   const { groups, rowGroups } = resolved
   const none: ReportCell = { missing: "none" }
   const notApplicable: ReportCell = { missing: "notApplicable" }
@@ -558,6 +558,7 @@ export async function reportNumbers(
     max,
     values: valuesOf(resolved),
     ...recorderOf(resolved),
+    through: resolved.through,
     fold: foldOf(catalog, resolved, access, closing),
   })
   // Поля, показники й відбори вже звірено з каталогом до бази.

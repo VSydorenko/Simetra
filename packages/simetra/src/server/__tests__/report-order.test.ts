@@ -1,6 +1,7 @@
-import { beforeAll, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import type {
+  Filter,
   ReportResult,
   ReportSettings,
   RuntimeCatalog,
@@ -99,7 +100,8 @@ async function formed(
   > = {},
   shown = "closing",
   // Скільки останніх груп — групи колонок.
-  cols = 0
+  cols = 0,
+  filters: Filter[] = []
 ) {
   const named = groups.map((name) => ({ field: field(name) }))
   const settings: ReportSettings = {
@@ -113,6 +115,9 @@ async function formed(
     ],
     measures: [measure(shown)],
     order: order.map(([by, direction]) => ({ by, direction })),
+    ...(filters.length === 0
+      ? {}
+      : { filters: filters.map((where) => ({ where })) }),
   }
   const resolved = prepareReport(catalog, "user", {
     report: report().id,
@@ -453,4 +458,129 @@ it("a measure orders the rows by their total and never the columns; a field orde
     "2.00",
     "1.00",
   ])
+})
+
+describe("a filter by a measure", () => {
+  const over = (value: string, name = "closing"): Filter => ({
+    attribute: measure(name),
+    op: "gt",
+    value,
+  })
+  const list = async (
+    rows: Row[],
+    filters: Filter[],
+    shown = "closing",
+    order: Order = []
+  ) => {
+    const { result } = await formed(
+      ["rating", "note"],
+      rows,
+      order,
+      {},
+      shown,
+      0,
+      filters
+    )
+    return { keys: keys(result), part: result.parts[0]! }
+  }
+  const row = (rating: number, note?: string, value?: string | null): Row => [
+    {
+      place_rating: rating,
+      ...(note === undefined ? {} : { place_note: note }),
+    },
+    value,
+  ]
+
+  // Мутації: батька судить лише його число; показаним вважається й дядько.
+  it("keeps a parent over a shown child, drops the rest and leaves the totals", async () => {
+    const rows = [
+      row(1, "a", "10"),
+      row(1, "b", "-9"),
+      // Батько не проходить, а дитина проходить.
+      row(1, undefined, "1"),
+      row(2, "a", "2"),
+      row(2, undefined, "2"),
+      row(3, "a", "-1"),
+      row(3, "b", "7"),
+      row(3, undefined, "6"),
+      row(4, "a", "3"),
+      row(4, "b", "4"),
+      // Батько проходить без жодної дитини.
+      row(4, undefined, "7"),
+      [{}, "16"] as Row,
+    ]
+    const { keys: found, part } = await list(rows, [over("5")])
+    expect(found).toEqual(["", "1", "1/a", "3", "3/b", "4"])
+    expect(part.rows.map(({ cells }) => cells)).toEqual(
+      ["16", "1", "10", "6", "7", "7"].map((value) => [{ value }])
+    )
+    const none = await list(rows, [over("100")])
+    expect(none.keys).toEqual([""])
+    expect(none.part.rows[0]!.cells).toEqual([{ value: "16" }])
+    expect(none.part.columns).toHaveLength(1)
+  })
+
+  it("a measure the part does not show filters it and has no column", async () => {
+    const rows = [
+      row(1, undefined, "1"),
+      row(2, undefined, "9"),
+      [{}, "10"] as Row,
+    ]
+    const { keys: found, part } = await list(rows, [over("5")], "opening")
+    expect(found).toEqual(["", "2"])
+    expect(part.columns.map((one) => one.measure)).toEqual([measure("opening")])
+  })
+
+  // Мутація: `isNull` вважає клітинку без числа порожньою.
+  it("a row without a number passes neither a condition nor its negation", async () => {
+    const rows = [
+      row(1, undefined, null),
+      row(2, undefined, "9"),
+      [{}, "10"] as Row,
+    ]
+    const isNull: Filter = { attribute: measure("growth"), op: "isNull" }
+    const by = async (filter: Filter) =>
+      (await list(rows, [filter], "growth")).keys
+    expect(await by(isNull)).toEqual([""])
+    expect(await by({ not: isNull })).toEqual(["", "2"])
+    expect(await by({ not: over("100", "growth") })).toEqual(["", "2"])
+    expect(await by({ not: over("5", "growth") })).toEqual([""])
+  })
+
+  // Мутації: судить будь-яка колонка; колонки — після відбору.
+  it("judges the total column, and the columns stay as the data gives them", async () => {
+    const pair = (rating?: number, amount?: string, value?: string): Row => [
+      {
+        ...(rating === undefined ? {} : { place_rating: rating }),
+        ...(amount === undefined ? {} : { place_amount: amount }),
+      },
+      value,
+    ]
+    const { result } = await formed(
+      ["rating", "amount"],
+      [
+        pair(1, "1.0", "50"),
+        pair(1, "2.0", "-49"),
+        pair(1, undefined, "1"),
+        pair(2, "1.0", "9"),
+        pair(2, undefined, "9"),
+        pair(undefined, "1.0", "59"),
+        pair(undefined, "2.0", "-49"),
+        pair(undefined, undefined, "10"),
+      ],
+      [],
+      {},
+      "closing",
+      1,
+      [over("5")]
+    )
+    expect(keys(result)).toEqual(["", "2"])
+    expect(result.parts[0]!.columns.map(({ path }) => path.length)).toEqual([
+      0, 1, 1,
+    ])
+    expect(result.parts[0]!.rows.map(({ cells }) => cells)).toEqual([
+      [{ value: "10" }, { value: "59" }, { value: "-49" }],
+      [{ value: "9" }, { value: "9" }, { missing: "none" }],
+    ])
+  })
 })

@@ -58,3 +58,26 @@ it("every refusal is told, each at its own place, in the order of the request", 
     "filters.1.where.and.0.op",
   ])
 })
+
+it("a filter by a measure takes a number, stands apart from fields and names a measure of the report", () => {
+  const more = (attribute: string, value: unknown) => ({
+    where: { attribute, op: "gt" as const, value },
+  })
+  expect(paths({ filters: [more(SUM, "10.5"), more(QUANTITY, "0")] })).toEqual(
+    []
+  )
+  const field = { attribute: CLIENT, op: "isNull" as const }
+  expect(
+    paths({
+      filters: [
+        more(SUM, "a lot"),
+        more(GONE, "0"),
+        { where: { or: [field, more(SUM, "0").where] } },
+      ],
+    })
+  ).toEqual([
+    "filters.0.where.value",
+    "filters.1.where.attribute",
+    "filters.2.where",
+  ])
+})

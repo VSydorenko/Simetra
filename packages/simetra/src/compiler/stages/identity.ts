@@ -1111,13 +1111,24 @@ function resolveElementReferences(
     model,
     among,
     span,
+    through,
   } of found) {
-    const target =
+    const named =
       owner === undefined
         ? object
         : owner === "users"
           ? usersCatalogOf([...objectsByName.values()])
           : objectsByName.get(objectKey(owner.kind, owner.name))
+    const step =
+      named && through !== undefined
+        ? (
+            named.data as { dimensions?: { name: string; ref?: MetadataRef }[] }
+          ).dimensions?.find((dimension) => dimension.name === through)?.ref
+        : undefined
+    const target =
+      through === undefined
+        ? named
+        : step && objectsByName.get(objectKey(step.kind, step.name))
     if (
       target === undefined ||
       (among === undefined &&
@@ -1146,7 +1157,18 @@ function resolveElementReferences(
       }
       const { scope } = target.data as { scope?: string }
       const carrier =
-        among.scopeCarrier === true && scope !== NO_SCOPE ? scope : undefined
+        among.scopeCarrier !== undefined && scope !== NO_SCOPE
+          ? scope
+          : undefined
+      if (carrier === name && among.scopeCarrier === "refused") {
+        diagnostics.push(
+          diagnostic("report.path-length", object.file, pointer, {
+            name,
+            reason: "carrier",
+          })
+        )
+        continue
+      }
       if (carrier === name) {
         const id = scopeOf.get(target)?.id
         // Вид, якого немає в проєкті, звітує оголошення скоупу цілі.
@@ -1170,7 +1192,9 @@ function resolveElementReferences(
       )
       const known = [
         ...elements.keys(),
-        ...(carrier === undefined ? [] : [carrier]),
+        ...(carrier === undefined || among.scopeCarrier === "refused"
+          ? []
+          : [carrier]),
         ...(among.standard ?? []),
       ]
       diagnostics.push(
@@ -1180,6 +1204,7 @@ function resolveElementReferences(
           expected: among.collections.join(", "),
           ...(known.length === 0 ? {} : { known: known.join(", ") }),
           ...(declaredIn === undefined ? {} : { declaredIn }),
+          ...(among.scopeCarrier === "refused" ? { step: "dimension" } : {}),
           ...(span === undefined ? {} : { offset: span.start }),
         })
       )
@@ -1232,6 +1257,17 @@ function resolveElementReferences(
             object: target.name,
             actions: [...table.keys()].join(", "),
             ...standardReplacement(target, name),
+          })
+        )
+        continue
+      }
+      if (required === "report.field-unknown") {
+        diagnostics.push(
+          diagnostic(required, object.file, pointer, {
+            name,
+            owner: `${target.kind} ${target.name}`,
+            step: "attribute",
+            known: [...table.keys()].join(", "),
           })
         )
         continue

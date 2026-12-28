@@ -72,7 +72,7 @@ function itemsOf(report: Report): Item[] {
 }
 
 /**
- * Значення вимірів, які беруть поля звітів. Реквізит, чия ціль не
+ * Значення вимірів і реквізитів, які беруть поля звітів. Реквізит, чия ціль не
  * розв'язалась, пропущено: порівнювати нема з чим.
  */
 function valuesOf(
@@ -81,11 +81,15 @@ function valuesOf(
 ): ReadonlyMap<string, ValueOf> {
   return new Map(
     objects.flatMap(({ kind, file, data }) => {
-      if (!KIND_REGISTRY[kind].columnFields.includes("dimensions")) return []
-      const { dimensions } = data as { dimensions: Attribute[] }
-      return dimensions.flatMap((dimension, i): [string, ValueOf][] => {
-        const { id, type, array, ref, allowedTypes } = dimension
-        const at = `/dimensions/${i}`
+      // Прийнята таблиця пише посилання інакше й ціллю виміру не буває.
+      if (KIND_REGISTRY[kind].declared === true) return []
+      const fields = KIND_REGISTRY[kind].columnFields.flatMap((collection) =>
+        ((data as Record<string, Attribute[]>)[collection] ?? []).map(
+          (attribute, i) => ({ attribute, at: `/${collection}/${i}` })
+        )
+      )
+      return fields.flatMap(({ attribute, at }): [string, ValueOf][] => {
+        const { id, type, array, ref, allowedTypes } = attribute
         const targets = [...(ref ? [ref] : []), ...(allowedTypes ?? [])]
         const ids = targets.map((_, n) =>
           targetAt(
@@ -222,6 +226,15 @@ function partsOf(state: ReportState, { collection, at }: Item): Part[] {
   ]
 }
 
+/** Ключ шляху — обидва кроки: той самий реквізит за іншим виміром — інше поле. */
+function pathKey(state: ReportState, at: Path): Pick<Part, "key"> {
+  const steps = [
+    targetKey(state, [...at, 0], "report.dimension"),
+    targetKey(state, [...at, 1], "report.targetAttribute"),
+  ].map(({ key }) => key)
+  return steps.includes(undefined) ? {} : { key: steps.join(" ") }
+}
+
 /** Що поле бере з кожного джерела, за `id` джерела. */
 function fromOf(state: ReportState, { at }: Item) {
   const bySource = new Map<string, Part>()
@@ -241,8 +254,9 @@ function fromOf(state: ReportState, { at }: Item) {
     bySource.set(id, {
       property: "from",
       at: place,
-      text: String(name),
-      ...targetKey(state, place, "report.dimension"),
+      ...(Array.isArray(name)
+        ? { text: name.join("."), ...pathKey(state, place) }
+        : { text: name, ...targetKey(state, place, "report.dimension") }),
     })
   }
   return { bySource, known }
@@ -255,7 +269,11 @@ function fieldValue(state: ReportState, item: Item): ValueOf | undefined {
   if (part?.key === undefined) return undefined
   return part.key.startsWith("ScopeKind:")
     ? { key: part.key, text: `scope ${part.text}` }
-    : state.values.get(part.key)
+    : (state.values.get(part.key.split(" ").at(-1)!) ??
+        // Стандартного реквізиту файл не описує: рівний він лише собі.
+        (part.key.includes(" ")
+          ? { key: part.key.split(" ").at(-1)!, text: part.text }
+          : undefined))
 }
 
 /**

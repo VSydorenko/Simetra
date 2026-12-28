@@ -1,15 +1,16 @@
 import { z } from "zod"
 import type { CatalogEntryAttribute } from "./catalog"
 import {
-  filterFields,
   fittingReportLook,
   reportFilterHolds,
   reportLookSchema,
+  reportMemberType,
   type CatalogEntryReport,
   type ReportLook,
 } from "./catalog-report"
 import type { Filter } from "./read"
 import {
+  filterFields,
   reportGroupKey,
   reportSettingsSchema,
   type ReportSettings,
@@ -141,8 +142,9 @@ export function fittingReportChoice(
       ...one,
       where: renamed(one.where as Filter, nameOf),
     })) as ReportFilters
+  const typeOf = reportMemberType(report, columns)
   const holds = ({ where }: ReportFilters[number]) =>
-    reportFilterHolds(where as Filter, (id) => columns.get(id))
+    reportFilterHolds(where as Filter, typeOf)
 
   const measuresOf = (list: readonly string[]) =>
     once(list.map(nameOf), (id) => id).filter((id) => stays(id, isMeasure(id)))
@@ -191,7 +193,8 @@ export function fittingReportChoice(
     : { ...kept.settings, variant: filled.variant }
 
   for (const { where } of settings.filters ?? [])
-    for (const id of filterFields(where as Filter)) stays(id, columns.has(id))
+    for (const id of filterFields(where as Filter))
+      stays(id, typeOf(id) !== undefined)
 
   const aside = filtersOf(kept.off ?? [])
   const off = aside.filter((one) => {

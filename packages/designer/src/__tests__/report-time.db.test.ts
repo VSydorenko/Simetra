@@ -86,7 +86,8 @@ const columns = (of: string) =>
     report(of),
     env.catalog.registers!.find(
       (r) => r.id === report(of).sources[0]!.register
-    )!
+    )!,
+    env.catalog.objects
   )
 
 /** `month`, `good`, … — група звіту за коротким іменем. */
@@ -148,7 +149,9 @@ const valuesOf = (key: Row["key"]) =>
       ? "∅"
       : value.type === "value"
         ? String(value.value)
-        : value.id
+        : "id" in value
+          ? value.id
+          : value.type
   )
 const plain = (result: ReportResult) =>
   rowsOf(result).map((row) => [keyOf(row).join("/"), ...cellsOf(row)])
@@ -459,6 +462,9 @@ async function drilled(
     timezone: env.catalog.timezone,
     columns: columns(result.applied.report),
     key: row.key,
+    measures: env.catalog.reports!.find(
+      ({ id }) => id === result.applied.report
+    )!.measures,
     group: {
       field: fieldId(by.field, result.applied.report),
       ...(by.step === undefined ? {} : { step: by.step }),

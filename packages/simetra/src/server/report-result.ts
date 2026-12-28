@@ -52,7 +52,7 @@ import {
  */
 interface Line extends Pick<NumbersPair, "raw" | "place"> {
   key: ReportKeyPart[]
-  /** Клітинка показника, за яким упорядковано; у колонок її немає. */
+  /** Клітинка показника, що впорядковує чи відбирає; у колонок її немає. */
   cell?: (measure: string) => ReportCell
 }
 
@@ -110,7 +110,7 @@ async function targetsOf(
     const dated =
       date === undefined
         ? ""
-        : `, to_jsonb(t.${ident(date.column)}) #>> '{}' AS date`
+        : `, pg_catalog.to_jsonb(t.${ident(date.column)}) #>> '{}' AS date`
     const found = await run(
       {
         text: `SELECT t.${ident(object.key)}::text AS id, ${main === undefined ? "NULL" : `t.${ident(main.column)}`}::text AS name${dated} FROM ${tableOf(object)} t WHERE t.${ident(object.key)} = ANY ($1::uuid[])`,
@@ -177,13 +177,15 @@ function step(
   return (a, b) => compare({ value: valueOf(a) }, { value: valueOf(b) })
 }
 
-/** Місце посилання: з назвою, без назви, сховане правом. */
+/** Місце посилання: з назвою, без назви, сховане правом, без самого значення. */
 const placeOf = (value: ReportKeyValue): number =>
-  value.type === "hiddenRef"
-    ? 2
-    : value.type === "ref" && value.presentation !== null
-      ? 0
-      : 1
+  value.type === "noAccess"
+    ? 3
+    : value.type === "hiddenRef"
+      ? 2
+      : value.type === "ref" && value.presentation !== null
+        ? 0
+        : 1
 
 /**
  * Порядок за полем групи. Документ — за часом. Інше посилання — за назвою;
@@ -205,18 +207,23 @@ function fieldSteps(
     return [(a, b) => sign * (a.place! - b.place!)]
   }
   const column = resolved.columns.get(group.field)!
+  const valueOf = ({ key }: Line) => key.at(-1)!.value
   if (!isReferenceColumn(resolved, column)) {
     // UUID без цілі порядку для людини не має: він лише сталий.
     const descriptor: FieldDescriptor = fieldOrderable(column)
       ? describe(column)
       : { type: "Key" }
     return [
+      // Обидва `NULL` у базі: без цього «немає доступу» стояло б поруч із
+      // порожнім як завгодно.
+      step({ type: "Key" }, "asc", collator, (row) =>
+        valueOf(row).type === "noAccess" ? "1" : "0"
+      ),
       step(descriptor, direction, collator, (r) =>
         r.raw.get(reportGroupKey(group))
       ),
     ]
   }
-  const valueOf = ({ key }: Line) => key.at(-1)!.value
   const targetOf = (row: Line) => {
     const value = valueOf(row)
     return "ref" in value && value.ref !== null
@@ -306,13 +313,14 @@ function siblings(
 /**
  * Рядок за шляхом у дереві. Десяткове число ключа на різних рівнях база може
  * віддати з різним масштабом (`1.0` і `1.00` — одна група), тож зайві нулі
- * шляху не розводять.
+ * шляху не розводять. Група без значення зветься своїм видом у переліку, а
+ * значення — голим текстом: число чи рядок з нею не збіжаться.
  */
 const pathOf = (resolved: ResolvedReport, key: readonly ReportKeyPart[]) =>
   JSON.stringify(
     key.map(({ field, value }) => {
       if (value.type !== "value")
-        return "id" in value ? [value.ref, value.id] : 0
+        return "id" in value ? [value.ref, value.id] : [value.type]
       const { castType } = resolved.columns.get(field)!
       return castType === "numeric" && String(value.value).includes(".")
         ? String(value.value).replace(/\.?0+$/, "")
@@ -354,6 +362,33 @@ function inOrder(
   if (out.length !== lines.length)
     throw new Error("a row of the report has no parent")
   return out
+}
+
+/**
+ * Рядки, які лишає відбір за показниками: підсумок завжди, решта — коли умова
+ * діє над підсумковою колонкою рядка або під ним стоїть показаний рядок. Чисел
+ * він не міняє: підсумок дорівнює своїй розшифровці, а не сумі показаного.
+ */
+function passing({ having }: ResolvedReport, lines: Line[]): Line[] {
+  if (having === undefined) return lines
+  const kept: Line[] = []
+  const holds = ({ cell: cellOf }: Line) =>
+    having.holds(
+      Object.fromEntries(
+        having.measures.map((id) => {
+          const cell = cellOf!(id)
+          return [id, "value" in cell ? cell.value : null]
+        })
+      )
+    )
+  // Знизу вгору: батько стоїть перед дітьми, тож останній показаний, коли він
+  // глибший, — під цим рядком.
+  for (const line of [...lines].reverse()) {
+    const level = line.key.length
+    if (level === 0 || level < (kept.at(-1)?.key.length ?? 0) || holds(line))
+      kept.push(line)
+  }
+  return kept.reverse()
 }
 
 /** Рядки чи колонки одного блоку, ще без назв і порядку. */
@@ -462,13 +497,13 @@ function partOf(
             ])
           )
       )
-      return inOrder(
+      const ordered = inOrder(
         resolved,
         part.rows[block]!,
         [...lines.values()].map((pair) => ({
           ...pair,
           key: naming(pair.row),
-          // Порядок — за підсумковою колонкою першого блоку.
+          // Порядок і відбір — за підсумковою колонкою першого блоку.
           cell: (id) =>
             across[0]!.cellOf(
               { row: pair.row.length, col: 0 },
@@ -478,7 +513,8 @@ function partOf(
         })),
         targets,
         collator
-      ).map(({ key }) => {
+      )
+      return passing(resolved, ordered).map(({ key }) => {
         const own = pathOf(resolved, key)
         return {
           block,

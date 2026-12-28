@@ -9,7 +9,9 @@ import {
 } from "./filter-evaluator"
 import { conditionLeaves } from "../kinds/presentation"
 import type { Filter, FilterCondition } from "./read"
+import { reportCellAttribute } from "./report-cell"
 import {
+  actingMeasures,
   refusedReportSettings,
   reportStandardFieldOf,
   reportStandardPlaces,
@@ -47,6 +49,7 @@ export function reportMeasureFacts({
 }: Pick<CatalogEntryReport, "measures">): ReportMeasureFacts {
   const byId = new Map(measures.map((one) => [one.id, one]))
   return {
+    isMeasure: (id) => byId.has(id),
     componentsOf: (id) => {
       const measure = byId.get(id)
       return measure !== undefined && "formula" in measure
@@ -113,18 +116,17 @@ export function reportSettingsRefusals(
   const isOwn = parts.map(({ measures: own = [] }, p) =>
     known(own, ["parts", p, "measures"])
   )
-  const ordered = order.flatMap(({ by }, i) => {
-    if (measures.has(by)) return [by]
-    if (!columns.has(by)) add(["order", i, "by"])
-    return []
+  order.forEach(({ by }, i) => {
+    if (!measures.has(by) && !columns.has(by)) add(["order", i, "by"])
   })
 
   const facts = reportMeasureFacts(report)
+  const acting = actingMeasures(settings, facts.isMeasure)
   const isMeasured = isShared && isOwn.every(Boolean)
   if (isMeasured)
     parts.forEach(({ measures: own }, p) => {
       const within = withinAggregateLimit(
-        [...(own ?? settings.measures), ...ordered],
+        [...(own ?? settings.measures), ...acting],
         facts.componentsOf,
         (id) => {
           const measure = measures.get(id)!
@@ -139,10 +141,12 @@ export function reportSettingsRefusals(
 
   // Лист судить той самий суддя, що й умови оголошення.
   const fields: FieldInfo = new Map(
-    [...columns].map(([id, attribute]) => [
-      id,
-      { type: attribute.type, attribute },
-    ])
+    [
+      ...columns,
+      ...report.measures.map(
+        ({ id }) => [id, reportCellAttribute(id)] as const
+      ),
+    ].map(([id, attribute]) => [id, { type: attribute.type, attribute }])
   )
   const collator = filterCollator(sortLanguage)
   filters.forEach(({ where }, i) => {

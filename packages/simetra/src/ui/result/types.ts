@@ -34,6 +34,8 @@ export type ResultCell =
   | { readonly type: "hiddenRef"; readonly id: string }
   /** The field is empty: a real value, another group than `hiddenRef`. */
   | { readonly type: "empty" }
+  /** The value lies in a row the reader may not see: all of them are one group. */
+  | { readonly type: "noAccess" }
   /** A value the client catalog does not know (`isUnknownValue`). */
   | { readonly type: "unknown" }
   | { readonly type: "missing"; readonly reason: MissingReason }

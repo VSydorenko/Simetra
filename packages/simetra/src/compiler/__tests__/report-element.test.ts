@@ -6,7 +6,13 @@ import {
   compile,
   renameElement,
 } from "simetra/compiler"
+import {
+  reportFieldColumns,
+  reportSettingsRefusals,
+  reportVariantSettings,
+} from "simetra/model"
 import { kitchenSink } from "./fixtures/kitchen-sink"
+import { PATH_FIELD, reportPathFiles } from "./fixtures/report-path"
 import { uuid } from "./helpers"
 
 // Елемент `report` форми: імена стають `id`, а поле мусить називати запис форми.
@@ -23,8 +29,7 @@ interface Named {
 }
 
 /** Повна фікстура, де форма `file` закінчується звітом про залишки. */
-function files(element: Json, file = ITEM) {
-  const found = kitchenSink()
+function files(element: Json, file = ITEM, found = kitchenSink()) {
   const object = JSON.parse(found.get(file)!) as {
     attributes?: { name: string; required?: boolean }[]
   }
@@ -101,6 +106,66 @@ describe("a report on the form of an object", () => {
         params: { report: "StockFlow", field, fields },
       },
     ])
+  })
+
+  // Мутація: звірено вимір, а не реквізит, який поле бере.
+  describe("with a field through a reference", () => {
+    const ORG = "catalogs/Organization/Organization.meta.json"
+    const through = (attribute: string, file: string) =>
+      compile(
+        files({ field: "through" }, file, reportPathFiles(["item", attribute]))
+      )
+
+    it.each([
+      ["the group of an item on the item", "parent", ITEM],
+      ["the organization of an item on the organization", "itemOrg", ORG],
+    ])("%s: the card holds the field to its record", async (_, name, file) => {
+      const { model, diagnostics } = await through(name, file)
+      expect(errors(diagnostics)).toEqual([])
+      const client = buildClientCatalog(buildRuntimeCatalog(model!), model!)
+      const { id } = JSON.parse(kitchenSink().get(file)!) as Named
+      const { form } = client.interface!.objects.find((o) => o.id === id)!
+      const element = form.elements.at(-1)!
+      if (element.type !== "report") throw new Error("not a report")
+      expect(element.field).toBe(PATH_FIELD)
+      // Те, що картка кладе у відбір (`ui/card/card-report.ts`): `id` запису.
+      const report = client.reports!.find((r) => r.id === element.report)!
+      const columns = reportFieldColumns(
+        report,
+        client.registers!.find((r) => r.id === report.sources[0]!.register)!,
+        client.objects
+      )
+      expect(columns.get(element.field)!.ref!.object).toBe(id)
+      const where = {
+        ...{ attribute: element.field, op: "eq" as const, value: uuid(1) },
+      }
+      const settings = {
+        ...reportVariantSettings(report.variants[0]!),
+        filters: [{ where }],
+      }
+      expect(
+        reportSettingsRefusals(report, settings, {
+          ...{ columns, recorderAvailable: true, sortLanguage: "en" },
+        })
+      ).toEqual([])
+    })
+
+    it.each([
+      ["a value of an item", "itemSku", ITEM, "item"],
+      ["the organization of an item", "itemOrg", ITEM, "item"],
+      ["the group of an item", "parent", ORG, ""],
+    ])(
+      "refuses %s where it is no such record",
+      async (_, name, file, fields) => {
+        const { diagnostics } = await through(name, file)
+        expect(errors(diagnostics)).toMatchObject([
+          {
+            ...{ code: "form.report-field-target", file },
+            params: { field: "through", fields },
+          },
+        ])
+      }
+    )
   })
 
   it("a renamed field is renamed on the form", async () => {
