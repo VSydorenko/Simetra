@@ -634,6 +634,115 @@ describe("required attributes of a declared form", () => {
     ).toEqual([["form.required-missing", "create", "yes"]])
   })
 
+  describe("a read-only element", () => {
+    const closed = (attribute: string) => ({
+      ...field(attribute),
+      readOnly: true,
+    })
+    /** Форма документа з реквізитом `reason`. */
+    const reasoned = (flags: Json) =>
+      domain(
+        (file) =>
+          file === NOTE
+            ? [field("date"), closed("reason")]
+            : file === CARD
+              ? [field("title")]
+              : undefined,
+        {},
+        {
+          attributes: [
+            attribute("reason", {
+              ...{ id: uuid(41), type: "Integer", required: true },
+              ...flags,
+            }),
+          ],
+        }
+      )
+    const refused = async (files: Map<string, string>) =>
+      errors(await compileRights(files)).map(
+        ({ code, pointer, params }): Record<string, unknown> => ({
+          ...{ code, pointer },
+          ...params,
+        })
+      )
+    const UNFILLED = "form.read-only-unfilled"
+
+    // Порада називає типове значення лише там, де його можна оголосити.
+    it.each<[string, Json, Json | undefined]>([
+      ["a number", {}, { defaultValue: 5 }],
+      ["an array", { array: true }, undefined],
+      [
+        "a reference",
+        { type: "Ref", ref: { kind: "Catalog", name: "Card" } },
+        undefined,
+      ],
+    ])(
+      "of a required attribute nothing fills, %s; its advice compiles clean",
+      async (_case, flags, preset) => {
+        const [found, ...rest] = await refused(reasoned(flags))
+        expect(rest).toEqual([])
+        expect(found).toMatchObject({
+          ...{ code: UNFILLED, pointer: `${AT}/1/readOnly` },
+          ...{ attribute: "reason", requiredOn: "posting" },
+        })
+        expect(found!.literal).toBe(preset === undefined ? "none" : undefined)
+        for (const advice of [
+          { filledByCode: true },
+          ...(preset === undefined ? [] : [preset]),
+        ])
+          expect(await refused(reasoned({ ...flags, ...advice }))).toEqual([])
+      }
+    )
+
+    it("of an optional attribute is accepted", async () => {
+      expect(await refused(reasoned({ required: false }))).toEqual([])
+    })
+
+    it("of a contribution", async () => {
+      const found = await refused(
+        domain((file) => (file === CARD ? [slot(25, "side")] : undefined), {
+          contributions: [{ slot: "side", element: closed("title") }],
+        })
+      )
+      expect(found).toMatchObject([
+        {
+          code: UNFILLED,
+          pointer: "/presentation/contributions/0/element/readOnly",
+          requiredOn: "create",
+        },
+      ])
+    })
+
+    it("of a column", async () => {
+      const columns = (extra: Json) => ({
+        ...table("memo"),
+        children: [
+          { type: "column", attribute: "memo", readOnly: true },
+          { type: "column", attribute: "qty", ...extra },
+        ],
+      })
+      const of = (extra: Json, flags: Json = {}) =>
+        refused(withRows(CARD, [columns(extra)], flags))
+      expect(await of({ readOnly: true })).toMatchObject([
+        {
+          ...{ code: UNFILLED, pointer: `${AT}/1/children/1/readOnly` },
+          ...{ section: "lines", attribute: "qty", requiredOn: "create" },
+        },
+      ])
+      expect(await of({ readOnly: false })).toEqual([])
+      expect(await of({ readOnly: true }, { filledByCode: true })).toEqual([])
+    })
+
+    it("of the date of a document has its own reason", async () => {
+      const found = await refused(
+        domain((file) => (file === NOTE ? [closed("date")] : undefined))
+      )
+      expect(found.filter(({ code }) => code === UNFILLED)).toMatchObject([
+        { attribute: "date", autotime: "yes", builtIn: "yes" },
+      ])
+    })
+  })
+
   // Типову форму будує компілятор: судиться лише оголошена (тут — Card).
   it("judges only a declared form (here Card alone)", async () => {
     const result = await compileRights(domain(() => undefined))

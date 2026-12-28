@@ -1341,6 +1341,33 @@ describe("таблиця рядків — фокус після дії", () => {
     expect(focused()).toBe("1.qty")
   })
 
+  it("перша колонка лише для читання: новий рядок і `Enter` ведуть у наступну", async () => {
+    const id = (n: number) =>
+      `00000000-0000-4000-8000-${String(800 + n).padStart(12, "0")}`
+    const attributes = ["amount", "qty"].map((name, i) =>
+      plain(name, { type: "Integer", id: id(i) })
+    )
+    const section = catalogEntrySection({ attributes })
+    const own = { movable: true }
+    const o = await open({
+      entry: { tabularSections: [section] },
+      form: [
+        {
+          ...{ type: "table", section: section.id, ...own },
+          children: attributes.map((one, i) => ({
+            ...{ type: "column", attribute: one.id!, ...own },
+            readOnly: i === 0,
+          })),
+        },
+      ],
+    })
+    o.press("addLine")
+    expect(o.rows()[0]!.querySelectorAll("input")).toHaveLength(1)
+    expect(focused()).toBe("0.qty")
+    fireEvent.keyDown(o.at(0, "qty"), { key: "Enter" })
+    expect(focused()).toBe("1.qty")
+  })
+
   it("жодної колонки з редактором: фокус на дії доданого рядка", async () => {
     const o = await open({
       entry: {
