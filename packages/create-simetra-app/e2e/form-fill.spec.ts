@@ -156,6 +156,8 @@ for (const width of [1280, 390]) {
       await expect(comment).toBeVisible()
       await expect(status(page)).toHaveText("")
 
+      // Другий рядок ще порожній: ціни першого він не спиняє
+      await page.locator('[data-do="addLine"]').click()
       await page.locator('[data-do="addLine"]').click()
       await choose(page, o.bolt)
       await expect(cell(page, "Price")).toHaveValue("12.50")

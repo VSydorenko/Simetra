@@ -81,10 +81,11 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
       cause.type === "new"
         ? await openingPrices(ctx, lines)
         : await changedPrices(ctx, lines, cause.changed)
-    // Рядок, якого у відповіді немає, форма прибрала б
+    // Рядок, якого у відповіді немає, форма прибрала б. Щойно доданий ключа
+    // ціни ще не має, а ключ без значення сервер відхиляє
     const filled = priced.map(({ ref, quantity, price }) => ({
       ref,
-      price,
+      price: price ?? null,
       amount: lineAmount(quantity, price),
     }))
     return {
