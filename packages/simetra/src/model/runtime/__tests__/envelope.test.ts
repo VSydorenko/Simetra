@@ -6,6 +6,7 @@ import {
   dataResponseSchema,
   versionValueSchema,
   wireChangeSchema,
+  wireFillResultSchema,
   wireCommandErrorSchema,
   wireWriteErrorSchema,
   runResponseSchema,
@@ -31,7 +32,7 @@ import {
 import type { CommandError } from "../errors"
 import { OBJECT_OPERATIONS, type ObjectOperation } from "../operation"
 import { rightsValueSchema } from "../rights-snapshot"
-import { READ_BATCH_MAX, type KnownVersions } from "../read"
+import { READ_BATCH_MAX, TABULAR_LINES_MAX, type KnownVersions } from "../read"
 import type { Change, RunOperationResult } from "../result"
 import { OBJECT_ID, SECTION_ID } from "./entries"
 
@@ -1284,6 +1285,81 @@ describe("wire schemas", () => {
     ["groups with more", false, { groups: [], more: true }],
   ])("wireReadResultSchema: %s", (_, ok, value) => {
     expect(wireReadResultSchema.safeParse(value).success).toBe(ok)
+  })
+})
+
+describe("the fill envelope", () => {
+  const LINE = "00000000-0000-4000-8000-0000000000f1"
+  const fill = (more: Record<string, unknown> = {}) => ({
+    subject: "s",
+    request: {
+      ...{ type: "fill", object: OBJECT_ID, target: { new: true } },
+      ...{ cause: { type: "new" }, values: { title: null } },
+      ...more,
+    },
+  })
+  const change = (...changed: unknown[]) =>
+    fill({ target: { id: ID }, cause: { type: "change", changed } })
+  const cell = { section: LINE, rowId: ID, attribute: "price" }
+
+  it.each<[string, boolean, unknown]>([
+    ["a new record; an erased value is null", true, fill()],
+    [
+      "a new record in a scope, from a source",
+      true,
+      fill({
+        target: { new: true, scope: ID },
+        source: { object: OBJECT_ID, id: ID },
+      }),
+    ],
+    [
+      "a change of the header and of a line",
+      true,
+      change(cell, { attribute: "date" }),
+    ],
+    ["a change of nothing", false, change()],
+    [
+      "a cell without its line",
+      false,
+      change({ section: LINE, attribute: "price" }),
+    ],
+    [
+      "a line without its section",
+      false,
+      change({ rowId: ID, attribute: "price" }),
+    ],
+    [
+      "a target both new and stored",
+      false,
+      fill({ target: { new: true, id: ID } }),
+    ],
+    ["a target that is neither", false, fill({ target: {} })],
+    ["a cause of another kind", false, fill({ cause: { type: "copy" } })],
+    // Запит нічого не звіряє з базою: версія в ньому обіцяла б зайве.
+    ["a version", false, fill({ expectedVersion: 1 })],
+  ])("%s: %s", (_case, taken, request) => {
+    expect(dataRequestSchema.safeParse(request).success).toBe(taken)
+  })
+
+  it("the lines keep the limit of a run", () => {
+    const lines = Array.from({ length: TABULAR_LINES_MAX + 1 }, () => ({}))
+    expect(
+      dataRequestSchema.safeParse(fill({ tabularSections: { [LINE]: lines } }))
+        .success
+    ).toBe(false)
+  })
+
+  it("the answer: changes, or nothing at all", () => {
+    const parse = (value: unknown) =>
+      wireFillResultSchema.safeParse(value).success
+    expect(parse({})).toBe(true)
+    expect(
+      parse({
+        values: { amount: "5.00", title: null },
+        tabularSections: { [LINE]: [{ id: ID }] },
+      })
+    ).toBe(true)
+    expect(parse({ rows: [] })).toBe(false)
   })
 })
 
