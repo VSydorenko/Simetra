@@ -92,6 +92,9 @@ interface CellMenu {
 export const columnTitle = ({ over, title }: SheetPart["columns"][number]) =>
   over === "" ? title : `${over} · ${title}`
 
+/** Поза HTTPS буфера немає; `Ctrl+C` там діє й далі. */
+const clipboardOf = () => navigator.clipboard as Clipboard | undefined
+
 const collapseKey = (part: string, row: string) => `${part} ${row}`
 
 /** Рядки поза згорнутими групами. */
@@ -276,8 +279,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     const press = pressOf(place)
     if (menuOf === undefined || press === undefined) return []
     const items = menuOf(press)
-    // Поза HTTPS буфера немає; `Ctrl+C` там діє й далі.
-    const clipboard = navigator.clipboard as Clipboard | undefined
+    const clipboard = clipboardOf()
     return clipboard === undefined
       ? items
       : [
@@ -323,12 +325,46 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     if (cell === undefined) returning.current = menuPlace
     return cell ?? area
   }
+  const cellOf = (event: { target: EventTarget }) =>
+    (event.target as HTMLElement).closest<HTMLElement>("[data-place]")
   const pressedAt = (event: { target: EventTarget }) => {
-    const key = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-place]"
-    )?.dataset.place
+    const key = cellOf(event)?.dataset.place
     return key === undefined ? undefined : placeOf(key)
   }
+  /**
+   * Чи відкриє натиск меню. Те саме питає наведення: підкреслення не обіцяє дії,
+   * якої немає. Де значення немає, натискати нічого; меню рядка там дають права
+   * кнопка й `Enter`.
+   */
+  const isPressable = (place: Place): boolean => {
+    const press = pressOf(place)
+    return (
+      press !== undefined &&
+      press.cell?.type !== "missing" &&
+      menuOf !== undefined &&
+      // «Копіювати» є в кожному меню, тож пунктів питаємо лише без нього: серед них
+      // код застосунку, а він діє на відкриття меню, не на рух миші.
+      (clipboardOf() !== undefined || itemsOf(place).length > 0)
+    )
+  }
+  // Позначку ставимо на саму клітинку, а не через стан: наведення не малює рядків,
+  // а меню питають лише про клітинку під вказівником.
+  const hovered = useRef<HTMLElement | null>(null)
+  const mark = (cell: HTMLElement | null) => {
+    hovered.current?.removeAttribute("data-pressable")
+    hovered.current = cell
+    if (cell !== null && isPressable(placeOf(cell.dataset.place!)))
+      cell.setAttribute("data-pressable", "")
+  }
+  const onMouseOver = (event: MouseEvent) => {
+    const cell = cellOf(event)
+    if (cell !== hovered.current) mark(cell)
+  }
+  // Новий результат під нерухомим вказівником: клітинка та сама, а меню вже інше.
+  useLayoutEffect(() => {
+    const cell = hovered.current
+    mark(cell?.isConnected === true ? cell : null)
+  }, [parts])
   const onClick = (event: MouseEvent) => {
     const place = pressedAt(event)
     // Кнопка в клітинці — назва, що відкриває картку, чи згортання.
@@ -337,6 +373,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       (event.target as HTMLElement).closest("button") !== null
     )
       return
+    if (!isPressable(place)) return
     if (event.detail > 1) {
       if (event.detail > 2) return
       // Перший натиск меню вже відкрив, другий вибирає в ньому перше.
@@ -465,6 +502,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         "data-scroll": "sheet",
         tabIndex: 0,
         ...{ onKeyDown, onFocus, onClick, onContextMenu, onCopy },
+        ...{ onMouseOver, onMouseLeave: () => mark(null) },
       },
       state !== "previous"
         ? null
