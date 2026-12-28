@@ -3,11 +3,15 @@ import {
   CommandFailure,
   REJECT_MESSAGE_MAX,
   WireEncodeError,
+  dayInZone,
   encodeColumns,
+  isDate,
   isPlainObject,
   metadataRefSchema,
+  normalDateTime,
   rejectMessageSchema,
   shortageKeyAttributes,
+  zonedDayEnd,
 } from "simetra/model"
 import type {
   CommandError,
@@ -228,9 +232,15 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
     additionalProperties: phase.additionalProperties,
     user: tx.user,
     ...(tx.act === undefined ? {} : { act: { sub: tx.act.sub } }),
-    // Моменту ще немає з чого рахувати: відмова, а не чужий годинник.
-    at() {
-      throw misuse("ctx.at is not available")
+    at(value) {
+      if (!valid()) throw misuse()
+      // Годинник процесу «зараз» не замінює: відповідь без часу — вада T3.
+      if (tx.now === undefined) {
+        tx.anomaly(new Error("the setup statement answered no database clock"))
+      }
+      const moment = momentAt(value, tx.now, tx.state.catalog.timezone)
+      if (typeof moment === "object") throw misuse(moment.refused)
+      return moment
     },
     // Одна реалізація під обома перевантаженнями `HookContext.run`: `null`
     // дає лише операція без рядка (`isRowlessOperation`), і це тримає фаза.
@@ -347,6 +357,39 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   }
   // Типи розділяють контекст запису й проведення; рантайм — одна форма.
   return Object.freeze(ctx)
+}
+
+/**
+ * The moment `ctx.at` gives for a document date; `now` is the clock of the
+ * attempt. A refusal never repeats the value: it goes to the journal.
+ */
+// Хук JS може передати що завгодно, тож тип аргументу тут нічого не гарантує.
+function momentAt(
+  value: unknown,
+  now: string,
+  timezone: string
+): string | { refused: string } {
+  if (value === undefined || value === null) return now
+  if (typeof value === "string") {
+    if (normalDateTime(value) !== undefined) return value
+    if (isDate(value)) {
+      if (value === dayInZone(now, timezone)) return now
+      return (
+        zonedDayEnd(value, timezone) ?? {
+          refused:
+            "ctx-at-range: ctx.at got a day whose end is outside the years a moment can hold. " +
+            "A day other than today gives its last instant, and a moment is within years 1–9999. " +
+            "Check the date before ctx.at, or pass a full moment.",
+        }
+      )
+    }
+  }
+  return {
+    refused:
+      "ctx-at-value: ctx.at got a value that is not a document date. " +
+      "The value is a moment with an offset, a day YYYY-MM-DD, null or undefined. " +
+      "Pass the date as the draft holds it: ctx.at(draft.values?.date).",
+  }
 }
 
 // Перевіряється і йде далі одна копія: геттер хука прочитано один раз.

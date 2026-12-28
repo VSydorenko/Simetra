@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { inCall } from "../call-scope"
 import { callLimit } from "../call-limit"
 import type { TransactionHandle } from "../db-transaction"
-import { rejectNested } from "../hook-context"
+import { callHook, rejectNested, type HookPhase } from "../hook-context"
 import { claimsText, runTrial, type RuntimeState } from "../transaction"
 import { databaseError, recordingSink, shapesOf } from "./diagnostics-support"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
 import { catalog } from "./fixtures"
 import {
   COMMIT,
+  HARNESS_NOW,
   ROLE,
   ROLLBACK,
   answer,
@@ -137,6 +138,20 @@ describe("mode trial", () => {
     expect(caught).toHaveLength(1)
     expect(error).toEqual({ code: "command.nested" })
     expect(db.calls).not.toContainEqual(COMMIT)
+  })
+
+  it("a hook works in its frame: ctx.at gives the clock of the attempt", async () => {
+    const { state } = stateOf()
+    const phase = {
+      object: catalog.objects[0]!,
+      op: { action: "create", id: "00000000-0000-4000-8000-000000000001" },
+      ordinal: 0,
+      additionalProperties: new Map(),
+      runNested: async () => null,
+    } as unknown as HookPhase
+    expect(
+      await trial(state, (tx) => callHook(tx, phase, (ctx) => ctx.at()))
+    ).toBe(HARNESS_NOW)
   })
 
   it("a trial inside a trial is command.nested", async () => {
