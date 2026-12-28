@@ -4297,11 +4297,17 @@
     gap: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   }
 
+  /* Одна висота з кнопкою значення поруч */
+  .simetra-lines__line > .simetra-select,
+  .simetra-lines__line > .simetra-period .simetra-select {
+    height: var(--spacing-control-md);
+  }
+
   /* Назва періоду вже стоїть на початку рядка; диктор чує її з поля */
   .simetra-lines__line
     > .simetra-period
     > .simetra-field
-    > .simetra-field__caption {
+    > .simetra-field__label {
     position: absolute;
     width: 1px;
     overflow: hidden;
