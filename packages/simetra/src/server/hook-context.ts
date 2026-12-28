@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
   CommandFailure,
+  HOOK_READ_LIMITS,
   REJECT_MESSAGE_MAX,
   WireEncodeError,
   dayInZone,
@@ -9,15 +10,18 @@ import {
   isPlainObject,
   metadataRefSchema,
   normalDateTime,
+  readQuerySchemaOf,
   rejectMessageSchema,
   shortageKeyAttributes,
   zonedDayEnd,
 } from "simetra/model"
 import type {
   BeforeWriteContext,
+  Candidate,
   CommandError,
   FillingContext,
   HookContext,
+  LogicalRow,
   Operation,
   BalanceRow,
   PostingContext,
@@ -27,6 +31,7 @@ import type {
   RuntimeObject,
   Shortage,
 } from "simetra/model"
+import type { ObjectState } from "./candidate"
 import { refOf, withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
 import { executeRead, prepareRead } from "./read"
@@ -207,15 +212,58 @@ export function callHook<T>(
 export function callBeforeWrite<T>(
   tx: TransactionHandle,
   phase: HookPhase,
-  hook: (ctx: BeforeWriteContext) => T | Promise<T>
+  { candidate, stored }: { candidate: ObjectState; stored?: ObjectState },
+  hook: (args: {
+    ctx: BeforeWriteContext
+    candidate: Candidate<object>
+    stored?: Candidate<object>
+  }) => T | Promise<T>
 ): Promise<T> {
   return settleHook(
     tx,
     phase,
-    (scope) => hook(contextOf(tx, phase, scope)),
+    (scope) => {
+      const { track } = commonOf(tx, phase, scope)
+      const shown = (state: ObjectState) => shownState(phase, state, track)
+      return hook({
+        ctx: contextOf(tx, phase, scope),
+        candidate: shown(candidate),
+        ...(stored === undefined ? {} : { stored: shown(stored) }),
+      })
+    },
     phase
   )
 }
+
+/**
+ * Стан об'єкта для хука: копії, тож змінене на місці запису не міняє, а `rows`
+ * діє, лише поки діє `ctx` цього хука.
+ */
+const shownState = (
+  { object }: HookPhase,
+  state: ObjectState,
+  track: <R>(work: () => Promise<R>) => Promise<R>
+): Candidate<object> => ({
+  values: structuredClone(state.values),
+  rows: (name: string) =>
+    track(async () => {
+      const section = object.tabularSections.find((s) => s.name === name)
+      if (section === undefined)
+        throw new Error(
+          `candidate-section-unknown: beforeWrite of ${object.kind}.${object.name} asked for the rows of ${name}. ` +
+            "rows takes the name of a tabular section of the object. " +
+            (object.tabularSections.length === 0
+              ? "This object has none: remove the call."
+              : `Use one of: ${object.tabularSections.map((s) => s.name).join(", ")}.`)
+        )
+      return structuredClone(await state.rows(section)) as LogicalRow[]
+    }),
+})
+
+let readSchema: ReturnType<typeof readQuerySchemaOf> | undefined
+/** Схема `ctx.read`: та сама, що в запиту, лише з межами коду застосунку. */
+const hookReadSchema = () =>
+  (readSchema ??= readQuerySchemaOf(HOOK_READ_LIMITS))
 
 /** {@link callHook} for `filling`: its `ctx` only reads. */
 export function callFilling<T>(
@@ -311,7 +359,7 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
   const common: FillingContext = {
     object: { kind: object.kind, name: object.name },
     user: tx.user,
-    ...(tx.act === undefined ? {} : { act: { sub: tx.act.sub } }),
+    ...(tx.act === undefined ? {} : { act: { sub: tx.act.sub.toLowerCase() } }),
     at(value) {
       if (!valid()) throw misuse()
       // Годинник процесу «зараз» не замінює: відповідь без часу — вада T3.
@@ -325,7 +373,12 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
     // Форму результату задає форма запиту; `executeRead` будує її з плану.
     read: <Q extends ServerReadQuery>(query: Q) =>
       track(async () => {
-        const prepared = prepareRead(tx.state.catalog, query)
+        const prepared = prepareRead(
+          tx.state.catalog,
+          query,
+          undefined,
+          hookReadSchema()
+        )
         if ("error" in prepared) tx.abort(prepared.error)
         const { object: target, plan } = prepared
         try {

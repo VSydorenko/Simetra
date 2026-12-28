@@ -1901,15 +1901,18 @@ export function issueReason(error: z.ZodError): string | undefined {
  * `command.invalid` before the database. `known` is allowed only where
  * `knownFormAllowed` allows it, else `reason: "known-form"`. `object` — the
  * read target: a catalog object or, for a register form, the register.
+ * `schema` holds the bounds of the entrance: a hook reads longer lists than a
+ * request over the network.
  */
 export function prepareRead(
   catalog: RuntimeCatalog,
   query: unknown,
-  known?: unknown
+  known?: unknown,
+  schema = readQuerySchema
 ): { object: ReadTarget; plan: ReadPlan } | { error: CommandError } {
   let parsed: ReturnType<typeof readQuerySchema.safeParse>
   try {
-    parsed = readQuerySchema.safeParse(query)
+    parsed = schema.safeParse(query)
   } catch {
     // Геттер, що кидає, чи відкликаний `Proxy` у запиті.
     return { error: { code: "command.invalid" } }

@@ -104,7 +104,9 @@ export interface HookContext {
   run(operation: HookOperation): Promise<Record<string, unknown> | null>
   /**
    * Reads under the command role with the user's claims, in the command's
-   * transaction: object forms and register forms.
+   * transaction: object forms and register forms. `in` takes up to
+   * `TABULAR_LINES_MAX` values (200 for a polymorphic reference), and `limit`
+   * up to as many rows: one read finds the rows for all lines of a document.
    */
   read<Q extends ServerReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**
@@ -320,10 +322,20 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
    * Changes the draft or refuses, before the row is stored. It runs only after
    * the database admitted the person: an existing row is already locked and
    * read as the last writer left it. The core judges the result once more.
+   *
+   * Compute from `candidate`: it has the whole object also when one cell
+   * changed. Compare with `stored` to see what changed: a line with another
+   * product and no price has the price of the previous product in `candidate`.
+   * Return only `draft`; `candidate` and `stored` are copies.
    */
   beforeWrite?(args: {
     ctx: BeforeWriteContext
+    /** What the operation names: an absent key is not an erased value. */
     draft: Draft<E>
+    /** The stored row, as the last writer left it; absent for a new row. */
+    stored?: Candidate<E>
+    /** The stored row, or the defaults of a new one, under the draft. */
+    candidate: Candidate<E>
   }): Draft<E> | Promise<Draft<E>>
   onWrite?(args: { ctx: HookContext; row: WrittenRow<E> }): void | Promise<void>
   /**
