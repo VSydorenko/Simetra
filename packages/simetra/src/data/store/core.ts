@@ -3384,7 +3384,17 @@ export function createCore(options: {
       session.commit(
         (scope) => {
           try {
-            applySnapshot(ssr, scope, parsed)
+            // Свій знімок прав іншої версії: залишок, порахований за правами
+            // рендера, показувати не можна, а втрати, що його прибрала б, уже
+            // не буде.
+            applySnapshot(
+              ssr,
+              scope,
+              rights === undefined ||
+                rights.rightsVersion === sent?.rightsVersion
+                ? parsed
+                : { ...parsed, results: [] }
+            )
           } finally {
             // Слот, якого не взяв жоден вигляд, не лишається без власника.
             ops.sweep(scope)

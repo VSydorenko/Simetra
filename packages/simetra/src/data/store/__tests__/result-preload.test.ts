@@ -296,6 +296,21 @@ describe("a result in the snapshot of the server", () => {
     })
   })
 
+  it("rows read by other rights than the core already has are not taken", async () => {
+    const h = await rendered()
+    grant(h.fake, rightsOf())
+    h.fake.setRegisterRows(STOCK, "movements", [])
+    const core = browserOver(h)
+    await core.preloadRights()
+    core.hydrate(h.snapshot)
+    const handle = core.result(withTask)
+    expect(handle.getSnapshot()).toMatchObject({ status: "loading", rows: [] })
+    watchResult(handle)
+    core.endHydration()
+    await settle()
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+  })
+
   it("a right lost since the render takes the rows away", async () => {
     const h = await rendered()
     const core = browserOver(h)

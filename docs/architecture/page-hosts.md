@@ -23,48 +23,48 @@
 
 ## Будова
 
-| Частина                                                                                                   | Де (`packages/simetra/src/ui/`)                                       |
-| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| хост картки, запит картки `cardQuery`                                                                     | `card/card-host.ts`                                                   |
-| рухи проведеного документа                                                                                | `card/movements.ts`                                                   |
-| код форми об'єкта в картці: порти обробника, завантаження, смуга                                          | `card/form-code.ts`                                                   |
-| екран регістра `RegisterHost` (публічний), його таблиця й адреса | `register/register-host.ts`, `register/register-table.ts`, `register/register-address.ts` |
-| хук картки `useCardForm` над контролером форми (поза `simetra/ui` не експортується)                       | `card/use-card-form.ts`                                               |
-| картка нового запису `NewCardHost` (публічна), її хук                                                     | `card/new-card-host.ts`, `card/use-new-card-form.ts`                  |
-| хук питання виходу `useExitQuestion` (публічний, без розмітки)                                            | `exit-question.ts`                                                    |
-| `inert` поза живими регіонами `blockInput` (публічний) і хук над ним `useBlockedInput` (не експортується) | `block-input.ts`                                                      |
-| вікно питання хоста картки (поза `simetra/ui` не експортується)                                           | `card/question-dialog.ts`                                             |
-| примітиви модального вікна `Dialog` і питання `Question` (поза `simetra/ui` не експортуються)             | `primitives/dialog.ts`                                                |
-| картка наявного запису у вікні `CardWindow` (публічна)                                                    | `card/card-window.ts`                                                 |
-| вікно запису над списком маршруту (T6, поруч із `ui/`)                                                    | `../shell/record-window.ts`                                           |
-| спільна частина вікна з хостом сторінки: сторож і закриття                                                | `card/host-window.ts`                                                 |
-| вікна поля посилання: дії, вибір, новий запис, рівні                                                      | `fields/ref-windows.ts`                                               |
-| список у вікні вибору, картка нового запису у вікні (внутрішні)                                           | `list/pick-window.ts`, `card/new-card-window.ts`                      |
-| право команди об'єкта `useOperationRight`: назву права дає каталог, а не ім'я дії                         | `operation-right.ts`                                                  |
-| позначка на видалення в картці                                                                            | `card/mark-deletion.ts`                                               |
-| стан читання хоста: живі регіони, смуги, дії перечитування                                                | `primitives/host-status.ts`                                           |
-| смуга обриву оновлень наживо `LiveUpdatesNotice` (публічна)                                               | `live-updates-notice.ts`                                              |
-| модулі без React: чернетка, наслідки, тексти, сторож виходу                                               | `model/` (вхід `simetra/ui/model`)                                    |
-| мова й `translate` застосунку, текст відмови                                                              | `messages.ts`, `refusal.ts`                                           |
-| хост списку, запит списку `listQuery`, дочитування країв                                                  | `list/list-host.ts`                                                   |
-| спільна таблиця `ListTable`: шапка з порядком, прокрутка, порожній стан, фокус `useTableFocus`            | `list/list-table.ts`                                                  |
-| рядок таблиці `tableRow`: клітинки й лінії вузького рядка `narrowLines`                                   | `list/table-row.ts`                                                   |
-| смуга над таблицею `ListBar`, адреса та її зміни `useListAddress`                                         | `list/list-bar.ts`                                                    |
-| колонки списку й вибір людини                                                                             | `list/list-columns.ts`, `list/list-choice.ts`                         |
-| рядок пошуку: поле, текст → умова                                                                         | `list/search-field.ts`, `list/list-search.ts`                         |
-| вибраний скоуп: провайдер `SelectedScopeProvider`, умова на носій                                         | `selected-scope.ts`                                                   |
-| віртуалізатор `VirtualList`                                                                               | `list/virtual-list.ts`                                                |
-| число висоти рядка для віртуалізатора                                                                     | `list/row-height.ts`                                                  |
-| повернення фокусу                                                                                         | `return-focus.ts`                                                     |
-| примітиви: кнопка, поле, вибір, смуга повідомлення та інші                                                | `primitives/`                                                         |
-| токени теми й стилі компонентів                                                                           | `styles/`                                                             |
-| комірка стану й ключ повідомлення стану                                                                   | `list/state-cell.ts`                                                  |
-| панель вибірки                                                                                            | `list/selection-panel.ts`                                             |
-| панель відбору, форма умови, кнопка сортування                                                            | `list/filter-bar.ts`, `list/condition-form.ts`, `list/sort-button.ts` |
-| адреса списку ↔ умови й порядок                                                                           | `list/list-address.ts`                                                |
-| стартові числа віртуалізатора: висота рядка й області списку                                              | `list/geometry.ts`                                                    |
-| поля за логічним типом                                                                                    | `fields/`                                                             |
-| текст значення мовою інтерфейсу `valueText`, запис і читання числа                                        | `model/value-text.ts`                                                 |
+| Частина                                                                                                   | Де (`packages/simetra/src/ui/`)                                                           |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| хост картки, запит картки `cardQuery`                                                                     | `card/card-host.ts`                                                                       |
+| рухи проведеного документа                                                                                | `card/movements.ts`                                                                       |
+| код форми об'єкта в картці: порти обробника, завантаження, смуга                                          | `card/form-code.ts`                                                                       |
+| екран регістра `RegisterHost` (публічний), його таблиця й адреса                                          | `register/register-host.ts`, `register/register-table.ts`, `register/register-address.ts` |
+| хук картки `useCardForm` над контролером форми (поза `simetra/ui` не експортується)                       | `card/use-card-form.ts`                                                                   |
+| картка нового запису `NewCardHost` (публічна), її хук                                                     | `card/new-card-host.ts`, `card/use-new-card-form.ts`                                      |
+| хук питання виходу `useExitQuestion` (публічний, без розмітки)                                            | `exit-question.ts`                                                                        |
+| `inert` поза живими регіонами `blockInput` (публічний) і хук над ним `useBlockedInput` (не експортується) | `block-input.ts`                                                                          |
+| вікно питання хоста картки (поза `simetra/ui` не експортується)                                           | `card/question-dialog.ts`                                                                 |
+| примітиви модального вікна `Dialog` і питання `Question` (поза `simetra/ui` не експортуються)             | `primitives/dialog.ts`                                                                    |
+| картка наявного запису у вікні `CardWindow` (публічна)                                                    | `card/card-window.ts`                                                                     |
+| вікно запису над списком маршруту (T6, поруч із `ui/`)                                                    | `../shell/record-window.ts`                                                               |
+| спільна частина вікна з хостом сторінки: сторож і закриття                                                | `card/host-window.ts`                                                                     |
+| вікна поля посилання: дії, вибір, новий запис, рівні                                                      | `fields/ref-windows.ts`                                                                   |
+| список у вікні вибору, картка нового запису у вікні (внутрішні)                                           | `list/pick-window.ts`, `card/new-card-window.ts`                                          |
+| право команди об'єкта `useOperationRight`: назву права дає каталог, а не ім'я дії                         | `operation-right.ts`                                                                      |
+| позначка на видалення в картці                                                                            | `card/mark-deletion.ts`                                                                   |
+| стан читання хоста: живі регіони, смуги, дії перечитування                                                | `primitives/host-status.ts`                                                               |
+| смуга обриву оновлень наживо `LiveUpdatesNotice` (публічна)                                               | `live-updates-notice.ts`                                                                  |
+| модулі без React: чернетка, наслідки, тексти, сторож виходу                                               | `model/` (вхід `simetra/ui/model`)                                                        |
+| мова й `translate` застосунку, текст відмови                                                              | `messages.ts`, `refusal.ts`                                                               |
+| хост списку, запит списку `listQuery`, дочитування країв                                                  | `list/list-host.ts`                                                                       |
+| спільна таблиця `ListTable`: шапка з порядком, прокрутка, порожній стан, фокус `useTableFocus`            | `list/list-table.ts`                                                                      |
+| рядок таблиці `tableRow`: клітинки й лінії вузького рядка `narrowLines`                                   | `list/table-row.ts`                                                                       |
+| смуга над таблицею `ListBar`, адреса та її зміни `useListAddress`                                         | `list/list-bar.ts`                                                                        |
+| колонки списку й вибір людини                                                                             | `list/list-columns.ts`, `list/list-choice.ts`                                             |
+| рядок пошуку: поле, текст → умова                                                                         | `list/search-field.ts`, `list/list-search.ts`                                             |
+| вибраний скоуп: провайдер `SelectedScopeProvider`, умова на носій                                         | `selected-scope.ts`                                                                       |
+| віртуалізатор `VirtualList`                                                                               | `list/virtual-list.ts`                                                                    |
+| число висоти рядка для віртуалізатора                                                                     | `list/row-height.ts`                                                                      |
+| повернення фокусу                                                                                         | `return-focus.ts`                                                                         |
+| примітиви: кнопка, поле, вибір, смуга повідомлення та інші                                                | `primitives/`                                                                             |
+| токени теми й стилі компонентів                                                                           | `styles/`                                                                                 |
+| комірка стану й ключ повідомлення стану                                                                   | `list/state-cell.ts`                                                                      |
+| панель вибірки                                                                                            | `list/selection-panel.ts`                                                                 |
+| панель відбору, форма умови, кнопка сортування                                                            | `list/filter-bar.ts`, `list/condition-form.ts`, `list/sort-button.ts`                     |
+| адреса списку ↔ умови й порядок                                                                           | `list/list-address.ts`                                                                    |
+| стартові числа віртуалізатора: висота рядка й області списку                                              | `list/geometry.ts`                                                                        |
+| поля за логічним типом                                                                                    | `fields/`                                                                                 |
+| текст значення мовою інтерфейсу `valueText`, запис і читання числа                                        | `model/value-text.ts`                                                                     |
 
 **Таблиця не знає об'єкта.** `ListTable`, `tableRow` і `ListBar` беруть колонки,
 порядок і рядок `{ key, values, refs }`; стан, версії й запису каталогу рядка
@@ -339,7 +339,8 @@
   `registerQuery`, той самий, що в хоста: адреса, порядок, вибраний скоуп, `include`.
   «Чинні на дату» читає браузер: зріз буває повільним, а пакет спільний, тож його чекали б
   і колонки, і права, тобто вся сторінка. Документ руху перший кадр називає видом, назву
-  браузер дочитує.
+  браузер дочитує. Інше повільне читання сторінку тримає не довше за `ROWS_WAIT_MS`:
+  далі екран стає без рядків, а хост бере те саме читання.
 - **Обмеження.** «Чинні на дату» на мільйоні записів — 1–4 с у будь-якому порядку, крім
   ключа; звузьте відбір за виміром. Для періоду «секунда» «сьогодні» покаже й запис із
   пізнішою годиною, а документ бере значення на свою мить. Записи документів одного

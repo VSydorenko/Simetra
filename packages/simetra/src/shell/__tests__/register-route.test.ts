@@ -116,6 +116,26 @@ it("зріз на дату завантажувач не читає: сторі�
   })
 })
 
+it("повільне читання сторінки не тримає, і хост бере саме його", async () => {
+  const { router, element, reads, fake } = await opened(prices)
+  const { container } = render(element)
+  await flush()
+  fake.hold = (read) => read.register !== undefined
+  await act(() =>
+    router.navigate({
+      ...{ to: "/register", search: { sort: "price" } },
+    } as never)
+  )
+  await flush()
+  expect(state(container)).toBe("loading")
+  await act(async () => {
+    fake.take().answer()
+    await settle()
+  })
+  expect(state(container)).toBe("ready")
+  expect(reads()).toHaveLength(2)
+})
+
 it("повторний вхід читає наново, хоч вигляд ще тримається", async () => {
   const { router, element, reads, fake } = await opened(prices)
   const { container } = render(element)
