@@ -588,6 +588,23 @@ function PartTable(props: PartTableProps): ReactElement {
   // У порожній частині згортати нічого, тож і поля немає.
   const gutter = part.depth > 1 && !part.isEmpty
   const width = (gutter ? 1 : 0) + names + part.columns.length
+  /** Рядок зі словами на місці чисел: під назвами й числами, а не під рівнями. */
+  const words = (key: "report.empty" | "report.noRowPasses") =>
+    createElement(
+      "tr",
+      null,
+      gutter
+        ? createElement("td", { className: "simetra-sheet__gutter" })
+        : null,
+      createElement(
+        "td",
+        {
+          colSpan: names + part.columns.length,
+          className: "simetra-sheet__none",
+        },
+        message(key)
+      )
+    )
   const spacer = (height: number, key: string) =>
     height <= 0
       ? null
@@ -674,23 +691,7 @@ function PartTable(props: PartTableProps): ReactElement {
     createElement(
       "tbody",
       { ref: body },
-      part.isEmpty
-        ? createElement(
-            "tr",
-            null,
-            gutter
-              ? createElement("td", { className: "simetra-sheet__gutter" })
-              : null,
-            createElement(
-              "td",
-              {
-                colSpan: names + part.columns.length,
-                className: "simetra-sheet__none",
-              },
-              message("report.empty")
-            )
-          )
-        : null,
+      part.isEmpty ? words("report.empty") : null,
       spacer(before, "@before"),
       items.map((index) => {
         const row = rows[index]
@@ -709,17 +710,7 @@ function PartTable(props: PartTableProps): ReactElement {
             })
       }),
       spacer(after, "@after"),
-      part.isFiltered
-        ? createElement(
-            "tr",
-            null,
-            createElement(
-              "td",
-              { colSpan: width, className: "simetra-sheet__none" },
-              message("report.noRowPasses")
-            )
-          )
-        : null,
+      part.isFiltered ? words("report.noRowPasses") : null,
       createElement(Sizer, { part, names, gutter })
     )
   )
