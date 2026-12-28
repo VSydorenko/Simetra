@@ -84,8 +84,8 @@ previous value.
 ## Write records from code: the operation `write`
 
 The records of an independent register have no `id` and no version. Code writes
-them as a set with `runtime.run`, or with `ctx.run` in a hook (it returns `null`
-for a `write`). `filter` names a part of the key by equality, `records` the rest
+them as a set with `runtime.run`, or with `ctx.run` in a hook other than
+`beforeWrite` (it returns `null` for a `write`). `filter` names a part of the key by equality, `records` the rest
 of the key and the fields, `mode` what happens to the records that exist:
 
 - `merge` changes or inserts the records you name and leaves the others alone;
