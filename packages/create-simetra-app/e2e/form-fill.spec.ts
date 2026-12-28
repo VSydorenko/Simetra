@@ -257,6 +257,8 @@ for (const width of [1280, 390]) {
       ])
 
       // «Зберегти» одразу після вибору: натиск чекає ціни й не губиться
+      // Картка збереженого на телефоні рядків не розкриває
+      if (width === 390) await page.locator("[data-line-toggle]").click()
       hold()
       await choose(page, o.bolt)
       await button(page, "Save").click()
