@@ -529,6 +529,27 @@ describe("messages catalog", () => {
         en: { message: ['"date"'], hint: ['"attribute": "date"'] },
         uk: { message: ['"date"'], hint: ['"attribute": "date"'] },
       },
+      ...(["form.required-missing", "form.read-only-unfilled"] as const).map(
+        (code) => ({
+          code,
+          params: {
+            kind: "Catalog",
+            object: "Item",
+            attribute: "description",
+            requiredOn: "create",
+            builtIn: "yes",
+            setting: "descriptionRequired",
+          },
+          en: {
+            message: ['"description"', "required on create"],
+            hint: ['"descriptionRequired": false', "beforeWrite", "fillCheck"],
+          },
+          uk: {
+            message: ['"description"', "при створенні"],
+            hint: ['"descriptionRequired": false', "beforeWrite", "fillCheck"],
+          },
+        })
+      ),
       {
         code: "form.required-missing",
         params: {

@@ -1,5 +1,5 @@
 import { standardElementId } from "../../schemas/element-id"
-import type { CatalogEntryAttribute } from "../catalog"
+import type { RuntimeAttribute } from "../catalog"
 
 /**
  * Спільна таблиця порожнього значення реквізиту: unit T0 (`isAttributeEmpty`) і
@@ -11,8 +11,8 @@ import type { CatalogEntryAttribute } from "../catalog"
 export interface EmptinessCase {
   readonly name: string
   readonly attribute: Pick<
-    CatalogEntryAttribute,
-    "id" | "type" | "array" | "pair" | "requiredOnPost"
+    RuntimeAttribute,
+    "id" | "type" | "array" | "pair" | "requiredOnPost" | "blankIsEmpty"
   >
   /** Логічне значення; у базі пара — дві колонки, мітка типу й id. */
   readonly value: unknown
@@ -83,6 +83,19 @@ export const EMPTINESS_CASES: readonly EmptinessCase[] = [
     attribute: { ...standard, requiredOnPost: true },
     value: "  ",
     empty: true,
+  },
+  // Правило налаштування об'єкта: бази за ним немає, тож DB-тест його минає.
+  {
+    name: "spaces in a standard attribute a setting requires",
+    attribute: { ...standard, blankIsEmpty: true },
+    value: " \u001c",
+    empty: true,
+  },
+  {
+    name: "a letter in a standard attribute a setting requires",
+    attribute: { ...standard, blankIsEmpty: true },
+    value: " a",
+    empty: false,
   },
   // Якір `$` не стає кінцем рядка тексту.
   {

@@ -1039,6 +1039,7 @@ const ATTRIBUTE_CHANGES: {
   defaultValue: { defaultValue: "draft" },
   requiredOnPost: { requiredOnPost: true },
   requiredForItem: { requiredForItem: true },
+  blankIsEmpty: { blankIsEmpty: true },
   notNullForItem: { notNullForItem: true },
   autotime: { autotime: true },
   pgType: { pgType: "character varying(20)" },

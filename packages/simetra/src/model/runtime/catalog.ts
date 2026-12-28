@@ -249,6 +249,13 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    * does not name is not empty in the stored row. Only in the runtime catalog.
    */
   filledByDefault: z.literal(true).optional(),
+  /**
+   * A text of whitespace only is empty in this standard attribute: a setting of
+   * the object asks for a value a person can read. No constraint of the
+   * database holds it. Only in the runtime catalog: the form leaves the verdict
+   * to the server.
+   */
+  blankIsEmpty: z.literal(true).optional(),
 })
 
 export const runtimeConstraintSchema = z

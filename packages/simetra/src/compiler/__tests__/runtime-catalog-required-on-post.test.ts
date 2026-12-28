@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { PLATFORM_VERSION, runtimeCatalogSchema } from "simetra/model"
 import type { CompiledModel } from "simetra/compiler"
+import { emitEntityTypes } from "../codegen"
 import { buildRuntimeCatalog } from "../runtime-catalog"
 import {
   catalog,
@@ -215,14 +216,17 @@ describe("filledByHandler and filledByDefault", () => {
     )!
     const names = (flag: "required" | "requiredForItem" | "filledByHandler") =>
       attributes.filter((a) => a[flag] && a.name !== "org").map((a) => a.name)
+    // Найменування вимагає налаштування довідника, і групи теж.
     expect({
       required: names("required"),
       requiredForItem: names("requiredForItem"),
       filled: names("filledByHandler"),
     }).toEqual({
-      required: [],
-      requiredForItem: [],
-      [key]: ["sku", "label"],
+      required: [
+        "description",
+        ...(key === "required" ? ["sku", "label"] : []),
+      ],
+      requiredForItem: key === "requiredForItem" ? ["sku", "label"] : [],
       filled: ["sku"],
     })
   })
@@ -230,6 +234,91 @@ describe("filledByHandler and filledByDefault", () => {
   // Літерал і порожній масив каталог несе сам (`defaultValue`).
   it("names the attributes with a default only the database computes, also in a row", () => {
     expect(facts.byDefault).toEqual(["day", "mark"])
+  })
+})
+
+describe("a required description", () => {
+  const FILE = "catalogs/Ware/Ware.meta.json"
+  const compiled = async (over: Record<string, unknown> = {}) => {
+    const { model: found, diagnostics } = await compileRights(
+      policyDomain(writeRoles(), commandCoreLayer(), {
+        [FILE]: catalog(uuid(9930), "Ware", "ware", {
+          numbering: { autonumber: false },
+          ...over,
+        }),
+      })
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return found!
+  }
+  const descriptionOf = (source: CompiledModel, name = "Ware") => {
+    const { required, notNull, filledByDefault, blankIsEmpty } =
+      buildRuntimeCatalog(source)
+        .objects.find((o) => o.name === name)!
+        .attributes.find((a) => a.name === "description")!
+    return { required, notNull, filledByDefault, blankIsEmpty }
+  }
+  const asked = { required: true, notNull: true, blankIsEmpty: true }
+  // Без вимоги порожнє дає `DEFAULT ''`, а явний `null` відхиляє вхід.
+  const free = { required: false, notNull: true, filledByDefault: true }
+
+  it.each([
+    ["by default", {}, asked],
+    ["with folders", { hierarchyType: "FoldersAndItems" }, asked],
+    ["switched off", { descriptionRequired: false }, free],
+    [
+      "of a file",
+      { storage: { maxBytes: 10, mediaTypes: ["image/png"] } },
+      free,
+    ],
+  ])("%s", async (_, over, facts) => {
+    expect(descriptionOf(await compiled(over))).toEqual(facts)
+  })
+
+  it("is not asked where no command inserts, nor of a role assignment", async () => {
+    const source = await compiled()
+    const { attributes } = buildRuntimeCatalog(source).objects.find(
+      ({ role }) => role === "users"
+    )!
+    const users = attributes.find((a) => a.name === "description")!
+    expect(users).toMatchObject({ insert: false, required: false })
+    expect(users).not.toHaveProperty("blankIsEmpty")
+    expect(descriptionOf(source, "OrgRoleAssignments")).toEqual(free)
+    expect(descriptionOf(source, "OrgRoles")).toEqual(asked)
+  })
+
+  // Колонку, що вміщає NULL, дає лише прийнята таблиця, тож знімок тут
+  // підмінено: вимога — від налаштування, а не від колонки.
+  it.each([
+    [true, { required: true, blankIsEmpty: true }],
+    [false, { required: false }],
+  ])("of an adopted nullable column: %s", async (on, facts) => {
+    const source = await compiled({ descriptionRequired: on })
+    const nullable = {
+      ...source,
+      catalogCommands: source.catalogCommands.map((one) => ({
+        ...one,
+        table: {
+          ...one.table,
+          columns: one.table.columns.map((column) => {
+            if (one.table.name !== "ware" || column.name !== "description")
+              return column
+            return { ...column, notNull: false, default: undefined }
+          }),
+        },
+      })),
+    } as CompiledModel
+    expect(descriptionOf(nullable)).toEqual(facts)
+  })
+
+  it("stays optional in the type of create, and changes no database object", async () => {
+    const [on, off] = [
+      await compiled(),
+      await compiled({ descriptionRequired: false }),
+    ]
+    expect(off.physical).toEqual(on.physical)
+    expect(off.sqlUnits).toEqual(on.sqlUnits)
+    expect(emitEntityTypes(off)).toBe(emitEntityTypes(on))
   })
 })
 
