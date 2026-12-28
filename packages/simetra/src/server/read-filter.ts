@@ -299,7 +299,7 @@ function node(
   // `not` його не пропустить, а `or` за іншим полем — пропустить.
   return hidden === undefined
     ? parts
-    : [`CASE WHEN NOT ${qualified(hidden)} THEN `, ...parts, " END"]
+    : [`(CASE WHEN NOT ${qualified(hidden)} THEN `, ...parts, " ELSE NULL END)"]
 }
 
 /**

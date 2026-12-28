@@ -126,7 +126,7 @@ describe("the statement", () => {
     expect(text.split(source)).toHaveLength(3)
     // Вимір відбору доживає до нього, а в ключ групи не йде.
     expect(text).toContain(
-      ` WHERE (CASE WHEN NOT t."h0" THEN t."c0_0" IS NULL END OR t."d1" IS NULL)` +
+      ` WHERE ((CASE WHEN NOT t."h0" THEN t."c0_0" IS NULL ELSE NULL END) OR t."d1" IS NULL)` +
         ` GROUP BY t.c0_0, t.h0)`
     )
   })
@@ -137,7 +137,7 @@ describe("the statement", () => {
       resolvedOf([item], { where: { not: isNull(PARENT) } })
     )
     expect(text).toContain(
-      ` WHERE NOT (CASE WHEN NOT t."h0" THEN t."c0_0" IS NULL END) GROUP BY t.d0)`
+      ` WHERE NOT ((CASE WHEN NOT t."h0" THEN t."c0_0" IS NULL ELSE NULL END)) GROUP BY t.d0)`
     )
     expect(text).not.toContain(" AS hidden")
     expect((await formed(resolvedOf([item]))).text).not.toContain(" JOIN ")
