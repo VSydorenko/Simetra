@@ -87,7 +87,6 @@ const inVariant =
   (r) => {
     Object.assign(r.variants[0]!, patch)
   }
-const rows = [{ groups: [{ field: "warehouse" }] }]
 const recorder = { field: "recorder" }
 
 const WHERE = "/variants/0/filters/0/where"
