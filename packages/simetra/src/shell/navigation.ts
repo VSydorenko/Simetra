@@ -33,7 +33,12 @@ function go(
 // (спека П4-D §6): шукаємо в дереві роутера за `staticData`.
 export function findRoute(
   router: AnyRouter,
-  field: "simetraCard" | "simetraList" | "simetraNew" | "simetraReport",
+  field:
+    | "simetraCard"
+    | "simetraList"
+    | "simetraNew"
+    | "simetraRegister"
+    | "simetraReport",
   object: string
 ): RouteLike | undefined {
   return (Object.values(router.routesById) as RouteLike[]).find((route) => {

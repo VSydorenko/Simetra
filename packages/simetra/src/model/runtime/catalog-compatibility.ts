@@ -362,6 +362,7 @@ export const REGISTER_COMPATIBILITY_RULES = {
   virtualTables: "virtualTables",
   readHash: "equal",
   signal: "equal",
+  publicRead: "equal",
   rights: "equal",
   operations: "equal",
   // Не `contract`: переліків колонок об'єкта регістр не має, а нову колонку

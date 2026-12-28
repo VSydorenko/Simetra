@@ -38,8 +38,11 @@ import {
   TASK,
   framed,
   interfaceOf,
+  withPrices,
   withUse,
 } from "./frame.support"
+import { PRICES } from "../../ui/register/__tests__/registers.support"
+import { registerReads } from "../../data/store/__tests__/core-support"
 import { harness } from "./support"
 
 beforeEach(() => {
@@ -230,6 +233,50 @@ describe("a report in the menu", () => {
 
   it("is not there without a route", async () => {
     const o = await framed({ ...WITH_REPORT, report: false, before: withUse })
+    expect(o.menu()).toEqual([TASK])
+  })
+})
+
+const PRICES_NAME = "InformationRegister.Prices"
+const WITH_PRICES = {
+  prices: true,
+  menu: {
+    Root: ["Work"],
+    Work: [{ object: task }, { type: "object" as const, object: PRICES.id }],
+  },
+}
+
+describe("a register in the menu", () => {
+  it("is the place of its page, and the date in force stands in the address", async () => {
+    const o = await framed({ ...WITH_PRICES, before: withPrices })
+    expect(o.menu()).toEqual([TASK, PRICES_NAME])
+    await o.go("/prices")
+    const link = o.one(
+      `[data-region="frame-menu"] [data-object="${PRICES_NAME}"]`
+    )!
+    expect(link.getAttribute("aria-current")).toBe("page")
+    expect(o.one(".simetra-frame-bar__place")!.textContent).toBe(
+      "Work title/Prices"
+    )
+    const source = () =>
+      registerReads(o.fake, PRICES_NAME).at(-1)?.register?.source
+    expect(source()).toBe("records")
+    await o.go("/prices?at=2026-12-01")
+    expect(source()).toMatchObject({
+      virtualTable: "sliceLast",
+      at: "2026-12-01T23:59:59.999999Z",
+    })
+  })
+
+  it("is not there without the right to read it", async () => {
+    const o = await framed(WITH_PRICES)
+    expect(o.menu()).toEqual([TASK])
+  })
+
+  it("is not there without a route", async () => {
+    const o = await framed({
+      ...{ ...WITH_PRICES, prices: false, before: withPrices },
+    })
     expect(o.menu()).toEqual([TASK])
   })
 })

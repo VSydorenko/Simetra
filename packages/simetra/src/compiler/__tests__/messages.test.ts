@@ -488,16 +488,16 @@ describe("messages catalog", () => {
         code: "interface.target-kind",
         params: {
           role: "subsystem.object",
-          kind: "InformationRegister",
-          name: "Rates",
+          kind: "Enumeration",
+          name: "Color",
         },
         en: {
           message: ["a subsystem shows only what a person can open"],
-          hint: ["a catalog, a document or a report"],
+          hint: ["a catalog, a document, a report or a register"],
         },
         uk: {
           message: ["підсистема показує лише те, що людина може відкрити"],
-          hint: ["довідник, документ або звіт"],
+          hint: ["довідник, документ, звіт або регістр"],
         },
       },
       {
@@ -858,6 +858,38 @@ describe("messages catalog", () => {
           hint: ['"removed"', "приберіть пункт", "def"],
         },
       },
+      ...(["source", "recorder"] as const).map((reason) => ({
+        code: "interface.subsystem-register-unread" as const,
+        params: { kind: "InformationRegister", name: "Rates", reason },
+        en: {
+          message: [
+            'InformationRegister "Rates"',
+            "not in the client catalog",
+            reason === "source" ? "documents write" : "recorderTypes",
+          ],
+          hint: [
+            "only a register the client catalog carries",
+            "the item",
+            reason === "source"
+              ? '"writeMode": "Independent"'
+              : "recorderTypes",
+          ],
+        },
+        uk: {
+          message: [
+            'InformationRegister "Rates"',
+            "немає в каталозі клієнта",
+            reason === "source" ? "пишуть документи" : "recorderTypes",
+          ],
+          hint: [
+            "лише регістр, який є в каталозі клієнта",
+            "пункт",
+            reason === "source"
+              ? '"writeMode": "Independent"'
+              : "recorderTypes",
+          ],
+        },
+      })),
       {
         code: "interface.code-name-undeclared",
         params: { list: "pages", name: "stats", declared: "home" },

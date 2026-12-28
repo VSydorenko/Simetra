@@ -47,6 +47,7 @@ describe("template without the demo objects", () => {
       "metadata/documents/GoodsIssue",
       "metadata/accumulation-registers/Stock",
       "metadata/accumulation-registers/Sales",
+      "metadata/information-registers/ProductPrices",
       "metadata/reports/Sales",
       "metadata/reports/Stock",
       "metadata/subsystems/Main",
@@ -64,6 +65,7 @@ describe("template without the demo objects", () => {
       "src/routes/goods-receipts",
       "src/routes/goods-issues",
       "src/routes/reports",
+      "src/routes/registers",
       "src/server/stock-shortage.ts",
       "scripts/seed.mjs",
     ])
@@ -84,6 +86,7 @@ describe("template without the demo objects", () => {
       expect(text).not.toContain("ClientStatus")
       expect(text).not.toContain("Goods")
       expect(text).not.toContain('"Stock"')
+      expect(text).not.toContain("ProductPrices")
       expect(text).not.toContain("Warehouse")
     }
     const tree = await readFile(join(dir, "src/routeTree.gen.ts"), "utf8")

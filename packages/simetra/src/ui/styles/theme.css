@@ -234,14 +234,13 @@
      * вміщаються цілком; текст, довший за колонку, обрізається.
      */
     --spacing-column-text: 200px;
+    --spacing-column-record: 260px;
     --spacing-column-choice: 140px;
     --spacing-column-number: 120px;
     --spacing-column-date: 110px;
     --spacing-column-moment: 150px;
     --spacing-column-flag: 120px;
     --spacing-column-gap: 20px;
-
-    --spacing-result-cell: 150px;
 
     /*
      * Аркуш звіту. Рядок щільний, бо звіт читають, а не заповнюють; назва має

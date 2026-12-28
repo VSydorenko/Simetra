@@ -490,6 +490,11 @@ export const catalogEntryRegisterSchema = z.strictObject({
   readHash: kernelHashSchema,
   signal: z.boolean(),
   /**
+   * The role every row is open to for reading, as `publicRead` of an object;
+   * absent when the register does not declare it.
+   */
+  publicRead: z.enum(["anon", "authenticated"]).optional(),
+  /**
    * Контракт прав, як в об'єкта, — лише в незалежного регістра відомостей:
    * решту регістрів пише проведення.
    */

@@ -137,6 +137,11 @@ export interface DataRuntime {
    *   Show the command active: the database is the barrier and refuses with
    *   `command.forbidden`.
    *
+   * A register answers `"read"` by the grant rows of the snapshot and its
+   * `publicRead`: `"denied"` when none of them can open a row of it, otherwise
+   * `"server-decides"`, never `"allowed"`; any other action on a register is
+   * `"server-decides"`.
+   *
    * Without a subscriber ({@link DataRuntime.onRightsChange}) nothing reads
    * the snapshot, so a call before the first one answers `"server-decides"`,
    * never waits forever — except between `hydrate` and `endHydration`: the

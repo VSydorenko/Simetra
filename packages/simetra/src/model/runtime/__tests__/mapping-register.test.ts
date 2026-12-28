@@ -869,6 +869,8 @@ describe("catalog target: one record of an object or a register", () => {
       versionHash: register.readHash,
     })
     expect(index.targetByName.get("AccumulationRegister.Stock")).toBe(stock)
+    const open = catalogIndex([doc], [{ ...register, publicRead: "anon" }])
+    expect(open.targetById.get(REGISTER_ID)?.publicRead).toBe("anon")
     expect(index.byId.has(REGISTER_ID)).toBe(false)
   })
 

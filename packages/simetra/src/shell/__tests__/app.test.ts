@@ -49,6 +49,14 @@ describe("simetraApp", () => {
     )
   })
 
+  it("throws TypeError for a register outside the catalog", () => {
+    expect(() =>
+      simetraApp(catalog).register({
+        ...{ kind: "InformationRegister", name: "Nope" },
+      })
+    ).toThrow("(shell.register-unknown)")
+  })
+
   it("gives the runtime factory and the provider the same catalog object", () => {
     const app = simetraApp(catalog)
     app

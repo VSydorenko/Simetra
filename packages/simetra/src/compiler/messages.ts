@@ -135,7 +135,7 @@ function interfaceTargetOf(role: string | number | undefined): string {
     case "presentation.report":
       return "an object of kind Report"
     case "subsystem.object":
-      return "a catalog, a document or a report (a subsystem shows only what a person can open)"
+      return "a catalog, a document, a report or a register (a subsystem shows only what a person can open)"
     default:
       return "an object with storage (a table)"
   }
@@ -151,7 +151,7 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
     case "presentation.report":
       return "об'єкт виду Report"
     case "subsystem.object":
-      return "довідник, документ або звіт (підсистема показує лише те, що людина може відкрити)"
+      return "довідник, документ, звіт або регістр (підсистема показує лише те, що людина може відкрити)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }
@@ -3207,6 +3207,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `${p.reason === "removed" ? `Delete the standard entry with "removed" from presentation.commands of the object, or remove the item` : "Name a command of the object or remove the item"}. ${p.commands ? `Commands of the object: ${p.commands}.` : "The object has no commands: remove the item."}`,
       uk: (p) =>
         `${p.reason === "removed" ? `Приберіть запис standard з "removed" у presentation.commands об'єкта або приберіть пункт` : "Назвіть команду об'єкта або приберіть пункт"}. ${p.commands ? `Команди об'єкта: ${p.commands}.` : "В об'єкта немає команд: приберіть пункт."}`,
+    },
+  },
+  "interface.subsystem-register-unread": {
+    en: (p) =>
+      p.reason === "recorder"
+        ? `${p.kind} "${p.name}" is not in the client catalog: no document of its recorderTypes is there, so the subsystem item would open nothing`
+        : `${p.kind} "${p.name}" is not in the client catalog: documents write its records and the register has no source of reading, so the subsystem item would open nothing`,
+    uk: (p) =>
+      p.reason === "recorder"
+        ? `${p.kind} "${p.name}" немає в каталозі клієнта: там немає жодного документа з його recorderTypes, тож пункт підсистеми нічого не відкрив би`
+        : `${p.kind} "${p.name}" немає в каталозі клієнта: його записи пишуть документи, і джерела читання регістр не має, тож пункт підсистеми нічого не відкрив би`,
+    hint: {
+      en: (p) =>
+        `A subsystem names only a register the client catalog carries. ${p.reason === "recorder" ? "Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the item" : `Remove the item, or name an accumulation register or an information register with "writeMode": "Independent"`}.`,
+      uk: (p) =>
+        `Підсистема називає лише регістр, який є в каталозі клієнта. ${p.reason === "recorder" ? "Додайте в recorderTypes документ із каталогу клієнта (у проєкті без ролей їх там немає: оголосіть роль) або приберіть пункт" : `Приберіть пункт або назвіть регістр накопичення чи регістр відомостей з "writeMode": "Independent"`}.`,
     },
   },
   "interface.code-name-undeclared": {

@@ -821,6 +821,27 @@ describe("the order of a page", () => {
     }
   )
 
+  // Екран регістра звужує вибраним скоупом: умова на службову колонку носія.
+  it.each([
+    ["records", "records", 9],
+    ["sliceLast", { virtualTable: "sliceLast" }, 3],
+  ] as const)(
+    "%s: a condition on the scope carrier narrows the rows",
+    async (_name, source, count) => {
+      const rowsOf = async (scope: string) =>
+        (
+          (await rt.read(as("full"), {
+            register: PRICE_BOOK,
+            source,
+            where: { attribute: "org", op: "eq", value: scope },
+            limit: 200,
+          })) as { rows: unknown[] }
+        ).rows
+      expect(await rowsOf(env.users.org)).toHaveLength(count)
+      expect(await rowsOf(randomUUID())).toEqual([])
+    }
+  )
+
   // Приховані записи більші за видимі: межа, взята до RLS, лишила б сторінку
   // порожньою.
   it("records hidden by RLS neither come nor take a place of the page", async () => {
