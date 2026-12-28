@@ -1,19 +1,55 @@
-import { FolderPlus, Plus } from "lucide-react"
-import { createElement, useId, type ReactElement } from "react"
+import { FolderPlus, Plus, type LucideIcon } from "lucide-react"
+import { createElement, useCallback, useId, type ReactElement } from "react"
+import type { CanAnswer } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
+import type { MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
 import { useOperationRightEach } from "../operation-right"
 import { takesFolders } from "../folder"
 import { useNavigation, type NewCardOptions } from "../navigation"
 import { Button } from "../primitives/button"
-import { useNewRecordScopes } from "../selected-scope"
+import { useNewRecordScopes, type NewRecordScope } from "../selected-scope"
+
+/** Why a new record cannot be begun yet. */
+export interface OfferReason {
+  readonly hint: string
+  readonly text: string
+}
+
+/**
+ * The one reason of a «Create» that waits, for an object and a register alike:
+ * the scope is not chosen, or the rights are being read; `undefined` — nothing
+ * waits.
+ */
+export function useOfferReason(): (
+  missing: NewRecordScope["missing"],
+  right: CanAnswer | undefined
+) => OfferReason | undefined {
+  const { message, title } = useTexts()
+  return useCallback(
+    (missing, right) =>
+      missing !== undefined
+        ? {
+            hint: "scope-missing",
+            text: `${message("state.chooseScope")}: ${title(
+              `catalog.${missing.kind}.${missing.name}`,
+              missing.title,
+              missing.name
+            )}`,
+          }
+        : right === "awaiting-snapshot"
+          ? { hint: "rights-reading", text: message("state.checkingRights") }
+          : undefined,
+    [message, title]
+  )
+}
 
 /** «Create» of an object as {@link useCreateOffer} allows it now. */
 export interface CreateOffer {
   /** Opens the route of a new record. */
   readonly create: () => void
   /** Why it cannot be pressed yet; `undefined` — it can. */
-  readonly reason: { readonly hint: string; readonly text: string } | undefined
+  readonly reason: OfferReason | undefined
 }
 
 /**
@@ -38,7 +74,7 @@ export function useCreateOffers(
     readonly options?: NewCardOptions
   }[]
 ): readonly (CreateOffer | undefined)[] {
-  const { message, title } = useTexts()
+  const reasonOf = useOfferReason()
   const navigation = useNavigation()
   const scopeOf = useNewRecordScopes()
   const asked = objects.map(({ object, entry, scope: given, options }) => {
@@ -55,20 +91,7 @@ export function useCreateOffers(
     // Без скоупу відповідь — «вирішить сервер», тож тут «ні» завжди про скоуп
     // рядка.
     if (rights[i] === "denied") return undefined
-    const reason =
-      missing !== undefined
-        ? {
-            hint: "scope-missing",
-            text: `${message("state.chooseScope")}: ${title(
-              `catalog.${missing.kind}.${missing.name}`,
-              missing.title,
-              missing.name
-            )}`,
-          }
-        : rights[i] === "awaiting-snapshot"
-          ? { hint: "rights-reading", text: message("state.checkingRights") }
-          : undefined
-    return { create, reason }
+    return { create, reason: reasonOf(missing, rights[i]) }
   })
 }
 
@@ -91,8 +114,6 @@ export function CreateButton(props: {
   folder?: boolean | undefined
 }): ReactElement | null {
   const { object, entry, scope, parent, onCreate, folder = false } = props
-  const { message } = useTexts()
-  const reasonId = useId()
   // Власна дія робить одне: групу чи елемент.
   const kinds = onCreate === undefined ? [false, true] : [folder]
   const offers = useCreateOffers(
@@ -107,29 +128,51 @@ export function CreateButton(props: {
     const offer = offers[i]
     return offer === undefined ? [] : [{ folder, ...offer }]
   })
-  // Право й скоуп у команд ті самі, тож і причина одна.
-  const reason = shown[0]?.reason
   if (shown.length === 0) return null
+  return createElement(OfferButtons, {
+    offers: shown.map(({ folder, create }) => ({
+      action: folder ? "create-folder" : "create",
+      icon: folder ? FolderPlus : Plus,
+      label: folder
+        ? ("action.createFolder" as const)
+        : ("action.create" as const),
+      onPress: onCreate ?? create,
+    })),
+    // Право й скоуп у команд ті самі, тож і причина одна.
+    reason: shown[0]?.reason,
+  })
+}
+
+/** The buttons that begin a new record, the first one primary, and why they wait. */
+export function OfferButtons(props: {
+  offers: readonly {
+    readonly action: string
+    readonly icon: LucideIcon
+    readonly label: MessageKey
+    onPress(this: void): void
+  }[]
+  reason: OfferReason | undefined
+}): ReactElement {
+  const { offers, reason } = props
+  const { message } = useTexts()
+  const reasonId = useId()
   return createElement(
     "div",
     { className: "simetra-list__create" },
-    shown.map(({ folder, create }, i) =>
+    offers.map(({ action, icon, label, onPress }, i) =>
       createElement(
         Button,
         {
-          key: String(folder),
+          key: action,
           ...(i === 0 ? { variant: "primary" as const } : {}),
-          "data-action": folder ? "create-folder" : "create",
+          "data-action": action,
           disabled: reason !== undefined,
           // Вимкнена кнопка бере фокус, тож диктор каже й причину.
           "aria-describedby": reason && reasonId,
-          onClick: onCreate ?? create,
+          onClick: onPress,
         },
-        createElement(folder ? FolderPlus : Plus, {
-          size: "1em",
-          "aria-hidden": true,
-        }),
-        message(folder ? "action.createFolder" : "action.create")
+        createElement(icon, { size: "1em", "aria-hidden": true }),
+        message(label)
       )
     ),
     reason === undefined

@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { useNavigation } from "../navigation"
 import {
   isPlainObject,
   keyColumnAttribute,
@@ -95,7 +96,10 @@ export const isRecordOf = (
 export interface RegisterRecordPlace {
   /** The record open in its form; `undefined` — none. */
   readonly opened: RegisterRecord | undefined
-  /** Opens the record, in the place of the one already open. */
+  /**
+   * Opens the record, in the place of the one already open: its form is asked
+   * first, as for any exit, and an answer of the user may keep it.
+   */
   onOpen(this: void, record: RegisterRecord): void
   /** Closes the form at once: ask about unsaved values before. */
   onClose(this: void): void
@@ -108,11 +112,19 @@ export function useOpenRecord(
 ): RegisterRecordPlace {
   // Разом із регістром: ключ одного регістра в іншому назвав би чужий запис.
   const [own, setOwn] = useState<{ register: string; opened: RegisterRecord }>()
-  return (
-    given ?? {
-      opened: own?.register === register ? own.opened : undefined,
-      onOpen: (opened) => setOwn({ register, opened }),
-      onClose: () => setOwn(undefined),
-    }
-  )
+  const { leave } = useNavigation()
+  if (given !== undefined) return given
+  const opened = own?.register === register ? own.opened : undefined
+  return {
+    opened,
+    onOpen(next) {
+      if (JSON.stringify(next) === JSON.stringify(opened)) return
+      const open = () => setOwn({ register, opened: next })
+      // Панель сторінки не закриває: інший рядок натискають і над набраним.
+      if (opened === undefined) open()
+      else leave(open)
+    },
+    // Лише свій: на місці закритого вже міг стати запис, який чекав збереження.
+    onClose: () => setOwn((now) => (now?.opened === opened ? undefined : now)),
+  }
 }
