@@ -5,9 +5,11 @@
 import type { ObjectModule } from "simetra/model"
 import { goodsIssue } from "../../metadata/documents/GoodsIssue/GoodsIssue.module.ts"
 import { goodsReceipt } from "../../metadata/documents/GoodsReceipt/GoodsReceipt.module.ts"
+import { payment } from "../../metadata/documents/Payment/Payment.module.ts"
 
 /** Модулі об'єктів застосунку за ключем `"<Kind>.<Name>"`. */
 export const objectModules: Readonly<Record<string, ObjectModule<object>>> = {
   "Document.GoodsIssue": goodsIssue,
   "Document.GoodsReceipt": goodsReceipt,
+  "Document.Payment": payment,
 }

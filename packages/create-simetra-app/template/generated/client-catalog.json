@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "b6696426f7144906a2c88c76a918ba7cb688bb96b01851648b0cadec0a140fd6",
+  "snapshotHash": "ef60fadea46cfec0b14152cff56c9a994b3832d07eb73bec71e9c6139fb29d0e",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -493,6 +493,538 @@
         }
       ],
       "readHash": "b27c936bd15eba610daef0f00b4c286d33603dcd4fc1a533267202430ad263ba",
+      "signal": true
+    },
+    {
+      "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397",
+      "kind": "AccumulationRegister",
+      "name": "Settlements",
+      "kindLabel": "settlements",
+      "title": {
+        "uk": "Розрахунки з клієнтами",
+        "en": "Client settlements"
+      },
+      "registerType": "Balance",
+      "fields": [
+        {
+          "id": "097cfb45-d19a-486f-91fe-96e1fdcf8d5a",
+          "name": "client",
+          "title": {
+            "uk": "Клієнт",
+            "en": "Client"
+          },
+          "column": "client_id",
+          "type": "Ref",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false,
+          "ref": {
+            "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+            "constraint": "settlements_client_id_fkey"
+          },
+          "role": "dimension"
+        },
+        {
+          "id": "8ad5c63c-6b17-4061-a0bd-5c568faca338",
+          "name": "contract",
+          "title": {
+            "uk": "Договір",
+            "en": "Contract"
+          },
+          "column": "contract_id",
+          "type": "Ref",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false,
+          "ref": {
+            "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+            "constraint": "settlements_contract_id_fkey"
+          },
+          "role": "dimension"
+        },
+        {
+          "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+          "name": "amount",
+          "title": {
+            "uk": "Сума",
+            "en": "Amount"
+          },
+          "column": "amount",
+          "type": "Numeric",
+          "required": false,
+          "notNull": true,
+          "precision": 15,
+          "scale": 2,
+          "insert": false,
+          "update": false,
+          "role": "resource"
+        }
+      ],
+      "movements": {
+        "columns": [
+          {
+            "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397#period",
+            "name": "period",
+            "title": {
+              "uk": "Період",
+              "en": "Period"
+            },
+            "column": "period",
+            "type": "DateTime",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397#recorder",
+            "name": "recorder",
+            "title": {
+              "uk": "Реєстратор",
+              "en": "Recorder"
+            },
+            "column": "recorder_id",
+            "type": "UUID",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "pair": {
+              "typeColumn": "recorder_type",
+              "targets": [
+                {
+                  "object": {
+                    "kind": "Document",
+                    "name": "GoodsIssue"
+                  },
+                  "label": "goods_issue"
+                },
+                {
+                  "object": {
+                    "kind": "Document",
+                    "name": "Payment"
+                  },
+                  "label": "payment"
+                }
+              ]
+            }
+          },
+          {
+            "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397#lineNumber",
+            "name": "lineNumber",
+            "title": {
+              "uk": "Номер рядка",
+              "en": "Line number"
+            },
+            "column": "line_number",
+            "type": "Integer",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397#active",
+            "name": "active",
+            "title": {
+              "uk": "Активність",
+              "en": "Active"
+            },
+            "column": "active",
+            "type": "Boolean",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397#movementType",
+            "name": "movementType",
+            "title": {
+              "uk": "Вид руху",
+              "en": "Movement type"
+            },
+            "column": "movement_type",
+            "type": "Text",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "maxBytes": 65536
+          },
+          {
+            "id": "097cfb45-d19a-486f-91fe-96e1fdcf8d5a",
+            "name": "client",
+            "title": {
+              "uk": "Клієнт",
+              "en": "Client"
+            },
+            "column": "client_id",
+            "type": "Ref",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "ref": {
+              "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+              "constraint": "settlements_client_id_fkey"
+            }
+          },
+          {
+            "id": "8ad5c63c-6b17-4061-a0bd-5c568faca338",
+            "name": "contract",
+            "title": {
+              "uk": "Договір",
+              "en": "Contract"
+            },
+            "column": "contract_id",
+            "type": "Ref",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "ref": {
+              "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+              "constraint": "settlements_contract_id_fkey"
+            }
+          },
+          {
+            "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+            "name": "amount",
+            "title": {
+              "uk": "Сума",
+              "en": "Amount"
+            },
+            "column": "amount",
+            "type": "Numeric",
+            "required": false,
+            "notNull": true,
+            "precision": 15,
+            "scale": 2,
+            "insert": false,
+            "update": false
+          }
+        ],
+        "key": [
+          "recorder_type",
+          "recorder_id",
+          "line_number"
+        ]
+      },
+      "virtualTables": [
+        {
+          "kind": "balance",
+          "parameters": [
+            "at",
+            "recorder",
+            "inclusive"
+          ],
+          "columns": [
+            {
+              "id": "097cfb45-d19a-486f-91fe-96e1fdcf8d5a",
+              "name": "client",
+              "title": {
+                "uk": "Клієнт",
+                "en": "Client"
+              },
+              "column": "client_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+                "constraint": "settlements_client_id_fkey"
+              }
+            },
+            {
+              "id": "8ad5c63c-6b17-4061-a0bd-5c568faca338",
+              "name": "contract",
+              "title": {
+                "uk": "Договір",
+                "en": "Contract"
+              },
+              "column": "contract_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+                "constraint": "settlements_contract_id_fkey"
+              }
+            },
+            {
+              "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+              "name": "amount",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "client_id",
+            "contract_id"
+          ]
+        },
+        {
+          "kind": "balanceAndTurnovers",
+          "parameters": [
+            "from",
+            "to"
+          ],
+          "columns": [
+            {
+              "id": "097cfb45-d19a-486f-91fe-96e1fdcf8d5a",
+              "name": "client",
+              "title": {
+                "uk": "Клієнт",
+                "en": "Client"
+              },
+              "column": "client_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+                "constraint": "settlements_client_id_fkey"
+              }
+            },
+            {
+              "id": "8ad5c63c-6b17-4061-a0bd-5c568faca338",
+              "name": "contract",
+              "title": {
+                "uk": "Договір",
+                "en": "Contract"
+              },
+              "column": "contract_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+                "constraint": "settlements_contract_id_fkey"
+              }
+            },
+            {
+              "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+              "name": "amountOpening",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount_opening",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+              "name": "amountReceipt",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount_receipt",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+              "name": "amountExpense",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount_expense",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+              "name": "amountClosing",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount_closing",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "client_id",
+            "contract_id"
+          ]
+        },
+        {
+          "kind": "turnoversByPeriod",
+          "parameters": [
+            "from",
+            "to",
+            "periodicity"
+          ],
+          "columns": [
+            {
+              "id": "097cfb45-d19a-486f-91fe-96e1fdcf8d5a",
+              "name": "client",
+              "title": {
+                "uk": "Клієнт",
+                "en": "Client"
+              },
+              "column": "client_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+                "constraint": "settlements_client_id_fkey"
+              }
+            },
+            {
+              "id": "8ad5c63c-6b17-4061-a0bd-5c568faca338",
+              "name": "contract",
+              "title": {
+                "uk": "Договір",
+                "en": "Contract"
+              },
+              "column": "contract_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+                "constraint": "settlements_contract_id_fkey"
+              }
+            },
+            {
+              "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397#period",
+              "name": "period",
+              "title": {
+                "uk": "Період",
+                "en": "Period"
+              },
+              "column": "period",
+              "type": "Date",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397#recorder",
+              "name": "recorder",
+              "title": {
+                "uk": "Реєстратор",
+                "en": "Recorder"
+              },
+              "column": "recorder_id",
+              "type": "UUID",
+              "required": false,
+              "insert": false,
+              "update": false,
+              "pair": {
+                "typeColumn": "recorder_type",
+                "targets": [
+                  {
+                    "object": {
+                      "kind": "Document",
+                      "name": "GoodsIssue"
+                    },
+                    "label": "goods_issue"
+                  },
+                  {
+                    "object": {
+                      "kind": "Document",
+                      "name": "Payment"
+                    },
+                    "label": "payment"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397#recorderMoment",
+              "name": "recorderMoment",
+              "title": {
+                "uk": "Момент реєстратора",
+                "en": "Recorder moment"
+              },
+              "column": "recorder_moment",
+              "type": "DateTime",
+              "required": false,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+              "name": "amountReceipt",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount_receipt",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+              "name": "amountExpense",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount_expense",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "client_id",
+            "contract_id",
+            "period",
+            "recorder_type",
+            "recorder_id"
+          ]
+        }
+      ],
+      "readHash": "d99cb3a98b20095821d78f52f361d01eaae69dde49d20d1b193632b7d138bc75",
       "signal": true
     },
     {
@@ -3586,7 +4118,7 @@
           "right": "unpost"
         }
       },
-      "kernelHash": "993e71ca25daec06f83274b240d265dba5b3eeba57b927dbd110b9cb2fb18da3",
+      "kernelHash": "dd7d09082ee3cdf3ca17378621d69d1c1e5085ed03be64c1fa2dc265cb9b687a",
       "signal": true,
       "rights": {
         "actions": [
@@ -3669,6 +4201,9 @@
           }
         ]
       },
+      "basisOf": [
+        "b1624407-94bc-4f0c-b967-562c8cacdfd9"
+      ],
       "attributes": [
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#number",
@@ -4267,6 +4802,309 @@
           ]
         }
       ]
+    },
+    {
+      "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9",
+      "name": "Payment",
+      "title": {
+        "uk": "Оплати",
+        "en": "Payments"
+      },
+      "kind": "Document",
+      "kindLabel": "payment",
+      "table": {
+        "schema": "app",
+        "name": "payment"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        },
+        "post": {
+          "right": "post"
+        },
+        "unpost": {
+          "right": "unpost"
+        }
+      },
+      "kernelHash": "88da12c82b3b86108e1ce1e56d3b16c3c6780185b6ff041a53b2bce98387b6ea",
+      "signal": true,
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "post",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "unpost",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          }
+        ],
+        "ownership": [],
+        "access": [],
+        "readBoundary": []
+      },
+      "presentation": {
+        "attribute": "number"
+      },
+      "search": {
+        "fields": [
+          "number"
+        ],
+        "mode": "contains"
+      },
+      "saveMode": "explicit",
+      "filling": {},
+      "attributes": [
+        {
+          "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#number",
+          "name": "number",
+          "title": {
+            "uk": "Номер",
+            "en": "Number"
+          },
+          "column": "number",
+          "type": "String",
+          "required": false,
+          "autonumber": true,
+          "maxLength": 11,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#date",
+          "name": "date",
+          "title": {
+            "uk": "Дата",
+            "en": "Date"
+          },
+          "column": "date",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "autotime": true,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#posted",
+          "name": "posted",
+          "title": {
+            "uk": "Проведений",
+            "en": "Posted"
+          },
+          "column": "posted",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#postedAt",
+          "name": "postedAt",
+          "title": {
+            "uk": "Проведено",
+            "en": "Posted at"
+          },
+          "column": "posted_at",
+          "type": "DateTime",
+          "required": false,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#postedBy",
+          "name": "postedBy",
+          "title": {
+            "uk": "Провів",
+            "en": "Posted by"
+          },
+          "column": "posted_by_id",
+          "type": "Ref",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "ref": {
+            "object": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+            "constraint": "payment_posted_by_id_fkey"
+          }
+        },
+        {
+          "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#deletionMark",
+          "name": "deletionMark",
+          "title": {
+            "uk": "Позначка видалення",
+            "en": "Deletion mark"
+          },
+          "column": "deletion_mark",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#createdAt",
+          "name": "createdAt",
+          "title": {
+            "uk": "Дата створення",
+            "en": "Created at"
+          },
+          "column": "created_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#updatedAt",
+          "name": "updatedAt",
+          "title": {
+            "uk": "Дата оновлення",
+            "en": "Updated at"
+          },
+          "column": "updated_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "7cb6a0d2-e89c-44d4-ac33-4df45fcd5fc6",
+          "name": "client",
+          "title": {
+            "uk": "Контрагент",
+            "en": "Client"
+          },
+          "column": "client_id",
+          "type": "Ref",
+          "required": false,
+          "requiredOnPost": true,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+            "constraint": "payment_client_id_fkey"
+          }
+        },
+        {
+          "id": "b953070a-b7bc-4f46-98a7-1548773c8411",
+          "name": "contract",
+          "title": {
+            "uk": "Договір",
+            "en": "Contract"
+          },
+          "column": "contract_id",
+          "type": "Ref",
+          "required": false,
+          "requiredOnPost": true,
+          "insert": true,
+          "update": true,
+          "ref": {
+            "object": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe",
+            "constraint": "payment_contract_id_fkey"
+          },
+          "choice": [
+            {
+              "attribute": "owner",
+              "from": "client"
+            }
+          ]
+        },
+        {
+          "id": "b3ddeaab-6bf1-4428-b6b2-8f4db2ebf452",
+          "name": "amount",
+          "title": {
+            "uk": "Сума",
+            "en": "Amount"
+          },
+          "column": "amount",
+          "type": "Numeric",
+          "required": false,
+          "requiredOnPost": true,
+          "positive": true,
+          "precision": 15,
+          "scale": 2,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "4596057f-4edd-4324-819e-2cffd48a923a",
+          "name": "comment",
+          "title": {
+            "uk": "Коментар",
+            "en": "Comment"
+          },
+          "column": "comment",
+          "type": "String",
+          "required": false,
+          "maxLength": 200,
+          "insert": true,
+          "update": true
+        }
+      ],
+      "tabularSections": []
     }
   ],
   "interface": {
@@ -4450,6 +5288,10 @@
             {
               "object": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24",
               "attribute": "9196faf9-f15a-4310-950e-387089b44a21"
+            },
+            {
+              "object": "b1624407-94bc-4f0c-b967-562c8cacdfd9",
+              "attribute": "7cb6a0d2-e89c-44d4-ac33-4df45fcd5fc6"
             }
           ]
         }
@@ -4599,6 +5441,10 @@
             {
               "object": "f53156a9-403c-45a9-96c8-2abc32eea583",
               "attribute": "0ac27dff-207c-469b-bcd0-4488721bac54"
+            },
+            {
+              "object": "b1624407-94bc-4f0c-b967-562c8cacdfd9",
+              "attribute": "b953070a-b7bc-4f46-98a7-1548773c8411"
             }
           ]
         }
@@ -5324,6 +6170,108 @@
           ],
           "relatedLists": []
         }
+      },
+      {
+        "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9",
+        "icon": "banknote",
+        "singularTitle": {
+          "uk": "Оплата",
+          "en": "Payment"
+        },
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "b1624407-94bc-4f0c-b967-562c8cacdfd9#number",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "b1624407-94bc-4f0c-b967-562c8cacdfd9#date",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "7cb6a0d2-e89c-44d4-ac33-4df45fcd5fc6",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "b953070a-b7bc-4f46-98a7-1548773c8411",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "b3ddeaab-6bf1-4428-b6b2-8f4db2ebf452",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "4596057f-4edd-4324-819e-2cffd48a923a",
+              "movable": true
+            }
+          ]
+        },
+        "list": {
+          "sort": [
+            {
+              "attribute": "b1624407-94bc-4f0c-b967-562c8cacdfd9#date",
+              "direction": "desc"
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#command:create",
+            "operation": "create",
+            "right": "create"
+          },
+          {
+            "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          },
+          {
+            "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#command:post",
+            "operation": "post",
+            "right": "post"
+          },
+          {
+            "id": "b1624407-94bc-4f0c-b967-562c8cacdfd9#command:unpost",
+            "operation": "unpost",
+            "right": "unpost"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "b1624407-94bc-4f0c-b967-562c8cacdfd9#number",
+            "b1624407-94bc-4f0c-b967-562c8cacdfd9#date",
+            "7cb6a0d2-e89c-44d4-ac33-4df45fcd5fc6",
+            "b953070a-b7bc-4f46-98a7-1548773c8411",
+            "b3ddeaab-6bf1-4428-b6b2-8f4db2ebf452",
+            "4596057f-4edd-4324-819e-2cffd48a923a"
+          ],
+          "relatedLists": []
+        }
       }
     ],
     "components": [],
@@ -5368,11 +6316,19 @@
           },
           {
             "type": "object",
+            "object": "b1624407-94bc-4f0c-b967-562c8cacdfd9"
+          },
+          {
+            "type": "object",
             "object": "53818aa3-7a2d-4d27-8eed-22d733ce3b75"
           },
           {
             "type": "object",
             "object": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833"
+          },
+          {
+            "type": "object",
+            "object": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397"
           },
           {
             "type": "object",

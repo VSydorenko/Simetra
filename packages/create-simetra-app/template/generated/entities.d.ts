@@ -414,6 +414,38 @@ export declare namespace Documents {
       quantity: string | null
     }
   }
+
+  /** Payments */
+  export interface Payment {
+    /** Reference */
+    ref: string
+    /** Number */
+    number: string | null
+    /** Date */
+    date: string
+    /** Posted */
+    posted: boolean
+    /** Posted at */
+    postedAt: string | null
+    /** Posted by */
+    postedBy: string | null
+    /** Deletion mark */
+    deletionMark: boolean
+    /** Version */
+    version: number
+    /** Created at */
+    createdAt: string
+    /** Updated at */
+    updatedAt: string
+    /** Client */
+    client: string | null
+    /** Contract */
+    contract: string | null
+    /** Amount */
+    amount: string | null
+    /** Comment */
+    comment: string | null
+  }
 }
 
 export declare namespace Enumerations {
@@ -457,6 +489,26 @@ export declare namespace AccumulationRegisters {
     product: string
     /** Quantity */
     quantity: string
+  }
+
+  /** Client settlements */
+  export interface Settlements {
+    /** Period */
+    period: string
+    /** Recorder */
+    recorder: { type: "Document.GoodsIssue" | "Document.Payment"; id: string }
+    /** Line number */
+    lineNumber: number
+    /** Active */
+    active: boolean
+    /** Movement type */
+    movementType: string
+    /** Client */
+    client: string
+    /** Contract */
+    contract: string
+    /** Amount */
+    amount: string
   }
 
   /** Goods in stock */

@@ -21,6 +21,7 @@ import { asAdmin, openRunDatabase } from "./run-database"
 // лише роль складу
 const RECEIPT = { kind: "Document", name: "GoodsReceipt" } as const
 const ISSUE = { kind: "Document", name: "GoodsIssue" } as const
+const PAYMENT = { kind: "Document", name: "Payment" } as const
 
 // Тип — зі схеми, а не з файлу: без демо каталог звітів не має, а тест лишається
 const runtimeCatalog = runtimeCatalogSchema.parse(catalogJson)
@@ -410,6 +411,90 @@ describe("warehouse sample", () => {
   })
 
   // Права тут теж під перевіркою: звіт формує роль складу, а не адміністратор
+  // Борг клієнта за договором: накладна додає, оплата знімає
+  it("a payment filled from an issue closes the debt, and the debt follows the issue", async () => {
+    const item = await product()
+    const { client, contract } = await buyer()
+    await posted(RECEIPT, item, "9")
+    const debt = async () =>
+      (
+        await query(
+          "SELECT COALESCE(sum(CASE movement_type WHEN 'Receipt' THEN amount ELSE -amount END), 0)::text AS debt FROM app.settlements WHERE client_id = $1 AND contract_id = $2",
+          [client, contract]
+        )
+      )[0].debt
+    const run = async (
+      object: typeof ISSUE | typeof PAYMENT,
+      table: string,
+      id: string,
+      operation: Record<string, unknown>
+    ) => {
+      const [saved] = await query(
+        `SELECT version::int FROM app.${table} WHERE id = $1`,
+        [id]
+      )
+      await keeper.run({
+        ...{ object, id, expectedVersion: saved.version },
+        ...operation,
+      } as Parameters<typeof keeper.run>[0])
+    }
+
+    const issue = await posted(ISSUE, item, "5", undefined, {
+      client,
+      contract,
+    })
+    expect(await debt()).toBe("50.00")
+    // Без клієнта боргу немає: рух залежить від умови
+    await posted(ISSUE, item, "1")
+
+    const session = { sub: keeperId, is_anonymous: false } as const
+    const filled = await testRuntime!.runtime.fill(session, {
+      object: PAYMENT,
+      target: { new: true },
+      cause: { type: "new" },
+      source: { object: ISSUE, id: issue },
+    })
+    expect(filled.values).toEqual({ client, contract, amount: "50.00" })
+    const payment = randomUUID()
+    await keeper.run([
+      {
+        action: "create",
+        object: PAYMENT,
+        id: payment,
+        values: filled.values!,
+      },
+      { action: "post", object: PAYMENT, id: payment },
+    ])
+    expect(await debt()).toBe("0.00")
+
+    // Сума проведеної накладної змінилась, і борг за нею
+    const [line] = await query(
+      "SELECT id FROM app.goods_issue_lines WHERE parent_id = $1",
+      [issue]
+    )
+    await run(ISSUE, "goods_issue", issue, {
+      action: "update",
+      tabularSections: { lines: [{ ref: line.id, quantity: "6" }] },
+    })
+    expect(await debt()).toBe("10.00")
+    await run(PAYMENT, "payment", payment, { action: "unpost" })
+    expect(await debt()).toBe("60.00")
+    await run(ISSUE, "goods_issue", issue, { action: "unpost" })
+    expect(await debt()).toBe("0")
+
+    // Джерелом оплати є лише накладна
+    await expect(
+      testRuntime!.runtime.fill(session, {
+        object: PAYMENT,
+        target: { new: true },
+        cause: { type: "new" },
+        source: { object: RECEIPT, id: issue },
+      })
+    ).rejects.toMatchObject({
+      error: { code: "command.invalid", path: "source" },
+    })
+  }, 60_000)
+
   it("counts an issue without a client as a row of its own in the sales report, until it is undone", async () => {
     const item = await product()
     const { client, contract } = await buyer()
