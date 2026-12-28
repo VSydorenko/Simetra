@@ -84,16 +84,14 @@ export interface LevelsFold {
 /** The folded rows as the `FROM` of a groups plan, with the alias `t`. */
 export interface LevelRows {
   from: string
-  /** The names of the columns only a source with balances has. */
-  balance?: {
-    /** Column of the opening balance by `balance` of its resource. */
-    openings: ReadonlyMap<string, string>
-    /**
-     * Column of the number of groups the row reaches: it shows a row of every
-     * level up to it, while its numbers go into the sums of all levels.
-     */
-    reach: string
-  }
+  /**
+   * Column of the number of groups the row reaches: it shows a row of every
+   * level up to it, while its numbers and its moment go into all levels.
+   * Absent — every row reaches all of them.
+   */
+  reach?: string
+  /** Column of the opening balance by `balance` of its resource. */
+  openings: ReadonlyMap<string, string>
 }
 
 /** `FROM` і `WHERE` одного читання, з аліасом `t`. */
@@ -189,8 +187,8 @@ function gridLength(
 
 /**
  * The rows a groups plan with `fold` is formed over, as its `FROM`. They have
- * the columns of the source that the plan names; with a balance also those of
- * {@link LevelRows.balance}. `turnovers` and `closing` are the two reads, each
+ * the columns of the source that the plan names; with a balance or a document
+ * also the service ones of {@link LevelRows}. `turnovers` and `closing` are the two reads, each
  * with its own filter and narrowing.
  */
 export function levelRows(
@@ -337,9 +335,10 @@ export function levelRows(
       ...columns.map((column) => `${of(column)} AS ${ident(column.name)}`),
       ...rest,
     ].join(", ")
-  if (balance === undefined) {
+  if (balance === undefined && document === undefined) {
     return {
       from: `(SELECT ${listed(own, [])} FROM (${folded}) t WHERE ${moved}${limit()}) t`,
+      openings: new Map(),
     }
   }
 
@@ -392,36 +391,42 @@ export function levelRows(
       ? String(outer)
       : `CASE WHEN ${anyOpening((value) => `pg_catalog.sum(${value}) OVER (PARTITION BY ${outerKeys.join(", ")})`)} THEN ${outer} ELSE 0 END`
   const zeros = each(({ receipt }, i) => `${zeroOf(receipt)} AS o${i}`)
-  const branches = [
-    `(SELECT ${[...row(own), ...zeros, `${groupBy.length} AS reach`].join(", ")} FROM ${source} t WHERE ${held === undefined ? "" : "t.own AND "}${moved}${limit()})`,
-    `(SELECT ${[
-      ...row((column) =>
-        column.role === "dimension" ? own(column) : noMovement(column)
-      ),
-      ...openings,
-      `${openingReach} AS reach`,
-    ].join(
-      ", "
-    )} FROM ${source} t${groupedBy(keys)} HAVING ${anyOpening((value) => value)}` +
-      // Кожен рядок початку — рядок відповіді, лише коли він і є групою до часу.
-      `${outer > 0 && whole ? limit() : ""})`,
-    // Документ, чиї рухи дали нуль, у відрізку є: правило нуля його рядків не
-    // лишило, тож момент стоїть окремо.
-    ...(held === undefined
-      ? []
-      : [
-          `(SELECT ${[
+  const movements = (reached: number, where: string) =>
+    `SELECT ${[...row(own), ...zeros, `${reached} AS reach`].join(", ")} FROM ${source} t WHERE ${held === undefined ? "" : "t.own AND "}${where}`
+  ctes.push(
+    `v AS (${movements(groupBy.length, moved)}${limit()})`,
+    `s AS (SELECT * FROM v${
+      balance === undefined
+        ? ""
+        : ` UNION ALL (SELECT ${[
             ...row((column) =>
-              column.role === "moment"
-                ? "pg_catalog.max(t.held)"
-                : noMovement(column)
+              column.role === "dimension" ? own(column) : noMovement(column)
             ),
-            ...zeros,
-            "0 AS reach",
-          ].join(", ")} FROM x t)`,
-        ]),
-  ]
-  ctes.push(`s AS (${branches.join(" UNION ALL ")})`)
+            ...openings,
+            `${openingReach} AS reach`,
+          ].join(
+            ", "
+          )} FROM ${source} t${groupedBy(keys)} HAVING ${anyOpening((value) => value)}` +
+          // Кожен рядок початку — рядок відповіді, лише коли він і є групою до
+          // часу.
+          `${outer > 0 && whole ? limit() : ""})`
+    })`
+  )
+  /*
+   * Рядок, чиї рухи дали нуль, показу не дає, а момент його документа лишається:
+   * місце документа в часі — за найранішим з усіх рухів, і документ із самих
+   * нулів у відрізку є. Стоїть поза `s`: сітка не має вважати його рухом. Коли
+   * рухів більше за межу, звіт уже відмовлено, тож решту згорнутого не читаємо.
+   */
+  const rest = ["SELECT * FROM s"]
+  if (document !== undefined)
+    rest.push(
+      movements(
+        0,
+        `t.m IS NOT NULL AND NOT ${moved} AND ` +
+          `(SELECT pg_catalog.count(*) FROM v) <= ${bind(String(max))}::pg_catalog.int8`
+      )
+    )
 
   const names = new Set(columns.map(({ name }) => name))
   const reach = freeName("reach", names)
@@ -431,20 +436,23 @@ export function levelRows(
       freeName(`opening_${i}`, names),
     ])
   )
-  const result = (rest: string): LevelRows => ({
+  const result = (): LevelRows => ({
     from: `(WITH ${ctes.join(", ")} SELECT ${listed(own, [
       ...[...openingNames.values()].map(
         (name, i) => `t.o${i} AS ${ident(name)}`
       ),
       `t.reach AS ${ident(reach)}`,
-    ])} FROM ${rest} t) t`,
-    balance: { openings: openingNames, reach },
+    ])} FROM (${rest.join(" UNION ALL ")}) t) t`,
+    openings: openingNames,
+    reach,
   })
   const grid = groupBy.slice(
     0,
-    held === undefined ? gridLength(groupBy, recorder) : 0
+    balance === undefined || held !== undefined
+      ? 0
+      : gridLength(groupBy, recorder)
   )
-  if (grid.length === 0) return result("s")
+  if (balance === undefined || grid.length === 0) return result()
 
   /*
    * Період без рухів показує залишок, що тягнеться з попереднього. Рядок
@@ -487,8 +495,8 @@ export function levelRows(
       " OR "
     )}${limit()})`
   )
-  return result(
-    `(SELECT * FROM s UNION ALL SELECT ${[
+  rest.push(
+    `SELECT ${[
       ...row((column) =>
         column.role === "period" || gridKeys.includes(own(column))
           ? own(column)
@@ -496,6 +504,7 @@ export function levelRows(
       ),
       ...zeros,
       `${grid.length} AS reach`,
-    ].join(", ")} FROM g t)`
+    ].join(", ")} FROM g t`
   )
+  return result()
 }

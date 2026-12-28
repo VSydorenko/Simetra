@@ -609,11 +609,6 @@ export interface GroupLevels {
    * `place` in time.
    */
   recorder?: LevelsRecorder
-  /**
-   * Folds the rows of the source once, before the levels; its balances run over
-   * time and need `values`.
-   */
-  fold?: LevelsFold
 }
 
 /** Ключ плану: реквізит відповіді, його колонки у `FROM` і пари рядка. */
@@ -726,7 +721,7 @@ function groupsPlan(
     recorder,
     fold,
     rows,
-  }: GroupLevels & { rows?: LevelRows["balance"] } = {
+  }: GroupLevels & { fold?: LevelsFold; rows?: LevelRows } = {
     levels: [query.groupBy.map(groupName)],
     max: READ_GROUPS_MAX,
   }
@@ -858,17 +853,18 @@ function groupsPlan(
         return `, coalesce(pg_catalog.sum(pg_catalog.sum(${opening} + ${turnover})) OVER w, 0) AS c${i}`
       })
       .join("")
+    // Момент мають лише рухи самого документа: нуль у підсумку каже, що їх
+    // у відрізку немає.
+    if (balance.document !== undefined)
+      count = `pg_catalog.count(t.${ident(recorder!.moment)})`
+  }
+  if (rows?.reach !== undefined && planned.length > 0) {
     // Число груп рівня рядка; порожня вибірка підсумку не ховає.
     const depth = [
       planned.length,
       ...planned.map((k) => `GROUPING(${k.columns[0]})`),
     ].join(" - ")
-    if (planned.length > 0)
-      shown = `, coalesce(pg_catalog.max(t.${ident(rows.reach)}), 0) >= ${depth} AS shown`
-    // Момент мають лише рухи самого документа: нуль у підсумку каже, що їх
-    // у відрізку немає.
-    if (balance.document !== undefined)
-      count = `pg_catalog.count(t.${ident(recorder!.moment)})`
+    shown = `, coalesce(pg_catalog.max(t.${ident(rows.reach)}), 0) >= ${depth} AS shown`
   }
   const text = `SELECT ${key} AS key, ${count} AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
   if (values === undefined) {
@@ -1645,8 +1641,8 @@ export interface LevelGroup {
   level: readonly string[]
   key: ReadGroup["key"]
   /**
-   * The rows of the source in the group; a balance held to one document counts
-   * the rows of that document only.
+   * The folded rows in the group; a balance held to one document counts the
+   * rows of that document only.
    */
   count: number
   /** Where the document stands in time among the rows of its level. */
@@ -1960,14 +1956,22 @@ export type RegisterLevelsQuery = Omit<
   Extract<RegisterReadQuery, { groupBy: unknown }>,
   "groupBy"
 > &
-  GroupLevels & { groupBy: readonly GroupBy[]; narrow?: SourceNarrowing }
+  GroupLevels & {
+    groupBy: readonly GroupBy[]
+    narrow?: SourceNarrowing
+    /**
+     * Folds the rows of the source once, before the levels; its balances run
+     * over time and need `values`.
+     */
+    fold: LevelsFold
+  }
 
 /**
  * The groups plan of a register source with several levels in one statement:
  * the same selection and the same rules of `groupBy` and `sum` as a read, run
  * by {@link executeLevels}. Only the server calls it: a request has neither
- * levels nor `narrow`. With `fold` the rows are those of the ungrouped twin of
- * the virtual table, and its balances are a second read of the same register,
+ * levels nor `narrow`. The rows are those of the ungrouped twin of the virtual
+ * table, and the balances of `fold` are a second read of the same register,
  * under the same `where` and `narrow`.
  * Throws on a level outside `groupBy`, a repeated level, a `groupBy` attribute
  * no level has and a filter over ungrouped rows by a column off the key.
@@ -1987,19 +1991,17 @@ export function prepareRegisterLevels(
       registerSelection(
         catalog,
         register,
-        { ...query, source, rows: fold !== undefined },
+        { ...query, source, rows: true },
         binding.bind
       )
     const selection = select(query.source)
     if ("error" in selection) return selection
-    const { from, where, filterColumns } = selection
-    if (fold === undefined)
-      return groupsPlan(query, from, where, filterColumns, binding, query)
+    const { filterColumns } = selection
     const closing =
       fold.balance === undefined ? undefined : select(fold.balance.source)
     if (closing !== undefined && "error" in closing) return closing
     const rows = levelRows(
-      { ...query, fold },
+      query,
       filterColumns,
       selection,
       closing,
@@ -2007,7 +2009,7 @@ export function prepareRegisterLevels(
     )
     return groupsPlan(query, rows.from, "", filterColumns, binding, {
       ...query,
-      rows: rows.balance,
+      rows,
     })
   })()
   return "error" in plan

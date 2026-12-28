@@ -124,7 +124,6 @@ function flowLayer(): Layer {
     ["AccumulationRegister", "Flow"],
     ["AccumulationRegister", "Issued"]
   )
-  const flow = objects(["AccumulationRegister", "Flow"])
   const orgRole = (id: string, name: string, grants: unknown[]) => ({
     [ROLE_FILE(name)]: role(id, name, { scopeKind: "org" }, { grants }),
   })
@@ -204,7 +203,9 @@ function flowLayer(): Layer {
       scope: "org",
       registerType: "Turnover",
       recorderTypes: [ref("Document", "Intake"), ref("Document", "WriteOff")],
+      access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
+        refAttribute(52_068, "region", "region_id", ref("Catalog", "Region")),
         refAttribute(52_066, "good", "good_id", ref("Catalog", "Good")),
       ],
       resources: [
@@ -233,7 +234,7 @@ function flowLayer(): Layer {
       grant(registers, ["read"], "any"),
     ]),
     ...orgRole(REGION_READER_ROLE_ID, "FlowRegionReader", [
-      grant(flow, ["read"], { dimension: "region" }),
+      grant(registers, ["read"], { dimension: "region" }),
     ]),
     ...orgRole(INTAKE_READER_ROLE_ID, "FlowIntakeReader", [
       grant(objects(["Document", "Intake"]), ["read"], "any"),
@@ -264,7 +265,7 @@ export interface Movement {
 
 /**
  * Рухи від власника, повз проведення; документи засіваються за потреби.
- * Оборотний регістр `issued` бере з руху лише товар і суму.
+ * Оборотний регістр `issued` бере з руху лише регіон, товар і суму.
  */
 export async function seedMovements(
   owner: pg.Client,
@@ -293,9 +294,9 @@ export async function seedMovements(
     }
     if (register === "issued") {
       await owner.query(
-        `INSERT INTO public.issued (org_id, period, recorder_type, recorder_id, line_number, active, good_id, amount)
-         SELECT r.org, r.at, r.label, r.document, r.line, r.active, r.good, r.cents / 100.0
-           FROM jsonb_to_recordset($1::jsonb) r(org uuid, at timestamptz, label text, document uuid, line int, active bool, good uuid, cents numeric)`,
+        `INSERT INTO public.issued (org_id, period, recorder_type, recorder_id, line_number, active, region_id, good_id, amount)
+         SELECT r.org, r.at, r.label, r.document, r.line, r.active, r.region, r.good, r.cents / 100.0
+           FROM jsonb_to_recordset($1::jsonb) r(org uuid, at timestamptz, label text, document uuid, line int, active bool, region uuid, good uuid, cents numeric)`,
         [JSON.stringify(rows)]
       )
       return

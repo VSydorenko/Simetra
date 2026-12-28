@@ -161,6 +161,16 @@ const documentFilter = (kind: Kind, id: string): Filter => ({
   value: { type: `Document.${kind}`, id },
 })
 
+/** Звіт над оборотним регістром за однією групою. */
+const issuedBy = (field: Field, period: Dates): ReportSettings => ({
+  variant: report(ISSUED_REPORT_ID).variants[0]!.id,
+  period,
+  parts: [
+    { rows: [{ groups: [{ field: fieldId(field, ISSUED_REPORT_ID) }] }] },
+  ],
+  measures: [measureId("turnover", ISSUED_REPORT_ID)],
+})
+
 /** Моменти документа серед рухів, без повторів. */
 const momentsOf = (movements: readonly Movement[], document: string) => [
   ...new Set(
@@ -273,6 +283,18 @@ beforeAll(async () => {
   add(pair(held), "2025-02-11T08:00:00.000Z", both)
   add(pair(neighbour), "2025-02-12T08:00:00.000Z", both)
   add(pair(held), "2025-02-13T08:00:00.000Z", both)
+  // Документи, чий найраніший рух дає нуль — на одному ключі й на двох, — і
+  // сусід між їхніми рухами: рядка нуля немає, а місце за ним лишається.
+  const [same, apart, between] = [nextId(), nextId(), nextId()]
+  const zero = { type: "Receipt", cents: 400, units: 3 } as const
+  const back = { type: "Receipt", cents: -400, units: -3 } as const
+  add(pair(same), "2025-02-16T08:00:00.000Z", { ...both, ...zero, batch: 1 })
+  add(pair(same), "2025-02-16T09:00:00.000Z", { ...both, ...back, batch: 1 })
+  add(pair(apart), "2025-02-16T10:00:00.000Z", { ...both, ...zero, batch: 1 })
+  add(pair(apart), "2025-02-16T11:00:00.000Z", { ...both, ...back, batch: 2 })
+  add(pair(between), "2025-02-17T08:00:00.000Z", both)
+  add(pair(same), "2025-02-18T08:00:00.000Z", both)
+  add(pair(apart), "2025-02-18T09:00:00.000Z", both)
   await seedMovements(env.owner, movements)
 
   const reader = await member([org], [USER_ROLE_ID, READER_ROLE_ID])
@@ -317,6 +339,7 @@ const REPORTS: [string, string[], Dates][] = [
   ["document, good", ["recorder", "good"], MIDDLE],
   ["document, month", ["recorder", "month"], OPEN],
   ["month, document, good", ["month", "recorder", "good"], MIDDLE],
+  ["document, day", ["recorder", "day"], MIDDLE],
   ["quarter", ["quarter"], MIDDLE],
   ["day", ["day"], { from: "2025-02-03", to: "2025-02-20" }],
 ]
@@ -1001,6 +1024,88 @@ describe("the order of documents", () => {
     expect(descending).toEqual([total, ...rest.reverse()])
   })
 
+  // Найраніший рух документа в рядку, де всі міри нуль: рядка немає, а місце
+  // документа в часі — за ним. Мутація: нульові рядки не дають моменту.
+  it.each<[string, { region: 0 | 1; cents: number }[]]>([
+    [
+      "different keys of the register",
+      [
+        { region: 0, cents: 500 },
+        { region: 1, cents: -500 },
+      ],
+    ],
+    [
+      "one key and one day",
+      [
+        { region: 0, cents: 500 },
+        { region: 0, cents: -500 },
+      ],
+    ],
+  ])(
+    "a document stands by its earliest movement, also when it comes to zero: %s",
+    async (_, first) => {
+      const { org: own, session, movement } = await tenant()
+      const regions = [await newRegion(own), await newRegion(own)]
+      const good = await newGood()
+      const [held, neighbour] = [randomUUID(), randomUUID()]
+      const at = (day: string) => `2025-02-${day}T10:00:00.000Z`
+      await seedMovements(env.owner, [
+        ...first.map(({ region, ...change }) =>
+          movement({
+            at: at("01"),
+            document: held,
+            good,
+            region: regions[region]!,
+            units: 0,
+            ...change,
+          })
+        ),
+        movement({ at: at("02"), document: neighbour, good, cents: 700 }),
+        movement({ at: at("03"), document: held, good, cents: 1000 }),
+      ])
+      const query = {
+        period: { from: "2025-02-01", to: "2025-02-28" },
+        measures: ["opening", "receipt", "closing"] as const,
+      }
+      const groupsOf = [["recorder"], ["recorder", "day"], ["recorder", "good"]]
+      const documents = (rows: string[][]) =>
+        rows.filter(([key]) => key!.length === held.length)
+      const cells = {
+        [held]: ["0.00", "10.00", "10.00"],
+        [neighbour]: ["10.00", "7.00", "17.00"],
+      }
+      const turnovers: unknown[] = []
+      const balances: unknown[] = []
+      for (const groups of groupsOf) {
+        balances.push(
+          documents(await table(session, { ...query, groups })).map(
+            ([key, ...row]) =>
+              row.includes("?notApplicable") ? [key] : [key, ...row]
+          )
+        )
+        turnovers.push(
+          documents(
+            await table(session, { ...query, groups, measures: ["receipt"] })
+          ).map(([key]) => key)
+        )
+      }
+      const drilled = await table(session, {
+        ...query,
+        groups: ["day"],
+        where: documentFilter("Intake", held),
+      })
+      const expected = [
+        [held, ...cells[held]!],
+        [neighbour, ...cells[neighbour]!],
+      ]
+      expect({ balances, turnovers, drilled: drilled[0] }).toEqual({
+        balances: [expected, expected, [[held], [neighbour]]],
+        turnovers: groupsOf.map(() => [held, neighbour]),
+        drilled: ["", ...cells[held]!],
+      })
+    }
+  )
+
   it("the order by a measure keeps the time among equal rows, and periods go down by the date", async () => {
     const { session, movement } = await tenant()
     const at = (day: string) => `2025-03-${day}T10:00:00.000Z`
@@ -1492,24 +1597,15 @@ describe("the rows are folded once, the balance is counted from the end", () => 
     }
     // Оборотний регістр без часу читає двійника `turnovers`.
     await run(
-      sessions.full,
-      {
-        variant: report(ISSUED_REPORT_ID).variants[0]!.id,
-        period: MIDDLE,
-        parts: [
-          {
-            rows: [{ groups: [{ field: fieldId("good", ISSUED_REPORT_ID) }] }],
-          },
-        ],
-        measures: [measureId("turnover", ISSUED_REPORT_ID)],
-      },
+      sessions.narrow,
+      issuedBy("good", MIDDLE),
       ISSUED_REPORT_ID,
       explained
     )
     judge(
       ["issued", "issued_turnovers_month"],
-      /org_id = ANY \(\(InitPlan/,
-      "org_id"
+      /region_id = ANY \(\(InitPlan/,
+      "region_id"
     )
   })
 })
@@ -1616,24 +1712,7 @@ describe("which rows a report has", () => {
       "issued"
     )
     const rows = async (field: Field) =>
-      plain(
-        await run(
-          session,
-          {
-            variant: report(ISSUED_REPORT_ID).variants[0]!.id,
-            period: FEBRUARY,
-            parts: [
-              {
-                rows: [
-                  { groups: [{ field: fieldId(field, ISSUED_REPORT_ID) }] },
-                ],
-              },
-            ],
-            measures: [measureId("turnover", ISSUED_REPORT_ID)],
-          },
-          ISSUED_REPORT_ID
-        )
-      )
+      plain(await run(session, issuedBy(field, FEBRUARY), ISSUED_REPORT_ID))
     expect(await rows("recorder")).toEqual([
       ["", "3.00"],
       [own, "3.00"],
@@ -1646,6 +1725,42 @@ describe("which rows a report has", () => {
         [goods[1]!, "-5.00"],
       ])
     )
+  })
+
+  it("a register of turnovers: a reader of one region has only its movements, with time and without", async () => {
+    const { org: own, session, movement } = await tenant()
+    const regions = [await newRegion(own), await newRegion(own)]
+    const region = await member([own], [USER_ROLE_ID, REGION_READER_ROLE_ID])
+    await env.owner.query(
+      "INSERT INTO public.member_region (org_id, member_id, region_id) VALUES ($1, $2, $3)",
+      [own, region.member, regions[0]]
+    )
+    const good = await newGood()
+    const document = randomUUID()
+    // Цілий місяць — з оборотів, край — з рухів.
+    await seedMovements(
+      env.owner,
+      ["2025-01-10T10:00:00.000Z", at("03")].flatMap((when) => [
+        movement({ at: when, document, good, region: regions[0]!, cents: 300 }),
+        movement({ at: when, document, good, region: regions[1]!, cents: 500 }),
+      ]),
+      "issued"
+    )
+    const period = { from: "2025-01-01", to: "2025-02-10" }
+    for (const [reader, sum] of [
+      [session, "16.00"],
+      [region.session, "6.00"],
+    ] as const)
+      for (const [field, key] of [
+        ["good", good],
+        ["recorder", document],
+      ] as const)
+        expect(
+          plain(await run(reader, issuedBy(field, period), ISSUED_REPORT_ID))
+        ).toEqual([
+          ["", sum],
+          [key, sum],
+        ])
   })
 
   it("held to a document: goods it did not touch have a row only with a balance of their own", async () => {
