@@ -48,7 +48,7 @@ const document = (storage = true) =>
       ? { storage: { maxBytes: 1000, mediaTypes: ["text/plain"] } }
       : {}),
     attributes: [
-      attribute("fileName", "file_name", { required: true }),
+      attribute("fileName", "file_name", { required: true, maxBytes: 1024 }),
       attribute("note", "note"),
       // Пише лише тригер вкладення: команда їх не вставляє (Р8).
       attribute("fileSize", "file_size", { insert: false, update: false }),
@@ -647,6 +647,25 @@ describe("attachFile input", () => {
       expect(db.calls).toEqual([])
     }
   )
+
+  // Межа — у формі передачі: разом із двома лапками JSON.
+  it("refuses a name over the limit at `name`, before the database", async () => {
+    const { db, runtime } = await make()
+    const error = await failureOf(
+      runtime.attachFile(session, { ...input, name: "я".repeat(511) + "a" })
+    )
+    expect(error.error).toEqual({
+      code: "command.invalid",
+      reason: "too-large",
+      path: "name",
+      pathKind: "structural",
+      object: DOC,
+      fate: "not_applied",
+    })
+    expect(db.calls).toEqual([])
+    await runtime.attachFile(session, { ...input, name: "я".repeat(511) })
+    expect(db.calls).toContainEqual(COMMIT)
+  })
 
   it("wraps a throwing getter in fields into a CommandFailure", async () => {
     const { db, runtime } = await make()

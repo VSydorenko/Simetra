@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { ZERO_UUID, fileObjectKey, CommandFailure } from "simetra/model"
 import {
@@ -147,6 +147,40 @@ describe("file storage over the runtime and the byte store", () => {
     expect(read.rows).toHaveLength(1)
     const stored = await env.files.get(key)
     expect(await new Response(stored!.body).text()).toBe("hello")
+  })
+
+  // Лише база знає, чи вмістить індекс найдовше ім'я: знаки випадкові, бо
+  // повтор Postgres стиснув би.
+  it("stores a name of exactly the limit, finds the file by it and refuses a longer one", async () => {
+    const rt = await runtimeOf()
+    const longest = randomBytes(1022).toString("base64url").slice(0, 1022)
+    expect(Buffer.byteLength(JSON.stringify(longest))).toBe(1024)
+    const id = randomUUID()
+    await attach(rt, id, { name: longest })
+    expect(await rowsOf(id)).toMatchObject([{ file_name: longest }])
+    const found = await rt.read(env.writer.session, {
+      object: ATTACHMENT,
+      where: {
+        attribute: nameOf("file_name"),
+        op: "startsWith",
+        value: longest.slice(0, 40).toUpperCase(),
+      },
+      limit: 10,
+    })
+    expect(found.rows.map((row) => row[nameOf("file_name")])).toEqual([longest])
+
+    const refused = randomUUID()
+    const error = await attach(rt, refused, { name: `${longest}a` }).catch(
+      (e: unknown) => e
+    )
+    expect(error).toBeInstanceOf(CommandFailure)
+    expect((error as CommandFailure).error).toMatchObject({
+      code: "command.invalid",
+      reason: "too-large",
+      path: "name",
+      fate: "not_applied",
+    })
+    expect(await rowsOf(refused)).toEqual([])
   })
 
   it("checkUpload answers null for no right, a foreign scope and a guest", async () => {
