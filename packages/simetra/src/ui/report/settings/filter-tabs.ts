@@ -125,7 +125,9 @@ export function FiltersTab(props: SettingsTabProps): ReactElement {
   // Доданий рядок ще без значення: відбором він стане, коли значення виберуть.
   const [added, setAdded] = useState<readonly string[]>([])
   const isShown = ({ chosen, column }: ScreenRow) =>
-    chosen !== undefined || added.includes(column.name)
+    chosen !== undefined ||
+    added.includes(column.name) ||
+    draft.look.screen.includes(column.name)
   const remove = (title: string, act: () => void) =>
     createElement(
       Button,
@@ -135,9 +137,10 @@ export function FiltersTab(props: SettingsTabProps): ReactElement {
       },
       createElement(X, { size: "1em", "aria-hidden": true })
     )
+  // Прибраний відбір прибирає й свій рядок з екрана: порожнім він лишався б тут.
   const drop = (field: string, next: SettingsDraft) => {
     setAdded((now) => now.filter((one) => one !== field))
-    onChange(next)
+    onChange(setScreen(next, field, false))
   }
   return createElement(
     Fragment,

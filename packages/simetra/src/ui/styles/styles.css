@@ -4007,6 +4007,11 @@
     margin-top: calc(var(--spacing) * 3);
   }
 
+  .simetra-settings__rule > .simetra-select {
+    flex: 1 1 calc(var(--spacing) * 35);
+    width: auto;
+  }
+
   .simetra-settings__refusals {
     margin: 0 0 calc(var(--spacing) * 3);
     padding: 0;

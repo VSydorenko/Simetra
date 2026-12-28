@@ -384,7 +384,8 @@
        * Дві лінії вміщають вид, номер і дату документа, а поруч видно ще
        * колонку чисел
        */
-      --spacing-sheet-name: 216px;
+      --spacing-sheet-name: 208px;
+      --spacing-sheet-step: 12px;
       --spacing-sheet-number: 84px;
       --text-input: var(--text-lg);
     }

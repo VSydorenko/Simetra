@@ -724,7 +724,7 @@ for (const width of [1280, 390])
       await choosePeriod(page, "01.03.2025", "31.12.2025")
       const window = page.getByRole("dialog", { name: "Налаштування: Продажі" })
       const open = async () => {
-        await page.getByRole("button", { name: "Ще дії зі звітом" }).click()
+        await page.getByRole("button", { name: "Інші дії зі звітом" }).click()
         await page.getByRole("menuitem", { name: "Налаштування…" }).click()
         await expect(window).toBeVisible()
       }
