@@ -52,6 +52,12 @@
       "name": "Sales"
     }
   ],
+  "events": [
+    {
+      "event": "filling",
+      "whenChanged": ["lines.product", "date"]
+    }
+  ],
   "attributes": [
     {
       "id": "b16868cf-26dd-40b7-a118-2c63ddd9f4e4",

@@ -18,7 +18,11 @@ Contents:
 
 ## When to use it
 
-- The person must see the dependent value before saving → form code.
+- The person must see the dependent value before saving, and the form has all it
+  is counted from → form code.
+- The value comes from the database (the price of a product on the date of the document) → the `filling`
+  event of the object module. It returns the price together with the amount:
+  form code does not run after its answer.
 - The value only has to be right in the database → `beforeWrite` alone
   (object modules, `SKILL.md`).
 - A column total under the lines of the card → `total: true` on the column, no
@@ -254,8 +258,8 @@ folder of a catalog, or when the value is back to what it was.
 
 - `change` is synchronous and writes through `draft` only. Do not make it
   `async` (`ui.form-handler-async`) and do not keep `draft` for later
-  (`ui.form-handler-draft-closed`). A value that needs the server is counted in
-  `beforeWrite`.
+  (`ui.form-handler-draft-closed`). A value that needs the server comes
+  from the `filling` event; `beforeWrite` judges it again.
 - `get` gives the value of the logical type, `null` for an empty field and
   `undefined` for a value not known or not accepted. Do not count from
   `undefined`. An empty field of a new record is `null`; a date with `autotime`
@@ -330,6 +334,9 @@ export function openGoodsIssue(
   const writer = writerOf(runtime)
   const form = createFormController({
     entry,
+    // Only for an object with the `filling` event; the types take it for any.
+    fill: ({ cause, content }, options) =>
+      writer.fill({ object, target: { id }, cause, content }, options),
     reader: cardReader(runtime, {
       object,
       id,
@@ -352,6 +359,8 @@ export function openGoodsIssue(
 - Forgotten `commit` loses no input, but the dependent values stay old until the
   next change in another place or a save.
 - Name every tabular section in the reader, or the form code never runs.
+- `fill` and what `state.fill` says — "Values the server fills in" of the
+  reference on your own form (`SKILL.md`).
 - A new record takes the same `handler` and `onHandlerError` beside its `target`,
   `open` and `writer`. Keep the one controller: it goes on as the form of the
   saved row, with the edits that still wait.

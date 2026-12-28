@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "ddab0cd56fbebf2eeb68be1ea89a6766520379f7eca0fd726751f77d7a3901bf",
+  "snapshotHash": "184a7e1e0047f5b85955892d5b4a1d1d2278cb6989ead15508629f6093f6fe5c",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -3645,6 +3645,17 @@
         "mode": "contains"
       },
       "saveMode": "explicit",
+      "filling": {
+        "whenChanged": [
+          {
+            "section": "lines",
+            "attribute": "product"
+          },
+          {
+            "attribute": "date"
+          }
+        ]
+      },
       "attributes": [
         {
           "id": "f53156a9-403c-45a9-96c8-2abc32eea583#number",
