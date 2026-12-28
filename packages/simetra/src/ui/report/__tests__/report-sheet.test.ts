@@ -665,9 +665,73 @@ describe("the menu of a cell", () => {
     expect(copied(place(o, 5, 0))).toEqual([["text/plain", "Bolt"]])
   })
 
+  // Мутація: пункти питають і там, де меню є й без них.
+  it("with a clipboard every menu has «Copy»: hovering asks the application nothing", () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText() {} } })
+    const asked = vi.fn(menuOf)
+    const o = mount({ menuOf: asked })
+    fireEvent.mouseOver(place(o, 1, 1))
+    expect(place(o, 1, 1).hasAttribute("data-pressable")).toBe(true)
+    expect(asked).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
   it("without actions a press on a number opens nothing", () => {
     const o = mount()
     act(() => void fireEvent.click(place(o, 1, 1), { detail: 1 }))
     expect(menu()).toBeNull()
+  })
+
+  // Мутації: наведення не питає меню; позначка лишається на попередній клітинці.
+  it("the pointer marks exactly the cells a press opens a menu for, one at a time", async () => {
+    const [row, ...rest] = made("0", part([[CLIENT]], [], [QUANTITY, SUM])).rows
+    const none = { type: "missing" as const, reason: "none" as const }
+    const sheet = {
+      ...made("0", part([[CLIENT]], [], [QUANTITY, SUM])),
+      rows: [{ ...row!, cells: [row!.cells[0]!, none] }, ...rest],
+    }
+    const marked = (o: ReturnType<typeof mount>) =>
+      [...o.c.querySelectorAll<HTMLElement>("[data-pressable]")].map(
+        (one) => one.dataset.place
+      )
+    const asked = vi.fn(menuOf)
+    const o = mount({ menuOf: asked, parts: [sheet] })
+    const total = o.c.querySelectorAll("[data-row-key]").length - 1
+    for (const [at, column] of [
+      [0, 1],
+      [0, 2],
+      [total, 1],
+    ] as const) {
+      const cell = place(o, at, column)
+      fireEvent.mouseOver(cell.firstElementChild!)
+      const isMarked = marked(o).length > 0
+      expect(marked(o)).toEqual(isMarked ? [cell.dataset.place] : [])
+      act(() => void fireEvent.click(cell, { detail: 1 }))
+      await later()
+      expect(menu() !== null, `${at} ${column}`).toBe(isMarked)
+      if (menu() !== null) fireEvent.keyDown(menu()!, { key: "Escape" })
+      await later()
+      expect(isMarked).toBe(column !== 2)
+    }
+    // Рух у межах клітинки меню наново не питає.
+    asked.mockClear()
+    fireEvent.mouseOver(place(o, total, 1))
+    fireEvent.mouseOver(place(o, total, 1).firstElementChild!)
+    expect(asked).not.toHaveBeenCalled()
+    // Новий результат під нерухомим вказівником: числа вже немає — і посилання теж.
+    fireEvent.mouseOver(place(o, 0, 1))
+    expect(marked(o)).toHaveLength(1)
+    const emptied = { ...sheet.rows[0]!, cells: [none, none] }
+    const next = { ...sheet, rows: [emptied, ...rest] }
+    o.show({ menuOf: asked, parts: [next] })
+    expect(marked(o)).toEqual([])
+    o.show({ menuOf: asked, parts: [sheet] })
+    expect(marked(o)).toHaveLength(1)
+    fireEvent.mouseLeave(o.c.querySelector("[data-scroll=sheet]")!)
+    expect(marked(o)).toEqual([])
+    cleanup()
+    const bare = mount({ parts: [sheet] })
+    fireEvent.mouseOver(place(bare, 0, 1))
+    expect(marked(bare)).toEqual([])
   })
 })

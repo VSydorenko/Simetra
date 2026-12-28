@@ -44,6 +44,7 @@
     "test:db": "vitest run --project db",
     "test:packaging": "vitest run --project packaging",
     "bench:signals": "vitest run --project bench signals",
+    "bench:rights": "vitest run --project bench rights",
     "bench:write-phase": "vitest run --project bench write-phase",
     "bench:fill-check": "vitest run --project bench fill-check"
   },

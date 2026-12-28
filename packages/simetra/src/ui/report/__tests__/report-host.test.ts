@@ -1025,7 +1025,11 @@ describe("the menu of a cell", () => {
         : { ...row, cells: [{ missing: "notApplicable" as const }] }
     )
     const o = await withMenu({}, { ...made, rows })
+    // Числа немає — натиск нічого не обіцяє; меню рядка дають права кнопка й Enter.
     fireEvent.click(o.cell("not applicable"), { detail: 1 })
+    await later()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    fireEvent.contextMenu(o.cell("not applicable"))
     await later()
     expect(document.querySelector('[data-do="drill"]')).toBeNull()
     expect(document.querySelector('[data-do="order"]')).toBeNull()

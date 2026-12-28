@@ -16,7 +16,7 @@ const STYLES = [undefined, "red", "green", "highlight"]
 const part = (key, clients, columns) => {
   const rows = []
   const row = (id, node, groups, wide) => rows.push({
-    key: id, node, level: node.length, isLeaf: node.length === 3, startsBlock: false, groups,
+    key: id, node, level: node.length, isLeaf: node.length === 3, startsBlock: false, groups, path: [],
     cells: Array.from({ length: columns }, (_, c) =>
       text((wide ? "1234567890" : "") + (rows.length * 7 + c) + ".00", STYLES[(rows.length + c) % 4])),
   })
@@ -37,7 +37,7 @@ const part = (key, clients, columns) => {
     corner: [key === "0" ? ["Client"] : ["Client", "Product", "Document"]],
     head: [Array.from({ length: columns }, (_, i) => ({
       key: "h" + i, text: "Measure " + i, colSpan: 1, rowSpan: 1, isLeaf: true }))],
-    columns: Array.from({ length: columns }, (_, i) => ({ id: "c" + i })),
+    columns: Array.from({ length: columns }, (_, i) => ({ id: "c" + i, path: [] })),
   }
 }
 const adapter = {
@@ -51,6 +51,7 @@ window.show = (state, parts = [part("0", 100, 3), part("1", 2, 12)]) => root.ren
       label: "Sales", about: [{ id: "period", label: "Period", value: "December" }], state, onForm() {},
       parts,
       view: { palette: "blue", layout: "steps", total: "bottom" },
+      menuOf: () => [{ id: "act", label: "Act", onSelect() {} }],
     })
   )
 )
@@ -145,6 +146,61 @@ test("an empty part stays in sight beside a wide one; a color keeps the weight o
     ])
   )
   expect(weights.map((one) => one.length)).toEqual([1, 1])
+})
+
+test("a number with a menu looks like a link under the pointer; an empty one does not", async ({
+  page,
+}) => {
+  const area = await open(page, 1280)
+  await page.evaluate(() => {
+    ;(window as unknown as { table(): void }).table()
+  })
+  const table = area.locator('[data-part="table"]')
+  const looks = (row: string, column: number) => {
+    const cell = table
+      .locator(`[data-row-key="${row}"] [data-place]`)
+      .nth(column)
+    return {
+      cell,
+      of: () =>
+        cell.evaluate((node) => {
+          const text = getComputedStyle(node.querySelector("span")!)
+          return [text.textDecorationLine, text.cursor]
+        }),
+    }
+  }
+  const LINK = ["underline", "pointer"]
+  const PLAIN = ["none", "auto"]
+  // У DOM лише рядки біля вікна: «Разом» — аж унизу першої таблиці.
+  const reach = async (row: string) => {
+    const { cell } = looks(row, 1)
+    await expect(async () => {
+      const step = (await cell.count()) > 0 ? 0 : 300
+      await area.evaluate((node, by) => void (node.scrollTop += by), step)
+      expect(step).toBe(0)
+    }).toPass({ intervals: [50] })
+    await cell.scrollIntoViewIfNeeded()
+  }
+  // Рядок, підсумок групи й «Разом».
+  for (const row of ["c0p0d1", "c0", "total"]) {
+    const { cell, of } = looks(row, 1)
+    await reach(row)
+    expect(await of(), row).toEqual(PLAIN)
+    await cell.hover()
+    expect(await of(), row).toEqual(LINK)
+  }
+  await area.evaluate((node) => void (node.scrollTop = 0))
+  const { cell, of } = looks("c0p0d0", 0)
+  await cell.hover()
+  expect(await of()).toEqual(PLAIN)
+  await looks("c0", 1).cell.hover()
+  await cell.hover()
+  // Попереднє число вже не посилання.
+  expect(await looks("c0", 1).of()).toEqual(PLAIN)
+  await cell.click()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await looks("c0", 1).cell.click()
+  await expect(page.getByRole("menuitem", { name: "Act" })).toBeVisible()
 })
 
 test("a row that scrolls away leaves its focus to the sheet", async ({

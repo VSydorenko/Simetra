@@ -31,8 +31,7 @@ Command refusals; each rolls back the whole command:
   original code and reason.
 - `command.invalid`, `reason: "subordinates-too-many"`: more rows need the
   change than `MARK_TARGETS_MAX` allows for one transaction, all operations of a
-  batch together (the limit may change:
-  https://github.com/VSydorenko/Simetra/issues/1249). Mark in parts from the
+  batch together. Mark in parts from the
   bottom up, one command per part: lower groups and subordinate rows first, then
   this row; a row that already has the requested mark is not counted. Phases
   that hooks start with `ctx.run` share the `BATCH_MAX` limit with these rows.
