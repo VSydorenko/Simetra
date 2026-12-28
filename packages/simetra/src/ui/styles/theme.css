@@ -377,8 +377,11 @@
       --spacing-control-md: 40px;
       --spacing-control-lg: 44px;
       --spacing-page-x: 16px;
-      /* Поруч із назвою видно ще колонку чисел */
-      --spacing-sheet-name: 172px;
+      /*
+       * Дві лінії вміщають вид, номер і дату документа, а поруч видно ще
+       * колонку чисел
+       */
+      --spacing-sheet-name: 216px;
       --spacing-sheet-number: 84px;
       --text-input: var(--text-lg);
     }

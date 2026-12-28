@@ -473,7 +473,9 @@ describe("the menu of a cell", () => {
     o.press("ArrowRight")
     o.press("Enter")
     await later()
-    expect(menu()?.getAttribute("aria-label")).toBe("Quantity: 165.000")
+    expect(menu()?.getAttribute("aria-label")).toBe(
+      "Anchor · Quantity: 165.000"
+    )
     fireEvent.keyDown(menu()!, { key: "Escape" })
     await later()
     expect(menu()).toBeNull()

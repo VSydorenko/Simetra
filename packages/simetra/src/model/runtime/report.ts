@@ -52,7 +52,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 1
+export const REPORT_FORM_VERSION = 2
 
 type Path = (string | number)[]
 
@@ -786,6 +786,11 @@ const reportKeyValueSchema = z.discriminatedUnion("type", [
     type: z.literal("ref"),
     ...refValue,
     presentation: z.string().nullable(),
+    /**
+     * The date of a record whose presentation is its number: a number alone
+     * does not tell one document from another. Read with the presentation.
+     */
+    date: z.string().optional(),
   }),
   z.strictObject({ type: z.literal("hiddenRef"), ...refValue }),
   z.strictObject({ type: z.literal("empty") }),

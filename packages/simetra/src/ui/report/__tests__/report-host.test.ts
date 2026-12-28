@@ -588,7 +588,7 @@ describe("the menu of a cell", () => {
     await later()
     // Буфера обміну jsdom, як і сторінка поза HTTPS, не має: «Copy» немає.
     expect(items()).toEqual([
-      ...["Break down…", "Open «Anchor»", "Filter", "Order", "Group"],
+      ...["Break down…", "Open: Anchor", "Filter", "Order", "Group"],
     ])
     await press('[data-do="drill"]')
     const window = document.querySelector('[data-region="report-drill"]')!
@@ -693,7 +693,7 @@ describe("the menu of a cell", () => {
     fireEvent.contextMenu(o.cell("unavailable record"))
     await later()
     expect(document.querySelector('[data-do="open"]')!.textContent).toBe(
-      "Open «Master»"
+      "Open: Master"
     )
     expect(document.querySelector('[data-do="drill"]')).not.toBeNull()
   })
@@ -725,7 +725,7 @@ describe("the menu of a cell", () => {
     await later()
     const label = () =>
       document.querySelector('[role="menu"]')?.getAttribute("aria-label")
-    expect(label()).toBe("Sum: 14,350.00")
+    expect(label()).toBe("Total · Sum: 14,350.00")
     fireEvent.click(o.variant("By product"))
     await flush()
     await sent[1]!.answer(answer(sent[1]!.settings, byProduct()))

@@ -1,5 +1,6 @@
-import { createElement, type ReactElement } from "react"
+import { createElement, useCallback, type ReactElement } from "react"
 import {
+  standardAttribute,
   scopeFieldOf,
   type CatalogEntry,
   type CatalogEntryAttribute,
@@ -7,13 +8,40 @@ import {
   type CatalogIndex,
 } from "simetra/model"
 import { ValueList } from "../fields/value-list"
+import { useSingularTitles } from "../card/record-heading"
+import { useValuesTitle } from "../record-title"
 import { reportColumns } from "./report-fields"
+import type { SheetContext } from "./sheet-part"
 
 /*
  * Записи, на які звіт посилається не реквізитом-посиланням: скоуп — самим UUID,
  * поліморфне поле — парою. Людині потрібна назва, тож обидва показуються як
  * посилання на свій об'єкт.
  */
+
+/** The name of a record a report is grouped by; the function is stable. */
+export function useReportRecordName(): SheetContext["recordName"] {
+  const title = useValuesTitle()
+  const singular = useSingularTitles()
+  return useCallback(
+    ({ entry, key, presentation, date, ofPair }) => {
+      const main = entry.presentation?.attribute
+      const dated = standardAttribute(entry, "date")?.name
+      const text = title(
+        {
+          ...(main === undefined ? {} : { [main]: presentation }),
+          ...(dated === undefined || date === undefined
+            ? {}
+            : { [dated]: date }),
+        },
+        key,
+        entry
+      )
+      return ofPair ? `${singular(entry)} ${text}` : text
+    },
+    [title, singular]
+  )
+}
 
 /** Посилання на об'єкт каталогу, лише для показу назви. */
 const refTo = (object: string): CatalogEntryAttribute => ({

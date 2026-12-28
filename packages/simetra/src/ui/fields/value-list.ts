@@ -12,8 +12,9 @@ export function ValueList(props: {
   attribute: CatalogEntryAttribute
   values: readonly unknown[]
   rowScope: RowScope | null
+  ofPair?: boolean
 }): ReactElement {
-  const { attribute, values, rowScope } = props
+  const { attribute, values, rowScope, ofPair = false } = props
   const { message } = useTexts()
   const rest = values.length - NAMES
   return createElement(
@@ -26,7 +27,7 @@ export function ValueList(props: {
           Fragment,
           { key: i },
           i === 0 ? null : ", ",
-          createElement(RecordWords, { attribute, value, rowScope })
+          createElement(RecordWords, { attribute, value, rowScope, ofPair })
         )
       ),
     rest > 0 ? `, ${message("filter.more")} ${rest}` : null

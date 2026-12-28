@@ -479,8 +479,19 @@ for (const width of [1280, 390])
         .toBe("Разом|7,000")
       const documents = await lines(page)
       expect(documents).toHaveLength(2)
-      expect(documents[0]).toMatch(/\|7,000$/)
-      await page.locator("[data-row-key] [data-place] button").first().click()
+      // Вид, номер і день, як у рядку регістра: самий номер документа не каже.
+      expect(documents[0]).toMatch(
+        /^Видаткова накладна № \d+ від \d{2}\.\d{2}\.\d{4}\|7,000$/
+      )
+      const name = page.locator("[data-row-key] [data-place] button").first()
+      // На телефоні назва стоїть у дві лінії, і дату видно теж.
+      const cut = await name.evaluate(
+        (node) =>
+          node.scrollHeight > node.clientHeight + 1 ||
+          node.scrollWidth > node.clientWidth + 1
+      )
+      expect(cut).toBe(false)
+      await name.click()
       await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}/)
       await page.goBack()
       await expect.poll(() => lines(page)).toEqual(documents)

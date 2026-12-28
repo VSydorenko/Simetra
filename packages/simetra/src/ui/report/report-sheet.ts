@@ -279,11 +279,13 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     () => setMenu((now) => (now?.open ? { ...now, open: false } : now)),
     [parts]
   )
-  const labelOf = ({ part, column, cell }: SheetPress): string => {
+  const labelOf = ({ part, row, column, cell }: SheetPress): string => {
     const text = cell === undefined ? message("result.total") : cellText(cell)
-    return column === undefined
-      ? text
-      : `${part.columns[column]!.title}: ${text}`
+    if (column === undefined) return text
+    // Нижній аркуш телефона накриває натиснутий рядок: чиє число, каже підпис.
+    const group = row.groups[row.level - 1]
+    const name = group === undefined ? message("result.total") : cellText(group)
+    return `${name} · ${part.columns[column]!.title}: ${text}`
   }
   const openMenu = (place: Place): boolean => {
     const press = pressOf(place)

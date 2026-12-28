@@ -19,7 +19,12 @@ import { usePeriodText } from "../result/period-picker"
 import { useCellMenu } from "./cell-menu"
 import { FilterText } from "./filter-text"
 import { FormedAt } from "./formed-at"
-import { filterAttribute, ScopeNames, scopeRoot } from "./record-names"
+import {
+  filterAttribute,
+  ScopeNames,
+  scopeRoot,
+  useReportRecordName,
+} from "./record-names"
 import { fieldTitle } from "./report-fields"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
 import { sheetPart, type SheetContext } from "./sheet-part"
@@ -125,14 +130,15 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const variant = entry.variants.find(
     ({ id }) => id === applied?.settings.variant
   )
+  const recordName = useReportRecordName()
   const context = useMemo(
     (): Omit<SheetContext, "format" | "view"> => ({
-      ...{ report: entry, catalog, collator },
+      ...{ report: entry, catalog, collator, recordName },
       options: { ...options, timezone },
       title: (one) =>
         title(`catalog.${reportName(entry)}.${one.name}`, one.title, one.name),
     }),
-    [entry, catalog, collator, options, timezone, title]
+    [entry, catalog, collator, recordName, options, timezone, title]
   )
   // Рядків може бути десять тисяч, а період міняють по дню: рахуємо раз на
   // результат. Прибраний результат міняє залежність, і чисел тут не лишається.

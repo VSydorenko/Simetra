@@ -265,7 +265,9 @@ describe("the standard groups", () => {
     const document = {
       field: RECORDER,
       value: {
-        ...{ type: "ref" as const, id: CLIENT, presentation: "Sale 7" },
+        ...{ type: "ref" as const, id: CLIENT, presentation: "7" },
+        date: "2026-01-05T09:00:00Z",
+
         ref: { kind: "Document" as const, name: "Sale" },
       },
     }
@@ -293,7 +295,7 @@ describe("the standard groups", () => {
     })
     expect(sheet.corner).toEqual([["Year", "Month", "Document"]])
     expect(lines(sheet).map(([name]) => name)).toEqual([
-      ...["2026", "January 2026", "Sale 7", "Total"],
+      ...["2026", "January 2026", "Sale 7 2026-01-05T09:00:00Z", "Total"],
     ])
     expect(new Set(sheet.rows.map(({ key }) => key)).size).toBe(4)
     expect(sheet.rows[2]!.path).toEqual(keys[3])

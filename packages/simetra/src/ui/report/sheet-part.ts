@@ -1,6 +1,7 @@
 import {
   compileFilter,
   reportCellAttribute,
+  type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
@@ -44,6 +45,16 @@ export interface PartSettings extends Settings {
 type Path = readonly ReportKeyPart[]
 type Variant = CatalogEntryReport["variants"][number]
 
+/** A record a report is grouped by, as the server names it. */
+export interface ReportRecord {
+  readonly entry: CatalogEntry
+  readonly key: string
+  readonly presentation: string | null
+  readonly date?: string | undefined
+  /** The field takes several kinds: the name starts with the kind. */
+  readonly ofPair: boolean
+}
+
 export interface SheetContext {
   readonly report: CatalogEntryReport
   readonly catalog: CatalogIndex
@@ -51,6 +62,8 @@ export interface SheetContext {
   readonly view: Pick<SheetView, "layout" | "total">
   readonly collator: FilterCollator
   readonly options: Omit<ValueTextOptions, "unknown">
+  /** The name of a record, by the rule of its card and of the lists. */
+  recordName(record: ReportRecord): string
   /** The title of a field or a measure in the interface language. */
   title(element: {
     readonly name: string
@@ -164,7 +177,7 @@ function headOf(
 
 /** What a group shows: its cell and its name in one line. */
 export function groupWords(
-  context: Pick<SheetContext, "report" | "catalog" | "options">
+  context: Pick<SheetContext, "report" | "catalog" | "options" | "recordName">
 ): {
   cellOf(part: ReportKeyPart): SheetCell
   nameOf(part: ReportKeyPart): string
@@ -182,14 +195,18 @@ export function groupWords(
       case "hiddenRef":
         return { type: "hiddenRef", id: value.id }
       case "ref": {
-        const object = value.ref && `${value.ref.kind}.${value.ref.name}`
+        const { ref, id: key, presentation, date } = value
+        const object = ref && `${ref.kind}.${ref.name}`
+        const entry = object === null ? undefined : catalog.byRef.get(object)
+        if (object === null || entry === undefined)
+          return { type: "ref", label: presentation ?? key, target: null }
+        const ofPair = attributes.get(field)?.pair !== undefined
         return {
           type: "ref",
-          label: value.presentation ?? value.id,
-          target:
-            object !== null && catalog.byRef.has(object)
-              ? { object, key: value.id }
-              : null,
+          label: context.recordName({
+            ...{ entry, key, presentation, date, ofPair },
+          }),
+          target: { object, key },
         }
       }
       case "value": {

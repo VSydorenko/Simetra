@@ -78,10 +78,16 @@ export const REPORT: CatalogEntryReport = {
   variants: [],
 }
 
+const presentation = { attribute: "title" }
 export const catalog: CatalogIndex = catalogIndex(
   [
-    catalogEntry({ id: id(41), kind: "Catalog", name: "Client" }),
-    catalogEntry({ id: id(42), kind: "Catalog", name: "Product" }),
+    catalogEntry({ id: id(41), kind: "Catalog", name: "Client", presentation }),
+    catalogEntry({
+      id: id(42),
+      kind: "Catalog",
+      name: "Product",
+      presentation,
+    }),
     catalogEntry({ id: id(44), kind: "Document", name: "Sale" }),
   ],
   [register]
@@ -93,6 +99,10 @@ export const context = (over: Partial<SheetContext> = {}): SheetContext => ({
   collator: filterCollator("en"),
   options: { locale: "en", timezone: "Europe/Kyiv" },
   title: ({ title, name }) => title?.en ?? name,
+  recordName: ({ entry, key, presentation, date, ofPair }) =>
+    [ofPair ? entry.name : "", presentation ?? key, date ?? ""]
+      .filter((one) => one !== "")
+      .join(" "),
   ...over,
 })
 

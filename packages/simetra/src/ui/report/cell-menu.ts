@@ -77,7 +77,10 @@ function groupsLeft(
 /** The menu of a cell of the sheet, and the window it opens. */
 export function useCellMenu(
   applied: ReportApplied | undefined,
-  context: Pick<SheetContext, "report" | "catalog" | "options" | "title">
+  context: Pick<
+    SheetContext,
+    "report" | "catalog" | "options" | "title" | "recordName"
+  >
 ): {
   readonly menuOf: ReportSheetProps["menuOf"]
   readonly window: ReactElement | null
@@ -300,7 +303,7 @@ export function useCellMenu(
         : [
             {
               id: "open",
-              label: `${message("report.openRecord")} «${record.label}»`,
+              label: `${message("report.openRecord")}: ${record.label}`,
               icon: SquareArrowOutUpRight,
               onSelect: () => openCard(record.object, record.key),
             },

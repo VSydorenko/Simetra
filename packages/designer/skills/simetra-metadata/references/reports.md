@@ -335,9 +335,9 @@ started from (required):
 - A key is a list of `{ "field": "<field id>", "value": … }`. The value is one of:
   `{ "type": "value", "value": "10" }` (a boolean is `true` or `false`; an enumeration gives the name of its
   value, the same for every reader); `{ "type": "empty" }`;
-  `{ "type": "ref", "ref": { "kind", "name" }, "id", "presentation" }`;
+  `{ "type": "ref", "ref": { "kind", "name" }, "id", "presentation", "date" }`;
   `{ "type": "hiddenRef", "ref", "id" }`. `presentation` is `null` when the target
-  has no name, `ref` is `null` when the scope root is a table outside the
+  has no name; `date` is there only for a document called by its number, `ref` is `null` when the scope root is a table outside the
   metadata. `hiddenRef` is a row the reader may not see. Its name
   is not given; its numbers and the totals are right, and every hidden row stays
   a row of its own.
