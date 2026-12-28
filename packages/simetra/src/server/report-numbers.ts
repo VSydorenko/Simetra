@@ -417,12 +417,15 @@ function rowOf(
   const under = resolved.groups.slice(level.length)
   const standard = ({ field }: { field: string }) =>
     reportStandardFieldOf(field)
-  // Залишок документа — наростання за всіма, а рядки під ним — лише ті
-  // виміри, яких він торкнувся: сума не зійшлася б із числом над нею.
-  const partial =
-    resolved.document === undefined &&
-    groups.some((group) => standard(group) === "recorder") &&
-    under.some((group) => standard(group) === undefined)
+  // Залишок стоїть лише там, де рядки під ним складаються в нього. Під
+  // документом є лише виміри, яких він торкнувся; за відбору документа так само
+  // і під періодом: решта його залишку — рядки без руху, а сітки там немає.
+  const held = resolved.document !== undefined
+  const cut = groups.some((group) => {
+    const field = standard(group)
+    return field === "recorder" || (held && field === "period")
+  })
+  const partial = cut && under.some((group) => standard(group) === undefined)
   return {
     raw: new Map(groups.map((g) => [reportGroupKey(g), key[groupName(g)]])),
     key: groups.map((group): ReportKeyPart => ({

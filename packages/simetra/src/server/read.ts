@@ -60,7 +60,6 @@ import {
   balanceRows,
   documentOrder,
   isPresentKey,
-  openingColumn,
   periodStart,
   type LevelsBalance,
   type LevelsRecorder,
@@ -832,9 +831,9 @@ function groupsPlan(
   if (balance !== undefined) {
     if (values === undefined) throw new Error("a balance has no values")
     running = balance.resources
-      .map(({ receipt, expense }, i) => {
+      .map(({ opening, receipt, expense }, i) => {
         const turnover = `${sumColumn(receipt).column} - ${sumColumn(expense).column}`
-        return `, coalesce(pg_catalog.sum(pg_catalog.sum(t.${openingColumn(i)} + ${turnover})) OVER w, 0) AS c${i}`
+        return `, coalesce(pg_catalog.sum(pg_catalog.sum(t.${ident(opening)} + ${turnover})) OVER w, 0) AS c${i}`
       })
       .join("")
     const present = planned
@@ -844,7 +843,7 @@ function groupsPlan(
     // Момент мають лише рухи самого документа: нуль у підсумку каже, що їх
     // у відрізку немає.
     if (balance.document !== undefined)
-      count = `count(t.${ident(recorder!.moment)})`
+      count = `pg_catalog.count(t.${ident(recorder!.moment)})`
   }
   const text = `SELECT ${key} AS key, ${count} AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
   if (values === undefined) {

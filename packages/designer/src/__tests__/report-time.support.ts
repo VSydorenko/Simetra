@@ -25,8 +25,11 @@ import { heldTarget } from "./tenant-creation.support"
 
 const ref = (kind: string, name: string) => ({ kind, name })
 const FLOW = ref("AccumulationRegister", "Flow")
+/** Оборотний регістр: залишку й виду руху в ньому немає. */
+const ISSUED = ref("AccumulationRegister", "Issued")
 
 export const REPORT_ID = uuid(52_000)
+export const ISSUED_REPORT_ID = uuid(52_060)
 export const USER_ROLE_ID = uuid(52_001)
 export const READER_ROLE_ID = uuid(52_002)
 export const REGION_READER_ROLE_ID = uuid(52_003)
@@ -88,7 +91,39 @@ const report = {
   ],
 }
 
+const issuedReport = {
+  id: ISSUED_REPORT_ID,
+  kind: "Report",
+  name: "IssuedReport",
+  kindLabel: "issued_report",
+  scope: "org",
+  sources: [{ id: uuid(52_061), name: "issued", object: ISSUED }],
+  fields: [{ id: uuid(52_062), name: "good", from: { issued: "good" } }],
+  measures: [
+    {
+      id: uuid(52_063),
+      name: "turnover",
+      source: "issued",
+      resource: "amount",
+      value: "turnover",
+    },
+  ],
+  variants: [
+    {
+      id: uuid(52_064),
+      name: "main",
+      period: { from: null, to: null },
+      parts: [{ rows: [{ groups: [{ field: "good" }] }] }],
+      measures: ["turnover"],
+    },
+  ],
+}
+
 function flowLayer(): Layer {
+  const registers = objects(
+    ["AccumulationRegister", "Flow"],
+    ["AccumulationRegister", "Issued"]
+  )
   const flow = objects(["AccumulationRegister", "Flow"])
   const orgRole = (id: string, name: string, grants: unknown[]) => ({
     [ROLE_FILE(name)]: role(id, name, { scopeKind: "org" }, { grants }),
@@ -102,7 +137,7 @@ function flowLayer(): Layer {
       kindLabel: KINDS[name],
       scope: "org",
       numbering: { autonumber: false, numberType: "Number", numberLength: 9 },
-      registerMovements: [FLOW],
+      registerMovements: [FLOW, ISSUED],
       posting: {
         movements: [
           {
@@ -111,6 +146,7 @@ function flowLayer(): Layer {
             movementType: "Receipt",
             fields: { amount: "1", units: "1" },
           },
+          { register: ISSUED, source: "document", fields: { amount: "1" } },
         ],
       },
     },
@@ -132,11 +168,13 @@ function flowLayer(): Layer {
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(52_052, "region", "region_id", ref("Catalog", "Region")),
-        refAttribute(52_053, "good", "good_id", ref("Catalog", "Good")),
+        // Фізичне ім'я виміру дає застосунок: воно може бути й таким, яким
+        // рушій колись звав свою колонку.
+        refAttribute(52_053, "good", "simetra_next", ref("Catalog", "Good")),
         {
           id: uuid(52_054),
           name: "batch",
-          physicalName: "batch",
+          physicalName: "simetra_own",
           type: "Integer",
         },
       ],
@@ -157,13 +195,43 @@ function flowLayer(): Layer {
         },
       ],
     },
+    "accumulation-registers/Issued/Issued.meta.json": {
+      id: uuid(52_065),
+      kind: "AccumulationRegister",
+      name: "Issued",
+      physicalName: "issued",
+      kindLabel: "issued",
+      scope: "org",
+      registerType: "Turnover",
+      recorderTypes: [ref("Document", "Intake"), ref("Document", "WriteOff")],
+      dimensions: [
+        refAttribute(52_066, "good", "good_id", ref("Catalog", "Good")),
+      ],
+      resources: [
+        {
+          id: uuid(52_067),
+          name: "amount",
+          physicalName: "amount",
+          type: "Numeric",
+          precision: 12,
+          scale: 2,
+        },
+      ],
+    },
     ...document(52_057, "Intake", "intake"),
     ...document(52_058, "WriteOff", "write_off"),
     "reports/FlowReport/FlowReport.meta.json": report,
+    "reports/IssuedReport/IssuedReport.meta.json": issuedReport,
     ...orgRole(USER_ROLE_ID, "FlowUser", [
-      grant(objects(["Report", "FlowReport"]), ["use"], "any"),
+      grant(
+        objects(["Report", "FlowReport"], ["Report", "IssuedReport"]),
+        ["use"],
+        "any"
+      ),
     ]),
-    ...orgRole(READER_ROLE_ID, "FlowReader", [grant(flow, ["read"], "any")]),
+    ...orgRole(READER_ROLE_ID, "FlowReader", [
+      grant(registers, ["read"], "any"),
+    ]),
     ...orgRole(REGION_READER_ROLE_ID, "FlowRegionReader", [
       grant(flow, ["read"], { dimension: "region" }),
     ]),
@@ -194,10 +262,14 @@ export interface Movement {
   active: boolean
 }
 
-/** Рухи від власника, повз проведення; документи засіваються за потреби. */
+/**
+ * Рухи від власника, повз проведення; документи засіваються за потреби.
+ * Оборотний регістр `issued` бере з руху лише товар і суму.
+ */
 export async function seedMovements(
   owner: pg.Client,
-  movements: readonly Movement[]
+  movements: readonly Movement[],
+  register: "flow" | "issued" = "flow"
 ): Promise<void> {
   const tables: Record<Kind, string> = {
     Intake: "intake",
@@ -219,8 +291,17 @@ export async function seedMovements(
         [JSON.stringify(rows.filter((r) => r.kind === kind))]
       )
     }
+    if (register === "issued") {
+      await owner.query(
+        `INSERT INTO public.issued (org_id, period, recorder_type, recorder_id, line_number, active, good_id, amount)
+         SELECT r.org, r.at, r.label, r.document, r.line, r.active, r.good, r.cents / 100.0
+           FROM jsonb_to_recordset($1::jsonb) r(org uuid, at timestamptz, label text, document uuid, line int, active bool, good uuid, cents numeric)`,
+        [JSON.stringify(rows)]
+      )
+      return
+    }
     await owner.query(
-      `INSERT INTO public.flow (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, good_id, batch, amount, units)
+      `INSERT INTO public.flow (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, simetra_next, simetra_own, amount, units)
        SELECT r.org, r.at, r.label, r.document, r.line, r.active, r.type, r.region, r.good, r.batch, r.cents / 100.0, r.units
          FROM jsonb_to_recordset($1::jsonb) r(org uuid, at timestamptz, label text, document uuid, line int, active bool, type text, region uuid, good uuid, batch int, cents numeric, units int)`,
       [JSON.stringify(rows)]
