@@ -50,7 +50,9 @@ export interface ReportScreenOptions extends ReportStart {
   /**
    * Which one of the open ones it is: each has its own settings and numbers, and
    * they outlive the screen. `initial` is only for a new one, and another `fixed`
-   * is another report. Default one for the report. `null` — the place does not
+   * is another report. Give the screen of another instance another React
+   * `key`: two of them in one component would share the order of their savings.
+   * Default one for the report. `null` — the place does not
    * know it yet: the report shows its first variant and cannot be formed.
    */
   instance?: string | null

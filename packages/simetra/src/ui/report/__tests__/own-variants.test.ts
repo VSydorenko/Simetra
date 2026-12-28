@@ -223,6 +223,18 @@ async function mount(
   return {
     ...{ fake, sent, seed, region, press, flush },
     choices,
+    window: () =>
+      document.querySelector<HTMLElement>('[data-region="report-settings"]')!,
+    /** Позначка на вкладці вікна налаштувань. */
+    tick: async (tab: string, label: string | RegExp) => {
+      const at = document.querySelector<HTMLElement>(
+        '[data-region="report-settings"]'
+      )!
+      fireEvent.click(within(at).getByRole("tab", { name: tab }))
+      await flush()
+      fireEvent.click(within(at).getByLabelText(label))
+      await flush()
+    },
     /** «Оформити» назву першого рядка. */
     style: async (style: string) => {
       const name = [
@@ -623,13 +635,77 @@ describe("while the server is slow", () => {
     await o.choose("Second")
     await go()
     expect(document.body.textContent).toContain("changed elsewhereMine")
+    // Другий варіант теж змінено, і дату в ньому не дописано.
+    const from = within(o.region()).getByLabelText<HTMLInputElement>("From")
+    fireEvent.change(from, { target: { value: "2026-12-" } })
     await o.press("Save as a new one")
     await o.name("Rescued")
-    expect(o.choice()).toMatchObject({
-      own: { name: "Rescued" },
-      settings: { period: { from: "2026-11-01" }, measures: [QUANTITY] },
+    expect(o.choice().own!.name).toBe("Second")
+    expect(from.value).toBe("2026-12-")
+    await o.choose("Rescued")
+    expect(o.choice().settings).toMatchObject({
+      ...{ period: { from: "2026-11-01" }, measures: [QUANTITY] },
     })
     expect(o.stored(2).body).toEqual(other)
+  })
+})
+
+describe("one thing after another", () => {
+  it("the variant opened again during its own save is read after it", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await o.act("settings")
+    await o.tick("Look", /^Green/)
+    await o.press("Form", o.window())
+    const go = o.slow()
+    await o.act("save")
+    await o.choose("Mine")
+    await go()
+    expect(o.choice().look!.view!.palette).toBe("green")
+    await changePeriod(o)
+    await o.act("save")
+    const { look } = o.stored(1).body as unknown as ReportVariantBody
+    expect(look.view.palette).toBe("green")
+  })
+
+  it("a rule on older numbers belongs to the variant they were saved as", async () => {
+    const o = await mount()
+    await o.press("Form", o.region())
+    await o.answer()
+    await changePeriod(o)
+    await o.act("saveAs")
+    await o.name("New")
+    await o.style("red")
+    expect(o.choice().look!.format).toHaveLength(1)
+    expect(await o.items()).toContain("save")
+  })
+
+  it("a name being typed outlives an action that ends meanwhile", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await changePeriod(o)
+    const go = o.slow()
+    await o.act("save")
+    await o.act("saveAs")
+    const field = () =>
+      within(document.body).getByLabelText<HTMLInputElement>("Name")
+    fireEvent.change(field(), { target: { value: "Half a na" } })
+    await go()
+    expect(field().value).toBe("Half a na")
+  })
+
+  it("a conflict waits until the open dialog is closed", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await changePeriod(o)
+    o.fake.edit(OBJECT, key(1), { updatedAt: at(500) })
+    const go = o.slow()
+    await o.act("save")
+    await o.act("saveAs")
+    await go()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    await o.press("Cancel")
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull()
   })
 })
 

@@ -299,9 +299,16 @@ export function useOwnVariants(input: OwnVariantsInput): {
     () => () => {
       turn.current.opening++
       turn.current.variant++
+      queued.current = undefined
     },
     [runtime, instance]
   )
+
+  const running = useRef<Promise<unknown>>(undefined)
+  const shown = useRef({ question })
+  shown.current = { question }
+  /** Питання, яке чекає, доки людина закриє своє вікно. */
+  const queued = useRef<OwnVariantQuestion>(undefined)
 
   const cancelOpening = () => {
     turn.current.opening++
@@ -319,6 +326,9 @@ export function useOwnVariants(input: OwnVariantsInput): {
     cancelOpening()
     const mine = turn.current.opening
     setOpening({ id, name })
+    // Прочитане поперед власного запису, що в дорозі, лягло б потім поверх нього.
+    await running.current
+    if (mine !== turn.current.opening) return
     const found = await read(id)
     if (mine !== turn.current.opening) return
     if (found.state !== "ready") {
@@ -350,7 +360,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
    * Дія над документом `of`. `content` — тіло, яке по ній має лежати: без бази у
    * відповіді його звіряють зі свіжим, і чуже поверх нього не береться.
    */
-  const act = async (
+  const perform = async (
     of: Pick<ReportOwnVariant, "id" | "name">,
     sent: ReportChoice,
     content: string | undefined,
@@ -359,7 +369,14 @@ export function useOwnVariants(input: OwnVariantsInput): {
   ) => {
     const mine = latest.current.runtime
     const isGone = () => latest.current.runtime !== mine
-    const conflict = () => setQuestion({ about: "conflict", of, choice: sent })
+    // Людина могла вже відкрити інше вікно: набраного в ньому дія не чіпає.
+    const from = question
+    const conflict = () => {
+      const next = { about: "conflict", of, choice: sent } as const
+      const { question: now } = shown.current
+      if (now === undefined || now === from) setQuestion(next)
+      else queued.current = next
+    }
     setBusy(true)
     setError(undefined)
     const result = await run()
@@ -385,9 +402,11 @@ export function useOwnVariants(input: OwnVariantsInput): {
       }
     }
     setBusy(false)
-    setQuestion(undefined)
+    setQuestion((now) => (now === from ? undefined : now))
     if (base !== undefined) done(base)
   }
+  const act = (...of: Parameters<typeof perform>) =>
+    void (running.current = perform(...of))
   // Назву зниклого знає лише прочитане тіло.
   const bodyOf = (of: ReportChoice) =>
     ownVariantBody(variant, of, (id) => nameOf(id) ?? body?.names?.[id])
@@ -415,8 +434,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
 
   const isUnsaved =
     body !== undefined && contentOf(bodyOf(choice)) !== contentOf(body)
-  const isHeld = () =>
-    actions === undefined || isBusy || !latest.current.isDateReady()
+  const isHeld = () => actions === undefined || isBusy
   const ask = (next: OwnVariantQuestion) => {
     setError(undefined)
     setQuestion(next)
@@ -443,7 +461,8 @@ export function useOwnVariants(input: OwnVariantsInput): {
         ask({ about, key: crypto.randomUUID() })
       },
       dismiss: () => {
-        setQuestion(undefined)
+        setQuestion(queued.current)
+        queued.current = undefined
         setError(undefined)
       },
       openNewer() {
@@ -458,10 +477,11 @@ export function useOwnVariants(input: OwnVariantsInput): {
         ask({ about: "create", key: crypto.randomUUID(), choice: mine })
       },
       save(of = choice) {
-        if (own === undefined || isHeld()) return
+        if (own === undefined || isHeld() || !latest.current.isDateReady())
+          return
         const { id, name, base } = own
         const sent = bodyOf(of)
-        void act(
+        act(
           { id, name },
           of,
           contentOf(sent),
@@ -475,19 +495,19 @@ export function useOwnVariants(input: OwnVariantsInput): {
       create(name) {
         if (question?.about !== "create" || isHeld()) return
         const { key, choice: aside } = question
+        // Відкладене має свій період; недописана дата — вже іншого варіанта.
+        if (aside === undefined && !latest.current.isDateReady()) return
         const sent = bodyOf(aside ?? choice)
         const mine = turn.current.variant
         const id = key
-        void act(
+        act(
           { id, name },
           aside ?? choice,
           contentOf(sent),
           () => actions!.create({ key, target: entry.id, name, body: sent }),
           (base) => {
-            // Збережене — не те, що на екрані: його відкривають, як кожен інший.
-            if (aside !== undefined) return void open(id, name)
-            // Вибрано інший варіант: новий лише стає в перелік.
-            if (mine !== turn.current.variant) return
+            // На екрані інший варіант, може, теж змінений: новий лише стає в перелік.
+            if (aside !== undefined || mine !== turn.current.variant) return
             setLoss(undefined)
             setChosen(true)
             stand({ id, name }, base)
@@ -497,7 +517,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
       rename(name) {
         if (own === undefined || actions === undefined || isBusy) return
         const { id, base } = own
-        void act(
+        act(
           { id, name: own.name },
           choice,
           body && contentOf(body),
@@ -511,7 +531,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
         if (own === undefined || actions === undefined || isBusy) return
         const { id, name, base } = own
         removing.current = id
-        void act(
+        act(
           { id, name },
           choice,
           undefined,
@@ -569,8 +589,9 @@ function useStateOf<T>(
   const isSame = (a: readonly unknown[], b: readonly unknown[]) =>
     a.every((one, i) => one === b[i])
   const set = (next: T | ((now: T) => T)) => {
-    if (!isSame(of, latest.current)) return
     setHeld((now) => {
+      // Відповідь колишньому `of` міняє його стан, доки він ще тут, а чужого — ні.
+      if (!isSame(of, latest.current) && !isSame(of, now.of)) return now
       const value = isSame(now.of, of) ? now.value : initial
       return {
         of,

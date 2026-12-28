@@ -421,6 +421,14 @@ function createInstance(
       const seen = { look: next.look, own: next.own?.id }
       if (formed?.settings === text) formed = { ...formed, ...seen }
       if (run?.settings === text) Object.assign(run, seen)
+      // Змінився лише варіант, на якому вибране стоїть (збережено як новий чи
+      // видалено): числа, хоч би й давніші, стоять на ньому ж.
+      const [was, now] = [choice.own?.id, next.own?.id]
+      if (was !== now && text === JSON.stringify(choice.settings)) {
+        if (formed !== undefined && formed.own === was)
+          formed = { ...formed, own: now }
+        if (run !== undefined && run.own === was) run.own = now
+      }
       choice = next
       changed()
     },
