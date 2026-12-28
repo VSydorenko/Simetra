@@ -33,7 +33,7 @@ import { LIST_HEIGHT, ROW_HEIGHT } from "../../list/geometry"
 import { NavigationProvider } from "../../navigation"
 import type { RegisterSearch } from "../register-address"
 import { RegisterHost } from "../register-host"
-import { PRICES, SALES, STOCK } from "./registers.support"
+import { DOC_PRICES, PRICES, SALES, STOCK } from "./registers.support"
 
 const STOCK_NAME = "AccumulationRegister.Stock"
 const PRICES_NAME = "InformationRegister.Prices"
@@ -79,7 +79,7 @@ async function opened(
     ...o,
     rights: catalogRights(),
   }))
-  const registers = [STOCK, SALES, PRICES]
+  const registers = [STOCK, SALES, PRICES, DOC_PRICES]
   const fake = createFakeSource({ objects, registers, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted: true, deletionMark: false }))
   fill(fake)
@@ -152,6 +152,33 @@ it("рух відкриває свій документ, а недоступно
   expect(foreign!.hasAttribute("tabindex")).toBe(false)
   fireEvent.click(foreign!)
   expect(screen.openCard).toHaveBeenCalledTimes(1)
+})
+
+it("регістр відомостей, який пишуть документи: рядок і чинний запис відкривають документ", async () => {
+  const screen = await opened("InformationRegister.DocPrices", (fake) => {
+    fake.setRegisterRows("InformationRegister.DocPrices", "movements", [
+      movement(2, key(1)),
+      movement(1, key(2)),
+    ])
+    fake.setRegisterRows("InformationRegister.DocPrices", "sliceLast", [
+      movement(1, key(1)),
+    ])
+  })
+  const [first, denied] = screen.rows()
+  fireEvent.click(first!)
+  expect(screen.openCard).toHaveBeenCalledWith(TASK, key(1))
+  // Документа `key(2)` людина не бачить
+  expect(denied!.textContent).toContain(en["value.hiddenRef"])
+  expect(denied!.hasAttribute("tabindex")).toBe(false)
+  fireEvent.click(denied!)
+  expect(screen.openCard).toHaveBeenCalledTimes(1)
+  // Екран лише читає: дій запису в нього немає
+  expect(screen.container.querySelector('[data-action="create"]')).toBeNull()
+
+  await screen.show({ at: "today" })
+  expect(screen.rows()).toHaveLength(1)
+  fireEvent.click(screen.rows()[0]!)
+  expect(screen.openCard).toHaveBeenCalledTimes(2)
 })
 
 it("невидиму ціль виміру каже словами, а не ключем", async () => {
