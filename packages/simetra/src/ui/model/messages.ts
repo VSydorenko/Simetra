@@ -99,6 +99,7 @@ export const en = {
   "lines.actions": "Actions for line",
   "lines.empty": "No lines yet",
   "lines.root": "Save the new record first: it takes no lines before that.",
+  "lines.filling": "The new record is not filled in yet.",
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
   "lines.unread":
@@ -517,6 +518,7 @@ export const uk: Record<MessageKey, string> = {
   "lines.actions": "Дії з рядком",
   "lines.empty": "Рядків ще немає",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
+  "lines.filling": "Новий запис ще не заповнено.",
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
   "lines.unread": "Рядки ще не прочитано. Правити їх можна після читання.",

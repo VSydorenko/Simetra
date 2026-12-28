@@ -1,0 +1,806 @@
+import {
+  frozenValues,
+  standardElementId,
+  type CommandError,
+} from "simetra/model"
+import {
+  createFormController,
+  type FillAnswer,
+  type FillAsk,
+  type FormChange,
+  type FormController,
+  type ObjectForm,
+} from "simetra/ui/model"
+import { describe, expect, it } from "vitest"
+import {
+  OBJECT_ID,
+  catalogEntry,
+  catalogEntryAttribute,
+  catalogEntrySection,
+} from "../../../model/runtime/__tests__/entries"
+import {
+  HIDDEN,
+  KEY,
+  PURGED,
+  fakeReader,
+  fakeWriter,
+  live,
+  section,
+  snapshot,
+} from "./form-ports"
+import { LOST, SCOPE, opened as openedNew } from "./new-record-ports"
+
+/*
+ * Запит `fill` (модель інтерфейсу §5.11): таблиця спеки рядок за рядком над
+ * фейковим портом. Оракул — те, що пішло на сервер, і те, що бачить людина.
+ */
+
+type Args = Parameters<ObjectForm["change"]>[0]
+
+const A = "00000000-0000-4000-8000-0000000000a1"
+const B = "00000000-0000-4000-8000-0000000000a2"
+const C = "00000000-0000-4000-8000-0000000000a3"
+const DAY = "2026-12-28"
+const REFUSED: CommandError = {
+  code: "command.invalid",
+  path: "x",
+  pathKind: "attribute",
+}
+const BUSY: CommandError = { code: "command.busy", fate: "not_applied" }
+
+const text = (name: string, more = {}) =>
+  catalogEntryAttribute({ name, column: name, required: false, ...more })
+const whole = (name: string) => text(name, { type: "Integer" })
+const FILLING = {
+  filling: {
+    whenChanged: [
+      { attribute: "client" },
+      { section: "lines", attribute: "product" },
+    ],
+  },
+}
+const LINES = catalogEntrySection({
+  attributes: [text("product"), whole("qty"), whole("price"), whole("amount")],
+})
+const org = catalogEntry().attributes.find(({ name }) => name === "org")!
+const entryOf = (more = {}) =>
+  catalogEntry({
+    attributes: [
+      org,
+      text("title"),
+      text("client"),
+      text("code", { update: false }),
+      text("date", { type: "DateTime", autotime: true }),
+      whole("total"),
+      {
+        ...text("folder", { type: "Boolean" }),
+        id: standardElementId(OBJECT_ID, { logicalName: "isFolder" }),
+      },
+    ],
+    tabularSections: [LINES],
+    ...FILLING,
+    ...more,
+  })
+const ENTRY = entryOf()
+
+const line = (key: string, lineNumber: number, more = {}) => ({
+  key,
+  values: frozenValues({
+    ...{ ref: key, lineNumber, product: "p1", qty: 1, price: 10, amount: 10 },
+    ...more,
+  }),
+})
+const HEADER = {
+  ...{ org: SCOPE, title: "t", client: "c1", code: "x", total: 20 },
+  ...{ date: "2026-12-25T08:00:00.000000Z", folder: false },
+}
+const card = (
+  version = 1,
+  { values = {}, lines = [line(A, 1), line(B, 2)] } = {}
+) =>
+  snapshot(live(version, { ...HEADER, ...values }), {
+    tabularSections: { lines: section(lines) },
+  })
+
+const field = (name: string, value: unknown, error?: CommandError) =>
+  ({ field: name, value, ...(error === undefined ? {} : { error }) }) as const
+const cell = (
+  attribute: string,
+  value: unknown,
+  rowId = A,
+  error?: CommandError
+) =>
+  ({
+    ...({ section: "lines", type: "cell" } as const),
+    ...{ rowId, attribute, value },
+    ...(error === undefined ? {} : { error }),
+  }) satisfies FormChange
+const inLine = (attribute: string, rowId = A) => ({
+  ...{ section: "lines", rowId, attribute },
+})
+
+/** Порт `fill`, на який відповідає тест. */
+function server() {
+  const asks: FillAsk[] = []
+  const answers: ((answer: FillAnswer) => void)[] = []
+  const signals: AbortSignal[] = []
+  return {
+    asks,
+    signals,
+    fill(ask: FillAsk, { signal }: { signal: AbortSignal }) {
+      asks.push(ask)
+      signals.push(signal)
+      return new Promise<FillAnswer>((resolve, reject) => {
+        answers.push(resolve)
+        signal.addEventListener("abort", () =>
+          reject(signal.reason as unknown as Error)
+        )
+      })
+    },
+    async answer(answer: FillAnswer, of = answers.length - 1) {
+      answers[of]!(answer)
+      await settle()
+    },
+  }
+}
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+}
+
+const common = (form: FormController, fake: ReturnType<typeof server>) => {
+  const state = () => form.getState()
+  return {
+    ...fake,
+    state,
+    enter: (one: FormChange, commit?: boolean) =>
+      expect(state().change([one], commit)).toEqual(["ok"]),
+    changed: (of = fake.asks.length - 1) => {
+      const { cause } = fake.asks[of]!
+      return cause.type === "change" ? cause.changed : undefined
+    },
+    column: (name: string) =>
+      state().sections.lines!.lines.map(({ values }) => values[name]),
+    /** Ціна першого рядка разом із сумами, як її віддає `filling`. */
+    price: (price: number, of?: number) =>
+      fake.answer(
+        {
+          status: "filled",
+          values: { total: price + 10 },
+          tabularSections: {
+            lines: [{ ref: A, price, amount: price }, { ref: B }],
+          },
+        },
+        of
+      ),
+  }
+}
+
+function opened({
+  body,
+  loaded = true,
+  entry = ENTRY,
+  first = card(),
+}: {
+  body?: (args: Args) => void
+  loaded?: boolean
+  entry?: typeof ENTRY
+  first?: ReturnType<typeof card>
+} = {}) {
+  const reader = fakeReader()
+  reader.set(first)
+  const writer = fakeWriter()
+  const fake = server()
+  const calls: Args["change"][] = []
+  const change: ObjectForm["change"] = (args) => {
+    calls.push(args.change)
+    body?.(args)
+  }
+  let code = loaded ? change : undefined
+  const form = createFormController({
+    ...{ entry, reader, fill: fake.fill },
+    writer: {
+      update: writer.update,
+      posting: {
+        posted: "posted",
+        post: (content, base) => writer.update(content ?? { values: {} }, base),
+        unpost: (base) => writer.update({ values: {} }, base),
+      },
+    },
+    ...(body === undefined ? {} : { handler: () => code }),
+  })
+  let heard = 0
+  const subscribe = () => form.subscribe(() => void heard++)
+  const release = subscribe()
+  return {
+    ...common(form, fake),
+    ...{ form, reader, writer, calls, release, subscribe },
+    heard: () => heard,
+    load: () => {
+      code = change
+      form.handlerReady()
+    },
+  }
+}
+
+describe("запит", () => {
+  it("іде із завершенням правки: усі робочі значення й перелік за порядком", () => {
+    const o = opened()
+    o.enter(field("title", "new"))
+    o.enter(cell("product", "p2", B))
+    expect(o.asks).toEqual([])
+    o.form.commit()
+    expect(o.asks).toHaveLength(1)
+    expect(o.changed()).toEqual([{ attribute: "title" }, inLine("product", B)])
+    expect(o.asks[0]).toMatchObject({ key: KEY })
+    // Поля лише створення й номера рядка вхід зміни не бере.
+    expect(o.asks[0]!.content).toEqual({
+      values: {
+        ...{ title: "new", client: "c1", total: 20, folder: false },
+        date: HEADER.date,
+      },
+      tabularSections: {
+        lines: [
+          { ref: A, product: "p1", qty: 1, price: 10, amount: 10 },
+          { ref: B, product: "p2", qty: 1, price: 10, amount: 10 },
+        ],
+      },
+    })
+    expect(o.state().fill).toMatchObject({ status: "asking", opening: false })
+  })
+
+  it("не йде, коли серед змін немає поля з `whenChanged`", () => {
+    const o = opened()
+    o.enter(field("title", "new"), true)
+    o.enter(cell("qty", 3), true)
+    expect(o.asks).toEqual([])
+    expect(o.state().fill.status).toBe("idle")
+  })
+
+  it("стерте — `null`; порожньої дати й відкинутого кодеком немає", () => {
+    const o = opened()
+    o.enter(field("date", null))
+    o.enter(cell("qty", "abc", B, REFUSED))
+    o.enter(field("title", null))
+    o.enter(field("client", null), true)
+    const { values, tabularSections } = o.asks[0]!.content
+    expect(values).toMatchObject({ client: null, title: null })
+    expect(values).not.toHaveProperty("date")
+    expect(tabularSections!.lines![1]).not.toHaveProperty("qty")
+    // Недописана клітинка запиту не тримає, але й у переліку її немає.
+    expect(o.changed()).toEqual([
+      { attribute: "date" },
+      { attribute: "title" },
+      { attribute: "client" },
+    ])
+  })
+
+  it("повторна зміна стає останньою; видалений рядок виводить свої, доданий дає свої", () => {
+    const o = opened()
+    o.enter(cell("price", 5))
+    o.enter(cell("product", "p2"))
+    o.enter(cell("price", 7))
+    o.enter(cell("product", "p3", B))
+    o.enter({ section: "lines", type: "remove", rowId: B })
+    expect(o.changed()).toEqual([inLine("product"), inLine("price")])
+
+    const added = opened()
+    added.enter({
+      ...{ section: "lines", type: "add" },
+      values: { product: "p2", qty: 2 },
+    })
+    const { key } = added.state().sections.lines!.lines.at(-1)!
+    expect(added.changed()).toEqual([
+      inLine("product", key),
+      inLine("qty", key),
+    ])
+  })
+
+  it("записане обробником теж у переліку й може просити саме", () => {
+    const o = opened({
+      body: ({ change, draft }) => {
+        if (change.type === "field" && change.field === "title")
+          draft.set("client", "of title")
+      },
+    })
+    o.enter(field("title", "new"), true)
+    expect(o.changed()).toEqual([
+      { attribute: "title" },
+      { attribute: "client" },
+    ])
+    expect(o.asks[0]!.content.values.client).toBe("of title")
+  })
+
+  it("група не просить", () => {
+    const o = opened({ first: card(1, { values: { folder: true } }) })
+    o.enter(field("client", "c2"), true)
+    expect(o.asks).toEqual([])
+    expect(o.state().fill.status).toBe("idle")
+  })
+
+  it("без порту форми об'єкта з `filling` немає", () => {
+    expect(() =>
+      createFormController({
+        entry: ENTRY,
+        reader: fakeReader(),
+        writer: fakeWriter(),
+      })
+    ).toThrow(/ui\.form-fill-missing/)
+  })
+})
+
+describe("відповідь", () => {
+  it("лягає одним переходом; обробника не кличе; другого запиту немає", async () => {
+    const o = opened({ body: () => undefined })
+    o.enter(cell("product", "p2"), true)
+    const { length } = o.calls
+    const before = o.heard()
+    await o.price(25)
+    expect(o.heard()).toBe(before + 1)
+    expect(o.column("price")).toEqual([25, 10])
+    expect(o.column("amount")).toEqual([25, 10])
+    expect(o.column("product")).toEqual(["p2", "p1"])
+    expect(o.state().values.total).toBe(35)
+    expect(o.calls).toHaveLength(length)
+    expect(o.state().fill.status).toBe("idle")
+    o.enter(field("title", "later"), true)
+    expect(o.asks).toHaveLength(1)
+  })
+
+  it("порожня чи рівна показаному правки не робить", async () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    await o.answer({
+      status: "filled",
+      values: { total: 20 },
+      tabularSections: { lines: [{ ref: A, price: 10 }, { ref: B }] },
+    })
+    expect([...o.state().edited]).toEqual(["client"])
+    expect(o.state().sections.lines!.edited).toBe(false)
+  })
+
+  it("`null` стирає, рядка немає в масиві — прибрано, новий має ключ сервера", async () => {
+    const o = opened()
+    o.enter(cell("product", "p2"), true)
+    await o.answer({
+      status: "filled",
+      tabularSections: {
+        lines: [
+          { ref: C, product: "gift", price: 0 },
+          { ref: A, price: null },
+        ],
+      },
+    })
+    const { lines } = o.state().sections.lines!
+    expect(lines.map(({ key }) => key)).toEqual([C, A])
+    expect(o.column("price")).toEqual([0, null])
+    expect(o.column("qty")).toEqual([undefined, 1])
+  })
+
+  it("набране з відмовою лишається разом із відмовою", async () => {
+    const o = opened()
+    o.enter(cell("price", "1x", A, REFUSED))
+    o.enter(field("total", "2y", REFUSED))
+    o.enter(cell("product", "p2"), true)
+    await o.price(25)
+    expect(o.column("price")).toEqual(["1x", 10])
+    expect(o.column("amount")).toEqual([25, 10])
+    expect(o.state().sections.lines!.lineErrors[A]?.price).toBeDefined()
+    expect(o.state().values.total).toBe("2y")
+    expect(o.state().canSave).toBe(false)
+  })
+
+  it("пізніша правка перемагає: відповідь відкинуто, запит іде знову із завершенням", async () => {
+    const o = opened()
+    o.enter(cell("product", "p2"), true)
+    o.enter(cell("price", 99))
+    await o.price(25, 0)
+    expect(o.column("price")).toEqual([99, 10])
+    expect(o.asks).toHaveLength(1)
+    // Скасований виклик тримав би місце на сервері.
+    expect(o.signals[0]!.aborted).toBe(false)
+    o.form.commit()
+    expect(o.asks).toHaveLength(2)
+    expect(o.changed()).toEqual([inLine("product"), inLine("price")])
+  })
+
+  it("у дорозі один запит: друга правка чекає першої відповіді", async () => {
+    const o = opened()
+    o.enter(cell("product", "p2"), true)
+    o.enter(cell("product", "p3"), true)
+    expect(o.asks).toHaveLength(1)
+    await o.price(25, 0)
+    expect(o.column("price")).toEqual([10, 10])
+    expect(o.asks).toHaveLength(2)
+    await o.price(35, 1)
+    expect(o.column("price")).toEqual([35, 10])
+  })
+
+  it("повернене після відповіді старе значення знову рахує обробник", async () => {
+    const o = opened({ body: () => undefined })
+    o.enter(field("title", "bad", REFUSED))
+    o.enter(field("client", "c2"), true)
+    const { length } = o.calls
+    await o.answer({ status: "filled", values: { total: 1 } })
+    o.enter(field("title", "t"), true)
+    expect(o.calls).toHaveLength(length + 1)
+  })
+
+  it("`stale` — без сліду, запит іде знову", async () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    await o.answer({ status: "stale" })
+    expect(o.asks).toHaveLength(2)
+    expect(o.state().fill).toMatchObject({ status: "asking", error: undefined })
+  })
+})
+
+describe("збій", () => {
+  it.each<[string, (o: ReturnType<typeof opened>) => Promise<void>]>([
+    ["відмова", (o) => o.answer({ status: "refused", error: BUSY })],
+  ])("%s: форма працює, «Повторити» питає знову", async (_, fail) => {
+    const o = opened()
+    o.enter(cell("product", "p2"), true)
+    await fail(o)
+    expect(o.state().fill).toMatchObject({ status: "failed", error: BUSY })
+    expect(o.column("product")).toEqual(["p2", "p1"])
+    expect(o.asks).toHaveLength(1)
+    expect(o.state().fill.retry!()).toBe(true)
+    expect(o.asks).toHaveLength(2)
+    expect(o.changed()).toEqual([inLine("product")])
+    expect(o.state().fill.status).toBe("asking")
+  })
+
+  it("наступне «Зберегти» пише одразу; нова правка питає", async () => {
+    const o = opened()
+    o.enter(cell("product", "p2"), true)
+    await o.answer({ status: "refused", error: BUSY })
+    expect(o.form.save()).toBe(true)
+    expect(o.writer.attempts).toHaveLength(1)
+    expect(o.asks).toHaveLength(1)
+
+    const other = opened()
+    other.enter(cell("product", "p2"), true)
+    await other.answer({ status: "refused", error: BUSY })
+    other.enter(field("title", "new"), true)
+    expect(other.changed(1)).toEqual([
+      inLine("product"),
+      { attribute: "title" },
+    ])
+  })
+})
+
+describe("«Зберегти» в дорозі", () => {
+  it.each(["save", "post"] as const)(
+    "«%s» запам'ятано, пише сама відповідь — уже із ціною",
+    async (action) => {
+      const o = opened({ first: card(1, { values: { posted: false } }) })
+      o.enter(cell("product", "p2"))
+      const press = () =>
+        action === "save" ? o.form.save() : o.state().post!()
+      expect(press()).toBe(true)
+      expect(o.writer.attempts).toEqual([])
+      expect(o.state().fill).toMatchObject({ status: "asking", waits: action })
+      expect(o.state().cancel).toBeDefined()
+      await o.price(25)
+      expect(o.writer.attempts).toHaveLength(1)
+      expect(o.writer.attempts[0]!.lines!.lines![0]).toMatchObject({
+        product: "p2",
+        price: 25,
+      })
+      expect(o.state().fill.waits).toBeUndefined()
+    }
+  )
+
+  it("намір переживає `stale`", async () => {
+    const o = opened()
+    o.enter(cell("product", "p2"))
+    o.form.save()
+    await o.answer({ status: "stale" })
+    expect(o.writer.attempts).toEqual([])
+    await o.price(25)
+    expect(o.writer.attempts).toHaveLength(1)
+  })
+
+  it.each<[string, (o: ReturnType<typeof opened>) => void | Promise<void>]>([
+    ["збій", (o) => o.answer({ status: "refused", error: BUSY })],
+    ["нова правка", (o) => o.enter(field("title", "new"), true)],
+    ["«Скасувати»", (o) => void o.state().cancel!()],
+    ["`hidden`", (o) => void o.reader.show(snapshot(HIDDEN))],
+    ["`purged`", (o) => void o.reader.show(PURGED)],
+  ])("%s знімає намір", async (_, event) => {
+    const o = opened()
+    o.enter(cell("product", "p2"))
+    o.form.save()
+    await event(o)
+    expect(o.state().fill.waits).toBeUndefined()
+    await o.price(25)
+    expect(o.writer.attempts).toEqual([])
+  })
+})
+
+describe("запис і межі чернетки", () => {
+  it("доки запис летить, запит чекає; після нього не просить про записане", async () => {
+    const o = opened()
+    o.enter(field("title", "new"))
+    o.form.save()
+    o.enter(field("client", "c2"), true)
+    expect(o.asks).toEqual([])
+    await o.writer.attempts[0]!.succeed(2)
+    await settle()
+    expect(o.asks).toEqual([])
+    o.reader.show(card(2, { values: { title: "new" } }))
+    expect(o.changed()).toEqual([{ attribute: "client" }])
+  })
+
+  it("«Скасувати» відкидає відповідь і перелік", async () => {
+    const o = opened()
+    o.enter(cell("product", "p2"), true)
+    o.state().cancel!()
+    expect(o.signals[0]!.aborted).toBe(true)
+    await o.price(25)
+    expect(o.column("price")).toEqual([10, 10])
+    o.enter(field("title", "new"), true)
+    expect(o.asks).toHaveLength(1)
+  })
+
+  it("`hidden` скасовує й нічого не показує; відкрито знову — запит іде", async () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    o.reader.show(snapshot(HIDDEN))
+    expect(o.signals[0]!.aborted).toBe(true)
+    await o.price(25)
+    expect(o.state().values).toEqual({})
+    o.reader.show(card())
+    expect(o.state().values.total).toBe(20)
+    expect(o.asks).toHaveLength(2)
+  })
+
+  it("`purged` стирає перелік назавжди", async () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    o.reader.show(PURGED)
+    await o.price(25)
+    o.reader.show(card())
+    expect(o.state().values).toMatchObject({ client: "c1", total: 20 })
+    expect(o.asks).toHaveLength(1)
+  })
+
+  it("відписка скасовує запит, нова підписка питає знову", () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    o.release()
+    expect(o.signals[0]!.aborted).toBe(true)
+    o.subscribe()
+    expect(o.asks).toHaveLength(2)
+  })
+})
+
+/** Обробник, який на новий товар стирає ціну. */
+const wipes = ({ change, draft }: Args) => {
+  if (change.type !== "cell" || change.attribute !== "product") return
+  draft
+    .lines("lines")
+    .find(({ id }) => id === change.rowId)!
+    .set("price", null)
+}
+
+describe("код форми, що спізнився", () => {
+  it("до відповіді: її відкинуто, другий запит бачить записане кодом", async () => {
+    const o = opened({ body: wipes, loaded: false })
+    o.enter(cell("product", "p2"), true)
+    o.load()
+    await o.price(25, 0)
+    expect(o.asks).toHaveLength(2)
+    expect(o.asks[1]!.content.tabularSections!.lines![0]).toMatchObject({
+      price: null,
+    })
+    await o.price(25, 1)
+    expect(o.column("price")).toEqual([25, 10])
+  })
+
+  it("після відповіді: просить ще раз", async () => {
+    const o = opened({ body: wipes, loaded: false })
+    o.enter(cell("product", "p2"), true)
+    await o.price(25)
+    o.load()
+    expect(o.column("price")).toEqual([null, 10])
+    expect(o.changed(1)).toEqual([inLine("product"), inLine("price")])
+    await o.price(25)
+    expect(o.column("price")).toEqual([25, 10])
+  })
+
+  it("після збереження: не просить", async () => {
+    const o = opened({ body: wipes, loaded: false })
+    o.enter(cell("product", "p2"), true)
+    await o.price(25)
+    o.form.save()
+    await o.writer.attempts[0]!.succeed(2)
+    await settle()
+    o.reader.show(
+      card(2, { lines: [line(A, 1, { product: "p2" }), line(B, 2)] })
+    )
+    o.load()
+    expect(o.calls).toHaveLength(1)
+    expect(o.asks).toHaveLength(1)
+  })
+})
+
+describe("новий запис", () => {
+  const openedAt = ({ entry = ENTRY, defaults = {} } = {}) => {
+    const fake = server()
+    const o = openedNew(
+      entry,
+      { date: DAY, title: "default", ...defaults },
+      { fill: fake.fill }
+    )
+    return { ...common(o.form, fake), ...o }
+  }
+  const FILLED = {
+    status: "filled",
+    values: { client: "c9", title: null },
+    tabularSections: {
+      lines: [
+        { ref: A, product: "p1", qty: 1, price: 10, amount: 10 },
+        { ref: B, product: "p2", qty: 2, price: 20, amount: 40 },
+      ],
+    },
+  } as const
+
+  it("заповнюється з відкриттям: доти введення, «Зберегти» і «Провести» немає", async () => {
+    const o = openedAt()
+    expect(o.asks).toEqual([
+      {
+        cause: { type: "new" },
+        content: { values: { org: SCOPE, date: DAY, title: "default" } },
+      },
+    ])
+    expect(o.state().fill).toMatchObject({ status: "asking", opening: true })
+    expect(o.state().canSave).toBe(false)
+    expect(o.state().post).toBeUndefined()
+    expect(o.form.save()).toBe(false)
+    expect(o.state().change([field("client", "mine")])).toEqual(["filling"])
+    expect(o.state().change([{ section: "lines", type: "add" }])).toEqual([
+      "filling",
+    ])
+
+    await o.answer(FILLED)
+    expect(o.state().values).toMatchObject({ client: "c9", title: null })
+    expect(o.column("price")).toEqual([10, 20])
+    expect(o.state().fill).toMatchObject({ status: "idle", opening: false })
+    // Початковий стан, а не правки.
+    expect(o.state().unsent).toBe(false)
+    expect(o.state().canSave).toBe(true)
+  })
+
+  it("збій: поля закриті, доки «Повторити» не дасть відповіді", async () => {
+    const o = openedAt()
+    await o.answer({ status: "refused", error: BUSY })
+    expect(o.state().fill).toMatchObject({
+      ...{ status: "failed", opening: true, error: BUSY },
+    })
+    expect(o.state().canSave).toBe(false)
+    expect(o.form.save()).toBe(false)
+    expect(o.contents).toEqual([])
+    expect(o.state().change([field("client", "mine")])).toEqual(["filling"])
+    o.state().fill.retry!()
+    await o.answer(FILLED)
+    expect(o.state().canSave).toBe(true)
+  })
+
+  it("запис несе незаймане заповнене, шапку й рядки", async () => {
+    const o = openedAt()
+    await o.answer(FILLED)
+    o.form.save()
+    expect(o.contents[0]!.values).toMatchObject({ client: "c9", title: null })
+    expect(o.sent[0]!.lines).toEqual(FILLED.tabularSections.lines)
+  })
+
+  it("правка однієї клітинки лишає решту рядків; «Скасувати» вертає до заповненого й не питає", async () => {
+    const o = openedAt()
+    await o.answer(FILLED)
+    o.enter(cell("price", 11), true)
+    expect(o.column("price")).toEqual([11, 20])
+    o.state().cancel!()
+    expect(o.column("price")).toEqual([10, 20])
+    expect(o.state().values.client).toBe("c9")
+    expect(o.asks).toHaveLength(1)
+  })
+
+  it("зміна до першого запису просить `change` без ключа", async () => {
+    const o = openedAt()
+    await o.answer(FILLED)
+    o.enter(cell("product", "p3"), true)
+    expect(o.asks[1]).toMatchObject({
+      cause: { type: "change", changed: [inLine("product")] },
+    })
+    expect(o.asks[1]).not.toHaveProperty("key")
+    await o.answer({
+      status: "filled",
+      tabularSections: {
+        lines: [{ ref: A, price: 33, amount: 33 }, { ref: B }],
+      },
+    })
+    expect(o.column("price")).toEqual([33, 20])
+  })
+
+  it("заповненого нова підписка не питає, скасований запит іде знову", async () => {
+    const o = openedAt()
+    o.release()
+    const again = o.form.subscribe(() => {})
+    expect(o.signals[0]!.aborted).toBe(true)
+    expect(o.asks).toHaveLength(2)
+    await o.answer(FILLED)
+    again()
+    o.form.subscribe(() => {})
+    expect(o.asks).toHaveLength(2)
+    expect(o.column("price")).toEqual([10, 20])
+  })
+
+  it("наслідок загублено, спроба одна: послані рядки видно, доки не прочитано", async () => {
+    const o = openedAt()
+    await o.answer(FILLED)
+    o.form.save()
+    await o.writer.attempts[0]!.refuse("unknown", LOST)
+    await o.read(
+      "read",
+      snapshot(live(1, { ...HEADER, client: "c9" }), {
+        tabularSections: { lines: section([], false) },
+      })
+    )
+    expect(o.state().stage).toBe("existing")
+    expect(o.column("price")).toEqual([10, 20])
+  })
+
+  it("наслідок загублено, спроб дві: заповнене не виглядає видаленим", async () => {
+    const o = openedAt()
+    await o.answer(FILLED)
+    o.form.save()
+    await o.writer.attempts[0]!.refuse("unknown", LOST)
+    await o.read("read", snapshot(undefined, { status: "ready" }))
+    o.enter(field("title", "second"))
+    o.form.save()
+    await o.writer.attempts[1]!.refuse("unknown", LOST)
+    const rows = FILLED.tabularSections.lines.map((values, i) => ({
+      key: values.ref,
+      values: frozenValues({ ...values, lineNumber: i + 1 }),
+    }))
+    await o.read(
+      "read",
+      snapshot(
+        live(1, {
+          ...{ ...HEADER, code: null, total: null, folder: null },
+          ...{ title: "second", client: "c9" },
+          date: "2026-12-28T08:00:00.000000Z",
+        }),
+        { tabularSections: { lines: section(rows) } }
+      )
+    )
+    expect(o.state().stage).toBe("existing")
+    expect([...o.state().edited]).toEqual([])
+    expect(o.state().sections.lines!.edited).toBe(false)
+    expect(o.state().state).toBe("idle")
+  })
+
+  it("збережений запис далі просить уже з ключем", async () => {
+    const o = openedAt()
+    await o.answer(FILLED)
+    o.form.save()
+    await o.writer.attempts[0]!.succeed(1)
+    await settle()
+    await o.read("read", card())
+    expect(o.state().stage).toBe("existing")
+    o.enter(field("client", "c2"), true)
+    expect(o.asks.at(-1)).toMatchObject({
+      ...{ key: KEY, cause: { changed: [{ attribute: "client" }] } },
+    })
+  })
+
+  it("група відкривається одразу", () => {
+    const o = openedAt({ defaults: { folder: true } })
+    expect(o.asks).toEqual([])
+    expect(o.state().fill.opening).toBe(false)
+    o.enter(field("client", "c2"), true)
+    expect(o.asks).toEqual([])
+    expect(o.state().canSave).toBe(true)
+  })
+})

@@ -81,6 +81,13 @@ export {
   type LinesSide,
   type ServerLines,
 } from "./form-controller"
+export type {
+  FillAnswer,
+  FillAsk,
+  FillError,
+  FillPorts,
+  FormFill,
+} from "./form-fill"
 export {
   rowWriter,
   type NewRecordPorts,

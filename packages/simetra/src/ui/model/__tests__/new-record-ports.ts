@@ -23,7 +23,7 @@ export function opened(
   entry: CatalogEntry = catalogEntry(),
   defaults: Readonly<Record<string, unknown>> = { status: "Open" },
   /** Код форми й провадження. */
-  more: Pick<NewRecordPorts, "handler" | "onHandlerError"> & {
+  more: Pick<NewRecordPorts, "handler" | "onHandlerError" | "fill"> & {
     readonly posting?: NewRecordPorts["writer"]["posting"]
   } = {}
 ) {
