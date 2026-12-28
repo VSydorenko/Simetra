@@ -589,6 +589,57 @@ export function keyColumnAttribute<
   )
 }
 
+/** A register that has the operation `write`. */
+export type WritableRegister = RuntimeRegister &
+  Required<Pick<RuntimeRegister, "operations" | "records">>
+
+/** Whether the operation `write` runs over the register. */
+export const isWritableRegister = (r: RuntimeRegister): r is WritableRegister =>
+  r.operations !== undefined && r.records !== undefined
+
+/** The attributes of a record key: what names one record of a register. */
+export interface RecordKey {
+  /** The whole key, in the order of the record. */
+  attributes: readonly RuntimeAttribute[]
+  /** The scope attribute; none in a register without a scope. */
+  carrier: RuntimeAttribute | undefined
+  /** None in a register that is not periodic. */
+  period: RuntimeAttribute | undefined
+  /** The attributes of the key whose empty value a `write` refuses. */
+  required: readonly RuntimeAttribute[]
+}
+
+/**
+ * The record key of a writable register. The input check of `write` and the
+ * description for an agent both take it from here.
+ */
+// У T0, а не поруч із перевіркою входу: тека агента з T3 вище себе не
+// імпортує, а друге правило в описі розійшлося б з відмовою.
+export function recordKeyOf(register: WritableRegister): RecordKey {
+  const physical = new Set(register.operations.write.key)
+  const attributes = register.records.columns.filter((a) =>
+    columnsOf(a).some((c) => physical.has(c))
+  )
+  const dimensions = new Set(
+    register.fields.flatMap((f) => (f.role === "dimension" ? [f.name] : []))
+  )
+  // Поза вимірами ключ має лише стандартні реквізити: носія скоупу (UUID) і
+  // період (момент).
+  const standard = attributes.filter((a) => !dimensions.has(a.name))
+  const carrier = standard.find((a) => a.type !== "DateTime")
+  const period = standard.find((a) => a.type === "DateTime")
+  return {
+    attributes,
+    carrier,
+    period,
+    // Порожнє значення такої колонки ядро або не знайшло б мовчки, або база
+    // відмовила б без номера запису.
+    required: attributes.filter(
+      (a) => a === carrier || a === period || a.notNull === true
+    ),
+  }
+}
+
 /**
  * Самоузгодженість записів регістрів каталогу: основна таблиця одна — записи чи
  * рухи; ключі називають колонки своєї таблиці, а віртуальна таблиця з параметром `recorder` має в рухах поле
