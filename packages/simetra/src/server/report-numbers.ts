@@ -1,9 +1,13 @@
 import {
   REPORT_ROWS_MAX,
   measureClosure,
+  periodDates,
   reportCellAttribute,
+  reportGroupKey,
   reportHeldFields,
   reportRef,
+  reportStandardFieldOf,
+  standardElementId,
   type CatalogReportFormula,
   type CommandError,
   type MetadataRef,
@@ -16,11 +20,14 @@ import {
 import { refOf } from "./errors"
 import {
   executeLevels,
+  groupName,
   prepareRegisterLevels,
   type GroupValues,
   type LevelGroup,
+  type RegisterLevelsQuery,
   type ReadStatementRunner,
 } from "./read"
+import type { LevelsResource } from "./read-balance"
 import {
   reportSource,
   type ReportAccess,
@@ -36,26 +43,49 @@ import { componentsOf, type ResolvedReport } from "./report"
 
 /**
  * One row of the numbers, not ordered yet: a reference of its key has no
- * presentation, `raw` holds the decoded key values by field, and `measures`
- * the cell of every measure the report shows or is ordered by.
+ * presentation, `raw` holds the decoded key values by the key of the group
+ * (`reportGroupKey`), and `measures` the cell of every measure the report shows
+ * or is ordered by.
  */
 export interface NumbersRow {
   key: ReportKeyPart[]
   raw: ReadonlyMap<string, unknown>
+  /**
+   * Where the document of the row stands in time, computed by the same window
+   * as the balance: the order of the rows is never judged a second time.
+   */
+  place?: number
   measures: ReadonlyMap<string, ReportCell>
 }
 
 type Measure = RuntimeReport["measures"][number]
 type Aggregate = Extract<Measure, { column: string }>
 type Derived = Exclude<Measure, Aggregate>
+type Balance = Extract<Aggregate["time"], { opening: string }>
 type SourceColumn = ResolvedReport["table"]["columns"][number]
 
 const measureOf = ({ measures }: ResolvedReport, id: string): Measure =>
   measures.find((measure) => measure.id === id)!
 
-/** Реквізит функції джерела з підсумком агрегата. */
-const attributeOf = ({ table }: ResolvedReport, { column }: Aggregate) =>
-  table.columns.find((c) => c.column === column)!.name
+/** Реквізит функції джерела з підсумком агрегата; без залишку в часі. */
+const attributeOf = (
+  { table, time }: ResolvedReport,
+  measure: Aggregate
+): string => {
+  const from = time === undefined ? table : time.table
+  const column =
+    time !== undefined && "turnover" in measure.time
+      ? measure.time.turnover
+      : measure.column
+  return from.columns.find((c) => c.column === column)!.name
+}
+
+/** З чого складається залишок звіту, порізаного часом. */
+const balanceOf = (
+  { time }: ResolvedReport,
+  measure: Aggregate
+): Balance | undefined =>
+  time !== undefined && "opening" in measure.time ? measure.time : undefined
 
 const resourceOf = ({ register }: ResolvedReport, { resource }: Aggregate) =>
   register.fields.find((field) => field.id === resource)!
@@ -166,10 +196,14 @@ function fractionOf(
     }
   }
   const measure = measureOf(resolved, id)
+  if ("formula" in measure) return render(measure.formula)
+  const balance = balanceOf(resolved, measure)
+  const sum =
+    balance === undefined
+      ? sumOf(attributeOf(resolved, measure))
+      : sumOf(balance.opening, measure.value as "opening" | "closing")
   // Складник — `numeric` до операції: ділення цілих відкинуло б дріб.
-  return "formula" in measure
-    ? render(measure.formula)
-    : { over: `${sumOf(attributeOf(resolved, measure))}::numeric` }
+  return { over: `${sum}::numeric` }
 }
 
 /** Вираз клітинки: одне округлення, зовні. */
@@ -217,20 +251,84 @@ const levelsOf = (attributes: readonly string[]) =>
     attributes.slice(0, attributes.length - i)
   )
 
-/** Агрегати показників рядка, кожен реквізит раз. */
-function sumsOf(resolved: ResolvedReport): string[] {
-  const needed = measureClosure(measuresOf(resolved), (id) =>
-    componentsOf(measureOf(resolved, id))
+/** Агрегати, з яких складаються `ids`, зокрема через формули. */
+const aggregatesOf = (
+  resolved: ResolvedReport,
+  ids: readonly string[]
+): Aggregate[] =>
+  [
+    ...measureClosure(ids, (id) => componentsOf(measureOf(resolved, id))),
+  ].flatMap((id) => {
+    const measure = measureOf(resolved, id)
+    return "formula" in measure ? [] : [measure]
+  })
+
+/** Реквізити, які сумує оператор, кожен раз, і залишки, що наростають. */
+function sumsOf(resolved: ResolvedReport): {
+  sum: string[]
+  resources: LevelsResource[]
+} {
+  const resources = new Map<string, LevelsResource>()
+  const nameOf = (column: string) =>
+    resolved.time!.table.columns.find((c) => c.column === column)!.name
+  const sum = aggregatesOf(resolved, measuresOf(resolved)).flatMap(
+    (measure) => {
+      const balance = balanceOf(resolved, measure)
+      if (balance === undefined) return [attributeOf(resolved, measure)]
+      const { opening } = balance
+      const receipt = nameOf(balance.receipt)
+      const expense = nameOf(balance.expense)
+      resources.set(opening, { opening, receipt, expense })
+      return [receipt, expense]
+    }
   )
-  return [
-    ...new Set(
-      [...needed].flatMap((id) => {
-        const measure = measureOf(resolved, id)
-        return "formula" in measure ? [] : [attributeOf(resolved, measure)]
-      })
-    ),
-  ]
+  return { sum: [...new Set(sum)], resources: [...resources.values()] }
 }
+
+/** Чим звіт, порізаний часом, доповнює план груп. */
+function timeOf(
+  catalog: RuntimeCatalog,
+  resolved: ResolvedReport,
+  access: ReportAccess,
+  resources: readonly LevelsResource[],
+  opening: ReturnType<typeof reportSource>["opening"]
+): Pick<RegisterLevelsQuery, "recorder" | "balance"> {
+  const { time, balance, document, register, settings } = resolved
+  if (time === undefined) return {}
+  // За `id`: ім'я колонки міняє стиль імен проєкту.
+  const column = (logicalName: string) => {
+    const id = standardElementId(register.id, { logicalName })
+    return time.table.columns.find((c) => c.id === id)!
+  }
+  return {
+    ...(time.periodicity === "recorder"
+      ? {
+          recorder: {
+            attribute: column("recorder").name,
+            moment: column("recorderMoment").column,
+          },
+        }
+      : {}),
+    ...(balance
+      ? {
+          balance: {
+            resources,
+            ...(opening === undefined ? {} : { source: opening }),
+            dates: periodDates(settings.period, catalog.timezone, access.now),
+            ...(document === undefined
+              ? {}
+              : { document: { label: document.label, id: document.id } }),
+          },
+        }
+      : {}),
+  }
+}
+
+/** Чи складається показник із залишку. */
+const hasBalance = (resolved: ResolvedReport, id: string): boolean =>
+  aggregatesOf(resolved, [id]).some(
+    ({ value }) => value === "opening" || value === "closing"
+  )
 
 /**
  * Поля, без яких показник не має змісту: свої й кожного складника. Поле,
@@ -242,14 +340,8 @@ function onlyByOf(
   id: string,
   held: ReadonlySet<string>
 ): string[] {
-  const closure = measureClosure([id], (of) =>
-    componentsOf(measureOf(resolved, of))
-  )
-  return [...closure]
-    .flatMap((of) => {
-      const measure = measureOf(resolved, of)
-      return "formula" in measure ? [] : (measure.onlyBy ?? [])
-    })
+  return aggregatesOf(resolved, [id])
+    .flatMap(({ onlyBy }) => onlyBy ?? [])
     .filter((field) => !held.has(field))
 }
 
@@ -305,28 +397,55 @@ function keyValueOf(
   }
 }
 
+/** Що рядок показує замість числа, хоч би що порахувала база. */
+interface Missing {
+  onlyBy: readonly string[]
+  /** Показник складається із залишку. */
+  balance: boolean
+}
+
 function rowOf(
   catalog: RuntimeCatalog,
   resolved: ResolvedReport,
-  onlyBy: ReadonlyMap<string, readonly string[]>,
-  { level, key, sum }: LevelGroup
+  measures: ReadonlyMap<string, Missing>,
+  // Документа, за яким звужено залишок, у відрізку немає.
+  absent: boolean,
+  { level, key, sum, place }: LevelGroup
 ): NumbersRow {
-  const groups = resolved.groups.filter((g) => level.includes(g.attribute))
+  // Рівень — початок переліку груп.
+  const groups = resolved.groups.slice(0, level.length)
+  const under = resolved.groups.slice(level.length)
+  const standard = ({ field }: { field: string }) =>
+    reportStandardFieldOf(field)
+  // Залишок стоїть лише там, де рядки під ним складаються в нього. Під
+  // документом є лише виміри, яких він торкнувся; за відбору документа так само
+  // і під періодом: решта його залишку — рядки без руху, а сітки там немає.
+  const held = resolved.document !== undefined
+  const cut = groups.some((group) => {
+    const field = standard(group)
+    return field === "recorder" || (held && field === "period")
+  })
+  const partial = cut && under.some((group) => standard(group) === undefined)
   return {
-    raw: new Map(groups.map((g) => [g.field, key[g.attribute]])),
-    key: groups.map(({ field, attribute }): ReportKeyPart => ({
-      field,
+    raw: new Map(groups.map((g) => [reportGroupKey(g), key[groupName(g)]])),
+    key: groups.map((group): ReportKeyPart => ({
+      field: group.field,
+      ...(group.step === undefined ? {} : { step: group.step }),
       value: keyValueOf(
         catalog,
         resolved,
-        resolved.table.columns.find((c) => c.name === attribute)!,
-        key[attribute]
+        resolved.columns.get(group.field)!,
+        key[groupName(group)]
       ),
     })),
+    ...(place === undefined ? {} : { place }),
     measures: new Map(
-      [...onlyBy].map(([id, fields]): [string, ReportCell] => {
+      [...measures].map(([id, { onlyBy, balance }]): [string, ReportCell] => {
         // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2).
-        if (!fields.every((f) => groups.some((g) => g.field === f)))
+        if (
+          !onlyBy.every((f) => groups.some((g) => g.field === f)) ||
+          (balance && (absent || partial))
+        )
           return [id, { missing: "notApplicable" }]
         const value = sum![id]!
         // Агрегати не порожні, тож `NULL` дає лише нуль у дільнику.
@@ -349,14 +468,19 @@ export async function reportNumbers(
   moments: ReportMoments,
   run: ReadStatementRunner
 ): Promise<NumbersRow[] | { error: CommandError }> {
-  const attributes = resolved.groups.map((group) => group.attribute)
+  const { opening, ...source } = reportSource(resolved, access, moments)
+  const { sum, resources } = sumsOf(resolved)
   const prepared = prepareRegisterLevels(catalog, {
-    ...reportSource(resolved, access, moments),
-    groupBy: attributes.map((attribute) => ({ attribute })),
-    sum: sumsOf(resolved),
-    levels: levelsOf(attributes),
+    ...source,
+    groupBy: resolved.groups.map(({ attribute, step }) => ({
+      attribute,
+      ...(step === undefined ? {} : { step }),
+    })),
+    sum,
+    levels: levelsOf(resolved.groups.map(groupName)),
     max: REPORT_ROWS_MAX,
     values: valuesOf(resolved),
+    ...timeOf(catalog, resolved, access, resources, opening),
   })
   // Поля, показники й відбори вже звірено з каталогом до бази.
   if ("error" in prepared) {
@@ -376,8 +500,20 @@ export async function reportNumbers(
     }
   }
   const held = reportHeldFields(resolved.settings.filters)
-  const onlyBy = new Map(
-    measuresOf(resolved).map((id) => [id, onlyByOf(resolved, id, held)])
+  const measures = new Map(
+    measuresOf(resolved).map((id) => [
+      id,
+      {
+        onlyBy: onlyByOf(resolved, id, held),
+        balance: hasBalance(resolved, id),
+      },
+    ])
   )
-  return groups.map((group) => rowOf(catalog, resolved, onlyBy, group))
+  const absent =
+    resolved.balance &&
+    resolved.document !== undefined &&
+    groups.some(({ level, count }) => level.length === 0 && count === 0)
+  return groups.map((group) =>
+    rowOf(catalog, resolved, measures, absent, group)
+  )
 }

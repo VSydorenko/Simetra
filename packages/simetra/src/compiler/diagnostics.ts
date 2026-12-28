@@ -97,6 +97,8 @@ export const COMPILER_RULES = [
   "report.measure-value",
   "report.name-reserved",
   "report.unsupported",
+  "report.recorder-unavailable",
+  "report.recorder-balance",
   "report.formula-syntax",
   "report.formula-operation",
   "report.formula-cycle",

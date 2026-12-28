@@ -21,6 +21,7 @@ import {
   type RegisterLevelsQuery,
   type SourceNarrowing,
 } from "./read"
+import type { LevelsBalance } from "./read-balance"
 import type { ResolvedReport } from "./report"
 
 /**
@@ -152,24 +153,51 @@ export async function reportMoments(
 /**
  * The source of the report numbers for `prepareRegisterLevels`: the virtual
  * table over the moments, the filters of the person and, beside them, the
- * covered scopes.
+ * covered scopes. A report cut in time reads the turnovers by period, and its
+ * balances start from a second read, under the same filters and scopes.
  */
 export function reportSource(
-  { register, source, table, where }: ResolvedReport,
+  {
+    register,
+    source,
+    table,
+    where: filters,
+    time,
+    balance,
+    document,
+  }: ResolvedReport,
   { scopes }: ReportAccess,
   { from, to }: ReportMoments
-): Pick<RegisterLevelsQuery, "register" | "source" | "where" | "narrow"> {
+): Pick<RegisterLevelsQuery, "register" | "source" | "where" | "narrow"> & {
+  opening?: LevelsBalance["source"]
+} {
+  // Документ, за яким звужено залишок, рядків не відсіває: рухи до нього —
+  // залишок на початок. Самі обороти відсіває, як кожен відбір.
+  const where = balance && document !== undefined ? document.rest : filters
   const narrow: SourceNarrowing | undefined =
     scopes === undefined
       ? undefined
       : { column: source.scopeColumn!, ids: scopes }
   return {
     register: refOf(register),
-    source: {
-      virtualTable: table.kind,
-      from,
-      to,
-    } as RegisterLevelsQuery["source"],
+    source: (time === undefined
+      ? { virtualTable: table.kind, from, to }
+      : {
+          virtualTable: time.table.kind,
+          from,
+          to,
+          periodicity: time.periodicity,
+        }) as RegisterLevelsQuery["source"],
+    // До відкритого початку рухів немає, тож і читати нічого.
+    ...(time === undefined || !balance || from === null
+      ? {}
+      : {
+          opening: {
+            virtualTable: table.kind,
+            from,
+            to: from,
+          } as LevelsBalance["source"],
+        }),
     ...(where === undefined ? {} : { where }),
     ...(narrow === undefined ? {} : { narrow }),
   }

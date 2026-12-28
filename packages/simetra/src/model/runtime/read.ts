@@ -214,10 +214,18 @@ export const filterSchema: z.ZodType<Filter> = z.preprocess((value, ctx) => {
 }, nodeSchema)
 
 /**
- * Upper bound of one server read page (`docs/architecture/data-read.md`
- * «Запит читання»).
+ * Upper bound of one server read page of an object, of its tabular section and
+ * of the keys of `known` (`docs/architecture/data-read.md` «Запит читання»). A
+ * register page has its own bound, {@link REGISTER_READ_LIMIT_MAX}.
  */
 export const READ_LIMIT_MAX = 200
+/**
+ * Upper bound of one page of a register. It differs from
+ * {@link READ_LIMIT_MAX} because a view of a register is replaced whole and
+ * grows by one larger request (ADR-0185), while a view of an object reads on
+ * page by page.
+ */
+export const REGISTER_READ_LIMIT_MAX = 2_000
 /** Upper bound of `offset`; deeper pages go by keyset. */
 export const READ_OFFSET_MAX = 10_000
 /** Upper bound of a count; past it the count comes `capped`. */
@@ -411,6 +419,11 @@ const VIRTUAL_TABLE_KEY = "virtualTable"
 // Не суворий union: Zod 4 губить у ньому шлях відмови, тож гілку обирає
 // ключ `virtualTable` до розбору, як `queryFormSchema` обирає форму.
 export function registerSourceSchema<const O extends z.ZodType>(object: O) {
+  // Одне визначення на обидві таблиці: з `id` схема входу інструмента несе
+  // документ раз, у `$defs`.
+  const recorder = z
+    .strictObject({ object, id: z.guid() })
+    .meta({ id: "Recorder" })
   // Межа за документом — одна для залишку й зрізу. Функція віртуальної таблиці
   // бере її лише разом з моментом, а `inclusive` — лише разом з документом; інше
   // поєднання вона мовчки читає як простіше, тобто дає інше число без відмови.
@@ -423,7 +436,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       .strictObject({
         virtualTable: z.literal(kind),
         at: momentSchema.optional(),
-        recorder: z.strictObject({ object, id: z.guid() }).optional(),
+        recorder: recorder.optional(),
         inclusive: z.boolean().optional(),
       })
       .superRefine((source, ctx) => {
@@ -447,7 +460,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       .meta({ description })
   const balance = boundByDocument(
     "balance",
-    "The balance of a balance register: current, or up to and including the moment `at`. `recorder` narrows the bound to that document and needs `at`, its moment; `inclusive: true` counts its movements too and needs `recorder`."
+    "The balance of a balance register, now or up to and including `at`. `recorder` bounds it by that document at its moment `at`; `inclusive` counts its movements too."
   )
   // `from` і `to` обов'язкові: `null` — відкрита межа, відсутній ключ — помилка.
   const turnoverRange = <const K extends "balanceAndTurnovers" | "turnovers">(
@@ -486,7 +499,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       }),
     sliceLast: boundByDocument(
       "sliceLast",
-      'The last record of each key (scope and dimensions) of a periodic information register: up to and including the moment `at`, or the newest one without `at`. In a register with periodicity "Recorder", `recorder` narrows the bound to that document and needs `at`, its moment; `inclusive: true` counts its own records too and needs `recorder`. Other registers refuse `recorder`.'
+      "The last record of each key of a periodic information register, up to and including `at` or the newest; `recorder` and `inclusive` as in `balance`, only in periodicity Recorder."
     ),
   }
   return z.preprocess(
@@ -521,11 +534,11 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
     z.union([
       z.literal("records").meta({
         description:
-          "The records of an information register that the application writes itself (writeMode Independent), one row per key.",
+          "The records of an independent information register, one row per key.",
       }),
       z.literal("movements").meta({
         description:
-          "The movements of a register that documents write, an accumulation register or an information register with writeMode RecorderSubordinate, one row each as it was written.",
+          "The movements of a register that documents write, one row each.",
       }),
       balance,
       branches.balanceAndTurnovers,
@@ -548,7 +561,7 @@ const registerPageQuerySchema = z
     where: filterSchema.optional(),
     orderBy: orderBySchema.optional(),
     offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-    limit: z.int().min(1).max(READ_LIMIT_MAX),
+    limit: z.int().min(1).max(REGISTER_READ_LIMIT_MAX),
   })
   .meta({ description: "A page of a register `source`." })
 const registerCountQuerySchema = z

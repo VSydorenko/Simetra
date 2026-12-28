@@ -1273,15 +1273,11 @@ const UNSUPPORTED: Readonly<
     parts: "a second part",
     cols: "columns",
     blocks: "a second block of rows",
-    period: 'the field "period"',
-    recorder: 'the field "recorder"',
   },
   uk: {
     parts: "другої частини",
     cols: "колонок",
     blocks: "другого блоку рядків",
-    period: 'поля "period"',
-    recorder: 'поля "recorder"',
   },
 }
 
@@ -1818,8 +1814,25 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Звіт ще не формує ${UNSUPPORTED.uk[String(p.feature)] ?? "цього"}`,
     hint: {
-      en: "A report now forms one part with one block of rows over its own fields: remove this member; declare a second variant or report for another breakdown.",
-      uk: "Зараз звіт формує одну частину з одним блоком рядків за власними полями: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
+      en: "A report now forms one part with one block of rows: remove this member; declare a second variant or report for another breakdown.",
+      uk: "Зараз звіт формує одну частину з одним блоком рядків: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
+    },
+  },
+  "report.recorder-unavailable": {
+    en: () => 'A report over this register cannot name "recorder"',
+    uk: () => 'Звіт над цим регістром не може назвати "recorder"',
+    hint: {
+      en: 'Every document in "recorderTypes" of the register must be in the runtime catalog: declare the rights to write the missing document, or remove "recorder" from the variant.',
+      uk: 'Кожен документ із "recorderTypes" регістра мусить бути в каталозі рантайму: оголосіть права на запис документа, якого бракує, або приберіть "recorder" з варіанта.',
+    },
+  },
+  "report.recorder-balance": {
+    en: () => 'A balance needs a filter by "recorder" that holds one document',
+    uk: () =>
+      'Залишок вимагає відбору за "recorder", який закріплює один документ',
+    hint: {
+      en: 'The balance is taken at the moment of one document: write { "attribute": "recorder", "op": "eq", "value": … }, not under "or" or "not", or remove the measures with "opening" and "closing" and the formulas and order over them.',
+      uk: 'Залишок береться на момент одного документа: пишіть { "attribute": "recorder", "op": "eq", "value": … } не під "or" чи "not" або приберіть показники з "opening" і "closing" та формули й порядок над ними.',
     },
   },
   "report.variant-empty": {
