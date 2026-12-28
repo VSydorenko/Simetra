@@ -6,7 +6,7 @@ import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { ReportSheet, type ReportSheetProps } from "../report-sheet"
-import { sheetPart } from "../sheet-part"
+import { sheetParts } from "../sheet-part"
 import type { SheetCell, SheetPart, SheetView } from "../types"
 import {
   CLIENT,
@@ -43,7 +43,10 @@ const made = (
   key: string,
   of: ReturnType<typeof part>,
   view: SheetView = STEPS
-) => sheetPart(key, of.settings, of.result, context({ view }))
+) => ({
+  ...sheetParts([of.settings], [of.result], context({ view }))[0]!,
+  key,
+})
 const LIST = made("0", part([[CLIENT, PRODUCT]]))
 const TABLE = made("1", part([[CLIENT, PRODUCT]], [[STORE]], [SUM]))
 
@@ -213,7 +216,7 @@ describe("the numbers", () => {
         {
           ...{ ...LIST, depth: 1, head: [] },
           columns: cells.map((_, i) => ({
-            ...{ id: `c${i}`, measure: SUM, title: "Sum", path: [] },
+            ...{ id: `c${i}`, measure: SUM, title: "Sum", over: "", path: [] },
           })),
           rows: [
             { ...row, key: "a", groups: [{ type: "empty" }] },
@@ -345,6 +348,60 @@ describe("the keyboard", () => {
   })
 })
 
+describe("a row is drawn again only when it changes", () => {
+  // Рядок таблиці — сотня клітинок: наново малювати всі рядки на кожен крок
+  // дорого. А незмінений рядок, що мав змінитись, показав би старе.
+  /** Таблиця, що пам'ятає рядки, чиї клітинки малювали. */
+  const watched = () => {
+    const drawn = new Set<string>()
+    const rows = TABLE.rows.map((row) => ({
+      ...row,
+      get cells() {
+        drawn.add(row.key)
+        return row.cells
+      },
+    }))
+    return { drawn, part: { ...TABLE, rows } }
+  }
+
+  it("an arrow moves the only stop from the row it leaves", () => {
+    const { drawn, part } = watched()
+    const o = mount({ parts: [part] })
+    const stops = () =>
+      [...o.c.querySelectorAll('[data-place][tabindex="0"]')].map(
+        (cell) => cell.textContent
+      )
+    act(() =>
+      o.c.querySelector<HTMLElement>('[tabindex="0"][data-place]')!.focus()
+    )
+    drawn.clear()
+    o.press("ArrowDown")
+    expect(drawn.size).toBe(2)
+    expect(stops()).toEqual(["Anchor"])
+    o.press("ArrowRight")
+    expect(stops()).toEqual([o.focused()])
+  })
+
+  it("new rules and a collapsed group are on the screen at once", () => {
+    const o = mount({ parts: [TABLE] })
+    const painted = () => o.c.querySelectorAll('[data-style="red"]').length
+    expect(painted()).toBe(0)
+    const { settings, result } = part([[CLIENT, PRODUCT]], [[STORE]], [SUM])
+    const red = {
+      when: { attribute: SUM, op: "gt", value: "0" },
+      style: "red",
+    } as const
+    const rules = context({ view: STEPS, format: [red] })
+    const [sheet] = sheetParts([settings], [result], rules)
+    o.show({ parts: [{ ...sheet!, key: TABLE.key }] })
+    expect(painted()).toBeGreaterThan(0)
+    const group = () => o.c.querySelector('[data-level="1"]')!
+    expect(group().getAttribute("aria-expanded")).toBe("true")
+    o.click("[data-level='1'] .simetra-sheet__gutter button")
+    expect(group().getAttribute("aria-expanded")).toBe("false")
+  })
+})
+
 describe("the current cell after a new result", () => {
   const cells = (o: ReturnType<typeof mount>) =>
     o.c.querySelectorAll<HTMLElement>('[data-place][tabindex="0"]')
@@ -386,6 +443,26 @@ describe("the current cell after a new result", () => {
 
 describe("the states", () => {
   const EMPTY = made("0", part([[CLIENT, PRODUCT]], [], [QUANTITY], []))
+  it("an empty part keeps its name beside a full one", () => {
+    const full = part([[CLIENT]], [], [SUM])
+    const empty = part([[PRODUCT]], [[STORE]], [SUM], [])
+    const o = mount({
+      parts: sheetParts(
+        [full.settings, empty.settings],
+        [full.result, empty.result],
+        context({ view: STEPS })
+      ),
+    })
+    const table = o.table("1")
+    expect(table.querySelector("caption")!.textContent).toBe(
+      "Product × Store · Sum"
+    )
+    expect(table.getAttribute("aria-label")).toBe("Product × Store · Sum")
+    expect(table.querySelector("tbody")!.textContent).toContain(
+      en["report.empty"]
+    )
+  })
+
   it("says that nothing was found only when every part is empty", () => {
     const o = mount({ parts: [EMPTY, TABLE] })
     expect(o.c.textContent).not.toContain(en["report.emptyHint"])

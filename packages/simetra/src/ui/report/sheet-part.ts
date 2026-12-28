@@ -257,31 +257,100 @@ export function groupWords(
   }
 }
 
-/** The table of one part of a report result. */
-export function sheetPart(
-  key: string,
-  settings: PartSettings,
-  result: ReportResultPart,
-  context: SheetContext
-): SheetPart {
-  const { report, options, title, view } = context
-  const { measures } = settings
-  const total = resolveText("result.total", options)
-  const isTable = (settings.cols?.length ?? 0) > 0
-  const attributes = reportColumns(context)
-  const groupTitle = (group: Block["groups"][number]) =>
+const groupTitles =
+  ({ report, title, options }: SheetContext) =>
+  (group: Block["groups"][number]) =>
     fieldTitle(report, group, {
       title,
       message: (key) => resolveText(key, options),
     })
+
+const measureTitles = ({ report, title }: SheetContext) => {
   const declared = new Map(report.measures.map((one) => [one.id, one]))
-  const measureTitle = (id: string) => {
+  return (id: string) => {
     const found = declared.get(id)
     return found === undefined ? id : title(found)
   }
+}
+
+/**
+ * Назви частин звіту: поля назви в налаштуваннях немає, і частину називають її
+ * групи. Це й ім'я таблиці для диктора, тож двох однакових не буває: різнять їх
+ * показники, а коли й вони ті самі — номер. Єдину частину називає сам звіт.
+ */
+export function partNames(
+  parts: readonly PartSettings[],
+  context: SheetContext
+): (string | undefined)[] {
+  const titleOf = groupTitles(context)
+  const measureOf = measureTitles(context)
+  // Вкладені групи — через «/», сусідні блоки — через «і»: це різні таблиці.
+  const side = (blocks: readonly Block[]) =>
+    blocks
+      .map(({ groups }) =>
+        groups.length === 0
+          ? resolveText("result.total", context.options)
+          : groups.map(titleOf).join(" / ")
+      )
+      .join(` ${resolveText("report.and", context.options)} `)
+  const isTable = ({ cols = [] }: PartSettings) => cols.length > 0
+  const own = (part: PartSettings) =>
+    isTable(part) && part.measures.length === 1
+      ? [measureOf(part.measures[0]!)]
+      : []
+  if (parts.length < 2) return parts.map((part) => own(part)[0])
+  const bases = parts.map((part) =>
+    [part.rows, part.cols ?? []]
+      .flatMap((blocks) => (blocks.length === 0 ? [] : [side(blocks)]))
+      .join(" × ")
+  )
+  const twice = (names: readonly string[], name: string) =>
+    names.filter((other) => other === name).length > 1
+  const names = parts.map((part, i) =>
+    [
+      bases[i]!,
+      ...(twice(bases, bases[i]!)
+        ? [part.measures.map(measureOf).join(", ")]
+        : own(part)),
+    ].join(" · ")
+  )
+  return names.map((name, i) =>
+    twice(names, name)
+      ? `${name} (${names.slice(0, i + 1).filter((one) => one === name).length})`
+      : name
+  )
+}
+
+/** The tables of a report result, one per part of its settings. */
+export function sheetParts(
+  parts: readonly PartSettings[],
+  results: readonly ReportResultPart[],
+  context: SheetContext
+): SheetPart[] {
+  const names = partNames(parts, context)
+  return results.map((result, i) => ({
+    ...sheetPart(String(i), parts[i]!, result, context),
+    caption: names[i],
+  }))
+}
+
+/** The table of one part; its name depends on the other parts. */
+function sheetPart(
+  key: string,
+  settings: PartSettings,
+  result: ReportResultPart,
+  context: SheetContext
+): Omit<SheetPart, "caption"> {
+  const { report, options, view } = context
+  const { measures } = settings
+  const total = resolveText("result.total", options)
+  const isTable = (settings.cols?.length ?? 0) > 0
+  const attributes = reportColumns(context)
+  const groupTitle = groupTitles(context)
+  const measureTitle = measureTitles(context)
   const measureType = new Map(
-    [...declared].map(([id, one]) => [
-      id,
+    report.measures.map((one) => [
+      one.id,
       "formula" in one
         ? { ...NUMBER, scale: one.scale }
         : (attributeOf(
@@ -312,12 +381,6 @@ export function sheetPart(
       )
     )
   )
-  const columns = order.map((from, i) => ({
-    id: result.columns[from]?.id ?? `none:${i}`,
-    measure: measures[i % measures.length]!,
-    title: measureTitle(measures[i % measures.length]!),
-    path: leaves[Math.floor(i / measures.length)]!.path,
-  }))
   const heads = leaves.map(({ block, path }): Leaf => {
     if (!isTable) return { names: [], keys: [] }
     const groups = settings.cols?.[block]?.groups.length ?? 0
@@ -330,6 +393,15 @@ export function sheetPart(
     }
   })
   const head = headOf(heads, measures.map(measureTitle))
+  const columns = order.map((from, i) => {
+    const leaf = Math.floor(i / measures.length)
+    const measure = measures[i % measures.length]!
+    return {
+      ...{ id: result.columns[from]?.id ?? `none:${i}`, measure },
+      ...{ title: measureTitle(measure), path: leaves[leaf]!.path },
+      over: heads[leaf]!.names.join(" · "),
+    }
+  })
 
   const rules = context.format.map((rule) => {
     const { attribute } = rule.when
@@ -432,9 +504,7 @@ export function sheetPart(
 
   const depth = Math.max(...settings.rows.map(({ groups }) => groups.length))
   return {
-    key,
-    caption:
-      isTable && measures.length === 1 ? measureTitle(measures[0]!) : undefined,
+    ...{ key, isTable },
     corner: cornerOf(settings.rows, view.layout, depth, groupTitle),
     head,
     columns,

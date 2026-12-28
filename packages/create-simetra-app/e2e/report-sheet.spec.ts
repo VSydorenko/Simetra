@@ -32,7 +32,7 @@ const part = (key, clients, columns) => {
   }
   row("total", 0, [])
   return {
-    key, caption: undefined, depth: 3, isEmpty: false, rows,
+    key, caption: undefined, isTable: key === "table", depth: 3, isEmpty: false, rows,
     // Однорядкова шапка нижча за смугу над старими числами.
     corner: [key === "0" ? ["Client"] : ["Client", "Product", "Document"]],
     head: [Array.from({ length: columns }, (_, i) => ({
@@ -45,16 +45,17 @@ const adapter = {
   leave: (proceed) => proceed(), useLeaving: () => false,
 }
 const root = createRoot(document.getElementById("sheet"))
-window.show = (state) => root.render(
+window.show = (state, parts = [part("0", 100, 3), part("1", 2, 12)]) => root.render(
   createElement(NavigationProvider, { adapter },
     createElement(ReportSheet, {
       label: "Sales", about: [{ id: "period", label: "Period", value: "December" }], state, onForm() {},
-      parts: [part("0", 100, 3), part("1", 2, 12)],
+      parts,
       view: { palette: "blue", layout: "steps", total: "bottom" },
     })
   )
 )
 window.show("ready")
+window.table = () => window.show("ready", [part("table", 2, 12), part("1", 2, 3)])
 `
 
 let script: Promise<string> | undefined
@@ -240,5 +241,31 @@ test.describe("a finger", () => {
     expect(await size()).toEqual({ row: 40, lines: 2, cut: false })
     await put("Goods issue number 00044 ".repeat(4))
     expect(await size()).toEqual({ row: 40, lines: 2, cut: true })
+  })
+
+  test("beside the names of a table stand two columns of numbers; a list keeps its width", async ({
+    page,
+  }) => {
+    await open(page, 390)
+    const widths = () =>
+      page.evaluate(() => {
+        const [table, list] = [...document.querySelectorAll("table")]
+        const of = (one: Element | undefined, at: string) =>
+          one!.querySelector<HTMLElement>(at)!.getBoundingClientRect()
+        return {
+          second: of(table, "tbody [data-align=end]:nth-of-type(3)").right,
+          table: of(table, "thead [data-pinned]").width,
+          list: of(list, "thead [data-pinned]").width,
+        }
+      })
+    await page.evaluate(() => {
+      ;(window as unknown as { table(): void }).table()
+      for (const name of document.querySelectorAll("[data-pinned]"))
+        name.textContent = "A very long name of a product ".repeat(3)
+    })
+    const { second, table, list } = await widths()
+    expect(table).toBe(140)
+    expect(second).toBeLessThanOrEqual(390)
+    expect(list).toBeLessThanOrEqual(216)
   })
 })

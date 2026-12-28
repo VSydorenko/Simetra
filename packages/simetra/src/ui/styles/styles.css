@@ -2118,6 +2118,22 @@
     text-align: start;
   }
 
+  /* Назва частини видна й тоді, коли широку таблицю прогорнуто вбік */
+  .simetra-sheet__part caption > span {
+    position: sticky;
+    left: 0;
+  }
+
+  /*
+   * Телефон: назва рядка закріплена, а поруч мусять стояти дві колонки чисел.
+   * Повну назву каже підпис меню числа
+   */
+  @media (max-width: 760px) {
+    .simetra-sheet__part[data-table] {
+      --spacing-sheet-name: var(--spacing-sheet-name-table);
+    }
+  }
+
   .simetra-sheet__part :is(th, td) {
     box-sizing: border-box;
     height: var(--spacing-sheet-row);

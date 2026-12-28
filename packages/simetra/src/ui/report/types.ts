@@ -53,8 +53,12 @@ export interface SheetRow {
 
 /** One table of the sheet: a tree laid flat, a group before its children. */
 export interface SheetPart {
+  /** The place of the part in the settings of the report. */
   readonly key: string
-  /** The only measure of a table with columns: its header does not name it. */
+  /**
+   * The name of the part: its groups, when the report has several parts, and the
+   * only measure of a table with columns, which its header does not name.
+   */
   readonly caption: string | undefined
   /** The header of each group column, line by line. */
   readonly corner: readonly (readonly string[])[]
@@ -65,10 +69,17 @@ export interface SheetPart {
     readonly measure: string
     /** The title of the measure. */
     readonly title: string
+    /**
+     * The names of the header over the column, the total among them; empty in a
+     * list.
+     */
+    readonly over: string
     /** The chain of groups over the column; empty in a list and in a total. */
     readonly path: readonly ReportKeyPart[]
   }[]
   readonly rows: readonly SheetRow[]
+  /** The numbers stand under groups of columns. */
+  readonly isTable: boolean
   /** The most groups of a block. */
   readonly depth: number
   /** The declared groups have no rows. */
