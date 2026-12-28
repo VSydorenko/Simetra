@@ -421,6 +421,8 @@ for (const width of [1280, 390])
     browser,
   }) => {
     const isPhone = width < 760
+    // Аркуш мусить гортатись: на телефоні над ним стоять налаштування.
+    const height = isPhone ? 800 : 480
     const context = await contextWithCookie(
       browser,
       app,
@@ -430,7 +432,7 @@ for (const width of [1280, 390])
     try {
       const page = await context.newPage()
       page.setDefaultTimeout(15_000)
-      await page.setViewportSize({ width, height: 480 })
+      await page.setViewportSize({ width, height })
       await page.goto(`${app.origin}/reports/sales`)
       await page.waitForSelector("html[data-hydrated]")
       await choosePeriod(page, "01.01.2025", "31.12.2025")
@@ -452,7 +454,7 @@ for (const width of [1280, 390])
         // Нижній аркуш на всю ширину, підменю — на його місці.
         const box = (await page.getByRole("menu").boundingBox())!
         expect([box.x, box.width]).toEqual([0, width])
-        expect(Math.round(box.y + box.height)).toBe(480)
+        expect(Math.round(box.y + box.height)).toBe(height)
         await page.getByRole("menuitem", { name: "Відфільтрувати" }).click()
         await expect(
           page.getByRole("menuitem", { name: "Клієнт: ТОВ «Гранд-Буд»" })

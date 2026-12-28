@@ -92,7 +92,12 @@ export function useCellMenu(
   const openByName = useOpenReport()
   const itemsOfApp = useReportItems()?.[report.name]
   const log = useFormCodeLog()
-  const [drilled, setDrilled] = useState<SheetPress>()
+  // Разом із результатом: числа й назви прибраного не вертаються з новим.
+  const [asked, setAsked] = useState<{
+    press: SheetPress
+    applied: ReportApplied | undefined
+  }>()
+  const drilled = asked?.applied === applied ? asked?.press : undefined
 
   const parts = useMemo(() => {
     const open = openReport(name)
@@ -257,7 +262,7 @@ export function useCellMenu(
             {
               ...{ id: "drill", label: message("report.drill") },
               icon: ChartColumn,
-              onSelect: () => setDrilled(press),
+              onSelect: () => setAsked({ press, applied }),
             },
           ]),
       ...(record === undefined
@@ -297,11 +302,11 @@ export function useCellMenu(
                 ...place(drilled.path),
                 group,
               })
-              setDrilled(undefined)
+              setAsked(undefined)
               if ("settings" in result) parts.start(result.settings)
             },
           })),
-          onClose: () => setDrilled(undefined),
+          onClose: () => setAsked(undefined),
         })
   return { menuOf, window }
 }

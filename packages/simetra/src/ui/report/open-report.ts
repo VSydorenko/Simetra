@@ -42,7 +42,12 @@ export function settingsBy(
         ))
   const own = reportVariantSettings(variant)
   const given = Object.entries(filters).flatMap(([field, value]) => {
-    if (value === undefined) return []
+    if (value === undefined)
+      return refuse(
+        `the filter by "${field}" of the report "${entry.name}" is undefined`,
+        "Pass the value, or null for an empty field; leave the field out to open the report without this filter.",
+        "ui.report-start-invalid"
+      )
     const id =
       entry.fields.find((one) => one.name === field)?.id ??
       (field === "recorder"

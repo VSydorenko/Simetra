@@ -57,6 +57,8 @@ describe("settingsBy", () => {
     ["ui.report-variant-unknown", { variant: "none" }],
     ["ui.report-field-unknown", { filters: { buyer: id(1) } }],
     ["ui.report-field-unknown", { filters: { period: "2026-01-01" } }],
+    // Загублене значення показало б весь звіт.
+    ["ui.report-start-invalid", { filters: { client: undefined } }],
     ["ui.report-start-invalid", { period: { from: "01.01.2026", to: null } }],
   ])("%s", (code, options) => {
     expect(() => settingsBy(ENTRY, options)).toThrow(code)

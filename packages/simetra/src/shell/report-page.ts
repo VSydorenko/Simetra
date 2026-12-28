@@ -103,13 +103,15 @@ export function ReportPage({ report }: { report: string }): ReactElement {
   // Адреса міняється раніше за сторінку: чуже `start` стерла б ще попередня.
   const hasStart = "simetraReportStart" in state && viewOf(search) === view
   // Прийняте тримає сторінка: зі стану його стерто, а формування ще чекає прав.
-  const taken = useRef<{ view: string; start: Start }>(undefined)
+  // Людина може змінитись і під відкритою сторінкою, тож воно лишається її.
+  const taken = useRef<{ of: string; start: Start }>(undefined)
+  const own = `${subject} ${view}`
   if (hasStart && subject !== undefined && view !== undefined && !saved) {
     const start = startOf(state, subject)
-    if (start !== undefined && taken.current?.view !== view)
-      taken.current = { view, start }
+    if (start !== undefined && taken.current?.of !== own)
+      taken.current = { of: own, start }
   }
-  const start = taken.current?.view === view ? taken.current?.start : undefined
+  const start = taken.current?.of === own ? taken.current.start : undefined
 
   // Звіт, якого людина формувати не може, сліду не лишає.
   const answer = useCan("use", report)

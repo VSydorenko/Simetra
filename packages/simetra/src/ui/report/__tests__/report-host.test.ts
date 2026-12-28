@@ -687,6 +687,22 @@ describe("the menu of a cell", () => {
     expect(document.querySelector('[data-do="drill"]')).not.toBeNull()
   })
 
+  it("the window goes with its numbers and does not come back with new ones", async () => {
+    const o = await withMenu()
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    const window = () => document.querySelector('[data-region="report-drill"]')
+    expect(window()).not.toBeNull()
+    await o.form()
+    await sent[1]!.answer(failed({ code: "command.forbidden" }))
+    expect(window()).toBeNull()
+    await o.form()
+    await sent[2]!.answer(answer(sent[2]!.settings, byClient()))
+    expect(o.rows()).toBe(7)
+    expect(window()).toBeNull()
+  })
+
   it("two presses at once run the first action, and the menu does not stay", async () => {
     const o = await withMenu()
     // Новий натиск починає `mousedown`: без нього вікно вище вважало б `click`

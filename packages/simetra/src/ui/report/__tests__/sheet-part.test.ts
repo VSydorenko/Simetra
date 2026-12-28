@@ -266,7 +266,7 @@ describe("the standard groups", () => {
       field: RECORDER,
       value: {
         ...{ type: "ref" as const, id: CLIENT, presentation: "Sale 7" },
-        ref: { kind: "Document", name: "Sale" },
+        ref: { kind: "Document" as const, name: "Sale" },
       },
     }
     // Рік і його перший місяць мають ту саму дату: рядки різні.

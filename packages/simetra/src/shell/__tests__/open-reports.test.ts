@@ -6,6 +6,7 @@ import { reportVariantSettings, type ReportSettings } from "simetra/model"
 import { SelectedScopeProvider, type OpenReportStart } from "simetra/ui"
 import { ok, SUBJECT } from "../../data/__tests__/support"
 import { S, key, settle } from "../../data/store/__tests__/core-support"
+import { createTestRuntime } from "../../data/store/testing/test-runtime"
 import { en } from "../../ui/model/messages"
 import { AppFrame } from "../frame/app-frame"
 import { HOURS, REPORT, framed, withUse } from "./frame.support"
@@ -337,6 +338,23 @@ describe("a report opened from a cell", () => {
     expect(status(o)).toBe("idle")
     expect(stateOf(o)).not.toContain(key(1))
     expect(chosen()).not.toContain(key(1))
+  })
+
+  it("another person under the open page gets neither the settings nor a trace of them", async () => {
+    const o = await start("/hours")
+    await go(o, drilled(1), { form: false })
+    const other = "00000000-0000-4000-8000-0000000000b9"
+    const { runtime } = createTestRuntime({
+      ...{ fake: o.fake, catalog: o.catalog },
+      create: (options) => o.app.createRuntime({ ...options, subject: other }),
+    })
+    await step(() => o.holder.replace(runtime))
+    expect(pressed(o)).toBe("All")
+    const theirs = Object.entries(localStorage).filter(([name]) =>
+      name.includes(other)
+    )
+    expect(theirs).not.toEqual([])
+    expect(JSON.stringify(theirs)).not.toContain(key(1))
   })
 
   it("settings the report has not any more do not form its first variant instead", async () => {
