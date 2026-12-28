@@ -497,31 +497,35 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
             createElement("h2", null, message("report.empty")),
             createElement("p", null, message("report.emptyHint"))
           )
-        : parts.map((part, at) =>
-            createElement(PartTable, {
-              key: part.key,
-              part,
-              label: part.caption ?? props.label,
-              rows: shown[at]!,
-              names: nameColumns(part),
-              area,
-              closed,
-              tabStop:
-                tabStop?.at === at
-                  ? placeKey({
-                      part: part.key,
-                      row: shown[at]![tabStop.index]!.key,
-                      column: tabStop.column,
-                    })
-                  : undefined,
-              onScroller: (scroll) =>
-                void (scroll === undefined
-                  ? scrollers.current.delete(part.key)
-                  : scrollers.current.set(part.key, scroll)),
-              onActive: setActive,
-              onToggle,
-              onLevels: (levels) => openLevels(part, levels),
-            })
+        : createElement(
+            "div",
+            { className: "simetra-sheet__parts" },
+            parts.map((part, at) =>
+              createElement(PartTable, {
+                key: part.key,
+                part,
+                label: part.caption ?? props.label,
+                rows: shown[at]!,
+                names: nameColumns(part),
+                area,
+                closed,
+                tabStop:
+                  tabStop?.at === at
+                    ? placeKey({
+                        part: part.key,
+                        row: shown[at]![tabStop.index]!.key,
+                        column: tabStop.column,
+                      })
+                    : undefined,
+                onScroller: (scroll) =>
+                  void (scroll === undefined
+                    ? scrollers.current.delete(part.key)
+                    : scrollers.current.set(part.key, scroll)),
+                onActive: setActive,
+                onToggle,
+                onLevels: (levels) => openLevels(part, levels),
+              })
+            )
           )
     ),
     createElement(MenuAt<CellMenu>, {
@@ -598,6 +602,7 @@ function PartTable(props: PartTableProps): ReactElement {
       "aria-rowcount": rows.length + measureRows,
       "data-part": part.key,
       "data-table": part.isTable ? "" : undefined,
+      "data-empty": part.isEmpty ? "" : undefined,
       onFocus,
     },
     part.caption === undefined

@@ -257,15 +257,17 @@ export function groupWords(
   }
 }
 
+type Words = Pick<SheetContext, "report" | "title" | "options">
+
 const groupTitles =
-  ({ report, title, options }: SheetContext) =>
+  ({ report, title, options }: Words) =>
   (group: Block["groups"][number]) =>
     fieldTitle(report, group, {
       title,
       message: (key) => resolveText(key, options),
     })
 
-const measureTitles = ({ report, title }: SheetContext) => {
+const measureTitles = ({ report, title }: Words) => {
   const declared = new Map(report.measures.map((one) => [one.id, one]))
   return (id: string) => {
     const found = declared.get(id)
@@ -280,7 +282,7 @@ const measureTitles = ({ report, title }: SheetContext) => {
  */
 export function partNames(
   parts: readonly PartSettings[],
-  context: SheetContext
+  context: Words
 ): (string | undefined)[] {
   const titleOf = groupTitles(context)
   const measureOf = measureTitles(context)

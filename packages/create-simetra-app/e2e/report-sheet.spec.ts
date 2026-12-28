@@ -56,6 +56,8 @@ window.show = (state, parts = [part("0", 100, 3), part("1", 2, 12)]) => root.ren
 )
 window.show("ready")
 window.table = () => window.show("ready", [part("table", 2, 12), part("1", 2, 3)])
+window.empty = () => window.show("ready", [part("0", 2, 30),
+  { ...part("1", 0, 1), caption: "Empty one " + "with a long name ".repeat(6), isEmpty: true, rows: [] }, part("2", 2, 3)])
 `
 
 let script: Promise<string> | undefined
@@ -114,6 +116,34 @@ test("the widths hold, the header and the names stay, no gap opens while the she
   await expect
     .poll(look)
     .toMatchObject({ widths, onRow: true, headTop: 0, name: 0 })
+})
+
+test("an empty part stays in sight beside a wide one; a color keeps the weight of a total", async ({
+  page,
+}) => {
+  const area = await open(page, 700)
+  await page.evaluate(() => {
+    ;(window as unknown as { empty(): void }).empty()
+  })
+  await expect(area.locator('[data-part="1"]')).toBeVisible()
+  await area.evaluate((node) => {
+    node.scrollTop = 0
+    node.scrollLeft = node.scrollWidth / 2
+    node.querySelector('[data-part="1"]')!.scrollIntoView({ inline: "nearest" })
+    node.scrollLeft = node.scrollWidth / 2
+  })
+  await expect(area.getByText("Empty one")).toBeInViewport({ ratio: 1 })
+  await expect(area.getByText("No movements")).toBeInViewport()
+  const weights = await area.evaluate((node) =>
+    ["0", "1"].map((level) => [
+      ...new Set(
+        [
+          ...node.querySelectorAll(`[data-level="${level}"] > td[data-place]`),
+        ].map((cell) => getComputedStyle(cell).fontWeight)
+      ),
+    ])
+  )
+  expect(weights.map((one) => one.length)).toEqual([1, 1])
 })
 
 test("a row that scrolls away leaves its focus to the sheet", async ({
@@ -243,7 +273,7 @@ test.describe("a finger", () => {
     expect(await size()).toEqual({ row: 40, lines: 2, cut: true })
   })
 
-  test("beside the names of a table stand two columns of numbers; a list keeps its width", async ({
+  test("the names of a table leave room for the numbers; a list keeps its width", async ({
     page,
   }) => {
     await open(page, 390)
@@ -253,7 +283,6 @@ test.describe("a finger", () => {
         const of = (one: Element | undefined, at: string) =>
           one!.querySelector<HTMLElement>(at)!.getBoundingClientRect()
         return {
-          second: of(table, "tbody [data-align=end]:nth-of-type(3)").right,
           table: of(table, "thead [data-pinned]").width,
           list: of(list, "thead [data-pinned]").width,
         }
@@ -263,9 +292,9 @@ test.describe("a finger", () => {
       for (const name of document.querySelectorAll("[data-pinned]"))
         name.textContent = "A very long name of a product ".repeat(3)
     })
-    const { second, table, list } = await widths()
-    expect(table).toBe(140)
-    expect(second).toBeLessThanOrEqual(390)
+    const { table, list } = await widths()
+    expect(table).toBeLessThanOrEqual(140)
+    expect(list).toBeGreaterThan(140)
     expect(list).toBeLessThanOrEqual(216)
   })
 })

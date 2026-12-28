@@ -99,10 +99,7 @@ function Refusal(props: {
   const part =
     big === undefined || parts.length < 2
       ? undefined
-      : partNames(partsOf(report.settings), {
-          ...props.context,
-          ...{ format: [], view: { layout: "steps", total: "bottom" } },
-        })[big.part]
+      : partNames(partsOf(report.settings), props.context)[big.part]
   return createElement(
     "div",
     { className: "simetra-report__refusal", role: "alert" },

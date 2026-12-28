@@ -155,7 +155,7 @@ describe("the place", () => {
       const place = { closed: new Set<string>(), top: 1454, left: 0 }
       const grow = (o: ReturnType<typeof mount>) => {
         most = 1500
-        act(() => observed.get(o.table("0"))?.())
+        act(() => observed.get(o.table("0").parentElement!)?.())
       }
       const o = mount({ place })
       const area = o.c.querySelector<HTMLElement>("[data-scroll=sheet]")!
