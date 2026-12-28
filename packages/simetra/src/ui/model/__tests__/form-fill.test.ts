@@ -672,6 +672,64 @@ describe("введене пізніше за причину лишається �
       expect(o.writer.attempts).toHaveLength(1)
     })
 
+    // Кожна відповідь закриває свої причини, тож запитів скінченно
+    it("хук щоразу вертає інше, а людина змінила шапку й три рядки: три запити, і «Зберегти» відходить", async () => {
+      const o = opened({
+        entry: entryOf({
+          filling: {
+            whenChanged: [
+              { attribute: "client" },
+              { section: "lines", attribute: "qty" },
+            ],
+          },
+        }),
+        first: card(1, { lines: [line(A, 1), line(B, 2), line(C, 3)] }),
+      })
+      o.enter(field("client", "c2"), true)
+      for (const [i, row] of [A, B, C].entries())
+        o.enter(cell("qty", i + 5, row), true)
+      o.form.save()
+      for (let of = 0; of < o.asks.length && of < 9; of++)
+        await o.answer(
+          {
+            status: "filled",
+            values: { client: `hook ${of}` },
+            tabularSections: {
+              lines: [A, B, C].map((ref) => ({ ref, qty: 100 + of })),
+            },
+          },
+          of
+        )
+      expect(o.asks).toHaveLength(3)
+      expect(o.changed()).toEqual([A, B, C].map((row) => inLine("qty", row)))
+      expect(o.column("qty")).toEqual([5, 6, 7])
+      expect(o.writer.attempts).toHaveLength(1)
+    })
+
+    it("код форми й хук сперечаються за поле з `whenChanged`: запитів скінченно", async () => {
+      const o = opened({
+        entry: both,
+        body: ({ change, draft }) => {
+          if (change.type === "field" && change.field === "title")
+            draft.set("client", "code")
+        },
+      })
+      o.enter(field("client", "c2"), true)
+      o.enter(field("title", "mine"), true)
+      o.form.save()
+      for (let of = 0; of < o.asks.length && of < 9; of++)
+        await o.answer(
+          {
+            status: "filled",
+            values: { client: `hook ${of}`, title: `hook ${of}` },
+          },
+          of
+        )
+      expect(o.asks).toHaveLength(3)
+      expect(o.state().values.title).toBe("mine")
+      expect(o.writer.attempts).toHaveLength(1)
+    })
+
     it.each([
       ["із кодом форми", () => undefined],
       ["без коду форми", undefined],

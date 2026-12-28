@@ -199,7 +199,8 @@ export function handlerRunner(
   const open = new Map<string, OpenEdit>()
   let queue: readonly Waiting[] = []
   // Записи обробника після «Перенести мої зміни» чи збереження: людина їх уже
-  // погодила або записала, і питати про них сервер не просила.
+  // погодила або записала, і питати про них сервер не просила. За лишеним
+  // після відповіді `fill` теж не питають: код і хук сперечалися б без кінця.
   let silent = false
   let failed = false
   let running = false
@@ -523,16 +524,11 @@ export function handlerRunner(
     for (let next = queue[0]; next !== undefined; next = queue[0]) {
       queue = queue.slice(1)
       const { edit, saved, kept } = next
-      silent = saved || edit.type === "rebase"
+      silent = saved || kept || edit.type === "rebase"
       try {
         // Код міг спізнитись, а відповідь сервера — вже лягти: те, що він
         // запише поверх неї, сервер мусить побачити.
-        if (
-          !silent &&
-          !kept &&
-          edit.type !== "remove" &&
-          edit.type !== "order"
-        ) {
+        if (!silent && edit.type !== "remove" && edit.type !== "order") {
           if (edit.type === "add") markLine(host, edit.section, edit.rowId)
           else if (edit.type === "field" || edit.type === "cell")
             mark(host, edit, valueAt(host, edit), true)

@@ -523,20 +523,26 @@ export function fillRunner(
       change.section === undefined ||
       change.rowId === place.rowId)
 
-  /** Людина ввела це пізніше за причину відповіді. */
+  /**
+   * Людина ввела це пізніше, ніж сама змінила причину. Причина, яку записав код
+   * форми, введеного не скасовує: вона буває наслідком саме цієї правки.
+   */
   function isLater(place: FillChange): boolean {
     const order = [...changed.values()]
     const at = order.findIndex(({ change }) => idOf(change) === idOf(place))
     return (
       order[at]?.typed === true &&
-      !order.slice(at + 1).some(({ change }) => isCause(change, place))
+      !order
+        .slice(at + 1)
+        .some(({ change, typed }) => typed && isCause(change, place))
     )
   }
 
   /**
    * Залишене людині — завершена правка: залежні від неї значення у відповіді
    * пораховано за іншим. Сервер питаємо про неї ще раз, лише коли відповідь
-   * мала іншу причину: хук, що вертає своє завжди, питав би без кінця.
+   * мала іншу причину. Зупинка: така причина давніша за лишене, тож сама лишеною
+   * не буває, і кожен повторний запит менший за попередній.
    */
   function keepLater(
     host: FormHost,
@@ -556,10 +562,9 @@ export function fillRunner(
         change: { ...change, previous },
         answered: false,
       })
+      wanted = true
     }
     host.filled(places.map(([, { change }]) => change))
-    // Просить і те, що записав обробник; чи є про що, судить перелік.
-    if (places.length > 0) wanted = true
   }
 
   function settled(
