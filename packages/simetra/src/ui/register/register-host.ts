@@ -6,6 +6,7 @@ import {
   useState,
   type FocusEvent,
   type ReactElement,
+  type RefObject,
 } from "react"
 import { useResult, type UseResultInput } from "simetra/data/react"
 import type { DataRuntime } from "simetra/data"
@@ -13,7 +14,6 @@ import {
   dayInZone,
   type CatalogEntryRegister,
   type CatalogIndex,
-  type Filter,
 } from "simetra/model"
 import { PageTitle, useCatalogIndex, useTimeZone } from "../catalog"
 import type { FieldColumn } from "../fields"
@@ -37,8 +37,12 @@ import {
   type RegisterSearch,
 } from "./register-address"
 import { useInForce } from "./in-force"
-import { useOpenRecord, type RegisterRecordPlace } from "./open-record"
-import { useRegisterRecords } from "./records"
+import {
+  useOpenRecord,
+  type RegisterKeyValue,
+  type RegisterRecordPlace,
+} from "./open-record"
+import { useRegisterRecords, type RecordRows } from "./records"
 import { registerColumns } from "./register-columns"
 import {
   RegisterStatus,
@@ -101,10 +105,16 @@ export const preloadRegisterColumns = (
 
 /** The register stands inside a card, not on a page of its own; internal. */
 export interface RegisterPart {
-  /** The dimension that names the record of the card, and the condition on it. */
-  pinned: { readonly column: string; readonly condition: Filter }
+  /** The dimension that names the record of the card, and its value. */
+  pinned: {
+    readonly attribute: string
+    readonly op: "eq"
+    readonly value: RegisterKeyValue
+  }
   /** The title is on the screen; a tab with nothing else says it already. */
   titled: boolean
+  /** The window of a record, which the card draws over itself. */
+  window: RefObject<RecordRows | null>
 }
 
 /**
@@ -142,6 +152,7 @@ function ChosenRegister({
   choice,
   ...props
 }: RegisterHostProps & {
+  record: RegisterRecordPlace
   entry: CatalogEntryRegister
   choice: ChosenDocumentChoice<"listVariant">
 }): ReactElement {
@@ -165,7 +176,7 @@ function ChosenRegister({
  * that dimension off the page of the register.
  */
 export function PartRegister(
-  props: Required<Pick<RegisterHostProps, "register" | "search">> & {
+  props: Required<Pick<RegisterHostProps, "register" | "search" | "record">> & {
     onSearch(change: (latest: RegisterSearch) => RegisterSearch): void
     part: RegisterPart
   }
@@ -173,7 +184,7 @@ export function PartRegister(
   const { register, part } = props
   const entry = registerOf(useCatalogIndex(), register)
   const all = useRegisterColumns(entry)
-  const { column } = part.pinned
+  const { attribute: column } = part.pinned
   // Вимір у кожному рядку той самий.
   const known = useMemo(
     () => all.filter(({ name }) => name !== column),
@@ -198,8 +209,7 @@ function useRegisterColumns(
 
 function RegisterScreen(
   props: RegisterHostProps & {
-    /** Without it a record is not opened here: a part of a card (#1680). */
-    record?: RegisterRecordPlace
+    record: RegisterRecordPlace
     entry: CatalogEntryRegister
     /** Every column a person may see and filter by here. */
     known: readonly FieldColumn[]
@@ -223,7 +233,7 @@ function RegisterScreen(
   const titleOf = ({ name, attribute }: FieldColumn) =>
     title(`catalog.${object}.${name}`, attribute.title, name)
 
-  const pinned = part?.pinned.condition
+  const pinned = part?.pinned
   const read = (search: RegisterSearch) =>
     resolveRegister(entry, catalog, known, {
       ...{ search, timezone, today, selectedScope, pinned },
@@ -282,6 +292,7 @@ function RegisterScreen(
   const records = useRegisterRecords({
     ...{ name: object, register: entry, place: props.record },
     ...{ view, address, date, today, root },
+    apart: part?.window,
   })
   const onFocus = (event: FocusEvent) => {
     onTableFocus(event)
