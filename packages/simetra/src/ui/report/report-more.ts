@@ -7,8 +7,8 @@ import { MenuButton, MenuList, useMenuHandle } from "../primitives/menu"
 import type { ReportScreen } from "./use-report-screen"
 
 /**
- * «…» of a report: its settings, the saved variants of the person, and one more
- * page of it where there are pages.
+ * «…» of a report: the saved variants of the person, and one more page of it
+ * where there are pages. Nothing to offer — no button.
  */
 export function ReportMore(props: {
   screen: ReportScreen
@@ -19,9 +19,9 @@ export function ReportMore(props: {
   const { message } = useTexts()
   const handle = useMenuHandle()
   const { own } = screen
-  // Формувати не можна — то й налаштовувати нічого.
   const right = useCan("use", reportName(screen.entry))
   if (right === "denied" || right === "awaiting-snapshot") return null
+  if (!own.canCreate && onOpenAgain === undefined) return null
   const act = (
     id: string,
     words: MessageKey,
@@ -32,11 +32,6 @@ export function ReportMore(props: {
   return createElement(MenuList, {
     handle,
     itemsOf: () => [
-      {
-        id: "settings",
-        label: message("report.settings"),
-        onSelect: () => screen.settings.open(),
-      },
       ...(own.canCreate
         ? [act("saveAs", "report.saveAsMore", () => own.ask("create"))]
         : []),

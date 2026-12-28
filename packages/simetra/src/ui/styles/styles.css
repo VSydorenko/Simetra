@@ -2017,14 +2017,24 @@
       padding-top: calc(var(--spacing) * 4);
     }
 
-    .simetra-report__title {
-      flex-basis: 100%;
-    }
-
     .simetra-report__variant {
-      flex: 1;
+      flex: 1 0 100%;
       max-width: none;
       min-width: 0;
+    }
+
+    .simetra-report__top > :is([data-action="form"], [data-action="settings"]) {
+      flex: 1;
+    }
+
+    /* «…» стає поруч із назвою, решта — рядками під нею */
+    .simetra-report__top:has(> .simetra-report__title)
+      > :is(
+        .simetra-report__variant,
+        [data-action="form"],
+        [data-action="settings"]
+      ) {
+      order: 1;
     }
   }
 
@@ -2217,12 +2227,6 @@
     text-align: center;
   }
 
-  .simetra-sheet__part thead {
-    position: sticky;
-    z-index: 3;
-    top: calc(var(--spacing) * -3.5);
-  }
-
   .simetra-sheet__part thead th {
     padding-block: calc(var(--spacing) * 1);
     border-color: var(--color-sheet-head-line);
@@ -2319,7 +2323,7 @@
   }
 
   .simetra-sheet__part [data-place] {
-    scroll-margin-top: var(--sheet-head);
+    scroll-margin-top: var(--sheet-cover);
     scroll-margin-inline-start: var(--sheet-pinned);
   }
 

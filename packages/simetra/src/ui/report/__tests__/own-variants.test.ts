@@ -260,6 +260,10 @@ async function mount(
         name,
         region().querySelector<HTMLElement>(".simetra-report__variants")!
       ),
+    settle: async () => {
+      fireEvent.click(region().querySelector('[data-action="settings"]')!)
+      await flush()
+    },
     /** Пункт «…». */
     act: async (item: string) => {
       fireEvent.click(
@@ -488,7 +492,7 @@ describe("saving", () => {
   it("the window applies its copy first, then saves what it applied", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
-    await o.act("settings")
+    await o.settle()
     const inWindow = document.querySelector<HTMLElement>(
       '[data-region="report-settings"]'
     )!
@@ -539,7 +543,7 @@ describe("an opened variant", () => {
     expect(o.variants()[0]).toBe("Changed*")
     await changePeriod(o)
     expect(own()).toBe(key(1))
-    await o.act("settings")
+    await o.settle()
     await o.press(
       "Form",
       document.querySelector<HTMLElement>('[data-region="report-settings"]')!
@@ -681,7 +685,7 @@ describe("one thing after another", () => {
   it("the variant opened again during its own save is read after it", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
-    await o.act("settings")
+    await o.settle()
     await o.tick("Look", /^Green/)
     await o.press("Form", o.window())
     const go = o.slow()
@@ -763,7 +767,7 @@ describe("another person in the same tab", () => {
   it("gets no copy of the settings left open in the window", async () => {
     const o = await mount([[1, "Secret", bodyOf({ filters: [FILTER(STORE)] })]])
     await o.choose("Secret")
-    await o.act("settings")
+    await o.settle()
     o.choices.length = 0
     await o.swap(true)
     await o.press("Form", o.window())
@@ -875,7 +879,7 @@ describe("the variant the report stands on", () => {
     await o.choose("Mine")
     await changePeriod(o)
     const { period } = o.choice().settings
-    await o.act("settings")
+    await o.settle()
     await o.tick("Measures", /sum/i)
     await o.press("Form", o.window())
     expect(o.variants()[0]).toBe("Changed*")

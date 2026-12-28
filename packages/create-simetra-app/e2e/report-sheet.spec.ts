@@ -1,6 +1,6 @@
 // Аркуш звіту (`docs/architecture/page-hosts.md` «Аркуш звіту»): те, чого без
-// справжньої розкладки не видно, — ширина колонок під час гортання, липкі шапка
-// й назва, контраст палітр.
+// справжньої розкладки не видно, — ширина колонок під час гортання, липка
+// назва, контраст палітр.
 import type { Page } from "@playwright/test"
 import { test, expect } from "./fixtures"
 import { pageScript } from "./page-script"
@@ -74,7 +74,7 @@ async function open(page: Page, width: number) {
   return area
 }
 
-test("the widths hold, the header and the names stay, no gap opens while the sheet scrolls", async ({
+test("the widths hold, the header goes with the rows, the names stay, no gap opens while the sheet scrolls", async ({
   page,
 }) => {
   const area = await open(page, 700)
@@ -93,7 +93,7 @@ test("the widths hold, the header and the names stay, no gap opens while the she
       return {
         widths: tables.map((table) => table.offsetWidth),
         onRow: under?.closest("[data-row-key]") != null,
-        headTop: head && Math.round(head.top - box.top),
+        isHeadGone: head && head.bottom <= box.top,
         name: name && Math.round(name.left - box.left),
       }
     })
@@ -105,9 +105,9 @@ test("the widths hold, the header and the names stay, no gap opens while the she
     // Подія прокрутки приходить наступним кадром.
     await expect
       .poll(look, { message: `at ${part}` })
-      .toMatchObject({ widths, onRow: true, headTop: 0 })
+      .toMatchObject({ widths, onRow: true, isHeadGone: true })
   }
-  // Друга частина: власна шапка, а назва стоїть, коли числа їдуть убік.
+  // Друга частина: назва стоїть, коли числа їдуть убік.
   await area.evaluate((node) => {
     node.scrollTop = node.scrollHeight
     node.scrollLeft = node.scrollWidth
@@ -115,7 +115,7 @@ test("the widths hold, the header and the names stay, no gap opens while the she
   expect(await area.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0)
   await expect
     .poll(look)
-    .toMatchObject({ widths, onRow: true, headTop: 0, name: 0 })
+    .toMatchObject({ widths, onRow: true, isHeadGone: true, name: 0 })
 })
 
 test("an empty part stays in sight beside a wide one; a color keeps the weight of a total", async ({
