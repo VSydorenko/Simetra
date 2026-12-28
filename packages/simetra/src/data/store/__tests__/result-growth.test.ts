@@ -139,6 +139,17 @@ describe("a result grows", () => {
     }
   )
 
+  it("a larger read of the user leaves the rows confirmed", async () => {
+    const h = await opened({}, 300)
+    h.seen.length = 0
+    await act(() => h.handle.grow())
+    expect(h.seen.map((x) => [x.status, x.isUnconfirmed])).toEqual([
+      ["refreshing", false],
+      ["ready", false],
+    ])
+    expect(h.handle.getSnapshot().rows).toHaveLength(300)
+  })
+
   it("an answer the budget did not cut the next time lifts the limit", async () => {
     const h = await opened({}, 1_000)
     h.fake.responseRows = 150

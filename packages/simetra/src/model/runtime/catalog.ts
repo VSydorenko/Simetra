@@ -453,7 +453,8 @@ const registerTableSchema = z.strictObject({
  * `fields` — реквізити регістра за роллю. Основну таблицю несе рівно одне з
  * полів: `records` — записи незалежного регістра відомостей з ключем запису
  * (носій скоупу, виміри, період; в одинака без скоупу порожній), `movements` —
- * рухи регістра накопичення з ключем рядка (реєстратор, номер рядка).
+ * рухи регістра накопичення чи підлеглого регістра відомостей з ключем рядка
+ * (реєстратор, номер рядка).
  * Віртуальна таблиця несе власні колонки результату й ключ групування.
  * `readHash` — хеш форми читання, за яким клієнт звіряє сумісність
  * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»);
@@ -489,6 +490,11 @@ export const catalogEntryRegisterSchema = z.strictObject({
   ),
   readHash: kernelHashSchema,
   signal: z.boolean(),
+  /**
+   * The role every row is open to for reading, as `publicRead` of an object;
+   * absent when the register does not declare it.
+   */
+  publicRead: z.enum(["anon", "authenticated"]).optional(),
   /**
    * Контракт прав, як в об'єкта, — лише в незалежного регістра відомостей:
    * решту регістрів пише проведення.
@@ -550,9 +556,12 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
       key: z.array(z.string()),
     })
   ),
-  /** Лише в регістра з ядром запису: разом із `kernelHash` і `constraints`. */
+  /** Лише в регістра з ядром запису: разом із `kernelHash`. */
   operations: runtimeRegisterOperationsSchema.optional(),
-  /** Обмеження таблиці записів: за ними T3 називає реквізит відмови бази. */
+  /**
+   * Обмеження таблиці регістра відомостей: за ними T3 називає реквізит відмови
+   * бази, а в підлеглого — зайнятий ключ запису.
+   */
   constraints: z.array(runtimeConstraintSchema).optional(),
 })
 
@@ -587,6 +596,57 @@ export function keyColumnAttribute<
   return columns.find(
     (c) => c.column === column || c.pair?.typeColumn === column
   )
+}
+
+/** A register that has the operation `write`. */
+export type WritableRegister = RuntimeRegister &
+  Required<Pick<RuntimeRegister, "operations" | "records">>
+
+/** Whether the operation `write` runs over the register. */
+export const isWritableRegister = (r: RuntimeRegister): r is WritableRegister =>
+  r.operations !== undefined && r.records !== undefined
+
+/** The attributes of a record key: what names one record of a register. */
+export interface RecordKey {
+  /** The whole key, in the order of the record. */
+  attributes: readonly RuntimeAttribute[]
+  /** The scope attribute; none in a register without a scope. */
+  carrier: RuntimeAttribute | undefined
+  /** None in a register that is not periodic. */
+  period: RuntimeAttribute | undefined
+  /** The attributes of the key whose empty value a `write` refuses. */
+  required: readonly RuntimeAttribute[]
+}
+
+/**
+ * The record key of a writable register. The input check of `write` and the
+ * description for an agent both take it from here.
+ */
+// У T0, а не поруч із перевіркою входу: тека агента з T3 вище себе не
+// імпортує, а друге правило в описі розійшлося б з відмовою.
+export function recordKeyOf(register: WritableRegister): RecordKey {
+  const physical = new Set(register.operations.write.key)
+  const attributes = register.records.columns.filter((a) =>
+    columnsOf(a).some((c) => physical.has(c))
+  )
+  const dimensions = new Set(
+    register.fields.flatMap((f) => (f.role === "dimension" ? [f.name] : []))
+  )
+  // Поза вимірами ключ має лише стандартні реквізити: носія скоупу (UUID) і
+  // період (момент).
+  const standard = attributes.filter((a) => !dimensions.has(a.name))
+  const carrier = standard.find((a) => a.type !== "DateTime")
+  const period = standard.find((a) => a.type === "DateTime")
+  return {
+    attributes,
+    carrier,
+    period,
+    // Порожнє значення такої колонки ядро або не знайшло б мовчки, або база
+    // відмовила б без номера запису.
+    required: attributes.filter(
+      (a) => a === carrier || a === period || a.notNull === true
+    ),
+  }
 }
 
 /**
@@ -636,7 +696,7 @@ export function registerIssues(
         code: "custom",
         path: at(),
         message:
-          "catalog.register-source: the register has both records and movements, or neither. An entry carries exactly one of them: records for an independent information register, movements for an accumulation register. Rebuild both catalogs with `simetra compile --out <dir>`.",
+          "catalog.register-source: the register has both records and movements, or neither. An entry carries exactly one of them: records for an independent information register, movements for a register that documents write. Rebuild both catalogs with `simetra compile --out <dir>`.",
       })
     for (const source of ["records", "movements"] as const) {
       const table = register[source]
@@ -773,28 +833,6 @@ export function operationFactsOf(
   return facts
 }
 
-/**
- * The record key of a register the document writes by posting, when the
- * register has no entry in `registers`: it names the register and the fields of
- * the key in the refusal `register.record-key-taken`. Not a source to read.
- */
-export const catalogRecordKeySchema = z.strictObject({
-  register: z.strictObject({
-    id: z.guid(),
-    ...metadataRefSchema.shape,
-    title: localizedStringSchema.optional(),
-  }),
-  fields: z
-    .array(
-      z.strictObject({
-        name: z.string(),
-        title: localizedStringSchema.optional(),
-      })
-    )
-    .min(1),
-})
-export type CatalogRecordKey = z.infer<typeof catalogRecordKeySchema>
-
 /** A catalog object of the shared catalog part. */
 export const catalogEntrySchema = z.strictObject({
   id: z.guid(),
@@ -915,7 +953,6 @@ export const catalogEntrySchema = z.strictObject({
    * client catalog: the server judges by `basedOn` of the target.
    */
   basisOf: z.array(z.guid()).min(1).optional(),
-  recordKeys: z.array(catalogRecordKeySchema).optional(),
   attributes: z.array(catalogEntryAttributeSchema),
   tabularSections: z.array(catalogEntrySectionSchema),
 })
@@ -959,15 +996,6 @@ export const runtimeObjectSchema = catalogEntrySchema
      */
     documentBody: z.strictObject({ attribute: z.string() }).optional(),
     description: localizedStringSchema.optional(),
-    /** Таблиця й `UNIQUE` ключа — лише серверу: за ними T3 упізнає `23505`. */
-    recordKeys: z
-      .array(
-        catalogRecordKeySchema.extend({
-          table: qualifiedNameSchema,
-          constraint: z.string(),
-        })
-      )
-      .optional(),
     attributes: z.array(runtimeAttributeSchema),
     tabularSections: z.array(runtimeSectionSchema),
     operations: runtimeOperationsSchema.optional(),
@@ -1143,9 +1171,13 @@ export const runtimeCatalogSchema = z
           message,
         })
       const { operations } = register
-      for (const field of ["kernelHash", "constraints"] as const)
-        if ((register[field] === undefined) !== (operations === undefined))
-          at(field, `${field} comes with operations.write and only with it`)
+      if ((register.kernelHash === undefined) !== (operations === undefined))
+        at(
+          "kernelHash",
+          "kernelHash comes with operations.write and only with it"
+        )
+      if (operations !== undefined && register.constraints === undefined)
+        at("constraints", "operations.write needs constraints")
       if (
         operations !== undefined &&
         !sameValue(operations.write.key, register.records?.key)

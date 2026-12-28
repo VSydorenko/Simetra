@@ -423,7 +423,7 @@ export interface CoreSource {
   ): Promise<CoreReadResult>
   /**
    * Runs a package through the server port in one request with the kernel hash
-   * of its object and the version epoch of its `expectedVersion`, outside the
+   * of its object, or of its register for `write`, and the version epoch of its `expectedVersion`, outside the
    * read limiter. A package longer than `BATCH_MAX` is `command.invalid`
    * `batch-too-large` and never reaches the port: it is not split. A value the mapping cannot encode is
    * `command.invalid` with its logical `path` and never reaches the port; a
@@ -832,7 +832,8 @@ export function createCoreSource(
    * `null` не на позиції операції без рядка — дефект сервера, а не вводу ядра.
    */
   const decodeRun = (
-    entry: CatalogEntry,
+    // `undefined` — пакет регістра: рядка його відповідь не має.
+    entry: CatalogEntry | undefined,
     operations: CommandPackage,
     value: unknown
   ): CoreRunResult => {
@@ -854,7 +855,8 @@ export function createCoreSource(
         const row =
           wire === undefined || wire === null
             ? wire
-            : serverRow(entry, decodeRow(entry, wire), epoch)
+            : // Рядок `write` — лише `null`: це звірив `wireRunResultFor`.
+              serverRow(entry!, decodeRow(entry!, wire), epoch)
         const operation = operations[at]!
         const id = "id" in operation ? operation.id : undefined
         // Рядок чужого ключа write-back записав би не туди: це дефект сервера
@@ -882,9 +884,12 @@ export function createCoreSource(
     },
     async run(part, options) {
       const operations = part.package
-      const { object } = operations[0]!
-      const entry = index.byRef.get(`${object.kind}.${object.name}`)
-      if (entry === undefined) {
+      const { action, object } = operations[0]!
+      const name = `${object.kind}.${object.name}`
+      // Ціль обирає дія, як у мапінгу: `write` — лише регістр, решта — об'єкт.
+      const entry = action === "write" ? undefined : index.byRef.get(name)
+      const target = action === "write" ? index.registerByRef.get(name) : entry
+      if (target?.kernelHash === undefined) {
         throw new Error("unreachable: run: object outside the catalog")
       }
       if (operations.length > BATCH_MAX)
@@ -911,7 +916,8 @@ export function createCoreSource(
           "expectedVersion" in operation &&
           operation.expectedVersion !== undefined
       )
-      // Хеш ядра лише об'єкта пакета: за ним сервер звіряє контракт, з
+      const { id, kernelHash } = target
+      // Хеш ядра лише об'єкта чи регістра пакета: за ним сервер звіряє контракт, з
       // яким клієнт зібрав команду (`client-data.md` «Звірка сумісності й контракт сесії»). Запис не займає слота читання.
       const request = (requestOptions?: RequestOptions) =>
         server.run(
@@ -919,7 +925,7 @@ export function createCoreSource(
             ...(wires.length === 1
               ? { operation: wires[0]! }
               : { batch: wires }),
-            kernels: { [entry.id]: entry.kernelHash },
+            kernels: { [id]: kernelHash },
             ...(versioned && part.epoch !== null
               ? { versionEpoch: part.epoch }
               : {}),

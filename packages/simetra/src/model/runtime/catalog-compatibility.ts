@@ -233,8 +233,6 @@ export const OBJECT_COMPATIBILITY_RULES = {
   filling: "notJudged",
   // Старий хост відмовить новому джерелу, а в SQL оголошення не йде.
   basedOn: "notJudged",
-  // Лише назва регістра у відмові: старий хост дасть `command.internal`.
-  recordKeys: "notJudged",
   membership: "equal",
   numbering: "equal",
   documentBody: "equal",
@@ -364,6 +362,7 @@ export const REGISTER_COMPATIBILITY_RULES = {
   virtualTables: "virtualTables",
   readHash: "equal",
   signal: "equal",
+  publicRead: "equal",
   rights: "equal",
   operations: "equal",
   // Не `contract`: переліків колонок об'єкта регістр не має, а нову колонку

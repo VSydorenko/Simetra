@@ -29,12 +29,12 @@ describe("resolveText", () => {
   it.each([
     [
       "en",
-      "2,000 records are shown, which is the limit. Narrow the filter.",
+      "Records shown: 2,000. This is the limit, narrow the filter.",
       "2,000",
     ],
     [
       "uk",
-      "Показано 2\u00a0000 записів — це межа, звузьте відбір",
+      "Показано записів: 2\u00a0000 — це межа, звузьте відбір",
       "2\u00a0000",
     ],
   ])(

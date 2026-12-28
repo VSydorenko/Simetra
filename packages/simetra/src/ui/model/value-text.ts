@@ -21,6 +21,10 @@ interface Format {
   readonly decimal: string
   /** A date is `25.12.2026`; without it — `2026-12-25`. */
   readonly isDayFirst: boolean
+  /** The months as they stand by a year: «грудень 2026». */
+  readonly months: readonly string[]
+  /** A quarter by its number, 1–4. */
+  readonly quarter: (number: number, year: string) => string
 }
 
 // Англійська дата — ISO: `12/25` і `25/12` читають по-різному.
@@ -29,6 +33,11 @@ const en: Format = {
   groupInput: ",",
   decimal: ".",
   isDayFirst: false,
+  months: [
+    ...["January", "February", "March", "April", "May", "June", "July"],
+    ...["August", "September", "October", "November", "December"],
+  ],
+  quarter: (number, year) => `Q${number} ${year}`,
 }
 
 // Нерозривний пробіл: число не ділиться між рядками тексту.
@@ -37,6 +46,12 @@ const uk: Format = {
   groupInput: "\\s",
   decimal: ",",
   isDayFirst: true,
+  months: [
+    ...["січень", "лютий", "березень", "квітень", "травень", "червень"],
+    ...["липень", "серпень", "вересень", "жовтень", "листопад", "грудень"],
+  ],
+  quarter: (number, year) =>
+    `${["I", "II", "III", "IV"][number - 1]} квартал ${year}`,
 }
 
 /** Мова без власного формату читає `en`, як і тексти платформи. */
@@ -136,6 +151,48 @@ export const dayText = (
   date: string,
   { locale }: Pick<TextOptions, "locale">
 ): string => dateText(date, formatOf(locale))
+
+/** What one value of a period covers. */
+export type PeriodStep = "day" | "month" | "quarter" | "year"
+
+/**
+ * The text of a period by its first day `YYYY-MM-DD`: «27.12.2026», «грудень
+ * 2026», «IV квартал 2026», «2026». One for a register and a report.
+ */
+export function periodText(
+  start: string,
+  step: PeriodStep,
+  { locale }: Pick<TextOptions, "locale">
+): string {
+  const format = formatOf(locale)
+  const [, year, month] = DATE.exec(start) ?? []
+  if (year === undefined || step === "day") return dateText(start, format)
+  if (step === "year") return year
+  const number = Number(month)
+  return step === "month"
+    ? `${format.months[number - 1]} ${year}`
+    : format.quarter(Math.ceil(number / 3), year)
+}
+
+/** What the `period` of an information register is truncated to. */
+export type RegisterStep = PeriodStep | "second"
+
+/**
+ * The text of the `period` of a register record, a moment, by the step it is
+ * written with; a text that is no moment stays as it is.
+ */
+export function momentPeriodText(
+  moment: string,
+  step: RegisterStep,
+  options: Pick<TextOptions, "locale"> & { readonly timezone: string }
+): string {
+  const zoned = zonedTimeOf(moment, options.timezone)
+  if (zoned === undefined) return moment
+  const [date = "", clock = ""] = zoned.local.split("T")
+  return step === "second"
+    ? `${dateText(date, formatOf(options.locale))} ${clock.slice(0, 8)}`
+    : periodText(date, step, options)
+}
 
 function dateText(date: string, format: Format): string {
   const [, year, month, day] = DATE.exec(date) ?? []

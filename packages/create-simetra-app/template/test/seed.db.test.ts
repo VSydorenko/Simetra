@@ -24,6 +24,15 @@ const rows = () =>
     )
   )
 
+const prices = () =>
+  asAdmin(db!.name, async (client) =>
+    (
+      await client.query<{ n: string }>(
+        "SELECT count(*) FILTER (WHERE r.period <= now()) AS n FROM app.product p JOIN app.product_prices r ON r.product_id = p.id GROUP BY p.code ORDER BY p.code"
+      )
+    ).rows.map((row) => Number(row.n))
+  )
+
 async function runSeed(): Promise<{ code: number; stderr: string }> {
   return exec(process.execPath, [SEED, "2"], {
     env: { ...process.env, SIMETRA_OWNER_DATABASE_URL: db!.urls.owner },
@@ -55,5 +64,8 @@ describe("seed", () => {
     expect((await runSeed()).code).toBe(0)
     // 2 країни, 2 клієнти й по два договори на кожного
     expect(await rows()).toBe(8)
+    // Ціни: по дві дати на кожен із п'яти товарів, у двох — третя, жодна не в
+    // майбутньому
+    expect(await prices()).toEqual([3, 3, 2, 2, 2])
   }, 60_000)
 })

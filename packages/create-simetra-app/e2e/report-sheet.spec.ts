@@ -41,7 +41,7 @@ const part = (key, clients, columns) => {
   }
 }
 const adapter = {
-  openCard() {}, list: () => undefined, newCard: () => undefined, useExitGuard() {},
+  openCard() {}, list: () => undefined, newCard: () => undefined, openReport: () => undefined, useExitGuard() {},
   leave: (proceed) => proceed(), useLeaving: () => false,
 }
 const root = createRoot(document.getElementById("sheet"))

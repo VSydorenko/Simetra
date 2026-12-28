@@ -813,7 +813,8 @@ describe("register entries of the catalogs", () => {
 })
 
 // Клієнт судить про запис за `kernelHash`, а сервер — за `operations`: одне без
-// другого дало б форму запису там, де його немає.
+// другого дало б форму запису там, де його немає. Обмеження має й підлеглий
+// регістр: за ними називають зайнятий ключ.
 describe("the write operation of a register entry", () => {
   const { movements, ...rest } = runtimeRegister({ virtualTables: [] })
   const write = {
@@ -841,14 +842,7 @@ describe("the write operation of a register entry", () => {
 
   it.each<[string, object, (string | number)[][]]>([
     ["all three", write, []],
-    [
-      "no operations",
-      without("operations"),
-      [
-        ["registers", 0, "kernelHash"],
-        ["registers", 0, "constraints"],
-      ],
-    ],
+    ["no operations", without("operations"), [["registers", 0, "kernelHash"]]],
     ["no kernelHash", without("kernelHash"), [["registers", 0, "kernelHash"]]],
     [
       "no constraints",

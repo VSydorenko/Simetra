@@ -153,10 +153,40 @@ function objectDiagnostics(
   return found
 }
 
+/**
+ * Пункт-регістр, якого немає в каталозі клієнта. Суддя — готовий каталог, а не
+ * копія умов його побудови: інакше вони розійшлися б, і пункт мовчки зник би.
+ */
+function registerItemDiagnostics(
+  model: CompiledModel,
+  subsystem: SourceObject,
+  object: SourceObject,
+  registers: ReadonlySet<string>,
+  at: string
+): Diagnostic[] {
+  if (
+    registers.has(object.id) ||
+    !model.contracts.registers.some((r) => r.registerId === object.id)
+  )
+    return []
+  return [
+    diagnostic(
+      "interface.subsystem-register-unread",
+      subsystem.file,
+      `${at}/object`,
+      {
+        kind: object.kind,
+        name: object.name,
+      }
+    ),
+  ]
+}
+
 function subsystemDiagnostics(
   model: CompiledModel,
   subsystem: SourceObject,
-  entries: ReadonlyMap<string, CatalogEntry>
+  entries: ReadonlyMap<string, CatalogEntry>,
+  registers: ReadonlySet<string>
 ): Diagnostic[] {
   const { items } = subsystem.data as Subsystem
   return (items ?? []).flatMap((item, index): Diagnostic[] => {
@@ -170,7 +200,7 @@ function subsystemDiagnostics(
         `${at}/page`
       )
     }
-    if (item.type !== "command") return []
+    if (item.type === "subsystem") return []
     const target = objectTarget(
       subsystem,
       `${at}/object`,
@@ -179,6 +209,9 @@ function subsystemDiagnostics(
     )
     const object = model.objects.find((o) => o.id === target)
     if (object === undefined) return []
+    if (item.type === "object") {
+      return registerItemDiagnostics(model, subsystem, object, registers, at)
+    }
     const entry = entries.get(object.id)
     // Без запису каталогу стандартних команд не вивести (як і вище). Звіт
     // запису не має ніколи й команд теж: його пункт судить перелік нижче.
@@ -264,6 +297,7 @@ export function interfaceDiagnostics(
   runtime: RuntimeCatalog
 ): Diagnostic[] {
   const entries = new Map(runtime.objects.map((o) => [o.id, o]))
+  const registers = new Set(runtime.registers?.map((r) => r.id))
   const incoming = incomingReferences(model, runtime.objects)
   const collator = filterCollator(runtime.sortLanguage)
   const subsystems = interfaceDeclarationsOf(model.objects, "subsystem")
@@ -282,7 +316,7 @@ export function interfaceDiagnostics(
       componentDiagnostics(model, object)
     ),
     ...subsystems.flatMap((object) =>
-      subsystemDiagnostics(model, object, entries)
+      subsystemDiagnostics(model, object, entries, registers)
     ),
     ...subsystemCycles(model, subsystems),
   ]

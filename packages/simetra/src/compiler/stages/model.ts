@@ -1074,8 +1074,13 @@ class SnapshotBuilder {
     const carrier = scope?.carrier !== undefined ? [scope.carrier] : []
     const { period, dimensions, recorder, lineNumber } = columns
     // Вироджений ключ уже дав одинак (чи скоуп-колонка замість нього).
-    // Ключ запису — носій, виміри…, period.
-    const recordKey = [...carrier, ...dimensions, ...period]
+    // Ключ запису — носій, виміри…, period і, де вид цього вимагає, реєстратор.
+    const recordKey = [
+      ...carrier,
+      ...dimensions,
+      ...period,
+      ...(keys.recordKeyRecorder === true ? recorder : []),
+    ]
     if (keys.movementsPrimaryKey === "recorder") {
       if (recorder.length > 0) {
         table.primaryKey = { columns: [...recorder, ...lineNumber] }

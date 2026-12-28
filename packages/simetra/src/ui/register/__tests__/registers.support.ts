@@ -75,3 +75,52 @@ export const STOCK = register(410, "Stock", {
   title: { uk: "Залишки товарів", en: "Stock of goods" },
 })
 export const SALES = register(420, "Sales", { registerType: "Turnover" })
+const WRITTEN = register(430, "DocPrices", { registerType: "Turnover" })
+/** Підлеглий регістр відомостей: виду руху немає, зріз несе реєстратора. */
+export const DOC_PRICES: CatalogEntryRegister = {
+  ...WRITTEN,
+  kind: "InformationRegister",
+  registerType: undefined,
+  periodicity: "Recorder",
+  virtualTables: [
+    {
+      kind: "sliceLast",
+      parameters: ["at", "recorder", "inclusive"],
+      columns: WRITTEN.movements!.columns,
+      key: ["org", "goods"],
+    },
+  ],
+}
+
+const PRICES_ID = id(450)
+const PRICE_COLUMNS = [
+  column(standardElementId(PRICES_ID, { logicalName: "period" }), "period", {
+    ...{ type: "DateTime", notNull: true },
+  }),
+  column(id(451), "goods", {
+    type: "Ref",
+    ref: { object: OBJECT_ID, constraint: "prices_goods_fkey" },
+  }),
+  column(id(452), "price", { type: "Numeric", scale: 2 }),
+]
+
+/** Незалежний регістр відомостей: ціни товарів за днем. */
+export const PRICES = catalogEntryRegister({
+  ...{ id: PRICES_ID, kind: "InformationRegister", name: "Prices" },
+  ...{ kindLabel: "prices", registerType: undefined, periodicity: "Day" },
+  title: { uk: "Ціни", en: "Prices" },
+  fields: [
+    { ...PRICE_COLUMNS[1]!, role: "dimension" },
+    { ...PRICE_COLUMNS[2]!, role: "resource" },
+  ],
+  movements: undefined,
+  records: { columns: PRICE_COLUMNS, key: ["goods", "period"] },
+  virtualTables: [
+    {
+      kind: "sliceLast",
+      parameters: ["at"],
+      columns: PRICE_COLUMNS,
+      key: ["goods"],
+    },
+  ],
+})

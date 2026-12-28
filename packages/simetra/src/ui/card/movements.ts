@@ -1,35 +1,26 @@
 import {
   createElement,
   useEffect,
+  useId,
   useMemo,
   useRef,
-  useState,
   type ReactElement,
 } from "react"
-import { useResult } from "simetra/data/react"
+import { useCanEach, useResult } from "simetra/data/react"
 import type { CatalogEntryRegister } from "simetra/model"
-import { numberText, type FormState } from "simetra/ui/model"
-import { useCatalogEntry, useCatalogIndex, useTimeZone } from "../catalog"
-import { RefView, isNumeric } from "../fields"
+import type { FormState } from "simetra/ui/model"
+import { useCatalogEntry, useCatalogIndex } from "../catalog"
+import { RefView, refInclude } from "../fields"
+import type { RowScope } from "../fields/ref-search"
+import { useTableFocus } from "../list/list-table"
+import { useTexts } from "../messages"
+import { EmptyState } from "../primitives/empty-state"
 import {
-  PART_ROWS_EMPTY,
-  PART_ROWS_MAX,
-  ROW_HEIGHT,
-  TABLE_HEAD_HEIGHT,
-} from "../list/geometry"
-import { useTextOptions, useTexts } from "../messages"
-import { Button } from "../primitives/button"
-import {
-  movementColumn,
-  movementRows,
-  narrowRow,
+  registerColumns,
   registersOf,
-  resultState,
-  shownColumns,
-  shownRefs,
-} from "../result/register-rows"
-import { ResultTable } from "../result/result-table"
-import type { ResultColumn } from "../result/types"
+  standardColumn,
+} from "../register/register-columns"
+import { RegisterStatus, RegisterTable } from "../register/register-table"
 import { postingColumns } from "./posting"
 
 /** The movements of one document in one register. */
@@ -41,17 +32,26 @@ function RegisterMovements(props: {
 }): ReactElement {
   const { register, object, id, version } = props
   const catalog = useCatalogIndex()
-  const options = useTextOptions()
-  const timezone = useTimeZone()
   const { message, title } = useTexts()
-  const columns = useMemo(() => shownColumns(register), [register])
-  const include = useMemo(() => shownRefs(columns, catalog), [columns, catalog])
+  const titleId = useId()
+  const grid = useRef<HTMLDivElement | null>(null)
+  const onFocus = useTableFocus(grid)
+  // Документ у кожному рядку той самий.
+  const recorder = standardColumn(register, "recorder")!.name
+  const columns = useMemo(
+    () => registerColumns(register, message).filter((c) => c.name !== recorder),
+    [register, message, recorder]
+  )
+  const include = useMemo(
+    () => refInclude(columns, catalog),
+    [columns, catalog]
+  )
   const view = useResult({
     query: {
       register: { kind: register.kind, name: register.name },
       source: "movements",
       where: {
-        attribute: movementColumn(register, "recorder")!.name,
+        attribute: recorder,
         op: "eq",
         value: { type: object, id },
       },
@@ -76,65 +76,40 @@ function RegisterMovements(props: {
   }, [version])
   const path = `catalog.${register.kind}.${register.name}`
   const name = title(path, register.title, register.name)
-  const state = resultState(view, message)
-  // Вигляд, що втратив право, рядків не показує, хоч що лишилось у знімку.
-  const rows =
-    view.status === "purged" || view.isStale
-      ? []
-      : movementRows(register, columns, view.rows, catalog, {
-          ...options,
-          timezone,
-        })
-  // Менше рядків таблиця займає сама.
-  const lines = rows.length === 0 ? PART_ROWS_EMPTY : PART_ROWS_MAX
-  // Кількість диктор чує лише після натиску: перше читання каже сама таблиця.
-  const [asked, setAsked] = useState(false)
-  const atLimit = view.atLimit && rows.length > 0
-  const counted = atLimit || (asked && view.status === "ready")
-  const count = numberText({ type: "Integer" }, rows.length, options)
   return createElement(
     "div",
-    { "data-movements": `${register.kind}.${register.name}` },
-    createElement("h2", { className: "simetra-card__movements-title" }, name),
-    createElement(ResultTable, {
-      label: name,
-      narrow: narrowRow(register, columns),
-      columns: columns.map((column): ResultColumn => ({
-        id: column.name,
-        title: title(`${path}.${column.name}`, column.title, column.name),
-        align: isNumeric(column) ? "end" : "start",
-      })),
-      rows,
-      state,
-      emptyText: message("movements.empty"),
-      height: TABLE_HEAD_HEIGHT + lines * ROW_HEIGHT,
-    }),
-    // Рядок під таблицею тимчасовий: його прибере #1378, що ставить рухи на
-    // таблицю регістра. Регіон стоїть завжди: диктор каже зміну наявного.
+    {
+      "data-movements": `${register.kind}.${register.name}`,
+      className: "simetra-list simetra-list--part",
+      onFocus,
+    },
     createElement(
       "div",
-      {
-        role: "status",
-        className: atLimit ? "simetra-result__limit" : "simetra-hidden-text",
-      },
-      !counted || rows.length === 0
-        ? null
-        : atLimit
-          ? message("result.atLimit", { count })
-          : `${message("result.shown")}: ${count}`
+      { className: "simetra-list__top" },
+      createElement(
+        "h2",
+        { id: titleId, className: "simetra-list__title" },
+        name
+      ),
+      createElement(
+        "div",
+        { "data-region": "panel", className: "simetra-list__panel" },
+        createElement(RegisterStatus, { view, hasFilter: false })
+      )
     ),
-    !view.hasMore
-      ? null
-      : createElement(
-          Button,
-          {
-            onClick: () => {
-              setAsked(true)
-              view.loadMore()
-            },
-          },
-          message("result.more")
-        )
+    createElement(RegisterTable, {
+      register,
+      view,
+      columns,
+      grid,
+      labelledBy: titleId,
+      titleOf: ({ name, attribute }) =>
+        title(`${path}.${name}`, attribute.title, name),
+      order: [],
+      size: "content",
+      contentKey: `${object}:${id}`,
+      empty: createElement(EmptyState, { title: message("movements.empty") }),
+    })
   )
 }
 
@@ -149,16 +124,28 @@ export function useMovementRegisters(
 /**
  * What a posted document wrote to the registers: read once the tab is open. A
  * document that is not posted has no movements, so nothing is read; the tab
- * says it, and shows the new ones after the next posting.
+ * says it, and shows the new ones after the next posting. A register the user
+ * may not read has no section; when none is left, the tab says that.
  */
 export function Movements(props: {
   registers: readonly CatalogEntryRegister[]
   object: string
   id: string
   draft: FormState
+  /** The scope of the document: its movements are in the same one. */
+  rowScope: RowScope | null | undefined
 }): ReactElement | null {
-  const { registers, object, id, draft } = props
+  const { object, id, draft, rowScope } = props
   const { message } = useTexts()
+  // Питаємо в скоупі документа, а не вибраному: рухи лежать у ньому.
+  const answers = useCanEach(
+    "read",
+    props.registers.map(({ kind, name }) => ({
+      object: `${kind}.${name}`,
+      scope: rowScope?.value,
+    }))
+  )
+  const registers = props.registers.filter((_, n) => answers[n] !== "denied")
   const { at } = postingColumns(useCatalogEntry(object))
   const { shown } = draft
   // Непрочитане чи приховане «не проведено» не кажемо: цього ще ніхто не знає.
@@ -193,6 +180,9 @@ export function Movements(props: {
           !draft.unsent
             ? null
             : note("movements-of-saved", message("movements.ofSaved")),
+          registers.length === 0
+            ? note("movements-denied", message("movements.denied"))
+            : null,
           registers.map((register) =>
             createElement(RegisterMovements, {
               key: register.id,

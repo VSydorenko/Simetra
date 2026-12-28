@@ -162,6 +162,7 @@ function navigation() {
     openCard: vi.fn<NavigationAdapter["openCard"]>(),
     list: vi.fn(),
     newCard: () => undefined,
+    openReport: () => undefined,
     useExitGuard: () => {},
     leave: (proceed: () => void) => proceed(),
     useLeaving: () => false,

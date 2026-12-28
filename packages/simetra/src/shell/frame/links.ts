@@ -5,7 +5,12 @@ import {
   type ComponentProps,
   type ReactElement,
 } from "react"
-import type { Section, SectionObject, SectionReport } from "./hooks"
+import type {
+  Section,
+  SectionObject,
+  SectionRegister,
+  SectionReport,
+} from "./hooks"
 
 /*
  * Посилання роутера, але активність каже рамка: `Link` ставить
@@ -35,7 +40,11 @@ export function FrameLink(
   return createElement(RouterAnchor, props as never)
 }
 
-function SectionItem({ item }: { item: SectionObject | SectionReport }) {
+function SectionItem({
+  item,
+}: {
+  item: SectionObject | SectionRegister | SectionReport
+}) {
   return createElement(
     "li",
     null,

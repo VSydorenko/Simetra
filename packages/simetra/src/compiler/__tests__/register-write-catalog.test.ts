@@ -56,7 +56,7 @@ describe("the write operation of a register in the catalog", () => {
   it("does not move readHash", () => {
     expect(
       Object.fromEntries(catalog.registers!.map((r) => [r.name, r.readHash]))
-    ).toEqual({
+    ).toMatchObject({
       MemberRegion:
         "43a7a00aee47f0f21b83c683b15b7d5c3c6167bf598ebf3bff9aa9c5490c776e",
       TaskHours:

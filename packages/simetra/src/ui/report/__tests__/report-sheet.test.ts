@@ -50,7 +50,12 @@ const TABLE = made("1", part([[CLIENT, PRODUCT]], [[STORE]], [SUM]))
 function mount(over: Partial<ReportSheetProps> = {}) {
   const openCard = vi.fn<NavigationAdapter["openCard"]>()
   const adapter: NavigationAdapter = {
-    ...{ openCard, list: () => undefined, newCard: () => undefined },
+    ...{
+      openCard,
+      list: () => undefined,
+      newCard: () => undefined,
+      openReport: () => undefined,
+    },
     ...{ useExitGuard: () => {}, leave: (proceed) => proceed() },
     useLeaving: () => false,
   }
@@ -111,6 +116,64 @@ describe("the place", () => {
     expect(again.lines()).toHaveLength(fewer)
     expect(again.c.querySelector("[data-scroll=sheet]")!.scrollTop).toBe(30)
   })
+
+  // Рядок для пальця вищий за очікуваний: таблиця росте сама, без рендера аркуша.
+  it("is reached when a table grows after the last render; a person's scroll stays", () => {
+    const observed = new Map<Element, () => void>()
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(readonly told: () => void) {}
+        observe(node: Element) {
+          observed.set(node, this.told)
+        }
+        unobserve(node: Element) {
+          observed.delete(node)
+        }
+        disconnect() {
+          for (const [node, told] of observed)
+            if (told === this.told) observed.delete(node)
+        }
+      }
+    )
+    let most = 1441
+    const tops = new WeakMap<Element, number>()
+    const top = vi
+      .spyOn(Element.prototype, "scrollTop", "get")
+      .mockImplementation(function (this: Element) {
+        return tops.get(this) ?? 0
+      })
+    const setTop = vi
+      .spyOn(Element.prototype, "scrollTop", "set")
+      .mockImplementation(function (this: Element, to: number) {
+        tops.set(this, Math.min(to, most))
+      })
+    try {
+      const place = { closed: new Set<string>(), top: 1454, left: 0 }
+      const grow = (o: ReturnType<typeof mount>) => {
+        most = 1500
+        act(() => observed.get(o.table("0"))?.())
+      }
+      const o = mount({ place })
+      const area = o.c.querySelector<HTMLElement>("[data-scroll=sheet]")!
+      expect(area.scrollTop).toBe(1441)
+      grow(o)
+      expect(area.scrollTop).toBe(1454)
+      cleanup()
+
+      most = 1441
+      const other = mount({ place })
+      const own = other.c.querySelector<HTMLElement>("[data-scroll=sheet]")!
+      act(() => void fireEvent.wheel(own))
+      own.scrollTop = 100
+      grow(other)
+      expect(own.scrollTop).toBe(100)
+    } finally {
+      top.mockRestore()
+      setTop.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe("the numbers", () => {
@@ -141,12 +204,17 @@ describe("the numbers", () => {
       { type: "missing", reason: "notApplicable" },
       { type: "missing", reason: "unavailable" },
     ]
-    const row = { level: 1, isLeaf: true, startsBlock: false, cells }
+    const row = {
+      ...{ level: 1, isLeaf: true, startsBlock: false, cells },
+      ...{ path: [], valueAt: () => undefined },
+    }
     const o = mount({
       parts: [
         {
           ...{ ...LIST, depth: 1, head: [] },
-          columns: cells.map((_, i) => ({ id: `c${i}` })),
+          columns: cells.map((_, i) => ({
+            ...{ id: `c${i}`, measure: SUM, title: "Sum", path: [] },
+          })),
           rows: [
             { ...row, key: "a", groups: [{ type: "empty" }] },
             { ...row, key: "b", groups: [{ type: "hiddenRef", id: "x" }] },
@@ -353,5 +421,116 @@ describe("the states", () => {
       en["report.forming"]
     )
     expect(o.lines()).toHaveLength(7)
+  })
+})
+
+describe("the menu of a cell", () => {
+  const later = () =>
+    act(async () => void (await new Promise((done) => setTimeout(done, 20))))
+  const menu = () => document.querySelector<HTMLElement>('[role="menu"]')
+  const paths: string[] = []
+  const menuOf: NonNullable<ReportSheetProps["menuOf"]> = (press) => {
+    paths.push(
+      `${press.path.length} ${press.column ?? "name"} ${press.cell?.type ?? "total"}`
+    )
+    return [{ id: "own", label: "Own", onSelect: () => {} }]
+  }
+  const place = (o: ReturnType<typeof mount>, row: number, column: number) => {
+    const line = o.c.querySelectorAll("[data-row-key]")[row]!
+    return line.querySelectorAll<HTMLElement>("[data-place]")[column]!
+  }
+
+  it("a press tells the groups down to the pressed name, then those of the column", () => {
+    paths.length = 0
+    const columns: SheetView = { ...STEPS, layout: "columns" }
+    const list = part([[CLIENT, PRODUCT]])
+    const o = mount({
+      ...{ menuOf, view: columns },
+      parts: [made("0", list, columns), TABLE],
+    })
+    // Рядок «Master / Anchor»: його клієнт, його товар і число.
+    for (const column of [0, 1, 2])
+      act(() => void fireEvent.contextMenu(place(o, 1, column)))
+    expect(paths).toEqual(["1 name ref", "2 name ref", "2 0 text"])
+    // Рядок групи: під товаром порожньо, і там натискати нічого.
+    paths.length = 0
+    act(() => void fireEvent.contextMenu(place(o, 0, 1)))
+    expect(paths).toEqual([])
+    const cross = o.table("1").querySelectorAll("[data-row-key]")[1]!
+    act(
+      () =>
+        void fireEvent.contextMenu(cross.querySelectorAll("[data-place]")[2]!)
+    )
+    expect(paths).toEqual(["3 0 text"])
+  })
+
+  it("«Enter» opens the card of a name that has one, and the menu of a number", async () => {
+    const o = mount({ menuOf })
+    act(() => place(o, 1, 0).focus())
+    o.press("Enter")
+    expect(o.openCard).toHaveBeenCalledTimes(1)
+    expect(menu()).toBeNull()
+    o.press("ArrowRight")
+    o.press("Enter")
+    await later()
+    expect(menu()?.getAttribute("aria-label")).toBe(
+      "Anchor · Quantity: 165.000"
+    )
+    fireEvent.keyDown(menu()!, { key: "Escape" })
+    await later()
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(place(o, 1, 1))
+    // Назва без картки: відкривати нічого, тож — меню.
+    act(() => place(o, 6, 0).focus())
+    o.press("Enter")
+    await later()
+    expect(menu()?.getAttribute("aria-label")).toBe(en["result.total"])
+  })
+
+  it("the focus finds the cell the sheet scrolled away under the menu", async () => {
+    const [row] = made("0", part([[CLIENT]], [], [QUANTITY])).rows
+    const rows = Array.from({ length: 1000 }, (_, i) => ({
+      ...{ ...row!, key: `${i}` },
+    }))
+    const big = made("0", part([[CLIENT]], [], [QUANTITY]))
+    const o = mount({ menuOf, parts: [{ ...big, rows }] })
+    act(() => place(o, 3, 1).focus())
+    o.press("Enter")
+    await later()
+    const area = o.c.querySelector<HTMLElement>("[data-scroll=sheet]")!
+    // Без розкладки таблиця «їхала» б разом із прокруткою.
+    const rect = vi
+      .spyOn(HTMLTableSectionElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => new DOMRect(0, -area.scrollTop, 0, 0))
+    area.scrollTop = 20_000
+    act(() => void fireEvent.scroll(area))
+    expect(o.c.querySelector('[data-row-key="3"]')).toBeNull()
+    fireEvent.keyDown(menu()!, { key: "Escape" })
+    await later()
+    await later()
+    expect(
+      document.activeElement
+        ?.closest("[data-row-key]")
+        ?.getAttribute("data-row-key")
+    ).toBe("3")
+    rect.mockRestore()
+  })
+
+  it("copies a number as a table reads it, and a name as it is", () => {
+    const o = mount({ menuOf })
+    const copied = (cell: HTMLElement) => {
+      const setData = vi.fn()
+      act(() => cell.focus())
+      fireEvent.copy(cell, { clipboardData: { setData } })
+      return setData.mock.calls
+    }
+    expect(copied(place(o, 5, 1))).toEqual([["text/plain", "1240.000"]])
+    expect(copied(place(o, 5, 0))).toEqual([["text/plain", "Bolt"]])
+  })
+
+  it("without actions a press on a number opens nothing", () => {
+    const o = mount()
+    act(() => void fireEvent.click(place(o, 1, 1), { detail: 1 }))
+    expect(menu()).toBeNull()
   })
 })

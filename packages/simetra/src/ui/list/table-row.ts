@@ -39,8 +39,10 @@ export interface NarrowLines {
   readonly visible: readonly FieldColumn[]
   /** The cell that names the row, with the signs of the record. */
   readonly bearer: FieldColumn | undefined
-  /** The column after a dot that divides the second line. */
-  readonly divided: FieldColumn | undefined
+  /** The columns of the second line after a dot that divides it. */
+  readonly divided: readonly FieldColumn[]
+  /** The number at the end of the first line. */
+  readonly value?: FieldColumn | undefined
   /** The enumeration with tones that stands at the end of the row. */
   readonly toned: FieldColumn | undefined
 }
@@ -94,8 +96,8 @@ export function narrowLines(
       third !== undefined &&
       isShown(second) &&
       isShown(third)
-        ? third
-        : undefined,
+        ? [third]
+        : [],
     toned,
   }
 }
@@ -134,8 +136,11 @@ export interface TableRowOptions {
   cell?(column: FieldColumn): OwnCell | undefined
   /** The last cell; without it the row ends with its last column. */
   end?: ReactNode
-  /** `page` — the gesture asks for the page: `Ctrl` or `Cmd` was held. */
-  onOpen(key: string, page: boolean): void
+  /**
+   * `page` — the gesture asks for the page: `Ctrl` or `Cmd` was held. Without it
+   * the row opens nothing and is no Tab stop.
+   */
+  onOpen?: ((key: string, page: boolean) => void) | undefined
 }
 
 /**
@@ -144,22 +149,27 @@ export interface TableRowOptions {
  * `div` in the same place, and the element with the focus stays.
  */
 export function tableRow(props: TableRowOptions): ReactElement {
-  const { row, lines } = props
-  const open = (event: { ctrlKey: boolean; metaKey: boolean }) =>
-    props.onOpen(row.key, event.ctrlKey || event.metaKey)
+  const { row, lines, onOpen } = props
+  const open =
+    onOpen &&
+    ((event: { ctrlKey: boolean; metaKey: boolean }) =>
+      onOpen(row.key, event.ctrlKey || event.metaKey))
   return createElement(
     "div",
     {
       role: "row",
       "aria-rowindex": rowIndexOf(props.index),
       "aria-selected": props.selected,
-      tabIndex: 0,
+      tabIndex: open && 0,
       className: "simetra-list__row",
       "data-marked": props.isStruck ? "" : undefined,
       onClick: open,
-      onKeyDown: (event: KeyboardEvent) => {
-        if (event.key === "Enter") open(event)
-      },
+      "data-still": open === undefined ? "" : undefined,
+      onKeyDown:
+        open &&
+        ((event: KeyboardEvent) => {
+          if (event.key === "Enter") open(event)
+        }),
     },
     ...props.columns.map((column) => {
       const ref = column.attribute.ref
@@ -183,12 +193,15 @@ export function tableRow(props: TableRowOptions): ReactElement {
           ...cellProps(column, column === props.lead),
           "data-bearer": column === lines.bearer ? "" : undefined,
           // Лінія вузького рядка; решту колонок він ховає.
-          "data-line": lines.visible.includes(column)
-            ? column === lines.first
-              ? 1
-              : 2
-            : undefined,
-          "data-after": column === lines.divided ? "" : undefined,
+          "data-line":
+            column === lines.value
+              ? "value"
+              : lines.visible.includes(column)
+                ? column === lines.first
+                  ? 1
+                  : 2
+                : undefined,
+          "data-after": lines.divided.includes(column) ? "" : undefined,
         },
         column === lines.bearer ? props.signs : null,
         own === undefined

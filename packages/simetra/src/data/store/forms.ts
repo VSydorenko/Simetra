@@ -2,6 +2,7 @@ import {
   CommandFailure,
   compareRows,
   compileFilter,
+  filterFields,
   filterFitsPages,
   filterWithinLimits,
   READ_LIMIT_MAX,
@@ -108,14 +109,6 @@ function operandText(node: unknown): unknown {
 // обчислювач.
 const plainOperands = (where: Filter): Filter =>
   filterWithinLimits(where) ? (operandText(where) as Filter) : where
-
-// Імена полів у листах умови; дужки — лише `and`, `or`, `not`.
-function filterFields(node: Filter): string[] {
-  if ("not" in node) return filterFields(node.not)
-  if ("and" in node) return node.and.flatMap(filterFields)
-  if ("or" in node) return node.or.flatMap(filterFields)
-  return [node.attribute]
-}
 
 // Канонічний JSON: рівні фільтри з різним порядком полів — одна форма.
 export function canonical(value: unknown): string {

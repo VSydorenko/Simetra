@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  BATCH_MAX,
   COMMAND_SETTING,
   SCHEMA_RULES,
   SESSION_CLAIMS_SETTING,
@@ -488,16 +489,16 @@ describe("messages catalog", () => {
         code: "interface.target-kind",
         params: {
           role: "subsystem.object",
-          kind: "InformationRegister",
-          name: "Rates",
+          kind: "Enumeration",
+          name: "Color",
         },
         en: {
           message: ["a subsystem shows only what a person can open"],
-          hint: ["a catalog, a document or a report"],
+          hint: ["a catalog, a document, a report or a register"],
         },
         uk: {
           message: ["підсистема показує лише те, що людина може відкрити"],
-          hint: ["довідник, документ або звіт"],
+          hint: ["довідник, документ, звіт або регістр"],
         },
       },
       {
@@ -856,6 +857,34 @@ describe("messages catalog", () => {
         uk: {
           message: ['"abc"', "прибрано", "нічого не показав би"],
           hint: ['"removed"', "приберіть пункт", "def"],
+        },
+      },
+      {
+        code: "interface.subsystem-register-unread",
+        params: { kind: "InformationRegister", name: "Rates" },
+        en: {
+          message: [
+            'InformationRegister "Rates"',
+            "not in the client catalog",
+            "recorderTypes",
+          ],
+          hint: [
+            "only a register the client catalog carries",
+            "the item",
+            "recorderTypes",
+          ],
+        },
+        uk: {
+          message: [
+            'InformationRegister "Rates"',
+            "немає в каталозі клієнта",
+            "recorderTypes",
+          ],
+          hint: [
+            "лише регістр, який є в каталозі клієнта",
+            "пункт",
+            "recorderTypes",
+          ],
         },
       },
       {
@@ -1239,6 +1268,16 @@ describe("messages catalog", () => {
         ])
           expect(hint, locale).toContain(part)
       }
+    })
+
+    // Ключ, розірваний між пакетами, лишився б без запису, якби другий пакет упав.
+    it("names the limit of a batch and keeps one key in one batch", () => {
+      const code = "plan.register-period-untruncated"
+      const [en, uk] = [hintOf(code, "en", SHOW), hintOf(code, "uk", SHOW)]
+      expect(en).toContain(`up to ${BATCH_MAX} operations`)
+      expect(en).toContain("on one key in one batch")
+      expect(uk).toContain(`до ${BATCH_MAX} операцій`)
+      expect(uk).toContain("над одним ключем лишайте в одному пакеті")
     })
 
     it("a period that is not cut is left to SQL alone", () => {

@@ -60,6 +60,14 @@ import {
   shown,
   type Harness,
 } from "../store/__tests__/overlay-harness"
+import {
+  DAY,
+  FILTER,
+  RATES,
+  READ_ONLY,
+  rates,
+  readOnly,
+} from "../store/__tests__/register-write-support"
 import { SUBJECT, answeringTransport, clientCatalog, ok } from "./support"
 
 /*
@@ -342,6 +350,13 @@ const fillWith = (
   })
 }
 
+/** Запис курсів операціями, які тип не пропустив би. */
+const writeRates = (operations: unknown, register = RATES) =>
+  setup({ registers: [rates, readOnly] }).core.writeRecords(
+    register,
+    operations as never
+  )
+
 const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   "data.version-required": [
     {
@@ -620,6 +635,12 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       run: (p) => fillWith(p, { object: p.text("name") }),
     },
     {
+      site: "store/register-write.ts",
+      channels: ["name"],
+      delivery: "thrown",
+      run: (p) => writeRates([], p.text("name")),
+    },
+    {
       site: "store/result-view.ts",
       channels: ["name"],
       delivery: "thrown",
@@ -733,6 +754,18 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       run: (p) => fillWith(p, { changed: { attribute: p.text("name") } }),
     },
     {
+      site: "store/command-package.ts",
+      channels: ["name", "values"],
+      delivery: "thrown",
+      run: (p) =>
+        writeRates([
+          {
+            ...{ mode: "keepExisting", filter: FILTER },
+            records: [{ [p.text("name")]: p.text("values") }],
+          },
+        ]),
+    },
+    {
       site: "store/overlay.ts",
       channels: ["name", "values", "rowKey"],
       delivery: "thrown",
@@ -825,6 +858,19 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   ],
   "data.base-values-incomplete": [
     {
+      site: "store/command-package.ts",
+      channels: ["values", "baseValues"],
+      delivery: "thrown",
+      run: (p) =>
+        writeRates([
+          {
+            ...{ mode: "merge", filter: FILTER },
+            records: [{ period: DAY, rate: p.text("values") }],
+            expected: [{ period: DAY, note: p.text("baseValues") }],
+          },
+        ]),
+    },
+    {
       site: "store/overlay.ts",
       channels: ["values", "baseValues", "rowKey"],
       delivery: "thrown",
@@ -838,6 +884,20 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
   ],
   "data.value-not-copyable": [
+    {
+      site: "data-writer.ts",
+      channels: ["values", "baseValues"],
+      delivery: "thrown",
+      run: (p) =>
+        writerOf(runtimeWith()).writeRecords(RATES, [
+          {
+            mode: "merge",
+            filter: FILTER,
+            records: [{ rate: p.text("values") }],
+            expected: [{ rate: [new Set([p.text("baseValues")])] }],
+          },
+        ]),
+    },
     {
       site: "data-writer.ts",
       channels: ["values", "baseValues", "rowKey"],
@@ -1263,6 +1323,16 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   "data.perform-not-performable": [
     {
       site: "store/command-package.ts",
+      channels: ["values"],
+      delivery: "thrown",
+      run: (p) =>
+        writeRates(
+          [{ mode: "keepExisting", records: [{ note: p.text("values") }] }],
+          READ_ONLY
+        ),
+    },
+    {
+      site: "store/command-package.ts",
       channels: ["rowKey"],
       delivery: "thrown",
       run: (p) =>
@@ -1326,6 +1396,25 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
   ],
   "data.perform-payload-invalid": [
+    {
+      site: "store/command-package.ts",
+      channels: ["payload"],
+      delivery: "thrown",
+      run: (p) => writeRates([{ mode: p.text("payload"), filter: FILTER }]),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["values", "baseValues"],
+      delivery: "thrown",
+      run: (p) =>
+        writeRates([
+          {
+            ...{ mode: "replace", records: [] },
+            filter: { ...FILTER, currency: p.text("values") },
+            expected: [{ currency: `${p.text("baseValues")} b`, rate: "41" }],
+          },
+        ]),
+    },
     {
       site: "store/command-package.ts",
       channels: ["rowKey", "payload"],

@@ -250,8 +250,12 @@ export async function postingRuntimeFiles(
  * тенанта; тенант — `users.org`. `layers` — доповнення одного файлу тестів.
  */
 export const heldPostingTarget = (...layers: Layer[]) =>
+  heldPostingFiles(() => postingRuntimeFiles(...layers))
+
+/** Те саме з готовими файлами: файл тестів додає до них свій SQL. */
+export const heldPostingFiles = (files: () => Promise<Map<string, string>>) =>
   heldTarget(
-    () => postingRuntimeFiles(...layers),
+    files,
     async (owner) => {
       const w = await seedRuntimeActor(owner, [
         REPORT_WRITER_ID,

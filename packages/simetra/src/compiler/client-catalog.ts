@@ -109,11 +109,6 @@ const entryOf = (
   saveMode: o.saveMode,
   ...present("filling", o.filling),
   ...present("basisOf", basisOf(o.id, objects)),
-  // Без таблиці й обмеження: вони лише для T3.
-  ...present(
-    "recordKeys",
-    o.recordKeys?.map(({ register, fields }) => ({ register, fields }))
-  ),
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
 })
@@ -144,6 +139,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   })),
   readHash: r.readHash,
   signal: r.signal,
+  ...present("publicRead", r.publicRead),
   ...present("rights", r.rights),
   ...present("kernelHash", r.kernelHash),
 })

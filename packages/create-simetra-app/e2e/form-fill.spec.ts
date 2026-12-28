@@ -1,0 +1,235 @@
+// Ціна з товару на production-збірці шаблону: хук `filling` на сервері, відповідь у
+// відкритій формі. Протокол і відмови доводять тести `ui`; тут — справжні фокус,
+// виділення, повільна мережа й база.
+import { randomUUID } from "node:crypto"
+import type { Browser, Page, Request } from "@playwright/test"
+import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
+import { contextWithCookie } from "./browser"
+import { expect, test, type App } from "./fixtures"
+import { decodeResponse } from "./serialization"
+
+const role = (app: App, step: typeof grantRole) =>
+  step(
+    app.runtimeAdmin.runtime,
+    app.runtimeAdmin.claims.sub,
+    app.users.b.id,
+    "WarehouseKeeper"
+  )
+test.beforeAll(({ app }) => role(app, grantRole))
+test.afterAll(({ app }) => role(app, revokeRole))
+
+const isFill = (request: Request): boolean => {
+  const { t } = JSON.parse(request.postData() ?? "{}") as { t?: unknown }
+  const { data } = decodeResponse(JSON.stringify(t)) as {
+    data: { request: { type: string } }
+  }
+  return data.request.type === "fill"
+}
+
+const cell = (page: Page, name: string) =>
+  page.getByRole("textbox", { name: `${name} 1`, exact: true })
+const amount = (page: Page) =>
+  page.locator('tr[data-line-key] [data-field="amount"]').first()
+const total = (page: Page) =>
+  page.locator('[data-field-slot="amount"] [data-field="amount"]')
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true })
+const status = (page: Page) => page.locator('[data-status="status"]')
+const FILLING = "Filling in the values…"
+
+async function choose(page: Page, product: string) {
+  await page.getByRole("combobox", { name: "Product 1" }).fill(product)
+  await page
+    .getByRole("option", { name: new RegExp(`^${product}(?: |$)`) })
+    .click()
+}
+
+/** Два товари з цінами; першого десять на складі. */
+async function goods(app: App) {
+  const { runtime, claims } = app.runtimeAdmin
+  const [bolt, nut, receipt] = [randomUUID(), randomUUID(), randomUUID()]
+  const RECEIPT = { kind: "Document", name: "GoodsReceipt" } as const
+  for (const [id, description, price] of [
+    [bolt, "Priced bolt", "12.5"],
+    [nut, "Priced nut", "40"],
+  ] as const)
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Catalog", name: "Product" },
+      id,
+      values: { description, price },
+    })
+  await runtime.run(claims, [
+    {
+      action: "create",
+      object: RECEIPT,
+      id: receipt,
+      values: { date: "2026-12-25T09:00:00Z" },
+      tabularSections: {
+        lines: [{ ref: randomUUID(), product: bolt, quantity: "10" }],
+      },
+    },
+    { action: "post", object: RECEIPT, id: receipt },
+  ])
+  const linesOf = () =>
+    app.query<{ parent: string; price: string; amount: string }>(
+      "SELECT parent_id AS parent, price::text, amount::text FROM app.goods_issue_lines WHERE product_id = ANY($1)",
+      [[bolt, nut]]
+    )
+  return {
+    linesOf,
+    async remove() {
+      const issues = (await linesOf()).map(({ parent }) => parent)
+      for (const table of ["stock", "sales"])
+        await app.query(`DELETE FROM app.${table} WHERE product_id = ANY($1)`, [
+          [bolt, nut],
+        ])
+      for (const [lines, documents, ids] of [
+        ["goods_issue_lines", "goods_issue", issues],
+        ["goods_receipt_lines", "goods_receipt", [receipt]],
+      ] as const) {
+        await app.query(`DELETE FROM app.${lines} WHERE parent_id = ANY($1)`, [
+          ids,
+        ])
+        await app.query(`DELETE FROM app.${documents} WHERE id = ANY($1)`, [
+          ids,
+        ])
+      }
+      await app.query("DELETE FROM app.product WHERE id = ANY($1)", [
+        [bolt, nut],
+      ])
+    },
+  }
+}
+
+/** Сторінка B, на якій відповідь `fill` можна притримати. */
+async function opened(app: App, browser: Browser, width: number) {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  const page = await context.newPage()
+  await page.setViewportSize({ width, height: 844 })
+  const held: (() => void)[] = []
+  let holding = false
+  await page.route(
+    `**/_serverFn/${app.functionId("dataFn")}`,
+    async (route) => {
+      if (holding && isFill(route.request()))
+        await new Promise<void>((resolve) => held.push(resolve))
+      await route.continue()
+    }
+  )
+  return {
+    context,
+    page,
+    hold: () => void (holding = true),
+    async release() {
+      await expect.poll(() => held.length).toBeGreaterThan(0)
+      holding = false
+      for (const go of held.splice(0)) go()
+    },
+  }
+}
+
+for (const width of [1280, 390]) {
+  test(`product, price, amount, posting, ${width} px wide`, async ({
+    app,
+    browser,
+  }, testInfo) => {
+    const o = await goods(app)
+    const { context, page, hold, release } = await opened(app, browser, width)
+    try {
+      // Повільний сервер: форма каже, що заповнюється, і вводити ще не дає
+      hold()
+      await page.goto(`${app.origin}/goods-issues/new`)
+      await page.waitForSelector("html[data-hydrated]")
+      await expect(status(page)).toHaveText(FILLING)
+      const comment = page.getByRole("textbox", { name: "Comment" })
+      await expect(comment).toHaveCount(0)
+      await page.screenshot({
+        path: testInfo.outputPath(`form-fill-opening-${width}.png`),
+        fullPage: true,
+      })
+      await release()
+      await expect(comment).toBeVisible()
+      await expect(status(page)).toHaveText("")
+
+      await page.locator('[data-do="addLine"]').click()
+      await choose(page, "Priced bolt")
+      await expect(cell(page, "Price")).toHaveValue("12.50")
+      await cell(page, "Quantity").fill("4")
+      await page.keyboard.press("Tab")
+      await expect(amount(page)).toHaveText("50.00")
+      await expect(total(page)).toHaveText("50.00")
+      // Ціна, введена після товару, — людини: кількість її не чіпає
+      await cell(page, "Price").fill("10")
+      await cell(page, "Quantity").fill("5")
+      await page.keyboard.press("Tab")
+      await expect(cell(page, "Price")).toHaveValue("10.00")
+      await expect(total(page)).toHaveText("50.00")
+      await page.screenshot({
+        path: testInfo.outputPath(`form-fill-${width}.png`),
+        fullPage: true,
+      })
+
+      await button(page, "Save and post").click()
+      await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
+      expect(await o.linesOf()).toMatchObject([
+        { price: "10.00", amount: "50.00" },
+      ])
+    } finally {
+      await context.close()
+      await o.remove()
+    }
+  })
+
+  test(`a slow price: into the focused field, and into a save pressed at once, ${width} px wide`, async ({
+    app,
+    browser,
+  }, testInfo) => {
+    const o = await goods(app)
+    const { context, page, hold, release } = await opened(app, browser, width)
+    try {
+      await page.goto(`${app.origin}/goods-issues/new`)
+      await page.waitForSelector("html[data-hydrated]")
+      await page.locator('[data-do="addLine"]').click()
+      await cell(page, "Quantity").fill("2")
+
+      // Людина вже в ціні, коли вона приходить: фокус і виділення на місці
+      hold()
+      await choose(page, "Priced bolt")
+      const price = cell(page, "Price")
+      await cell(page, "Quantity").focus()
+      await page.keyboard.press("Tab")
+      await expect(price).toBeFocused()
+      await release()
+      await expect(price).toHaveValue("12.50")
+      await expect(price).toBeFocused()
+      expect(
+        await price.evaluate((node: HTMLInputElement) => [
+          node.selectionStart,
+          node.selectionEnd,
+        ])
+      ).toEqual([0, "12.50".length])
+      await expect(total(page)).toHaveText("25.00")
+
+      // «Зберегти» одразу після вибору: натиск чекає ціни й не губиться
+      hold()
+      await choose(page, "Priced nut")
+      await button(page, "Save").click()
+      await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true")
+      await expect(status(page)).toHaveText(FILLING)
+      await page.screenshot({
+        path: testInfo.outputPath(`form-fill-waits-${width}.png`),
+        fullPage: true,
+      })
+      expect(await o.linesOf()).toEqual([])
+      await release()
+      await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
+      expect(await o.linesOf()).toMatchObject([
+        { price: "40.00", amount: "80.00" },
+      ])
+    } finally {
+      await context.close()
+      await o.remove()
+    }
+  })
+}
