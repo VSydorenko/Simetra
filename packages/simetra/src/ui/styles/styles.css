@@ -4204,7 +4204,7 @@
   }
 
   .simetra-settings__table > [data-side] + [data-side],
-  [data-side] > [data-arranged] + [data-arranged],
+  .simetra-settings__table [data-arranged] + [data-arranged],
   .simetra-settings__own {
     margin-top: calc(var(--spacing) * 3);
   }
