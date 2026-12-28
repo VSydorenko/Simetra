@@ -2129,8 +2129,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: () => "File is not part of the metadata layout",
     uk: () => "Файл не входить до розкладки метаданих",
     hint: {
-      en: "Objects live in <kind folder>/<Name>/<Name>.meta.json with optional <Name>.module.ts and <Name>.sql; shared SQL lives in sql/<schema>/<file>.sql.",
-      uk: "Об'єкти лежать у <тека виду>/<Name>/<Name>.meta.json з необов'язковими <Name>.module.ts і <Name>.sql; спільний SQL лежить у sql/<схема>/<файл>.sql.",
+      en: "Objects live in <kind folder>/<Name>/<Name>.meta.json with optional <Name>.module.ts, <Name>.form.ts and <Name>.sql; shared SQL lives in sql/<schema>/<file>.sql.",
+      uk: "Об'єкти лежать у <тека виду>/<Name>/<Name>.meta.json з необов'язковими <Name>.module.ts, <Name>.form.ts і <Name>.sql; спільний SQL лежить у sql/<схема>/<файл>.sql.",
     },
   },
   "file.movements-block": {
@@ -3278,16 +3278,56 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) =>
       p.autotime === "yes"
         ? `The form of ${p.kind} "${p.object}" has no field for the attribute "${p.attribute}": every form of a document carries its date, because the server fills only a date a command leaves out, and a person could not give or change the day`
-        : `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}" (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
+        : `${p.section === undefined ? `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}"` : `The table of tabular section "${p.section}" in the form of ${p.kind} "${p.object}" has no column for the required attribute "${p.attribute}"`} (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
     uk: (p) =>
       p.autotime === "yes"
         ? `У формі ${p.kind} "${p.object}" немає поля реквізиту "${p.attribute}": кожна форма документа несе його дату, бо сервер заповнює лише дату, якої команда не дала, а людина не змогла б ні задати, ні змінити день`
-        : `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}" (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
+        : `${p.section === undefined ? `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}"` : `У таблиці табличної частини "${p.section}" форми ${p.kind} "${p.object}" немає колонки обов'язкового реквізиту "${p.attribute}"`} (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
     hint: {
       en: (p) =>
-        `Add { "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,
+        `Add ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } to the children of the table "${p.section}"`}${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,
       uk: (p) =>
-        `Додайте { "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда чи хук`}.`,
+        `Додайте ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } у children таблиці "${p.section}"`}${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда чи хук`}.`,
+    },
+  },
+  "form.module-missing": {
+    en: (p) =>
+      `${p.kind} "${p.object}" declares presentation.changeHandler, but ${p.expected} does not exist`,
+    uk: (p) =>
+      `${p.kind} "${p.object}" оголошує presentation.changeHandler, а файлу ${p.expected} немає`,
+    hint: {
+      en: (p) =>
+        `The form code of an object lives beside its metadata file. Create ${p.expected}, or remove "changeHandler" from presentation.`,
+      uk: (p) =>
+        `Код форми об'єкта лежить поруч з його файлом метаданих. Створіть ${p.expected} або приберіть "changeHandler" з presentation.`,
+    },
+  },
+  "form.module-undeclared": {
+    en: (p) =>
+      `${p.kind} "${p.object}" has a form code file, but its metadata does not declare it`,
+    uk: (p) =>
+      `${p.kind} "${p.object}" має файл коду форми, а метадані його не оголошують`,
+    hint: {
+      en: (p) =>
+        p.hasForm === "yes"
+          ? 'Undeclared form code never runs. Add "changeHandler": true to presentation of the object, or delete the file.'
+          : `Form code belongs to an object with a presentation, and a ${p.kind} has none. Delete the file.`,
+      uk: (p) =>
+        p.hasForm === "yes"
+          ? 'Неоголошений код форми не виконується. Додайте "changeHandler": true у presentation об\'єкта або видаліть файл.'
+          : `Код форми належить об'єкту з presentation, а ${p.kind} його не має. Видаліть файл.`,
+    },
+  },
+  "form.change-autosave": {
+    en: (p) =>
+      `${p.kind} "${p.object}" declares presentation.changeHandler, but its save mode is autosave`,
+    uk: (p) =>
+      `${p.kind} "${p.object}" оголошує presentation.changeHandler, а його режим збереження — autosave`,
+    hint: {
+      en: (p) =>
+        `Autosave writes each field on its own, so dependent values cannot come from the form. Set "saveMode": "explicit" on the object (without the key a ${p.kind} takes the default of its kind), or remove "changeHandler" and its file and compute the values in the beforeWrite hook.`,
+      uk: (p) =>
+        `Autosave пише кожне поле окремо, тож залежні значення не можуть прийти з форми. Задайте об'єкту "saveMode": "explicit" (без ключа ${p.kind} бере типовий режим виду) або приберіть "changeHandler" разом з файлом і рахуйте значення в хуку beforeWrite.`,
     },
   },
   "form.related-list-target": {

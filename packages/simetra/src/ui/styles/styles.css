@@ -1034,7 +1034,8 @@
   }
 
   /* Назва посилання ще читається: скелетон в один рядок мітки */
-  .simetra-chip__text .simetra-skeleton {
+  .simetra-chip__text .simetra-skeleton,
+  .simetra-report__value .simetra-skeleton {
     display: inline-grid;
     width: calc(var(--spacing) * 16);
     vertical-align: middle;
@@ -1864,6 +1865,68 @@
     padding: 0 var(--spacing-page-x);
   }
 
+  .simetra-report__filters {
+    display: grid;
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(var(--spacing-report-filter), 100%), 1fr)
+    );
+    gap: calc(var(--spacing) * 1.5) calc(var(--spacing) * 7);
+    padding-bottom: calc(var(--spacing) * 3);
+  }
+
+  .simetra-report__filter {
+    display: grid;
+    grid-template-columns: auto calc(var(--spacing) * 23) minmax(0, 1fr);
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+  }
+
+  .simetra-report__mark {
+    display: grid;
+    place-items: center;
+    width: calc(var(--spacing) * 6);
+    height: calc(var(--spacing) * 6);
+    /* Зона натиску ширша за позначку: край стоїть під іншими полями */
+    margin-inline-start: calc(var(--spacing) * -1);
+  }
+
+  .simetra-report__mark > input:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: var(--outline-focus-offset);
+  }
+
+  .simetra-report__mark > input {
+    width: calc(var(--spacing) * 4);
+    height: calc(var(--spacing) * 4);
+    margin: 0;
+    accent-color: var(--color-accent);
+  }
+
+  .simetra-report__filter > label:not(.simetra-report__mark) {
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
+  }
+
+  .simetra-report__filter > .simetra-button {
+    /* Прихована назва поля стоїть абсолютно: межа їй — кнопка */
+    overflow: hidden;
+    justify-content: space-between;
+    min-width: 0;
+    font-weight: var(--font-weight-normal);
+  }
+
+  .simetra-report__filter[data-on="false"] > .simetra-button {
+    color: var(--color-text-secondary);
+  }
+
+  .simetra-report__value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .simetra-report__variants {
     display: none;
   }
@@ -1976,6 +2039,23 @@
     .simetra-report[data-quick="panel"] .simetra-period__resolved {
       margin-top: calc(var(--spacing) * -2);
       line-height: var(--leading-text);
+    }
+
+    .simetra-report[data-quick="panel"] .simetra-report__filters {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: calc(var(--spacing) * 3);
+      padding-bottom: 0;
+    }
+
+    .simetra-report[data-quick="panel"] .simetra-report__filter {
+      grid-template-columns: auto minmax(0, 1fr);
+      row-gap: var(--spacing);
+    }
+
+    .simetra-report[data-quick="panel"]
+      .simetra-report__filter
+      > .simetra-button {
+      grid-column: 1 / -1;
     }
 
     .simetra-report[data-quick="panel"] .simetra-report__variants {
@@ -2962,6 +3042,11 @@
     margin-block: calc(var(--spacing) * 2);
   }
 
+  .simetra-card__form-code {
+    padding: 0 var(--spacing-page-x) calc(var(--spacing) * 4);
+  }
+
+  .simetra-card[data-pressing] .simetra-card__form-code:not([data-settled]),
   .simetra-card[data-pressing] .simetra-field__error:not([data-settled]) {
     position: absolute;
   }
