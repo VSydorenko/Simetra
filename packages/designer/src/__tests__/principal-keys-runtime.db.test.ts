@@ -737,9 +737,8 @@ describe("principal keys through the runtime", () => {
     const reg = await register(await rt())
     const commands = await rt({
       "Document.Task": {
-        async beforeWrite({ ctx, draft }) {
+        async onWrite({ ctx }) {
           await ctx.run(issue(reg.principal) as never)
-          return draft
         },
       },
     })

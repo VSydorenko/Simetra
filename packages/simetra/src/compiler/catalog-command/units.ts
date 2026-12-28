@@ -122,6 +122,15 @@ const EXPECTED_VERSION = "$2"
 const EXPECTED_VALUES = "$3"
 const MARK = "$3"
 
+/** Параметри `<t>_lock`: дія — перша, тож решта стоять не так, як у ядер запису. */
+const LOCK = {
+  action: "$1",
+  root: "$2",
+  version: "$3",
+  values: "$4",
+  keys: "$5",
+} as const
+
 /** `DETAIL` — SQL-вираз: літерал ключа чи конкатенація з `v_key`. */
 export const invalid = (detail: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.invalid.errcode}', MESSAGE = '${E.invalid.message}', DETAIL = ${detail};`
@@ -469,6 +478,11 @@ export function buildCatalogCommandUnits(
         fn: contract.functions.save,
         args: "jsonb, bigint, jsonb",
         sql: saveFunction(contract, parts),
+      },
+      {
+        fn: contract.functions.lock,
+        args: "text, uuid, bigint, jsonb, text[]",
+        sql: lockFunction(contract, parts),
       },
       ...(markDeletion === undefined ||
       contract.actions.markDeletion === undefined
@@ -975,8 +989,8 @@ export const rowJson = (table: PhysicalTable, row: string, whole = row) => {
  * результату ядра (`v_expected`/`v_current` — `rowJson` бази й «до»), тож
  * рівність є й для типів без `=`, а typmod однаково приводить обидва боки.
  * Правило одне й для `json`: дублі ключів і пробіли, яких не показує жодне
- * читання й жоден результат ядра, — не зміна. `names` дає викликач: ядро набору
- * записів бере очікуване з елемента масиву, а не з параметра.
+ * читання й жоден результат ядра, — не зміна. `names` дає викликач: місце бази
+ * полів у ядер різне, а ядро набору записів бере її з елемента масиву.
  */
 export function fieldsDiffer(
   table: PhysicalTable,
@@ -1386,17 +1400,25 @@ interface CoreParts {
   /**
    * Рядок «до» під замком (спека П4 §6.6: після контексту) і версія. Сила замка —
    * за дією функції (спека П4 §6.6): зміна — `NO KEY UPDATE`, видалення — `UPDATE`.
-   * `byFields` — `save`: заданий `p_expected_values` заміняє перевірку версії
-   * перевіркою полів. `versionOptional` — без `p_expected_version` версію не
-   * звіряють: `lock` (`docs/architecture/posting.md` «Операції й пакет», операція
-   * виду `fields`) і позначка довідника, що буває ціллю поширення.
    */
   lockedOld: (
     root: string,
     strength: RowLockStrength,
-    byFields?: boolean,
-    versionOptional?: boolean
+    check?: VersionCheck
   ) => string[]
+}
+
+/** Звірка версії під замком: у функцій різний порядок параметрів. */
+interface VersionCheck {
+  /** Параметр версії; типово — другий, як у решти ядер. */
+  version?: string
+  /** Параметр бази полів: заданий, він заміняє перевірку версії. */
+  values?: string
+  /**
+   * Без версії її не звіряють: лише позначка довідника, що буває ціллю
+   * поширення.
+   */
+  optional?: boolean
 }
 
 function coreParts(
@@ -1471,13 +1493,17 @@ function coreParts(
         `(${rightsCheck(facts.rights, action, table, row, dml)}) IS NOT TRUE`,
         [forbidden(reason)]
       ),
-    lockedOld: (root, strength, byFields = false, versionOptional = false) => [
+    lockedOld: (
+      root,
+      strength,
+      { version = EXPECTED_VERSION, values, optional = false } = {}
+    ) => [
       `SELECT * INTO v_old FROM ${relation(table)} r WHERE r.${q(key)} = ${root} FOR ${strength};`,
       // Замок застосовує `UPDATE USING` (право дії над станом «до») за будь-
       // якої сили, тож відсутній і чужий рядок — та сама відмова (Рт4).
       ...ifThen("NOT FOUND", [noRight]),
       ...ifThen(
-        `${byFields ? `${EXPECTED_VALUES} IS NULL AND ` : ""}${versionOptional ? `${EXPECTED_VERSION} IS NOT NULL AND ` : ""}v_old.${q(contract.versionColumn)} IS DISTINCT FROM ${EXPECTED_VERSION}`,
+        `${values === undefined ? "" : `${values} IS NULL AND `}${optional ? `${version} IS NOT NULL AND ` : ""}v_old.${q(contract.versionColumn)} IS DISTINCT FROM ${version}`,
         [
           conflict(
             E.conflict.version,
@@ -1539,7 +1565,7 @@ function saveFunction(
   parts: CoreParts
 ): string {
   const { key } = contract
-  const { scope, ownScopeKind, updatedBy, lock, rightsIf } = parts
+  const { scope, ownScopeKind, updatedBy, rightsIf } = parts
   const root = `v_in.${q(key)}`
   const context = (action: string) => parts.context(action, root)
   const after = (old: boolean): ReferenceRow => ({
@@ -1562,17 +1588,11 @@ function saveFunction(
           returning: true,
         })
 
+  const fields = fieldsRule(contract, SAVE_FIELDS)
   const updateBranch: string[] = [
     ...context(contract.actions.update),
-    // Замок ієрархії до замка рядка (спека П4 §6.6): тригер ієрархії бере його
-    // після `UPDATE`, і без цього порядок «рядок → advisory» проти іншої
-    // команди «advisory → рядок» дав би `40P01`.
-    ...(contract.hierarchy === undefined
-      ? []
-      : contract.hierarchy.lockAlways
-        ? [lock]
-        : ifThen(`${ITEM} ? ${sqlLiteral(contract.hierarchy.parent)}`, [lock])),
-    ...parts.lockedOld(root, "NO KEY UPDATE", true),
+    ...parentLock(contract, parts, (parent) => `${ITEM} ? ${parent}`),
+    ...parts.lockedOld(root, "NO KEY UPDATE", { values: EXPECTED_VALUES }),
     ...rightsIf(
       contract.actions.update,
       "update",
@@ -1581,7 +1601,7 @@ function saveFunction(
     ),
     // Поля — після права над «до» (спека П4 §6.6): розбіжність значень не
     // стає оракулом змісту для того, кому дія над рядком не дозволена.
-    ...fieldsCheck(contract),
+    ...fields.check,
     "v_new := v_old;",
     ...contract.updateKeys.flatMap((c) =>
       ifThen(`${ITEM} ? ${sqlLiteral(c)}`, [`v_new.${q(c)} := v_in.${q(c)};`])
@@ -1631,7 +1651,7 @@ function saveFunction(
     [
       ...parts.closedToAct,
       ...saveInputLines(contract),
-      ...expectedInputLines(contract),
+      ...fields.input,
       `IF ${EXPECTED_VERSION} IS NULL THEN`,
       ...indent(createBranch),
       "ELSE",
@@ -1782,55 +1802,133 @@ function saveInputLines(contract: CatalogCommandContract): string[] {
   })
 }
 
+/** Чим різняться параметри двох ядер, що звіряють поля: SQL-вирази. */
+interface FieldsInput {
+  /** Параметр бази полів. */
+  values: string
+  /** Умова: у цього виклику бази полів не буває. */
+  refused: string
+  /** Умова: вхід несе ТЧ. */
+  tabular: string
+  /** Ключі зміни у вході без ключа рядка: масив за абеткою. */
+  keys: (key: string) => string
+}
+
+const SAVE_FIELDS: FieldsInput = {
+  values: EXPECTED_VALUES,
+  // Без версії `save` створює: базі нема з чим звіритися.
+  refused: `${EXPECTED_VERSION} IS NULL`,
+  tabular: `${ITEM} ? 'tabular'`,
+  keys: (key) => keysOf(ITEM, ` WHERE k.k <> ${key}`),
+}
+
+const LOCK_FIELDS: FieldsInput = {
+  values: LOCK.values,
+  // Версія поряд з полями — дві різні звірки: котра з них діє, не вгадати.
+  refused: `${LOCK.version} IS NOT NULL`,
+  tabular: `'tabular' = ANY (${LOCK.keys})`,
+  // `IS DISTINCT FROM` лишає в наборі `NULL`: елемент без назви не дорівнює
+  // жодному ключеві бази, тож відмова, а не мовчазний пропуск.
+  keys: (key) =>
+    `ARRAY(SELECT DISTINCT k.k FROM unnest(${LOCK.keys}) AS k(k) WHERE k.k IS DISTINCT FROM ${key} ORDER BY k.k)`,
+}
+
+const keysOf = (param: string, except: string) =>
+  `ARRAY(SELECT k.k FROM jsonb_object_keys(${param}) AS k(k)${except} ORDER BY k.k)`
+
 /**
- * Вхід `p_expected_values` у `save` (спека П4 §6.6): та сама перевірка, що й
- * `p_item`, над ключами зміни — без ключа таблиці, без `tabular`, без
- * обов'язкового ключа й без гілки за версією. Набір ключів бази дорівнює
- * набору ключів зміни `p_item`: «сліпе» поле без бази неможливе й при ваді
- * T3. База поряд зі створенням чи ТЧ — та сама відмова: її ніщо б не
- * перевірило; порожня база пропустила б перевірку версії без жодного поля. Кожна відмова називає аргумент, а не колонку: колонку `DETAIL`
- * T3 читав би як шлях реквізиту `values`.
+ * Правило звірки за полями — одне для `save` і `<t>_lock`: з кодом застосунку
+ * й без нього поля судить різне ядро, а відповідь мусить бути та сама. Тож
+ * генератор спільний, а різняться лише вирази параметрів.
+ *
+ * `input` — перевірка `p_expected_values`: та сама, що й `p_item`, над ключами
+ * зміни — без ключа таблиці, без `tabular`, без обов'язкового ключа й без гілки
+ * за версією. Набір ключів бази дорівнює набору ключів зміни: «сліпе» поле без
+ * бази неможливе й при ваді T3. База поряд з ТЧ — та сама відмова: її ніщо б не
+ * перевірило; порожня база пропустила б перевірку версії без жодного поля.
+ * Кожна відмова називає аргумент, а не колонку: колонку `DETAIL` T3 читав би як
+ * шлях реквізиту `values`.
+ *
+ * `check` — порівняння під замком рядка й після права над «до» (спека П4 §6.6):
+ * відмова — `conflict` `fields` з поточною версією, без переліку полів і
+ * значень (§6.10).
  */
-function expectedInputLines(contract: CatalogCommandContract): string[] {
+function fieldsRule(
+  contract: CatalogCommandContract,
+  { values, refused, tabular, keys }: FieldsInput
+): { input: string[]; check: string[] } {
+  const { table, updateKeys, versionColumn } = contract
   const refuse = invalid(sqlLiteral(E.invalid.expectedValues))
-  const keysOf = (param: string, except: string) =>
-    `ARRAY(SELECT k.k FROM jsonb_object_keys(${param}) AS k(k)${except} ORDER BY k.k)`
-  return ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
-    ...ifThen(
-      `${EXPECTED_VERSION} IS NULL OR ${ITEM} ? 'tabular' OR ${EXPECTED_VALUES} = '{}'::jsonb`,
-      [refuse]
-    ),
-    ...inputLines({
-      table: contract.table,
-      param: EXPECTED_VALUES,
-      target: "v_exp",
-      shape: E.invalid.expectedValues,
-      keys: contract.updateKeys,
-      tabular: false,
-      fail: () => refuse,
-    }),
-    ...ifThen(
-      `${keysOf(ITEM, ` WHERE k.k <> ${sqlLiteral(contract.key)}`)} IS DISTINCT FROM ${keysOf(EXPECTED_VALUES, "")}`,
-      [refuse]
-    ),
-  ])
+  const given = `${values} IS NOT NULL`
+  return {
+    input: ifThen(given, [
+      ...ifThen(`${refused} OR ${tabular} OR ${values} = '{}'::jsonb`, [
+        refuse,
+      ]),
+      ...inputLines({
+        table,
+        param: values,
+        target: "v_exp",
+        shape: E.invalid.expectedValues,
+        keys: updateKeys,
+        tabular: false,
+        fail: () => refuse,
+      }),
+      ...ifThen(
+        `${keys(sqlLiteral(contract.key))} IS DISTINCT FROM ${keysOf(values, "")}`,
+        [refuse]
+      ),
+    ]),
+    check:
+      updateKeys.length === 0
+        ? []
+        : ifThen(given, [
+            `v_expected := ${rowJson(table, "v_exp")};`,
+            `v_current := ${rowJson(table, "v_old")};`,
+            ...ifThen(
+              fieldsDiffer(table, updateKeys, {
+                named: values,
+                expected: "v_expected",
+                current: "v_current",
+              }),
+              [conflict(E.conflict.fields, `v_old.${q(versionColumn)}::text`)]
+            ),
+          ]),
+  }
 }
 
 /**
- * Перевірка полів під замком рядка (спека П4 §6.6): відмова — `conflict`
- * `fields` з поточною версією, без переліку полів і значень (§6.10).
+ * Замок ієрархії до замка рядка (спека П4 §6.6): тригер ієрархії бере його
+ * після `UPDATE`, і без цього порядок «рядок → advisory» проти іншої команди
+ * «advisory → рядок» дав би `40P01`. `named` — умова «вхід називає батька».
  */
-function fieldsCheck(contract: CatalogCommandContract): string[] {
-  if (contract.updateKeys.length === 0) return []
-  const { table, versionColumn } = contract
-  return ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
-    `v_expected := ${rowJson(table, "v_exp")};`,
-    `v_current := ${rowJson(table, "v_old")};`,
-    ...ifThen(fieldsDiffer(table, contract.updateKeys), [
-      conflict(E.conflict.fields, `v_old.${q(versionColumn)}::text`),
-    ]),
-  ])
+function parentLock(
+  { hierarchy }: CatalogCommandContract,
+  { lock }: Pick<CoreParts, "lock">,
+  named: (parent: string) => string
+): string[] {
+  if (hierarchy === undefined) return []
+  return hierarchy.lockAlways
+    ? [lock]
+    : ifThen(named(sqlLiteral(hierarchy.parent)), [lock])
 }
+
+/** Переходи батька не змінюють, але його може присвоїти обробник таблиці. */
+const transitionLock = (
+  { hierarchy }: CatalogCommandContract,
+  { lock }: Pick<CoreParts, "lock">
+) => (hierarchy?.lockAlways === true ? [lock] : [])
+
+/**
+ * Замки ієрархій усього замикання — завжди й до замка рядка
+ * (`docs/architecture/write-core.md` «Порядок замків»): перелік цілей іде вже
+ * після ядра кореня, і замок, узятий аж там, дві команди брали б навхрест.
+ * Власний серед них потрібен і обробнику `beforeWrite`, що присвоює батька.
+ */
+const closureLocks = ({ marking }: CatalogCommandContract) =>
+  (marking?.locks ?? []).map(
+    (hierarchy) => `PERFORM ${hierarchyLockSql(hierarchy)};`
+  )
 
 interface CreateParts {
   context: string[]
@@ -2544,14 +2642,8 @@ function markDeletionFunction(
           invalid(sqlLiteral(E.invalid.expectedVersion)),
         ])),
     ...parts.context(action, root),
-    // Замки ієрархій усього замикання — завжди й до замка рядка
-    // (`docs/architecture/write-core.md` «Порядок замків»): перелік цілей іде вже після ядра кореня, і
-    // замок, узятий аж там, дві команди брали б навхрест. Власний серед них
-    // потрібен і обробнику `beforeWrite`, що присвоює батька.
-    ...(contract.marking?.locks ?? []).map(
-      (hierarchy) => `PERFORM ${hierarchyLockSql(hierarchy)};`
-    ),
-    ...parts.lockedOld(root, "NO KEY UPDATE", false, target),
+    ...closureLocks(contract),
+    ...parts.lockedOld(root, "NO KEY UPDATE", { optional: target }),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
     // Колонка й значення — з переходу дії `post` (факт реєстру), не з виду:
     // проведений документ не позначається. Проведеність перед позначкою
@@ -2661,7 +2753,7 @@ function publicationFunction(
       invalid(sqlLiteral(E.invalid.expectedVersion)),
     ]),
     ...parts.context(action, root),
-    ...(contract.hierarchy?.lockAlways === true ? [parts.lock] : []),
+    ...transitionLock(contract, parts),
     ...parts.lockedOld(root, "NO KEY UPDATE"),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
     ...(marked === undefined
@@ -2706,14 +2798,13 @@ function publicationFunction(
 
 /**
  * Ядра оболонки проведення документа (проведення «Ядра проведення»): `post`,
- * `unpost`, `lock`, `reopen` і `mark_lock` на тих самих частинах, що й решта
- * ядер. Є лише в документа, який проводить рухи (`contract.posting`).
+ * `unpost` і `reopen` на тих самих частинах, що й решта ядер. Є лише в документа, який проводить рухи (`contract.posting`).
  */
 function postingKernels(
   contract: CatalogCommandContract,
   parts: CoreParts
 ): { fn: QualifiedName; args: string; sql: string }[] {
-  const { posting, actions } = contract
+  const { posting } = contract
   if (posting === undefined) return []
   const { functions } = posting
   const args = "uuid, bigint"
@@ -2728,30 +2819,6 @@ function postingKernels(
       args,
       sql: postingStateFunction(contract, functions.unpost, "unpost", parts),
     },
-    {
-      fn: functions.lock,
-      args,
-      sql: lockFunction(
-        contract,
-        functions.lock,
-        { action: actions.update, versionRequired: false },
-        parts
-      ),
-    },
-    ...(actions.markDeletion === undefined
-      ? []
-      : [
-          {
-            fn: functions.markLock,
-            args,
-            sql: lockFunction(
-              contract,
-              functions.markLock,
-              { action: actions.markDeletion, versionRequired: true },
-              parts
-            ),
-          },
-        ]),
     {
       fn: functions.reopen,
       args,
@@ -2947,36 +3014,122 @@ function postingStateFunction(
 }
 
 /**
- * `<t>_lock` і `<t>_mark_lock` (проведення «Операції й пакет»): ядро фази замка
- * з контекстом і правом операції, яку вона починає, — `FOR NO KEY UPDATE` під
- * RLS, версія, право; рядок повертає без змін. Окрема функція на дію, а не
- * параметр виклику: чи обов'язкова версія, вирішує генератор, тож викликач
- * звірки не обійде. Без версії йде лише `update` виду `fields`.
+ * `<t>_lock(p_action, p_id, p_expected_version, p_expected_values, p_keys)`
+ * (ADR-0204): замок наявного рядка з судом права до першого рядка коду
+ * застосунку. Рядок повертає без змін; стан (проведено, позначено,
+ * предвизначено) далі судить ядро операції.
+ *
+ * Гілка — на кожну операцію, яку об'єкт має, а дія контексту, право й правило
+ * версії в ній — літерали: параметр обирає гілку, але звірки не обійде.
+ * Порядок і частини — ті самі, що в ядрі операції, тож відмова однакова.
+ *
+ * `p_keys` — колонки входу, разом із `tabular`, до коду застосунку: за ними
+ * замок бачить зміну батька й поле, якому не дали очікуваного значення. Їх
+ * читає лише `update`: решта дій значень не несе.
  */
 function lockFunction(
   contract: CatalogCommandContract,
-  fn: QualifiedName,
-  { action, versionRequired }: { action: string; versionRequired: boolean },
   parts: CoreParts
 ): string {
-  const root = ROOT_ID
-  const statements = [
-    ...(versionRequired
-      ? ifThen(`${EXPECTED_VERSION} IS NULL`, [
-          invalid(sqlLiteral(E.invalid.expectedVersion)),
-        ])
-      : []),
-    ...parts.context(action, root),
-    ...parts.lockedOld(root, "NO KEY UPDATE", false, !versionRequired),
-    ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
-    "v_row := v_old;",
-    ...resultLines(contract, root, false),
+  const { actions, marking } = contract
+  const { action, root, version, values, keys } = LOCK
+  const refuse = (detail: string) => [invalid(sqlLiteral(detail))]
+  const versionRequired = ifThen(
+    `${version} IS NULL`,
+    refuse(E.invalid.expectedVersion)
+  )
+  // Поля судить лише `update`: в іншій дії вони лишилися б незвіреними мовчки.
+  const noValues = ifThen(
+    `${values} IS NOT NULL`,
+    refuse(E.invalid.expectedValues)
+  )
+  const fields = fieldsRule(contract, LOCK_FIELDS)
+  const branch = (
+    right: string,
+    steps: {
+      input: string[]
+      locks: string[]
+      check?: Omit<VersionCheck, "version">
+      fields?: string[]
+    }
+  ) => [
+    ...steps.input,
+    ...parts.context(right, root),
+    ...steps.locks,
+    ...parts.lockedOld(root, "NO KEY UPDATE", { version, ...steps.check }),
+    ...parts.rightsIf(right, "update", "v_old", E.forbidden.noRight),
+    ...(steps.fields ?? []),
+  ]
+  const transition = (right: string) =>
+    branch(right, {
+      input: [...versionRequired, ...noValues],
+      locks: transitionLock(contract, parts),
+    })
+  // Ціль поширення версії не несе. Що рядок справді ціль, база не перевіряє:
+  // `NULL` передає лише T3 і лише для фази цілі.
+  const target = marking?.target === true
+  const branches: [operation: string, lines: string[]][] = [
+    [
+      "update",
+      branch(actions.update, {
+        input: [
+          ...ifThen(
+            `${version} IS NULL AND ${values} IS NULL`,
+            refuse(E.invalid.expectedVersion)
+          ),
+          // Без переліку замок ієрархії мовчки не взявся б.
+          ...ifThen(`${keys} IS NULL`, refuse(E.invalid.keys)),
+          ...fields.input,
+        ],
+        locks: parentLock(contract, parts, (p) => `${p} = ANY (${keys})`),
+        check: { values },
+        fields: fields.check,
+      }),
+    ],
+    ...(actions.markDeletion === undefined
+      ? []
+      : [
+          [
+            "markDeletion",
+            branch(actions.markDeletion, {
+              input: [...(target ? [] : versionRequired), ...noValues],
+              locks: closureLocks(contract),
+              check: { optional: target },
+            }),
+          ] satisfies [string, string[]],
+        ]),
+    ...(["publish", "unpublish"] as const).flatMap(
+      (operation): [string, string[]][] => {
+        const right = actions[operation]
+        return right === undefined ? [] : [[operation, transition(right)]]
+      }
+    ),
   ]
   return coreFunction(
-    fn,
-    "p_id uuid, p_expected_version bigint",
-    ["v_old record;", "v_row record;", "v_result jsonb;"],
-    statements
+    contract.functions.lock,
+    "p_action text, p_id uuid, p_expected_version bigint, p_expected_values jsonb, p_keys text[]",
+    [
+      "v_exp record;",
+      "v_expected jsonb;",
+      "v_current jsonb;",
+      "v_old record;",
+      "v_row record;",
+      "v_key text;",
+      "v_result jsonb;",
+    ],
+    [
+      ...parts.closedToAct,
+      ...branches.flatMap(([operation, lines], i) => [
+        `${i === 0 ? "IF" : "ELSIF"} ${action} = ${sqlLiteral(operation)} THEN`,
+        ...indent(lines),
+      ]),
+      // Сюди ж іде й `NULL`: жодна умова з ним не істинна.
+      "ELSE",
+      ...indent(refuse(E.invalid.action)),
+      "END IF;",
+      "v_row := v_old;",
+      ...resultLines(contract, root, false),
+    ]
   )
 }
 

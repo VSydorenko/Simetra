@@ -25,6 +25,7 @@ import {
   CLIENT,
   COMMIT,
   EPOCH,
+  LOCK,
   OPEN,
   RIGHTS,
   ROLLBACK,
@@ -33,6 +34,7 @@ import {
   assignPhase,
   call,
   context,
+  coreRow,
   session,
   setup,
   type Override,
@@ -130,6 +132,10 @@ const marking = (
           ? { rows: given.map((row) => ({ ...row })) }
           : given
       }
+      if (text.includes("_lock")) {
+        const [, id, version] = params
+        return { rows: [{ r: coreRow(id!, Number(version ?? BEFORE)) }] }
+      }
       return text.includes("_mark_deletion") ? markCore(params) : undefined
     },
     { catalog: markCatalog, objectModules, ...options }
@@ -161,6 +167,11 @@ const markPhase = (
     version,
     value,
   ]),
+]
+/** Замок рядка з `beforeWrite`; `version` `null` — фаза цілі. */
+const lockPhase = (table: string, id: string, version: string | null) => [
+  context("markDeletion", table, id),
+  call(`${table}_lock`, LOCK, ["markDeletion", id, version, null, null]),
 ]
 const listing = (id: string, limit: number, value = "true") => [
   context("markDeletion", "party", id),
@@ -220,13 +231,18 @@ describe("propagation of markDeletion", () => {
     const result = await runtime.run(session, mark())
     expect(db.calls).toEqual(
       committed(
+        lockPhase("party", ROOT, "1"),
         markPhase("party", ROOT, "1"),
         assignPhase(key(9)),
         // Фаза `ctx.run` хука — не ціль: межі цілей вона не зменшує.
         listing(ROOT, MARK_TARGETS_MAX),
-        markPhase("party", CHILD, null),
-        markPhase("deal", DEAL_2, null),
-        markPhase("deal", DEAL_1, null)
+        // Версії ціль не має: її дає замок, і ядро звіряє вже її.
+        lockPhase("party", CHILD, null),
+        markPhase("party", CHILD, String(BEFORE)),
+        lockPhase("deal", DEAL_2, null),
+        markPhase("deal", DEAL_2, String(BEFORE)),
+        lockPhase("deal", DEAL_1, null),
+        markPhase("deal", DEAL_1, String(BEFORE))
       )
     )
     expect(seen).toEqual([
@@ -374,6 +390,28 @@ describe("versions of target phases", () => {
       [DEAL_1, sent, "true"],
     ])
   })
+
+  // Версію «до» цілі з хуком дає замок, а не відповідь ядра: та сама пара.
+  it.each([
+    ["the version before the mark moves on", BEFORE, String(AFTER)],
+    ["another version goes to the lock as is", BEFORE - 1, String(BEFORE - 1)],
+  ])(
+    "a later operation over a target with beforeWrite: %s",
+    async (_, own, sent) => {
+      const { db, runtime } = await marking(of(deal, DEAL_1), {
+        "Catalog.Deal": { beforeWrite: ({ draft }) => draft },
+      })
+      await runtime.run(session, [mark(), mark(DEAL_1, own, true, DEAL)])
+      const locks = db.calls.flatMap((c) =>
+        "text" in c && c.text.includes('"deal_lock"') ? [c.params[2]] : []
+      )
+      expect(locks).toEqual([null, sent])
+      expect(cores(db.calls, "deal")).toEqual([
+        [DEAL_1, String(BEFORE), "true"],
+        [DEAL_1, sent, "true"],
+      ])
+    }
+  )
 
   // Поза згорткою (`inChain`): ціль з ядром `delete` дає лише довідник
   // членства, тож шлях видалення тримає порт-фейк, а публікацію — ще й база.
@@ -540,8 +578,8 @@ describe("the limit of targets and of spawned phases", () => {
     expect(cores(refused.db.calls, "deal")).toHaveLength(30)
   })
 
-  // Обидва переліки дістають той самий залишок, і кожен — у межі.
-  it("two parallel ctx.run(markDeletion) with the same p_limit do not pass it together", async () => {
+  // Фази `ctx.run` одного хука йдуть по черзі, хоч хук і почав їх разом.
+  it("two ctx.run(markDeletion) started together share the limit: the second gets the rest", async () => {
     const parallel = (each: number) =>
       marking((root) => deals(each, root === ROOT ? 100 : 200), {
         "Catalog.Client": {
@@ -558,7 +596,7 @@ describe("the limit of targets and of spawned phases", () => {
     expect(
       await failureOf(refused.runtime.run(session, onClient))
     ).toStrictEqual(TOO_MANY)
-    expect(limits(refused.db.calls)).toEqual(["50", "50"])
+    expect(limits(refused.db.calls)).toEqual(["50", "24"])
     expect(refused.db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
   })
 
@@ -579,7 +617,7 @@ describe("the limit of targets and of spawned phases", () => {
     expect(
       await failureOf(refused.runtime.run(session, onClient))
     ).toStrictEqual(TOO_MANY)
-    expect(limits(refused.db.calls)).toEqual(["38", "38"])
+    expect(limits(refused.db.calls)).toEqual(["38", "18"])
   })
 
   it("after the targets ctx.run has only the rest of BATCH_MAX", async () => {
@@ -887,7 +925,7 @@ describe("a refusal inside a target phase", () => {
     const { error: thrown, db, log } = await fails(...args)
     expect(thrown).toStrictEqual({ ...error, fate: "not_applied" })
     // Перша ціль відбулась, а команда відкочена.
-    expect(cores(db.calls, "deal")[0]).toEqual([DEAL_1, null, "true"])
+    expect(cores(db.calls, "deal")[0]).toEqual([DEAL_1, String(BEFORE), "true"])
     expect(texts(db.calls)).not.toContain("COMMIT")
     expect(db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
 
@@ -915,6 +953,46 @@ describe("a refusal inside a target phase", () => {
     ])
     expect(JSON.stringify(records)).not.toContain(DEAL_2)
   })
+
+  it.each([
+    ["no right", FORBIDDEN("no-right"), forbidden],
+    [
+      "another version",
+      refused({
+        code: "P0001",
+        message: "command.conflict",
+        detail: "version",
+        hint: "9",
+      }),
+      { code: "command.conflict", reason: "version" },
+    ],
+  ])(
+    "a refusal of the lock (%s) gives code and reason only, before the hook of the target",
+    async (_, answer, error) => {
+      const hooks: string[] = []
+      const { db, runtime } = await marking(
+        TARGETS,
+        {
+          "Catalog.Deal": {
+            beforeWrite({ ctx, draft }) {
+              hooks.push(ctx.id)
+              return draft
+            },
+          },
+        },
+        (text, params) =>
+          text.includes("deal_lock") && params[1] === DEAL_2
+            ? answer
+            : undefined
+      )
+      expect(await failureOf(runtime.run(session, mark()))).toStrictEqual({
+        ...error,
+        fate: "not_applied",
+      })
+      expect(hooks).toEqual([DEAL_1])
+      expect(cores(db.calls, "deal")).toHaveLength(1)
+    }
+  )
 
   it("the root keeps the full error of its own hook", async () => {
     const { runtime, log } = await marking(TARGETS, {

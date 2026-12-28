@@ -683,6 +683,8 @@ export interface TransactionHandle {
    * or `BATCH_MAX`.
    */
   countTargets(count: number): boolean
+  /** The end of the budget of the command, as `performance.now()`. */
+  readonly deadline: number
   /** The body has left: nothing it started may act through the handle or `ctx`. */
   readonly ended: boolean
   /** Targets {@link countTargets} still accepts. */
@@ -792,7 +794,7 @@ class Transaction implements TransactionHandle {
     /** Номер спроби транзакції (з 1). */
     private readonly attempt: number,
     private readonly row: ModeRow<never>,
-    private readonly deadline: number,
+    readonly deadline: number,
     private readonly map: Mapper,
     /** Стан рантайму; `undefined` лише в режимі `start`. */
     private readonly runtime: RuntimeState | undefined
@@ -844,8 +846,7 @@ class Transaction implements TransactionHandle {
     )
 
   /**
-   * Лік і звірка — один синхронний крок: інакше паралельні `ctx.run` бачили б
-   * той самий залишок.
+   * Лік і звірка — один синхронний крок: між ними не стане інша фаза.
    */
   countSpawned(count: number): boolean {
     this.spawnedPhases += count

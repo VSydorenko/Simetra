@@ -807,6 +807,21 @@ describe("sumDecimals", () => {
   ])("%s", (_, values, expected) => {
     expect(sumDecimals(values)).toBe(expected)
   })
+
+  it.each<
+    [string, (number | string | null | undefined)[], number, string | undefined]
+  >([
+    ["an empty cell adds nothing", ["1.5", null, 2], 2, "3.50"],
+    ["no values", [], 2, "0.00"],
+    ["only empty cells", [null, null], 2, "0.00"],
+    // Доданки окремо дали б 0.00: округлюється лише точна сума.
+    ["rounded once, after the exact sum", ["0.004", "0.004"], 2, "0.01"],
+    ["a negative half goes away from zero", ["-0.125"], 2, "-0.13"],
+    // Пропущений рядок лишив би підсумок, схожий на правильний.
+    ["an unfinished line", ["1", undefined], 2, undefined],
+  ])("at a scale: %s", (_, values, scale, expected) => {
+    expect(sumDecimals(values, scale)).toBe(expected)
+  })
 })
 
 describe("multiplyDecimals", () => {

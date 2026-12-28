@@ -47,7 +47,17 @@ import type { RowOperation } from "../values"
 
 const DOC = { kind: "Document" as const, name: "Doc" }
 const SAVE_SQL = "$1::jsonb, $2::bigint, $3::jsonb"
-const PAIR = "$1::uuid, $2::bigint"
+const LOCK_SQL = "$1::text, $2::uuid, $3::bigint, $4::jsonb, $5::text[]"
+/** Замок зміни `code` за версією — вхід більшості кейсів. */
+const lockBy = (version: number, keys = '{"id","code"}') => [
+  "update",
+  ID,
+  String(version),
+  null,
+  keys,
+]
+/** Замок зміни `code` за полями з базою `{ code: "A" }`: версії немає. */
+const LOCK_BY_FIELDS = ["update", ID, null, '{"code":"A"}', '{"id","code"}']
 
 const target = (fn: string, ctx: StandardAction) => ({
   function: { schema: "public", name: `doc_${fn}` },
@@ -55,11 +65,8 @@ const target = (fn: string, ctx: StandardAction) => ({
 })
 const operations: RuntimeObject["operations"] = {
   create: target("save", "create"),
-  update: { ...target("save", "update"), lock: target("lock", "update") },
-  markDeletion: {
-    ...target("mark_deletion", "markDeletion"),
-    lock: target("mark_lock", "markDeletion"),
-  },
+  update: target("save", "update"),
+  markDeletion: target("mark_deletion", "markDeletion"),
   post: { ...target("post", "post"), recorderForeignKeys: [], registers: [] },
   unpost: { ...target("unpost", "unpost"), reopen: target("reopen", "unpost") },
 }
@@ -117,13 +124,13 @@ function world(initial: { version: number; posted: boolean }) {
     const fn = /"public"\."doc_(\w+)"/.exec(text)?.[1]
     if (fn === undefined) return undefined
     log.push(fn)
-    const version = fn === "save" ? params[1] : params[1]
-    // `lock` і `save` за полями версії не звіряють, коли вона `NULL`.
+    const version = fn === "lock" ? params[2] : params[1]
+    // `lock` і `save` за полями версії не звіряють.
     const byFields = fn === "save" && params[2] !== null
     if (!byFields && version !== null && Number(version) !== row.version) {
       return conflict()
     }
-    if (fn === "lock" || fn === "mark_lock") return result()
+    if (fn === "lock") return result()
     // Страховка ядра позначки: проведеного рядка воно не позначає.
     if (fn === "mark_deletion" && row.posted) {
       return { error: { code: "P0001", message: "document.posted" } }
@@ -184,7 +191,7 @@ describe("lock and reopen phases of a document update", () => {
     expect(db.calls[1]).toEqual(BEGIN)
     expect(db.calls.slice(OPEN.length, OPEN.length + 4)).toEqual([
       context("update", "doc", ID),
-      call("doc_lock", PAIR, [ID, "10"]),
+      call("doc_lock", LOCK_SQL, lockBy(10)),
       context("update", "doc", ID),
       call("doc_save", SAVE_SQL, [
         JSON.stringify({ id: ID, code: "B" }),
@@ -200,7 +207,7 @@ describe("lock and reopen phases of a document update", () => {
     await result
     expect(w.log).toEqual(["lock", "reopen", "save", "post"])
     // lock 10 → (10), reopen на версії замка → 11, save на версії reopen → 12, post → 13.
-    expect(kernelParams(db, "lock")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "lock")).toEqual([lockBy(10)])
     expect(kernelParams(db, "reopen")).toEqual([[ID, "10"]])
     expect(kernelParams(db, "save").map((p) => p[1])).toEqual(["11"])
     expect(kernelParams(db, "post")).toEqual([[ID, "12"]])
@@ -210,24 +217,92 @@ describe("lock and reopen phases of a document update", () => {
     expect(contexts).toEqual(["update", "unpost", "update", "post"])
   })
 
-  it("skips the version check in the lock only for a by-fields update", async () => {
+  // Поля звіряє замок, ще до повторного відкриття: `save` дістає вже версію й
+  // відповідає самим рядком, а версія «до» — із замка.
+  it.each([
+    ["a draft", false, "10", ["lock", "save"]],
+    ["a posted row", true, "11", ["lock", "reopen", "save", "post"]],
+  ])(
+    "the lock judges a by-fields update of %s; the save gets the version",
+    async (_, isPosted, version, log) => {
+      const w = world({ version: 10, posted: isPosted })
+      const { db, result } = await run(
+        w,
+        upd({ expectedValues: { code: "A" } }, 3) as Operation
+      )
+      const { operations } = await result
+      expect(w.log).toEqual(log)
+      expect(kernelParams(db, "lock")).toEqual([LOCK_BY_FIELDS])
+      expect(kernelParams(db, "save")).toEqual([
+        [JSON.stringify({ id: ID, code: "B" }), version, null],
+      ])
+      expect(operations[0]!.previousVersion).toBe(10)
+    }
+  )
+
+  it("other fields refuse in the lock: the document is not reopened", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(
+      {
+        ...w,
+        override: (text, params) => {
+          const answer = w.override(text, params)
+          return text.includes('"doc_lock"')
+            ? {
+                error: {
+                  code: "P0001",
+                  message: "command.conflict",
+                  detail: "fields",
+                  hint: "10",
+                },
+              }
+            : answer
+        },
+      },
+      upd({ expectedValues: { code: "X" } }, 3) as Operation
+    )
+    expect(await failureOf(result)).toMatchObject({
+      code: "command.conflict",
+      reason: "fields",
+      currentVersion: 10,
+    })
+    expect(w.log).toEqual(["lock"])
+  })
+
+  it("the keys of the lock name the tabular part of the input", async () => {
+    const w = world({ version: 10, posted: false })
+    const { db, result } = await run(
+      {
+        ...w,
+        override: (text, params) =>
+          text.includes(" AS missing ")
+            ? { rows: [] }
+            : w.override(text, params),
+      },
+      upd({
+        tabularSections: { lines: [{ ref: OTHER, qty: 1 }] },
+      }) as Operation
+    )
+    await result
+    expect(kernelParams(db, "lock")).toEqual([
+      lockBy(10, '{"id","code","tabular"}'),
+    ])
+  })
+
+  it("the lock judges the fields of an object with beforeWrite too: a stale version is no conflict", async () => {
     const w = world({ version: 10, posted: false })
     const { db, result } = await run(
       w,
-      upd({ expectedValues: { code: "A" } }, 3)
+      upd({ expectedValues: { code: "A" } }, 3),
+      {
+        "Document.Doc": { beforeWrite: ({ draft }) => draft },
+      }
     )
-    await result
-    expect(kernelParams(db, "lock")).toEqual([[ID, null]])
-  })
-
-  it("checks the version in the lock for an object with beforeWrite and expectedValues", async () => {
-    const w = world({ version: 10, posted: false })
-    const { result } = await run(w, upd({ expectedValues: { code: "A" } }, 3), {
-      "Document.Doc": { beforeWrite: ({ draft }) => draft },
-    })
-    expect(await failureOf(result)).toMatchObject({
-      code: "command.conflict",
-    })
+    const { operations } = await result
+    expect(kernelParams(db, "lock")).toEqual([LOCK_BY_FIELDS])
+    expect(operations).toMatchObject([
+      { previousVersion: 10, writtenVersion: 11 },
+    ])
   })
 })
 
@@ -268,7 +343,7 @@ describe("update of a posted document posts it again itself (#1449)", () => {
       "posting",
     ])
     // Кожна фаза йде від версії попередньої: 10, відкриття 11, запис 12.
-    expect(kernelParams(db, "lock")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "lock")).toEqual([lockBy(10)])
     expect(kernelParams(db, "reopen")).toEqual([[ID, "10"]])
     expect(kernelParams(db, "save").map((p) => p[1])).toEqual(["11"])
     expect(kernelParams(db, "post")).toEqual([[ID, "12"]])
@@ -297,7 +372,7 @@ describe("update of a posted document posts it again itself (#1449)", () => {
       upd({ expectedValues: { code: "A" } }, 3) as Operation
     )
     const { operations } = await result
-    expect(kernelParams(db, "lock")).toEqual([[ID, null]])
+    expect(kernelParams(db, "lock")).toEqual([LOCK_BY_FIELDS])
     expect(kernelParams(db, "post")).toEqual([[ID, "12"]])
     expect(operations).toMatchObject([
       { previousVersion: 10, writtenVersion: 13 },
@@ -722,7 +797,7 @@ describe("markDeletion of a document unposts it itself (#1409)", () => {
     })
     const { operations, changes } = await result
     expect(w.log).toEqual([
-      "mark_lock",
+      "lock",
       "unpost",
       "undoPosting",
       "beforeWrite",
@@ -731,7 +806,9 @@ describe("markDeletion of a document unposts it itself (#1409)", () => {
     ])
     expect(seen).toEqual([["unpost", false], ["markDeletion"]])
     // Кожна фаза йде від версії попередньої: замок 10, скасування 10 → 11.
-    expect(kernelParams(db, "mark_lock")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "lock")).toEqual([
+      ["markDeletion", ID, "10", null, null],
+    ])
     expect(kernelParams(db, "unpost")).toEqual([[ID, "10"]])
     expect(kernelParams(db, "mark_deletion")).toEqual([[ID, "11", "true"]])
     const contexts = phases(db)
@@ -745,6 +822,45 @@ describe("markDeletion of a document unposts it itself (#1409)", () => {
       { id: ID, version: 12, operation: "markDeletion" },
     ])
     expect(changes).toHaveLength(1)
+  })
+
+  // Зняття позначки проведення не чіпає, але хук стоїть за замком і тут.
+  it.each([
+    ["with beforeWrite takes the lock and does not unpost", true],
+    ["without a hook goes straight to the core", false],
+  ])("a removal of the mark %s", async (_, hooked) => {
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(
+      w,
+      unmark,
+      hooked
+        ? {
+            "Document.Doc": {
+              beforeWrite: ({ draft }) => {
+                w.log.push("beforeWrite")
+                return draft
+              },
+            },
+          }
+        : {}
+    )
+    const { operations } = await result
+    expect(w.log).toEqual([
+      ...(hooked ? ["lock", "beforeWrite"] : []),
+      "mark_deletion",
+    ])
+    expect(operations).toMatchObject([
+      { previousVersion: 10, writtenVersion: 11 },
+    ])
+  })
+
+  it("a removal of the mark of a posted row with beforeWrite is judged by the core, not unposted", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, unmark, {
+      "Document.Doc": { beforeWrite: ({ draft }) => draft },
+    })
+    expect(await failureOf(result)).toMatchObject({ code: "command.invalid" })
+    expect(w.log).toEqual(["lock", "mark_deletion"])
   })
 
   // Скасування — сигнальна фаза (docs/architecture/realtime.md «Злиття»), хоч
@@ -767,7 +883,7 @@ describe("markDeletion of a document unposts it itself (#1409)", () => {
     })
     expect(doc.signal).toBe(true)
     expect(order).toEqual([
-      "mark_lock",
+      "lock",
       "unpost",
       "merge",
       "mark_deletion",
@@ -779,7 +895,7 @@ describe("markDeletion of a document unposts it itself (#1409)", () => {
     const w = world({ version: 10, posted: false })
     const { result } = await run(w, act("markDeletion", 10))
     await result
-    expect(w.log).toEqual(["mark_lock", "mark_deletion"])
+    expect(w.log).toEqual(["lock", "mark_deletion"])
   })
 
   it("mark false: no lock phase; the kernel refuses a posted row", async () => {
@@ -809,14 +925,14 @@ describe("markDeletion of a document unposts it itself (#1409)", () => {
       },
     })
     const { changes } = await result
-    expect(w.log).toEqual(["unpost", "mark_lock", "mark_deletion"])
+    expect(w.log).toEqual(["unpost", "lock", "mark_deletion"])
     expect(undone).toBe(1)
     expect(changes.map((c) => c.operation)).toEqual(["unpost", "markDeletion"])
   })
 
   it.each([
     ["unpost", "unpost"],
-    ["mark_lock", "markDeletion"],
+    ["lock", "markDeletion"],
   ])("a refused right in %s names the operation %s", async (fn, operation) => {
     const w = world({ version: 10, posted: true })
     const { result } = await run(
@@ -903,7 +1019,7 @@ describe("previousVersion and writtenVersion of the document phases", () => {
     })
     const { operations, changes } = await result
     // Позначка проведеного спершу скасовує проведення (12), тоді пише себе (13).
-    expect(w.log).toEqual(["post", "mark_lock", "unpost", "mark_deletion"])
+    expect(w.log).toEqual(["post", "lock", "unpost", "mark_deletion"])
     expect(changes.map((c) => c.version)).toEqual([11, 13])
     expect(operations.map((o) => o.writtenVersion)).toEqual([11])
   })
@@ -930,7 +1046,7 @@ describe("the version carrier", () => {
       action: "create",
       object: DOC,
       id: ID,
-      values: { code: "A" },
+      values: { code: "A", company: COMPANY },
     } as Operation
     const { db, result } = await run(w, [create, act("post")])
     await result
@@ -1053,9 +1169,9 @@ describe("the version carrier", () => {
 })
 
 describe("static refusals of the batch rule", () => {
-  const refusal = (input: unknown, hooks = {}) => {
+  const refusal = (input: unknown) => {
     try {
-      prepareInput(docCatalog, input, { ...PREPARE, objectModules: hooks })
+      prepareInput(docCatalog, input, PREPARE)
     } catch (e) {
       if (e instanceof CommandFailure) return e.error
       throw e
@@ -1088,15 +1204,30 @@ describe("static refusals of the batch rule", () => {
     ["[update by fields, update by fields]", [fields, fields]],
     [
       "[create, post]",
-      [{ action: "create", object: DOC, id: ID }, act("post")],
+      [
+        {
+          action: "create",
+          object: DOC,
+          id: ID,
+          values: { company: COMPANY },
+        },
+        act("post"),
+      ],
     ],
   ])("accepts %s", (_, input) => {
     expect(refusal(input)).toBeUndefined()
   })
 
-  it("treats expectedValues with beforeWrite as the version kind", () => {
-    const hooks = { "Document.Doc": { beforeWrite: () => ({}) } }
-    expect(refusal([fields, act("post")], hooks)).toBeUndefined()
+  it("[update by fields, post] is refused also with beforeWrite, before the database", async () => {
+    const w = world({ version: 3, posted: false })
+    const { db, result } = await run(w, [fields, act("post")] as Operation[], {
+      "Document.Doc": { beforeWrite: ({ draft }) => draft },
+    })
+    expect(await failureOf(result)).toMatchObject({
+      code: "command.invalid",
+      path: "expectedVersion",
+    })
+    expect(db.calls).toEqual([])
   })
 
   it("refuses post and unpost on an object without them before the database", () => {

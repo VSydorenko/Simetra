@@ -6,6 +6,7 @@ import {
   type DiagnosticRecord,
 } from "simetra/model"
 import type {
+  BeforeWriteContext,
   HookContext,
   HookOperation,
   ObjectModule,
@@ -47,6 +48,7 @@ import {
   CLIENT,
   EPOCH,
   COMMIT,
+  LOCK,
   MEMBER_ROW,
   OPEN,
   ORGANIZATION,
@@ -57,6 +59,7 @@ import {
   SAVE,
   TICKET,
   USER,
+  admitCreate,
   answer,
   assign,
   assignPhase,
@@ -85,6 +88,7 @@ type Modules = Record<string, ObjectModule<object>>
 type Row = Record<string, unknown>
 
 const THIRD = "55555555-5555-4555-8555-555555555555"
+const FOURTH = "66666666-6666-4666-8666-666666666666"
 const rights = (id = OTHER, code = "R"): HookOperation => ({
   action: "create",
   object: RIGHTS,
@@ -116,13 +120,33 @@ const createTicket = (id = OTHER, code = "R"): HookOperation => ({
   action: "create",
   object: TICKET,
   id,
-  values: { code },
+  values: { code, company: COMPANY },
 })
 const ticketCreatePhase = (id = OTHER, code = "R") => [
   context("create", "ticket", id),
-  call("ticket_save", SAVE, [JSON.stringify({ id, code }), null, null]),
+  call("ticket_save", SAVE, [
+    JSON.stringify({ id, code, company_id: COMPANY }),
+    null,
+    null,
+  ]),
 ]
-const CLOSED: unknown[] = [...OPEN, ROLLBACK, { release: false }]
+/** `create` клієнта, що відмовив у своєму `beforeWrite`: допуск і відкат. */
+const ADMITTED: unknown[] = [
+  ...OPEN,
+  admitCreate("client"),
+  ROLLBACK,
+  { release: false },
+]
+/** Замок рядка за версією `version` під контекстом операції `action`. */
+const lockPhase = (
+  table: string,
+  action: string,
+  version: string,
+  keys: string | null = null
+) => [
+  context(action, table, ID),
+  call(`${table}_lock`, LOCK, [action, ID, version, null, keys]),
+]
 
 /** Рядок ядра довідника прав — з ключем із `p_item` виклику. */
 const rightsCore: Override = (text, params) =>
@@ -184,12 +208,11 @@ afterEach(async () => {
 })
 
 describe("hook order", () => {
-  it("sets the phase context after beforeWrite; a ctx.run phase sets its own first", async () => {
+  it("sets the context of each phase right before its core: the row first, then the phase of ctx.run", async () => {
     const { db, runtime } = await withModules({
       "Catalog.Client": {
-        async beforeWrite({ ctx, draft }) {
+        async onWrite({ ctx }) {
           await ctx.run(createTicket())
-          return draft
         },
       },
     })
@@ -197,21 +220,21 @@ describe("hook order", () => {
     // Інваріант 3: ядро кожної фази — одразу після свого контексту.
     expect(db.calls).toEqual([
       ...OPEN,
-      ...ticketCreatePhase(),
       ...clientPhase,
+      ...ticketCreatePhase(),
       EPOCH,
       COMMIT,
       { release: false },
     ])
     // Набір змін — і фази `ctx.run`; рядки — лише операцій команди.
     expect(result.changes.map((c) => [c.object, c.id])).toEqual([
-      [TICKET, OTHER],
       [CLIENT, ID],
+      [TICKET, OTHER],
     ])
     expect(result.operations.map(({ row: r }) => r!.ref)).toEqual([ID])
   })
 
-  it("passes the draft returned by beforeWrite to the core", async () => {
+  it("admits the row, runs beforeWrite, then sets the context and passes its draft to the core", async () => {
     const { db, runtime } = await withModules({
       "Catalog.Client": {
         beforeWrite: ({ draft }) => ({
@@ -220,21 +243,26 @@ describe("hook order", () => {
       },
     })
     await runtime.run(session, create)
-    expect(db.calls[OPEN.length + 1]).toEqual(
+    expect(db.calls).toEqual([
+      ...OPEN,
+      admitCreate("client"),
+      context("create", "client", ID),
       call("client_save", SAVE, [
         JSON.stringify({ id: ID, code: "B", company_id: COMPANY }),
         null,
         null,
-      ])
-    )
+      ]),
+      EPOCH,
+      COMMIT,
+      { release: false },
+    ])
   })
 
   /**
-   * Спека П4 §6.9: `beforeWrite` виконується до замка рядка, тож для об'єкта з
-   * ним ядро перевіряє версію (`p_expected_values` — `NULL`); `onWrite` —
-   * під замком, CAS за полями лишається.
+   * ADR-0204: звірка — факт входу, а не об'єкта. З `beforeWrite` поля судить
+   * замок, і ядру йде його версія; без хука — саме ядро.
    */
-  describe("CAS by fields eligibility", () => {
+  describe("CAS by fields", () => {
     const updateByFields: Operation = {
       action: "update",
       object: CLIENT,
@@ -243,19 +271,48 @@ describe("hook order", () => {
       values: { code: "B" },
       expectedValues: { code: "A" },
     }
-    const saveOf = (expected: string | null) =>
+    const saveOf = (expected: string) =>
       call("client_save", SAVE, [
         JSON.stringify({ id: ID, code: "B" }),
         "2",
         expected,
       ])
 
-    it("passes NULL for an object whose module has beforeWrite", async () => {
-      const { db, runtime } = await withModules({
-        "Catalog.Client": { beforeWrite: ({ draft }) => draft },
-      })
-      await runtime.run(session, updateByFields)
-      expect(db.calls[OPEN.length + 1]).toEqual(saveOf(null))
+    it("with beforeWrite the lock judges the fields, and the core gets its version and no fields", async () => {
+      const { db, runtime } = await withModules(
+        { "Catalog.Client": { beforeWrite: ({ draft }) => draft } },
+        (text) =>
+          text.includes('"client_lock"')
+            ? { rows: [{ r: coreRow(ID, 7) }] }
+            : text.includes('"client_save"')
+              ? { rows: [{ r: coreRow(ID, 8) }] }
+              : undefined
+      )
+      const result = await runtime.run(session, updateByFields)
+      expect(db.calls).toEqual([
+        ...OPEN,
+        context("update", "client", ID),
+        call("client_lock", LOCK, [
+          "update",
+          ID,
+          null,
+          '{"code":"A"}',
+          '{"id","code"}',
+        ]),
+        context("update", "client", ID),
+        call("client_save", SAVE, [
+          JSON.stringify({ id: ID, code: "B" }),
+          "7",
+          null,
+        ]),
+        EPOCH,
+        COMMIT,
+        { release: false },
+      ])
+      // Клієнт знав версію 2: «до» каже замок, а не вхід.
+      expect(result.operations).toMatchObject([
+        { previousVersion: 7, writtenVersion: 8 },
+      ])
     })
 
     it("passes the base values for a module with onWrite only", async () => {
@@ -526,6 +583,7 @@ describe("tenant creation hooks", () => {
     const { db, runtime } = await setupRoots(
       (text) => {
         if (text.includes("simetra.command")) events.push("context")
+        if (text.includes("_admit")) events.push("admit")
         if (isCore(text)) events.push("core")
         return undefined
       },
@@ -564,6 +622,7 @@ describe("tenant creation hooks", () => {
     )
     await runtime.run(session, createOrganization)
     expect(events).toEqual([
+      "admit",
       "root.beforeWrite",
       "member.beforeWrite",
       "context",
@@ -690,7 +749,13 @@ describe("tenant creation hooks", () => {
         }
       )
       expect(db.calls.some((c) => "text" in c && isCore(c.text))).toBe(false)
-      expect(db.calls).toEqual(CLOSED)
+      // Право на корінь судять раз, за корінь: скоупу ще немає.
+      expect(db.calls).toEqual([
+        ...OPEN,
+        admitCreate("organization", null),
+        ROLLBACK,
+        { release: false },
+      ])
     }
   )
 })
@@ -786,7 +851,17 @@ describe("draft of beforeWrite", () => {
         pathKind,
         object: target.object,
       })
-      expect(db.calls).toEqual(CLOSED)
+      expect(db.calls).toEqual([
+        ...OPEN,
+        ...lockPhase(
+          target === update ? "client" : "order",
+          "update",
+          "1",
+          '{"id","code"}'
+        ),
+        ROLLBACK,
+        { release: false },
+      ])
     }
   )
 
@@ -819,7 +894,12 @@ describe("draft of beforeWrite", () => {
         object: CLIENT,
       })
       expect(seen).toEqual([{}])
-      expect(db.calls).toEqual(CLOSED)
+      expect(db.calls).toEqual([
+        ...OPEN,
+        ...lockPhase("client", "markDeletion", "1"),
+        ROLLBACK,
+        { release: false },
+      ])
     }
   )
 
@@ -851,7 +931,12 @@ describe("draft of beforeWrite", () => {
         pathKind: "structural",
         object: PAGE,
       })
-      expect(db.calls).toEqual(CLOSED)
+      expect(db.calls).toEqual([
+        ...OPEN,
+        ...lockPhase("page", action, "1"),
+        ROLLBACK,
+        { release: false },
+      ])
     }
   )
 
@@ -869,7 +954,7 @@ describe("draft of beforeWrite", () => {
         fate: "not_applied",
         code: "command.internal",
       })
-      expect(db.calls).toEqual(CLOSED)
+      expect(db.calls).toEqual(ADMITTED)
       expect(batchesOf(log)).toEqual([[hookFailure()]])
     }
   )
@@ -911,7 +996,7 @@ describe("draft of beforeWrite", () => {
         fate: "not_applied",
         code: "command.internal",
       })
-      expect(db.calls).toEqual(CLOSED)
+      expect(db.calls).toEqual(ADMITTED)
       expect(batchesOf(log)).toEqual([[hookFailure()]])
     }
   )
@@ -942,7 +1027,7 @@ describe("draft of beforeWrite", () => {
       fate: "not_applied",
       code: "command.internal",
     })
-    expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
+    expect(db.calls).toEqual(ADMITTED)
     expect(db.calls).not.toContainEqual(COMMIT)
     expect(batchesOf(log)).toEqual([[hookFailure()]])
   })
@@ -1027,7 +1112,7 @@ describe("hook failures", () => {
       const { db, runtime, log } = await withModules({
         "Catalog.Client": {
           [key]({ ctx }: { ctx: HookContext }) {
-            ctx.afterCommit(action)
+            if (key === "onWrite") ctx.afterCommit(action)
             throw boom
           },
         },
@@ -1042,7 +1127,7 @@ describe("hook failures", () => {
       expect((thrown as CommandFailure).cause).toBeUndefined()
       expect(db.calls).toEqual([
         ...OPEN,
-        ...(key === "onWrite" ? clientPhase : []),
+        ...(key === "onWrite" ? clientPhase : [admitCreate("client")]),
         ROLLBACK,
         { release: false },
       ])
@@ -1056,11 +1141,10 @@ describe("hook failures", () => {
     const later: unknown[] = []
     const { db, runtime } = await withModules({
       "Catalog.Client": {
-        async beforeWrite({ ctx, draft }) {
+        async onWrite({ ctx }) {
           ctx.afterCommit(action)
           await ctx.run(rights()).catch(() => undefined)
           later.push(await failureOf(ctx.run(rights(THIRD))))
-          return draft
         },
       },
       "Catalog.RightsRole": {
@@ -1082,7 +1166,13 @@ describe("hook failures", () => {
         object: RIGHTS,
       },
     ])
-    expect(db.calls).toEqual(CLOSED)
+    expect(db.calls).toEqual([
+      ...OPEN,
+      ...clientPhase,
+      admitCreate("rights_role", null),
+      ROLLBACK,
+      { release: false },
+    ])
     expect(action).not.toHaveBeenCalled()
   })
 
@@ -1116,7 +1206,9 @@ describe("hook failures", () => {
     expect(before).toEqual([ID])
     expect(db.calls).toEqual([
       ...OPEN,
+      admitCreate("client"),
       ...clientPhase,
+      admitCreate("rights_role", null),
       ROLLBACK,
       { release: false },
     ])
@@ -1126,13 +1218,14 @@ describe("hook failures", () => {
   it("does not check the draft after beforeWrite caught a rejection", async () => {
     const { runtime, log } = await withModules({
       "Catalog.Client": {
-        async beforeWrite({ ctx }) {
-          await ctx.run(rights()).catch(() => undefined)
+        beforeWrite({ ctx }) {
+          try {
+            ctx.reject("busy")
+          } catch {
+            // Перехоплена відмова однаково зупиняє команду.
+          }
           return undefined as unknown as object
         },
-      },
-      "Catalog.RightsRole": {
-        beforeWrite: ({ ctx }) => ctx.reject("busy"),
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
@@ -1140,7 +1233,6 @@ describe("hook failures", () => {
       code: "command.rejected",
       reason: "busy",
       operation: "create",
-      object: RIGHTS,
     })
     expect(log).not.toHaveBeenCalled()
   })
@@ -1178,9 +1270,8 @@ describe("hook failures", () => {
         {
           ...inner,
           "Catalog.Client": {
-            async beforeWrite({ ctx, draft }) {
+            async onWrite({ ctx }) {
               await ctx.run(rights())
-              return draft
             },
           },
         },
@@ -1217,7 +1308,7 @@ describe("hook failures", () => {
       fate: "not_applied",
       code: "command.internal",
     })
-    expect(db.calls).toEqual(CLOSED)
+    expect(db.calls).toEqual(ADMITTED)
   })
 
   it("retries when a hook caught a 40001 from ctx.run", async () => {
@@ -1225,9 +1316,8 @@ describe("hook failures", () => {
     const { db, runtime } = await withModules(
       {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             await ctx.run(createTicket()).catch(() => undefined)
-            return draft
           },
         },
       },
@@ -1239,12 +1329,13 @@ describe("hook failures", () => {
     await runtime.run(session, create)
     expect(db.calls).toEqual([
       ...OPEN,
+      ...clientPhase,
       ...ticketCreatePhase(),
       ROLLBACK,
       { release: false },
       ...OPEN,
-      ...ticketCreatePhase(),
       ...clientPhase,
+      ...ticketCreatePhase(),
       EPOCH,
       COMMIT,
       { release: false },
@@ -1259,10 +1350,9 @@ describe("hook failures", () => {
     async (_, awaited) => {
       const { db, runtime } = await withModules({
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             const nested = ctx.run(rights())
             if (awaited) await nested.catch(() => undefined)
-            return draft
           },
         },
         "Catalog.RightsRole": {
@@ -1280,6 +1370,7 @@ describe("hook failures", () => {
       })
       expect(db.calls).toEqual([
         ...OPEN,
+        ...clientPhase,
         ...rightsRolePhase(),
         ROLLBACK,
         { release: false },
@@ -1294,15 +1385,13 @@ describe("depth and queue", () => {
       maxDepth: 1,
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             await ctx.run(rights())
-            return draft
           },
         },
         "Catalog.RightsRole": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             if (ctx.id === OTHER) await ctx.run(rights(THIRD))
-            return draft
           },
         },
       },
@@ -1311,7 +1400,13 @@ describe("depth and queue", () => {
       fate: "not_applied",
       code: "command.depth",
     })
-    expect(db.calls).toEqual(CLOSED)
+    expect(db.calls).toEqual([
+      ...OPEN,
+      ...clientPhase,
+      ...rightsRolePhase(),
+      ROLLBACK,
+      { release: false },
+    ])
   })
 
   it("gives command.depth phases past BATCH_MAX ctx.run phases of one transaction", async () => {
@@ -1319,12 +1414,11 @@ describe("depth and queue", () => {
     const { db, runtime } = await setup(rightsCore, {
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             for (let i = 0; i <= BATCH_MAX; i++) {
               started++
               await ctx.run(rights())
             }
-            return draft
           },
         },
       },
@@ -1348,9 +1442,8 @@ describe("depth and queue", () => {
     const { db, runtime } = await setup(rightsCore, {
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             for (let i = 0; i < half; i++) await ctx.run(rights())
-            return draft
           },
         },
       },
@@ -1365,9 +1458,8 @@ describe("depth and queue", () => {
       maxBatch: 1,
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             for (let i = 0; i < 3; i++) await ctx.run(rights())
-            return draft
           },
         },
       },
@@ -1383,18 +1475,16 @@ describe("depth and queue", () => {
       maxDepth: 3,
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             root = ctx
             await ctx.run(rights())
-            return draft
           },
         },
         "Catalog.RightsRole": {
-          async beforeWrite({ draft }) {
+          async onWrite() {
             // Запобіжник тесту: глибина з `ctx` дала б нескінченну рекурсію.
             if (++nested > 10) throw new Error("runaway")
             await root!.run(rights())
-            return draft
           },
         },
       },
@@ -1409,9 +1499,8 @@ describe("depth and queue", () => {
   it("waits for a ctx.run the hook did not await", async () => {
     const { db, runtime } = await withModules({
       "Catalog.Client": {
-        beforeWrite({ ctx, draft }) {
+        onWrite({ ctx }) {
           void ctx.run(createTicket())
-          return draft
         },
       },
       "Catalog.Ticket": {
@@ -1424,24 +1513,24 @@ describe("depth and queue", () => {
     await runtime.run(session, create)
     expect(db.calls).toEqual([
       ...OPEN,
+      ...clientPhase,
+      admitCreate("ticket"),
       readRights(OTHER),
       ...ticketCreatePhase(),
-      ...clientPhase,
       EPOCH,
       COMMIT,
       { release: false },
     ])
   })
 
-  it("keeps each core call right after its context under Promise.all of two ctx.run", async () => {
+  it("runs two ctx.run started together one after another", async () => {
     const { db, runtime } = await withModules({
       "Catalog.Client": {
-        async beforeWrite({ ctx, draft }) {
+        async onWrite({ ctx }) {
           await Promise.all([
             ctx.run(createTicket()),
             ctx.run(createTicket(THIRD)),
           ])
-          return draft
         },
       },
       "Catalog.Ticket": {
@@ -1454,15 +1543,103 @@ describe("depth and queue", () => {
     await runtime.run(session, create)
     expect(db.calls).toEqual([
       ...OPEN,
-      readRights(OTHER),
-      readRights(THIRD),
-      ...ticketCreatePhase(),
-      ...ticketCreatePhase(THIRD),
       ...clientPhase,
+      admitCreate("ticket"),
+      readRights(OTHER),
+      ...ticketCreatePhase(),
+      admitCreate("ticket"),
+      readRights(THIRD),
+      ...ticketCreatePhase(THIRD),
       EPOCH,
       COMMIT,
       { release: false },
     ])
+  })
+
+  // Черга `ctx.run` — на хук, тож виклик зі збереженого зовнішнього `ctx` іде
+  // поруч із наступним викликом зовнішнього хука. Без неподільної пари ядро
+  // однієї фази дістало б контекст іншої. Бар'єр зводить обидві фази до ядра.
+  it("keeps each core call right after its context when phases of two hooks overlap", async () => {
+    let outer: HookContext | undefined
+    let late: Promise<unknown> | undefined
+    const waiting: (() => void)[] = []
+    const { db, runtime } = await withModules({
+      "Catalog.Client": {
+        async onWrite({ ctx }) {
+          outer = ctx
+          await Promise.all([
+            ctx.run(createTicket()),
+            ctx.run(createTicket(THIRD)),
+          ])
+          await late
+        },
+      },
+      "Catalog.Ticket": {
+        async beforeWrite({ ctx, draft }) {
+          if (ctx.id === OTHER) return draft
+          await new Promise<void>((resolve) => {
+            waiting.push(resolve)
+            if (waiting.length === 2) for (const go of waiting) go()
+          })
+          return draft
+        },
+        onWrite({ ctx }) {
+          if (ctx.id === OTHER) late = outer!.run(createTicket(FOURTH))
+        },
+      },
+    })
+    await runtime.run(session, create)
+    expect(db.calls).toEqual([
+      ...OPEN,
+      ...clientPhase,
+      admitCreate("ticket"),
+      ...ticketCreatePhase(),
+      admitCreate("ticket"),
+      admitCreate("ticket"),
+      ...ticketCreatePhase(FOURTH),
+      ...ticketCreatePhase(THIRD),
+      EPOCH,
+      COMMIT,
+      { release: false },
+    ])
+  })
+
+  it("ends with command.timeout when a nested hook awaits the outer call queued behind it", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout"] })
+    try {
+      let second: Promise<unknown> | undefined
+      const { db, runtime } = await withModules({
+        "Catalog.Client": {
+          async onWrite({ ctx }) {
+            const first = ctx.run(createTicket())
+            second = ctx.run(createTicket(THIRD))
+            await Promise.all([first, second])
+          },
+        },
+        "Catalog.Ticket": {
+          async onWrite() {
+            await second
+          },
+        },
+      })
+      // Без межі `run` не відповів би ніколи, тож тест його не чекає.
+      let failure: unknown
+      void failureOf(runtime.run(session, create)).then((error) => {
+        failure = error
+      })
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(failure).toEqual({
+        fate: "not_applied",
+        code: "command.timeout",
+      })
+      expect(db.calls.slice(-3)).toEqual([
+        ...ticketCreatePhase().slice(-1),
+        ROLLBACK,
+        { release: false },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("runs ctx.read in the command transaction and decodes its rows", async () => {
@@ -1488,6 +1665,7 @@ describe("depth and queue", () => {
     await runtime.run(session, create)
     expect(db.calls).toEqual([
       ...OPEN,
+      admitCreate("client"),
       readRights(OTHER),
       ...clientPhase,
       EPOCH,
@@ -1537,6 +1715,7 @@ describe("depth and queue", () => {
     await runtime.run(session, create)
     expect(db.calls).toEqual([
       ...OPEN,
+      admitCreate("client"),
       readOf("link", OTHER),
       {
         text:
@@ -1618,6 +1797,7 @@ describe("depth and queue", () => {
     await runtime.run(session, create)
     expect(db.calls).toEqual([
       ...OPEN,
+      admitCreate("client"),
       {
         text: 'SELECT count(*) AS n FROM (SELECT 1 FROM "public"."rights_role" t LIMIT $1) c',
         params: ["10001"],
@@ -1695,6 +1875,7 @@ describe("depth and queue", () => {
     })
     expect(db.calls).toEqual([
       ...OPEN,
+      admitCreate("client"),
       readRights(OTHER),
       ROLLBACK,
       { release: false },
@@ -1733,7 +1914,7 @@ describe("a ctx call rejected without a failure", () => {
       fate: "not_applied",
       code: "command.internal",
     })
-    expect(db.calls).toEqual(CLOSED)
+    expect(db.calls).toEqual(ADMITTED)
     expect(db.calls).not.toContainEqual(COMMIT)
     expect(batchesOf(log)).toEqual([[hookError(boom)]])
   })
@@ -1754,7 +1935,7 @@ describe("a ctx call rejected without a failure", () => {
       pathKind: "structural",
       object: TASK,
     })
-    expect(db.calls).toEqual(CLOSED)
+    expect(db.calls).toEqual(ADMITTED)
     expect(db.calls).not.toContainEqual(COMMIT)
     expect(log).not.toHaveBeenCalled()
   })
@@ -1809,7 +1990,9 @@ describe("hook context", () => {
   ])(
     "gives action, isNew, id and mark on %s",
     async (action, op, isNew, mark) => {
-      const seen: HookContext[] = []
+      const seen: BeforeWriteContext[] = []
+      // Адреса документа агента, а не id: регістр шляху значить
+      const act = { sub: "https://agent.example/Client/App.json" }
       const { runtime } = await withModules({
         "Catalog.Client": {
           beforeWrite({ ctx, draft }) {
@@ -1821,7 +2004,7 @@ describe("hook context", () => {
           },
         },
       })
-      await runtime.run({ ...session, act: { sub: "agent-1" } }, op)
+      await runtime.run({ ...session, act }, op)
       for (const ctx of seen) {
         expect({
           object: ctx.object,
@@ -1838,7 +2021,7 @@ describe("hook context", () => {
           isNew,
           mark,
           user: USER,
-          act: { sub: "agent-1" },
+          act,
         })
         // Інваріант 6: рівно ключі контракту — жодного клієнта бази.
         const expected = Object.keys(KEYS).filter(
@@ -1879,17 +2062,18 @@ describe("hook context", () => {
     const { runtime } = await withModules(
       {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          beforeWrite({ ctx, draft }) {
             attempt++
             const n = attempt
             sizes.push(["client", ctx.additionalProperties.size])
             ctx.additionalProperties.set("seen", n)
-            ctx.afterCommit(() => ran.push(n))
-            await ctx.run(createTicket())
             return draft
           },
-          onWrite({ ctx }) {
-            seen.push(ctx.additionalProperties.get("seen"))
+          async onWrite({ ctx }) {
+            const n = ctx.additionalProperties.get("seen") as number
+            seen.push(n)
+            ctx.afterCommit(() => ran.push(n))
+            await ctx.run(createTicket())
           },
         },
         "Catalog.Ticket": {
@@ -1902,7 +2086,8 @@ describe("hook context", () => {
       },
       (text) => {
         if (text.includes("ticket_save")) {
-          cores++
+          if (cores++ === 0)
+            return { error: { code: "40001", message: "retry" } }
           return {
             rows: [
               {
@@ -1916,9 +2101,7 @@ describe("hook context", () => {
             ],
           }
         }
-        return text.includes("client_save") && cores === 1
-          ? { error: { code: "40001", message: "retry" } }
-          : undefined
+        return undefined
       }
     )
     const result = await runtime.run(session, create)
@@ -1929,11 +2112,11 @@ describe("hook context", () => {
       ["client", 0],
       ["ticket", 0],
     ])
-    expect(seen).toEqual([2])
+    expect(seen).toEqual([1, 2])
     expect(ran).toEqual([2])
     expect(result.changes.map((c) => [c.id, c.version])).toEqual([
-      [OTHER, 2],
       [ID, 1],
+      [OTHER, 2],
     ])
   })
 })
@@ -1943,9 +2126,8 @@ describe("ctx lifetime", () => {
     let kept: HookContext | undefined
     const { db, runtime, log } = await withModules({
       "Catalog.Client": {
-        beforeWrite({ ctx, draft }) {
+        onWrite({ ctx }) {
           kept = ctx
-          return draft
         },
       },
     })
@@ -1970,7 +2152,7 @@ describe("ctx lifetime", () => {
   })
 
   it("rejects a ctx of a running hook used from another command", async () => {
-    let kept: HookContext | undefined
+    let kept: BeforeWriteContext | undefined
     const a = fakeDatabase({
       query: (text) => (text.includes(" AS row ") ? undefined : answer(text)),
     })
@@ -2004,11 +2186,12 @@ describe("ctx lifetime", () => {
       fate: "not_applied",
       code: "command.internal",
     })
-    expect(b.calls).toEqual(CLOSED)
+    expect(b.calls).toEqual(ADMITTED)
     read.answer()
     await running
     expect(a.calls).toEqual([
       ...OPEN,
+      admitCreate("client"),
       readRights(OTHER),
       ...clientPhase,
       EPOCH,
@@ -2023,7 +2206,7 @@ describe("ctx lifetime", () => {
         beforeWrite({ ctx, draft }) {
           ctx
             .read({ object: RIGHTS, id: OTHER })
-            .then(() => ctx.run(rights()))
+            .then(() => ctx.read({ object: RIGHTS, id: THIRD }))
             .catch(() => undefined)
           return draft
         },
@@ -2036,6 +2219,7 @@ describe("ctx lifetime", () => {
     // Без `opB` команда не комітить частково.
     expect(db.calls).toEqual([
       ...OPEN,
+      admitCreate("client"),
       readRights(OTHER),
       ROLLBACK,
       { release: false },
@@ -2044,12 +2228,15 @@ describe("ctx lifetime", () => {
   })
 
   it("fails a batch whose second hook uses the ctx kept by the first", async () => {
-    let kept: HookContext | undefined
+    let kept: BeforeWriteContext | undefined
     const { db, runtime } = await withModules({
       "Catalog.Client": {
         async beforeWrite({ ctx, draft }) {
           if (kept === undefined) kept = ctx
-          else await kept.run(rights()).catch(() => undefined)
+          else
+            await kept
+              .read({ object: RIGHTS, id: OTHER })
+              .catch(() => undefined)
           return draft
         },
       },
@@ -2060,7 +2247,9 @@ describe("ctx lifetime", () => {
     expect(error).toEqual({ fate: "not_applied", code: "command.internal" })
     expect(db.calls).toEqual([
       ...OPEN,
+      admitCreate("client"),
       ...clientPhase,
+      admitCreate("client"),
       ROLLBACK,
       { release: false },
     ])
@@ -2069,9 +2258,8 @@ describe("ctx lifetime", () => {
   it("logs command.internal for ctx.run from afterCommit and keeps the result", async () => {
     const { runtime, log } = await withModules({
       "Catalog.Client": {
-        beforeWrite({ ctx, draft }) {
+        onWrite({ ctx }) {
           ctx.afterCommit(() => ctx.run(rights()))
-          return draft
         },
       },
     })
@@ -2194,9 +2382,8 @@ describe("hook events", () => {
 describe("afterCommit", () => {
   const registering = (actions: (() => unknown)[]): Modules => ({
     "Catalog.Client": {
-      beforeWrite({ ctx, draft }) {
+      onWrite({ ctx }) {
         for (const action of actions) ctx.afterCommit(action)
-        return draft
       },
     },
   })
@@ -2218,12 +2405,11 @@ describe("afterCommit", () => {
       const { runtime } = await setup(rightsCore, {
         objectModules: {
           "Catalog.Client": {
-            beforeWrite({ ctx, draft }) {
+            onWrite({ ctx }) {
               main = currentCall().callId
               ctx.afterCommit(() => {
                 seen.push(currentCall().callId)
               })
-              return draft
             },
           },
         },
@@ -2291,8 +2477,9 @@ describe("afterCommit", () => {
 
 describe("command.nested", () => {
   // Друга команда — окрема транзакція після звільнення з'єднання першої.
-  const TWO_COMMANDS = [
+  const twoCommands = (...before: unknown[]) => [
     ...OPEN,
+    ...before,
     ...clientPhase,
     EPOCH,
     COMMIT,
@@ -2328,7 +2515,7 @@ describe("command.nested", () => {
         code: "command.nested",
       })
       expect(inner).toEqual([{ code: "command.nested", fate: "not_applied" }])
-      expect(db.calls).toEqual(CLOSED)
+      expect(db.calls).toEqual(ADMITTED)
       expect(otherDb.calls).toEqual([])
     }
   )
@@ -2349,25 +2536,24 @@ describe("command.nested", () => {
     await runtime.run(session, create)
     gate.resolve()
     await continuation
-    expect(db.calls).toEqual(TWO_COMMANDS)
+    expect(db.calls).toEqual(twoCommands(admitCreate("client")))
   })
 
   it("allows an afterCommit action to start a new command", async () => {
     let nested: Promise<unknown> | undefined
     const { db, runtime } = await withModules({
       "Catalog.Client": {
-        beforeWrite({ ctx, draft }) {
+        onWrite({ ctx }) {
           ctx.afterCommit(() => {
             nested = runtime.run(session, rights())
             return nested
           })
-          return draft
         },
       },
     })
     await runtime.run(session, create)
     await nested
-    expect(db.calls).toEqual(TWO_COMMANDS)
+    expect(db.calls).toEqual(twoCommands())
   })
   // І7 (#896, Р-Ж4-9): вкладений виклик з хука не кличе приймача посеред
   // транзакції — його пакет іде в буфер зовнішнього виклику.
@@ -2401,7 +2587,7 @@ describe("command.nested", () => {
     expect(callsInHook).toBe(0)
     expect(sink).toHaveBeenCalledTimes(1)
     expect(dbCallsAtDelivery).toBe(db.calls.length)
-    expect(db.calls).toEqual(CLOSED)
+    expect(db.calls).toEqual(ADMITTED)
     const completions = sink.mock.calls[0]![0].map(({ event }) => event).filter(
       ({ name }) => name === "runtime.call"
     )
@@ -2420,12 +2606,11 @@ describe("command.nested", () => {
       diagnostics: sink,
       objectModules: {
         "Catalog.Client": {
-          beforeWrite({ ctx, draft }) {
+          onWrite({ ctx }) {
             ctx.afterCommit(async () => {
               await runtime.run(session, rights())
               callsAtActionEnd = sink.mock.calls.length
             })
-            return draft
           },
         },
       },
@@ -2471,6 +2656,8 @@ describe("tabular section arrays", () => {
     params: [ID, ...rows],
   })
   const orderContext = context("update", "order", ID)
+  /** Замок замовлення, що несе лише ТЧ. */
+  const orderLock = lockPhase("order", "update", "1", '{"id","tabular"}')
   const orderCore = (lines: string[]) =>
     call("order_save", SAVE, [
       JSON.stringify({
@@ -2491,7 +2678,7 @@ describe("tabular section arrays", () => {
   const withOrder = (override: Override, objectModules: Modules = {}) =>
     setup(override, { catalog: orderCatalog, objectModules })
 
-  it("checks the input arrays before beforeWrite in one unit with the context", async () => {
+  it("checks the input arrays after the lock and before beforeWrite, in one unit with the context", async () => {
     let before = -1
     const { db, runtime } = await withOrder(fresh, {
       "Catalog.Order": {
@@ -2504,6 +2691,7 @@ describe("tabular section arrays", () => {
     await runtime.run(session, update({ deleteIds: { lines: [OTHER] } }))
     expect(db.calls).toEqual([
       ...OPEN,
+      ...orderLock,
       orderContext,
       check([LINE, OTHER]),
       orderContext,
@@ -2512,7 +2700,7 @@ describe("tabular section arrays", () => {
       COMMIT,
       { release: false },
     ])
-    expect(before).toBe(OPEN.length + 2)
+    expect(before).toBe(OPEN.length + 4)
   })
 
   it.each<[string, Override]>([
@@ -2573,9 +2761,8 @@ describe("tabular section arrays", () => {
     let nested: Record<string, unknown> | null | undefined
     const { runtime } = await withOrder(both, {
       "Catalog.Client": {
-        async beforeWrite({ ctx, draft }) {
+        async onWrite({ ctx }) {
           nested = await ctx.run(update())
-          return draft
         },
       },
     })
@@ -2604,12 +2791,58 @@ describe("tabular section arrays", () => {
     expect(hook).not.toHaveBeenCalled()
     expect(db.calls).toEqual([
       ...OPEN,
+      ...orderLock,
       orderContext,
       check([]),
       ROLLBACK,
       { release: false },
     ])
   })
+
+  // Відповідь та сама, що й з хуком: право судять раніше за рядки ТЧ.
+  it.each<[string, Override, object]>([
+    [
+      "with the right the rows are named",
+      () => undefined,
+      { code: "command.invalid", reason: "tabular-rows-missing" },
+    ],
+    [
+      "without the right that refusal wins",
+      (text) =>
+        text.includes('"order_admit"')
+          ? {
+              error: {
+                code: "42501",
+                message: "command.forbidden",
+                detail: "no-right",
+              },
+            }
+          : undefined,
+      { code: "command.forbidden", reason: "no-right" },
+    ],
+  ])(
+    "judges the right of a refused array without a hook: %s",
+    async (_, admit, error) => {
+      const { db, runtime } = await withOrder(
+        (text, params) =>
+          admit(text, params) ??
+          checked({ version: "1", missing: OTHER })(text, params)
+      )
+      expect(
+        await failureOf(
+          runtime.run(session, update({ tabularSections: { lines: [] } }))
+        )
+      ).toMatchObject(error)
+      expect(db.calls).toEqual([
+        ...OPEN,
+        orderContext,
+        check([]),
+        { ...admitCreate("order"), params: ["update", ID, null] },
+        ROLLBACK,
+        { release: false },
+      ])
+    }
+  )
 
   it("refuses an id both in the array and in deleteIds before the database", async () => {
     const { db, runtime } = await withOrder(fresh)
@@ -2674,20 +2907,19 @@ describe("tabular section arrays", () => {
   it("checks a ctx.run phase even when run has fullTabularArrays", async () => {
     const { db, runtime } = await withOrder(fresh, {
       "Catalog.Client": {
-        async beforeWrite({ ctx, draft }) {
+        async onWrite({ ctx }) {
           await ctx.run(update())
-          return draft
         },
       },
     })
     await runtime.run(session, create, { fullTabularArrays: true })
     expect(db.calls).toEqual([
       ...OPEN,
+      ...clientPhase,
       orderContext,
       check([LINE]),
       orderContext,
       orderCore([LINE]),
-      ...clientPhase,
       EPOCH,
       COMMIT,
       { release: false },
@@ -2780,9 +3012,8 @@ describe("tabular section arrays", () => {
         maxTabularLines: 1,
         objectModules: {
           "Catalog.Client": {
-            async beforeWrite({ ctx, draft }) {
+            async onWrite({ ctx }) {
               await ctx.run(twoLines)
-              return draft
             },
           },
         },
@@ -2791,7 +3022,12 @@ describe("tabular section arrays", () => {
         ...tooLarge,
         fate: "not_applied",
       })
-      expect(db.calls).toEqual(CLOSED)
+      expect(db.calls).toEqual([
+        ...OPEN,
+        ...clientPhase,
+        ROLLBACK,
+        { release: false },
+      ])
     })
 
     // Оператор перевірки шле параметр на кожен id: масив і `deleteIds` на
@@ -2871,7 +3107,7 @@ describe("tabular section arrays", () => {
 describe("ctx.read of a register", () => {
   const MOVEMENTS = '"public"."stock" t'
   const run = (
-    read: (ctx: HookContext) => Promise<unknown>,
+    read: (ctx: Pick<HookContext, "read">) => Promise<unknown>,
     override?: Override
   ) => {
     const seen: unknown[] = []

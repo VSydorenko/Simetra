@@ -85,7 +85,7 @@ p_action text, p_item jsonb)` на основну таблицю довідни�
 - **Каталог** — `operations.customAction`: функція ядра й перелік дій з
   колонками ефектів; входить у `kernelHash`.
 - **Обробник** — ключі модуля `commands.<дія>.{ before, after }` ([ADR-0071](../../adr/0071-hooks-as-write-events.md)): `before({ ctx, draft }) → draft` до ядра, `after({ ctx, row })`
-  після; `OPERATION_EVENTS.customAction` — `command`. Контекст — той самий,
+  після; `PHASE_STEPS.customAction.event` — `command`. Контекст — той самий,
   що в `beforeWrite`/`onWrite`.
 - **Версія в пакеті** — за правилом §5.3: власна дія без ефектів може
   успадкувати версію й на неперевіреному ланцюгу (замок і право, значень не

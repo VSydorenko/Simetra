@@ -82,6 +82,10 @@ const VERSION_CAST: BaseCastType = "bigint"
 export const ident = (name: string) => `"${name.replaceAll('"', '""')}"`
 /** A string literal quoted for SQL text. */
 export const literal = (text: string) => `'${text.replaceAll("'", "''")}'`
+/** A `text[]` parameter: the port passes parameters as text only. */
+// Кожен елемент у лапках, щоб кома чи дужка в імені не розірвали його.
+export const textArray = (values: readonly string[]): string =>
+  `{${values.map((v) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(",")}}`
 /** The SQL text of a moment: fixed-width UTC with microseconds, as `normalDateTime`. */
 // Текст не залежить від поясу й `DateStyle` сесії. Функції — зі схемою: точніше
 // за типами перевантаження в `public` інакше підмінило б відповідь.
@@ -1912,15 +1916,18 @@ export function issueReason(error: z.ZodError): string | undefined {
  * `command.invalid` before the database. `known` is allowed only where
  * `knownFormAllowed` allows it, else `reason: "known-form"`. `object` — the
  * read target: a catalog object or, for a register form, the register.
+ * `schema` holds the bounds of the entrance: a hook reads longer lists than a
+ * request over the network.
  */
 export function prepareRead(
   catalog: RuntimeCatalog,
   query: unknown,
-  known?: unknown
+  known?: unknown,
+  schema = readQuerySchema
 ): { object: ReadTarget; plan: ReadPlan } | { error: CommandError } {
   let parsed: ReturnType<typeof readQuerySchema.safeParse>
   try {
-    parsed = readQuerySchema.safeParse(query)
+    parsed = schema.safeParse(query)
   } catch {
     // Геттер, що кидає, чи відкликаний `Proxy` у запиті.
     return { error: { code: "command.invalid" } }

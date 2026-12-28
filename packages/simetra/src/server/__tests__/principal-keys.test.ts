@@ -510,9 +510,8 @@ describe("a key operation in ctx.run", () => {
         catalog: keysCatalog,
         objectModules: {
           "Catalog.Client": {
-            async beforeWrite({ ctx, draft }) {
+            async onWrite({ ctx }) {
               await ctx.run(op as never)
-              return draft
             },
           },
         },

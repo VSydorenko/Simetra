@@ -1,4 +1,5 @@
 import {
+  FILTER_IN_MAX,
   UUID_TEXT,
   encodePair,
   enumPlace,
@@ -184,6 +185,8 @@ function condition(
       notNull(item, `${valuePath}.${i}`, "use-isNull")
     )
     if (pairColumn !== undefined) {
+      // Тут `OR` на елемент, а не масив, тож межа — мережева й для хука
+      if (items.length > FILTER_IN_MAX) return refuse(valuePath)
       const pairs = items.map((item, i) =>
         pairEquals(column, item, `${valuePath}.${i}`)
       )

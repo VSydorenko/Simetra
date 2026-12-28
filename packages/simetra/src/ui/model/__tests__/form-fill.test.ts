@@ -402,6 +402,19 @@ describe("відповідь", () => {
     expect(o.column("qty")).toEqual([undefined, 1])
   })
 
+  it("сервер відповідає ключами малими літерами: рядок форми той самий", async () => {
+    const mine = A.toUpperCase()
+    const o = opened({ first: card(1, { lines: [line(mine, 1)] }) })
+    o.enter(cell("product", "p2", mine), true)
+    await o.answer({
+      status: "filled",
+      tabularSections: { lines: [{ ref: A, price: 7 }] },
+    })
+    const { lines } = o.state().sections.lines!
+    expect(lines.map(({ key }) => key)).toEqual([mine])
+    expect(lines[0]!.values).toMatchObject({ ref: mine, qty: 1, price: 7 })
+  })
+
   it("набране з відмовою лишається разом із відмовою", async () => {
     const o = opened()
     o.enter(cell("price", "1x", A, REFUSED))
