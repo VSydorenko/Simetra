@@ -56,10 +56,10 @@ export interface NumbersPair {
   col: ReportKeyPart[]
   raw: ReadonlyMap<string, unknown>
   /**
-   * Where the document of the pair stands in time, computed by the same window
-   * as the balance: the order of the rows is never judged a second time.
+   * Where the document of the pair stands in time, by the rule the balance runs
+   * by; texts of any chains compare, byte by byte.
    */
-  place?: number
+  place?: string
   /** What the database counted, by the `id` of a measure. */
   values: Readonly<Record<string, string | null>>
 }
@@ -366,6 +366,7 @@ function foldOf(
             ),
             source: closing,
             dates: periodDates(settings.period, catalog.timezone, access.now),
+            ...(resolved.sharesPeriods ? { sharesPeriods: true } : {}),
             ...(document === undefined
               ? {}
               : { document: { label: document.label, id: document.id } }),

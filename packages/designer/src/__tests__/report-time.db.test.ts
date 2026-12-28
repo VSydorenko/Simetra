@@ -1357,14 +1357,8 @@ describe("several blocks of rows and of columns", () => {
     let empty = 0
     for (const [blocks, period] of cases) {
       const result = await formed(session, blocks, period)
-      // Місце документа зі сторно в кількох блоках — відоме обмеження спеки.
-      const unordered = ({ cols, rows, cells }: ReturnType<typeof byKeys>) => ({
-        cols: [...cols].sort(),
-        rows: [...rows].sort(),
-        cells,
-      })
-      expect(unordered(byKeys(result)), JSON.stringify(blocks)).toEqual(
-        unordered(oracle(movements, blocks, period))
+      expect(byKeys(result), JSON.stringify(blocks)).toEqual(
+        oracle(movements, blocks, period)
       )
       const closing = MEASURES.indexOf("closing")
       for (const row of rowsOf(result))
