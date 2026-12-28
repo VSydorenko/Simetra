@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "d3d1f518cd1549198ae1a62642045029e81298270890f0337138e5153e3f33e7",
+  "snapshotHash": "4ad05b2fe91215e34b3ba4d6717fee706411148cccbad8cadd3343b4a3532a27",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -4228,6 +4228,24 @@
             "uk": "Дата оновлення",
             "en": "Updated at"
           }
+        },
+        {
+          "id": "f402b909-d394-4911-a449-a84539593859",
+          "name": "price",
+          "column": "price",
+          "pgType": "numeric(15,2)",
+          "castType": "numeric",
+          "type": "Numeric",
+          "required": false,
+          "nonNegative": true,
+          "precision": 15,
+          "scale": 2,
+          "insert": true,
+          "update": true,
+          "title": {
+            "uk": "Ціна",
+            "en": "Price"
+          }
         }
       ],
       "tabularSections": [],
@@ -4288,6 +4306,20 @@
           "kind": "unique",
           "columns": [
             "predefined_name"
+          ]
+        },
+        {
+          "name": "product_price_bounds",
+          "kind": "check",
+          "columns": [
+            "price"
+          ]
+        },
+        {
+          "name": "product_price_folder",
+          "kind": "check",
+          "columns": [
+            "price"
           ]
         },
         {
@@ -4665,6 +4697,14 @@
         "mode": "contains"
       },
       "saveMode": "explicit",
+      "filling": {
+        "whenChanged": [
+          {
+            "section": "lines",
+            "attribute": "product"
+          }
+        ]
+      },
       "numbering": {
         "attribute": "number"
       },
