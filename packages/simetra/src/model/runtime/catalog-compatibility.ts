@@ -355,6 +355,7 @@ export const REGISTER_COMPATIBILITY_RULES = {
   virtualTables: "virtualTables",
   readHash: "equal",
   signal: "equal",
+  publicRead: "equal",
   rights: "equal",
 } as const satisfies Record<keyof RuntimeRegister, NestedFieldRule>
 
