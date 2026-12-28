@@ -12,6 +12,7 @@ import {
 } from "simetra/model"
 import type { CardWriteError } from "./draft"
 import type { ExitRisk } from "./exit"
+import { refusalPlaces } from "./refusal-places"
 
 /*
  * Форма запису незалежного регістра відомостей без React. Запис не має ні `id`,
@@ -145,7 +146,8 @@ interface RecordChoice {
  *   choose;
  * - `refused` — the server refused for another reason, a conflict that names
  *   no operation of this register included; nothing is written;
- *   input goes on;
+ *   input goes on. `places` — the attributes it is about, none for a general
+ *   one; an edit of one of them takes the refusal away;
  * - `purged` — the right to read is lost or the session closed: nothing of the
  *   record is kept, the entered values included.
  */
@@ -184,6 +186,7 @@ export type RecordFormState = RecordFormFacts &
         readonly state: "refused"
         readonly action: RecordAction
         readonly error: CardWriteError
+        readonly places: readonly string[]
       }
     | { readonly state: "purged" }
   )
@@ -259,15 +262,18 @@ type Plan =
   /** The period makes no key: refused here as the server would refuse it. */
   | { readonly is: "refused"; readonly error: CommandError }
 
+interface Refusal {
+  readonly action: RecordAction
+  readonly error: CardWriteError
+  readonly places: readonly string[]
+}
+
 type Phase =
   | {
       readonly at: "open"
       readonly notWritten?: RecordAction
       readonly taken?: Values
-      readonly refusal?: {
-        readonly action: RecordAction
-        readonly error: CardWriteError
-      }
+      readonly refusal?: Refusal
     }
   | { readonly at: "writing"; readonly attempt: Attempt }
   | {
@@ -602,6 +608,24 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
     ask([])
   }
 
+  /**
+   * Місця відмови має лише операція, яка несе значення форми: видалення старого
+   * запису називає те, чого людина не вводила.
+   */
+  function refusalOf(
+    { action, from, to }: Pick<Attempt, "action" | "from" | "to">,
+    error: CardWriteError
+  ): Refusal {
+    const index = "operationIndex" in error ? error.operationIndex : undefined
+    const isMine =
+      action === "save" &&
+      index === (from !== undefined && to !== undefined ? 1 : 0)
+    const places = isMine
+      ? refusalPlaces(error, register).flatMap(({ field }) => field ?? [])
+      : []
+    return { action, error, places }
+  }
+
   function fail(attempt: Attempt, error: CardWriteError, mutation: Mutation) {
     const { state } = mutationStatus(mutation)
     const conflictAt =
@@ -610,7 +634,7 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
     if (isKnownAsRefused && conflictAt === undefined)
       return open({
         at: "open",
-        refusal: { action: attempt.action, error },
+        refusal: refusalOf(attempt, error),
       })
     phase = {
       ...{ at: "judging", attempt },
@@ -863,7 +887,9 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
         const { taken, refusal } = phase
         phase = {
           at: "open",
-          ...(refusal === undefined ? {} : { refusal }),
+          ...(refusal === undefined || refusal.places.includes(attribute)
+            ? {}
+            : { refusal }),
           ...(taken === undefined || keyNames.includes(attribute)
             ? {}
             : { taken }),
@@ -878,7 +904,9 @@ export function createRecordForm(ports: RecordFormPorts): RecordFormController {
       const edit = editNow()
       const next = plan(edit)
       if (next.is === "refused") {
-        phase = { at: "open", refusal: { action: "save", error: next.error } }
+        const { error } = next
+        const places = periodName === undefined ? [] : [periodName]
+        phase = { at: "open", refusal: { action: "save", error, places } }
         commit()
         return true
       }

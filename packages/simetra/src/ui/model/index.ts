@@ -103,6 +103,7 @@ export { loadObjectForm, objectFormChange } from "./object-form-load"
 export {
   refusalPlaces,
   type RefusalPlace,
+  type RefusalRegister,
   type RefusalTarget,
 } from "./refusal-places"
 export {

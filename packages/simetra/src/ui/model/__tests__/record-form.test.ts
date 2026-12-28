@@ -324,6 +324,7 @@ describe("operations", () => {
         ...{ operationIndex: 0, fate: "not_applied" },
         object: { kind: "InformationRegister", name: "Rates" },
       })
+      expect(h.in("refused").places).toEqual(["period"])
       expect(h.attempts).toHaveLength(0)
     }
   )
@@ -786,6 +787,50 @@ describe("a refusal", () => {
       ...{ action: "save", error, canSave: true, open: true, unsent: true },
       ...{ values: { price: "12" }, reads: [KEY] },
     })
+  })
+
+  const PRICE = { path: "records.0.price", pathKind: "record" } as const
+  it.each<[string, () => ReturnType<typeof opened>, object, string[]]>([
+    ["an add", saved(added), { ...PRICE, operationIndex: 0 }, ["price"]],
+    ["a change", changed, { ...PRICE, operationIndex: 0 }, ["price"]],
+    [
+      "a move, of its new record",
+      moved,
+      { ...PRICE, operationIndex: 1 },
+      ["price"],
+    ],
+    [
+      "a move, of its old record",
+      moved,
+      { path: "filter.period", pathKind: "record", operationIndex: 0 },
+      [],
+    ],
+    [
+      "a removal",
+      removed,
+      { path: "filter.period", pathKind: "record", operationIndex: 0 },
+      [],
+    ],
+    ["a change, without a number", changed, PRICE, []],
+  ])("names the fields of %s", async (_, start, error, places) => {
+    const h = start()
+    await h.last().refuse("failed", error)
+    expect(h.in("refused").places).toEqual(places)
+  })
+
+  it("goes away with an edit of its field; a general one stays until the next save", async () => {
+    const h = changed()
+    await h.last().refuse("failed", { ...PRICE, operationIndex: 0 })
+    h.form.change("note", "x")
+    expect(h.now().state).toBe("refused")
+    h.form.change("price", "13")
+    expect(h.now().state).toBe("editing")
+    h.form.save()
+    await h.last().refuse("failed")
+    h.form.change("price", "14")
+    expect(h.in("refused").places).toEqual([])
+    h.form.save()
+    expect(h.now().state).toBe("writing")
   })
 
   it.each<[string, Partial<CommandError>]>([
