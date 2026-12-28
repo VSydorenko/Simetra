@@ -345,20 +345,21 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   // Позначку ставимо на саму клітинку, а не через стан: наведення не малює рядків,
   // а меню питають лише про клітинку під вказівником.
   const hovered = useRef<HTMLElement | null>(null)
-  const unmark = () => {
+  const mark = (cell: HTMLElement | null) => {
     hovered.current?.removeAttribute("data-pressable")
-    hovered.current = null
-  }
-  const onMouseOver = (event: MouseEvent) => {
-    const cell = cellOf(event)
-    if (cell === hovered.current) return
-    unmark()
     hovered.current = cell
     if (cell !== null && isPressable(placeOf(cell.dataset.place!)))
       cell.setAttribute("data-pressable", "")
   }
-  // Новий результат — інші клітинки під тим самим вказівником.
-  useLayoutEffect(unmark, [parts])
+  const onMouseOver = (event: MouseEvent) => {
+    const cell = cellOf(event)
+    if (cell !== hovered.current) mark(cell)
+  }
+  // Новий результат під нерухомим вказівником: клітинка та сама, а меню вже інше.
+  useLayoutEffect(() => {
+    const cell = hovered.current
+    mark(cell?.isConnected === true ? cell : null)
+  }, [parts])
   const onClick = (event: MouseEvent) => {
     const place = pressedAt(event)
     // Кнопка в клітинці — назва, що відкриває картку, чи згортання.
@@ -496,7 +497,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         "data-scroll": "sheet",
         tabIndex: 0,
         ...{ onKeyDown, onFocus, onClick, onContextMenu, onCopy },
-        ...{ onMouseOver, onMouseLeave: unmark },
+        ...{ onMouseOver, onMouseLeave: () => mark(null) },
       },
       state !== "previous"
         ? null

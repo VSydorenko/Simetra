@@ -647,6 +647,15 @@ describe("the menu of a cell", () => {
     fireEvent.mouseOver(place(o, total, 1))
     fireEvent.mouseOver(place(o, total, 1).firstElementChild!)
     expect(asked).not.toHaveBeenCalled()
+    // Новий результат під нерухомим вказівником: числа вже немає — і посилання теж.
+    fireEvent.mouseOver(place(o, 0, 1))
+    expect(marked(o)).toHaveLength(1)
+    const emptied = { ...sheet.rows[0]!, cells: [none, none] }
+    const next = { ...sheet, rows: [emptied, ...rest] }
+    o.show({ menuOf: asked, parts: [next] })
+    expect(marked(o)).toEqual([])
+    o.show({ menuOf: asked, parts: [sheet] })
+    expect(marked(o)).toHaveLength(1)
     fireEvent.mouseLeave(o.c.querySelector("[data-scroll=sheet]")!)
     expect(marked(o)).toEqual([])
     cleanup()

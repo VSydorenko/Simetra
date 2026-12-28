@@ -16,7 +16,7 @@ const STYLES = [undefined, "red", "green", "highlight"]
 const part = (key, clients, columns) => {
   const rows = []
   const row = (id, level, groups, wide) => rows.push({
-    key: id, level, isLeaf: level === 3, startsBlock: false, groups,
+    key: id, level, isLeaf: level === 3, startsBlock: false, groups, path: [],
     cells: Array.from({ length: columns }, (_, c) =>
       text((wide ? "1234567890" : "") + (rows.length * 7 + c) + ".00", STYLES[(rows.length + c) % 4])),
   })
@@ -37,7 +37,7 @@ const part = (key, clients, columns) => {
     corner: [key === "0" ? ["Client"] : ["Client", "Product", "Document"]],
     head: [Array.from({ length: columns }, (_, i) => ({
       key: "h" + i, text: "Measure " + i, colSpan: 1, rowSpan: 1, isLeaf: true }))],
-    columns: Array.from({ length: columns }, (_, i) => ({ id: "c" + i })),
+    columns: Array.from({ length: columns }, (_, i) => ({ id: "c" + i, path: [] })),
   }
 }
 const adapter = {
