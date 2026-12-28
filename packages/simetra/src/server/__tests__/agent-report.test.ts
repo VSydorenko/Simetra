@@ -3,6 +3,9 @@ import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   CommandFailure,
   LIMIT_REASONS,
+  REPORT_PERIOD_STEPS,
+  standardElementId,
+  type ReportSettings,
   type RuntimeCatalog,
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
@@ -130,6 +133,65 @@ it("describes by logical names and ids, without columns and labels of the databa
     "format",
   ])
     expect(text).not.toContain(inner)
+})
+
+it("names the period with its steps and the document, and the request takes them", async () => {
+  const { fields, variants } = await describeFlow()
+  const [report] = catalog.reports!
+  const [period, recorder] = ["period", "recorder"].map((logicalName) => {
+    const found = fields.find(({ name }) => name === logicalName)!
+    expect(found.id).toBe(standardElementId(report!.id, { logicalName }))
+    return found
+  })
+  expect(period).toMatchObject({ type: "Date", steps: REPORT_PERIOD_STEPS })
+  expect(recorder).toMatchObject({
+    type: "UUID",
+    allowedTypes: [{ kind: "Document", name: "Sale" }],
+  })
+  expect(recorder).not.toHaveProperty("steps")
+  // Налаштування лише з того, що назвав опис: форму значення теж.
+  const { kind, name } = recorder!.allowedTypes![0]!
+  const settings: ReportSettings = {
+    ...variants[0]!.settings,
+    parts: [
+      {
+        rows: [
+          {
+            groups: [
+              { field: period!.id, step: period!.steps![1]! },
+              { field: recorder!.id },
+            ],
+          },
+        ],
+      },
+    ],
+    filters: [
+      {
+        where: {
+          attribute: recorder!.id,
+          op: "eq",
+          value: { type: `${kind}.${name}`, id: report!.id },
+        },
+      },
+    ],
+  }
+  expect(
+    prepareReport(catalog, "user", { report: report!.id, settings })
+  ).not.toHaveProperty("error")
+})
+
+it("does not name the document that the request would refuse", async () => {
+  const without = structuredClone(catalog)
+  without.objects = without.objects.filter((o) => o.name !== "Sale")
+  const tools = createAgentToolCatalog({
+    runtime: { catalog: without } as unknown as CommandRuntime,
+  })
+  const { fields } = (await done(
+    tools.call(session, "describe", { report: FLOW })
+  )) as AgentReportDescription
+  const names = fields.map(({ name }) => name)
+  expect(names).toContain("period")
+  expect(names).not.toContain("recorder")
 })
 
 it("a report stands after the registers in the paged list", async () => {

@@ -12,7 +12,7 @@ import {
   reportDocumentFilter,
   reportFieldColumns,
   reportNeedsBalance,
-  reportRecorderAvailable,
+  reportRecorderInCatalog,
   reportRef,
   reportStandardColumns,
   reportStandardFieldOf,
@@ -277,9 +277,7 @@ function resolve(
 
   const recorderId = standardElementId(report.id, { logicalName: "recorder" })
   const { recorder } = reportStandardColumns(register)
-  const available = reportRecorderAvailable(recorder, ({ kind, name }) =>
-    catalog.objects.some((o) => o.kind === kind && o.name === name)
-  )
+  const available = reportRecorderInCatalog(catalog, register)
   const facts: ReportMeasureFacts = {
     componentsOf: (id) => (measures.has(id) ? components(id) : []),
     valueOf: (id) => {

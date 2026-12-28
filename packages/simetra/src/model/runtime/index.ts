@@ -24,6 +24,7 @@ export {
   reportName,
   reportFieldColumns,
   reportRecorderAvailable,
+  reportRecorderInCatalog,
   reportStandardColumns,
   reportRef,
   reportSettingsFit,

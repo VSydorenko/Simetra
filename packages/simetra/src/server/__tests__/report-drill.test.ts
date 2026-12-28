@@ -1,8 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
-  compileFilter,
-  filterCollator,
   reportCellSettings,
   reportDrillSettings,
   reportFieldColumns,
@@ -18,8 +16,7 @@ import { uuid } from "../../compiler/__tests__/helpers"
 import { prepareReport } from "../report"
 
 // Розшифровка клітинки (T0) над каталогом повної фікстури: вихід мусить
-// пройти звірку запиту, а вона живе в T3. Період і документ запит ще не бере
-// (`report-unsupported`), тож їхній відбір судить сам суддя листа.
+// пройти звірку запиту, а вона живе в T3.
 
 const STOCK_FILE = "accumulation-registers/Stock/Stock.meta.json"
 const FIELDS = {
@@ -252,28 +249,28 @@ describe("reportDrillSettings: the filters", () => {
     expect(resolved.where).toMatchObject(condition)
   })
 
-  it("a hidden document is a filter by its pair", () => {
-    const { filters } = drill([
+  it("a hidden document is a filter by its pair, and the request takes it", () => {
+    const result = drill([
       at("recorder", {
         type: "hiddenRef",
         ref: { kind: "Document", name: "Sale" },
         id: ID,
       }),
-    ]) as ReportSettings
-    const where = {
-      attribute: field("recorder"),
-      op: "eq" as const,
-      value: { type: "Document.Sale", id: ID },
-    }
-    expect(filters).toEqual([{ where }])
-    const attribute = columns.get(field("recorder"))!
-    expect(() =>
-      compileFilter(
-        where,
-        new Map([[where.attribute, { type: attribute.type, attribute }]]),
-        filterCollator("uk")
-      )
-    ).not.toThrow()
+    ])
+    expect(result).toMatchObject({
+      filters: [
+        {
+          where: {
+            attribute: field("recorder"),
+            op: "eq",
+            value: { type: "Document.Sale", id: ID },
+          },
+        },
+      ],
+    })
+    expect(prepared(result)).toMatchObject({
+      document: { label: "sale", id: ID },
+    })
   })
 
   it.each<[string, () => ReportKeyPart]>([
@@ -372,8 +369,10 @@ describe("reportDrillSettings: the rest of the settings", () => {
     expect(by(period)).toMatchObject({
       parts: [{ rows: [{ groups: [period] }] }],
     })
-    expect(by(period)).not.toHaveProperty("order")
-    expect(by({ field: field("recorder") })).not.toHaveProperty("order")
+    for (const group of [period, { field: field("recorder") }]) {
+      expect(by(group)).not.toHaveProperty("order")
+      expect(prepared(by(group))).toMatchObject({ groups: [group] })
+    }
     expect(by({ field: field("item") })).toHaveProperty("order")
   })
 

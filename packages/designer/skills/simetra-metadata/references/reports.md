@@ -1,7 +1,7 @@
 # Reports: `Report`
 
 Contents: when to declare one; the file; fields and measures; formulas;
-variants; the look of a variant; on a card and on your own screen; scope and rights; the request and the answer; refusals.
+variants; period and document; the look of a variant; on a card and on your own screen; the menu of a number; scope and rights; the request and the answer; refusals.
 
 A report declares how to total an accumulation register: fields to group and
 filter by, measures, and ready settings. The platform counts the numbers under
@@ -20,51 +20,23 @@ SQL, view or totals in application code for it.
   "scope": "org",
   "title": { "en": "Stock flow" },
   "sources": [
-    {
-      "name": "stock",
-      "object": { "kind": "AccumulationRegister", "name": "Stock" }
-    }
+    { "name": "stock", "object": { "kind": "AccumulationRegister", "name": "Stock" } }
   ],
   "fields": [
     { "name": "warehouse", "from": { "stock": "warehouse" } },
     { "name": "product", "from": { "stock": "product" } }
   ],
   "measures": [
-    {
-      "name": "opening",
-      "title": { "en": "Opening" },
-      "source": "stock",
-      "resource": "quantity",
-      "value": "opening",
-      "onlyBy": ["product"]
-    },
-    {
-      "name": "closing",
-      "title": { "en": "Closing" },
-      "source": "stock",
-      "resource": "quantity",
-      "value": "closing",
-      "onlyBy": ["product"]
-    },
-    {
-      "name": "growth",
-      "title": { "en": "Growth, %" },
-      "formula": "(closing - opening) / opening * 100",
-      "scale": 1
-    }
+    { "name": "opening", "title": { "en": "Opening" }, "source": "stock", "resource": "quantity", "value": "opening", "onlyBy": ["product"] },
+    { "name": "closing", "title": { "en": "Closing" }, "source": "stock", "resource": "quantity", "value": "closing", "onlyBy": ["product"] },
+    { "name": "growth", "title": { "en": "Growth, %" }, "formula": "(closing - opening) / opening * 100", "scale": 1 }
   ],
   "variants": [
     {
       "name": "main",
       "title": { "en": "By warehouse" },
       "period": { "named": "thisMonth" },
-      "parts": [
-        {
-          "rows": [
-            { "groups": [{ "field": "warehouse" }, { "field": "product" }] }
-          ]
-        }
-      ],
+      "parts": [{ "rows": [{ "groups": [{ "field": "warehouse" }, { "field": "product" }] }] }],
       "measures": ["opening", "closing", "growth"],
       "order": [{ "by": "closing", "direction": "desc" }]
     }
@@ -126,10 +98,9 @@ SQL, view or totals in application code for it.
   the variant.
 - **Not formed yet**, refused as `report.unsupported`: a second part, a second
   block of rows and columns (`cols`).
-- Every report has two standard fields without declaring them: `period` and
-  `recorder`, the document. No field or measure may take their names
-  (`report.name-reserved`). A group by `period` has a `step`: `day`, `month`,
-  `quarter` or `year` (`report.period-step`).
+- A group is `{ "field": "<name>" }`; a group by `period` is
+  `{ "field": "period", "step": "month" }` (`report.period-step`), see
+  "Period and document".
 - `filters`: `[{ "where": <condition> }]`, the condition tree of a read where
   `attribute` is a field of the report; several are joined by "and". A field
   that is not grouped still filters. An unknown operator is
@@ -143,6 +114,65 @@ SQL, view or totals in application code for it.
   separately, 16 different aggregates with the components of formulas
   (`report.limits`).
 
+## Period and document
+
+Every report has the fields `period` and `recorder` (the document that wrote the
+movements) without declaring them, so no field or measure may take their names
+(`report.name-reserved`).
+
+- A group by `period` needs `step`: `day`, `month`, `quarter` or `year`. Two
+  steps are two groups. A value in a key is the first day of the step, also for
+  an edge step that the period of the report cuts.
+- A group by `recorder` splits by document. Documents stand in time (moment,
+  kind, id), periods by date.
+- A balance over time runs along the rows: `opening` of a period or a document
+  is the balance before it, `closing` after it. A period without movements still
+  has its row while a balance is not zero.
+- A row shows a balance only when the rows below it add up to it. A row of a
+  document with groups by other fields below it has none (`notApplicable`), and
+  with a filter by one document neither has such a row of a period: read the
+  lower rows or the grand total. Put `recorder` or `period` as the last group to
+  see the balance on its row.
+
+Balances by year, then by month:
+
+```json
+{
+  "name": "byMonth",
+  "period": { "from": "2025-01-01", "to": "2026-12-31" },
+  "parts": [{ "rows": [{ "groups": [{ "field": "period", "step": "year" }, { "field": "period", "step": "month" }] }] }],
+  "measures": ["opening", "closing"],
+  "filters": [{ "where": { "attribute": "product", "op": "eq", "value": "<uuid>" } }]
+}
+```
+
+By month, then by document:
+
+```json
+{
+  "name": "byDocument",
+  "period": { "named": "thisQuarter" },
+  "parts": [{ "rows": [{ "groups": [{ "field": "period", "step": "month" }, { "field": "recorder" }] }] }],
+  "measures": ["opening", "closing"],
+  "filters": [{ "where": { "attribute": "product", "op": "eq", "value": "<uuid>" } }]
+}
+```
+
+The filter on `product` is there because `onlyBy` still applies: `opening` and
+`closing` of the file above have `"onlyBy": ["product"]`.
+
+- A filter on `recorder` in a request is `{ "attribute": "<id of recorder>",
+  "op": "eq", "value": { "type": "Document.GoodsReceipt", "id": "<uuid>" } }`.
+  With opening or closing balances (also inside a formula or an `order` member)
+  it must be exactly one `eq` joined only by "and"
+  (`report.recorder-balance`). The balances are then those at that document:
+  documents before it go into `opening`, later ones are left out.
+- A report cannot name `recorder` when some document kind that writes the
+  register is outside the runtime catalog (`report.recorder-unavailable`);
+  declare the rights to write it.
+- A document that the reader may not see is a `hiddenRef` in its own place in
+  time.
+
 ## The look of a variant
 
 Only the screen reads it: it does not change numbers, and requests and agents do
@@ -152,12 +182,7 @@ not get it.
 {
   "screen": ["warehouse"],
   "view": { "palette": "green", "layout": "columns", "total": "top" },
-  "format": [
-    {
-      "when": { "attribute": "growth", "op": "lt", "value": "0" },
-      "style": "red"
-    }
-  ]
+  "format": [{ "when": { "attribute": "growth", "op": "lt", "value": "0" }, "style": "red" }]
 }
 ```
 
@@ -178,12 +203,7 @@ not get it.
 Put the report on the form of the object it is about, in `presentation.form`:
 
 ```json
-{
-  "type": "report",
-  "report": { "kind": "Report", "name": "StockFlow" },
-  "field": "warehouse",
-  "variant": "main"
-}
+{ "type": "report", "report": { "kind": "Report", "name": "StockFlow" }, "field": "warehouse", "variant": "main" }
 ```
 
 - It is a tab of a saved record, for a person who may `use` the report. The numbers
@@ -238,11 +258,7 @@ export const app = simetraApp(clientCatalog, {
           id: "sales",
           label: "Sales of the product",
           onSelect: () =>
-            openReport("Report.Sales", {
-              filters: { product: product.key },
-              period,
-              form: true,
-            }),
+            openReport("Report.Sales", { filters: { product: product.key }, period, form: true }),
         },
       ]
     },
@@ -272,13 +288,7 @@ export const app = simetraApp(clientCatalog, {
 - The right is the action `use`, extent `any`:
 
 ```json
-{
-  "grant": {
-    "objects": [{ "kind": "Report", "name": "StockFlow" }],
-    "actions": ["use"],
-    "extent": "any"
-  }
-}
+{ "grant": { "objects": [{ "kind": "Report", "name": "StockFlow" }], "actions": ["use"], "extent": "any" } }
 ```
 
 - Add the grant to the role file by hand: `add` does not take `grants`.
@@ -303,9 +313,7 @@ started from (required):
   "period": { "from": "2026-01-01", "to": null },
   "parts": [{ "rows": [{ "groups": [{ "field": "<field id>" }] }] }],
   "measures": ["<measure id>"],
-  "filters": [
-    { "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }
-  ],
+  "filters": [{ "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }],
   "order": [{ "by": "<measure id>", "direction": "desc" }]
 }
 ```
@@ -335,22 +343,28 @@ started from (required):
   a row of its own.
 - `missing` instead of a value: `undefined` — division by zero;
   `notApplicable` — a level outside `onlyBy`: group by its fields, or filter
-  each of them to one value. Zero is always a real number.
+  each of them to one value; or a balance of a row whose lower rows do not add
+  up to it (see "Period and document"), or of a filtered document
+  without movements in the period. Zero is always a real number.
+- A key part of `period` also has `"step"`; the value of `recorder` is a `ref`
+  or a `hiddenRef`.
 - `applied` holds the settings, the resolved period, the covered tenants and the
   time the numbers were formed. `scopes: []` means the source was not narrowed
   by tenant, not that there were none.
 
 ## Refusals
 
-| Refusal                                       | Meaning and fix                                                              |
-| --------------------------------------------- | ---------------------------------------------------------------------------- |
-| `command.forbidden`, `object` is the report   | no `use`, or a filter names a tenant without it: grant `use`                 |
-| `command.forbidden`, `object` is the register | no `read` of the register: grant `read`                                      |
-| `command.invalid` with `path`                 | a field, measure, variant or operator outside the declaration                |
-| `command.invalid`, `report-unsupported`       | the report does not form what `path` names yet: remove it                    |
-| `command.invalid`, `too-many-groups`          | over 10 000 rows with the totals: shorten the period, filter, remove a group |
-| `command.invalid`, `response-too-large`       | the answer does not fit the response limit: the same fix                     |
-| `catalog.result-too-large`                    | the same limit of an agent tool, much lower: the same fix                    |
-| `command.timeout`                             | the time of a read ran out: the same fix                                     |
+| Refusal | Meaning and fix |
+| --- | --- |
+| `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
+| `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
+| `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
+| `command.invalid`, `report-unsupported` | the report does not form what `path` names yet: remove it |
+| `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
+| `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder` |
+| `command.invalid`, `too-many-groups` | over 10 000 rows with the totals: shorten the period, filter, remove a group |
+| `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
+| `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
+| `command.timeout` | the time of a read ran out: the same fix |
 
 A result is whole or refused, never cut.
