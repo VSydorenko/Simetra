@@ -250,6 +250,11 @@ for (const width of [1280, 390]) {
       await expect(price).toHaveValue("7.00")
       await expect(amount(page)).toHaveText("14.00")
       await expect(total(page)).toHaveText("14.00")
+      await button(page, "Save").click()
+      await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
+      expect(await o.linesOf()).toMatchObject([
+        { price: "7.00", amount: "14.00" },
+      ])
 
       // «Зберегти» одразу після вибору: натиск чекає ціни й не губиться
       hold()
@@ -261,12 +266,11 @@ for (const width of [1280, 390]) {
         path: testInfo.outputPath(`form-fill-waits-${width}.png`),
         fullPage: true,
       })
-      expect(await o.linesOf()).toEqual([])
+      expect(await o.linesOf()).toMatchObject([{ price: "7.00" }])
       await release()
-      await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
-      expect(await o.linesOf()).toMatchObject([
-        { price: "12.50", amount: "25.00" },
-      ])
+      await expect
+        .poll(() => o.linesOf())
+        .toMatchObject([{ price: "12.50", amount: "25.00" }])
     } finally {
       await context.close()
       await o.undo()

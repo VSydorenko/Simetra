@@ -95,14 +95,15 @@ export interface FillRunner {
   typed(): void
   /**
    * A value was written, by the person or by the form code; `before` — what
-   * stood there, `undefined` when it is not known or the line is new. `typed` —
-   * the person entered it: an answer to an earlier change does not replace it.
+   * stood there, `undefined` when it is not known or the line is new. `by` — the edit of
+   * the person it comes from: the place itself when they entered it, another one
+   * when the form code wrote it, none for the values of an added line.
    */
   mark(
     change: FillChange,
     revision: number,
     before: unknown,
-    typed: boolean
+    by: FillChange | undefined
   ): void
   /** Remembers the list; the result puts it back when the form code failed. */
   checkpoint(): () => void
@@ -368,7 +369,8 @@ export function fillRunner(
     {
       readonly change: FillChange
       readonly revision: number
-      readonly typed: boolean
+      /** Правка людини, з якої пішов запис. */
+      readonly by: string | undefined
       readonly answered: boolean
     }
   >()
@@ -524,17 +526,18 @@ export function fillRunner(
       change.rowId === place.rowId)
 
   /**
-   * Людина ввела це пізніше, ніж сама змінила причину. Причина, яку записав код
-   * форми, введеного не скасовує: вона буває наслідком саме цієї правки.
+   * Людина ввела це пізніше за причину. Наслідок самої цієї правки, який записав
+   * код форми, причиною проти неї не є.
    */
   function isLater(place: FillChange): boolean {
+    const own = idOf(place)
     const order = [...changed.values()]
-    const at = order.findIndex(({ change }) => idOf(change) === idOf(place))
+    const at = order.findIndex(({ change }) => idOf(change) === own)
     return (
-      order[at]?.typed === true &&
+      order[at]?.by === own &&
       !order
         .slice(at + 1)
-        .some(({ change, typed }) => typed && isCause(change, place))
+        .some(({ change, by }) => by !== own && isCause(change, place))
     )
   }
 
@@ -599,7 +602,9 @@ export function fillRunner(
       const id = idOf(change)
       changed.set(id, { ...changed.get(id)!, answered: true })
     }
-    seen = new Map([...seen].filter(([id]) => !changed.get(id)?.answered))
+    seen = new Map(
+      [...seen].filter(([id]) => changed.get(id)?.answered === false)
+    )
     keepLater(host, kept, sent)
     // Залишене просить ще одного запиту: «Зберегти» чекає і його.
     if (wanted && causeOf(host) !== undefined) return
@@ -620,7 +625,7 @@ export function fillRunner(
       retrying = false
       forgo()
     },
-    mark(change, revision, before, typed) {
+    mark(change, revision, before, by) {
       const id = idOf(change)
       if (!seen.has(id)) seen.set(id, before)
       const from = seen.get(id)
@@ -628,7 +633,7 @@ export function fillRunner(
       changed.set(id, {
         change: from === undefined ? change : { ...change, previous: from },
         revision,
-        typed,
+        by: by && idOf(by),
         answered: false,
       })
     },

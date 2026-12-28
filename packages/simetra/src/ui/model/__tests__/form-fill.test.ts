@@ -614,6 +614,62 @@ describe("введене пізніше за причину лишається �
     expect(o.state().handlerFailed).toBe(true)
   })
 
+  describe("причину записав код форми", () => {
+    /** За кількістю ставить товар рядка, за назвою — клієнта. */
+    const sets = ({ change, draft }: Args) => {
+      if (change.type === "cell" && change.attribute === "qty")
+        draft
+          .lines("lines")
+          .find(({ id }) => id === change.rowId)!
+          .set("product", "of-qty")
+      if (change.type === "field" && change.field === "title")
+        draft.set("client", "of-title")
+    }
+
+    it("за іншою правкою рядка: ціна того товару, хоч стара вже пережила відповідь", async () => {
+      const o = opened({ body: sets })
+      o.enter(cell("product", "p2"), true)
+      o.enter(cell("price", 7), true)
+      await o.answer(repriced(25, 10), 0)
+      await o.answer(repriced(25, 10), 1)
+      expect(o.column("price")).toEqual([7, 10])
+      o.enter(cell("qty", 3), true)
+      expect(o.column("product")).toEqual(["of-qty", "p1"])
+      await o.answer(repriced(35, 10))
+      expect(o.column("price")).toEqual([35, 10])
+    })
+
+    it("за правкою шапки: ціни всіх рядків", async () => {
+      const o = opened({ body: sets })
+      o.enter(cell("price", 7), true)
+      o.enter(field("title", "new"), true)
+      await o.answer(repriced(35, 36))
+      expect(o.column("price")).toEqual([35, 36])
+    })
+
+    it("наслідок самої правки її не скасовує", async () => {
+      const o = opened({ body: sets })
+      o.enter(field("title", "mine"), true)
+      await o.answer({ status: "filled", values: { title: "hook" } })
+      expect(o.state().values.title).toBe("mine")
+    })
+  })
+
+  it("доданий рядок — причина для підсумку, введеного раніше", async () => {
+    const o = opened()
+    o.enter(field("total", 99), true)
+    o.enter({ type: "add", section: "lines", values: { product: "p2" } }, true)
+    const { key } = o.state().sections.lines!.lines.at(-1)!
+    await o.answer({
+      status: "filled",
+      values: { total: 45 },
+      tabularSections: {
+        lines: [{ ref: A }, { ref: B }, { ref: key, price: 25 }],
+      },
+    })
+    expect(o.state().values.total).toBe(45)
+  })
+
   describe("місце, яке саме просить заповнення", () => {
     const both = entryOf({
       filling: {
@@ -807,6 +863,22 @@ describe("точка відліку", () => {
     o.state().cancel!()
     o.enter(field("client", "c4"), true)
     expect(from(o)).toEqual([["client", "c2"]])
+  })
+
+  it("збережене й застосоване: точка — збережене, а не те, що було до нього", async () => {
+    const o = opened()
+    o.enter(field("title", "saved"), true)
+    o.form.save()
+    await o.writer.attempts[0]!.succeed(2)
+    o.reader.show(card(2, { values: { title: "saved" } }))
+    o.enter(field("client", "c2"), true)
+    await o.answer(NOTHING)
+    o.enter(field("title", "next"))
+    o.enter(field("client", "c3"), true)
+    expect(from(o)).toEqual([
+      ["title", "saved"],
+      ["client", "c2"],
+    ])
   })
 
   it("було порожньо — `null`; доданий рядок попереднього не має", async () => {

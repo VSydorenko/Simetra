@@ -164,6 +164,16 @@ const placeOf = (change: FormChange): Place | undefined =>
         }
       : undefined
 
+/** Лише назва місця: перелік іде на сервер, а правка несе й зайве. */
+const namesOf = (place: Place): FillChange =>
+  "field" in place
+    ? { attribute: place.field }
+    : {
+        section: place.section,
+        rowId: place.rowId,
+        attribute: place.attribute,
+      }
+
 const editOf = (place: Place): Edit =>
   "field" in place
     ? { type: "field", field: place.field }
@@ -205,7 +215,7 @@ export function handlerRunner(
   let failed = false
   let running = false
   /** Місце правки, про яку зараз кличуть обробник. */
-  let about: string | undefined
+  let about: Place | undefined
   let failures: unknown[] = []
 
   const attributeOf = (place: Place): CatalogEntryAttribute | undefined =>
@@ -263,19 +273,11 @@ export function handlerRunner(
     host: HandlerHost,
     place: Place,
     before: unknown,
-    typed: boolean
+    by: Place | undefined
   ) {
     if (silent || attributeOf(place) === undefined) return
-    // Лише назва місця: перелік іде на сервер, а правка несе й зайве.
-    const change =
-      "field" in place
-        ? { attribute: place.field }
-        : {
-            section: place.section,
-            rowId: place.rowId,
-            attribute: place.attribute,
-          }
-    fill?.mark(change, host.draft().revision, before, typed)
+    const { revision } = host.draft()
+    fill?.mark(namesOf(place), revision, before, by && namesOf(by))
   }
   /** Доданий рядок змінив ті реквізити, які має. */
   function markLine(host: HandlerHost, section: string, rowId: string) {
@@ -284,7 +286,7 @@ export function handlerRunner(
       if ((entryOf(line?.values ?? {}, attribute) ?? null) !== null)
         // Попереднього значення доданий рядок не має, а його значення з'явились
         // разом: жодне не введено пізніше за інше.
-        mark(host, { section, rowId, attribute }, undefined, false)
+        mark(host, { section, rowId, attribute }, undefined, undefined)
   }
 
   /** Чи тримає чернетка правку цього місця. */
@@ -371,8 +373,7 @@ export function handlerRunner(
         ? { ...place, ...entered }
         : { type: "cell", ...place, ...entered }
     )
-    // Округлене введене — далі введене людиною.
-    if (answer === "ok") mark(host, place, now, idOf(place) === about)
+    if (answer === "ok") mark(host, place, now, about)
     return answer
   }
 
@@ -486,8 +487,7 @@ export function handlerRunner(
     const restoreList = fill?.checkpoint()
     let alive = true
     running = true
-    about =
-      edit.type === "field" || edit.type === "cell" ? idOf(edit) : undefined
+    about = edit.type === "field" || edit.type === "cell" ? edit : undefined
     try {
       const result: unknown = change({
         change: edit,
@@ -531,7 +531,7 @@ export function handlerRunner(
         if (!silent && edit.type !== "remove" && edit.type !== "order") {
           if (edit.type === "add") markLine(host, edit.section, edit.rowId)
           else if (edit.type === "field" || edit.type === "cell")
-            mark(host, edit, valueAt(host, edit), true)
+            mark(host, edit, valueAt(host, edit), edit)
           fill?.want()
         }
         call(change, edit, host)
@@ -609,7 +609,7 @@ export function handlerRunner(
         )
           open.set(id, { place, start })
         if (answer === "ok") {
-          mark(host, place, start, true)
+          mark(host, place, start, place)
           fill?.typed()
         }
         return answer
