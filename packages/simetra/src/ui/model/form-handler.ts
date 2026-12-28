@@ -15,9 +15,9 @@ import {
 import type { FormAnswer, FormChange, FormLineChange } from "./form-controller"
 import {
   sameInput,
-  type FillAnswer,
   type FillPorts,
   type FillRunner,
+  type Filled,
 } from "./form-fill"
 import type { ObjectForm } from "./object-form"
 
@@ -87,7 +87,7 @@ export interface FormHost extends HandlerHost {
     errors: DraftSection["errors"]
   ): void
   /** What a new record starts from; a row of the server has none. */
-  begin?(answer: FillAnswer & { status: "filled" }): void
+  begin?(answer: Filled): void
   /** The answer is in the draft. */
   filled(): void
   /** Sends what was pressed while the answer was on its way. */

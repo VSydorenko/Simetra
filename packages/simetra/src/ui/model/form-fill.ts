@@ -1,3 +1,4 @@
+import type { FillOutcome } from "simetra/data"
 import type { FillCause, FillChange } from "simetra/model"
 import {
   dayWithoutTime,
@@ -10,12 +11,7 @@ import {
   type CatalogEntrySection,
   type CommandError,
 } from "simetra/model"
-import {
-  entryOf,
-  type CardWriteError,
-  type Draft,
-  type DraftLine,
-} from "./draft"
+import { entryOf, type Draft, type DraftLine } from "./draft"
 import type { FormContent } from "./form-controller"
 import type { FormHost } from "./form-handler"
 import { sentLines } from "./line-changes"
@@ -38,21 +34,10 @@ export interface FillAsk {
   readonly content: FormContent
 }
 
-/** The answer to a {@link FillAsk}, as `fill` of a data writer gives it. */
-export type FillAnswer =
-  | {
-      readonly status: "filled"
-      /** An absent name leaves the value, `null` erases it. */
-      readonly values?: Line
-      /** A named section comes whole: a line that is not there is removed. */
-      readonly tabularSections?: Readonly<Record<string, readonly Line[]>>
-    }
-  /** The rights or the rows changed on the way: the form asks again. */
-  | { readonly status: "stale" }
-  | { readonly status: "refused"; readonly error: FillError }
-
+/** The values the server filled in. */
+export type Filled = FillOutcome & { readonly status: "filled" }
 /** Why the dependent values did not come. */
-export type FillError = CardWriteError
+export type FillError = (FillOutcome & { readonly status: "refused" })["error"]
 
 /** Where the dependent values of the server are, see {@link FormState.fill}. */
 export interface FormFill {
@@ -80,7 +65,7 @@ export interface FillPorts {
   fill?(
     ask: FillAsk,
     options: { readonly signal: AbortSignal }
-  ): Promise<FillAnswer>
+  ): Promise<FillOutcome>
 }
 
 /** The controller that holds the draft now. */
@@ -258,7 +243,7 @@ export function filledLines(
 function apply(
   entry: CatalogEntry,
   host: FormHost,
-  { values = {}, tabularSections = {} }: FillAnswer & { status: "filled" }
+  { values = {}, tabularSections = {} }: Filled
 ) {
   for (const attribute of entry.attributes) {
     const { name } = attribute
@@ -417,10 +402,10 @@ export function fillRunner(
     attempt = mine
     failure = undefined
     const { key } = host
-    const settle = (answer: FillAnswer) => {
+    const settle = (answer: FillOutcome) => {
       if (attempt === mine) owner?.transition(() => settled(mine.draft, answer))
     }
-    let answer: Promise<FillAnswer>
+    let answer: Promise<FillOutcome>
     try {
       answer = ask(
         {
@@ -441,7 +426,7 @@ export function fillRunner(
     )
   }
 
-  function settled(asked: Draft, answer: FillAnswer) {
+  function settled(asked: Draft, answer: FillOutcome) {
     attempt = undefined
     const host = owner!.host()
     // Чернетка незмінна: інший об'єкт — інші ревізія, покоління чи база.

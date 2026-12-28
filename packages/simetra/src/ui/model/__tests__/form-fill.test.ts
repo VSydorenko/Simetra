@@ -1,3 +1,4 @@
+import type { FillOutcome } from "simetra/data"
 import {
   frozenValues,
   standardElementId,
@@ -5,7 +6,6 @@ import {
 } from "simetra/model"
 import {
   createFormController,
-  type FillAnswer,
   type FillAsk,
   type FormChange,
   type FormController,
@@ -122,7 +122,7 @@ const inLine = (attribute: string, rowId = A) => ({
 /** Порт `fill`, на який відповідає тест. */
 function server() {
   const asks: FillAsk[] = []
-  const answers: ((answer: FillAnswer) => void)[] = []
+  const answers: ((answer: FillOutcome) => void)[] = []
   const signals: AbortSignal[] = []
   return {
     asks,
@@ -130,14 +130,14 @@ function server() {
     fill(ask: FillAsk, { signal }: { signal: AbortSignal }) {
       asks.push(ask)
       signals.push(signal)
-      return new Promise<FillAnswer>((resolve, reject) => {
+      return new Promise<FillOutcome>((resolve, reject) => {
         answers.push(resolve)
         signal.addEventListener("abort", () =>
           reject(signal.reason as unknown as Error)
         )
       })
     },
-    async answer(answer: FillAnswer, of = answers.length - 1) {
+    async answer(answer: FillOutcome, of = answers.length - 1) {
       answers[of]!(answer)
       await settle()
     },
