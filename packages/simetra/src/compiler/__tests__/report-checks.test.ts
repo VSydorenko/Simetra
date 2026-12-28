@@ -691,6 +691,20 @@ describe("the period and the document of a variant", () => {
     ])
   })
 
+  it("the crossings of all parts are counted together", async () => {
+    const [product, company] = [{ field: "product" }, { field: "company" }]
+    const part = {
+      rows: Array(4).fill(product) as object[],
+      cols: [company, company],
+    }
+    const parts = [part, part]
+    const own = { measures: ["opening"], order: [], filters: [] }
+    expect(await refusals(inVariant({ ...own, parts }))).toEqual([])
+    expect(
+      await refusals(inVariant({ ...own, parts: [...parts, { rows: [] }] }))
+    ).toEqual([at("report.crossings", "/variants/0/parts/2")])
+  })
+
   // Мутація: перевіряють лише спільні відбори й порядок.
   it("what a part has of its own is judged where it is written", async () => {
     const part = (own: object) =>

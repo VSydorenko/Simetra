@@ -35,7 +35,7 @@ import {
   type TurnoverPeriodicity,
 } from "simetra/model"
 import { z } from "zod"
-import { decidingIssue, tableOf } from "./read"
+import { decidingIssue, issueReason, tableOf } from "./read"
 import type { LevelsThrough } from "./read-balance"
 
 /**
@@ -255,7 +255,7 @@ const requestSchema = z.strictObject({
   settings: z.unknown().optional(),
 })
 
-/** Відмова схеми: шлях від кореня запиту, без значень. */
+/** Відмова схеми: шлях від кореня запиту й причина межі, без значень. */
 function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   let result: ReturnType<typeof schema.safeParse>
   try {
@@ -266,7 +266,10 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   }
   if (result.success) return result.data
   const path = [...at, ...(decidingIssue(result.error)?.path ?? [])]
-  return invalid(path.length === 0 ? undefined : path.map(String).join("."))
+  return invalid(
+    path.length === 0 ? undefined : path.map(String).join("."),
+    issueReason(result.error)
+  )
 }
 
 function variantSettings(report: RuntimeReport, id: string): unknown {

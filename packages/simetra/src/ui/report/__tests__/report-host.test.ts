@@ -508,6 +508,10 @@ describe("no numbers", () => {
       { code: "command.invalid", reason: "report-blocks-balance" },
       ...([true, en["report.blocksBalance"]] as const),
     ],
+    [
+      { code: "command.invalid", reason: "report-crossings" },
+      ...([true, en["report.tooManyBranches"]] as const),
+    ],
     [{ code: "command.timeout" }, true, en["report.timeout"]],
     [{ code: "command.unavailable" }, true, en["outcome.tryAgain"]],
     [{ code: "command.stale-client" }, false, en["outcome.staleClient"]],
@@ -2014,11 +2018,12 @@ describe("the settings window", () => {
           (one) => one.textContent
         )
       ).not.toContain("Store")
-      await pick(boxes(0)[0]!, "Month")
+      for (const step of ["Month", "Quarter", "Year"])
+        await pick(boxes(0)[0]!, step)
       expect(boxes(0)).toEqual([])
       expect(
         inTable(0).getAllByText(
-          "Rows and columns take up to 4 groups together."
+          "Rows and columns take up to 6 groups together."
         )
       ).not.toHaveLength(0)
       expect(document.activeElement).toBe(tables()[0])

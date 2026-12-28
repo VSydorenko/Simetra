@@ -47,6 +47,7 @@ const REASONS: ReadonlyMap<unknown, MessageKey> = new Map([
   [LIMIT_REASONS.tooManyGroups, "report.tooMuch"],
   [LIMIT_REASONS.responseTooLarge, "report.tooMuch"],
   [LIMIT_REASONS.reportBlocksBalance, "report.blocksBalance"],
+  [LIMIT_REASONS.reportCrossings, "report.tooManyBranches"],
 ])
 
 /** Що завелике, каже шлях відмови: `settings.parts.<i>`, `.rows` чи `.cols`. */

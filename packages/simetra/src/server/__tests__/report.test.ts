@@ -43,7 +43,7 @@ function wideCatalog(): RuntimeCatalog {
   const catalog = structuredClone(compiled)
   const report = reportOf(catalog)
   const item = report.fields.find((f) => f.name === "item")!
-  for (let n = 0; n < 6; n++) {
+  for (let n = 0; n < 7; n++) {
     report.fields.push({ ...item, id: extraField(n), name: `extra${n}` })
   }
   const opening = report.measures.find((m) => m.name === "opening") as Extract<
@@ -710,11 +710,26 @@ describe("prepareReport: what a part has of its own", () => {
   })
 })
 
+// Мутація: причину схеми загублено — людина дістала б голий шлях.
+it("16 crossings are taken, one more is refused with its reason, at the part that passes the limit", () => {
+  const leaves = (n: number, name: string) =>
+    Array.from({ length: n }, () => ({ field: field(name) }))
+  const parts = [
+    { rows: leaves(4, "item"), cols: leaves(3, "company") },
+    { rows: [] },
+    { rows: leaves(3, "item") },
+  ]
+  expect(run(settings({ parts }))).not.toHaveProperty("error")
+  expect(run(settings({ parts: [...parts, { rows: [] }] }))).toEqual(
+    refusal("settings.parts.3", "report-crossings")
+  )
+})
+
 it("a tree of 10,000 levels is refused in words, before the walk over it", () => {
   let rows: object[] = [{ field: field("item") }]
   for (let n = 1; n < 10_000; n++) rows = [{ field: field("item"), rows }]
   expect(run({ ...settings(), parts: [{ rows }] })).toEqual(
-    refusal(`settings.parts.0.rows${".0.rows".repeat(4)}.0.field`)
+    refusal(`settings.parts.0.rows${".0.rows".repeat(6)}.0.field`)
   )
 })
 
@@ -828,10 +843,10 @@ describe("prepareReport: limits", () => {
     ]
   >([
     [
-      "4 fields one inside another",
-      () => ({ parts: [{ rows: groups(...range(4, extraField)) }] }),
-      () => ({ parts: [{ rows: groups(...range(5, extraField)) }] }),
-      `settings.parts.0.rows${".0.rows".repeat(4)}.0.field`,
+      "6 fields one inside another",
+      () => ({ parts: [{ rows: groups(...range(6, extraField)) }] }),
+      () => ({ parts: [{ rows: groups(...range(7, extraField)) }] }),
+      `settings.parts.0.rows${".0.rows".repeat(6)}.0.field`,
     ],
     [
       "4 leaves",

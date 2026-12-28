@@ -18,7 +18,12 @@ import {
 } from "simetra/model"
 import { z } from "zod"
 import { AgentUnknownObject, type AgentCore } from "./core"
-import { agentError, failureError, type AgentToolError } from "./errors"
+import {
+  REPORT_TIMEOUT_HINT,
+  agentError,
+  failureError,
+  type AgentToolError,
+} from "./errors"
 import {
   renderResult,
   type AgentToolResult,
@@ -511,8 +516,15 @@ export function createToolCaller(
       // Помилка рантайму на записі — з долею, яку поставила межа; без поля чи
       // з чужим значенням доказу немає — `unknown` (спека журналу «Сервер»
       // §5.3), звуження — лише функцією T0.
-      if (error instanceof CommandFailure)
-        return failureError(error, write ? thrownFate(error) : undefined)
+      if (error instanceof CommandFailure) {
+        const failed = failureError(
+          error,
+          write ? thrownFate(error) : undefined
+        )
+        return tool.name === "report" && error.error.code === "command.timeout"
+          ? { ...failed, hint: REPORT_TIMEOUT_HINT }
+          : failed
+      }
       // Невідомий об'єкт на записі — відмова до `run`: нічого не надіслано.
       if (error instanceof AgentUnknownObject)
         return agentError(

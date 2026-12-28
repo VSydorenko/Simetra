@@ -223,7 +223,10 @@ describe("the groups a block may still take", () => {
       rows: [{ field: CLIENT, rows: [{ field: SUM }, month] }],
       cols: branch(PRODUCT),
     },
-    full: { rows: branch(CLIENT, SUM), cols: branch(PRODUCT, id(4)) },
+    full: {
+      rows: branch(CLIENT, SUM, id(5)),
+      cols: branch(PRODUCT, id(4), id(6)),
+    },
   }
 
   it.each(Object.entries(parts))(
@@ -242,14 +245,14 @@ describe("the groups a block may still take", () => {
     }
   )
 
-  it("are none, and that is said, when a row and a column have four together", () => {
+  it("are none, and that is said, when a row and a column have six together", () => {
     const at = { side: "rows", block: 0 } as const
     expect(freeGroups(parts.full, at, ALL)).toEqual({ free: [], isFull: true })
     expect(freeGroups(parts.table, at, ALL).isFull).toBe(false)
     // Межу дає найдовший блок іншого боку.
     const long = {
       ...parts.blocks,
-      cols: [...branch(PRODUCT), ...branch(SUM, id(4))],
+      cols: [...branch(PRODUCT), ...branch(id(4), id(5), id(6), id(7))],
     }
     expect(freeGroups(long, { ...at, block: 1 }, ALL).isFull).toBe(true)
     expect(freeGroups(long, at, ALL).isFull).toBe(false)

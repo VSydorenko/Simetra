@@ -2,6 +2,7 @@ import {
   BATCH_MAX,
   FILTER_OPERATORS,
   ORDER_BY_MAX,
+  REPORT_CROSSINGS_MAX,
   REPORT_DEPTH_MAX,
   REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
@@ -2055,6 +2056,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: `A variant takes at most ${REPORT_PARTS_MAX} parts; a part ${REPORT_LEAVES_MAX} branches of rows and ${REPORT_LEAVES_MAX} of columns, each up to a field without others inside, ${REPORT_DEPTH_MAX} fields one inside another in rows and columns together, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
       uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — гілок рядків і гілок колонок, кожна до поля без інших у ньому: по ${REPORT_LEAVES_MAX}, полів одне в одному в рядках і колонках разом: ${REPORT_DEPTH_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+    },
+  },
+  "report.crossings": {
+    en: () =>
+      `A variant has more than ${REPORT_CROSSINGS_MAX} pairs of a branch of rows and a branch of columns`,
+    uk: () =>
+      `Варіант має понад ${REPORT_CROSSINGS_MAX} пар із гілки рядків і гілки колонок`,
+    hint: {
+      en: "Each pair reads the register once more, so all parts are counted together: in a part, branches of rows by branches of columns, where no rows and no cols count as one. Remove a field that stands beside others, a branch of cols, or a part, or move the part to a variant of its own.",
+      uk: "Кожна пара читає регістр ще раз, тож частини рахуються разом: у частині — гілки рядків на гілки колонок, а порожній rows чи відсутній cols — це одна гілка. Приберіть поле, що стоїть поруч з іншими, гілку cols або частину чи перенесіть частину в окремий варіант.",
     },
   },
   "report.duplicate": {

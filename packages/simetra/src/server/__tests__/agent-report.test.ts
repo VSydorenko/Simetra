@@ -127,7 +127,25 @@ it("a tree of 10,000 levels is refused by the tool with a path", async () => {
     )
   ).toMatchObject({
     code: "catalog.invalid-input",
-    path: `settings.parts.0.rows${".0.rows".repeat(4)}.0.field`,
+    path: `settings.parts.0.rows${".0.rows".repeat(6)}.0.field`,
+  })
+  expect(spy).not.toHaveBeenCalled()
+})
+
+it("a report of too many branches is refused by the tool in words", async () => {
+  const { spy, call } = agent()
+  const { settings } = (await describeFlow()).variants[0]!
+  const { field } = settings.parts[0]!.rows[0]!
+  const leaves = Array.from({ length: 4 }, () => ({ field }))
+  const parts = [{ rows: leaves, cols: leaves }, { rows: [] }]
+  expect(
+    await refused(
+      call("report", { report: FLOW, settings: { ...settings, parts } })
+    )
+  ).toMatchObject({
+    code: "catalog.invalid-input",
+    path: "settings.parts.1",
+    message: expect.stringMatching(/Remove a field .*\[report-crossings\]/),
   })
   expect(spy).not.toHaveBeenCalled()
 })
@@ -338,6 +356,7 @@ describe("refusals", () => {
       "from `measures`, `order` and `filters`",
     ],
     [LIMIT_REASONS.reportFilterMixed, "into two"],
+    [LIMIT_REASONS.reportCrossings, "a branch of `cols` or a part"],
     [LIMIT_REASONS.tooManyGroups, "remove a field there"],
   ])("%s says what to change", async (reason, hint) => {
     const error = { code: "command.invalid", reason } as const
@@ -348,6 +367,22 @@ describe("refusals", () => {
     expect(
       await refused(call("report", { report: FLOW, settings }))
     ).toMatchObject({ error: { reason }, hint: expect.stringContaining(hint) })
+  })
+
+  // Мутація: порада загального коду — «повтори», а довгий звіт не вкладеться знову.
+  it("a report past the time of a read says what to remove", async () => {
+    const { call } = agent(() =>
+      Promise.reject(new CommandFailure({ code: "command.timeout" }))
+    )
+    const { settings } = (await describeFlow()).variants[0]!
+    expect(
+      await refused(call("report", { report: FLOW, settings }))
+    ).toMatchObject({
+      code: "command.timeout",
+      hint: expect.stringMatching(
+        /shorter period.*a part, a branch of `cols` or a field that stands beside others/
+      ),
+    })
   })
 
   it("a refusal of the runtime keeps its error and says how to narrow", async () => {
