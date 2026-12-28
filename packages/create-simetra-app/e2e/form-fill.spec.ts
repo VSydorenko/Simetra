@@ -269,6 +269,17 @@ for (const width of [1280, 390]) {
     const o = await goods(app)
     const { context, page, hold, release } = await opened(app, browser, width)
     const date = page.locator('main input[data-field="date"]')
+    /** Ціна рядка; на телефоні відкрито лише один рядок, тож спершу він. */
+    const priceOf = async (line: number, value: string) => {
+      const price = cell(page, "Price", line)
+      if (!(await price.isVisible()))
+        await page
+          .locator("[data-line-toggle]")
+          .nth(line - 1)
+          .click()
+      await expect(price).toHaveValue(value)
+      return price
+    }
     try {
       await page.goto(`${app.origin}/goods-issues/new`)
       await page.waitForSelector("html[data-hydrated]")
@@ -276,14 +287,14 @@ for (const width of [1280, 390]) {
         await page.locator('[data-do="addLine"]').click()
         await choose(page, product, i + 1)
         await cell(page, "Quantity", i + 1).fill("2")
+        await page.keyboard.press("Tab")
       }
-      await expect(cell(page, "Price")).toHaveValue("12.50")
-      await expect(cell(page, "Price", 2)).toHaveValue("40.00")
-      await cell(page, "Price", 2).fill("33")
+      await priceOf(1, "12.50")
+      await (await priceOf(2, "40.00")).fill("33")
       await date.fill("2026-01-20")
       await page.keyboard.press("Tab")
-      await expect(cell(page, "Price")).toHaveValue("10.00")
-      await expect(cell(page, "Price", 2)).toHaveValue("33.00")
+      await priceOf(1, "10.00")
+      await priceOf(2, "33.00")
       await expect(total(page)).toHaveText("86.00")
 
       // Друга зміна дати про введене досі знає; натиск чекає відповіді
@@ -302,8 +313,8 @@ for (const width of [1280, 390]) {
       // Збережений документ: ціна з регістра йде за датою, введена — ні
       await date.fill("2026-01-20")
       await page.keyboard.press("Tab")
-      await expect(cell(page, "Price")).toHaveValue("10.00")
-      await expect(cell(page, "Price", 2)).toHaveValue("33.00")
+      await priceOf(1, "10.00")
+      await priceOf(2, "33.00")
     } finally {
       await context.close()
       await o.undo()
