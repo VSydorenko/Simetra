@@ -33,6 +33,7 @@ import {
   isRowKey,
   type PerformableAction,
 } from "./command-package"
+import { bareRefusal } from "./bare-refusal"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, isVersionEpoch, markedSince } from "./epoch"
 import {
@@ -291,6 +292,18 @@ export interface Overlay {
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
   /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
   erase(object: ObjectName, key: Key): void
+  /**
+   * Inside a `commit`: the slot of the row is gone; `hidden` — its access was
+   * still being checked. The refusals of its key queue, also those yet to
+   * come, then keep only {@link bareRefusal}; the values stay for `retry`.
+   */
+  slotDropped(object: ObjectName, key: Key, hidden: boolean): void
+  /**
+   * Inside a `commit`: a read found no row of a key without a slot. The same as
+   * {@link slotDropped} of a hidden row, except a mutation that creates the row:
+   * until its answer the row is absent by right.
+   */
+  absent(object: ObjectName, key: Key): void
   /** Inside a `commit`: the purge of a pair erased the fields of its key queues. */
   eraseScope(object: ObjectName, scope: string | null): void
   /** Settles every mutation, each key queue whole, and empties the journal. */
@@ -527,6 +540,12 @@ interface JournalEntry {
   readonly based: boolean
   state: JournalState
   error: CommandError | undefined
+  /**
+   * The slot of the row was last dropped while `hidden`, or a read found no
+   * row after it: until a slot stands again nobody confirmed the access, so a
+   * refusal, also a later one, is {@link bareRefusal}.
+   */
+  concealed: boolean
   attempt: Attempt
   /** Row mutation views by the {@link actionsKey} they were built for. */
   readonly views: Map<string, RowMutation>
@@ -604,10 +623,10 @@ export type ActionTable = {
 }
 
 /**
- * The facts of the store row that change the actions of a journal state:
- * `removed` for `queued` and `pending` (`cancel`),
- * values shown for `failed` and `conflict` (`retry`, `overwrite`), none for
- * `unknown` (`dismiss` in every variant).
+ * The facts of the store row that change what a journal state gives:
+ * `removed` for `queued` and `pending` (`cancel`), values shown for the
+ * states with a refusal: its actions (`retry`, `overwrite`) and whether its
+ * error is whole ({@link bareRefusal}).
  */
 function actionsKey(
   state: JournalEntry["state"],
@@ -620,9 +639,8 @@ function actionsKey(
       return removed ? "removed" : "kept"
     case "failed":
     case "conflict":
-      return removed || hidden ? "no-values" : "values"
     case "unknown":
-      return "any"
+      return removed || hidden ? "no-values" : "values"
   }
 }
 
@@ -1156,9 +1174,11 @@ export function createOverlay(deps: {
             }
           : {
               ok: false,
+              // Мутації в журналі вже немає, тож стирання її не знайде.
               error:
-                attempt.refusal ??
-                erasedError(ident(entry.action), ident(entry.object)),
+                attempt.refusal === undefined
+                  ? erasedError(ident(entry.action), ident(entry.object))
+                  : bareRefusal(attempt.refusal),
             },
     })
     if (current !== undefined) release(entry, attempt)
@@ -1235,6 +1255,7 @@ export function createOverlay(deps: {
       // Стан до старту: передачу бази судять раніше, ніж `begin`.
       state: "queued",
       error: undefined,
+      concealed: false,
       attempt,
       views: new Map(),
       carried: new Map(),
@@ -1332,12 +1353,51 @@ export function createOverlay(deps: {
   }
 
   /**
+   * Whether a refusal of the entry may be shown whole: its row gives values.
+   * Without a slot (a `create`, a write with no view) nothing hides it, unless
+   * the entry is `concealed`.
+   */
+  const showsValues = ({ object, key, concealed }: JournalEntry): boolean => {
+    const e = objectOf(object).rows.get(key)
+    return e === undefined
+      ? !concealed
+      : e.removed === undefined && e.stale.hidden === undefined
+  }
+
+  /** Until a slot stands again, the refusals of the entry are bare. */
+  const conceal = (entry: JournalEntry): void => {
+    entry.concealed = true
+    if (entry.error === undefined) return
+    entry.error = bareRefusal(entry.error)
+    stripResult(entry.attempt)
+    changed(entry)
+  }
+
+  /**
+   * Leaves of the result of an attempt only what an erased refusal keeps
+   * ({@link bareRefusal}): its status outside the journal reads the result,
+   * and no later erasure finds an attempt that left or was replaced. What
+   * `settled` already gave is its holder's.
+   */
+  function stripResult(attempt: Attempt) {
+    const { result } = attempt
+    if (result === undefined || result.ok || result.error instanceof DataError)
+      return
+    attempt.result = Object.freeze({
+      ok: false,
+      error: bareRefusal(result.error),
+    })
+    attempt.outside.cache = undefined
+  }
+
+  /**
    * Inside a `commit`: the one exit of an entry from its key queue (one
    * notification with the row). The judge of the own write, the release of
    * the key are the caller's: they differ by the place of the exit, not by
    * its kind.
    */
   function leave(entry: JournalEntry, kind: ExitKind) {
+    stripResult(entry.attempt)
     const queue = queueOf(entry.object, entry.key)
     const at = queue?.entries.indexOf(entry) ?? -1
     // Запис виходить один раз: повторний вихід не міняє ні виду, ні лічильника.
@@ -1481,13 +1541,24 @@ export function createOverlay(deps: {
         // `release`, — тож суд має куди стати.
         if (outcome.confirmed !== undefined) confirmed(entry, outcome.confirmed)
         break
-      case "refused":
+      case "refused": {
+        // Значення стерто, доки відповідь летіла, чи прихований рядок покинув
+        // сховище: повної відмови вже ніхто не поверне на екран.
+        const slot = objectOf(entry.object).rows.get(entry.key)
+        const error =
+          entry.content === undefined || (slot === undefined && entry.concealed)
+            ? bareRefusal(outcome.error)
+            : outcome.error
         entry.state = outcome.state
-        entry.error = outcome.error
-        attempt.resolve({ ok: false, error: outcome.error })
+        entry.error = error
+        attempt.resolve({
+          ok: false,
+          error: showsValues(entry) ? error : bareRefusal(error),
+        })
         changed(entry)
         supersede(entry.object, entry.key)
         break
+      }
       case "erased":
       case "closed": {
         // Стерта не має значень, тож ні `retry`, ні «Перезаписати»; за
@@ -1649,6 +1720,8 @@ export function createOverlay(deps: {
     for (const entry of [...queue.entries]) {
       if (entry.content === undefined) continue
       entry.content = undefined
+      if (entry.error !== undefined) entry.error = bareRefusal(entry.error)
+      stripResult(entry.attempt)
       // Стертої бази не дістає ніхто: права на ці значення вже немає.
       entry.cells = new Map()
       if (entry.state === "queued")
@@ -2496,6 +2569,10 @@ export function createOverlay(deps: {
     let view = entry.views.get(flags)
     if (view !== undefined) return view
     const id = attempt.id
+    // Рядок без значень не віддає й тексту: доступ до нього ще перевіряється.
+    // Повну відмову запис тримає: підтверджений рядок показує її знову.
+    const errorOf = () =>
+      removed || hidden ? bareRefusal(entry.error!) : entry.error!
     switch (state) {
       case "queued":
       case "pending":
@@ -2511,7 +2588,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
         break
@@ -2519,7 +2596,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
         break
@@ -2527,7 +2604,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
     }
@@ -2662,6 +2739,7 @@ export function createOverlay(deps: {
     commit(() => {
       // Повтор — нова мутація: стан відмови осідає термінальним.
       recordAction(attempt.outside)
+      stripResult(attempt)
       if (admitted.answer !== "queue") {
         begin(entry, next)
         return
@@ -2998,6 +3076,18 @@ export function createOverlay(deps: {
       if (queue !== undefined) eraseQueue(object, key, queue)
     },
 
+    slotDropped(object, key, hidden) {
+      for (const entry of queueOf(object, key)?.entries ?? []) {
+        if (hidden) conceal(entry)
+        else entry.concealed = false
+      }
+    },
+
+    absent(object, key) {
+      for (const entry of queueOf(object, key)?.entries ?? [])
+        if (!entry.creates) conceal(entry)
+    },
+
     eraseScope(object, scope) {
       // Скоуп — факт ключа, а не запису: черга, чий хоч один запис може
       // бути в парі (скоуп спроби той самий чи невідомий), стирається вся.
@@ -3037,6 +3127,7 @@ export function createOverlay(deps: {
           state: "dropped",
           error: errorOf(entry.attempt),
         })
+        stripResult(entry.attempt)
         entry.content = undefined
       }
       for (const attempt of [...unsettled]) {

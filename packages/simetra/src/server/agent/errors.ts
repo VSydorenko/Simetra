@@ -239,14 +239,23 @@ const EXACT_HINTS: readonly {
   },
 ]
 
+/** What to do with the text the application gave its refusal; empty without one. */
+const appTextHint = (error: CommandError | undefined): string =>
+  error?.message === undefined
+    ? ""
+    : " The application gave the reason in `error.message`: tell it to the user in their language. " +
+      (error.path === undefined
+        ? "Change the input it speaks of; the same call will be refused again."
+        : "Correct the attribute named in `error.path`; the same call will be refused again.")
+
 /** The hint of an error whose write did not happen, or of a read. */
 const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>
-  EXACT_HINTS.find(
+  (EXACT_HINTS.find(
     ({ where }) =>
       where.code === code &&
       (where.reason === undefined || where.reason === error?.reason) &&
       (where.operation === undefined || where.operation === error?.operation)
-  )?.hint ?? HINTS[code]
+  )?.hint ?? HINTS[code]) + appTextHint(error)
 
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент

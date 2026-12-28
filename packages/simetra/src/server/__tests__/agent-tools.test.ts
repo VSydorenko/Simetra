@@ -29,6 +29,7 @@ import {
   type AgentToolSuccess,
 } from "../agent"
 import { createAgentToolCatalog } from "../agent-catalog"
+import { failureError } from "../agent/errors"
 import type { CommandRuntime } from "../runtime"
 import { expectWriteFate, WRITE_TOOLS } from "./agent-write-fate-support"
 import { fullSink, recordsOf } from "./diagnostics-support"
@@ -1069,6 +1070,33 @@ describe("write fate", () => {
     )
     expect(r.outcome).toBe("retry")
     expect(r.fate).toBeUndefined()
+  })
+
+  // Текст застосунку: підказка дії лишається, а речення про текст додається.
+  it.each<[string, CommandError, RegExp[], RegExp[]]>([
+    [
+      "with a path",
+      { code: "command.rejected", path: "code", pathKind: "attribute" },
+      [/rule of the application/, /`error\.message`/, /`error\.path`/],
+      [],
+    ],
+    [
+      "without a path, of a posting",
+      { code: "command.rejected", operation: "post" },
+      [/\[unpost, update\]/, /`error\.message`/],
+      [/`error\.path`/],
+    ],
+  ])("the text of the application %s", (_, error, said, unsaid) => {
+    const message = { uk: "Клієнт закритий", en: "The client is closed" }
+    const r = failureError(
+      new CommandFailure({ ...error, message }),
+      "not_applied"
+    )
+    expect(r.error).toMatchObject({ message })
+    for (const pattern of said) expect(r.hint).toMatch(pattern)
+    for (const pattern of unsaid) expect(r.hint).not.toMatch(pattern)
+    const plain = failureError(new CommandFailure(error), "not_applied")
+    expect(plain.hint).not.toMatch(/error\.message/)
   })
 
   // Код сам не каже, що робити: рядок таблиці обирає `reason` чи `operation`.
