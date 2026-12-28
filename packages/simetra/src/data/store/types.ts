@@ -8,6 +8,7 @@ import type {
 } from "simetra/model"
 import type { DataError, DataStateCode } from "../errors"
 import type { PutResult } from "./object-store"
+import type { HeldResultSnapshot } from "./result-view"
 
 /** Logical object name: `"<kind>.<name>"`. */
 export type ObjectName = string
@@ -734,6 +735,8 @@ export interface CoreSnapshot {
   readonly objects: Readonly<Record<ObjectName, ObjectSnapshot>>
   readonly sections: Readonly<Record<ObjectName, readonly SectionSnapshot[]>>
   readonly subsets: readonly SubsetSnapshot[]
+  /** The ready held results of registers. */
+  readonly results: readonly HeldResultSnapshot[]
   /**
    * The rights snapshot the server rendered with
    * (`docs/architecture/client-data.md` «SSR-гідратація», «Кеш прав клієнта»

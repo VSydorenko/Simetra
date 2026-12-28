@@ -104,7 +104,7 @@ const ENTRY = { ...REPORT, variants: [BY_CLIENT, BY_PRODUCT] }
 
 const answer = (
   settings: ReportSettings,
-  result: ReportResultPart,
+  result: ReportResultPart | ReportResultPart[],
   scopes: { source: string; ids: string[] }[] = []
 ) =>
   ok({
@@ -117,7 +117,7 @@ const answer = (
       },
       formedAt: "2026-12-27T10:00:00Z",
     },
-    parts: [result],
+    parts: [result].flat(),
   })
 
 /** Довідник із представленням: лише такий запис форма вміє вибрати. */
@@ -527,6 +527,43 @@ describe("no numbers", () => {
     expect(reload !== null).toBe(error.code === "command.stale-client")
   })
 
+  it.each([
+    ["0.cols", "report.tooManyColumns", "Client × Store"],
+    ["1.rows", "report.tooManyRows", "Product"],
+    ["1", "report.tooBigTable", "Product"],
+  ] as const)(
+    "a table over a limit is named with what to remove: %s",
+    async (path, words, name) => {
+      const error = {
+        code: "command.invalid" as const,
+        reason: "too-many-groups",
+        path: `settings.parts.${path}`,
+        pathKind: "structural" as const,
+      }
+      const [client, product] = [CLIENT, PRODUCT].map((field) => ({
+        rows: [{ groups: [{ field }] }],
+      }))
+      const table = { ...client!, cols: [{ groups: [{ field: STORE }] }] }
+      const measures = [QUANTITY, SUM]
+      const refused = async (parts: (typeof BY_CLIENT)["parts"]) => {
+        const o = open({
+          ...ENTRY,
+          variants: [{ ...BY_CLIENT, measures, parts }],
+        })
+        await o.form()
+        await sent.at(-1)!.answer(failed(error))
+        const text = screen.getByRole("alert").textContent
+        cleanup()
+        return text
+      }
+      const [several, only] = [`${name}: ${en[words]}`, en[words]]
+      expect((await refused([table, product!]))!.startsWith(several)).toBe(true)
+      // Єдину таблицю називає сам звіт.
+      if (path === "0.cols")
+        expect((await refused([table]))!.startsWith(only)).toBe(true)
+    }
+  )
+
   it("a lost right names what is denied and removes the numbers", async () => {
     const o = await formed()
     const [register] = catalog.registerById.values()
@@ -567,7 +604,7 @@ describe("the menu of a cell", () => {
   /** Звіт «клієнт → товар» із числами й те, що відкрили дії меню. */
   async function withMenu(
     app: { reportItems?: ReportItems; log?: (entry: unknown) => void } = {},
-    result = byClient(),
+    result: ReportResultPart | ReportResultPart[] = byClient(),
     entry = ENTRY
   ) {
     const started: OpenReportStart[] = []
@@ -654,6 +691,98 @@ describe("the menu of a cell", () => {
         },
       ],
     })
+  })
+
+  it("on a crossing both the row and the column become filters; a total adds none", async () => {
+    const table = part([[CLIENT]], [[STORE]], [QUANTITY])
+    const list = part([[PRODUCT]], [], [QUANTITY])
+    const parts = [table, list].map(({ settings: { rows, cols } }) => ({
+      ...{ rows, ...(cols && { cols }) },
+    }))
+    const o = await withMenu({}, [table.result, list.result], {
+      ...ENTRY,
+      variants: [{ ...BY_CLIENT, parts }],
+    })
+    const master = o.region.querySelector('[data-part="0"] [data-row-key]')!
+    const drill = async (row: Element, column: number) => {
+      const number = row.querySelectorAll<HTMLElement>("[data-place]")[column]!
+      fireEvent.click(number, { detail: 1 })
+      await later()
+      const label = document
+        .querySelector('[role="menu"]')!
+        .getAttribute("aria-label")
+      await press('[data-do="drill"]')
+      const window = document.querySelector('[data-region="report-drill"]')!
+      const about = window.querySelector("p")!.textContent
+      const field = [...window.querySelectorAll("button")].find(
+        (one) => one.textContent === "Product"
+      )!
+      fireEvent.click(field)
+      await later()
+      return [label, about, o.started.at(-1)!.choice.settings.filters]
+    }
+    const where = (value: string) => ({
+      where: { attribute: STORE, op: "eq", value },
+    })
+    expect(await drill(master, 1)).toEqual([
+      "Master · North · Quantity: 40.000",
+      "North · Quantity: 40.000",
+      [eq(keyPart(CLIENT, "Master")), where("North")],
+    ])
+    expect(await drill(master, 3)).toEqual([
+      "Master · Total · Quantity: 180.000",
+      "Total · Quantity: 180.000",
+      [eq(keyPart(CLIENT, "Master"))],
+    ])
+    const total = o.region.querySelectorAll(
+      '[data-part="0"] [data-level="0"]'
+    )[0]!
+    expect((await drill(total, 3))[2]).toBeUndefined()
+
+    // Нова група стає в натиснутій частині, і поля її колонок серед них немає.
+    const grouped = async (row: Element) => {
+      fireEvent.click(row.querySelectorAll("[data-place]")[1]!, { detail: 1 })
+      await later()
+      await press('[data-do="group"]')
+      const offered = [
+        ...document.querySelectorAll('[data-do^="group:"]'),
+      ].flatMap(({ textContent }) =>
+        ["Client", "Product", "Store"].filter((name) => name === textContent)
+      )
+      await press('[data-do="group:0"]')
+      return [offered, o.started.at(-1)!.choice.settings.parts]
+    }
+    const second = o.region.querySelector('[data-part="1"] [data-row-key]')!
+    const field = (one: string) => ({ field: one })
+    expect(await grouped(master)).toEqual([
+      ["Product"],
+      [
+        { ...parts[0], rows: [{ groups: [field(CLIENT), field(PRODUCT)] }] },
+        parts[1],
+      ],
+    ])
+    expect(await grouped(second)).toEqual([
+      ["Client", "Store"],
+      [parts[0], { rows: [{ groups: [field(PRODUCT), field(CLIENT)] }] }],
+    ])
+  })
+
+  it("with months in the columns only a finer step goes under the rows", async () => {
+    const month = { groups: [{ field: PERIOD, step: "month" as const }] }
+    const parts = [{ rows: [{ groups: [{ field: CLIENT }] }], cols: [month] }]
+    const { result } = part([[CLIENT]], [], [QUANTITY])
+    const o = await withMenu({}, result, {
+      ...ENTRY,
+      variants: [{ ...BY_CLIENT, parts }],
+    })
+    fireEvent.click(o.cell("180.000"), { detail: 1 })
+    await later()
+    await press('[data-do="group"]')
+    expect(
+      [...document.querySelectorAll('[data-do^="group:"]')].map(
+        (one) => one.textContent
+      )
+    ).toEqual(["Product", "Store", "Day", "Document"])
   })
 
   it("a field a filter already holds is not offered again", async () => {

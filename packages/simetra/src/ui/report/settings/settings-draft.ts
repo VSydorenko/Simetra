@@ -88,7 +88,7 @@ export function addGroup(
   draft: SettingsDraft,
   group: ReportDrillGroup
 ): SettingsDraft {
-  const result = reportGroupSettings(draft.settings, group)
+  const result = reportGroupSettings(draft.settings, group, 0)
   return "settings" in result ? { ...draft, settings: result.settings } : draft
 }
 

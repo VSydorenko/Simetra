@@ -15,6 +15,7 @@ export {
   type UseRowsResult,
 } from "./use-rows"
 export {
+  resultSpecOf,
   useResult,
   type UseResultInput,
   type UseResultResult,
@@ -27,7 +28,7 @@ export type {
   ReportStart,
   ReportStatus,
 } from "../store/report-store"
-export type { ResultRow } from "../store/result-view"
+export type { ResultRow, ResultSpec } from "../store/result-view"
 export {
   useTargets,
   useTargetStates,

@@ -1,7 +1,8 @@
-import { useEffect, useMemo } from "react"
+import { useMemo } from "react"
 import { useResult, type UseResultResult } from "simetra/data/react"
 import type { UseResultInput } from "simetra/data/react"
 import { standardColumn } from "./register-columns"
+import { useRereadOnChange } from "./reread-on-change"
 import {
   isPlainObject,
   keyColumnAttribute,
@@ -35,11 +36,9 @@ export function useInForce(
   contentKey: string
 ): (row: Row) => boolean {
   const slice = useResult({ query })
-  // Утриманий вигляд віддав би чинне за попереднім відвіданням картки, а після
-  // нового відбору чи порядку — старе поруч зі щойно прочитаними записами.
-  useEffect(() => {
-    if (slice.status !== "loading") slice.refresh()
-  }, [contentKey])
+  // Після нового відбору чи порядку старе чинне стояло б поруч зі щойно
+  // прочитаними записами. Показ вигляд читає сам.
+  useRereadOnChange(slice, contentKey)
   // Обидва вигляди перечитує той самий сигнал: доки йдуть обидва, показане —
   // з однієї миті.
   const isWhole =

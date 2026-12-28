@@ -41,6 +41,7 @@ import { shownRows } from "./screen-filters"
 import { STYLE_WORDS, type RuleStart } from "./settings/rules-tab"
 import type { LookRule } from "./settings/settings-draft"
 import { groupWords, type SheetContext } from "./sheet-part"
+import { columnTitle } from "./report-sheet"
 import type { SheetAction, SheetMenuItem, SheetPress } from "./types"
 
 /*
@@ -230,7 +231,10 @@ export function useCellMenu(
           ? ""
           : titleOf(path.at(-1)!)
         : part.columns[column]!.title
-    const groups = applied!.settings.parts[0]!.rows.flatMap((one) => one.groups)
+    // Ключ частини — її місце в налаштуваннях.
+    const own = Number(part.key)
+    const { rows, cols = [] } = applied!.settings.parts[own]!
+    const groups = [...rows, ...cols].flatMap((one) => one.groups)
     return [
       ...branch(
         "filter",
@@ -272,7 +276,7 @@ export function useCellMenu(
           opening(
             `group:${i}`,
             titleOf(group),
-            reportGroupSettings(base.settings, group)
+            reportGroupSettings(base.settings, group, own)
           )
         )
       ),
@@ -413,7 +417,7 @@ export function useCellMenu(
           about:
             drilled.column === undefined || drilled.cell === undefined
               ? undefined
-              : `${drilled.part.columns[drilled.column]!.title}: ${cellText(drilled.cell)}`,
+              : `${columnTitle(drilled.part.columns[drilled.column]!)}: ${cellText(drilled.cell)}`,
           filters: drilled.path.map(textOf),
           options: drillsOf(drilled).map((group) => ({
             title: titleOf(group),

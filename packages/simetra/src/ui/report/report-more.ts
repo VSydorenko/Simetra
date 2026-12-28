@@ -1,4 +1,6 @@
 import { createElement, Fragment, useState, type ReactElement } from "react"
+import { useCan } from "simetra/data/react"
+import { reportName } from "simetra/model"
 import { useTexts } from "../messages"
 import { MenuButton, MenuList, useMenuHandle } from "../primitives/menu"
 import { SettingsWindow } from "./settings/settings-window"
@@ -9,11 +11,14 @@ export function ReportMore(props: {
   screen: ReportScreen
   /** Offers «Open once more». */
   onOpenAgain?: (this: void) => void
-}): ReactElement {
+}): ReactElement | null {
   const { screen, onOpenAgain } = props
   const { message } = useTexts()
   const handle = useMenuHandle()
   const [isOpen, setOpen] = useState(false)
+  // Формувати не можна — то й налаштовувати нічого.
+  const right = useCan("use", reportName(screen.entry))
+  if (right === "denied" || right === "awaiting-snapshot") return null
   return createElement(
     Fragment,
     null,

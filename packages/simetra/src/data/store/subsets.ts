@@ -62,6 +62,7 @@ import {
   resultFormOf,
   resultSnapshot,
   type HeldResult,
+  type PreloadedResult,
   type ResultForm,
   type ResultSnapshot,
   type ResultSpec,
@@ -196,6 +197,11 @@ export interface HeldView extends TargetOwner {
   readonly listeners: Set<{ readonly fn: () => void }>
   preloads: number
   readonly preloadTimers: Set<Timer>
+  /**
+   * Taken from a core snapshot and not yet subscribed: the snapshot holds the
+   * view until the first subscription or `endHydration` (`client-data.md` «SSR-гідратація»).
+   */
+  hydrated: boolean
   releaseTimer: Timer | undefined
   alive: boolean
   /** At least one load finished (or a card showed its stored row). */
@@ -217,6 +223,11 @@ export interface ResultView extends HeldView, IncludeOwner {
   /** How many rows to read; the shown ones came with `held.step`. */
   step: ResultStep
   held: HeldResult | undefined
+  /**
+   * A preload or a core snapshot has just brought the rows: the first
+   * subscription shows them without a read of its own.
+   */
+  fresh: boolean
   snapshot: ResultSnapshot | undefined
 }
 
@@ -272,11 +283,6 @@ export interface Subset extends ReaderTarget, HeldView {
    */
   purged: boolean
   /**
-   * Taken from a core snapshot and not yet subscribed: the snapshot holds the
-   * subset until the first subscription or `endHydration` (`client-data.md` «SSR-гідратація»).
-   */
-  hydrated: boolean
-  /**
    * A card shown from the store without its own read, so nobody has asked the
    * server for its `include` targets. A hydrated card was read on the server.
    */
@@ -321,6 +327,11 @@ export interface CoveredTarget {
 export interface SubsetRegistry {
   view(spec: ViewSpec): ViewHandle
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
+  /** The same hold for a result; a view nobody watches is read again. */
+  preload(
+    spec: ResultSpec,
+    options?: { ttlMs?: number }
+  ): Promise<PreloadedResult>
   /** The handle of a result view: `view` for a register. */
   result(spec: ResultSpec): ResultHandle
   /**
@@ -353,12 +364,16 @@ export interface SubsetRegistry {
    * `view` does, also `data.view-spec-invalid` for a `kind` outside the kinds.
    */
   formOf(spec: ViewSpec): Form
+  /** The validated form of a result; throws on a refused one as `result` does. */
+  resultFormOf(spec: ResultSpec): ResultForm
   /**
    * Creates the held subset of a form from a core snapshot, loaded and ready,
    * and owns its rows (the hydration, inside its `commit`). The snapshot holds
    * it until the first subscription.
    */
   adopt(scope: Scope, form: Form, state: AdoptedView): void
+  /** As {@link SubsetRegistry.adopt}, for a result with its rows. */
+  adoptResult(scope: Scope, form: ResultForm, held: HeldResult): void
   /** Lets go of the subsets the snapshot still holds: released after the delay. */
   endHydration(): void
   /**
@@ -389,7 +404,7 @@ export interface SubsetRegistry {
 const NO_LINES: readonly SectionLine[] = Object.freeze([])
 
 /** Відповідь `preload` закритого ядра: читати вже нічого й нікому. */
-const CLOSED_VIEW: PreloadedView = Object.freeze({
+const CLOSED_VIEW: PreloadedView & PreloadedResult = Object.freeze({
   status: "purged",
   rows: Object.freeze([]),
 })
@@ -950,7 +965,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         const shown = isResult(s)
           ? s.held !== undefined
           : hasData(s) || s.loaded
-        s.status = shown ? "refreshing" : "loading"
+        // Звірка гідратації стану не міняє, як і в списку: екран на межі
+        // Suspense ще не взяв розмітки сервера, і «оновлюється» її розбило б.
+        const isQuiet =
+          why.reason === "requirement" && why.requirement === "hydration-trust"
+        s.status = !shown ? "loading" : isQuiet ? s.status : "refreshing"
         s.targetState = derivedInputChanged(s.targetState, "registry-flag")
       },
       token,
@@ -1711,9 +1730,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   function idle(s: HeldTarget) {
-    return (
-      s.listeners.size === 0 && s.preloads === 0 && (isResult(s) || !s.hydrated)
-    )
+    return s.listeners.size === 0 && s.preloads === 0 && !s.hydrated
   }
 
   function scheduleRelease(s: HeldTarget) {
@@ -1790,6 +1807,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     listeners: new Set(),
     preloads: 0,
     preloadTimers: new Set(),
+    hydrated: false,
     releaseTimer: undefined,
     alive: true,
     targetState: createTargetState(),
@@ -1845,7 +1863,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         checkQueued: false,
         checkHeld: false,
         purged: false,
-        hydrated: false,
         shownFromStore: false,
         errorOfPage: false,
         headerState: undefined,
@@ -2119,6 +2136,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     s.preloads = 0
     for (const timer of s.preloadTimers) clearTimeout(timer)
     s.preloadTimers.clear()
+    s.hydrated = false
     open(s)
     ctx.becameVisible(s)
     ctx.touchSchedule()
@@ -2132,6 +2150,27 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       if (s.alive && idle(s) && !isClosed()) scheduleRelease(s)
     }
   }
+
+  /** Утримання без підписки: до першої підписки чи строку. */
+  function keep(s: HeldTarget, ttlMs = limits.preloadTtlMs) {
+    if (s.listeners.size > 0) return
+    s.preloads++
+    if (s.releaseTimer !== undefined) clearTimeout(s.releaseTimer)
+    s.releaseTimer = undefined
+    const timer = setTimeout(() => {
+      s.preloadTimers.delete(timer)
+      if (!s.alive || s.preloads === 0) return
+      s.preloads--
+      if (idle(s)) release(s)
+    }, ttlMs)
+    s.preloadTimers.add(timer)
+  }
+
+  /** `read` — у мить виконання: доти рядки ще могли змінитись. */
+  const settledOf = <T>(s: HeldTarget, read: () => T): Promise<T> =>
+    s.settled || !s.alive
+      ? Promise.resolve(read())
+      : new Promise((resolve) => s.waiters.push(() => resolve(read())))
 
   // ------------------------------------------------------------ результати
 
@@ -2151,9 +2190,27 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         included: new Map(),
         answerRejected: false,
         held: undefined,
+        fresh: false,
         snapshot: RESULT_LOADING,
       })
     )
+  }
+
+  /**
+   * Читання вигляду, якого досі ніхто не показував. Проведення документа
+   * вигляду регістра не зачіпає, а сигналів застосунок може не мати: утримані
+   * рядки могли застаріти, тож до відповіді вони непідтверджені. Читання, що
+   * вже летить, не старше за утримання, і друге поруч із ним зайве.
+   */
+  function openResult(s: ResultView, site: "M1" | "M2") {
+    if (s.targetState.flight !== undefined) return
+    if (s.settled)
+      session.commit(
+        () => requireConfirmation(s, session.epochs.next()),
+        session.token(),
+        loggedName(s)
+      )
+    load(s, { reason: "mount", site })
   }
 
   // Один знімок закриття на ядро: React вимагає сталого знімка.
@@ -2232,8 +2289,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       subscribe(listener) {
         if (isClosed()) return () => {}
         return hold(acquireResult(form), listener, (s) => {
-          if (s.targetState.gen === 0 && !s.settled)
-            load(s, { reason: "mount", site: "M1" })
+          if (s.listeners.size > 1) return
+          if (!s.fresh || s.status === "error") openResult(s, "M1")
+          // StrictMode підписується, відписується й підписується в одному
+          // ході: це один показ, а не два.
+          s.fresh = true
+          queueMicrotask(() => {
+            s.fresh = false
+          })
         })
       },
       refresh() {
@@ -2260,10 +2323,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       },
       subscribe(listener) {
         if (isClosed()) return () => {}
-        return hold(acquire(form), listener, (s) => {
-          s.hydrated = false
-          start(s, true)
-        })
+        return hold(acquire(form), listener, (s) => start(s, true))
       },
       // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й
       // контракт сесії»): `load` питає шлюз (M5), і вигляд лишається `isStale`.
@@ -2284,6 +2344,34 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       // Без дії в М3: яруси, які він веде, — #206.
       setVisibleRange() {},
     }
+  }
+
+  function preloadView(form: Form, ttlMs?: number): Promise<PreloadedView> {
+    const s = acquire(form)
+    keep(s, ttlMs)
+    start(s, false)
+    return settledOf(s, () => {
+      if (!s.alive) return CLOSED_VIEW
+      const { status, rows } = snapshotOf(s)
+      return { status, rows }
+    })
+  }
+
+  function preloadResult(
+    form: ResultForm,
+    ttlMs?: number
+  ): Promise<PreloadedResult> {
+    const s = acquireResult(form)
+    keep(s, ttlMs)
+    if (s.listeners.size === 0 && !s.fresh) {
+      openResult(s, "M2")
+      s.fresh = true
+    }
+    return settledOf(s, () => {
+      if (!s.alive) return CLOSED_VIEW
+      const { status, rows } = resultSnapshotOf(s)
+      return { status, rows }
+    })
   }
 
   return {
@@ -2309,34 +2397,18 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       return handle
     },
 
-    preload(spec, options) {
+    preload: ((
+      spec: ViewSpec | ResultSpec,
+      options?: { ttlMs?: number }
+    ): Promise<PreloadedView | PreloadedResult> => {
       // Публічний виклик закритого ядра (рішення архітекторки 26.11): без
       // відмови тут `acquire` тримав би вигляд після закриття, а `load`, якому
       // шлюз відмовляє, не осідає — обіцянка не виконалась би.
       if (ctx.closed()) return Promise.resolve(CLOSED_VIEW)
-      const s = acquire(formOf(ctx, spec))
-      if (s.listeners.size === 0) {
-        s.preloads++
-        if (s.releaseTimer !== undefined) clearTimeout(s.releaseTimer)
-        s.releaseTimer = undefined
-        const timer = setTimeout(() => {
-          s.preloadTimers.delete(timer)
-          if (!s.alive || s.preloads === 0) return
-          s.preloads--
-          if (idle(s)) release(s)
-        }, options?.ttlMs ?? limits.preloadTtlMs)
-        s.preloadTimers.add(timer)
-      }
-      start(s, false)
-      // Знімок — у мить виконання: доти рядки ще могли змінитись.
-      const read = (): PreloadedView => {
-        if (!s.alive) return CLOSED_VIEW
-        const { status, rows } = snapshotOf(s)
-        return { status, rows }
-      }
-      if (s.settled || !s.alive) return Promise.resolve(read())
-      return new Promise((resolve) => s.waiters.push(() => resolve(read())))
-    },
+      return spec.kind === "result"
+        ? preloadResult(resultFormOf(ctx, spec), options?.ttlMs)
+        : preloadView(formOf(ctx, spec), options?.ttlMs)
+    }) as SubsetRegistry["preload"],
 
     result(spec) {
       const form = resultFormOf(ctx, spec)
@@ -2396,6 +2468,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     misplaced,
     find: (spec) => heldOf(formOf(ctx, spec)),
     formOf: (spec) => formOf(ctx, spec),
+    resultFormOf: (spec) => resultFormOf(ctx, spec),
     load,
 
     adopt(scope, form, state) {
@@ -2445,8 +2518,30 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       s.hydrated = true
     },
 
+    adoptResult(scope, form, held) {
+      const s = acquireResult(form)
+      s.held = held
+      s.step = held.step
+      const wanted = includeKeys(
+        form.include,
+        held.rows.map(({ values }) => values)
+      )
+      for (const [name, keys] of wanted)
+        s.included.set(
+          name,
+          diffOwn(ops, scope, ctx.objectOf(name), new Set(), keys)
+        )
+      s.loaded = true
+      s.settled = true
+      s.status = "ready"
+      s.snapshot = undefined
+      s.snapshotRevision = undefined
+      s.hydrated = true
+      s.fresh = true
+    },
+
     endHydration() {
-      for (const s of ownViews()) {
+      for (const s of subsets.values()) {
         if (!s.hydrated) continue
         s.hydrated = false
         if (idle(s)) scheduleRelease(s)
