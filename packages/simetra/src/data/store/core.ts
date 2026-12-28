@@ -3220,14 +3220,25 @@ export function createCore(options: {
       options.residency?.get(objectOf(object).entry.id) ?? "window",
     token: () => session.token(),
     movedSince(object, at, start) {
+      const { verdict } = session
       const isRow = "key" in at
-      return session.verdict
+      const entry = isRow ? objects.get(object)?.rows.get(at.key) : undefined
+      // Вилучений і схований рядок сховище позначає в самому записі, а не в
+      // епохах ключа; чи новіша позначка за запит, каже вердикт.
+      if (entry !== undefined) {
+        const lifted = verdict.lifts(entry, start)
+        if (entry.removed !== undefined && !lifted.removed) return true
+        if (entry.stale.hidden !== undefined && !lifted.hidden) return true
+      }
+      return verdict
         .marks(
           object,
           // Ключа нового запису ще ніхто не знає: судить лише його пара.
           isRow ? at.key : "",
-          isRow ? objects.get(object)?.rows.get(at.key) : undefined,
-          isRow ? undefined : at.scope,
+          entry,
+          // Пари рядка, якого сховище не тримає, не знає ніхто: краще спитати
+          // зайвий раз, ніж показати вміст похованого скоупу.
+          isRow ? (entry === undefined ? "unknown" : undefined) : at.scope,
           start
         )
         .some(({ kind }) => kind !== "denied")

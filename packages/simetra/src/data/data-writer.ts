@@ -272,7 +272,9 @@ export interface DataWriter {
    * server: a price of a product. Writes nothing, checks no version, enters no
    * journal and puts nothing in the store: the answer belongs to the caller.
    * Resolves with one of three outcomes. `filled` — the changes; without
-   * `values` and `tabularSections` the application changed nothing. `stale` —
+   * `values` and `tabularSections` the application changed nothing; an
+   * attribute or a section this catalog does not know is dropped, as in a read, a
+   * value it cannot read is `command.unavailable`. `stale` —
    * the rights, the row, the scope of the new record or the source changed on
    * the way: the content is dropped, ask again. `refused` — the server's
    * `error`, or `command.timeout` when no answer came in time; nothing is
@@ -284,7 +286,9 @@ export interface DataWriter {
    * the order of the last change. Aborting `options.signal` rejects with its
    * reason. Rejects, before the transport, for a caller error, as a `DataError`:
    * `data.unknown-object`, `data.unknown-attribute`, `data.unknown-section`,
-   * `data.line-key-invalid`, `data.perform-payload-invalid` and
+   * `data.fill-request-invalid` for a target that names no record or `values`
+   * that are not an object, `data.line-key-invalid`,
+   * `data.perform-payload-invalid` and
    * `data.perform-root-tabular-sections` as in {@link perform},
    * `data.value-not-copyable` as in {@link update}.
    */
