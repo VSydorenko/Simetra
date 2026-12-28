@@ -44,14 +44,18 @@ async function choose(page: Page, product: string) {
     .click()
 }
 
-/** Два товари з цінами; першого десять на складі. */
+/**
+ * Два товари з цінами; першого десять на складі. Назви власні в кожного тесту:
+ * проведене не видаляють, а база живе один прогін.
+ */
 async function goods(app: App) {
   const { runtime, claims } = app.runtimeAdmin
   const [bolt, nut, receipt] = [randomUUID(), randomUUID(), randomUUID()]
+  const named = (name: string) => `Priced ${name} ${receipt.slice(0, 8)}`
   const RECEIPT = { kind: "Document", name: "GoodsReceipt" } as const
   for (const [id, description, price] of [
-    [bolt, "Priced bolt", "12.5"],
-    [nut, "Priced nut", "40"],
+    [bolt, named("bolt"), "12.5"],
+    [nut, named("nut"), "40"],
   ] as const)
     await runtime.run(claims, {
       action: "create",
@@ -76,30 +80,7 @@ async function goods(app: App) {
       "SELECT parent_id AS parent, price::text, amount::text FROM app.goods_issue_lines WHERE product_id = ANY($1)",
       [[bolt, nut]]
     )
-  return {
-    linesOf,
-    async remove() {
-      const issues = (await linesOf()).map(({ parent }) => parent)
-      for (const table of ["stock", "sales"])
-        await app.query(`DELETE FROM app.${table} WHERE product_id = ANY($1)`, [
-          [bolt, nut],
-        ])
-      for (const [lines, documents, ids] of [
-        ["goods_issue_lines", "goods_issue", issues],
-        ["goods_receipt_lines", "goods_receipt", [receipt]],
-      ] as const) {
-        await app.query(`DELETE FROM app.${lines} WHERE parent_id = ANY($1)`, [
-          ids,
-        ])
-        await app.query(`DELETE FROM app.${documents} WHERE id = ANY($1)`, [
-          ids,
-        ])
-      }
-      await app.query("DELETE FROM app.product WHERE id = ANY($1)", [
-        [bolt, nut],
-      ])
-    },
-  }
+  return { bolt: named("bolt"), nut: named("nut"), linesOf }
 }
 
 /** Сторінка B, на якій відповідь `fill` можна притримати. */
@@ -153,7 +134,7 @@ for (const width of [1280, 390]) {
       await expect(status(page)).toHaveText("")
 
       await page.locator('[data-do="addLine"]').click()
-      await choose(page, "Priced bolt")
+      await choose(page, o.bolt)
       await expect(cell(page, "Price")).toHaveValue("12.50")
       await cell(page, "Quantity").fill("4")
       await page.keyboard.press("Tab")
@@ -177,7 +158,6 @@ for (const width of [1280, 390]) {
       ])
     } finally {
       await context.close()
-      await o.remove()
     }
   })
 
@@ -195,7 +175,7 @@ for (const width of [1280, 390]) {
 
       // Людина вже в ціні, коли вона приходить: фокус і виділення на місці
       hold()
-      await choose(page, "Priced bolt")
+      await choose(page, o.bolt)
       const price = cell(page, "Price")
       await cell(page, "Quantity").focus()
       await page.keyboard.press("Tab")
@@ -213,7 +193,7 @@ for (const width of [1280, 390]) {
 
       // «Зберегти» одразу після вибору: натиск чекає ціни й не губиться
       hold()
-      await choose(page, "Priced nut")
+      await choose(page, o.nut)
       await button(page, "Save").click()
       await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true")
       await expect(status(page)).toHaveText(FILLING)
@@ -229,7 +209,6 @@ for (const width of [1280, 390]) {
       ])
     } finally {
       await context.close()
-      await o.remove()
     }
   })
 }

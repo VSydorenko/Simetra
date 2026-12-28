@@ -438,6 +438,28 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     expect(seen).toEqual(["6"])
   })
 
+  it("число, що прийшло ззовні, виділено цілком, лише поки людина в полі не набирала", () => {
+    const field = (value: unknown) =>
+      createElement(FieldEditor, {
+        attribute: attr(NUMERIC),
+        value,
+        onChange: () => {},
+      })
+    const { container, rerender } = render(field(null))
+    const input = control(container) as HTMLInputElement
+    const selected = () => [input.selectionStart, input.selectionEnd]
+    rerender(field("7.50"))
+    expect(selected()).not.toEqual([0, 4])
+    act(() => input.focus())
+    rerender(field("12.50"))
+    expect(selected()).toEqual([0, 5])
+    // Набране — вже правка людини: курсор лишається її
+    fireEvent.change(input, { target: { value: "12.5" } })
+    rerender(field("40.00"))
+    expect(input.value).toBe("40.00")
+    expect(selected()).not.toEqual([0, 5])
+  })
+
   // Текст збігається з початком і кінцем показаного, але кома тут — людини.
   it("вставлене замість усього «1,5» англійською — відмова, а не 15", () => {
     const { seen, input } = numberField("en", "1235")

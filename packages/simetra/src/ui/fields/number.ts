@@ -1,6 +1,7 @@
 import {
   createElement,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -89,6 +90,18 @@ export function NumberInput({
     (value === null || value === undefined
       ? ""
       : numberText(attribute, value, options))
+
+  // Число прийшло, поки людина стоїть у полі й ще не набирала: наступна цифра
+  // замінює його, як після `Tab`. Браузер ставить курсор у кінець, і набране
+  // дописалося б до чужого числа.
+  const untouched = typed === undefined
+  const before = useRef(shown)
+  useLayoutEffect(() => {
+    if (before.current === shown) return
+    before.current = shown
+    const node = element.current!
+    if (untouched && node.ownerDocument.activeElement === node) node.select()
+  }, [shown, untouched])
 
   /** Прибирає розряди поля з того, чого правка не торкнулась, і лишає курсор. */
   const edited = (node: HTMLInputElement): string => {
