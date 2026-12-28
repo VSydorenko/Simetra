@@ -1,5 +1,6 @@
 import {
   createElement,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -13,6 +14,7 @@ import { Plus } from "lucide-react"
 import { useCan, type UseResultResult } from "simetra/data/react"
 import { zonedDayStart, type CatalogEntryRegister } from "simetra/model"
 import { useTimeZone } from "../catalog"
+import { WindowsBelow } from "../fields/ref-windows"
 import { OfferButtons, useOfferReason } from "../list/create-button"
 import type { ListAddress } from "../list/list-address"
 import { useTexts } from "../messages"
@@ -206,8 +208,16 @@ export function useRegisterRecords(input: {
   date: string | undefined
   today: string
   root: RefObject<HTMLElement | null>
+  /**
+   * In a card: the dimension that names its record. The form is a window over
+   * the card then, not a panel: another tab beside a panel would take away what
+   * is entered.
+   */
+  pinned?: Readonly<Record<string, RegisterKeyValue>> | undefined
 }): RegisterRecords {
   const { name, register, place, view, address, date, today, root } = input
+  const { pinned } = input
+  const below = useContext(WindowsBelow)
   const timezone = useTimeZone()
   const row = useRecordRow({ register, view, root })
   if (place === undefined || register.records === undefined) return NO_RECORDS
@@ -245,12 +255,17 @@ export function useRegisterRecords(input: {
     window:
       opened === undefined
         ? null
-        : createElement(RecordWindow, {
-            ...{ register: name, record: opened, onOpen: open, onClose },
-            onWritten: row.written,
-            onDeleted: () => row.opened(undefined),
-            finalFocus: row.placeOfFocus,
-          }),
+        : createElement(
+            WindowsBelow.Provider,
+            { value: pinned === undefined ? below : below + 1 },
+            createElement(RecordWindow, {
+              ...{ register: name, record: opened, onOpen: open, onClose },
+              ...(pinned === undefined ? {} : { pinned, view: "window" }),
+              onWritten: row.written,
+              onDeleted: () => row.opened(undefined),
+              finalFocus: row.placeOfFocus,
+            })
+          ),
     table: {
       onOpenRecord: ({ values }) => {
         const key = recordKeyOfValues(register, values)

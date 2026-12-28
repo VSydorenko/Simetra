@@ -189,6 +189,8 @@ default form does not offer it.
 - The tab is there only for a person with `read` on the register, and not for a
   new record. Every read is narrowed to the record of the card.
 - A register with `sliceLast` marks the records in force today with «In force».
+- With the right to write an independent register the person adds, changes and
+  deletes records there; the dimension of the card is shown and cannot be changed.
 
 ## Write records from a screen: `writeRecords`
 

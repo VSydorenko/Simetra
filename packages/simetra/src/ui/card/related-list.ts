@@ -274,10 +274,7 @@ function RelatedRegister(props: RelatedListProps): ReactElement {
   const register = useCatalogIndex().registerById.get(node.object)!
   const dimension = register.fields.find((one) => one.id === node.attribute)!
   const pinned = useMemo(
-    () => ({
-      column: dimension.name,
-      condition: linkCondition(dimension, object, id),
-    }),
+    () => linkCondition(dimension, object, id),
     [dimension, object, id]
   )
   return createElement(

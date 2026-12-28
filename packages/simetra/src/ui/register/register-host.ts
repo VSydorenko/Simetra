@@ -37,7 +37,11 @@ import {
   type RegisterSearch,
 } from "./register-address"
 import { useInForce } from "./in-force"
-import { useOpenRecord, type RegisterRecordPlace } from "./open-record"
+import {
+  useOpenRecord,
+  type RegisterKeyValue,
+  type RegisterRecordPlace,
+} from "./open-record"
 import { useRegisterRecords } from "./records"
 import { registerColumns } from "./register-columns"
 import {
@@ -101,8 +105,12 @@ export const preloadRegisterColumns = (
 
 /** The register stands inside a card, not on a page of its own; internal. */
 export interface RegisterPart {
-  /** The dimension that names the record of the card, and the condition on it. */
-  pinned: { readonly column: string; readonly condition: Filter }
+  /** The dimension that names the record of the card, and its value. */
+  pinned: {
+    readonly attribute: string
+    readonly op: "eq"
+    readonly value: RegisterKeyValue
+  }
   /** The title is on the screen; a tab with nothing else says it already. */
   titled: boolean
 }
@@ -142,6 +150,7 @@ function ChosenRegister({
   choice,
   ...props
 }: RegisterHostProps & {
+  record: RegisterRecordPlace
   entry: CatalogEntryRegister
   choice: ChosenDocumentChoice<"listVariant">
 }): ReactElement {
@@ -173,7 +182,8 @@ export function PartRegister(
   const { register, part } = props
   const entry = registerOf(useCatalogIndex(), register)
   const all = useRegisterColumns(entry)
-  const { column } = part.pinned
+  const { attribute: column } = part.pinned
+  const record = useOpenRecord(register, undefined)
   // Вимір у кожному рядку той самий.
   const known = useMemo(
     () => all.filter(({ name }) => name !== column),
@@ -184,7 +194,7 @@ export function PartRegister(
   const [today] = useState(() => dayInZone(new Date().toISOString(), timezone))
   return createElement(RegisterScreen, {
     ...props,
-    ...{ entry, known, today, columns: known },
+    ...{ entry, known, today, columns: known, record },
     choice: undefined,
   })
 }
@@ -198,8 +208,7 @@ function useRegisterColumns(
 
 function RegisterScreen(
   props: RegisterHostProps & {
-    /** Without it a record is not opened here: a part of a card (#1680). */
-    record?: RegisterRecordPlace
+    record: RegisterRecordPlace
     entry: CatalogEntryRegister
     /** Every column a person may see and filter by here. */
     known: readonly FieldColumn[]
@@ -223,7 +232,7 @@ function RegisterScreen(
   const titleOf = ({ name, attribute }: FieldColumn) =>
     title(`catalog.${object}.${name}`, attribute.title, name)
 
-  const pinned = part?.pinned.condition
+  const pinned = part?.pinned
   const read = (search: RegisterSearch) =>
     resolveRegister(entry, catalog, known, {
       ...{ search, timezone, today, selectedScope, pinned },
@@ -282,6 +291,10 @@ function RegisterScreen(
   const records = useRegisterRecords({
     ...{ name: object, register: entry, place: props.record },
     ...{ view, address, date, today, root },
+    pinned: useMemo(
+      () => pinned && { [pinned.attribute]: pinned.value },
+      [pinned]
+    ),
   })
   const onFocus = (event: FocusEvent) => {
     onTableFocus(event)
