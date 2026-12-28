@@ -35,10 +35,7 @@ export function SliceSwitch(props: {
       value: date === undefined ? "all" : "slice",
       onChange: (next) => onChange(next === "slice" ? "today" : undefined),
     }),
-    date === undefined
-      ? null
-      : // Інша дата в адресі — інше поле: недописане до неї не стосується.
-        createElement(SliceDate, { key: date, date, onChange })
+    date === undefined ? null : createElement(SliceDate, { date, onChange })
   )
 }
 
@@ -49,9 +46,20 @@ function SliceDate(props: {
   const { date, onChange } = props
   const { message } = useTexts()
   const [draft, setDraft] = useState<unknown>(date)
+  const [known, setKnown] = useState(date)
+  // Інша дата в адресі: недописане до неї не стосується. Поле те саме, тож
+  // фокус після `Enter` лишається в ньому.
+  if (date !== known) {
+    setKnown(date)
+    setDraft(date)
+  }
   const give = (value: unknown) => {
-    if (typeof value === "string" && isDate(value) && value !== date)
-      onChange(value)
+    if (typeof value !== "string" || !isDate(value)) {
+      // Стерте поле — не «без дати»: діє попередня, її й видно.
+      if (value === null) setDraft(date)
+      return
+    }
+    if (value !== date) onChange(value)
   }
   return createElement(DateField, {
     "aria-label": message("register.date"),

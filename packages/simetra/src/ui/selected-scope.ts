@@ -119,22 +119,21 @@ export function registerScope(
       readonly value: string
     }
   | undefined {
-  if (register.scopeKind === undefined) return undefined
-  // Носій скоупу регістра посилається на корінь свого виду.
-  const root = [...catalog.byId.values()].find(
-    (one) =>
-      one.scopeKindId === register.scopeKind &&
-      scopeFieldOf(one) === one.keyName
+  const { scopeKind } = register
+  if (scopeKind === undefined) return undefined
+  // Назву виду знає кожен його об'єкт: кореня в каталозі може не бути.
+  const kind = [...catalog.byId.values()].find(
+    (one) => one.scopeKindId === scopeKind
+  )?.scopeKindName
+  // Носій у записі регістра посилання не має; копія прав — теж службова.
+  const carrier = (register.records ?? register.movements)?.columns.find(
+    ({ service, copy }) => service === true && copy !== true
   )
-  const kind = root?.scopeKindName
-  const table = register.records ?? register.movements
-  const carrier = table?.columns.find(
-    ({ service, ref }) => service === true && ref?.object === root?.id
-  )
-  if (kind === undefined || carrier === undefined) return undefined
-  return Object.hasOwn(selected, kind)
-    ? { attribute: carrier.name, kind, value: selected[kind]! }
-    : undefined
+  return kind === undefined ||
+    carrier === undefined ||
+    !Object.hasOwn(selected, kind)
+    ? undefined
+    : { attribute: carrier.name, kind, value: selected[kind]! }
 }
 
 /**
