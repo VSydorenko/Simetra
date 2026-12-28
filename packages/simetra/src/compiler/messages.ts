@@ -5494,6 +5494,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Додайте до recorderTypes хоча б один документ: рухи регістра з реєстратором прив'язані до нього CHECK і зовнішнім ключем.",
     },
   },
+  "register.recorder-periodicity": {
+    en: (p) =>
+      `Independent register "${p.name}" has periodicity "Recorder": its records have no document to order them`,
+    uk: (p) =>
+      `Незалежний регістр "${p.name}" має periodicity "Recorder": документа, який упорядкував би його записи, немає`,
+    hint: {
+      en: 'Periodicity "Recorder" keeps one record per document at its moment, so documents must write the register. Set writeMode: "RecorderSubordinate" and list the documents in recorderTypes, or set periodicity: "Second" on a register that the application writes itself.',
+      uk: 'Періодичність "Recorder" тримає один запис на документ у його момент, тож регістр мусять писати документи. Задайте writeMode: "RecorderSubordinate" і перелічіть документи в recorderTypes, або поставте periodicity: "Second" регістрові, який застосунок пише сам.',
+    },
+  },
   "posting.fields-incomplete": {
     en: (p) => `Movement does not set register fields: ${p.missing}`,
     uk: (p) => `Рух не задає поля регістра: ${p.missing}`,

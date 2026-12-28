@@ -2498,6 +2498,19 @@ function checkPosting(
   // registerMovements, — помилка (зворотний бік posting.recorder-not-allowed).
   // Регістр без реєстраторів не має ні CHECK, ні FK пари реєстратора.
   for (const register of objects) {
+    const { periodicity, writeMode } = register.data as {
+      periodicity?: string
+      writeMode?: string
+    }
+    if (periodicity === "Recorder" && writeMode === "Independent")
+      found.push(
+        diagnostic(
+          "register.recorder-periodicity",
+          register.file,
+          "/periodicity",
+          { name: register.name }
+        )
+      )
     // Факт реєстру: рухи ключує реєстратор (колонки recorder), а не назва виду.
     if (registerTargetError(register) !== undefined) continue
     const { recorderTypes } = register.data as { recorderTypes?: MetadataRef[] }

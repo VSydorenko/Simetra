@@ -72,10 +72,11 @@
     },
     "periodicity": {
       "default": "NonPeriodic",
-      "description": "Period granularity of the register records.",
+      "description": "Period granularity of the register records. Recorder keeps the moment of the document and one record per document; only for writeMode RecorderSubordinate.",
       "type": "string",
       "enum": [
         "NonPeriodic",
+        "Recorder",
         "Second",
         "Day",
         "Month",
