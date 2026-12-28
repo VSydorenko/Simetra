@@ -1589,6 +1589,7 @@ export async function runStages(
     physical,
     sqlUnits,
     catalogCommands,
+    registerWrites,
     folders,
     numberings,
     checkColumns: [...stage3.checkColumns, ...embedded.checkColumns],

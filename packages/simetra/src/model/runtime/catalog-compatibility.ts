@@ -360,6 +360,11 @@ export const REGISTER_COMPATIBILITY_RULES = {
   readHash: "equal",
   signal: "equal",
   rights: "equal",
+  operations: "equal",
+  // Не `contract`: переліків колонок об'єкта регістр не має, а нову колонку
+  // записів уже судить `registerColumns`.
+  kernelHash: "equal",
+  constraints: "constraints",
 } as const satisfies Record<keyof RuntimeRegister, NestedFieldRule>
 
 /** The rules of the records and of the movements of a register. */
@@ -530,8 +535,9 @@ function recordFits<T extends object>(
       case "constraints":
         if (
           !constraintsFit(
-            h[key] as RuntimeConstraint[],
-            a[key] as RuntimeConstraint[]
+            // Регістр без запису обмежень не має.
+            (h[key] ?? []) as RuntimeConstraint[],
+            (a[key] ?? []) as RuntimeConstraint[]
           )
         ) {
           return false

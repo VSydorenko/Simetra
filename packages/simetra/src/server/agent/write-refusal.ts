@@ -23,7 +23,8 @@ export class AgentWriteRefused extends Error {
  * (its operations have the `administerRights` context), creates a scope root
  * with a creator, issues an invitation, provisions a service user, or issues
  * or revokes a principal key. An object outside the catalog is
- * skipped: the runtime schema rejects it. Without `rightsWrite` the refusal
+ * skipped: the runtime schema rejects it. A register is skipped too: it holds
+ * no rights. Without `rightsWrite` the refusal
  * comes before the database.
  */
 // T1 ставить контекст `administerRights` саме ролям `rightsRoles` і

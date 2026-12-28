@@ -27,16 +27,42 @@ export type ReadTarget = RuntimeObject | RuntimeRegister
 export const isRegister = (target: ReadTarget): target is RuntimeRegister =>
   "readHash" in target
 
+/** The phase of a `write` of a register: its errors name the register. */
+export interface RecordSetPhase {
+  kind: "write"
+  object: RuntimeRegister
+  operation: "write"
+  membership?: never
+  /** Місця входу, без значень: за ними перевіряється шлях із `DETAIL` ядра. */
+  input: RecordSetInput
+  /** Позиція операції у вході команди; у фази `ctx.run` її немає. */
+  operationIndex?: number
+}
+
+/** What a refusal of a record set may name: places of the input, no values. */
+export interface RecordSetInput {
+  /** Реквізити, названі у `filter`. */
+  filter: readonly string[]
+  /** Кількість записів. */
+  records: number
+  expected: number
+}
+
+/** The phase of an operation over a row of an object. */
+export interface RowPhase {
+  kind: "write"
+  object: RuntimeObject
+  operation: Exclude<ObjectOperation, "write">
+  /** Довідник членства фази створення кореня: його рядок пише ядро кореня. */
+  membership?: RuntimeObject
+}
+
 /** The phase a database error came from; `undefined` — `COMMIT`. */
 export type ErrorPhase =
-  | {
-      kind: "write"
-      object: RuntimeObject
-      operation: ObjectOperation
-      /** Довідник членства фази створення кореня: його рядок пише ядро кореня. */
-      membership?: RuntimeObject
-    }
-  | { kind: "read"; object: ReadTarget }
+  RowPhase | RecordSetPhase | { kind: "read"; object: ReadTarget }
+
+const isRecordSet = (phase: ErrorPhase | undefined): phase is RecordSetPhase =>
+  phase?.kind === "write" && phase.operation === "write"
 
 /**
  * The public error of a refusal inside a deletion-mark target phase: only
@@ -111,12 +137,14 @@ const FOLDER_RULES = [
   E.folderAttribute,
 ] as const
 
-/** Таблиця каталогу: основна об'єкта чи ТЧ (тоді шляхи — `<ТЧ>.<реквізит>`). */
+/**
+ * Таблиця каталогу: основна об'єкта, ТЧ (тоді шляхи — `<ТЧ>.<реквізит>`) чи
+ * записи регістра — ключа рядка в них немає.
+ */
 interface Table {
-  object: RuntimeObject
+  object: ReadTarget
   name: string
-  key: string
-  keyName: string
+  key?: { column: string; name: string }
   attributes: readonly RuntimeAttribute[]
   constraints: readonly RuntimeConstraint[]
   prefix: string
@@ -127,8 +155,7 @@ function tablesOf(object: RuntimeObject): Table[] {
     {
       object,
       name: object.table.name,
-      key: object.key,
-      keyName: object.keyName,
+      key: { column: object.key, name: object.keyName },
       attributes: object.attributes,
       constraints: object.constraints,
       prefix: "",
@@ -136,8 +163,7 @@ function tablesOf(object: RuntimeObject): Table[] {
     ...object.tabularSections.map((s) => ({
       object,
       name: s.table.name,
-      key: s.key,
-      keyName: s.keyName,
+      key: { column: s.key, name: s.keyName },
       attributes: s.attributes,
       constraints: s.constraints,
       prefix: `${s.name}.`,
@@ -145,9 +171,23 @@ function tablesOf(object: RuntimeObject): Table[] {
   ]
 }
 
+/** Таблиця записів регістра. */
+const recordTables = (register: RuntimeRegister): Table[] =>
+  register.records === undefined
+    ? []
+    : [
+        {
+          object: register,
+          name: register.records.table.name,
+          attributes: register.records.columns,
+          constraints: register.constraints ?? [],
+          prefix: "",
+        },
+      ]
+
 /**
  * Таблиця за `TABLE` помилки (Postgres дає ім'я без схеми): спершу серед
- * таблиць об'єкта фази, інакше — однозначний збіг у каталозі.
+ * таблиць об'єкта чи регістра фази, інакше — однозначний збіг у каталозі.
  */
 function tableOf(
   catalog: RuntimeCatalog,
@@ -155,9 +195,11 @@ function tableOf(
   name: string | undefined
 ): Table | undefined {
   if (name === undefined) return undefined
-  // Регістр таблиць об'єкта не має: його фаза шукає лише в каталозі.
-  const own =
-    phase === undefined || isRegister(phase.object)
+  // Записи регістра шукає лише фаза запису цього регістра: фази об'єктів і
+  // читання бачать самі таблиці об'єктів.
+  const own = isRecordSet(phase)
+    ? recordTables(phase.object)
+    : phase === undefined || isRegister(phase.object)
       ? []
       : tablesOf(phase.object)
   const found = own.find((t) => t.name === name)
@@ -168,7 +210,8 @@ function tableOf(
 
 /** Логічний шлях фізичної колонки таблиці; пара — за обома колонками. */
 function pathOf(table: Table, column: string): string | undefined {
-  if (column === table.key) return `${table.prefix}${table.keyName}`
+  if (table.key !== undefined && column === table.key.column)
+    return `${table.prefix}${table.key.name}`
   const attribute = table.attributes.find(
     (a) => a.column === column || a.pair?.typeColumn === column
   )
@@ -248,10 +291,52 @@ function invalidOf(
   }
 }
 
+const UNKNOWN: CommandError = { code: "command.invalid", reason: "unknown" }
+/** Індекс запису в `DETAIL`: канонічне ціле від нуля, далі — колонка. */
+const RECORD_PLACE = /^(0|[1-9]\d*)(?:\.(.+))?$/
+
+/**
+ * Шлях за `DETAIL` `22023` ядра набору записів: `filter.<колонка>`,
+ * `records.<i>[.<колонка>]`, `expected.<i>[.<колонка>]` чи сама назва аргументу.
+ * Усе, чого немає у вході чи в каталозі, — `unknown`: той самий `MESSAGE` може
+ * кинути SQL-обробник застосунку з даними рядка.
+ */
+function recordPlaceOf(
+  { object, input }: RecordSetPhase,
+  detail: string
+): CommandError {
+  const { filter, records, expected, mode } = E.invalid
+  if ([filter, records, expected, mode].some((head) => head === detail))
+    return { code: "command.invalid", path: detail, pathKind: "structural" }
+  const at = (path: string): CommandError => ({
+    code: "command.invalid",
+    path,
+    pathKind: "record",
+  })
+  const dot = detail.indexOf(".")
+  const head = detail.slice(0, Math.max(0, dot))
+  const rest = detail.slice(dot + 1)
+  let place = head
+  let column: string | undefined = rest
+  if (head === records || head === expected) {
+    const match = RECORD_PLACE.exec(rest)
+    if (match === null || Number(match[1]) >= input[head]) return UNKNOWN
+    place = `${head}.${match[1]}`
+    column = match[2]
+    if (column === undefined) return at(place)
+  } else if (head !== filter) return UNKNOWN
+  const [table] = recordTables(object)
+  const attribute = table === undefined ? undefined : pathOf(table, column)
+  if (attribute === undefined) return UNKNOWN
+  // Ядро судить уже складений запис, а значення ключа з `filter` стоїть у вході
+  // там: шлях веде до поля, яке людина може виправити.
+  return at(`${input.filter.includes(attribute) ? filter : place}.${attribute}`)
+}
+
 /** Логічні реквізити колонок без дублів (пара — дві колонки, один реквізит). */
 function attributesOf(table: Table, columns: readonly string[]): string[] {
   const names = columns.flatMap((c) => {
-    const path = c === table.key ? undefined : pathOf(table, c)
+    const path = c === table.key?.column ? undefined : pathOf(table, c)
     return path === undefined ? [] : [path]
   })
   return [...new Set(names)]
@@ -261,6 +346,33 @@ function attributesOf(table: Table, columns: readonly string[]): string[] {
 const VERSION_TEXT = /^[1-9]\d*$/
 const isVersion = (text: string) =>
   VERSION_TEXT.test(text) && Number.isSafeInteger(Number(text))
+
+// Обрив і межа часу — відмова всього запиту, а не операції: у якій фазі вони
+// застали команду, її автор змінити не може.
+const WHOLE_REQUEST: readonly CommandError["code"][] = [
+  "command.unavailable",
+  "command.timeout",
+]
+
+/**
+ * Відмова фази запису регістра завжди називає регістр, дію й місце операції в
+ * пакеті, також без шляху: інакше конфлікт запису, який почав `ctx.run`,
+ * виглядав би конфліктом самого документа. Об'єкт, який назвало точніше
+ * джерело (таблиця, яку зачепив обробник), лишається: від нього рахуються
+ * реквізити відмови.
+ */
+const ofRecordSet = (
+  error: CommandError,
+  { object, operation, operationIndex }: RecordSetPhase
+): CommandError =>
+  WHOLE_REQUEST.includes(error.code)
+    ? error
+    : {
+        ...error,
+        object: error.object ?? refOf(object),
+        operation,
+        ...(operationIndex === undefined ? {} : { operationIndex }),
+      }
 
 /**
  * Maps a database error to the error the outside sees
@@ -276,6 +388,16 @@ export function mapDatabaseError(
   catalog: RuntimeCatalog,
   phase: ErrorPhase | undefined,
   deletes: readonly RuntimeObject[] = []
+): CommandError {
+  const refusal = refusalOf(error, catalog, phase, deletes)
+  return isRecordSet(phase) ? ofRecordSet(refusal, phase) : refusal
+}
+
+function refusalOf(
+  error: DatabaseError,
+  catalog: RuntimeCatalog,
+  phase: ErrorPhase | undefined,
+  deletes: readonly RuntimeObject[]
 ): CommandError {
   if (error.connectionLost) return { code: "command.unavailable" }
   const { code, message, detail } = error
@@ -428,6 +550,12 @@ export function mapDatabaseError(
         : INTERNAL
     }
     case E.invalid.errcode:
+      if (
+        message === E.invalid.message &&
+        detail !== undefined &&
+        isRecordSet(phase)
+      )
+        return recordPlaceOf(phase, detail)
       // Читання регістра `22023` не шле: функції віртуальних таблиць не
       // кидають відмов входу, тож така відповідь — аномалія.
       return message === E.invalid.message &&
@@ -496,10 +624,21 @@ export function mapDatabaseError(
       const fk = table?.constraints.find(
         (c) => c.name === error.constraint && c.kind === "foreignKey"
       )
-      const [path] =
+      const attributes =
         table === undefined || fk === undefined
           ? []
           : attributesOf(table, fk.columns)
+      const [path] = attributes
+      // Номера запису набору база не каже, тож шляху немає, як і в решти
+      // обмежень регістра.
+      if (table !== undefined && isRegister(table.object))
+        return path === undefined
+          ? INTERNAL
+          : {
+              code: "command.invalid",
+              attributes,
+              object: refOf(table.object),
+            }
       // Об'єкт — знайденої таблиці, не фази: FK міг порушити рядок іншого
       // об'єкта (тригер, відкладене обмеження на `COMMIT`), і шлях — у ньому.
       return path === undefined
@@ -613,8 +752,8 @@ function recorderOwnerOf(
 }
 
 /**
- * Порожній обов'язковий реквізит. Шлях є лише в шапки: `path` рядка ТЧ без
- * номера рядка вказував би на всю колонку.
+ * Порожній обов'язковий реквізит. Шлях є лише в шапки: `path` рядка ТЧ чи
+ * запису регістра без номера вказував би на всю колонку.
  */
 function notNullOf(table: Table, attribute: string): CommandError {
   const refusal = {
@@ -623,7 +762,7 @@ function notNullOf(table: Table, attribute: string): CommandError {
     attributes: [attribute],
     object: refOf(table.object),
   }
-  return table.prefix === ""
+  return table.prefix === "" && !isRegister(table.object)
     ? { ...refusal, path: attribute, pathKind: "attribute" }
     : refusal
 }
