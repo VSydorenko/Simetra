@@ -335,6 +335,19 @@ describe("the content of a report under the same id", () => {
     })
     expect(moved!.params).not.toHaveProperty("replaces")
 
+    // Показник називає прибране поле: цей `id` радити не можна.
+    const wrong = await refusals(
+      files(withExtra()),
+      files((r) => {
+        withExtra({ value: "expense", replaces: [uuid(700_004)] })(r)
+        r.fields.pop()
+        r.variants[0]!.filters = []
+      })
+    )
+    expect(
+      wrong.find(({ code }) => code === "report.content-changed")!.params
+    ).toMatchObject({ replaces: JSON.stringify([OLD]) })
+
     // Старий показник повернуто, а наступник змінився під своїм `id`.
     const [restored] = await refusals(
       files(withExtra({ replaces: [OLDER] })),

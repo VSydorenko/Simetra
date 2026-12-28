@@ -203,23 +203,27 @@ const measureKind = (measure: ReportMeasure) =>
 
 /**
  * Що записати в `replaces` нового елемента: сам старий `id` і все, що він уже
- * замінив. Живе або вже замінене іншим сюди не йде — таку пораду відхилила б
- * перевірка `replaces`. Порожньо — для джерела: воно `replaces` не має.
+ * замінив. Живе, вже замінене іншим або іншого роду сюди не йде — таку пораду
+ * відхилила б перевірка `replaces`. Порожньо — для джерела: воно `replaces` не
+ * має.
  */
-function adviceOf(before: Item, now: ReportState, after: Item): string[] {
+function adviceOf(
+  was: ReportState,
+  before: Item,
+  now: ReportState,
+  after: Item
+): string[] {
   if (after.collection !== "fields" && after.collection !== "measures") {
     return []
   }
-  const others = now.items.filter((item) => item !== after)
+  const taken = [
+    ...now.items.filter((item) => item !== after),
+    ...was.items.filter((item) => item.collection !== after.collection),
+  ]
   return [
-    ...new Set([
-      ...(before.collection === after.collection
-        ? [after.id!, ...before.replaces]
-        : []),
-      ...after.replaces,
-    ]),
+    ...new Set([after.id!, ...before.replaces, ...after.replaces]),
   ].filter(
-    (id) => !others.some((item) => item.id === id || item.replaces.includes(id))
+    (id) => !taken.some((item) => item.id === id || item.replaces.includes(id))
   )
 }
 
@@ -230,7 +234,7 @@ function contentChanges(
   now: ReportState,
   after: Item
 ): Diagnostic[] {
-  const advice = adviceOf(before, now, after)
+  const advice = adviceOf(was, before, now, after)
   const changed = (
     at: Path,
     params: {
