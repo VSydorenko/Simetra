@@ -89,6 +89,12 @@ const BY_PRODUCT = variant(102, "By product", [PRODUCT], {
         and: [
           { attribute: STORE, op: "in", value: ["North", "South"] },
           { not: { attribute: STORE, op: "startsWith", value: "W" } },
+          {
+            or: [
+              { attribute: STORE, op: "isNull" },
+              { not: { attribute: STORE, op: "in", value: ["East"] } },
+            ],
+          },
         ],
       },
     },
@@ -325,7 +331,7 @@ describe("the variants", () => {
     expect(o.region.querySelector("thead")!.textContent).not.toContain("Client")
     // Числа звужено самим варіантом: про це сказано словами.
     expect(o.region.querySelector("dl")!.textContent).toContain(
-      "FilterStore one of North, South and not (Store starts with W)"
+      "FilterStore one of North, South and not (Store starts with W) and Store: except East"
     )
   })
 

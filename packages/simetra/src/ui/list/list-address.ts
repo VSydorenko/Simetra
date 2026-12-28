@@ -50,13 +50,15 @@ export const searchText = (q: unknown): string =>
 export type ListCondition =
   | { readonly eq: unknown }
   | { readonly in: readonly unknown[] }
+  /** Any other value, and none: a person takes away only what is named. */
+  | { readonly except: readonly unknown[] }
   | { readonly contains: string }
   | { readonly starts: string }
   | { readonly from?: unknown; readonly to?: unknown }
   | { readonly empty: true }
 
 export type ConditionKind =
-  "contains" | "starts" | "eq" | "in" | "range" | "empty"
+  "contains" | "starts" | "eq" | "in" | "except" | "range" | "empty"
 
 export interface ListSort {
   readonly attribute: string
@@ -83,6 +85,7 @@ const NEEDS: Record<ConditionKind, readonly FilterOperator[]> = {
   starts: ["startsWith"],
   eq: ["eq"],
   in: ["in"],
+  except: ["in", "isNull"],
   range: ["gte", "lte"],
   empty: ["isNull"],
 }
@@ -96,8 +99,8 @@ const SUITED: Partial<Record<FieldKind, readonly ConditionKind[]>> = {
   date: ["range", "eq"],
   dateTime: ["range"],
   boolean: ["eq"],
-  enum: ["in"],
-  object: ["in"],
+  enum: ["in", "except"],
+  object: ["in", "except"],
 }
 
 /** The kinds of condition a column takes, the usual one first. */
@@ -117,6 +120,7 @@ export function conditionKind(condition: ListCondition): ConditionKind {
   if ("empty" in condition) return "empty"
   if ("eq" in condition) return "eq"
   if ("in" in condition) return "in"
+  if ("except" in condition) return "except"
   if ("contains" in condition) return "contains"
   if ("starts" in condition) return "starts"
   return "range"
@@ -139,8 +143,10 @@ function readCondition(raw: unknown): ListCondition | null | undefined {
     case "eq":
       return { eq: value }
     case "in":
+    case "except":
       if (!Array.isArray(value)) return undefined
-      return value.length === 0 ? null : { in: value }
+      if (value.length === 0) return null
+      return key === "in" ? { in: value } : { except: value }
     case "contains":
     case "starts":
       if (typeof value !== "string") return undefined
@@ -186,6 +192,41 @@ function rangeFilters(
   return filters
 }
 
+/**
+ * «Крім» деревом. `not` порожнього значення не пропускає, тож воно названо
+ * окремо: інакше рядки без значення зникали б мовчки. Форма одна й для поля, що
+ * порожнім не буває: за нею `exceptOf` читає умову назад.
+ */
+const exceptFilter = (
+  attribute: string,
+  value: readonly unknown[]
+): Filter => ({
+  or: [{ attribute, op: "isNull" }, { not: { attribute, op: "in", value } }],
+})
+
+/**
+ * The values an «except» condition names; `undefined` — the filter is not one. A
+ * bare `not` says another thing: it leaves out the rows without a value too.
+ */
+export function exceptOf(
+  filter: Filter
+):
+  | { readonly attribute: string; readonly values: readonly unknown[] }
+  | undefined {
+  if (!("or" in filter) || filter.or.length !== 2) return undefined
+  const [none, other] = filter.or
+  if (none === undefined || !("attribute" in none) || none.op !== "isNull")
+    return undefined
+  if (other === undefined || !("not" in other)) return undefined
+  const named = other.not
+  return "attribute" in named &&
+    named.op === "in" &&
+    named.attribute === none.attribute &&
+    Array.isArray(named.value)
+    ? { attribute: named.attribute, values: named.value as unknown[] }
+    : undefined
+}
+
 function filtersOf(
   column: FieldColumn,
   condition: ListCondition,
@@ -195,6 +236,7 @@ function filtersOf(
   if ("empty" in condition) return [{ attribute, op: "isNull" }]
   if ("eq" in condition) return [{ attribute, op: "eq", value: condition.eq }]
   if ("in" in condition) return [{ attribute, op: "in", value: condition.in }]
+  if ("except" in condition) return [exceptFilter(attribute, condition.except)]
   if ("contains" in condition)
     return [{ attribute, op: "contains", value: condition.contains }]
   if ("starts" in condition)
